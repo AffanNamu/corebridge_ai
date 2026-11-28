@@ -43,6 +43,7 @@ import { type Review, REVIEW_RULES, runReview } from '../_shared/review.ts';
 import { citationNote, knowledgeBlock, knowledgeSources, notFoundMessage, type Retrieval, retrieve, searchTerms, verifyCitations } from '../_shared/knowledge.ts';
 import { extractMemories, hasMemoryCue, kindOf, memoryBlock, MEMORY_OFF_NOTE, parseMemoryCommand } from '../_shared/memory.ts';
 import { condenseConversation } from '../_shared/summary.ts';
+import { helpBlock, matchHelp, type Overview } from '../_shared/aro_help.ts';
 import { type Db, dbFromEnv } from '../_shared/db.ts';
 import {
   LANGUAGE_RULES,
@@ -226,6 +227,18 @@ export async function handleRequest(req: Request, deps: RouterDeps): Promise<Res
   const remembered = memory.enabled ? memory.memories.filter((m) => !memoryEvents.forgotten?.includes(m)) : [];
   if (remembered.length) finalMessages = withSystemBlock(finalMessages, memoryBlock(remembered));
 
+  // Built-in product knowledge: questions about ARO or the app get verified help articles,
+  // plus the user's live plan data for plan questions (ARO only: other providers aren't ARO).
+  const help = aro ? matchHelp(lastUserText) : [];
+  let liveHelp = false;
+  if (help.length) {
+    const overviewData = db && help.some((a) => a.id === 'plans')
+      ? await overview(db, user.uid).then((o) => o as Overview).catch(() => null)
+      : null;
+    liveHelp = !!overviewData;
+    finalMessages = withSystemBlock(finalMessages, helpBlock(help, overviewData));
+  }
+
   // ARO: cap the answer length by plan and keep the conversation inside the context window.
   // Past 70% of the window, older messages are condensed into a summary instead of being dropped.
   let maxTokens: number | undefined;
@@ -264,10 +277,11 @@ export async function handleRequest(req: Request, deps: RouterDeps): Promise<Res
     : { traceId };
   if (kb.documents) metaExtra.knowledge = { documents: kb.documents, passages: passages.length, strict };
   if (memory.enabled) metaExtra.memory = { used: remembered.length };
+  if (help.length) metaExtra.help = help.map((a) => a.id);
 
   // Date answers depend on today's date: never cached.
   // Answers built from the user's own documents or memories are personal: never cached.
-  const useCache = aro !== undefined && !web && !mentionsDate(lastUserText) && !passages.length && !remembered.length && !command &&
+  const useCache = aro !== undefined && !web && !mentionsDate(lastUserText) && !passages.length && !remembered.length && !command && !liveHelp &&
     body.cache !== false && cacheable(finalMessages, thinking);
   const key = useCache ? await cacheKey(`${aro!.aroModel}\n${aro!.systemPrompt}`, finalMessages) : '';
   const logBase = {
