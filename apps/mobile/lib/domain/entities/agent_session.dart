@@ -14,6 +14,12 @@ class AgentTimelineItem extends Equatable {
   final String? url;
   final DateTime at;
 
+  /// For tools: the full input (the command, the edit, the query).
+  final String? input;
+
+  /// For tools: the output, shortened in the middle when long.
+  final String? output;
+
   const AgentTimelineItem({
     required this.kind,
     required this.text,
@@ -21,6 +27,8 @@ class AgentTimelineItem extends Equatable {
     this.ok = true,
     this.url,
     required this.at,
+    this.input,
+    this.output,
   });
 
   factory AgentTimelineItem.fromMap(Map<String, dynamic> map) {
@@ -31,6 +39,8 @@ class AgentTimelineItem extends Equatable {
       ok: map['ok'] as bool? ?? true,
       url: map['url'] as String?,
       at: DateTime.fromMillisecondsSinceEpoch((map['at'] as num?)?.toInt() ?? 0),
+      input: map['input'] as String?,
+      output: map['output'] as String?,
     );
   }
 
@@ -41,19 +51,23 @@ class AgentTimelineItem extends Equatable {
         'ok': ok,
         if (url != null) 'url': url,
         'at': at.millisecondsSinceEpoch,
+        if (input != null) 'input': input,
+        if (output != null) 'output': output,
       };
 
-  AgentTimelineItem copyWith({bool? ok, String? text}) => AgentTimelineItem(
+  AgentTimelineItem copyWith({bool? ok, String? text, String? output, bool dropDetails = false}) => AgentTimelineItem(
         kind: kind,
         text: text ?? this.text,
         detail: detail,
         ok: ok ?? this.ok,
         url: url,
         at: at,
+        input: dropDetails ? null : input,
+        output: dropDetails ? null : (output ?? this.output),
       );
 
   @override
-  List<Object?> get props => [kind, text, detail, ok, url, at];
+  List<Object?> get props => [kind, text, detail, ok, url, at, input, output];
 }
 
 /// A coding-agent session in one GitHub repo. [stateJson] is the opaque
@@ -70,7 +84,7 @@ class AgentSession extends Equatable {
   /// 'branch' (push to an aro/... branch) or 'direct' (push to [baseBranch]).
   final String pushMode;
 
-  /// 'idle' | 'paused' | 'awaiting_confirmation' | 'error'
+  /// 'idle' | 'paused' | 'awaiting_confirmation' | 'awaiting_input' | 'error'
   final String status;
   final String? stateJson;
   final List<AgentTimelineItem> timeline;
@@ -119,13 +133,21 @@ class AgentSession extends Equatable {
     );
   }
 
-  /// Firestore documents max out at 1 MB, so only the latest items are kept.
+  /// Firestore documents max out at 1 MB, so only the latest items are kept,
+  /// and only the latest [maxDetailedSteps] steps keep their full input/output.
   static const int maxTimelineItems = 400;
+  static const int maxDetailedSteps = 60;
 
   Map<String, dynamic> toMap() {
-    final items = timeline.length > maxTimelineItems
+    var items = timeline.length > maxTimelineItems
         ? timeline.sublist(timeline.length - maxTimelineItems)
         : timeline;
+    var detailed = 0;
+    items = items.reversed
+        .map((e) => (e.input != null || e.output != null) && ++detailed > maxDetailedSteps ? e.copyWith(dropDetails: true) : e)
+        .toList()
+        .reversed
+        .toList();
     return {
       'ownerId': ownerId,
       'repoOwner': repoOwner,
@@ -184,6 +206,18 @@ class AgentSession extends Equatable {
     }
   }
 
+  /// The question waiting for the user's answer (status 'awaiting_input'), read from the saved state.
+  PendingQuestion? get pendingQuestion {
+    if (status != 'awaiting_input' || stateJson == null) return null;
+    try {
+      final run = (jsonDecode(stateJson!) as Map<String, dynamic>)['run'];
+      if (run is! Map || run['phase'] != 'awaiting_answer') return null;
+      return PendingQuestion.fromMap(Map<String, dynamic>.from(run), idKey: 'callId');
+    } catch (_) {
+      return null;
+    }
+  }
+
   /// The step waiting for the user's approval (status 'awaiting_confirmation'), read from the saved state.
   PendingApproval? get pendingApproval {
     if (status != 'awaiting_confirmation' || stateJson == null) return null;
@@ -224,6 +258,37 @@ class AgentPlan {
         .toList();
     if (steps.isEmpty) return null;
     return AgentPlan(goal: '${raw['goal'] ?? ''}', steps: steps);
+  }
+}
+
+/// A multiple-choice question from the agent (ask_user); the user can also type their own answer.
+class PendingQuestion {
+  final String id;
+  final String question;
+  final List<({String label, String? description})> options;
+  final int? recommended;
+  const PendingQuestion({required this.id, required this.question, required this.options, this.recommended});
+
+  factory PendingQuestion.fromMap(Map<String, dynamic> data, {String idKey = 'id'}) {
+    final options = ((data['options'] as List?) ?? const [])
+        .whereType<Map>()
+        .map((o) => (label: '${o['label'] ?? ''}', description: o['description'] as String?))
+        .where((o) => o.label.isNotEmpty)
+        .toList();
+    final rec = (data['recommended'] as num?)?.toInt();
+    return PendingQuestion(
+      id: data[idKey] as String? ?? '',
+      question: data['question'] as String? ?? '',
+      options: options,
+      recommended: rec != null && rec >= 0 && rec < options.length ? rec : null,
+    );
+  }
+
+  /// Options with the recommended one first.
+  List<({String label, String? description, bool recommended})> get ordered {
+    final list = [for (var i = 0; i < options.length; i++) (label: options[i].label, description: options[i].description, recommended: i == recommended)];
+    list.sort((a, b) => (b.recommended ? 1 : 0) - (a.recommended ? 1 : 0));
+    return list;
   }
 }
 

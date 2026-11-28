@@ -26,6 +26,8 @@ class AgentClient {
     Map<String, dynamic>? state,
     /// Answer to a `confirm` event: {'id': callId, 'approve': bool}.
     Map<String, dynamic>? confirm,
+    /// Answer to a `question` event: {'id': callId, 'choice': text}.
+    Map<String, dynamic>? answer,
     CancelToken? cancelToken,
   }) async* {
     if (supabaseFunctionsBaseUrl.trim().isEmpty) {
@@ -58,6 +60,7 @@ class AgentClient {
         if (continueRun) 'continue': true,
         if (state != null) 'state': state,
         if (confirm != null) 'confirm': confirm,
+        if (answer != null) 'answer': answer,
       })));
 
       final response = await request.close();

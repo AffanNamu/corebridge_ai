@@ -10,7 +10,7 @@ import { readPage, type WebDeps, webSearch } from '../_shared/web.ts';
 import {
   formatResult, isJobId, runSandbox, type SandboxDeps, SandboxError, type SandboxInput, type SandboxOutcome, sandboxResult, toolchainsFor,
 } from '../_shared/sandbox.ts';
-import { PLAN_TOOL, planFromArgs } from './plan.ts';
+import { ASK_TOOL, PLAN_TOOL, planFromArgs } from './plan.ts';
 import type { AgentState } from './state.ts';
 
 export const TOOL_DEFINITIONS: ToolDefinition[] = [
@@ -100,6 +100,7 @@ export const TOOL_DEFINITIONS: ToolDefinition[] = [
   },
   ...CALC_TOOLS,
   PLAN_TOOL,
+  ASK_TOOL,
 ];
 
 /** Real execution (only offered when the sandbox is configured). */

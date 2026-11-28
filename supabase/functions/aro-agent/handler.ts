@@ -17,8 +17,10 @@
 //   status | text | tool | tool_result | commit | pull_request | error | usage
 //   | confirm {id, tool, summary, details}  (approve with { continue: true, state, confirm: { id, approve } })
 //   | plan {plan: {goal, steps[{title, status}]}} | review {verdict, issues[{severity, file?, problem}]}
+//   | question {id, question, options[{label, description?}], recommended?}  (answer with { continue: true, state, answer: { id, choice } })
+//   | context {used, limit}  (transcript size vs. what the model can hold, in characters)
 //   then `state` (save it and send it back next time), then `done` with status
-//   completed | paused | awaiting_confirmation | failed | error.
+//   completed | paused | awaiting_confirmation | awaiting_input | failed | error.
 //
 // Cost guardrails: per-plan rate limit and (for ARO) daily GPU budget before
 // the run; per-run caps on model calls (agent_max_steps) and tokens
@@ -44,6 +46,7 @@ import { CHANGING_TOOLS, fallbackPlan, formatPlan, MAX_PLAN_REFUSALS } from './p
 import {
   type AgentState,
   compactTranscript,
+  MAX_TRANSCRIPT_CHARS,
   createState,
   isSessionId,
   isValidBranch,
@@ -91,6 +94,9 @@ export function systemPrompt(state: AgentState, lessons: string[] = [], sandbox 
     push,
     '',
     'How to work:',
+    '0. Keep the user informed: before each batch of tool calls, write one or two short plain sentences — what you found and ' +
+    'what you will do next and why (e.g. "The crash comes from a null user in auth.ts; I\'m reading the login flow to confirm."). ' +
+    'No filler, no repeating earlier messages.',
     '1. Understand the request. Explore with list_files, search_code and read_file before changing anything.',
     '1b. Before your first change, call set_plan with the goal and short concrete steps; update it with set_plan as steps finish. ' +
     'Changes are refused until there is a plan for the current request.',
@@ -110,7 +116,8 @@ export function systemPrompt(state: AgentState, lessons: string[] = [], sandbox 
     '6b. Some actions need the user\'s approval (pushing to the base branch, deleting files, sensitive or large commits, opening a pull request). ' +
     'The system asks them; if they decline, do not retry — adjust or ask.',
     '6. Finish with a short summary for the user: what you changed, which files, and anything they should check.',
-    'If the request is unclear or risky (deleting lots of code, rewriting history), ask the user first instead of acting.',
+    'If the request is unclear or a decision is genuinely the user\'s (scope, a trade-off, which behaviour they want), call ask_user ' +
+    'with 2–4 options, your recommendation first — do not guess, and do not ask about things you can find out from the code.',
     ...(state.plan
       ? ['', state.planStale ? 'Your previous plan (the user has sent a new message since — update it with set_plan before more changes):' : 'Your current plan:', formatPlan(state.plan)]
       : []),
@@ -232,6 +239,9 @@ export async function handleRequest(req: Request, deps: AgentDeps): Promise<Resp
   const decision: Decision | undefined = body.confirm && typeof body.confirm.id === 'string'
     ? { id: body.confirm.id, approve: body.confirm.approve === true, note: typeof body.confirm.note === 'string' ? body.confirm.note.slice(0, 2_000) : undefined }
     : undefined;
+  const answer: Answer | undefined = body.answer && typeof body.answer.id === 'string' && typeof body.answer.choice === 'string' && body.answer.choice.trim()
+    ? { id: body.answer.id, choice: body.answer.choice.trim().slice(0, 2_000) }
+    : undefined;
   const agentState: AgentState = state;
 
   // Episodic memory: what went wrong (or what the user corrected) in earlier runs on this repo.
@@ -268,6 +278,7 @@ export async function handleRequest(req: Request, deps: AgentDeps): Promise<Resp
           fetchImpl: deps.fetchImpl, deadline: now() + budgetMs, now, progress, caps, log,
           web: { env, fetchImpl: deps.fetchImpl },
           decision,
+          answer,
           userMessage: message || undefined,
           lessons,
           record: db
@@ -323,6 +334,8 @@ interface RunOptions {
   web?: WebDeps;
   /** The user's reply to a pending confirmation. */
   decision?: Decision;
+  /** The user's answer to a pending ask_user question. */
+  answer?: Answer;
   /** A new message from the user (added after any pending confirmation is resolved). */
   userMessage?: string;
   /** Saves the state (Postgres) after each step. */
@@ -341,7 +354,7 @@ interface RunOptions {
   log?: (event: Omit<UsageEvent, 'traceId' | 'userId' | 'surface' | 'provider' | 'aroModel'>) => Promise<unknown>;
 }
 
-export type RunStatus = 'completed' | 'paused' | 'awaiting_confirmation' | 'failed';
+export type RunStatus = 'completed' | 'paused' | 'awaiting_confirmation' | 'awaiting_input' | 'failed';
 export type EpisodeKind = 'declined' | 'review' | 'failed' | 'loop' | 'tests';
 type Phase = 'resolve_confirmation' | 'model' | 'tools' | RunStatus;
 
@@ -352,6 +365,12 @@ export interface Decision {
   id: string;
   approve: boolean;
   note?: string;
+}
+
+/** The user's answer to an ask_user question (one of the options, or their own words). */
+export interface Answer {
+  id: string;
+  choice: string;
 }
 
 /**
@@ -398,6 +417,24 @@ export async function runAgent(
   for (let transitions = 0; transitions < caps.maxSteps * 3 + 3; transitions++) {
     switch (phase) {
       case 'resolve_confirmation': {
+        if (state.run!.phase === 'awaiting_answer') {
+          const q = state.run!;
+          const reply = options.answer?.id === q.callId ? options.answer.choice : options.userMessage;
+          if (!reply) {
+            send({ type: 'question', id: q.callId, question: q.question, options: q.options, recommended: q.recommended });
+            return 'awaiting_input';
+          }
+          const deferred = q.deferred.map((d) => ({
+            id: d.id, name: d.name, isError: true,
+            content: 'Not run: it was queued behind a question to the user. Call it again if it is still needed.',
+          }));
+          state.transcript.push({ role: 'tool', results: [...q.done, { id: q.callId, name: q.name, content: `The user answered: "${reply.slice(0, 1_000)}"` }, ...deferred] });
+          state.run = undefined;
+          // An answer typed in the composer is the reply itself, not a new instruction.
+          await save('running');
+          phase = 'model';
+          break;
+        }
         const pending = state.run!;
         const decision = options.decision;
         if (!decision && !options.userMessage) {
@@ -408,9 +445,9 @@ export async function runAgent(
         let result: ToolResult;
         if (approved) {
           const call = { id: pending.callId, name: pending.name, args: pending.args };
-          send({ type: 'tool', id: call.id, name: call.name, input: summarizeArgs(call) });
+          send({ type: 'tool', id: call.id, name: call.name, input: summarizeArgs(call), detail: argsDetail(call) });
           result = await runner.run(call);
-          send({ type: 'tool_result', id: call.id, name: call.name, ok: !result.isError, summary: result.content.split('\n')[0].slice(0, 200) });
+          send({ type: 'tool_result', id: call.id, name: call.name, ok: !result.isError, summary: result.content.split('\n')[0].slice(0, 200), output: clip(result.content) });
         } else {
           const why = decision?.note || options.userMessage;
           result = {
@@ -421,11 +458,11 @@ export async function runAgent(
           send({ type: 'status', text: 'Action declined.' });
           await record('declined', `The user declined: ${pending.summary}${why ? ` — they said: "${why.slice(0, 300)}"` : ''}.`);
         }
-        const deferred = pending.deferred.map((d) => ({
+        const deferredCalls = pending.deferred.map((d) => ({
           id: d.id, name: d.name, isError: true,
           content: 'Not run: it was queued behind an action that needed confirmation. Call it again if it is still needed.',
         }));
-        state.transcript.push({ role: 'tool', results: [...pending.done, result, ...deferred] });
+        state.transcript.push({ role: 'tool', results: [...pending.done, result, ...deferredCalls] });
         state.run = undefined;
         if (options.userMessage) addUserMessage(options.userMessage);
         await save('running');
@@ -473,6 +510,8 @@ export async function runAgent(
         }
         state.transcript.push({ role: 'assistant', text: turn!.text, toolCalls: turn!.toolCalls, raw: turn!.raw, rawKind: turn!.rawKind });
         if (turn!.text) send({ type: 'text', text: turn!.text });
+        // How full the model's working memory is (older steps get shortened past this).
+        send({ type: 'context', used: JSON.stringify(state.transcript).length, limit: Math.min(caps.transcriptChars ?? MAX_TRANSCRIPT_CHARS, MAX_TRANSCRIPT_CHARS) });
         if (turn!.toolCalls.length === 0) {
           await save('completed');
           phase = 'completed';
@@ -497,22 +536,35 @@ export async function runAgent(
           }
           const report = (result: ToolResult) => {
             results.push(result);
-            send({ type: 'tool_result', id: call.id, name: call.name, ok: !result.isError, summary: result.content.split('\n')[0].slice(0, 200) });
+            send({ type: 'tool_result', id: call.id, name: call.name, ok: !result.isError, summary: result.content.split('\n')[0].slice(0, 200), output: clip(result.content) });
           };
           // 1. Strict schema: an invalid call is never run.
           const invalid = runner.check(call);
           if (invalid) {
-            send({ type: 'tool', id: call.id, name: call.name, input: summarizeArgs(call) });
+            send({ type: 'tool', id: call.id, name: call.name, input: summarizeArgs(call), detail: argsDetail(call) });
             lastInvalid = invalid.content.split('\n').slice(0, 2).join(' ');
             report(invalid);
             continue;
           }
           allInvalid = false;
+          // Questions to the user: the run waits for the answer (like an approval, but with choices).
+          if (call.name === 'ask_user') {
+            const opts = (call.args.options as { label: string; description?: string }[]).map((o) => ({ label: o.label.trim(), ...(o.description ? { description: o.description.trim() } : {}) }));
+            const rec = Number.isInteger(call.args.recommended) && (call.args.recommended as number) < opts.length ? call.args.recommended as number : undefined;
+            state.run = {
+              phase: 'awaiting_answer', callId: call.id, name: 'ask_user', question: String(call.args.question).trim(), options: opts,
+              recommended: rec, done: results, deferred: calls.slice(i + 1).map((c) => ({ id: c.id, name: c.name })),
+            };
+            send({ type: 'question', id: call.id, question: state.run.question, options: opts, recommended: rec });
+            send({ type: 'status', text: 'Waiting for your answer.' });
+            await save('awaiting_input');
+            return 'awaiting_input';
+          }
           // 2. Plan before acting: no change without a plan for the current request.
           if (CHANGING_TOOLS.has(call.name) && (!state.plan || state.planStale)) {
             planRefusals++;
             if (planRefusals <= MAX_PLAN_REFUSALS) {
-              send({ type: 'tool', id: call.id, name: call.name, input: summarizeArgs(call) });
+              send({ type: 'tool', id: call.id, name: call.name, input: summarizeArgs(call), detail: argsDetail(call) });
               report({
                 id: call.id, name: call.name, isError: true,
                 content: `Not run: ${state.plan ? 'the user sent a new message, so update your plan' : 'write your plan first'} with set_plan ` +
@@ -548,7 +600,7 @@ export async function runAgent(
               if (run?.outcome.state === 'running') {
                 state.verified = { hash, jobId: run.outcome.jobId, passed: false };
                 send({ type: 'verify', ok: null, label: test.label, summary: 'Still running…' });
-                send({ type: 'tool', id: call.id, name: call.name, input: summarizeArgs(call) });
+                send({ type: 'tool', id: call.id, name: call.name, input: summarizeArgs(call), detail: argsDetail(call) });
                 report({
                   id: call.id, name: call.name, isError: true,
                   content: `Not committed yet: the tests (${test.label}) are still running (job ${run.outcome.jobId}). ` +
@@ -564,7 +616,7 @@ export async function runAgent(
                   state.testFailures = (state.testFailures ?? 0) + 1;
                   state.verified = undefined;
                   await record('tests', `Tests (${test.label}) failed on a commit attempt: ${r.output.trim().split('\n').slice(-6).join(' | ').slice(0, 400)}`);
-                  send({ type: 'tool', id: call.id, name: call.name, input: summarizeArgs(call) });
+                  send({ type: 'tool', id: call.id, name: call.name, input: summarizeArgs(call), detail: argsDetail(call) });
                   report({
                     id: call.id, name: call.name, isError: true,
                     content: `Not committed: the repository's tests failed on your staged changes.\n${run.text}\n` +
@@ -593,7 +645,7 @@ export async function runAgent(
                 if (review.verdict === 'revise') {
                   state.reviewRejections = (state.reviewRejections ?? 0) + 1;
                   await record('review', `A commit was held back by review: ${review.blockers.map((b) => (b.file ? `${b.file}: ` : '') + b.problem).join(' | ')}`);
-                  send({ type: 'tool', id: call.id, name: call.name, input: summarizeArgs(call) });
+                  send({ type: 'tool', id: call.id, name: call.name, input: summarizeArgs(call), detail: argsDetail(call) });
                   report({
                     id: call.id, name: call.name, isError: true,
                     content: `Not committed: a code review of your staged diff found blocking problems:\n${formatIssues(review.issues)}\n` +
@@ -619,7 +671,7 @@ export async function runAgent(
             return 'awaiting_confirmation';
           }
           // 6. Run it.
-          send({ type: 'tool', id: call.id, name: call.name, input: summarizeArgs(call) });
+          send({ type: 'tool', id: call.id, name: call.name, input: summarizeArgs(call), detail: argsDetail(call) });
           const result = await runner.run(call);
           const notes = [testNote && `\n${testNote}`, reviewNote].filter(Boolean).join('');
           report(notes && !result.isError ? { ...result, content: result.content + notes } : result);
@@ -728,6 +780,39 @@ async function callWithFallback(
   throw lastError;
 }
 
+const OUTPUT_PREVIEW_CHARS = 1_500;
+
+/** A tool's output for the app's step card (start and end kept when long). */
+function clip(text: string, max = OUTPUT_PREVIEW_CHARS): string {
+  if (text.length <= max) return text;
+  const head = Math.floor(max * 0.6);
+  return `${text.slice(0, head)}\n… (${text.length - max} characters not shown) …\n${text.slice(-(max - head))}`;
+}
+
+/** The full input of a tool call for the app's step card: the command, the edit, the query. */
+export function argsDetail(call: ToolCall): string {
+  const a = call.args;
+  const str = (v: unknown) => (typeof v === 'string' ? v : '');
+  switch (call.name) {
+    case 'run_in_sandbox':
+      return clip(str(a.command), 2_000);
+    case 'run_python':
+      return clip(str(a.code), 2_000);
+    case 'edit_file':
+      return clip(`${str(a.path)}\n--- replace ---\n${str(a.old_text)}\n--- with ---\n${str(a.new_text)}`);
+    case 'write_file':
+      return clip(`${str(a.path)}\n${str(a.content)}`);
+    case 'commit_and_push':
+      return clip(str(a.message));
+    case 'create_pull_request':
+      return clip(`${str(a.title)}\n\n${str(a.body)}`);
+    case 'set_plan':
+      return clip(`${str(a.goal)}\n${((a.steps as { title: string; status: string }[]) ?? []).map((s, i) => `${i + 1}. [${s.status}] ${s.title}`).join('\n')}`);
+    default:
+      return clip(JSON.stringify(a, null, 2), 800);
+  }
+}
+
 /** Short, safe description of a tool call for the app's activity list. */
 export function summarizeArgs(call: ToolCall): string {
   const a = call.args;
@@ -757,6 +842,8 @@ export function summarizeArgs(call: ToolCall): string {
       return [a.op, a.date ?? a.from, a.to].filter(Boolean).join(' ');
     case 'set_plan':
       return str(a.goal).slice(0, 120);
+    case 'ask_user':
+      return str(a.question).slice(0, 160);
     case 'run_in_sandbox':
       return str(a.command).slice(0, 160);
     case 'run_python':

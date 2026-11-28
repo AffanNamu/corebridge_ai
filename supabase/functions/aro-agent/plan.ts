@@ -43,6 +43,37 @@ export const PLAN_TOOL: ToolDefinition = {
   },
 };
 
+export const ASK_TOOL: ToolDefinition = {
+  name: 'ask_user',
+  description:
+    'Ask the user a multiple-choice question and wait for the answer. Use it only when you are blocked on a decision that ' +
+    'is genuinely theirs (scope, a trade-off, which of two behaviours they want) — not for things you can find out from the ' +
+    'code. Give 2–4 short options, put the one you recommend first and set recommended to 0. The user can also type their own answer.',
+  parameters: {
+    type: 'object',
+    properties: {
+      question: { type: 'string', minLength: 5, maxLength: 400 },
+      options: {
+        type: 'array',
+        minItems: 2,
+        maxItems: 4,
+        items: {
+          type: 'object',
+          properties: {
+            label: { type: 'string', minLength: 1, maxLength: 120 },
+            description: { type: 'string', maxLength: 300 },
+          },
+          required: ['label'],
+          additionalProperties: false,
+        },
+      },
+      recommended: { type: 'integer', minimum: 0, maximum: 3 },
+    },
+    required: ['question', 'options'],
+    additionalProperties: false,
+  },
+};
+
 /** Tools that change the repository or notify people: they need a plan first. */
 export const CHANGING_TOOLS = new Set(['write_file', 'edit_file', 'delete_file', 'commit_and_push', 'create_pull_request']);
 

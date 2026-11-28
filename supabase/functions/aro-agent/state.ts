@@ -24,7 +24,7 @@ export interface AgentState {
   /** Increases with every saved checkpoint; the newer of app/server state wins. */
   checkpoint?: number;
   /** Set while the run waits for the user to approve or decline a high-stakes action. */
-  run?: PendingConfirmation;
+  run?: PendingConfirmation | PendingQuestion;
   /** The plan for the current instruction (set_plan). */
   plan?: Plan;
   /** True after a new user message: the next change needs a new or updated plan. */
@@ -50,6 +50,19 @@ export interface PendingConfirmation {
   /** Results of calls in the same batch that already ran. */
   done: ToolResult[];
   /** Calls in the same batch after the gated one (not run). */
+  deferred: { id: string; name: string }[];
+}
+
+/** Set while the run waits for the user to answer an ask_user question. */
+export interface PendingQuestion {
+  phase: 'awaiting_answer';
+  callId: string;
+  name: 'ask_user';
+  question: string;
+  options: { label: string; description?: string }[];
+  /** Index into options of the recommended answer. */
+  recommended?: number;
+  done: ToolResult[];
   deferred: { id: string; name: string }[];
 }
 
@@ -103,7 +116,19 @@ export function isSessionId(value: unknown): value is string {
   return typeof value === 'string' && UUID.test(value);
 }
 
-function parseRun(raw: unknown): PendingConfirmation | undefined {
+function parseRun(raw: unknown): PendingConfirmation | PendingQuestion | undefined {
+  const q = raw as PendingQuestion;
+  if (q && q.phase === 'awaiting_answer') {
+    if (typeof q.callId !== 'string' || typeof q.question !== 'string' || !Array.isArray(q.options)) return undefined;
+    if (!Array.isArray(q.done) || !Array.isArray(q.deferred)) return undefined;
+    return {
+      ...q,
+      name: 'ask_user',
+      options: q.options.filter((o) => o && typeof o.label === 'string').slice(0, 4)
+        .map((o) => ({ label: o.label.slice(0, 120), ...(typeof o.description === 'string' ? { description: o.description.slice(0, 300) } : {}) })),
+      recommended: Number.isInteger(q.recommended) ? q.recommended : undefined,
+    };
+  }
   const r = raw as PendingConfirmation;
   if (!r || r.phase !== 'awaiting_confirmation') return undefined;
   if (typeof r.callId !== 'string' || typeof r.name !== 'string' || typeof r.summary !== 'string') return undefined;
@@ -140,7 +165,7 @@ export function parseState(raw: unknown): AgentState | string {
 
 const KEEP_FULL = 6;
 const OLD_RESULT_CHARS = 1_500;
-const MAX_TRANSCRIPT_CHARS = 250_000;
+export const MAX_TRANSCRIPT_CHARS = 250_000;
 
 /**
  * Shortens old tool results so long sessions stay within model context and

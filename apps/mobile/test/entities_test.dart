@@ -120,4 +120,40 @@ void main() {
     expect(AgentPlan.fromMap({'goal': 'x', 'steps': []}), isNull);
     expect(session.copyWith(stateJson: '{}').plan, isNull);
   });
+
+  test('AgentSession reads a pending question; the recommended option comes first', () {
+    final at = DateTime.fromMillisecondsSinceEpoch(1000);
+    final session = AgentSession(
+      id: 's', ownerId: 'u', repoOwner: 'o', repoName: 'r', title: 't', baseBranch: 'main', pushMode: 'branch',
+      status: 'awaiting_input',
+      stateJson: '{"run":{"phase":"awaiting_answer","callId":"c9","name":"ask_user","question":"Remove only Go Live?",'
+          '"options":[{"label":"Remove all video"},{"label":"Only Go Live","description":"Keep uploads"}],"recommended":1,"done":[],"deferred":[]}}',
+      createdAt: at, updatedAt: at,
+    );
+    final q = session.pendingQuestion!;
+    expect(q.id, 'c9');
+    expect(q.ordered.map((o) => o.label), ['Only Go Live', 'Remove all video']);
+    expect(q.ordered.first.recommended, isTrue);
+    expect(q.ordered.first.description, 'Keep uploads');
+    expect(session.copyWith(status: 'idle').pendingQuestion, isNull);
+    expect(session.pendingApproval, isNull);
+  });
+
+  test('step details round-trip, and only the newest steps keep them when saved', () {
+    final at = DateTime.fromMillisecondsSinceEpoch(1000);
+    final step = AgentTimelineItem(kind: 'tool', text: 'npm test', detail: 'run_in_sandbox', input: 'npm ci && npm test', output: '1 passing', at: at);
+    final back = AgentTimelineItem.fromMap(step.toMap());
+    expect([back.input, back.output], ['npm ci && npm test', '1 passing']);
+    expect(step.copyWith(dropDetails: true).input, isNull);
+
+    final steps = List.generate(AgentSession.maxDetailedSteps + 5, (i) => step.copyWith(text: 'step $i'));
+    final saved = AgentSession(
+      id: 's', ownerId: 'u', repoOwner: 'o', repoName: 'r', title: 't', baseBranch: 'main', pushMode: 'branch',
+      timeline: steps, createdAt: at, updatedAt: at,
+    ).toMap()['timeline'] as List;
+    final withDetails = saved.where((e) => (e as Map).containsKey('output')).length;
+    expect(withDetails, AgentSession.maxDetailedSteps);
+    expect((saved.last as Map)['output'], '1 passing', reason: 'the newest steps keep their details');
+    expect((saved.first as Map).containsKey('output'), isFalse);
+  });
 }

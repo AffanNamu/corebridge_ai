@@ -1,6 +1,8 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_markdown/flutter_markdown.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -36,6 +38,16 @@ class _RepoAgentScreenState extends ConsumerState<RepoAgentScreen> {
   CancelToken? _cancelToken;
   AgentPlan? _plan;
 
+  // Live run details shown around the timeline.
+  PendingQuestion? _question;
+  final List<String> _queue = [];
+  DateTime? _runStarted;
+  Timer? _ticker;
+  double? _context;
+  String? _workBranch;
+  String? _prUrl;
+  final Set<int> _expandedGroups = {};
+
   // Settings for the next new session.
   late String _baseBranch = widget.repo.defaultBranch;
   bool _pushDirect = false;
@@ -49,6 +61,7 @@ class _RepoAgentScreenState extends ConsumerState<RepoAgentScreen> {
 
   @override
   void dispose() {
+    _ticker?.cancel();
     _cancelToken?.cancel();
     _input.dispose();
     _scroll.dispose();
@@ -84,6 +97,11 @@ class _RepoAgentScreenState extends ConsumerState<RepoAgentScreen> {
         ..addAll(session.timeline);
       _liveStatus = null;
       _plan = session.plan;
+      _question = null;
+      _context = null;
+      _workBranch = session.workBranch;
+      _prUrl = session.pullRequestUrl;
+      _expandedGroups.clear();
     });
     _scrollToEnd();
   }
@@ -95,6 +113,12 @@ class _RepoAgentScreenState extends ConsumerState<RepoAgentScreen> {
       _timeline.clear();
       _liveStatus = null;
       _plan = null;
+      _question = null;
+      _context = null;
+      _workBranch = null;
+      _prUrl = null;
+      _queue.clear();
+      _expandedGroups.clear();
     });
   }
 
@@ -132,7 +156,23 @@ class _RepoAgentScreenState extends ConsumerState<RepoAgentScreen> {
     await _run(continueRun: true, confirm: {'id': pending.id, 'approve': approve});
   }
 
-  Future<void> _run({String? message, bool continueRun = false, Map<String, dynamic>? confirm}) async {
+  /// Sends the user's choice for the question the agent is waiting on.
+  Future<void> _answerQuestion(PendingQuestion q, String choice) async {
+    setState(() {
+      _timeline.add(AgentTimelineItem(kind: 'user', text: choice, at: DateTime.now()));
+      _question = null;
+    });
+    await _run(continueRun: true, answer: {'id': q.id, 'choice': choice});
+  }
+
+  String _elapsed() {
+    final started = _runStarted;
+    if (started == null) return '';
+    final secs = DateTime.now().difference(started).inSeconds;
+    return secs < 60 ? '${secs}s' : '${secs ~/ 60}m ${secs % 60}s';
+  }
+
+  Future<void> _run({String? message, bool continueRun = false, Map<String, dynamic>? confirm, Map<String, dynamic>? answer}) async {
     if (_running) return;
     final uid = ref.read(firebaseServiceProvider).currentUserId;
     if (uid == null) return;
@@ -172,6 +212,12 @@ class _RepoAgentScreenState extends ConsumerState<RepoAgentScreen> {
       _running = true;
       _liveStatus = 'Starting…';
       _cancelToken = cancelToken;
+      _question = null;
+      _runStarted = DateTime.now();
+    });
+    _ticker?.cancel();
+    _ticker = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (mounted && _running) setState(() {});
     });
     _scrollToEnd();
 
@@ -195,6 +241,7 @@ class _RepoAgentScreenState extends ConsumerState<RepoAgentScreen> {
             message: message,
             continueRun: continueRun,
             confirm: confirm,
+            answer: answer,
             state: stateJson == null ? null : jsonDecode(stateJson) as Map<String, dynamic>,
             cancelToken: cancelToken,
           );
@@ -214,6 +261,7 @@ class _RepoAgentScreenState extends ConsumerState<RepoAgentScreen> {
                 kind: 'tool',
                 text: event.data['input'] as String? ?? '',
                 detail: event.data['name'] as String?,
+                input: event.data['detail'] as String?,
                 at: at,
               ));
             case 'tool_result':
@@ -223,6 +271,7 @@ class _RepoAgentScreenState extends ConsumerState<RepoAgentScreen> {
                 _timeline[index] = _timeline[index].copyWith(
                   ok: ok,
                   text: ok ? null : '${_timeline[index].text} — ${event.data['summary'] ?? 'failed'}',
+                  output: event.data['output'] as String?,
                 );
               }
             case 'commit':
@@ -235,6 +284,7 @@ class _RepoAgentScreenState extends ConsumerState<RepoAgentScreen> {
               ));
             case 'pull_request':
               prUrl = event.data['url'] as String?;
+              _prUrl = prUrl;
               _timeline.add(AgentTimelineItem(kind: 'pr', text: 'Pull request #${event.data['number']}', url: prUrl, at: at));
             case 'error':
               status = 'error';
@@ -271,6 +321,14 @@ class _RepoAgentScreenState extends ConsumerState<RepoAgentScreen> {
               } else {
                 _liveStatus = 'Running $label… ${event.data['summary'] ?? ''}'.trim();
               }
+            case 'question':
+              final q = PendingQuestion.fromMap(event.data);
+              _question = q;
+              _timeline.add(AgentTimelineItem(kind: 'question', text: q.question, at: at));
+            case 'context':
+              final used = (event.data['used'] as num?)?.toDouble() ?? 0;
+              final limit = (event.data['limit'] as num?)?.toDouble() ?? 0;
+              if (limit > 0) _context = (used / limit).clamp(0.0, 1.0);
             case 'confirm':
               final pending = PendingApproval.fromEvent(event.data);
               _timeline.add(AgentTimelineItem(kind: 'confirm', text: pending.summary, detail: pending.details.join('\n'), at: at));
@@ -281,12 +339,15 @@ class _RepoAgentScreenState extends ConsumerState<RepoAgentScreen> {
                 workBranch = state['workBranch'] as String?;
                 commitCount = (state['commits'] as List?)?.length ?? commitCount;
                 prUrl = (state['pullRequest'] as Map?)?['url'] as String? ?? prUrl;
+                _workBranch = workBranch;
+                _prUrl = prUrl;
               }
             case 'done':
               final s = event.data['status'] as String?;
               status = switch (s) {
                 'paused' => 'paused',
                 'awaiting_confirmation' => 'awaiting_confirmation',
+                'awaiting_input' => 'awaiting_input',
                 'error' || 'failed' => 'error',
                 _ => 'idle',
               };
@@ -322,13 +383,20 @@ class _RepoAgentScreenState extends ConsumerState<RepoAgentScreen> {
       } catch (_) {
         // Still keep the session in memory so the user can continue.
       }
+      _ticker?.cancel();
       if (mounted) {
         setState(() {
           _session = session;
           _running = false;
           _liveStatus = null;
           _cancelToken = null;
+          _runStarted = null;
         });
+        // Messages queued while ARO was working go next, in order.
+        if (!cancelToken.isCancelled && _queue.isNotEmpty) {
+          final next = _queue.removeAt(0);
+          unawaited(_run(message: next));
+        }
       }
     }
   }
@@ -397,8 +465,15 @@ class _RepoAgentScreenState extends ConsumerState<RepoAgentScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
-        title: Text(widget.repo.fullName, overflow: TextOverflow.ellipsis),
+        title: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(widget.repo.fullName, overflow: TextOverflow.ellipsis),
+            if (_workBranch != null || _prUrl != null) _BranchChip(branch: _workBranch, prUrl: _prUrl),
+          ],
+        ),
         actions: [
+          if (_context != null) _ContextMeter(value: _context!),
           IconButton(icon: const Icon(Icons.history_rounded), tooltip: 'Past tasks', onPressed: _showSessions),
           IconButton(icon: const Icon(Icons.add_rounded), tooltip: 'New task', onPressed: _running ? null : _newSession),
         ],
@@ -409,16 +484,36 @@ class _RepoAgentScreenState extends ConsumerState<RepoAgentScreen> {
           Expanded(
             child: _timeline.isEmpty && _session == null
                 ? _buildIntro()
-                : ListView.builder(
-                    controller: _scroll,
-                    padding: const EdgeInsets.all(16),
-                    itemCount: _timeline.length + (_liveStatus != null ? 1 : 0),
-                    itemBuilder: (context, index) {
-                      if (index == _timeline.length) return _LiveStatus(text: _liveStatus!);
-                      return _TimelineTile(item: _timeline[index]);
-                    },
-                  ),
+                : Builder(builder: (context) {
+                    final rows = _rows();
+                    return ListView.builder(
+                      controller: _scroll,
+                      padding: const EdgeInsets.all(16),
+                      itemCount: rows.length + (_liveStatus != null ? 1 : 0),
+                      itemBuilder: (context, index) {
+                        if (index == rows.length) {
+                          return _LiveStatus(text: _liveStatus!, elapsed: _elapsed());
+                        }
+                        final row = rows[index];
+                        if (row is _ToolRun) {
+                          if (row.items.length == 1) return _ToolTile(item: row.items.first);
+                          final open = _expandedGroups.contains(row.start) || (_running && index == rows.length - 1);
+                          return _ToolGroup(
+                            run: row,
+                            expanded: open,
+                            onToggle: () => setState(() => open ? _expandedGroups.remove(row.start) : _expandedGroups.add(row.start)),
+                          );
+                        }
+                        return _TimelineTile(item: row as AgentTimelineItem);
+                      },
+                    );
+                  }),
           ),
+          if (!_running && (_question ?? _session?.pendingQuestion) != null)
+            _QuestionCard(
+              question: (_question ?? _session!.pendingQuestion)!,
+              onChoose: (choice) => _answerQuestion((_question ?? _session!.pendingQuestion)!, choice),
+            ),
           if (!_running && _session?.pendingApproval != null)
             _ApprovalCard(
               pending: _session!.pendingApproval!,
@@ -500,6 +595,24 @@ class _RepoAgentScreenState extends ConsumerState<RepoAgentScreen> {
     );
   }
 
+  /// Timeline rows: consecutive tool steps are grouped into one expandable row.
+  List<Object> _rows() {
+    final rows = <Object>[];
+    for (var i = 0; i < _timeline.length; i++) {
+      final item = _timeline[i];
+      if (item.kind == 'tool') {
+        if (rows.isNotEmpty && rows.last is _ToolRun) {
+          (rows.last as _ToolRun).items.add(item);
+        } else {
+          rows.add(_ToolRun(i, [item]));
+        }
+      } else {
+        rows.add(item);
+      }
+    }
+    return rows;
+  }
+
   Widget _buildComposer() {
     return SafeArea(
       top: false,
@@ -513,14 +626,36 @@ class _RepoAgentScreenState extends ConsumerState<RepoAgentScreen> {
         ),
         child: Column(
           children: [
+            if (_queue.isNotEmpty)
+              Align(
+                alignment: Alignment.centerLeft,
+                child: Wrap(
+                  spacing: 6,
+                  children: [
+                    for (final (i, m) in _queue.indexed)
+                      InputChip(
+                        label: ConstrainedBox(
+                          constraints: const BoxConstraints(maxWidth: 220),
+                          child: Text('Queued: $m', maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12)),
+                        ),
+                        onDeleted: () => setState(() => _queue.removeAt(i)),
+                      ),
+                  ],
+                ),
+              ),
             TextField(
               controller: _input,
-              enabled: !_running,
               minLines: 1,
               maxLines: 6,
               style: const TextStyle(color: AppColors.textPrimary),
               decoration: InputDecoration(
-                hintText: _session == null ? 'Describe the task…' : 'Ask for a follow-up change…',
+                hintText: _running
+                    ? 'Queue a message…'
+                    : (_question ?? _session?.pendingQuestion) != null
+                        ? 'Or type your own answer…'
+                        : _session == null
+                            ? 'Describe the task…'
+                            : 'Ask for a follow-up change…',
                 border: InputBorder.none,
                 enabledBorder: InputBorder.none,
                 focusedBorder: InputBorder.none,
@@ -532,13 +667,25 @@ class _RepoAgentScreenState extends ConsumerState<RepoAgentScreen> {
               children: [
                 const ModelPickerChip(),
                 const Spacer(),
-                if (_running)
+                if (_running) ...[
+                  IconButton(
+                    icon: const Icon(Icons.playlist_add_rounded, color: AppColors.accentBlue),
+                    tooltip: 'Queue message (sent when ARO finishes this step)',
+                    onPressed: () {
+                      final text = _input.text.trim();
+                      if (text.isEmpty) return;
+                      setState(() {
+                        _queue.add(text);
+                        _input.clear();
+                      });
+                    },
+                  ),
                   IconButton(
                     icon: const Icon(Icons.stop_circle_rounded, color: Colors.redAccent),
                     tooltip: 'Stop',
                     onPressed: () => _cancelToken?.cancel(),
-                  )
-                else
+                  ),
+                ] else
                   IconButton(
                     icon: const Icon(Icons.arrow_upward_rounded, color: AppColors.accentBlue),
                     tooltip: 'Send',
@@ -558,7 +705,8 @@ class _RepoAgentScreenState extends ConsumerState<RepoAgentScreen> {
 
 class _LiveStatus extends StatelessWidget {
   final String text;
-  const _LiveStatus({required this.text});
+  final String elapsed;
+  const _LiveStatus({required this.text, this.elapsed = ''});
 
   @override
   Widget build(BuildContext context) {
@@ -568,7 +716,12 @@ class _LiveStatus extends StatelessWidget {
         children: [
           const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2, color: AppColors.accentBlue)),
           const SizedBox(width: 10),
-          Expanded(child: Text(text, style: const TextStyle(color: AppColors.textMuted, fontStyle: FontStyle.italic))),
+          Expanded(
+            child: Text(
+              elapsed.isEmpty ? text : '$elapsed · $text',
+              style: const TextStyle(color: AppColors.textMuted, fontStyle: FontStyle.italic),
+            ),
+          ),
         ],
       ),
     );
@@ -629,27 +782,20 @@ class _TimelineTile extends StatelessWidget {
             ),
           ),
         );
-      case 'tool':
-        final (label, icon) = _toolLabels[item.detail] ?? (item.detail ?? 'Tool', Icons.build_outlined);
+      case 'question':
         return Padding(
-          padding: const EdgeInsets.symmetric(vertical: 2),
+          padding: const EdgeInsets.symmetric(vertical: 6),
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Icon(icon, size: 15, color: item.ok ? AppColors.textMuted : Colors.redAccent),
+              const Icon(Icons.help_outline_rounded, size: 18, color: AppColors.accentBlue),
               const SizedBox(width: 8),
-              Expanded(
-                child: Text.rich(
-                  TextSpan(children: [
-                    TextSpan(text: '$label ', style: const TextStyle(color: AppColors.textSecondary, fontWeight: FontWeight.w600)),
-                    TextSpan(text: item.text, style: TextStyle(color: item.ok ? AppColors.textMuted : Colors.redAccent, fontFamily: 'monospace')),
-                  ]),
-                  style: const TextStyle(fontSize: 12.5),
-                ),
-              ),
+              Expanded(child: Text('ARO asked: ${item.text}', style: const TextStyle(color: AppColors.textPrimary, fontWeight: FontWeight.w600))),
             ],
           ),
         );
+      case 'tool':
+        return _ToolTile(item: item);
       case 'commit':
       case 'pr':
         final isPr = item.kind == 'pr';
@@ -850,6 +996,297 @@ class _PlanCard extends StatelessWidget {
               ),
           ],
         ),
+      ),
+    );
+  }
+}
+
+/// A run of consecutive tool steps (grouped in the timeline).
+class _ToolRun {
+  final int start;
+  final List<AgentTimelineItem> items;
+  _ToolRun(this.start, this.items);
+}
+
+(String, IconData) _toolLabel(AgentTimelineItem item) =>
+    _TimelineTile._toolLabels[item.detail] ?? (item.detail ?? 'Tool', Icons.build_outlined);
+
+/// One tool step; tap to see its full input and output.
+class _ToolTile extends StatelessWidget {
+  final AgentTimelineItem item;
+  const _ToolTile({required this.item});
+
+  @override
+  Widget build(BuildContext context) {
+    final (label, icon) = _toolLabel(item);
+    final hasDetails = item.input != null || item.output != null;
+    return InkWell(
+      borderRadius: BorderRadius.circular(AppRadii.sm),
+      onTap: () => _showStep(context, item),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 4),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Icon(icon, size: 15, color: item.ok ? AppColors.textMuted : Colors.redAccent),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text.rich(
+                TextSpan(children: [
+                  TextSpan(text: '$label ', style: const TextStyle(color: AppColors.textSecondary, fontWeight: FontWeight.w600)),
+                  TextSpan(text: item.text, style: TextStyle(color: item.ok ? AppColors.textMuted : Colors.redAccent, fontFamily: 'monospace')),
+                ]),
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(fontSize: 12.5),
+              ),
+            ),
+            if (hasDetails) const Icon(Icons.chevron_right_rounded, size: 16, color: AppColors.textMuted),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Several tool steps in a row, collapsed to one line ("Ran 3 steps").
+class _ToolGroup extends StatelessWidget {
+  final _ToolRun run;
+  final bool expanded;
+  final VoidCallback onToggle;
+  const _ToolGroup({required this.run, required this.expanded, required this.onToggle});
+
+  @override
+  Widget build(BuildContext context) {
+    final failed = run.items.where((i) => !i.ok).length;
+    final (lastLabel, _) = _toolLabel(run.items.last);
+    return Container(
+      margin: const EdgeInsets.symmetric(vertical: 4),
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(AppRadii.md),
+        border: Border.all(color: AppColors.border),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          InkWell(
+            borderRadius: BorderRadius.circular(AppRadii.md),
+            onTap: onToggle,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+              child: Row(
+                children: [
+                  const Icon(Icons.terminal_rounded, size: 16, color: AppColors.textMuted),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      'Ran ${run.items.length} steps · $lastLabel ${run.items.last.text}${failed > 0 ? ' · $failed failed' : ''}',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(color: failed > 0 ? Colors.redAccent : AppColors.textSecondary, fontSize: 13),
+                    ),
+                  ),
+                  Icon(expanded ? Icons.expand_less_rounded : Icons.expand_more_rounded, size: 18, color: AppColors.textMuted),
+                ],
+              ),
+            ),
+          ),
+          if (expanded)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(10, 0, 10, 6),
+              child: Column(children: [for (final item in run.items) _ToolTile(item: item)]),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+void _showStep(BuildContext context, AgentTimelineItem item) {
+  final (label, _) = _toolLabel(item);
+  showModalBottomSheet(
+    context: context,
+    isScrollControlled: true,
+    backgroundColor: AppColors.surfaceRaised,
+    shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(AppRadii.xl))),
+    builder: (sheetContext) => DraggableScrollableSheet(
+      expand: false,
+      initialChildSize: 0.75,
+      maxChildSize: 0.95,
+      builder: (context, controller) => ListView(
+        controller: controller,
+        padding: const EdgeInsets.fromLTRB(20, 12, 20, 32),
+        children: [
+          Row(
+            children: [
+              Expanded(child: Text(label, style: Theme.of(context).textTheme.titleLarge)),
+              IconButton(icon: const Icon(Icons.close_rounded), onPressed: () => Navigator.pop(sheetContext)),
+            ],
+          ),
+          Text(item.text, style: const TextStyle(color: AppColors.textSecondary)),
+          if (item.input != null) _CodeSection(title: 'Input', text: item.input!),
+          if (item.output != null) _CodeSection(title: item.ok ? 'Output' : 'Output (failed)', text: item.output!),
+          if (item.input == null && item.output == null)
+            const Padding(
+              padding: EdgeInsets.only(top: 16),
+              child: Text('Details aren\'t available for this step (older steps keep only a summary).',
+                  style: TextStyle(color: AppColors.textMuted)),
+            ),
+        ],
+      ),
+    ),
+  );
+}
+
+class _CodeSection extends StatelessWidget {
+  final String title;
+  final String text;
+  const _CodeSection({required this.title, required this.text});
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.only(top: 16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Expanded(child: Text(title, style: const TextStyle(color: AppColors.textMuted, fontSize: 13))),
+              IconButton(
+                icon: const Icon(Icons.copy_rounded, size: 18),
+                tooltip: 'Copy',
+                onPressed: () {
+                  Clipboard.setData(ClipboardData(text: text));
+                  ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Copied')));
+                },
+              ),
+            ],
+          ),
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+              color: AppColors.canvas,
+              borderRadius: BorderRadius.circular(AppRadii.md),
+              border: Border.all(color: AppColors.border),
+            ),
+            child: SelectableText(text, style: const TextStyle(fontFamily: 'monospace', fontSize: 12.5, color: AppColors.textPrimary, height: 1.35)),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// A multiple-choice question from ARO; the recommended option comes first.
+class _QuestionCard extends StatelessWidget {
+  final PendingQuestion question;
+  final void Function(String choice) onChoose;
+  const _QuestionCard({required this.question, required this.onChoose});
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      margin: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: AppColors.surfaceRaised,
+        borderRadius: BorderRadius.circular(AppRadii.lg),
+        border: Border.all(color: AppColors.accentBlue.withValues(alpha: 0.5)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          const Text('Question', style: TextStyle(color: AppColors.textMuted, fontSize: 12)),
+          const SizedBox(height: 4),
+          Text(question.question, style: const TextStyle(color: AppColors.textPrimary, fontWeight: FontWeight.w600)),
+          const SizedBox(height: 10),
+          for (final o in question.ordered)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 6),
+              child: SizedBox(
+                width: double.infinity,
+                child: (o.recommended ? FilledButton.new : OutlinedButton.new)(
+                  onPressed: () => onChoose(o.label),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 6),
+                    child: Column(
+                      children: [
+                        Text(o.recommended ? '${o.label} (Recommended)' : o.label, textAlign: TextAlign.center),
+                        if (o.description != null)
+                          Text(o.description!, textAlign: TextAlign.center, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w400)),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          const Text('Or type your own answer below.', style: TextStyle(color: AppColors.textMuted, fontSize: 12)),
+        ],
+      ),
+    );
+  }
+}
+
+/// How full ARO's working memory is for this task (older steps get shortened past this).
+class _ContextMeter extends StatelessWidget {
+  final double value;
+  const _ContextMeter({required this.value});
+
+  @override
+  Widget build(BuildContext context) {
+    final pct = (value * 100).round();
+    return Tooltip(
+      message: "ARO's working memory for this task is $pct% full. Older steps get shortened beyond this.",
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 4),
+        child: SizedBox(
+          width: 30,
+          height: 30,
+          child: Stack(
+            alignment: Alignment.center,
+            children: [
+              CircularProgressIndicator(
+                value: value,
+                strokeWidth: 3,
+                backgroundColor: AppColors.border,
+                color: value > 0.85 ? Colors.orangeAccent : AppColors.accentBlue,
+              ),
+              Text('$pct', style: const TextStyle(fontSize: 10, color: AppColors.textSecondary)),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// The working branch and pull request of this task, under the repo name.
+class _BranchChip extends StatelessWidget {
+  final String? branch;
+  final String? prUrl;
+  const _BranchChip({this.branch, this.prUrl});
+
+  @override
+  Widget build(BuildContext context) {
+    final pr = prUrl == null ? null : RegExp(r'/pull/(\d+)').firstMatch(prUrl!)?.group(1);
+    return InkWell(
+      onTap: prUrl == null ? null : () => launchUrl(Uri.parse(prUrl!), mode: LaunchMode.externalApplication),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          const Icon(Icons.call_split_rounded, size: 12, color: AppColors.textMuted),
+          const SizedBox(width: 3),
+          Flexible(
+            child: Text(
+              [if (branch != null) branch!, if (pr != null) 'PR #$pr'].join(' · '),
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(fontSize: 11, color: AppColors.textMuted),
+            ),
+          ),
+        ],
       ),
     );
   }
