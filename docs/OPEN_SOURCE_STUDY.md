@@ -1,0 +1,107 @@
+# What 25 open-source agent projects can teach ARO AI
+
+A study of 25 popular repositories around Claude Code and AI coding agents: what each does, its licence (read from
+the repository itself, November 2026), what ARO AI may legally take from it, and how it can make ARO better.
+
+## 1. Licences in plain words
+
+| Licence | Commercial use | What ARO may do |
+|---|---|---|
+| **MIT**, **Apache-2.0** (permissive) | Yes | Use, change and ship the code or text inside ARO, including in a paid product. Keep the copyright and licence notice (`THIRD_PARTY_NOTICES`). Apache also asks to note changes. |
+| **GPL-3.0** (copyleft) | Yes | Run it unchanged as a separate program (for example on our server). If ARO *distributes* software that includes or links it, that software must be released under the GPL too, so it doesn't belong inside the app. |
+| **AGPL-3.0** (strong copyleft) | Yes | Like the GPL, but also triggered when people use a modified version over the network. Don't put it inside ARO's app or servers. Learn from the ideas only. |
+| **CC BY-NC-ND** (non-commercial, no derivatives) | **No** | Read it and follow its links; don't copy, adapt or republish it in ARO, and don't train on it. |
+| **Proprietary** ("All rights reserved") | No | Use the product under its own terms; never copy its code. |
+
+**Rules for "transforming" restricted projects.** Ideas, methods and workflows are not covered by copyright; the exact code and text are. ARO may rebuild a *method* from scratch in its own code ("clean room"): read how it works, close it, then write our own design and implementation without copying files, prompts or text. ARO may not take non-commercial, AGPL or proprietary code or text, change it and ship it. The same applies to training the ARO model: only permissive (MIT/Apache) material goes through the Data Engine's licence gate (`training/data`), with attribution recorded.
+
+## 2. The 25 repositories
+
+| # | Repository | What it is | Licence | Can ARO use the code? |
+|---|---|---|---|---|
+| 1 | anthropics/claude-code | Anthropic's coding agent (CLI) | Proprietary | No (product only) |
+| 2 | anthropics/skills | Agent Skills: folders with a `SKILL.md` (name, when to use, procedure), loaded only when relevant | Apache-2.0 (per README; document skills included) | Yes, with notice |
+| 3 | anthropics/claude-plugins-official | Plugin format: skills + commands + agents + hooks + MCP in one package | Apache-2.0 | Yes, with notice |
+| 4 | anthropics/claude-code-action | Claude on GitHub PRs and issues (mention → answer, review or fix) | MIT | Yes |
+| 5 | anthropics/claude-cookbooks | Recipes: RAG, contextual embeddings, tool use, agent patterns, evals | MIT | Yes |
+| 6 | obra/superpowers | A development method as skills: brainstorm → spec → plan → test-first → verify → review | MIT | Yes |
+| 7 | SuperClaude-Org/SuperClaude_Framework | 30 commands, 20 agents, 7 behaviour modes | MIT | Yes |
+| 8 | github/spec-kit | Spec-driven development: constitution → specify → plan → tasks → implement → converge; also bug-fix and idea-evaluation flows | MIT | Yes |
+| 9 | davila7/claude-code-templates | Catalogue of 1,980+ agents, skills, hooks, commands | MIT (each item may differ) | Yes, check each item |
+| 10 | hesreallyhim/awesome-claude-code | A list of resources | **CC BY-NC-ND 4.0** | **No** (read and follow links only) |
+| 11 | wshobson/agents | 199 agents, 185 skills, 103 commands, one format for many tools | MIT | Yes |
+| 12 | VoltAgent/awesome-claude-code-subagents | 161+ specialist sub-agents | MIT | Yes |
+| 13 | ruvnet/ruflo | Agent "swarms": many agents with shared memory, hooks and a control panel | MIT | Yes |
+| 14 | smtg-ai/claude-squad | Several coding agents at once, each in its own git workspace | **AGPL-3.0** | Ideas only |
+| 15 | thedotmack/claude-mem | A second agent takes notes; the next session starts with a short index of what matters | Apache-2.0 | Yes |
+| 16 | microsoft/playwright-mcp | Browser control for agents through the accessibility tree (no screenshots needed) | Apache-2.0 | Yes |
+| 17 | upstash/context7 | Up-to-date library documentation for coding agents (REST API + MCP) | MIT (client; the hosted API has its own terms) | Client yes; the service needs a key |
+| 18 | oraios/serena | IDE-level code tools for agents (find symbol, references, rename) via language servers | **GPL-3.0** (its SolidLSP part is MIT) | Run as a separate program; SolidLSP part yes |
+| 19 | modelcontextprotocol/servers | Reference MCP servers: fetch, filesystem, git, memory, sequential thinking, time | Apache-2.0 / MIT | Yes |
+| 20 | nizos/tdd-guard | Blocks code changes that skip a failing test first | MIT | Yes |
+| 21 | ccusage/ccusage | Token and cost reports from usage logs | MIT | Yes |
+| 22 | musistudio/claude-code-router | Model gateway: routing rules, fallbacks, key pools, logs, cost | MIT | Yes |
+| 23 | winfunc/opcode | Desktop GUI for Claude Code | **AGPL-3.0** | Ideas only |
+| 24 | siteboon/claudecodeui | Desktop and mobile UI for coding agents | **AGPL-3.0** | Ideas only |
+| 25 | sirmalloc/ccstatusline | Status line: model, tokens, cost | MIT | Yes |
+
+Only #10 is non-commercial. #14, #23 and #24 are AGPL and #18 is GPL: commercial use is allowed, but their code would force ARO to publish its own source, so ARO takes only their ideas. #1 is proprietary.
+
+## 3. What each brings to ARO
+
+### A. ARO Code (the coding agent): the biggest gains
+
+1. **Skills for the agent** (#2, #3, #6, #11, #12).
+   - Procedures written as short `SKILL.md` files, which the agent loads only when the task matches: "debugging", "writing tests", "database migration", "Flutter widget".
+   - ARO's agent already plans, runs tests and asks questions. Skills would give it proven *methods*: Superpowers' systematic debugging, verification before saying "done", and test-driven development.
+   - They suit ARO 1.5 especially well: a small model gains the most from a clear procedure.
+   - MIT and Apache allow porting them with attribution.
+2. **Spec mode for big features** (#8). For large requests, ARO Code first writes a spec (what and why), then a plan, then tasks, then implements and checks the result against the spec. Spec Kit's **idea evaluation** flow also fits the Research Studio as a "Should I build this?" report with a go / check / stop verdict.
+3. **Test-first gate** (#20, #6). An optional switch that makes the agent show a failing test before it may change the code.
+4. **Fresh documentation** (#17). A `lookup_docs` tool calling Context7's API (`/api/v2/libs/search`, `/api/v2/context`). This means fewer invented APIs, the biggest weakness of small models. It needs a free API key, saved as a Supabase secret.
+5. **Specialist experts** (#11, #12, #7). Hundreds of MIT-licensed expert prompts (security reviewer, Flutter, SQL, performance). ARO Code can switch "expert" by task, for example a security pass before opening a pull request.
+6. **Code navigation by meaning** (#18, ideas; SolidLSP is MIT). "Find where this function is used" through a language server in the sandbox, not only text search.
+7. **Check web apps in a real browser** (#16). After changing a web project, the agent opens it in the sandbox and reads the page, which catches broken pages before the pull request.
+8. **ARO on GitHub** (#4). Mention `@aro` in an issue or pull request, and ARO answers, reviews or fixes it, running on the user's own GitHub runner (no cost to ARO). The action calls the existing `aro-agent`.
+9. **Several tasks at once** (#14 and #13, ideas). Run tasks in parallel, each on its own `aro/…` branch. ARO already uses separate branches.
+
+### B. Chat, knowledge and memory
+
+10. **Better document search** (#5, "contextual embeddings"). Before indexing, each passage gets a one-sentence summary of where it sits in its document. Retrieval mistakes drop noticeably, and the Knowledge Base already has vectors and keyword search to combine it with.
+11. **Agent patterns** (#5). "Evaluator-optimizer" (write → check → improve) for the Release Kit and reports, and "orchestrator-workers" for multi-step plans: ARO's job system already runs these shapes.
+12. **Memory across coding sessions** (#15). After each ARO Code task, a short note of what was learned about the repository; the next task starts with that index. ARO already stores *episodes* (lessons); this adds a repository summary.
+13. **MCP: connect any tool** (#19, #16, #17). MCP is the standard way agents use outside tools.
+    - *As a client*, ARO could connect a user's MCP servers (Notion, Figma, databases) to chat and ARO Code.
+    - *As a server*, ARO could let other agents read the user's Library and start ARO jobs.
+
+### C. Running the platform
+
+14. **Gateway features** (#22). Per-scenario routing (long context → a long-context model; background jobs → the cheapest model), API key pools and a request log. `ai-router` already has routing, fallback and cost logging; this adds scenarios and key rotation.
+15. **Usage you can see** (#21, #25). A user-facing page and in-app meter: what each chat, job and task cost in credits, today and this month.
+
+### D. Product and business
+
+16. **A marketplace of Skills and Kits** (#3, #9, #11). Kits (Release Kit, Game Asset Kit, App Kit) packaged in one format, so creators can publish their own and earn a share. Chat apps don't offer this.
+17. **Modes in chat** (#7). "Brainstorm", "Teach me", "Short answers": behaviour modes as one tap in the composer.
+
+### E. Training ARO's own model
+
+- Permissive skill and prompt text (#2, #6, #11, #12) can become **training material for ARO Code**. ARO's agent solves practice tasks while following those procedures; the good runs (tests pass, reviewer agrees) become fine-tuning data for a better ARO Code adapter.
+- Licences and attribution are recorded in the Data Engine manifest.
+- Nothing from #1, #10, #14, #18, #23 or #24 enters training data.
+
+## 4. Recommended order (free first)
+
+| Step | What | Cost |
+|---|---|---|
+| 1 | **Skills for ARO Code.** A `skills/` folder of `SKILL.md` files, a matcher, and the agent loads the relevant ones. Port Superpowers' debugging, verification and test-driven skills (MIT, with notice). | Free |
+| 2 | **Spec mode** in ARO Code, and **"Should I build this?"** in the Research Studio (ideas from Spec Kit). | Free |
+| 3 | **Contextual retrieval** for the Knowledge Base. | Free (one extra model call per passage when a document is added) |
+| 4 | **ARO on GitHub** (`@aro` in issues and pull requests) | Free (runs on the user's runner) |
+| 5 | **Docs lookup** via Context7 | Free key needed (owner adds it) |
+| 6 | **MCP client** (connect tools by URL) | Free |
+| 7 | **Specialist experts** for ARO Code | Free |
+| 8 | Usage page, chat modes | Free |
+| 9 | Browser checks, parallel tasks, marketplace, training from agent runs | Later; some need the sandbox or GPU |
+
+Attribution for anything ported goes in `THIRD_PARTY_NOTICES.md` (name, licence, copyright line, link).
