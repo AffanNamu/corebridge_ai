@@ -1,0 +1,261 @@
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../../core/di/providers.dart';
+import '../../core/theme/app_theme.dart';
+import '../../domain/entities/aro_job.dart';
+import 'asset_widgets.dart';
+
+/// A plan ARO proposed in chat (an ```aro-plan block): approve it, watch it run, open the result.
+class PlanCard extends ConsumerStatefulWidget {
+  final String planId;
+
+  /// Cancels the plan and answers the request in chat instead (null: not offered).
+  final VoidCallback? onAnswerInChat;
+  const PlanCard({super.key, required this.planId, this.onAnswerInChat});
+
+  @override
+  ConsumerState<PlanCard> createState() => _PlanCardState();
+}
+
+class _PlanCardState extends ConsumerState<PlanCard> {
+  AroPlan? _plan;
+  String? _error;
+  bool _busy = false;
+  Timer? _timer;
+  final _started = DateTime.now();
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
+  }
+
+  Future<void> _load() async {
+    try {
+      final plan = await ref.read(jobsClientProvider).getPlan(widget.planId);
+      if (!mounted) return;
+      setState(() {
+        _plan = plan;
+        _error = null;
+      });
+      _schedule(plan);
+    } catch (e) {
+      if (mounted) setState(() => _error = _clean(e));
+    }
+  }
+
+  /// Polls while the plan runs: every 3 s, then every 8 s after two minutes.
+  void _schedule(AroPlan plan) {
+    _timer?.cancel();
+    if (!plan.isRunning) return;
+    final slow = DateTime.now().difference(_started) > const Duration(minutes: 2);
+    _timer = Timer(Duration(seconds: slow ? 8 : 3), _load);
+  }
+
+  static String _clean(Object e) => e.toString().replaceFirst(RegExp(r'^\w+(Exception|Error): '), '');
+
+  Future<void> _act(Future<AroPlan> Function() step) async {
+    setState(() => _busy = true);
+    try {
+      final plan = await step();
+      if (!mounted) return;
+      setState(() => _plan = plan);
+      _schedule(plan);
+    } catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(_clean(e))));
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _openResult(AroJob job) async {
+    try {
+      final asset = await ref.read(assetsClientProvider).getAsset(job.assetId!);
+      if (mounted) await showAssetSheet(context, ref, asset);
+    } catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text("Couldn't open the result: ${_clean(e)}")));
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final plan = _plan;
+    if (plan == null) {
+      return _Frame(
+        child: _error == null
+            ? const Padding(padding: EdgeInsets.all(12), child: Center(child: SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2))))
+            : Row(children: [
+                Expanded(child: Text("Couldn't load the plan: $_error", style: const TextStyle(color: AppColors.textSecondary))),
+                TextButton(onPressed: _load, child: const Text('Retry')),
+              ]),
+      );
+    }
+    final jobs = ref.read(jobsClientProvider);
+    return PlanCardView(
+      plan: plan,
+      busy: _busy,
+      onApprove: () => _act(() => jobs.approvePlan(plan.id)),
+      onCancel: () => _act(() => jobs.cancelPlan(plan.id)),
+      onAnswerInChat: widget.onAnswerInChat == null
+          ? null
+          : () async {
+              await _act(() => jobs.cancelPlan(plan.id));
+              widget.onAnswerInChat!();
+            },
+      onOpenResult: _openResult,
+    );
+  }
+}
+
+class _Frame extends StatelessWidget {
+  final Widget child;
+  const _Frame({required this.child});
+
+  @override
+  Widget build(BuildContext context) => Container(
+        margin: const EdgeInsets.symmetric(vertical: 6),
+        padding: const EdgeInsets.all(14),
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(AppRadii.lg),
+          border: Border.all(color: AppColors.accentPurple.withValues(alpha: 0.5)),
+          gradient: LinearGradient(colors: [AppColors.accentPurple.withValues(alpha: 0.16), AppColors.surface.withValues(alpha: 0.9)]),
+        ),
+        child: child,
+      );
+}
+
+/// The plan card itself (no network), so it can be tested.
+class PlanCardView extends StatelessWidget {
+  final AroPlan plan;
+  final bool busy;
+  final VoidCallback onApprove;
+  final VoidCallback onCancel;
+  final VoidCallback? onAnswerInChat;
+  final void Function(AroJob job) onOpenResult;
+
+  const PlanCardView({
+    super.key,
+    required this.plan,
+    this.busy = false,
+    required this.onApprove,
+    required this.onCancel,
+    this.onAnswerInChat,
+    required this.onOpenResult,
+  });
+
+  Widget _stateIcon(AroJob job) => switch (job.state) {
+        JobState.completed => const Icon(Icons.check_circle_rounded, color: AppColors.success, size: 20),
+        JobState.failed => const Icon(Icons.error_rounded, color: Colors.redAccent, size: 20),
+        JobState.cancelled => const Icon(Icons.cancel_rounded, color: AppColors.textMuted, size: 20),
+        JobState.waitingForUserApproval || JobState.waitingForDependency || JobState.queued =>
+          const Icon(Icons.radio_button_unchecked_rounded, color: AppColors.textMuted, size: 20),
+        _ => const SizedBox(width: 20, height: 20, child: Padding(padding: EdgeInsets.all(2), child: CircularProgressIndicator(strokeWidth: 2))),
+      };
+
+  @override
+  Widget build(BuildContext context) {
+    final running = plan.isRunning;
+    final cancelled = plan.state == 'cancelled' || (plan.jobs.isNotEmpty && plan.jobs.every((j) => j.state == JobState.cancelled));
+    final headline = plan.isProposed
+        ? 'Plan · waiting for your approval'
+        : cancelled
+            ? 'Plan · cancelled'
+            : running
+                ? 'Working in the background · ${(plan.progress * 100).round()}%'
+                : plan.jobs.any((j) => j.state == JobState.failed)
+                    ? 'Plan · finished with a problem'
+                    : 'Plan · done';
+    return _Frame(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              const Icon(Icons.auto_awesome_rounded, color: AppColors.accentViolet, size: 18),
+              const SizedBox(width: 8),
+              Expanded(child: Text(headline, style: const TextStyle(color: AppColors.textSecondary, fontSize: 12.5, fontWeight: FontWeight.w600))),
+              Text(plan.totalCredits == 0 ? 'Free' : '${plan.totalCredits} credits', style: const TextStyle(color: AppColors.textMuted, fontSize: 12)),
+            ],
+          ),
+          const SizedBox(height: 6),
+          Text(plan.title, style: const TextStyle(color: AppColors.textPrimary, fontSize: 15.5, fontWeight: FontWeight.w700)),
+          if (plan.summary.isNotEmpty) ...[
+            const SizedBox(height: 4),
+            Text(plan.summary, style: const TextStyle(color: AppColors.textSecondary, fontSize: 13, height: 1.35)),
+          ],
+          if (running) ...[
+            const SizedBox(height: 10),
+            ClipRRect(
+              borderRadius: BorderRadius.circular(4),
+              child: LinearProgressIndicator(value: plan.progress.clamp(0.02, 1.0), minHeight: 6, backgroundColor: AppColors.border),
+            ),
+          ],
+          const SizedBox(height: 8),
+          for (final job in plan.jobs)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 5),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  _stateIcon(job),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(job.title, style: const TextStyle(color: AppColors.textPrimary, fontSize: 13.5)),
+                        if (job.state != JobState.waitingForUserApproval)
+                          Text(job.statusLine,
+                              style: TextStyle(color: job.state == JobState.failed ? Colors.redAccent : AppColors.textMuted, fontSize: 12)),
+                      ],
+                    ),
+                  ),
+                  if (job.state == JobState.completed && job.assetId != null)
+                    TextButton(onPressed: () => onOpenResult(job), child: const Text('Open result')),
+                ],
+              ),
+            ),
+          for (final note in plan.notes)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 5),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Icon(Icons.lock_clock_rounded, color: AppColors.textMuted, size: 20),
+                  const SizedBox(width: 10),
+                  Expanded(child: Text(note, style: const TextStyle(color: AppColors.textMuted, fontSize: 13, fontStyle: FontStyle.italic))),
+                ],
+              ),
+            ),
+          if (plan.isProposed) ...[
+            const SizedBox(height: 10),
+            Wrap(
+              spacing: 8,
+              runSpacing: 6,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                FilledButton.icon(
+                  onPressed: busy ? null : onApprove,
+                  icon: busy ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)) : const Icon(Icons.play_arrow_rounded, size: 18),
+                  label: const Text('Approve'),
+                ),
+                OutlinedButton(onPressed: busy ? null : onCancel, child: const Text('Cancel')),
+                if (onAnswerInChat != null) TextButton(onPressed: busy ? null : onAnswerInChat, child: const Text('Answer in chat instead')),
+              ],
+            ),
+          ] else if (running)
+            Align(alignment: Alignment.centerRight, child: TextButton(onPressed: busy ? null : onCancel, child: const Text('Cancel'))),
+        ],
+      ),
+    );
+  }
+}

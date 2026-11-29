@@ -1,0 +1,193 @@
+// aro-jobs: background jobs (docs/ARO_PLATFORM_PLAN.md Phase 3).
+//
+// POST JSON { action, ... } with the user's Firebase ID token:
+//   engines                                    → { engines }  (what can run as a job)
+//   plan_get      { plan_id }                  → { plan }     (also nudges its jobs forward)
+//   plan_approve  { plan_id }                  → { plan }     (reserves credits, starts the jobs)
+//   plan_cancel   { plan_id }                  → { plan }
+//   job_submit    { engine, title?, input, project_id?, conversation_id? }  → { plan }  (started at once)
+//   job_list      { conversation_id?, active?, limit? }  → { jobs }
+//   job_get       { id }                       → { job }      (with its events)
+//   job_cancel    { id }                       → { job }
+//
+// POST { action: "tick" } with header x-aro-tick-token (the scheduler, every minute):
+//   fails jobs past their deadline, then runs what is waiting  → { expired, ran }
+//
+// Jobs run inside this function, after the response, step by step with a
+// lease (see runner.ts). Watching a plan (plan_get) or the tick moves them on.
+
+import { aroEndpoints } from '../_shared/aro.ts';
+import { gate, logUsage } from '../_shared/cost.ts';
+import type { Db } from '../_shared/db.ts';
+import { dbFromEnv } from '../_shared/db.ts';
+import type { VerifiedUser } from '../_shared/firebase-auth.ts';
+import { CORS_HEADERS, errorResponse, jsonResponse } from '../_shared/http.ts';
+import { type JobContext, type JobEngine, LIVE_ENGINES } from './engines.ts';
+import { runJobs } from './runner.ts';
+
+export interface JobsDeps {
+  verify: (req: Request) => Promise<VerifiedUser | null>;
+  env?: (name: string) => string | undefined;
+  fetchImpl?: typeof fetch;
+  db?: Db | null;
+  /** Keeps work going after the response (EdgeRuntime.waitUntil); tests collect the promises. */
+  background?: (p: Promise<unknown>) => void;
+  engines?: Record<string, JobEngine>;
+  /** Override the model endpoints (tests). */
+  endpointsFor?: (engine: JobEngine) => ReturnType<typeof aroEndpoints>;
+  now?: () => number;
+}
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+/** How long one invocation may run jobs (the free plan stops functions at 150 s). */
+const DEFAULT_BUDGET_MS = 140_000;
+const ACTIVE = new Set(['queued', 'planning', 'running', 'processing', 'reviewing']);
+
+class BadRequest extends Error {}
+
+function result(out: any, status404 = ['Plan not found.', 'Job not found.']): Response {
+  if (out && typeof out === 'object' && 'error' in out) return errorResponse(String(out.error), status404.includes(out.error) ? 404 : 400);
+  return jsonResponse(out);
+}
+
+export async function handleRequest(req: Request, deps: JobsDeps): Promise<Response> {
+  if (req.method === 'OPTIONS') return new Response(null, { headers: CORS_HEADERS });
+  if (req.method !== 'POST') return errorResponse('Method not allowed', 405);
+  let body: any;
+  try {
+    body = await req.clone().json();
+  } catch {
+    return errorResponse('Invalid JSON body', 400);
+  }
+  const env = deps.env ?? ((name: string) => Deno.env.get(name));
+  const db = deps.db === undefined ? dbFromEnv(env) : deps.db;
+  if (!db) return errorResponse("Background jobs aren't set up on the server yet.", 503);
+  const engines = deps.engines ?? LIVE_ENGINES;
+  const now = deps.now ?? Date.now;
+  const budget = Number(env('ARO_JOBS_BUDGET_MS')) || DEFAULT_BUDGET_MS;
+
+  const runnerFor = (started: number) => ({
+    db,
+    engines,
+    now,
+    deadline: started + budget,
+    context: (job: { id: string; userId: string; engine: string }, timeLeft: () => number): JobContext => {
+      const engine = engines[job.engine];
+      return {
+        endpoints: deps.endpointsFor ? deps.endpointsFor(engine) : aroEndpoints('text', engine?.aroModel ?? 'aro-1.5', env),
+        web: { env, fetchImpl: deps.fetchImpl },
+        fetchImpl: deps.fetchImpl,
+        timeLeft,
+        onUsage: (u) => {
+          logUsage(db, {
+            traceId: job.id, userId: job.userId, surface: 'job', provider: 'aro', model: u.model, servedBy: u.servedBy,
+            aroModel: engine?.aroModel ?? 'aro-1.5', usage: { input: u.input ?? 0, output: u.output ?? 0 }, latencyMs: u.latencyMs,
+          }, env, deps.fetchImpl);
+        },
+      };
+    },
+  });
+  /** Moves these jobs forward after the response (or right away in tests without background). */
+  const kick = (jobs: { id: string; state: string }[]) => {
+    const ids = jobs.filter((j) => ACTIVE.has(j.state)).map((j) => j.id);
+    if (!ids.length || !deps.background) return;
+    deps.background(runJobs(runnerFor(now()), ids, { thenAny: true }).catch((e) => console.error('job runner failed:', e)));
+  };
+
+  // ------------------------------------------------------- scheduled tick
+  if (body?.action === 'tick') {
+    const token = req.headers.get('x-aro-tick-token') ?? '';
+    if (!(await db.rpc<boolean>('aro_jobs_tick_ok', { p_token: token }))) return errorResponse('Unauthorized', 401);
+    const expired = await db.rpc<number>('aro_jobs_expire', {});
+    const ids = (await db.rpc<string[]>('aro_jobs_runnable', { p_limit: 5 })) ?? [];
+    // The scheduler doesn't wait for the answer: run in the background and reply at once.
+    if (deps.background) {
+      if (ids.length) deps.background(runJobs(runnerFor(now()), ids, { thenAny: true }).catch((e) => console.error('job tick failed:', e)));
+      return jsonResponse({ expired, started: ids.length });
+    }
+    const ran = await runJobs(runnerFor(now()), ids, { thenAny: true });
+    return jsonResponse({ expired, ran });
+  }
+
+  const user = await deps.verify(req);
+  if (!user) return errorResponse('Unauthorized', 401);
+  const uid = user.uid;
+  const uuid = (v: unknown, what: string) => {
+    if (typeof v !== 'string' || !UUID.test(v)) throw new BadRequest(`Invalid ${what}.`);
+    return v;
+  };
+
+  try {
+    switch (body?.action) {
+      case 'engines':
+        return jsonResponse({ engines: await db.rpc('aro_engine_list', {}) });
+
+      case 'plan_get': {
+        const plan = await db.rpc<any>('aro_job_plan_get', { p_user: uid, p_plan: uuid(body.plan_id, 'plan id') });
+        if (!plan) return errorResponse('Plan not found.', 404);
+        kick(plan.jobs ?? []);
+        return jsonResponse({ plan });
+      }
+      case 'plan_approve': {
+        const planId = uuid(body.plan_id, 'plan id');
+        const limits = await gate(db, uid, true);
+        if (!limits.allowed) {
+          return errorResponse(limits.reason === 'budget_exceeded'
+            ? "ARO's daily budget is used up. Try again tomorrow."
+            : `Too many requests. Try again in ${limits.retry_after_s ?? 60} seconds.`, 429);
+        }
+        const out = await db.rpc<any>('aro_job_plan_approve', { p_user: uid, p_plan: planId });
+        if (out?.plan) kick(out.plan.jobs ?? []);
+        return result(out);
+      }
+      case 'plan_cancel':
+        return result(await db.rpc('aro_job_plan_cancel', { p_user: uid, p_plan: uuid(body.plan_id, 'plan id') }));
+
+      case 'job_submit': {
+        const engine = engines[String(body.engine ?? '')];
+        if (!engine) throw new BadRequest('That kind of job is not available.');
+        const input = body.input && typeof body.input === 'object' && !Array.isArray(body.input) ? body.input : {};
+        if (JSON.stringify(input).length > 20_000) throw new BadRequest('The request is too long.');
+        const problem = engine.validate(input);
+        if (problem) throw new BadRequest(problem);
+        if (body.project_id) uuid(body.project_id, 'project id');
+        const limits = await gate(db, uid, true);
+        if (!limits.allowed) return errorResponse('Too many requests right now. Try again in a minute.', 429);
+        const title = typeof body.title === 'string' && body.title.trim() ? body.title.trim().slice(0, 200) : undefined;
+        const out = await db.rpc<any>('aro_job_plan_create', {
+          p_user: uid,
+          p_plan: {
+            title: title ?? 'Job', conversation_id: typeof body.conversation_id === 'string' ? body.conversation_id : null,
+            project_id: body.project_id || null, jobs: [{ engine: engine.id, title, input }],
+          },
+          p_approve: true,
+        });
+        if (out?.plan) kick(out.plan.jobs ?? []);
+        return result(out);
+      }
+      case 'job_list': {
+        const filter: Record<string, unknown> = {};
+        if (typeof body.conversation_id === 'string' && body.conversation_id) filter.conversation_id = body.conversation_id;
+        if (body.active === true) filter.active = true;
+        if (Number.isInteger(body.limit)) filter.limit = body.limit;
+        const jobs = await db.rpc<any[]>('aro_job_list', { p_user: uid, p_filter: filter });
+        kick((jobs ?? []).slice(0, 5));
+        return jsonResponse({ jobs });
+      }
+      case 'job_get': {
+        const job = await db.rpc<any>('aro_job_get', { p_user: uid, p_job: uuid(body.id, 'job id') });
+        if (!job) return errorResponse('Job not found.', 404);
+        kick([job]);
+        return jsonResponse({ job });
+      }
+      case 'job_cancel':
+        return result(await db.rpc('aro_job_cancel', { p_user: uid, p_job: uuid(body.id, 'job id') }));
+      default:
+        return errorResponse('Unknown action.', 400);
+    }
+  } catch (err) {
+    if (err instanceof BadRequest) return errorResponse(err.message, 400);
+    console.error('aro-jobs failed:', err instanceof Error ? err.message : err);
+    return errorResponse('Something went wrong. Try again.', 500);
+  }
+}

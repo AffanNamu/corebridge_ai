@@ -45,6 +45,7 @@ import { extractMemories, hasMemoryCue, kindOf, memoryBlock, MEMORY_OFF_NOTE, pa
 import { condenseConversation } from '../_shared/summary.ts';
 import { helpBlock, matchHelp, type Overview } from '../_shared/aro_help.ts';
 import { verificationMarkdown, verifyAnswer, worthVerifying } from '../_shared/verify.ts';
+import { planBlock, proposePlan, stripPlanBlocks } from '../_shared/orchestrator.ts';
 import { type Db, dbFromEnv } from '../_shared/db.ts';
 import {
   LANGUAGE_RULES,
@@ -138,8 +139,12 @@ export async function handleRequest(req: Request, deps: RouterDeps): Promise<Res
     }
   }
 
-  const messages = parseMessages(body.messages);
-  if (typeof messages === 'string') return errorResponse(messages, 400);
+  const parsed = parseMessages(body.messages);
+  if (typeof parsed === 'string') return errorResponse(parsed, 400);
+  // Plan cards from earlier turns are app widgets, not words: the model sees a short note instead.
+  const messages: ChatMessage[] = parsed.map((m) =>
+    m.role === 'assistant' && typeof m.content === 'string' && m.content.includes('```aro-plan') ? { ...m, content: stripPlanBlocks(m.content) } : m
+  );
 
   // Rate limits for every provider; the GPU budget only for ARO's own models.
   let limits: GateResult;
@@ -291,6 +296,34 @@ export async function handleRequest(req: Request, deps: RouterDeps): Promise<Res
   const logBase = {
     traceId, userId: user.uid, surface: 'chat' as const, provider, aroModel: aro?.aroModel,
   };
+
+  // Orchestrator: requests that need background work get a plan to approve instead of an answer.
+  const proposal = aro && db && !strict && body.orchestrate !== false ? proposePlan(lastUserText) : null;
+  if (proposal) {
+    const created = await db!.rpc<{ plan?: { id: string }; error?: string }>('aro_job_plan_create', {
+      p_user: user.uid,
+      p_plan: {
+        title: proposal.title, summary: proposal.summary, notes: proposal.notes, jobs: proposal.jobs,
+        conversation_id: typeof body.conversationId === 'string' ? body.conversationId.slice(0, 128) : null,
+      },
+      p_approve: false,
+    }).catch((e) => (console.warn('plan creation failed', e), null));
+    if (created?.plan) {
+      // No model ran: the request is given back.
+      await refund(db!, user.uid, aro!.aroModel, aro!.authorization.via).catch((e) => console.error('ai-router: refund failed', e));
+      metaExtra.plan = created.plan.id;
+      const planStream = new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(sseFrame({ meta: { servedBy: 'aro', model: 'orchestrator', ...metaExtra } }));
+          controller.enqueue(sseFrame({ plan: created.plan }));
+          controller.enqueue(sseFrame({ delta: proposal.intro + planBlock(created.plan!.id) }));
+          controller.enqueue(SSE_DONE);
+          controller.close();
+        },
+      });
+      return new Response(planStream, { headers: SSE_HEADERS });
+    }
+  }
 
   const stream = new ReadableStream<Uint8Array>({
     async start(controller) {

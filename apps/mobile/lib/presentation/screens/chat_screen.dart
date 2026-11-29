@@ -123,7 +123,16 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     return '${oneLine.substring(0, 48).trim()}…';
   }
 
-  Future<void> _send(String text, List<ChatAttachment> attachments) async {
+  /// The plan card at [index] was declined: ask the same question again, answered in chat.
+  void _answerInChat(int index) {
+    final question = _messages.take(index).lastWhere((m) => m.role == MessageRole.user, orElse: () => _messages[index]);
+    if (question.role == MessageRole.user && question.content.trim().isNotEmpty) {
+      _send(question.content, const [], orchestrate: false);
+    }
+  }
+
+  /// [orchestrate] false: answer in chat even when the request could be a background plan.
+  Future<void> _send(String text, List<ChatAttachment> attachments, {bool orchestrate = true}) async {
     if (text.trim().isEmpty && attachments.isEmpty) return;
     if (_isSending) return;
 
@@ -211,6 +220,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
         webSearch: webSearch,
         knowledgeOnly: knowledgeOnly,
         verify: verify,
+        orchestrate: orchestrate,
         cancelToken: cancelToken,
       )) {
         final index = _messages.indexWhere((m) => m.id == placeholderId);
@@ -433,6 +443,9 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                                   return ChatMessageBubble(
                                     message: message,
                                     isError: isError,
+                                    onAnswerInChat: message.role == MessageRole.assistant && message.content.contains('```aro-plan')
+                                        ? () => _answerInChat(index)
+                                        : null,
                                     onRewrite: (!isError && message.role == MessageRole.assistant && !message.isStreaming)
                                         ? () => _rewrite(message)
                                         : null,

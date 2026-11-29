@@ -6,8 +6,12 @@ import '../../core/di/providers.dart';
 import '../../core/providers/conversation_provider.dart';
 import '../../core/theme/app_theme.dart';
 import '../../domain/entities/agent_session.dart';
+import '../../domain/entities/aro_job.dart';
+import '../widgets/asset_widgets.dart';
 import '../../domain/entities/conversation_entity.dart';
 import '../widgets/geo_mesh_background.dart';
+
+enum HistoryTab { chats, tasks, jobs }
 
 class HistoryScreen extends ConsumerStatefulWidget {
   const HistoryScreen({super.key});
@@ -20,8 +24,12 @@ class _HistoryScreenState extends ConsumerState<HistoryScreen> {
   final _searchController = TextEditingController();
   String _query = '';
 
-  /// false: chats, true: ARO Code tasks (every connected repo).
-  bool _showTasks = false;
+  /// Which history: chats, ARO Code tasks (every connected repo) or background jobs.
+  HistoryTab _tab = HistoryTab.chats;
+  bool get _showTasks => _tab == HistoryTab.tasks;
+  late Future<List<AroJob>> _jobs = _loadJobs();
+
+  Future<List<AroJob>> _loadJobs() => ref.read(jobsClientProvider).listJobs(limit: 100);
 
   @override
   void dispose() {
@@ -109,7 +117,7 @@ class _HistoryScreenState extends ConsumerState<HistoryScreen> {
       body: Stack(
         children: [
           const Positioned.fill(child: GeoMeshBackground()),
-          if (_showTasks) _buildTasks(ownerId) else StreamBuilder<List<ConversationEntity>>(
+          if (_tab == HistoryTab.jobs) _buildJobs() else if (_showTasks) _buildTasks(ownerId) else StreamBuilder<List<ConversationEntity>>(
             stream: conversationsStream,
             builder: (context, snapshot) {
               final isLoading = snapshot.connectionState == ConnectionState.waiting;
@@ -222,13 +230,18 @@ class _HistoryScreenState extends ConsumerState<HistoryScreen> {
           _searchField(),
           Padding(
             padding: const EdgeInsets.fromLTRB(24, 0, 24, 16),
-            child: SegmentedButton<bool>(
+            child: SegmentedButton<HistoryTab>(
+              showSelectedIcon: false,
               segments: const [
-                ButtonSegment(value: false, icon: Icon(Icons.chat_bubble_outline_rounded, size: 16), label: Text('Chats')),
-                ButtonSegment(value: true, icon: Icon(Icons.code_rounded, size: 16), label: Text('Code tasks')),
+                ButtonSegment(value: HistoryTab.chats, icon: Icon(Icons.chat_bubble_outline_rounded, size: 16), label: Text('Chats')),
+                ButtonSegment(value: HistoryTab.tasks, icon: Icon(Icons.code_rounded, size: 16), label: Text('Code')),
+                ButtonSegment(value: HistoryTab.jobs, icon: Icon(Icons.auto_awesome_rounded, size: 16), label: Text('Jobs')),
               ],
-              selected: {_showTasks},
-              onSelectionChanged: (v) => setState(() => _showTasks = v.first),
+              selected: {_tab},
+              onSelectionChanged: (v) => setState(() {
+                _tab = v.first;
+                if (_tab == HistoryTab.jobs) _jobs = _loadJobs();
+              }),
             ),
           ),
         ],
@@ -257,7 +270,7 @@ class _HistoryScreenState extends ConsumerState<HistoryScreen> {
                   onChanged: (value) => setState(() => _query = value),
                   style: const TextStyle(color: AppColors.textPrimary),
                   decoration: InputDecoration(
-                    hintText: _showTasks ? 'Search tasks or repos...' : 'Search conversations...',
+                    hintText: switch (_tab) { HistoryTab.tasks => 'Search tasks or repos...', HistoryTab.jobs => 'Search jobs...', _ => 'Search conversations...' },
                     hintStyle: TextStyle(color: AppColors.textMuted, fontSize: 14),
                     border: InputBorder.none,
                     isDense: true,
@@ -344,6 +357,84 @@ class _HistoryScreenState extends ConsumerState<HistoryScreen> {
         return CustomScrollView(slivers: [_buildHeader(), _buildSearchBar(), body, const SliverToBoxAdapter(child: SizedBox(height: 40))]);
       },
     );
+  }
+
+  /// Background jobs (research reports, documents…), newest first.
+  Widget _buildJobs() {
+    return FutureBuilder<List<AroJob>>(
+      future: _jobs,
+      builder: (context, snapshot) {
+        final q = _query.trim().toLowerCase();
+        final jobs = (snapshot.data ?? const <AroJob>[]).where((j) => q.isEmpty || j.title.toLowerCase().contains(q)).toList();
+        final Widget body;
+        if (snapshot.hasError) {
+          body = SliverFillRemaining(
+            child: Center(
+              child: Padding(
+                padding: const EdgeInsets.all(24),
+                child: Text('Could not load jobs: ${snapshot.error}', style: const TextStyle(color: Colors.redAccent), textAlign: TextAlign.center),
+              ),
+            ),
+          );
+        } else if (snapshot.connectionState == ConnectionState.waiting) {
+          body = const SliverFillRemaining(child: Center(child: CircularProgressIndicator(color: AppColors.accentBlue)));
+        } else if (jobs.isEmpty) {
+          body = SliverFillRemaining(
+            hasScrollBody: false,
+            child: Center(
+              child: Padding(
+                padding: const EdgeInsets.all(32),
+                child: Text(
+                  q.isEmpty ? 'No background jobs yet. Ask ARO for a research report, or to make a song or a video, and approve the plan.' : 'No results for "$_query"',
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(color: AppColors.textMuted),
+                ),
+              ),
+            ),
+          );
+        } else {
+          body = SliverList(
+            delegate: SliverChildListDelegate([
+              for (final j in jobs)
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 6),
+                  child: JobHistoryCard(
+                    job: j,
+                    timeLabel: j.createdAt == null ? '' : _timeLabel(j.createdAt!),
+                    onTap: j.assetId == null ? null : () => _openJobResult(j),
+                    onCancel: j.state.isTerminal ? null : () => _cancelJob(j),
+                  ),
+                ),
+            ]),
+          );
+        }
+        return RefreshIndicator(
+          onRefresh: () async {
+            setState(() => _jobs = _loadJobs());
+            await _jobs.catchError((_) => <AroJob>[]);
+          },
+          child: CustomScrollView(slivers: [_buildHeader(), _buildSearchBar(), body, const SliverToBoxAdapter(child: SizedBox(height: 40))]),
+        );
+      },
+    );
+  }
+
+  Future<void> _openJobResult(AroJob job) async {
+    try {
+      final asset = await ref.read(assetsClientProvider).getAsset(job.assetId!);
+      if (mounted) await showAssetSheet(context, ref, asset);
+    } catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text("Couldn't open the result: $e")));
+    }
+  }
+
+  Future<void> _cancelJob(AroJob job) async {
+    try {
+      await ref.read(jobsClientProvider).cancelJob(job.id);
+      setState(() => _jobs = _loadJobs());
+    } catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text("Couldn't cancel: $e")));
+    }
   }
 
   void _confirmDeleteTask(AgentSession task) {
@@ -624,6 +715,61 @@ class TaskHistoryCard extends StatelessWidget {
                 ),
               ],
             ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// One background job in History: title, status (or its error) and time.
+class JobHistoryCard extends StatelessWidget {
+  final AroJob job;
+  final String timeLabel;
+  final VoidCallback? onTap;
+  final VoidCallback? onCancel;
+  const JobHistoryCard({super.key, required this.job, required this.timeLabel, this.onTap, this.onCancel});
+
+  @override
+  Widget build(BuildContext context) {
+    final color = switch (job.state) {
+      JobState.completed => AppColors.success,
+      JobState.failed => Colors.redAccent,
+      JobState.cancelled => AppColors.textMuted,
+      _ => AppColors.accentViolet,
+    };
+    return Material(
+      color: AppColors.surface,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(AppRadii.lg), side: const BorderSide(color: AppColors.border)),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(AppRadii.lg),
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Row(
+            children: [
+              Icon(job.state == JobState.completed ? Icons.check_circle_rounded : job.state.isTerminal ? Icons.error_outline_rounded : Icons.autorenew_rounded,
+                  color: color),
+              const SizedBox(width: 14),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(job.title, maxLines: 1, overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(color: Colors.white, fontSize: 15, fontWeight: FontWeight.w600)),
+                    const SizedBox(height: 4),
+                    Text([job.statusLine, if (timeLabel.isNotEmpty) timeLabel].join(' · '), maxLines: 2, overflow: TextOverflow.ellipsis,
+                        style: TextStyle(color: job.state == JobState.failed ? Colors.redAccent : AppColors.textMuted, fontSize: 12)),
+                    if (job.state.isActive) ...[
+                      const SizedBox(height: 8),
+                      LinearProgressIndicator(value: job.progress.clamp(0.02, 1.0), minHeight: 4, backgroundColor: AppColors.border),
+                    ],
+                  ],
+                ),
+              ),
+              if (onCancel != null) TextButton(onPressed: onCancel, child: const Text('Cancel'))
+              else if (onTap != null) const Icon(Icons.chevron_right_rounded, color: AppColors.textMuted),
+            ],
           ),
         ),
       ),

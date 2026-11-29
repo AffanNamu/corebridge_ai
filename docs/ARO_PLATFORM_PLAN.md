@@ -374,6 +374,15 @@ tiers and scale-to-zero endpoints. Phase 5 engines cost per use and need your ap
 
 ### Phase 3 — Jobs and the orchestrator (free)
 
+**Progress:** 3.1–3.5 done and deployed (migrations `20261202000000_aro_jobs` and `20261202000100_aro_jobs_schedule`, the `aro-jobs` function, and the updated `ai-router`).
+- **Jobs:** plans, jobs, dependencies, events and engines in Postgres. Leases let several runners work without doing the same job twice. A failed step is retried (up to `max_attempts`); credits are reserved when a plan is approved and returned when it fails or is cancelled; jobs past their deadline are stopped.
+- **Runner:** runs inside `aro-jobs` after it replies (`EdgeRuntime.waitUntil`), one step at a time within the function's time limit, saving progress after each step. Watching a plan moves it on, and a pg_cron tick every minute resumes waiting jobs (free; its run log is trimmed daily).
+- **Engines:** `research.report` (plan → web search → cited report → ARO Verified check) and `text.document` (articles, essays, lyrics, video scripts, outlines). Results become Library assets.
+- **Orchestrator v1 (rule-based):** in chat, a research report, "make a song" or "make a video" becomes a plan card to approve. Steps that need Studios not built yet are listed as "coming soon", never faked, and "Answer in chat instead" is always offered.
+- **App:** live plan cards in chat (approve, cancel, progress, open result) and a Jobs tab in History.
+- **Live check, 2026-11-29:** a real `text.document` job ran on ARO 1.5. The first attempt timed out while the model started up, was retried automatically, then completed and saved its lyrics in the Library.
+- **Not done here:** progress is polled (every 3 s, then every 8 s) instead of pushed with Supabase Realtime, because Realtime needs Supabase sign-in and the app signs in with Firebase. Engine webhooks (for RunPod engines) come with the first paid engine in Phase 5.
+
 | Step | What | Done when |
 |---|---|---|
 | **3.1** | Migration: `jobs`, `job_dependencies`, `job_events`, `engines`, and the transition, claim and credit functions. This ports the 3D Studio's rules. | State-machine tests: illegal transitions refused, credit invariants hold, two concurrent claims → one winner |

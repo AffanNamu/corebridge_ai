@@ -149,7 +149,7 @@ export interface Usage {
 export interface UsageEvent {
   traceId: string;
   userId: string;
-  surface: 'chat' | 'agent';
+  surface: 'chat' | 'agent' | 'job';
   provider: string;
   model: string;
   servedBy: string;

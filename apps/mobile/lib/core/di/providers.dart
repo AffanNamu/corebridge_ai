@@ -24,6 +24,7 @@ import '../../domain/usecases/send_message_usecase.dart';
 import '../network/admin_client.dart';
 import '../network/agent_client.dart';
 import '../network/assets_client.dart';
+import '../network/jobs_client.dart';
 import '../network/knowledge_client.dart';
 import '../network/api_client.dart';
 
@@ -67,6 +68,9 @@ final conversationRepositoryProvider = Provider<ConversationRepository>((ref) {
     ref.watch(firestoreProvider),
     ref.watch(supabaseFunctionsUrlProvider),
   );
+});
+final jobsClientProvider = Provider<JobsClient>((ref) {
+  return JobsClient(ref.watch(supabaseFunctionsUrlProvider));
 });
 final assetsClientProvider = Provider<AssetsClient>((ref) {
   return AssetsClient(ref.watch(supabaseFunctionsUrlProvider));

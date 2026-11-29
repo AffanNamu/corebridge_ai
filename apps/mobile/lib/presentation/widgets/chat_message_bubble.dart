@@ -6,9 +6,23 @@ import 'package:url_launcher/url_launcher.dart';
 import '../../core/theme/app_theme.dart';
 import '../../domain/entities/message_entity.dart';
 import 'artifact_viewer_sheet.dart';
+import 'plan_card.dart';
+
+/// The plan id in an ```aro-plan block, or null.
+String? planIdFrom(String code) {
+  try {
+    final id = (jsonDecode(code.trim()) as Map)['plan_id'];
+    return id is String && RegExp(r'^[0-9a-f-]{36}$').hasMatch(id) ? id : null;
+  } catch (_) {
+    return null;
+  }
+}
 
 class ChatMessageBubble extends StatefulWidget {
   final MessageEntity message;
+
+  /// For an assistant message holding a plan card: answer the request in chat instead.
+  final VoidCallback? onAnswerInChat;
   final bool isError;
   final VoidCallback? onRewrite;
 
@@ -21,6 +35,7 @@ class ChatMessageBubble extends StatefulWidget {
     this.isError = false,
     this.onRewrite,
     this.onRate,
+    this.onAnswerInChat,
   });
 
   @override
@@ -28,7 +43,7 @@ class ChatMessageBubble extends StatefulWidget {
 }
 
 class _ChatMessageBubbleState extends State<ChatMessageBubble> {
-  static final RegExp _codeBlockRegex = RegExp(r'```(\w*)\n([\s\S]*?)```', multiLine: true);
+  static final RegExp _codeBlockRegex = RegExp(r'```([\w-]*)\n([\s\S]*?)```', multiLine: true);
 
   static const int _rawLengthThreshold = 600;
   static const int _rawLineThreshold = 15;
@@ -181,6 +196,13 @@ class _ChatMessageBubbleState extends State<ChatMessageBubble> {
 
       final language = match.group(1)?.trim().isNotEmpty == true ? match.group(1)!.trim() : 'text';
       final code = match.group(2) ?? '';
+      // A plan ARO proposed: shown as a live plan card, not as code.
+      final planId = language == 'aro-plan' ? planIdFrom(code) : null;
+      if (planId != null) {
+        widgets.add(PlanCard(planId: planId, onAnswerInChat: widget.onAnswerInChat));
+        lastEnd = match.end;
+        continue;
+      }
       final lineCount = code.trim().isEmpty ? 0 : code.trim().split('\n').length;
 
       if (lineCount <= 8) {

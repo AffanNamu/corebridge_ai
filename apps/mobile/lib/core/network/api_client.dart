@@ -18,6 +18,8 @@ class AiRouterClient {
     bool webSearch = false,
     bool knowledgeOnly = false,
     bool verify = false,
+    String? conversationId,
+    bool orchestrate = true,
     CancelToken? cancelToken,
   }) async* {
     if (supabaseFunctionsBaseUrl.trim().isEmpty) {
@@ -54,6 +56,8 @@ class AiRouterClient {
         if (webSearch) 'webSearch': true,
         if (knowledgeOnly) 'knowledge': 'strict',
         if (verify) 'verify': true,
+        if (conversationId != null) 'conversationId': conversationId,
+        if (!orchestrate) 'orchestrate': false,
       }));
       request.add(bodyBytes);
 
