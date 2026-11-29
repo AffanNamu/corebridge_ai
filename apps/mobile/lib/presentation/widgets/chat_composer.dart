@@ -299,11 +299,14 @@ class _ChatComposerState extends State<ChatComposer> {
                         tooltip: 'Add files',
                         onPressed: widget.isSending ? null : _showAttachMenu,
                       ),
-                      const Padding(
-                        padding: EdgeInsets.symmetric(horizontal: 4),
-                        child: ModelPickerChip(),
+                      // The chips scroll sideways on narrow phones instead of overflowing.
+                      const Expanded(
+                        child: SingleChildScrollView(
+                          scrollDirection: Axis.horizontal,
+                          padding: EdgeInsets.symmetric(horizontal: 4),
+                          child: ModelPickerChip(),
+                        ),
                       ),
-                      const Spacer(),
                       if (showVoiceControl)
                         _isListening
                             ? _BreathingMicButton(onTap: _toggleVoiceInput)

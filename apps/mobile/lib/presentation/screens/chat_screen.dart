@@ -133,6 +133,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     final thinkingEnabled = selectedModel.supportsThinking && ref.read(thinkingModeEnabledProvider);
     final webSearch = ref.read(webSearchEnabledProvider);
     final knowledgeOnly = ref.read(knowledgeOnlyProvider);
+    final verify = ref.read(verifyAnswersProvider);
 
     if (_conversationId == null) {
       if (_conversationCreation != null) {
@@ -208,6 +209,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
         thinkingEnabled: thinkingEnabled,
         webSearch: webSearch,
         knowledgeOnly: knowledgeOnly,
+        verify: verify,
         cancelToken: cancelToken,
       )) {
         final index = _messages.indexWhere((m) => m.id == placeholderId);

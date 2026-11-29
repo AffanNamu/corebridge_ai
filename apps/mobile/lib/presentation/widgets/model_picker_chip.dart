@@ -12,6 +12,7 @@ class ModelPickerChip extends ConsumerWidget {
     final thinkingEnabled = ref.watch(thinkingModeEnabledProvider);
     final webEnabled = ref.watch(webSearchEnabledProvider);
     final docsOnly = ref.watch(knowledgeOnlyProvider);
+    final verify = ref.watch(verifyAnswersProvider);
 
     return Row(
       mainAxisSize: MainAxisSize.min,
@@ -92,6 +93,14 @@ class ModelPickerChip extends ConsumerWidget {
           enabled: docsOnly,
           tooltip: 'Answer only from your Knowledge Base documents, with citations',
           onTap: () => ref.read(knowledgeOnlyProvider.notifier).state = !docsOnly,
+        ),
+        const SizedBox(width: 6),
+        _ToggleChip(
+          icon: Icons.verified_outlined,
+          label: 'Verify',
+          enabled: verify,
+          tooltip: 'Fact-check the answer against sources and show how confident ARO is',
+          onTap: () => ref.read(verifyAnswersProvider.notifier).state = !verify,
         ),
       ],
     );

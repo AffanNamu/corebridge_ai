@@ -149,6 +149,7 @@ class ConversationRepositoryImpl implements ConversationRepository {
     bool thinkingEnabled = false,
     bool webSearch = false,
     bool knowledgeOnly = false,
+    bool verify = false,
     CancelToken? cancelToken,
   }) {
     // `model` is already vision-capable when there are attachments — see
@@ -167,6 +168,7 @@ class ConversationRepositoryImpl implements ConversationRepository {
       thinkingEnabled: thinkingEnabled,
       webSearch: webSearch,
       knowledgeOnly: knowledgeOnly,
+      verify: verify,
       cancelToken: cancelToken,
     );
   }

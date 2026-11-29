@@ -139,3 +139,16 @@ Each phase builds on the one before and ships independently, with tests.
   - Diagnose first: for bugs, the 2–3 likeliest causes are checked with evidence before the fix, and the user is told which cause it was.
 - **C — built, not launched (needs money):** the persistent workspace server (`infra/workspace/server.py`, per-session Linux users, re-sync only when the branch moves, tested) and the agent's use of it (`WORKSPACE_URL` + `WORKSPACE_TOKEN`, serverless sandbox as the fallback); an optional stronger agent model (`ARO_AGENT_BASE_URL` + `ARO_AGENT_MODEL`, ARO 1.5 as the fallback). Costs and launch steps: `infra/workspace/README.md`. FlashBoot couldn't be enabled on the sandbox: the account's plan allows 3 FlashBoot endpoints, all in use.
 
+## ARO Verified answers
+
+With **Verify** on (chat bar), after the answer streams ARO fact-checks it (`_shared/verify.ts`):
+
+1. A fresh-context check lists the answer's key factual claims (up to 6, schema-validated; opinions, advice and code are skipped).
+2. Evidence: a web search per claim (up to 3; the free DuckDuckGo/Wikipedia fallback works without keys), de-duplicated, the top two pages read, plus the user's Knowledge Base passages the answer used.
+3. A separate check marks each claim supported / contradicted / unclear **from the sources only**, citing the deciding source. A verdict without a valid source counts as unclear.
+4. Confidence is computed from the verdicts by fixed rules, never from the model's opinion of itself: any contradiction → Low; all supported → High; some supported → Medium; none → Low.
+5. A "**ARO Verified — confidence: …**" summary with ✓/✗/? per claim and the sources is added under the answer (saved with the chat), plus a `verification` frame for the app. Verified answers are never cached.
+6. Anything failing never blocks the answer; the user is told it couldn't be checked.
+
+Works with every provider (Claude, ChatGPT, Qwen and ARO check their own answers; Gemini's native API is checked by ARO). It costs nothing until used: each verification is three extra model calls and a few free web lookups.
+

@@ -57,6 +57,7 @@ export const HELP_ARTICLES: HelpArticle[] = [
     title: 'Chat features',
     triggers: [
       /\b(thinking (mode|toggle|button)|what does thinking do)\b/i,
+      /\b(verify (toggle|button|mode)|aro verified|what does verify do|fact.?check (mode|toggle))\b/i,
       /\b(web (toggle|button|mode)|turn on web)\b/i,
       /\bhow (do|can) i (attach|upload|send) (an? )?(image|photo|picture|file)\b/i,
       /\b(voice (input|typing|button)|microphone|mic button|dictat(e|ion))\b/i,
@@ -68,6 +69,7 @@ export const HELP_ARTICLES: HelpArticle[] = [
       'Thinking: on models that support it, shows the model\'s reasoning before the answer.',
       'Web: searches the internet and answers from what it finds, listing the sources.',
       'Docs only: answers only from the user\'s Knowledge Base documents, with citations like [K1]; if the documents don\'t cover the question, ARO says so instead of guessing.',
+      'Verify (ARO Verified): after the answer, ARO checks its key facts against web sources (and the user\'s documents), marks each ✓ supported, ✗ contradicted or ? unclear with the source, and shows a confidence level (High, Medium or Low) calculated from those checks.',
       'The + button attaches an image or a plain-text file. The microphone turns speech into text in the message box.',
       'Under each answer: copy, regenerate, and 👍/👎 feedback.',
       'Arithmetic and dates are computed exactly before ARO answers. Very long chats are summarised automatically so they keep working.',

@@ -665,8 +665,9 @@ class _RepoAgentScreenState extends ConsumerState<RepoAgentScreen> {
             ),
             Row(
               children: [
-                const ModelPickerChip(),
-                const Spacer(),
+                const Expanded(
+                  child: SingleChildScrollView(scrollDirection: Axis.horizontal, child: ModelPickerChip()),
+                ),
                 if (_running) ...[
                   IconButton(
                     icon: const Icon(Icons.playlist_add_rounded, color: AppColors.accentBlue),

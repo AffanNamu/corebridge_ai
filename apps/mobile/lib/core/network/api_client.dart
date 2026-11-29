@@ -17,6 +17,7 @@ class AiRouterClient {
     bool thinkingEnabled = false,
     bool webSearch = false,
     bool knowledgeOnly = false,
+    bool verify = false,
     CancelToken? cancelToken,
   }) async* {
     if (supabaseFunctionsBaseUrl.trim().isEmpty) {
@@ -52,6 +53,7 @@ class AiRouterClient {
         'thinkingEnabled': thinkingEnabled,
         if (webSearch) 'webSearch': true,
         if (knowledgeOnly) 'knowledge': 'strict',
+        if (verify) 'verify': true,
       }));
       request.add(bodyBytes);
 

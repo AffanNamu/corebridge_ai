@@ -24,6 +24,7 @@ class SendMessageUseCase {
     bool thinkingEnabled = false,
     bool webSearch = false,
     bool knowledgeOnly = false,
+    bool verify = false,
     CancelToken? cancelToken,
   }) async* {
     if (provider == 'aro' && attachments.isNotEmpty && aroModel != 'auto' && aroModel != 'aro-vision') {
@@ -65,6 +66,7 @@ class SendMessageUseCase {
       thinkingEnabled: thinkingEnabled,
       webSearch: webSearch,
       knowledgeOnly: knowledgeOnly,
+      verify: verify,
       cancelToken: cancelToken,
     )) {
       switch (event.type) {

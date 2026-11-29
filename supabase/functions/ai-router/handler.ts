@@ -24,7 +24,7 @@
 //   data: {"error": "..."}
 //   data: [DONE]
 
-import { type AroResolution, canTryNext, resolveAro } from '../_shared/aro.ts';
+import { aroEndpoints, type AroResolution, canTryNext, resolveAro } from '../_shared/aro.ts';
 import {
   aroContextTokens,
   cacheable,
@@ -44,6 +44,7 @@ import { citationNote, knowledgeBlock, knowledgeSources, notFoundMessage, type R
 import { extractMemories, hasMemoryCue, kindOf, memoryBlock, MEMORY_OFF_NOTE, parseMemoryCommand } from '../_shared/memory.ts';
 import { condenseConversation } from '../_shared/summary.ts';
 import { helpBlock, matchHelp, type Overview } from '../_shared/aro_help.ts';
+import { verificationMarkdown, verifyAnswer, worthVerifying } from '../_shared/verify.ts';
 import { type Db, dbFromEnv } from '../_shared/db.ts';
 import {
   LANGUAGE_RULES,
@@ -281,7 +282,10 @@ export async function handleRequest(req: Request, deps: RouterDeps): Promise<Res
 
   // Date answers depend on today's date: never cached.
   // Answers built from the user's own documents or memories are personal: never cached.
-  const useCache = aro !== undefined && !web && !mentionsDate(lastUserText) && !passages.length && !remembered.length && !command && !liveHelp &&
+  // ARO Verified: the user asked for the answer to be fact-checked.
+  const verify = body.verify === true;
+  if (verify) metaExtra.verify = true;
+  const useCache = aro !== undefined && !web && !verify && !mentionsDate(lastUserText) && !passages.length && !remembered.length && !command && !liveHelp &&
     body.cache !== false && cacheable(finalMessages, thinking);
   const key = useCache ? await cacheKey(`${aro!.aroModel}\n${aro!.systemPrompt}`, finalMessages) : '';
   const logBase = {
@@ -350,6 +354,24 @@ export async function handleRequest(req: Request, deps: RouterDeps): Promise<Res
           controller.enqueue(sseFrame({ citations: check }));
           const extra = citationNote(check) + knowledgeSources(passages, check.cited);
           if (extra) controller.enqueue(sseFrame({ delta: extra }));
+        }
+
+        // ARO Verified: check the answer's key claims against fresh sources (and the documents it used).
+        if (verify && worthVerifying(answer)) {
+          controller.enqueue(sseFrame({ status: 'Checking the answer against sources…' }));
+          const checkers = served.kind === 'openai' || served.kind === 'anthropic'
+            ? [served]
+            : env('ARO_MODEL_BASE_URL') ? aroEndpoints('text', 'aro-1.5', env).slice(0, 1) : [];
+          const verifyStarted = Date.now();
+          const verification = await verifyAnswer(lastUserText, answer, {
+            endpoints: checkers,
+            web: { env, fetchImpl: deps.fetchImpl },
+            fetchImpl: deps.fetchImpl,
+            documents: passages.map((p) => ({ title: `${p.title} (part ${p.part})`, url: `kb:${p.docId}#${p.part}`, text: p.content })),
+          });
+          await logUsage(db, { ...logBase, model: checkers[0]?.model ?? served.model, servedBy: checkers[0]?.servedBy ?? served.servedBy, latencyMs: Date.now() - verifyStarted, status: verification ? 'ok' : 'error' }, env, deps.fetchImpl);
+          controller.enqueue(sseFrame({ verification }));
+          controller.enqueue(sseFrame({ delta: verificationMarkdown(verification) }));
         }
 
         // Second check for long code answers: a fresh-context review; its findings are appended to the answer.

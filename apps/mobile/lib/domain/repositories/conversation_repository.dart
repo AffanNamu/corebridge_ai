@@ -42,6 +42,7 @@ abstract class ConversationRepository {
     bool thinkingEnabled,
     bool webSearch,
     bool knowledgeOnly,
+    bool verify,
     CancelToken? cancelToken,
   });
 }
