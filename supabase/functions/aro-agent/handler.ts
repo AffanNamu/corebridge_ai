@@ -43,6 +43,7 @@ import { type Endpoint, isProviderId, ProviderError } from '../_shared/llm/types
 import { formatIssues, type Review, REVIEW_RULES, runReview } from '../_shared/review.ts';
 import { type SandboxDeps, sandboxConfigured } from '../_shared/sandbox.ts';
 import { CHANGING_TOOLS, fallbackPlan, formatPlan, MAX_PLAN_REFUSALS } from './plan.ts';
+import { matchSkills, type Skill, skillsBlock } from '../_shared/skills/index.ts';
 import {
   type AgentState,
   compactTranscript,
@@ -73,7 +74,8 @@ const DEFAULT_MAX_RUN_TOKENS = 400_000;
 /** The same tool call with the same arguments this many times in a row stops the run. */
 const MAX_REPEATED_CALLS = 3;
 /** Tool definitions + system prompt, in tokens, kept free in ARO's context. */
-const AGENT_PROMPT_TOKENS = 3_500;
+// System prompt incl. up to 2 skills in full + the skill index (~1,800 tokens).
+const AGENT_PROMPT_TOKENS = 5_300;
 const DEFAULT_ARO_TURN_TOKENS = 4_096;
 /** Commits the reviewer may hold back in a row before the agent may commit anyway (with the notes). */
 export const MAX_REVIEW_ROUNDS = 2;
@@ -83,7 +85,7 @@ const LESSONS_PER_RUN = 8;
 export const MAX_TEST_ROUNDS = 2;
 const TEST_TIMEOUT_SECONDS = 240;
 
-export function systemPrompt(state: AgentState, lessons: string[] = [], sandbox = false): string {
+export function systemPrompt(state: AgentState, lessons: string[] = [], sandbox = false, skills: Skill[] = []): string {
   const push = state.pushMode === 'direct'
     ? `Commits are pushed DIRECTLY to "${state.baseBranch}". Be careful: this is the branch people use.`
     : `Commits go to the working branch "${state.workBranch}" (created from "${state.baseBranch}"). ` +
@@ -131,7 +133,15 @@ export function systemPrompt(state: AgentState, lessons: string[] = [], sandbox 
         ...lessons.map((l) => `- ${l}`),
       ]
       : []),
+    '',
+    skillsBlock(skills),
   ].join('\n');
+}
+
+/** The skills for this run: matched against the new message (or the last one, when continuing) and the plan's goal. */
+export function skillsForRun(state: AgentState, message: string): Skill[] {
+  const lastUser = [...state.transcript].reverse().find((m) => m.role === 'user') as { text?: string } | undefined;
+  return matchSkills([message || lastUser?.text || '', state.plan?.goal ?? ''].join(' '));
 }
 
 export async function handleRequest(req: Request, deps: AgentDeps): Promise<Response> {
@@ -279,6 +289,12 @@ export async function handleRequest(req: Request, deps: AgentDeps): Promise<Resp
       if (recovered) send({ type: 'status', text: 'Recovered your progress from the last saved checkpoint.' });
       if (aroNotice) send({ type: 'status', text: aroNotice });
       if (aro) send({ type: 'model', aroModel: aro.aroModel, usage: { plan: aro.authorization.plan, remaining: aro.authorization.remaining ?? null } });
+      const skills = skillsForRun(agentState, message);
+      const shown = skills.filter((s) => !s.always);
+      if (shown.length) {
+        send({ type: 'status', text: `Using skills: ${shown.map((s) => s.title).join(', ')}` });
+        send({ type: 'skills', skills: shown.map((s) => ({ name: s.name, title: s.title })) });
+      }
       try {
         status = await runAgent(agentState, endpoints, github, send, {
           fetchImpl: deps.fetchImpl, deadline: now() + budgetMs, now, progress, caps, log,
@@ -287,6 +303,7 @@ export async function handleRequest(req: Request, deps: AgentDeps): Promise<Resp
           answer,
           userMessage: message || undefined,
           lessons,
+          skills,
           record: db
             ? (kind, lesson) => db.rpc('aro_agent_episode_add', { p_user: user.uid, p_repo: repoKey, p_kind: kind, p_lesson: lesson.slice(0, 600) })
             : undefined,
@@ -347,6 +364,8 @@ interface RunOptions {
   /** Saves the state (Postgres) after each step. */
   checkpoint?: (state: AgentState, status: 'running' | RunStatus) => Promise<unknown>;
   sleep?: (ms: number) => Promise<void>;
+  /** Skills (working methods) chosen for this request, in the system prompt. */
+  skills?: Skill[];
   /** Lessons from earlier runs on this repository (episodic log), shown in the system prompt. */
   lessons?: string[];
   /** Adds an entry to the episodic log. */
@@ -491,7 +510,7 @@ export async function runAgent(
         for (let attempt = 1; ; attempt++) {
           const started = options.now();
           try {
-            turn = await callWithFallback(endpoints, systemPrompt(state, options.lessons, runner.sandboxEnabled), compactTranscript(state.transcript, caps.transcriptChars), tools, options.fetchImpl, caps.turnTokens);
+            turn = await callWithFallback(endpoints, systemPrompt(state, options.lessons, runner.sandboxEnabled, options.skills), compactTranscript(state.transcript, caps.transcriptChars), tools, options.fetchImpl, caps.turnTokens);
             const used = turn.usage ?? {
               input: Math.ceil(JSON.stringify(state.transcript).length / 3),
               output: Math.ceil((turn.text.length + JSON.stringify(turn.toolCalls).length) / 3),

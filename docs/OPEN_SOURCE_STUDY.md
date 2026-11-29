@@ -94,7 +94,7 @@ Only #10 is non-commercial. #14, #23 and #24 are AGPL and #18 is GPL: commercial
 
 | Step | What | Cost |
 |---|---|---|
-| 1 | **Skills for ARO Code.** A `skills/` folder of `SKILL.md` files, a matcher, and the agent loads the relevant ones. Port Superpowers' debugging, verification and test-driven skills (MIT, with notice). | Free |
+| 1 | ✅ **Skills for ARO Code (done, deployed).** Eight `SKILL.md` files in `supabase/functions/_shared/skills/`: systematic debugging, test first, verify before saying done (always on), planning a change, responding to review (adapted from Superpowers, MIT, credited in `THIRD_PARTY_NOTICES.md`), plus ARO's own security check, safe refactoring and library docs. The two best matches go into the agent's instructions; the rest are listed and opened with `read_skill`. The app shows "Following: …". Add a skill by writing `<name>/SKILL.md` and running `deno run -A supabase/functions/_shared/skills/build.ts`. | Free |
 | 2 | **Spec mode** in ARO Code, and **"Should I build this?"** in the Research Studio (ideas from Spec Kit). | Free |
 | 3 | **Contextual retrieval** for the Knowledge Base. | Free (one extra model call per passage when a document is added) |
 | 4 | **ARO on GitHub** (`@aro` in issues and pull requests) | Free (runs on the user's runner) |

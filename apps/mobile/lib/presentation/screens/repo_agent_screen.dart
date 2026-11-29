@@ -309,6 +309,10 @@ class _RepoAgentScreenState extends ConsumerState<RepoAgentScreen> {
               _timeline.add(AgentTimelineItem(kind: 'error', text: event.text, ok: false, at: at));
             case 'plan':
               _plan = AgentPlan.fromMap(event.data['plan']) ?? _plan;
+            case 'skills':
+              // The working methods ARO follows for this request (debugging, test first, security…).
+              final titles = ((event.data['skills'] as List?) ?? const []).whereType<Map>().map((s) => '${s['title']}').toList();
+              if (titles.isNotEmpty) _timeline.add(AgentTimelineItem(kind: 'skills', text: titles.join(' · '), at: at));
             case 'review':
               final issues = ((event.data['issues'] as List?) ?? const []).whereType<Map>().toList();
               final held = event.data['verdict'] == 'revise';
@@ -833,6 +837,19 @@ class _TimelineTile extends StatelessWidget {
         );
       case 'tool':
         return _ToolTile(item: item);
+      case 'skills':
+        return Padding(
+          padding: const EdgeInsets.symmetric(vertical: 4),
+          child: Row(
+            children: [
+              const Icon(Icons.auto_awesome_rounded, size: 16, color: AppColors.accentViolet),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text('Following: ${item.text}', style: const TextStyle(color: AppColors.textSecondary, fontSize: 13, fontStyle: FontStyle.italic)),
+              ),
+            ],
+          ),
+        );
       case 'commit':
       case 'pr':
         final isPr = item.kind == 'pr';

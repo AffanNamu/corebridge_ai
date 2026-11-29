@@ -12,7 +12,21 @@ import {
   formatResult, isJobId, runSandbox, runWorkspace, workspaceConfigured, type SandboxDeps, SandboxError, type SandboxInput, type SandboxOutcome, sandboxResult, toolchainsFor,
 } from '../_shared/sandbox.ts';
 import { ASK_TOOL, PLAN_TOOL, planFromArgs } from './plan.ts';
+import { SKILLS, skillByName } from '../_shared/skills/index.ts';
 import type { AgentState } from './state.ts';
+
+
+/** Opens a skill (a proven working method) by name; the ones that fit the request are already in the instructions. */
+export const READ_SKILL_TOOL: ToolDefinition = {
+  name: 'read_skill',
+  description: 'Open one of the listed skills (a proven working method) to follow it, e.g. read_skill {"name": "safe-refactoring"}.',
+  parameters: {
+    type: 'object',
+    properties: { name: { type: 'string', enum: SKILLS.map((s) => s.name) } },
+    required: ['name'],
+    additionalProperties: false,
+  },
+};
 
 export const TOOL_DEFINITIONS: ToolDefinition[] = [
   {
@@ -146,6 +160,7 @@ export const TOOL_DEFINITIONS: ToolDefinition[] = [
   ...CALC_TOOLS,
   PLAN_TOOL,
   ASK_TOOL,
+  READ_SKILL_TOOL,
 ];
 
 /** Real execution (only offered when the sandbox is configured). */
@@ -239,7 +254,9 @@ const MAX_LIST = 800;
 export type ToolEvent =
   | { type: 'commit'; sha: string; url: string; branch: string; message: string; files: string[] }
   | { type: 'pull_request'; number: number; url: string }
-  | { type: 'plan'; plan: AgentState['plan'] };
+  | { type: 'plan'; plan: AgentState['plan'] }
+  | { type: 'status'; text: string }
+  | { type: 'skills'; skills: { name: string; title: string }[] };
 
 export type SandboxRun = { outcome: SandboxOutcome; text: string };
 
@@ -403,6 +420,13 @@ export class ToolRunner {
       }
       case 'sandbox_result':
         return (await this.collect(requireString(args, 'job_id'))).text;
+      case 'read_skill': {
+        const skill = skillByName(requireString(args, 'name'));
+        if (!skill) return 'No skill with that name.';
+        this.emit({ type: 'status', text: `Using skill: ${skill.title}` });
+        this.emit({ type: 'skills', skills: [{ name: skill.name, title: skill.title }] });
+        return `Skill: ${skill.title}\n\n${skill.body}`;
+      }
       case 'set_plan': {
         this.state.plan = planFromArgs(args);
         this.state.planStale = false;
