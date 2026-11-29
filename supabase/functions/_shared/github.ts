@@ -111,12 +111,13 @@ export class GitHubClient {
     throw new GitHubError(`GitHub GET /tarball failed (${response.status})`, response.status);
   }
 
-  async getRepo(): Promise<{ defaultBranch: string; private: boolean; canPush: boolean }> {
+  /** canPush is undefined when GitHub doesn't say (tokens from GitHub Actions). */
+  async getRepo(): Promise<{ defaultBranch: string; private: boolean; canPush?: boolean }> {
     const data = await this.json('GET', this.repoPath(''));
     return {
       defaultBranch: data.default_branch,
       private: data.private === true,
-      canPush: data.permissions?.push === true,
+      canPush: data.permissions ? data.permissions.push === true : undefined,
     };
   }
 

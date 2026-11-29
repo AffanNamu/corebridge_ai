@@ -1,0 +1,38 @@
+name: 'ARO AI'
+description: 'Mention @aro in an issue or pull request and ARO answers, reviews or fixes it, then replies there.'
+author: 'ARO Group'
+branding:
+  icon: 'zap'
+  color: 'purple'
+inputs:
+  aro_api_key:
+    description: 'Your ARO API key (ARO app → Settings → API keys). Save it as a repository secret, e.g. ARO_API_KEY.'
+    required: true
+  github_token:
+    description: 'Token ARO uses to read the repository, push its branch, open the pull request and comment.'
+    required: false
+    default: ${{ github.token }}
+  trigger:
+    description: 'The mention that calls ARO.'
+    required: false
+    default: '@aro'
+  allowed_associations:
+    description: 'Who may call ARO (comma-separated GitHub author associations). Anyone else is ignored, so strangers cannot spend your credits.'
+    required: false
+    default: 'OWNER,MEMBER,COLLABORATOR'
+  max_rounds:
+    description: 'How many times ARO may pick up where it stopped when one request runs out of time (each round is about 2 minutes).'
+    required: false
+    default: '4'
+  aro_url:
+    description: 'The ARO agent endpoint.'
+    required: false
+    default: 'https://rwatbalhdtcsroqpbcjb.supabase.co/functions/v1/aro-agent'
+outputs:
+  status:
+    description: 'How the run ended: completed, awaiting_input, paused, failed, error or skipped.'
+  pull_request:
+    description: 'The pull request ARO opened or pushed to, if any.'
+runs:
+  using: 'node24'
+  main: 'index.js'

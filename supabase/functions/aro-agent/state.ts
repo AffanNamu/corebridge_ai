@@ -29,6 +29,8 @@ export interface AgentState {
   plan?: Plan;
   /** Spec mode: write and agree a spec before planning, then check the result against it. */
   specMode?: boolean;
+  /** GitHub mode: started from an @aro comment on an issue or pull request (no one approves live). */
+  ci?: CiContext;
   /** True after a new user message: the next change needs a new or updated plan. */
   planStale?: boolean;
   /** Commits held back by the reviewer since the last successful commit. */
@@ -39,6 +41,19 @@ export interface AgentState {
   testFailures?: number;
   /** The staged changes whose tests passed (hash), or a test job still running for them. */
   verified?: { hash: string; jobId?: string; passed: boolean };
+}
+
+export interface CiContext {
+  /** Where the @aro comment was written. */
+  source: 'issue' | 'pull_request';
+  number: number;
+}
+
+export function parseCi(raw: unknown): CiContext | undefined {
+  const c = raw as CiContext;
+  if (!c || (c.source !== 'issue' && c.source !== 'pull_request')) return undefined;
+  if (!Number.isInteger(c.number) || c.number < 1 || c.number > 1e9) return undefined;
+  return { source: c.source, number: c.number };
 }
 
 export interface PendingConfirmation {
@@ -155,6 +170,7 @@ export function parseState(raw: unknown): AgentState | string {
     checkpoint: Number.isInteger(s.checkpoint) && (s.checkpoint as number) >= 0 ? s.checkpoint : 0,
     run: parseRun(s.run),
     plan: parsePlan(s.plan),
+    ci: parseCi(s.ci),
     planStale: s.planStale === true,
     reviewRejections: Number.isInteger(s.reviewRejections) && (s.reviewRejections as number) >= 0 ? s.reviewRejections : 0,
     sandboxJobs: Array.isArray(s.sandboxJobs) ? s.sandboxJobs.filter((j) => typeof j === 'string').slice(-20) : [],

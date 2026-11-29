@@ -241,6 +241,27 @@ const MAX_TOOL_RETRIES = 3;
 /** Paths whose changes always need the user's confirmation (CI, secrets, infrastructure, database migrations). */
 const SENSITIVE_PATH = /(^|\/)(\.github\/workflows\/|\.gitlab-ci|\.circleci\/|Jenkinsfile|\.env|secrets?[./]|credentials|id_rsa|.*\.pem$|.*\.keystore$|.*\.jks$|Dockerfile|docker-compose|terraform\/|.*\.tf$|k8s\/|helm\/|supabase\/migrations\/|migrations\/)/i;
 const MANY_FILES = 20;
+/** Never changed from an @aro comment: CI files (GitHub's token can't push them anyway) and secrets. */
+const CI_BLOCKED_PATH = /(^|\/)(\.github\/workflows\/|\.env|secrets?[./]|credentials|id_rsa|.*\.pem$|.*\.keystore$|.*\.jks$)/i;
+
+/**
+ * GitHub mode has no one to approve live: the work stays on a branch and arrives as a pull request,
+ * which is the review. Approve that; refuse direct pushes and changes to CI or secret files.
+ */
+export function ciDecision(call: ToolCall, state: AgentState): { approve: true } | { approve: false; reason: string } {
+  if (call.name === 'create_pull_request') return { approve: true };
+  if (state.pushMode === 'direct' || state.workBranch === state.baseBranch) {
+    return { approve: false, reason: 'ARO on GitHub never pushes straight to the base branch.' };
+  }
+  const blocked = Object.keys(state.pending).filter((p) => CI_BLOCKED_PATH.test(p));
+  if (blocked.length) {
+    return {
+      approve: false,
+      reason: `ARO on GitHub doesn't change CI or secret files (${blocked.slice(0, 5).join(', ')}).`,
+    };
+  }
+  return { approve: true };
+}
 
 export interface Confirmation {
   summary: string;
@@ -649,14 +670,23 @@ export class ToolRunner {
       .join('\n\n');
   }
 
+  /** In GitHub mode, CI and secret files can't be changed (refused before they are staged). */
+  private ciGuard(path: string): void {
+    if (this.state.ci && CI_BLOCKED_PATH.test(path)) {
+      throw new Error(`ARO on GitHub doesn't change CI or secret files (${path}). Leave it out and tell the user to change it from the ARO app.`);
+    }
+  }
+
   private stage(rawPath: string, content: string): string {
     const path = safePath(rawPath);
+    this.ciGuard(path);
     this.state.pending[path] = content;
     return `Staged ${path} (${content.split('\n').length} lines). Remember to commit_and_push when the change is complete.`;
   }
 
   private async editFile(rawPath: string, oldText: string, newText: string): Promise<string> {
     const path = safePath(rawPath);
+    this.ciGuard(path);
     if (!oldText) throw new Error('old_text must not be empty');
     const text = await this.currentText(path);
     if (text === null) throw new Error(`File not found: ${path}`);
@@ -669,6 +699,7 @@ export class ToolRunner {
 
   private async deleteFile(rawPath: string): Promise<string> {
     const path = safePath(rawPath);
+    this.ciGuard(path);
     const exists = path in this.state.pending ? this.state.pending[path] !== null : (await this.github.readFile(path, this.readRef)) !== null;
     if (!exists) throw new Error(`File not found: ${path}`);
     this.state.pending[path] = null;
@@ -723,7 +754,8 @@ export class ToolRunner {
       throw new Error('Changes were pushed straight to the base branch, so there is nothing to open a pull request for.');
     }
     if (this.state.commits.length === 0) throw new Error('Commit and push changes before opening a pull request.');
-    const footer = '\n\n---\n_Opened by ARO AI_';
+    const closes = this.state.ci?.source === 'issue' && !new RegExp(`#${this.state.ci.number}\\b`).test(body) ? `\n\nCloses #${this.state.ci.number}` : '';
+    const footer = `${closes}\n\n---\n_Opened by ARO AI_`;
     const pr = await this.github.createPullRequest(this.state.workBranch, this.state.baseBranch, title, body + footer);
     this.state.pullRequest = pr;
     this.emit({ type: 'pull_request', ...pr });

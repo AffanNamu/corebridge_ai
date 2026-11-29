@@ -43,6 +43,11 @@ converge, and idea evaluation with a go / check / stop decision. The text is ARO
 The Knowledge Base's context line for each passage (`supabase/functions/_shared/knowledge.ts`, `chunkDocument`) follows the idea
 of the cookbook's "contextual embeddings" recipe (https://github.com/anthropics/claude-cookbooks, MIT). The code is ARO's own.
 
+## anthropics/claude-code-action (MIT)
+
+The `@aro` GitHub Action (`integrations/github-action/`) follows its workflow (a mention in an issue or pull request →
+work on a branch → reply in the thread), https://github.com/anthropics/claude-code-action. No code was copied.
+
 ## Agent Skills format (Anthropic, Apache-2.0)
 
 The `SKILL.md` layout (front matter with `name`, `description`, `license`, `metadata`; Markdown body) follows the open

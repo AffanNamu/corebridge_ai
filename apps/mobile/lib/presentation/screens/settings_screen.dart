@@ -263,6 +263,13 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                 onTap: _pickContextLength,
               ),
               _row(
+                icon: Icons.hub_outlined,
+                label: 'ARO on GitHub',
+                subtitle: 'Mention @aro in an issue or pull request and ARO does the work. Make API keys here.',
+                trailing: const Icon(Icons.chevron_right_rounded, color: AppColors.textMuted),
+                onTap: () => context.push('/aro-github'),
+              ),
+              _row(
                 icon: Icons.code_rounded,
                 label: 'Code Mode',
                 subtitle: 'Optimize responses for code and technical tasks.',

@@ -126,6 +126,7 @@ const studios = <Studio>[
       'ARO Code works inside your GitHub repositories',
       'Plans, edits, runs tests and opens pull requests',
       'Asks before risky steps; every task is kept in History',
+      'On GitHub: write @aro in an issue or pull request (Settings → ARO on GitHub)',
     ],
     engineNote: 'Powered by ARO 1.5 · Code. Available now.',
     route: '/code',
