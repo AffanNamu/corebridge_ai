@@ -414,6 +414,17 @@ tiers and scale-to-zero endpoints. Phase 5 engines cost per use and need your ap
 | **4.3** | **Video Studio editor**: embed **LYRICS Studio** (web build; on mobile through a web view, or Capacitor-style). It opens a project's audio, image and video assets and saves the exported MP4 back as an asset. All editing happens on the device, so there is no server cost. | A clip plus a song plus lyrics is exported and saved as an asset |
 | **4.4** | **Web parity**: the same shell, Library, Projects, History and job cards in `apps/web`. | The same account shows the same data on web and phone |
 
+### Living projects and the Release Kit (free; added after Phase 4)
+
+The differentiator chosen after Phase 4 (see the strategy discussion): results that build on each other and update together, delivered as finished kits.
+- **Sources:** a job reads what it builds on: the results of the jobs it depends on, plus `input.from_assets` (migration `20261203000000_aro_living_projects`).
+- **Lineage:** results link to the exact versions they were made from.
+- **Freshness:** each item knows what was made from it (`used_by`) and whether that was made from an older version.
+- **Refresh:** `refresh_derived` re-makes everything downstream, in order, as new versions of the same items.
+- **Release Kit** (Music Studio, now Preview; also proposed in chat for "make a song"): one idea becomes the lyrics, then release copy (captions for TikTok, Reels, WhatsApp and X; hashtags; bio; pitch) and a lyric-video and clip plan written from those lyrics, all in a new project. Music production and cover art are listed as coming soon.
+- **App and web:** edit text items as new versions; "Made into" with an **Update** button; **Make lyric video** puts the cleaned lyrics on the clipboard and opens the Video Studio.
+- **Next for this line:** push notifications when jobs finish (needs a Firebase service account in Supabase secrets); music production (Phase 5); cover art (Image engine).
+
 ### Phase 5 — Paid engines (each needs your approval and a top-up; scale-to-zero only)
 
 The order follows what is already closest to working. Each engine is one adapter, one `engines` row and one

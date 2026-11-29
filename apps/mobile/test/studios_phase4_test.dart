@@ -44,6 +44,7 @@ void main() {
     expect(studioById('research')!.route, '/research-studio');
     expect(studioById('video')!.route, '/video-studio');
     expect(studioById('code')!.route, '/code');
-    expect(studioById('music')!.route, isNull);
+    expect(studioById('music')!.route, '/music-studio');
+    expect(studioById('image')!.route, isNull);
   });
 }

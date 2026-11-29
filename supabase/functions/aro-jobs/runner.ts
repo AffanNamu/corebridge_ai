@@ -4,7 +4,7 @@
 // on a job, and a runner that dies just lets its lease expire.
 
 import type { Db } from '../_shared/db.ts';
-import type { JobContext, JobEngine, StepResult } from './engines.ts';
+import type { JobContext, JobEngine, JobSource, StepResult } from './engines.ts';
 
 export const LEASE_SECONDS = 150;
 /** Keep this much time free at the end of an invocation (saving, responding). */
@@ -34,6 +34,7 @@ interface Claimed {
   attempt: number;
   max_attempts: number;
   lease_token: string;
+  sources?: JobSource[];
 }
 
 function friendly(err: unknown): string {
@@ -66,7 +67,7 @@ export async function runJob(deps: RunnerDeps, jobId: string | null = null): Pro
     let result: StepResult;
     try {
       result = await engine.step(
-        { id: job.id, userId: job.user_id, input: job.input ?? {}, step, stepState, attempt: job.attempt, maxAttempts: job.max_attempts },
+        { id: job.id, userId: job.user_id, input: job.input ?? {}, sources: job.sources ?? [], step, stepState, attempt: job.attempt, maxAttempts: job.max_attempts },
         ctx,
       );
     } catch (err) {

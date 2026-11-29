@@ -9,6 +9,8 @@
 //   job_list      { conversation_id?, active?, limit? }  → { jobs }
 //   job_get       { id }                       → { job }      (with its events)
 //   job_cancel    { id }                       → { job }
+//   kit_submit    { kit: "release", input: { idea, style?, languages? } }  → { plan, project }  (started at once)
+//   refresh_derived { asset_id }               → { plan }     (re-make what was made from an asset, with its current version)
 //
 // POST { action: "tick" } with header x-aro-tick-token (the scheduler, every minute):
 //   fails jobs past their deadline, then runs what is waiting  → { expired, ran }
@@ -24,6 +26,7 @@ import type { VerifiedUser } from '../_shared/firebase-auth.ts';
 import { CORS_HEADERS, errorResponse, jsonResponse } from '../_shared/http.ts';
 import { type JobContext, type JobEngine, LIVE_ENGINES } from './engines.ts';
 import { runJobs } from './runner.ts';
+import { releaseKit, validateReleaseKit } from '../_shared/kits.ts';
 
 export interface JobsDeps {
   verify: (req: Request) => Promise<VerifiedUser | null>;
@@ -164,6 +167,35 @@ export async function handleRequest(req: Request, deps: JobsDeps): Promise<Respo
         });
         if (out?.plan) kick(out.plan.jobs ?? []);
         return result(out);
+      }
+      case 'kit_submit': {
+        // Release Kit: a new project holds everything it makes.
+        if (body.kit !== 'release') throw new BadRequest('Unknown kit.');
+        const input = body.input && typeof body.input === 'object' ? body.input : {};
+        const problem = validateReleaseKit(input);
+        if (problem) throw new BadRequest(problem);
+        const limits = await gate(db, uid, true);
+        if (!limits.allowed) return errorResponse('Too many requests right now. Try again in a minute.', 429);
+        const kit = releaseKit(input);
+        const project = await db.rpc<any>('aro_project_save', {
+          p_user: uid, p_id: null, p_name: kit.title.replace(/^Release Kit: /, 'Release: ').slice(0, 120), p_description: input.idea.trim().slice(0, 2000), p_legacy_id: null,
+        });
+        if (project?.error) throw new BadRequest(project.error);
+        const out = await db.rpc<any>('aro_job_plan_create', {
+          p_user: uid,
+          p_plan: { title: kit.title, summary: kit.summary, notes: kit.notes, jobs: kit.jobs, project_id: project.project.id,
+            conversation_id: typeof body.conversation_id === 'string' ? body.conversation_id : null },
+          p_approve: true,
+        });
+        if (out?.plan) kick(out.plan.jobs ?? []);
+        return result(out?.plan ? { ...out, project: project.project } : out);
+      }
+      case 'refresh_derived': {
+        const limits = await gate(db, uid, true);
+        if (!limits.allowed) return errorResponse('Too many requests right now. Try again in a minute.', 429);
+        const out = await db.rpc<any>('aro_job_refresh_derived', { p_user: uid, p_asset: uuid(body.asset_id, 'asset id') });
+        if (out?.plan) kick(out.plan.jobs ?? []);
+        return result(out, ['Asset not found.']);
       }
       case 'job_list': {
         const filter: Record<string, unknown> = {};

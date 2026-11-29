@@ -14,6 +14,7 @@ import '../../domain/entities/github_repo.dart';
 import '../screens/files_screen.dart';
 import '../screens/library_screen.dart';
 import '../screens/onboarding_screen.dart';
+import '../screens/music_studio_screen.dart';
 import '../screens/research_studio_screen.dart';
 import '../screens/studios_screen.dart';
 import '../screens/video_studio_screen.dart';
@@ -81,7 +82,14 @@ final routerProvider = Provider<GoRouter>((ref) {
             builder: (context, state) => StudioDetailScreen(studioId: state.pathParameters['id'] ?? ''),
           ),
           GoRoute(path: '/library', builder: (context, state) => const LibraryScreen()),
-          GoRoute(path: '/video-studio', builder: (context, state) => const VideoStudioScreen()),
+          GoRoute(
+            path: '/video-studio',
+            builder: (context, state) {
+              final extra = state.extra;
+              return VideoStudioScreen(lyricsTitle: extra is Map ? extra['lyricsTitle'] as String? : null);
+            },
+          ),
+          GoRoute(path: '/music-studio', builder: (context, state) => const MusicStudioScreen()),
           GoRoute(path: '/research-studio', builder: (context, state) => const ResearchStudioScreen()),
           GoRoute(path: '/projects', builder: (context, state) => const ProjectsScreen()),
           GoRoute(

@@ -80,10 +80,16 @@ const studios = <Studio>[
     tagline: 'Create songs, beats and audio.',
     icon: Icons.music_note_rounded,
     colors: [Color(0xFFDB2777), Color(0xFFF59E0B)],
-    status: StudioStatus.comingSoon,
-    capabilities: ['Songs from your lyrics and a style', 'Instrumentals and beats', 'Versions you can compare and keep'],
-    engineNote: 'Needs a music engine (a music API or an open model on a GPU) that is paid per song, so it waits for funding '
-        'and always shows its price before it runs.',
+    status: StudioStatus.preview,
+    capabilities: [
+      'Release Kit: lyrics, release copy (captions, hashtags, bio, pitch) and a lyric video plan from one idea',
+      'Edit the lyrics later and ARO updates the rest to match',
+      'Send the lyrics to the Video Studio for the lyric video',
+      'Coming later: producing the music and vocals',
+    ],
+    engineNote: 'The Release Kit runs on ARO 1.5 and is free. Producing the music needs a music engine (a music API or an open '
+        'model on a GPU) that is paid per song, so it comes later and will always show its price first.',
+    route: '/music-studio',
   ),
   Studio(
     id: '3d',

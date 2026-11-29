@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -9,6 +10,7 @@ import '../../core/providers/library_providers.dart';
 import '../../core/theme/app_theme.dart';
 import '../../domain/entities/aro_asset.dart';
 import 'aro_ui.dart';
+import 'plan_card.dart';
 
 IconData assetIcon(AssetKind kind) => switch (kind) {
       AssetKind.text => Icons.notes_rounded,
@@ -100,6 +102,48 @@ class _AssetSheet extends ConsumerStatefulWidget {
 class _AssetSheetState extends ConsumerState<_AssetSheet> {
   late Future<AroAsset> _full = ref.read(assetsClientProvider).getAsset(widget.asset.id);
   bool _busy = false;
+  String? _updatePlanId;
+
+  void _reload() => setState(() => _full = ref.read(assetsClientProvider).getAsset(widget.asset.id));
+
+  /// Edits the text: saved as a new version (the old one stays in the history).
+  Future<void> _edit(AroAsset full) async {
+    final controller = TextEditingController(text: full.text);
+    final text = await showDialog<String>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: const Text('Edit'),
+        content: SizedBox(
+          width: 600,
+          child: TextField(controller: controller, maxLines: 18, minLines: 8, autofocus: true, style: const TextStyle(fontSize: 14, height: 1.4)),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(c), child: const Text('Cancel')),
+          FilledButton(onPressed: () => Navigator.pop(c, controller.text), child: const Text('Save new version')),
+        ],
+      ),
+    );
+    if (text == null || text.trim().isEmpty || text == full.text) return;
+    await _run(() async {
+      await ref.read(assetsClientProvider).saveText(assetId: full.id, kind: full.kind, text: text, mime: full.mime);
+      _reload();
+      if (mounted) _snack('Saved as version ${full.currentVersion + 1}.');
+    });
+  }
+
+  /// Re-makes what was made from this item with its current version.
+  Future<void> _updateDerived(AroAsset full) => _run(() async {
+        final plan = await ref.read(jobsClientProvider).refreshDerived(full.id);
+        if (mounted) setState(() => _updatePlanId = plan.id);
+      });
+
+  /// Lyrics → Video Studio: cleaned lyrics on the clipboard, ready to paste into the editor's Lyrics panel.
+  Future<void> _makeLyricVideo(AroAsset full) async {
+    await Clipboard.setData(ClipboardData(text: lyricsForVideo(full.text ?? '')));
+    if (!mounted) return;
+    Navigator.pop(context);
+    GoRouter.of(context).push('/video-studio', extra: {'lyricsTitle': full.title});
+  }
 
   void _snack(String text) => ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
 
@@ -232,7 +276,15 @@ class _AssetSheetState extends ConsumerState<_AssetSheet> {
                     OutlinedButton.icon(onPressed: _busy ? null : () => _export(full!, 'pdf'), icon: const Icon(Icons.picture_as_pdf_rounded, size: 18), label: const Text('PDF')),
                     OutlinedButton.icon(onPressed: _busy ? null : () => _export(full!, 'docx'), icon: const Icon(Icons.description_rounded, size: 18), label: const Text('Word')),
                   ],
-                  OutlinedButton.icon(onPressed: _busy ? null : _rename, icon: const Icon(Icons.edit_rounded, size: 18), label: const Text('Rename')),
+                  if (full?.text != null && !a.hasFile)
+                    OutlinedButton.icon(onPressed: _busy ? null : () => _edit(full!), icon: const Icon(Icons.edit_note_rounded, size: 18), label: const Text('Edit')),
+                  if (full != null && full.isLyrics)
+                    FilledButton.tonalIcon(
+                      onPressed: _busy ? null : () => _makeLyricVideo(full),
+                      icon: const Icon(Icons.movie_creation_rounded, size: 18),
+                      label: const Text('Make lyric video'),
+                    ),
+                  OutlinedButton.icon(onPressed: _busy ? null : _rename, icon: const Icon(Icons.drive_file_rename_outline_rounded, size: 18), label: const Text('Rename')),
                   OutlinedButton.icon(onPressed: _busy ? null : _move, icon: const Icon(Icons.drive_file_move_rounded, size: 18), label: const Text('Move')),
                   OutlinedButton.icon(
                     onPressed: _busy ? null : _delete,
@@ -256,6 +308,41 @@ class _AssetSheetState extends ConsumerState<_AssetSheet> {
                       style: TextStyle(color: AppColors.textSecondary, fontFamily: a.kind == AssetKind.code ? 'monospace' : null, fontSize: 13.5, height: 1.45),
                     ),
                   ),
+                if (full.usedBy.isNotEmpty) ...[
+                  const SizedBox(height: 16),
+                  const Text('Made into', style: TextStyle(color: AppColors.textPrimary, fontWeight: FontWeight.w600)),
+                  for (final u in full.usedBy)
+                    ListTile(
+                      dense: true,
+                      contentPadding: EdgeInsets.zero,
+                      leading: Icon(assetIcon(AssetKind.parse(u['kind'] as String?)), color: AppColors.textMuted),
+                      title: Text('${u['title']}'),
+                      subtitle: u['stale'] == true ? Text('Made from version ${u['made_from_version']}', style: const TextStyle(color: AppColors.warning)) : null,
+                    ),
+                  if (full.staleCount > 0 && _updatePlanId == null)
+                    Container(
+                      margin: const EdgeInsets.only(top: 4),
+                      padding: const EdgeInsets.all(12),
+                      decoration: BoxDecoration(
+                        color: AppColors.warning.withValues(alpha: 0.1),
+                        borderRadius: BorderRadius.circular(AppRadii.md),
+                        border: Border.all(color: AppColors.warning.withValues(alpha: 0.4)),
+                      ),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              '${full.staleCount} item${full.staleCount == 1 ? ' was' : 's were'} made from an older version. Update them to match this one?',
+                              style: const TextStyle(color: AppColors.textSecondary, fontSize: 13),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          FilledButton(onPressed: _busy ? null : () => _updateDerived(full), child: const Text('Update')),
+                        ],
+                      ),
+                    ),
+                  if (_updatePlanId != null) PlanCard(key: ValueKey(_updatePlanId), planId: _updatePlanId!),
+                ],
                 if (full.links.isNotEmpty) ...[
                   const SizedBox(height: 16),
                   const Text('Made from', style: TextStyle(color: AppColors.textPrimary, fontWeight: FontWeight.w600)),

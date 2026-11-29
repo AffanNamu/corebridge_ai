@@ -49,7 +49,7 @@ void main() {
     test('seven Studios; only the ones that work today say so', () {
       expect(studios.map((s) => s.id).toSet().length, 7);
       final live = studios.where((s) => s.isLive).map((s) => s.id).toSet();
-      expect(live, {'code', 'research', 'video'});
+      expect(live, {'code', 'research', 'video', 'music'});
       expect(studioById('video')!.status, StudioStatus.preview);
       expect(studioById('code')!.route, '/code');
       expect(studioById('nope'), isNull);
@@ -69,10 +69,10 @@ void main() {
     });
 
     testWidgets('a Studio that is not built yet says so and has no Open button', (tester) async {
-      await tester.pumpWidget(_app(StudioDetailView(studio: studioById('music')!, onAskAro: () {})));
+      await tester.pumpWidget(_app(StudioDetailView(studio: studioById('image')!, onAskAro: () {})));
       expect(find.text('What it will do'), findsOneWidget);
-      expect(find.textContaining('paid per song'), findsOneWidget);
-      expect(find.textContaining('Open Music Studio'), findsNothing);
+      expect(find.textContaining('paid per use'), findsOneWidget);
+      expect(find.textContaining('Open Image Studio'), findsNothing);
     });
 
     testWidgets('a live Studio can be opened', (tester) async {

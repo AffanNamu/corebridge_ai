@@ -13,7 +13,8 @@ Deno.test('orchestrator: recognises background work, leaves questions and quick 
   assertEquals(proposePlan('Do deep research on electric buses in Lagos')?.jobs[0].engine, 'research.report');
   const song = proposePlan('Make an afrobeat song about sunrise in Kano');
   assertEquals(song?.jobs[0].input, { brief: 'Make an afrobeat song about sunrise in Kano', kind: 'lyrics' });
-  assertStringIncludes(song!.notes[0], 'Music Studio is coming soon');
+  assertStringIncludes(song!.notes[0], 'Music Studio engine is coming soon');
+  assertEquals(song?.jobs.length, 3);
   const video = proposePlan('Create a 30-second cinematic video of a futuristic African city');
   assertEquals(video?.jobs[0].input.kind, 'script');
   assertStringIncludes(video!.intro, "can't make the video itself yet");

@@ -24,8 +24,9 @@ export const STUDIOS: Studio[] = [
   },
   {
     id: 'music', name: 'Music Studio', short: 'Music', tagline: 'Create songs, beats and audio.', emoji: '🎵', colors: ['#DB2777', '#F59E0B'],
-    status: 'coming_soon', capabilities: ['Songs from your lyrics and a style', 'Instrumentals and beats', 'Versions to compare'],
-    note: 'Needs a music engine that is paid per song. ARO can already write the lyrics in chat.',
+    status: 'preview', href: '/music-studio/',
+    capabilities: ['Release Kit: lyrics, release copy and a lyric video plan from one idea', 'Edit the lyrics and ARO updates the rest', 'Coming later: producing the music and vocals'],
+    note: 'The Release Kit runs on ARO 1.5 and is free. Producing the music needs a music engine paid per song, so it comes later with its price shown first.',
   },
   {
     id: '3d', name: '3D Studio', short: '3D', tagline: 'Generate and edit 3D models.', emoji: '🧊', colors: ['#0EA5E9', '#2563EB'],

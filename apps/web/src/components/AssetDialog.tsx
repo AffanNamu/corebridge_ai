@@ -1,7 +1,8 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { type Asset, callFn, formatBytes, type Project } from '@/lib/api';
+import { type Asset, callFn, formatBytes, lyricsForVideo, type Plan, type Project } from '@/lib/api';
+import { PlanCard } from './PlanCard';
 import { Markdown } from './Markdown';
 
 /** One Library item: its text, or its file through a short-lived link; rename, move, delete. */
@@ -10,6 +11,8 @@ export function AssetDialog({ assetId, onClose, onChanged }: { assetId: string; 
   const [projects, setProjects] = useState<Project[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [editing, setEditing] = useState<string | null>(null);
+  const [updatePlan, setUpdatePlan] = useState<string | null>(null);
 
   useEffect(() => {
     callFn<{ asset: Asset }>('aro-assets', 'asset_get', { id: assetId }).then((r) => setAsset(r.asset)).catch((e) => setError(String(e.message ?? e)));
@@ -50,6 +53,12 @@ export function AssetDialog({ assetId, onClose, onChanged }: { assetId: string; 
                 })}>Open file</button>
               )}
               {asset.text && <button className="btn-ghost" onClick={() => navigator.clipboard.writeText(asset.text ?? '')}>Copy</button>}
+              {asset.text != null && !asset.has_file && <button className="btn-ghost" disabled={busy} onClick={() => setEditing(asset.text ?? '')}>Edit</button>}
+              {asset.meta?.document_kind === 'lyrics' && asset.text && (
+                <button className="btn-ghost" onClick={async () => { await navigator.clipboard.writeText(lyricsForVideo(asset.text ?? '')); window.location.href = '/video-studio/?lyrics=1'; }}>
+                  🎬 Make lyric video
+                </button>
+              )}
               <button className="btn-ghost" disabled={busy} onClick={() => {
                 const title = prompt('New name', asset.title);
                 if (title?.trim()) run(() => callFn('aro-assets', 'asset_update', { id: asset.id, title: title.trim() }));
@@ -63,6 +72,41 @@ export function AssetDialog({ assetId, onClose, onChanged }: { assetId: string; 
                 if (confirm(`Delete "${asset.title}" and all its versions?`)) run(() => callFn('aro-assets', 'asset_delete', { id: asset.id }), true);
               }}>Delete</button>
             </div>
+            {editing !== null && (
+              <div className="mt-4">
+                <textarea className="input min-h-[240px] font-mono text-sm" value={editing} onChange={(e) => setEditing(e.target.value)} />
+                <div className="mt-2 flex gap-2">
+                  <button className="btn-primary" disabled={busy || !editing.trim() || editing === asset.text} onClick={() => run(async () => {
+                    await callFn('aro-assets', 'asset_save', { asset_id: asset.id, kind: asset.kind, version: { text: editing, mime: asset.mime } });
+                    setEditing(null);
+                  })}>Save new version</button>
+                  <button className="btn-ghost" onClick={() => setEditing(null)}>Cancel</button>
+                </div>
+              </div>
+            )}
+            {!!asset.used_by?.length && (
+              <div className="mt-4">
+                <div className="font-semibold">Made into</div>
+                <ul className="mt-1 space-y-1 text-sm">
+                  {asset.used_by.map((u) => (
+                    <li key={u.id} className="text-text-secondary">• {u.title}{u.stale && <span className="text-warning"> (made from version {u.made_from_version})</span>}</li>
+                  ))}
+                </ul>
+                {asset.used_by.some((u) => u.stale) && !updatePlan && (
+                  <div className="mt-2 flex items-center gap-3 rounded-xl border border-warning/40 bg-warning/10 p-3 text-sm">
+                    <span className="flex-1">Some items were made from an older version. Update them to match this one?</span>
+                    <button className="btn-primary" disabled={busy} onClick={() => run(async () => {
+                      const r = await callFn<{ plan: Plan }>('aro-jobs', 'refresh_derived', { asset_id: asset.id });
+                      setUpdatePlan(r.plan.id);
+                    })}>Update</button>
+                  </div>
+                )}
+                {updatePlan && <PlanCard planId={updatePlan} />}
+              </div>
+            )}
+            {!!asset.links?.length && (
+              <p className="mt-3 text-sm text-text-muted">Made from: {asset.links.map((l) => `${l.title} (v${l.to_version})`).join(', ')}</p>
+            )}
             {asset.kind === 'image' && asset.has_file && <AssetImage id={asset.id} />}
             {asset.text && <div className="mt-4 rounded-xl border border-border bg-canvas p-4 text-sm"><Markdown text={asset.text} /></div>}
           </>

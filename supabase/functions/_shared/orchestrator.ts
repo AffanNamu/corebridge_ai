@@ -23,6 +23,8 @@ export interface PlanProposal {
   intro: string;
 }
 
+import { releaseKit } from './kits.ts';
+
 /** The chat block the app shows as a plan card. */
 export const PLAN_BLOCK = /```aro-plan\s*\n[\s\S]*?```/g;
 export const planBlock = (planId: string) => `\n\n\`\`\`aro-plan\n${JSON.stringify({ plan_id: planId })}\n\`\`\``;
@@ -62,15 +64,7 @@ export function proposePlan(text: string): PlanProposal | null {
       intro: "I can't make the video itself yet, but I can write the script and shot list for it now, in the background. Here's the plan:",
     };
   }
-  if (SONG.test(t)) {
-    return {
-      title: `Song: ${topic(t)}`,
-      summary: 'ARO writes the lyrics now. Producing the music needs the Music Studio, which is not available yet.',
-      notes: ['Producing the music and vocals: the Music Studio is coming soon.'],
-      jobs: [{ engine: 'text.document', title: 'Write the lyrics', input: { brief: t, kind: 'lyrics' } }],
-      intro: "I can't produce the music yet, but I can write the lyrics for it now, in the background. Here's the plan:",
-    };
-  }
+  if (SONG.test(t)) return releaseKit({ idea: t });
   if (RESEARCH.test(t)) {
     return {
       title: `Research: ${topic(t)}`,

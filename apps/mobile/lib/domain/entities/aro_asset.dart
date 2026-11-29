@@ -69,10 +69,15 @@ class AroAsset extends Equatable {
   final String? preview;
   final DateTime updatedAt;
 
+  final Map<String, dynamic> meta;
+
   /// Only from a full fetch.
   final String? text;
   final List<Map<String, dynamic>> versions;
   final List<Map<String, dynamic>> links;
+
+  /// Items whose current version was made from this one (full fetch only).
+  final List<Map<String, dynamic>> usedBy;
 
   const AroAsset({
     required this.id,
@@ -86,9 +91,11 @@ class AroAsset extends Equatable {
     this.hasFile = false,
     this.preview,
     required this.updatedAt,
+    this.meta = const {},
     this.text,
     this.versions = const [],
     this.links = const [],
+    this.usedBy = const [],
   });
 
   factory AroAsset.fromMap(Map<String, dynamic> m) => AroAsset(
@@ -106,7 +113,14 @@ class AroAsset extends Equatable {
         text: m['text'] as String?,
         versions: ((m['versions'] as List?) ?? const []).map((e) => Map<String, dynamic>.from(e as Map)).toList(),
         links: ((m['links'] as List?) ?? const []).map((e) => Map<String, dynamic>.from(e as Map)).toList(),
+        usedBy: ((m['used_by'] as List?) ?? const []).map((e) => Map<String, dynamic>.from(e as Map)).toList(),
+        meta: m['meta'] is Map ? Map<String, dynamic>.from(m['meta'] as Map) : const {},
       );
+
+  /// Items made from an older version of this one (they can be updated).
+  int get staleCount => usedBy.where((u) => u['stale'] == true).length;
+
+  bool get isLyrics => meta['document_kind'] == 'lyrics';
 
   /// "1.2 MB", "340 KB", "12 B".
   static String formatBytes(int bytes) {
@@ -143,4 +157,21 @@ String mimeForFileName(String name) {
         'txt': 'text/plain', 'md': 'text/markdown', 'csv': 'text/csv', 'html': 'text/html',
       }[ext] ??
       'application/octet-stream';
+}
+
+/// Lyrics ready for a lyric video: no title, no section labels like [Chorus], at most one blank line between verses.
+String lyricsForVideo(String text) {
+  final lines = text.split('\n').map((l) => l.trimRight()).where((l) {
+    final t = l.trim();
+    return !t.startsWith('#') && !RegExp(r'^\[[^\]]{1,40}\]$').hasMatch(t) && !RegExp(r'^\((verse|chorus|bridge|intro|outro|hook)[^)]*\)$', caseSensitive: false).hasMatch(t);
+  }).toList();
+  final out = <String>[];
+  for (final l in lines) {
+    if (l.trim().isEmpty && (out.isEmpty || out.last.isEmpty)) continue;
+    out.add(l.trim().isEmpty ? '' : l.trim());
+  }
+  while (out.isNotEmpty && out.last.isEmpty) {
+    out.removeLast();
+  }
+  return out.join('\n');
 }

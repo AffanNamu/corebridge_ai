@@ -103,6 +103,22 @@ export interface Asset {
   updated_at: string;
   text?: string | null;
   versions?: { version: number; created_at: string }[];
+  meta?: Record<string, unknown>;
+  links?: { to_asset: string; to_version: number; title: string; kind: string }[];
+  used_by?: { id: string; title: string; kind: string; made_from_version: number; stale: boolean }[];
+}
+
+/** Lyrics ready for a lyric video: no title, no section labels, single blank lines between verses. */
+export function lyricsForVideo(text: string): string {
+  const out: string[] = [];
+  for (const raw of text.split('\n')) {
+    const t = raw.trim();
+    if (t.startsWith('#') || /^\[[^\]]{1,40}\]$/.test(t) || /^\((verse|chorus|bridge|intro|outro|hook)[^)]*\)$/i.test(t)) continue;
+    if (!t && (!out.length || out[out.length - 1] === '')) continue;
+    out.push(t);
+  }
+  while (out.length && out[out.length - 1] === '') out.pop();
+  return out.join('\n');
 }
 
 export interface Project {

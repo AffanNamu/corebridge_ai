@@ -19,7 +19,9 @@ import '../widgets/asset_widgets.dart';
 /// upload, no cost); imports come from the phone or the ARO Library, and an
 /// exported video can be saved to the Library, to the phone, or both.
 class VideoStudioScreen extends ConsumerStatefulWidget {
-  const VideoStudioScreen({super.key});
+  /// Set when lyrics were handed over from the Library (they are on the clipboard).
+  final String? lyricsTitle;
+  const VideoStudioScreen({super.key, this.lyricsTitle});
 
   @override
   ConsumerState<VideoStudioScreen> createState() => _VideoStudioScreenState();
@@ -27,6 +29,7 @@ class VideoStudioScreen extends ConsumerStatefulWidget {
 
 class _VideoStudioScreenState extends ConsumerState<VideoStudioScreen> {
   late final VideoStudioServer _server;
+  late bool _showLyricsHint = widget.lyricsTitle != null;
   WebViewController? _web;
   String? _error;
   int _loading = 0;
@@ -218,11 +221,27 @@ class _VideoStudioScreenState extends ConsumerState<VideoStudioScreen> {
             ? PreferredSize(preferredSize: const Size.fromHeight(2), child: LinearProgressIndicator(value: _loading / 100, minHeight: 2))
             : null,
       ),
-      body: _error != null
-          ? Center(child: Padding(padding: const EdgeInsets.all(24), child: Text(_error!, textAlign: TextAlign.center)))
-          : _web == null
-              ? const Center(child: CircularProgressIndicator())
-              : WebViewWidget(controller: _web!),
+      body: Column(
+        children: [
+          if (_showLyricsHint)
+            MaterialBanner(
+              backgroundColor: AppColors.surfaceRaised,
+              leading: const Icon(Icons.lyrics_rounded, color: AppColors.accentViolet),
+              content: Text(
+                'The lyrics of "${widget.lyricsTitle}" are copied. In the editor: open or create a project, '
+                'add your song, then open Lyrics and paste them.',
+              ),
+              actions: [TextButton(onPressed: () => setState(() => _showLyricsHint = false), child: const Text('Got it'))],
+            ),
+          Expanded(
+            child: _error != null
+                ? Center(child: Padding(padding: const EdgeInsets.all(24), child: Text(_error!, textAlign: TextAlign.center)))
+                : _web == null
+                    ? const Center(child: CircularProgressIndicator())
+                    : WebViewWidget(controller: _web!),
+          ),
+        ],
+      ),
     );
   }
 }
