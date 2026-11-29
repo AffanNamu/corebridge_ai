@@ -9,7 +9,7 @@ import { type JsonSchema, validate } from '../_shared/schema.ts';
 import { readPage, type WebDeps, webSearch } from '../_shared/web.ts';
 import { findFiles, grep, loadSnapshot, type Snapshot } from '../_shared/repo_snapshot.ts';
 import {
-  formatResult, isJobId, runSandbox, type SandboxDeps, SandboxError, type SandboxInput, type SandboxOutcome, sandboxResult, toolchainsFor,
+  formatResult, isJobId, runSandbox, runWorkspace, workspaceConfigured, type SandboxDeps, SandboxError, type SandboxInput, type SandboxOutcome, sandboxResult, toolchainsFor,
 } from '../_shared/sandbox.ts';
 import { ASK_TOOL, PLAN_TOOL, planFromArgs } from './plan.ts';
 import type { AgentState } from './state.ts';
@@ -391,8 +391,16 @@ export class ToolRunner {
         return findFiles(await this.files(), requireString(args, 'glob'));
       case 'git_history':
         return await this.gitHistory(optionalString(args.path), optionalString(args.sha), optionalInt(args.limit) ?? 12);
-      case 'run_python':
-        return (await this.runSandboxJob({ mode: 'python', code: requireString(args, 'code'), timeout_seconds: optionalInt(args.timeout_seconds) ?? 60 }, 'The script')).text;
+      case 'run_python': {
+        const code = requireString(args, 'code');
+        const timeout = optionalInt(args.timeout_seconds) ?? 60;
+        if (this.sandbox && !this.sandbox.env('SANDBOX_URL')?.trim() && workspaceConfigured(this.sandbox.env)) {
+          // Workspace only: run the script from a heredoc (its delimiter can't appear in the code).
+          const tag = `ARO_PY_${crypto.randomUUID().replaceAll('-', '')}`;
+          return (await this.runCommand(`python3 -I - <<'${tag}'\n${code}\n${tag}`, timeout, 'The script')).text;
+        }
+        return (await this.runSandboxJob({ mode: 'python', code, timeout_seconds: timeout }, 'The script')).text;
+      }
       case 'sandbox_result':
         return (await this.collect(requireString(args, 'job_id'))).text;
       case 'set_plan': {
@@ -414,10 +422,29 @@ export class ToolRunner {
       throw new Error('The staged changes are too large to send to the sandbox (6 MB max). Commit some first.');
     }
     const repoUrl = await this.github.tarballUrl(this.readRef);
+    if (this.sandbox && workspaceConfigured(this.sandbox.env)) {
+      // Persistent workspace: the session's checkout is kept; it re-syncs only when the branch moves.
+      const head = await this.github.branchSha(this.readRef).catch(() => null);
+      return await this.runInWorkspace({
+        session: this.state.sessionId ?? 'no-session', repo_url: repoUrl, ref_key: `${this.readRef}@${head ?? 'unknown'}`,
+        files, command, toolchains: toolchainsFor(command), timeout_seconds: Math.min(Math.max(timeoutSeconds, 10), 300),
+      }, label);
+    }
     return await this.runSandboxJob(
       { mode: 'repo', repo_url: repoUrl, files, command, toolchains: toolchainsFor(command), timeout_seconds: Math.min(Math.max(timeoutSeconds, 10), 300) },
       label,
     );
+  }
+
+  private async runInWorkspace(input: import('../_shared/sandbox.ts').WorkspaceRun, label: string): Promise<SandboxRun> {
+    if (this.sandboxRuns >= MAX_SANDBOX_RUNS * 3) throw new Error('Command limit reached for this run. Continue in the next step if more are needed.');
+    this.sandboxRuns++;
+    try {
+      const outcome = await runWorkspace(input, this.sandbox!, this.remainingWait());
+      return { outcome, text: this.describe(outcome, label) };
+    } catch (err) {
+      throw err instanceof SandboxError ? new Error(err.message) : err;
+    }
   }
 
   private remainingWait(): number {

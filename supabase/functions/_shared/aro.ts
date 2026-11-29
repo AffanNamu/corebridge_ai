@@ -234,6 +234,22 @@ export function aroEndpoints(kind: string, servedName: string, env: Env): Endpoi
 }
 
 /** A key as pasted into Supabase secrets: tolerate "Bearer ", quotes and whitespace around it. */
+/**
+ * Optional stronger model for ARO's coding agent (phase C): an OpenAI-compatible
+ * server set with ARO_AGENT_BASE_URL + ARO_AGENT_MODEL (key: ARO_AGENT_API_KEY,
+ * else ARO_MODEL_API_KEY). When set, the agent tries it first and falls back to
+ * ARO 1.5 if it fails before answering. Unset = nothing changes.
+ */
+export function agentEndpoint(env: Env): Endpoint | null {
+  const url = env('ARO_AGENT_BASE_URL')?.trim();
+  const model = env('ARO_AGENT_MODEL')?.trim();
+  if (!url || !model) return null;
+  return {
+    provider: 'aro', kind: 'openai', baseUrl: url.replace(/\/+$/, ''), model, servedBy: 'aro',
+    apiKey: cleanKey(env('ARO_AGENT_API_KEY')) || cleanKey(env('ARO_MODEL_API_KEY')) || 'aro-no-key',
+  };
+}
+
 export function cleanKey(value: string | undefined): string {
   return (value ?? '').trim().replace(/^bearer\s+/i, '').replace(/^["'](.*)["']$/, '$1').trim();
 }

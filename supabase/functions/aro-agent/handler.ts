@@ -28,7 +28,7 @@
 // the transcript is fitted to the model's context; every model call is
 // logged with tokens, latency and estimated cost under the run's trace id.
 
-import { type AroResolution, canTryNext, resolveAro } from '../_shared/aro.ts';
+import { agentEndpoint, type AroResolution, canTryNext, resolveAro } from '../_shared/aro.ts';
 import type { WebDeps } from '../_shared/web.ts';
 import { aroContextTokens, gate, GateError, type GateResult, logUsage, type UsageEvent } from '../_shared/cost.ts';
 import { type Db, dbFromEnv } from '../_shared/db.ts';
@@ -192,6 +192,9 @@ export async function handleRequest(req: Request, deps: AgentDeps): Promise<Resp
         aroNotice = `${err.message} ARO 1.5 is working on this with its general capability instead.`;
       }
       endpoints = aro.endpoints;
+      // A stronger model for agent work, when one is configured; ARO 1.5 stays as the fallback.
+      const stronger = agentEndpoint(env);
+      if (stronger) endpoints = [stronger, ...endpoints];
     } else {
       endpoints = resolveEndpoints(body.provider, body.model, body.apiKey, 'agent', env);
     }

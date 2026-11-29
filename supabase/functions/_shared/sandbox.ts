@@ -41,8 +41,48 @@ export class SandboxError extends Error {}
 const TERMINAL_FAIL = new Set(['FAILED', 'CANCELLED', 'TIMED_OUT']);
 const JOB_ID = /^[A-Za-z0-9-]{8,80}$/;
 
+/** Code execution is available: the serverless sandbox, the persistent workspace, or both. */
 export function sandboxConfigured(env: (name: string) => string | undefined): boolean {
-  return !!env('SANDBOX_URL')?.trim();
+  return !!env('SANDBOX_URL')?.trim() || workspaceConfigured(env);
+}
+
+/**
+ * Persistent workspace (phase C, infra/workspace/server.py): one always-on
+ * machine that keeps each session's checkout, so commands start instantly and
+ * installs survive. WORKSPACE_URL + WORKSPACE_TOKEN (a Supabase secret).
+ */
+export function workspaceConfigured(env: (name: string) => string | undefined): boolean {
+  return !!env('WORKSPACE_URL')?.trim() && !!env('WORKSPACE_TOKEN')?.trim();
+}
+
+export interface WorkspaceRun {
+  session: string;
+  repo_url: string;
+  ref_key: string;
+  files: Record<string, string | null>;
+  command: string;
+  toolchains: ('node' | 'go')[];
+  timeout_seconds: number;
+}
+
+/** Runs one command in the session's persistent checkout (synchronous, bounded by waitMs). */
+export async function runWorkspace(input: WorkspaceRun, deps: SandboxDeps, waitMs: number): Promise<SandboxOutcome> {
+  const base = deps.env('WORKSPACE_URL')!.trim().replace(/\/+$/, '');
+  const timeout = Math.max(10, Math.min(input.timeout_seconds, Math.floor(waitMs / 1000) - 5, 300));
+  let res: Response;
+  try {
+    res = await (deps.fetchImpl ?? fetch)(`${base}/run`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', Authorization: `Bearer ${deps.env('WORKSPACE_TOKEN')!.trim()}` },
+      body: JSON.stringify({ ...input, timeout_seconds: timeout }),
+      signal: AbortSignal.timeout((timeout + 60) * 1000),
+    });
+  } catch (err) {
+    throw new SandboxError(`The workspace didn't answer: ${err instanceof Error ? err.message : err}`);
+  }
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new SandboxError(`The workspace refused the command (${res.status}): ${String(data.error ?? '').slice(0, 300)}`);
+  return { state: 'done', jobId: 'workspace', result: data as SandboxResult };
 }
 
 function config(deps: SandboxDeps) {

@@ -137,5 +137,5 @@ Each phase builds on the one before and ships independently, with tests.
   - `run_in_sandbox` takes up to 8 `commands` in one job (one cold start), each echoed with its exit code.
   - Tool calls from a small model are repaired (code fences, text around the JSON, trailing commas, smart quotes, double encoding), and `<tool_call>{…}</tool_call>` written into the text is recovered (known tools only).
   - Diagnose first: for bugs, the 2–3 likeliest causes are checked with evidence before the fix, and the user is told which cause it was.
-- **C — needs money (next):** a persistent workspace (instant shell instead of a cold start per job) and a stronger ARO model for agent work.
+- **C — built, not launched (needs money):** the persistent workspace server (`infra/workspace/server.py`, per-session Linux users, re-sync only when the branch moves, tested) and the agent's use of it (`WORKSPACE_URL` + `WORKSPACE_TOKEN`, serverless sandbox as the fallback); an optional stronger agent model (`ARO_AGENT_BASE_URL` + `ARO_AGENT_MODEL`, ARO 1.5 as the fallback). Costs and launch steps: `infra/workspace/README.md`. FlashBoot couldn't be enabled on the sandbox: the account's plan allows 3 FlashBoot endpoints, all in use.
 

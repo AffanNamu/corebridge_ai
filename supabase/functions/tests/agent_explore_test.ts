@@ -147,3 +147,68 @@ Deno.test('risky regexes are refused; the diagnose-first rule is in the prompt',
   assertStringIncludes(model.seen[0].messages[0].content, 'diagnose first');
   assert(model.seen[0].tools.some((t: any) => t.function.name === 'grep'));
 });
+
+Deno.test({ name: 'a configured stronger agent model is tried first, with ARO 1.5 as the fallback', sanitizeResources: false, sanitizeOps: false, fn: async () => {
+  const { testDb } = await import('./pg.ts');
+  const db = await testDb();
+  const repo = fakeRepo({ 'a.txt': 'x\n' });
+  const calls: string[] = [];
+  const inner = githubFetch(repo, (body: any) => ({ choices: [{ message: { role: 'assistant', content: `answer from ${body.model}` } }] }));
+  const run = async (strongDown: boolean, env: Record<string, string>) => {
+    calls.length = 0;
+    const fetchImpl = (async (url: string, init?: RequestInit) => {
+      if (url.startsWith('https://agent.example/')) {
+        calls.push('agent');
+        if (strongDown) return new Response('overloaded', { status: 503 });
+      } else if (url.startsWith('https://aro.example/')) calls.push('aro');
+      return await inner(url, init);
+    }) as typeof fetch;
+    return await events(await handleRequest(request({ ...base, provider: 'aro', apiKey: undefined, message: 'hi' }), {
+      verify, db, fetchImpl, env: (n) => ({ ARO_MODEL_BASE_URL: 'https://aro.example/v1', ...env } as Record<string, string>)[n],
+    }));
+  };
+  const strong = { ARO_AGENT_BASE_URL: 'https://agent.example/v1', ARO_AGENT_MODEL: 'qwen3-coder' };
+  const ok = await run(false, strong);
+  assertEquals(calls, ['agent']);
+  assertEquals(ok.find((e) => e.type === 'text').text, 'answer from qwen3-coder');
+  const down = await run(true, strong);
+  assertEquals(calls, ['agent', 'aro']);
+  assertEquals(down.find((e) => e.type === 'text').text, 'answer from aro-1.5');
+  await run(false, {});
+  assertEquals(calls, ['aro'], 'unset: nothing changes');
+} });
+
+Deno.test('with a persistent workspace, commands run in the session\'s own checkout (no queue, no GitHub token)', async () => {
+  const repo = fakeRepo({ 'a.txt': 'x\n' });
+  const sent: any[] = [];
+  const auth: (string | null)[] = [];
+  const model = scriptedModel([
+    { calls: [PLAN, { name: 'write_file', args: { path: 'a.txt', content: 'y\n' } }, { name: 'run_in_sandbox', args: { command: 'npm test' } }] },
+    { calls: [{ name: 'run_python', args: { code: 'print(6*7)' } }] },
+    { text: 'ok' },
+  ]);
+  const gh = githubFetch(repo, model.handler);
+  const fetchImpl = (async (url: string, init?: RequestInit) => {
+    if (url === 'https://ws.example/run') {
+      sent.push(JSON.parse(String(init!.body)));
+      auth.push(new Headers(init!.headers).get('authorization'));
+      return Response.json({ exit_code: 0, timed_out: false, output: 'all good', duration_ms: 40, setup: '' });
+    }
+    return await gh(url, init);
+  }) as typeof fetch;
+  const out = await events(await handleRequest(request({ ...base, message: 'test it' }), {
+    verify, fetchImpl, env: (n) => ({ WORKSPACE_URL: 'https://ws.example', WORKSPACE_TOKEN: 'ws-secret' } as Record<string, string>)[n],
+  }));
+  const state = out.find((e) => e.type === 'state').state;
+  assertEquals(sent.length, 2);
+  assertEquals(sent[0].session, state.sessionId);
+  assertEquals(sent[0].ref_key, 'main@c0');
+  assertEquals(sent[0].files, { 'a.txt': 'y\n' });
+  assertEquals([sent[0].command, sent[0].toolchains], ['npm test', ['node']]);
+  assertStringIncludes(sent[0].repo_url, 'token=SHORTLIVED');
+  assertStringIncludes(sent[1].command, "python3 -I - <<'ARO_PY_");
+  assertStringIncludes(sent[1].command, '\nprint(6*7)\nARO_PY_');
+  assertEquals(auth, ['Bearer ws-secret', 'Bearer ws-secret']);
+  assert(!JSON.stringify(sent).includes('github_pat_test'));
+  assertStringIncludes(lastTool(model, 1), 'finished with exit code 0');
+});
