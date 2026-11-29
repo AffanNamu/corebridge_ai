@@ -7,6 +7,7 @@ import type { ToolCall, ToolDefinition, ToolResult } from '../_shared/llm/tool_c
 import { CALC_TOOLS, runCalcTool } from '../_shared/calc.ts';
 import { type JsonSchema, validate } from '../_shared/schema.ts';
 import { readPage, type WebDeps, webSearch } from '../_shared/web.ts';
+import { findFiles, grep, loadSnapshot, type Snapshot } from '../_shared/repo_snapshot.ts';
 import {
   formatResult, isJobId, runSandbox, type SandboxDeps, SandboxError, type SandboxInput, type SandboxOutcome, sandboxResult, toolchainsFor,
 } from '../_shared/sandbox.ts';
@@ -98,6 +99,50 @@ export const TOOL_DEFINITIONS: ToolDefinition[] = [
     description: 'Read the text of a public web page (e.g. a result from web_search, docs, an issue thread).',
     parameters: { type: 'object', properties: { url: { type: 'string' } }, required: ['url'] },
   },
+  {
+    name: 'grep',
+    description:
+      'Search the text of EVERY file in the repository (working branch plus your staged edits), like grep -rn. Much better ' +
+      'than search_code for exploring: exact, up to date, with line numbers. pattern is a regular expression unless regex is false.',
+    parameters: {
+      type: 'object',
+      properties: {
+        pattern: { type: 'string', minLength: 1, maxLength: 300 },
+        path: { type: 'string', maxLength: 200, description: 'Folder or glob to limit the search, e.g. "lib/" or "**/*.dart".' },
+        regex: { type: 'boolean' },
+        ignore_case: { type: 'boolean' },
+        context: { type: 'integer', minimum: 0, maximum: 3, description: 'Lines of context around each match.' },
+        max_results: { type: 'integer', minimum: 1, maximum: 300 },
+      },
+      required: ['pattern'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'find_files',
+    description: 'List repository files whose path matches a glob, e.g. "**/*_test.dart", "lib/features/live/**", "*.json".',
+    parameters: {
+      type: 'object',
+      properties: { glob: { type: 'string', minLength: 1, maxLength: 200 } },
+      required: ['glob'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'git_history',
+    description:
+      'Recent commits on the working branch (optionally only those touching a path), or — with sha — the files and diff of ' +
+      'one commit. Use it when diagnosing: "what changed recently in this file?"',
+    parameters: {
+      type: 'object',
+      properties: {
+        path: { type: 'string', maxLength: 300 },
+        sha: { type: 'string', pattern: '^[0-9a-fA-F]{7,40}$' },
+        limit: { type: 'integer', minimum: 1, maximum: 30 },
+      },
+      additionalProperties: false,
+    },
+  },
   ...CALC_TOOLS,
   PLAN_TOOL,
   ASK_TOOL,
@@ -117,9 +162,12 @@ export const SANDBOX_TOOLS: ToolDefinition[] = [
       type: 'object',
       properties: {
         command: { type: 'string', minLength: 1, maxLength: 2000 },
+        commands: {
+          type: 'array', minItems: 1, maxItems: 8, items: { type: 'string', minLength: 1, maxLength: 1000 },
+          description: 'Several commands run one after another in ONE sandbox job (one start-up wait instead of several); each output is labelled.',
+        },
         timeout_seconds: { type: 'integer', minimum: 10, maximum: 300 },
       },
-      required: ['command'],
       additionalProperties: false,
     },
   },
@@ -171,7 +219,7 @@ export interface SandboxSetup extends SandboxDeps {
 }
 
 /** Tools that only read: safe to retry automatically on a transient GitHub/network error. */
-const READ_ONLY = new Set(['list_files', 'read_file', 'search_code', 'get_ci_status', 'web_search', 'read_webpage']);
+const READ_ONLY = new Set(['list_files', 'read_file', 'search_code', 'get_ci_status', 'web_search', 'read_webpage', 'grep', 'find_files', 'git_history']);
 
 const MAX_TOOL_RETRIES = 3;
 
@@ -199,6 +247,7 @@ export class ToolRunner {
   private tree: TreeEntry[] | null = null;
   private treeTruncated = false;
   private sandboxRuns = 0;
+  private snapshot: Snapshot | null = null;
 
   constructor(
     private readonly github: GitHubClient,
@@ -323,8 +372,25 @@ export class ToolRunner {
       case 'calculate':
       case 'date_math':
         return runCalcTool(call.name, args);
-      case 'run_in_sandbox':
-        return (await this.runCommand(requireString(args, 'command'), optionalInt(args.timeout_seconds) ?? 120)).text;
+      case 'run_in_sandbox': {
+        const commands = Array.isArray(args.commands) ? (args.commands as string[]) : [];
+        if (!commands.length && typeof args.command !== 'string') throw new Error('Send command or commands.');
+        const script = commands.length ? batchScript(commands) : String(args.command);
+        return (await this.runCommand(script, optionalInt(args.timeout_seconds) ?? 120, commands.length ? `The ${commands.length} commands` : 'The command')).text;
+      }
+      case 'grep':
+        return grep(await this.files(), {
+          pattern: requireString(args, 'pattern'),
+          path: optionalString(args.path),
+          regex: args.regex !== false,
+          ignoreCase: args.ignore_case === true,
+          context: optionalInt(args.context) ?? 0,
+          maxResults: optionalInt(args.max_results),
+        });
+      case 'find_files':
+        return findFiles(await this.files(), requireString(args, 'glob'));
+      case 'git_history':
+        return await this.gitHistory(optionalString(args.path), optionalString(args.sha), optionalInt(args.limit) ?? 12);
       case 'run_python':
         return (await this.runSandboxJob({ mode: 'python', code: requireString(args, 'code'), timeout_seconds: optionalInt(args.timeout_seconds) ?? 60 }, 'The script')).text;
       case 'sandbox_result':
@@ -430,6 +496,31 @@ export class ToolRunner {
     }
     if (files.has('go.mod')) return { command: 'go test ./...', toolchains: ['go'], label: 'go test' };
     return null;
+  }
+
+  /** Every text file of the working branch (downloaded once per request) with the staged edits applied. */
+  private async files(): Promise<Map<string, string>> {
+    if (!this.snapshot) {
+      const url = await this.github.tarballUrl(this.readRef);
+      this.snapshot = await loadSnapshot(url, this.github.fetcher);
+    }
+    const files = new Map(this.snapshot.files);
+    for (const [path, content] of Object.entries(this.state.pending)) content === null ? files.delete(path) : files.set(path, content);
+    return files;
+  }
+
+  private async gitHistory(path?: string, sha?: string, limit = 12): Promise<string> {
+    if (sha) {
+      const c = await this.github.getCommit(sha);
+      const files = c.files.slice(0, 30).map((f) => {
+        const patch = f.patch ? `\n${f.patch.length > 2_500 ? `${f.patch.slice(0, 2_500)}\n… (patch shortened)` : f.patch}` : '';
+        return `${f.status} ${f.filename} (+${f.additions} −${f.deletions})${patch}`;
+      });
+      return [`${c.sha.slice(0, 7)} ${c.message.split('\n')[0]}`, ...files].join('\n\n').slice(0, 20_000);
+    }
+    const commits = await this.github.listCommits(this.readRef, path ? safePath(path) : undefined, limit);
+    if (!commits.length) return `No commits found${path ? ` touching ${path}` : ''}.`;
+    return commits.map((c) => `${c.sha.slice(0, 7)} ${c.date.slice(0, 10)} ${c.author}: ${c.message.split('\n')[0].slice(0, 160)}`).join('\n');
   }
 
   private async webSearch(query: string): Promise<string> {
@@ -565,6 +656,7 @@ export class ToolRunner {
 
     const commit = await this.github.commitChanges(this.state.workBranch, message, changes, modes);
     this.state.pending = {};
+    this.snapshot = null; // the branch moved: download again next time
     this.state.reviewRejections = 0;
     this.state.testFailures = 0;
     this.state.verified = undefined;
@@ -594,6 +686,12 @@ export class ToolRunner {
     if (runs.length === 0) return `No checks reported yet for ${last.sha.slice(0, 7)} (the repo may have no CI, or it has not started).`;
     return runs.map((r) => `${r.name}: ${r.status}${r.conclusion ? ` / ${r.conclusion}` : ''}`).join('\n');
   }
+}
+
+/** Several commands as one script: each is echoed, run in a subshell, and followed by its exit code. */
+export function batchScript(commands: string[]): string {
+  const quote = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
+  return commands.map((c) => `printf '\\n$ %s\\n' ${quote(c)}; ( ${c}\n) 2>&1; echo "[exit $?]"`).join('\n');
 }
 
 // ------------------------------------------------------------- validation

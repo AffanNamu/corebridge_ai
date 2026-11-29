@@ -21,6 +21,39 @@ export function fakeRepo(files: Record<string, string>): FakeRepo {
   };
 }
 
+/** A gzipped ustar archive of `files` under GitHub's "<owner>-<repo>-<sha>/" folder. */
+export async function tarGz(files: Record<string, string>, top = 'acme-app-abc1234'): Promise<Uint8Array> {
+  const enc = new TextEncoder();
+  const parts: Uint8Array[] = [];
+  const header = (name: string, size: number) => {
+    const h = new Uint8Array(512);
+    const put = (str: string, at: number) => h.set(enc.encode(str), at);
+    put(name, 0);
+    put('0000644\0', 100); put('0000000\0', 108); put('0000000\0', 116);
+    put(size.toString(8).padStart(11, '0') + '\0', 124);
+    put('00000000000\0', 136);
+    put('        ', 148);
+    h[156] = 48; // '0' regular file
+    put('ustar\0', 257); put('00', 263);
+    const sum = h.reduce((a, b) => a + b, 0);
+    put(sum.toString(8).padStart(6, '0') + '\0 ', 148);
+    return h;
+  };
+  for (const [path, content] of Object.entries(files)) {
+    const data = enc.encode(content);
+    parts.push(header(`${top}/${path}`, data.length), data, new Uint8Array((512 - (data.length % 512)) % 512));
+  }
+  parts.push(new Uint8Array(1024));
+  const tar = new Uint8Array(parts.reduce((n, x) => n + x.length, 0));
+  let at = 0;
+  for (const x of parts) { tar.set(x, at); at += x.length; }
+  const gz = new Response(new Blob([tar]).stream().pipeThrough(new CompressionStream('gzip')));
+  return new Uint8Array(await gz.arrayBuffer());
+}
+
+/** Counts of requests the fake served, for tests that check how often something is downloaded. */
+export const served = { tarballs: 0 };
+
 export function githubFetch(repo: FakeRepo, onModel: (body: any) => any) {
   let seq = 0;
   const trees: Record<string, Record<string, string>> = {};
@@ -29,6 +62,11 @@ export function githubFetch(repo: FakeRepo, onModel: (body: any) => any) {
     const method = init.method ?? 'GET';
     const body = init.body ? JSON.parse(String(init.body)) : undefined;
 
+    if (url.hostname === 'codeload.example') {
+      const ref = decodeURIComponent(url.pathname.split('/tar.gz/')[1]);
+      served.tarballs++;
+      return new Response(new Blob([await tarGz(repo.commits[repo.branches[ref] ?? ref].tree) as BlobPart]));
+    }
     if (url.hostname !== 'api.github.com') return Response.json(onModel(body));
 
     const path = url.pathname.replace('/repos/acme/app', '');
@@ -52,6 +90,31 @@ export function githubFetch(repo: FakeRepo, onModel: (body: any) => any) {
         tree: Object.keys(tree).map((p) => ({ path: p, mode: p.endsWith('.sh') ? '100755' : '100644', type: 'blob', sha: 'x' })),
         truncated: false,
       });
+    }
+    if (path === '/commits' && method === 'GET') {
+      // Walk first parents from the branch head; with ?path=, only commits that changed it.
+      const filter = url.searchParams.get('path');
+      const out: any[] = [];
+      let sha: string | undefined = repo.branches[url.searchParams.get('sha') ?? 'main'];
+      while (sha) {
+        const c: FakeRepo['commits'][string] = repo.commits[sha];
+        const parent = c.parents[0] ? repo.commits[c.parents[0]] : undefined;
+        if (!filter || c.tree[filter] !== parent?.tree[filter]) {
+          out.push({ sha: sha.padEnd(40, '0'), commit: { message: c.message, author: { name: 'Dev', date: '2026-11-20T10:00:00Z' } } });
+        }
+        sha = c.parents[0];
+      }
+      return Response.json(out.slice(0, Number(url.searchParams.get('per_page') ?? 30)));
+    }
+    m = path.match(/^\/commits\/([0-9a-z]+)$/);
+    if (m && method === 'GET') {
+      const sha = Object.keys(repo.commits).find((k) => k.padEnd(40, '0').startsWith(m![1]) || m![1].startsWith(k))!;
+      const c = repo.commits[sha];
+      const before = c.parents[0] ? repo.commits[c.parents[0]].tree : {};
+      const files = [...new Set([...Object.keys(before), ...Object.keys(c.tree)])]
+        .filter((f) => before[f] !== c.tree[f])
+        .map((f) => ({ filename: f, status: !(f in before) ? 'added' : !(f in c.tree) ? 'removed' : 'modified', additions: 1, deletions: f in before ? 1 : 0, patch: `-${before[f] ?? ''}\n+${c.tree[f] ?? ''}` }));
+      return Response.json({ sha: sha.padEnd(40, '0'), commit: { message: c.message }, files });
     }
     m = path.match(/^\/tarball\/(.+)$/);
     if (m && method === 'GET') {

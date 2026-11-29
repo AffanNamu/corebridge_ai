@@ -127,3 +127,15 @@ Each phase builds on the one before and ships independently, with tests.
 2. **Sandbox:** decided: a RunPod Serverless CPU endpoint (`d1900mbmdmr09b`; cpu3g/cpu3c, 4 vCPU, $0.14–0.20/hr while running). Supabase needs `SANDBOX_URL=https://api.runpod.ai/v2/d1900mbmdmr09b`; it uses the existing RunPod key (`ARO_MODEL_API_KEY`) unless `SANDBOX_API_KEY` is set.
 3. **Long-term memory:** decided: opt-in (off by default), with Settings → Memory.
 4. **Embedding model:** deployed: `BAAI/bge-m3` on its own scale-to-zero load-balancer endpoint (`cyxa5y1dyqg8q8`, stock `vllm/vllm-openai:v0.32.0`, AMPERE_24/ADA_24, $0.75–1.34/hr while running, about 100 s cold start). Supabase needs `EMBEDDINGS_BASE_URL=https://cyxa5y1dyqg8q8.api.runpod.ai/v1`. It uses the existing RunPod key unless `EMBEDDINGS_API_KEY` is set. Chat waits at most 6 s for a query embedding, then uses keywords. Documents added before it was set up stay keyword-searchable.
+
+## Coding agent: working like a professional agent (A and B)
+
+- **A — experience (done):** every step carries its full input and output (the app opens each step, with copy buttons; consecutive steps group into "Ran N steps"); `ask_user` multiple-choice questions with a recommended option (the run waits in `awaiting_input`); messages can be queued while ARO works; live timer, context meter and branch/PR chip; ARO says what it found and what it will do next before each step.
+- **B — smarter work (done):**
+  - `grep` and `find_files` over EVERY file: the Edge Function downloads the branch through GitHub's short-lived tarball link, unpacks it in memory (`_shared/repo_snapshot.ts`, ~60 MB of text max, binary and >512 KB files skipped) and layers the staged edits on top. No sandbox, no cost; one download per request, refreshed after a commit. Slow-regex patterns are refused.
+  - `git_history`: recent commits for a path, or one commit's files and diff.
+  - `run_in_sandbox` takes up to 8 `commands` in one job (one cold start), each echoed with its exit code.
+  - Tool calls from a small model are repaired (code fences, text around the JSON, trailing commas, smart quotes, double encoding), and `<tool_call>{…}</tool_call>` written into the text is recovered (known tools only).
+  - Diagnose first: for bugs, the 2–3 likeliest causes are checked with evidence before the fix, and the user is told which cause it was.
+- **C — needs money (next):** a persistent workspace (instant shell instead of a cold start per job) and a stronger ARO model for agent work.
+

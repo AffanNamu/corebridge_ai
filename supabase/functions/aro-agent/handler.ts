@@ -97,7 +97,10 @@ export function systemPrompt(state: AgentState, lessons: string[] = [], sandbox 
     '0. Keep the user informed: before each batch of tool calls, write one or two short plain sentences — what you found and ' +
     'what you will do next and why (e.g. "The crash comes from a null user in auth.ts; I\'m reading the login flow to confirm."). ' +
     'No filler, no repeating earlier messages.',
-    '1. Understand the request. Explore with list_files, search_code and read_file before changing anything.',
+    '1. Understand the request. Explore before changing anything: grep (every file, exact, with line numbers) and ' +
+    'find_files to locate code, read_file to read it, git_history to see recent changes. Use search_code only as a fallback.',
+    '1a. Fixing a bug or failure: diagnose first. Name the 2–3 most likely causes, check the evidence for each (grep, read_file, ' +
+    'git_history, tests), then fix the cause you confirmed — not a guess — and verify. Tell the user which cause it was and why.',
     '1b. Before your first change, call set_plan with the goal and short concrete steps; update it with set_plan as steps finish. ' +
     'Changes are refused until there is a plan for the current request.',
     '2. Make the smallest correct change. Match the existing code style. Prefer edit_file for small edits.',

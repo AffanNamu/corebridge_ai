@@ -44,6 +44,11 @@ export class GitHubClient {
     private readonly fetchImpl: typeof fetch = fetch,
   ) {}
 
+  /** The fetch used for GitHub calls (and for the tarball download it redirects to). */
+  get fetcher(): typeof fetch {
+    return this.fetchImpl;
+  }
+
   get fullName(): string {
     return `${this.owner}/${this.repo}`;
   }
@@ -198,6 +203,29 @@ export class GitHubClient {
   async createPullRequest(head: string, base: string, title: string, body: string): Promise<{ number: number; url: string }> {
     const data = await this.json('POST', this.repoPath('/pulls'), { head, base, title, body });
     return { number: data.number, url: data.html_url };
+  }
+
+  /** Recent commits on a ref, optionally only those touching `path`. */
+  async listCommits(ref: string, path?: string, limit = 15): Promise<{ sha: string; date: string; author: string; message: string }[]> {
+    const q = new URLSearchParams({ sha: ref, per_page: String(Math.min(Math.max(limit, 1), 30)) });
+    if (path) q.set('path', path);
+    const data = await this.json('GET', this.repoPath(`/commits?${q}`));
+    return (data as any[]).map((c) => ({
+      sha: c.sha,
+      date: c.commit?.author?.date ?? '',
+      author: c.commit?.author?.name ?? c.author?.login ?? '',
+      message: c.commit?.message ?? '',
+    }));
+  }
+
+  /** One commit: its message and the files it changed (with patches). */
+  async getCommit(sha: string): Promise<{ sha: string; message: string; files: { filename: string; status: string; additions: number; deletions: number; patch?: string }[] }> {
+    const data = await this.json('GET', this.repoPath(`/commits/${encodeURIComponent(sha)}`));
+    return {
+      sha: data.sha,
+      message: data.commit?.message ?? '',
+      files: (data.files ?? []).map((f: any) => ({ filename: f.filename, status: f.status, additions: f.additions, deletions: f.deletions, patch: f.patch })),
+    };
   }
 
   async checkRuns(sha: string): Promise<CheckRun[]> {

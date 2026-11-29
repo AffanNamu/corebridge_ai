@@ -249,12 +249,21 @@ async function openAITurn(
     throw new ProviderError(`${label} error: ${shortError(String(reason), 200)}`, endpoint.provider === 'aro' ? 503 : 502, endpoint.provider === 'aro');
   }
   const message = data.choices[0]?.message ?? {};
-  const rawCalls: any[] = Array.isArray(message.tool_calls) ? message.tool_calls : [];
-  const toolCalls = rawCalls.map((call, index) => ({
+  let rawCalls: any[] = Array.isArray(message.tool_calls) ? message.tool_calls : [];
+  let toolCalls = rawCalls.map((call, index) => ({
     id: String(call.id ?? `call_${index}`),
     name: String(call.function?.name ?? ''),
     args: parseArgs(call.function?.arguments),
   }));
+  // The model wrote its tool calls into the text (the server's parser missed them): recover them.
+  if (!toolCalls.length && typeof message.content === 'string' && message.content.includes('<tool_call>')) {
+    const found = extractTextToolCalls(message.content, new Set(tools.map((t) => t.name)));
+    if (found.calls.length) {
+      toolCalls = found.calls;
+      message.content = found.text || null;
+      rawCalls = found.calls.map((c) => ({ id: c.id, type: 'function', function: { name: c.name, arguments: JSON.stringify(c.args) } }));
+    }
+  }
 
   // Replay only what the API accepts back; keep provider extras such as
   // Gemini's thought signatures inside each tool call.
@@ -278,15 +287,58 @@ async function openAITurn(
   };
 }
 
-function parseArgs(value: unknown): Record<string, unknown> {
+export function parseArgs(value: unknown): Record<string, unknown> {
   if (isObject(value)) return value;
   if (typeof value !== 'string' || !value.trim()) return {};
-  try {
-    const parsed = JSON.parse(value);
-    return isObject(parsed) ? parsed : {};
-  } catch {
-    return { _invalid_json: value };
+  for (const candidate of [value, repairJson(value)]) {
+    try {
+      const parsed = JSON.parse(candidate);
+      if (isObject(parsed)) return parsed;
+      // Some models double-encode: "{\"path\": \"a\"}"
+      if (typeof parsed === 'string') {
+        const inner = JSON.parse(parsed);
+        if (isObject(inner)) return inner;
+      }
+    } catch { /* try the next candidate */ }
   }
+  return { _invalid_json: value };
+}
+
+/**
+ * Fixes the JSON mistakes small models make in tool arguments: code fences,
+ * text around the object, trailing commas, smart quotes. Never changes valid JSON.
+ */
+export function repairJson(text: string): string {
+  let t = text.trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '');
+  const start = t.indexOf('{');
+  const end = t.lastIndexOf('}');
+  if (start >= 0 && end > start) t = t.slice(start, end + 1);
+  return t
+    .replace(/[\u201c\u201d]/g, '"')
+    .replace(/,\s*([}\]])/g, '$1');
+}
+
+const TEXT_TOOL_CALL = /<tool_call>\s*([\s\S]*?)\s*<\/tool_call>/g;
+
+/**
+ * Tool calls a model wrote into its text instead of the tool-call field
+ * (Qwen/Hermes "<tool_call>{json}</tool_call>" when the server's parser missed
+ * them). Only names in `known` count; returns the calls and the text without them.
+ */
+export function extractTextToolCalls(text: string, known: Set<string>): { calls: ToolCall[]; text: string } {
+  const calls: ToolCall[] = [];
+  const rest = text.replace(TEXT_TOOL_CALL, (whole, body: string) => {
+    try {
+      const obj = JSON.parse(repairJson(body));
+      const name = typeof obj?.name === 'string' ? obj.name : '';
+      if (!known.has(name)) return whole;
+      calls.push({ id: `text_call_${calls.length}`, name, args: parseArgs(obj.arguments ?? obj.parameters ?? {}) });
+      return '';
+    } catch {
+      return whole;
+    }
+  });
+  return { calls, text: calls.length ? rest.trim() : text };
 }
 
 function isObject(value: unknown): value is Record<string, unknown> {

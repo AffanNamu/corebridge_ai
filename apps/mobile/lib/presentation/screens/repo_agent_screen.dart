@@ -750,6 +750,9 @@ class _TimelineTile extends StatelessWidget {
     'run_in_sandbox': ('Ran', Icons.terminal_rounded),
     'run_python': ('Ran Python', Icons.code_rounded),
     'sandbox_result': ('Collected output of', Icons.terminal_rounded),
+    'grep': ('Searched for', Icons.manage_search_rounded),
+    'find_files': ('Found files', Icons.folder_open_rounded),
+    'git_history': ('Checked history', Icons.history_rounded),
   };
 
   Future<void> _open(String? url) async {
