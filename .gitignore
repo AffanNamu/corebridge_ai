@@ -68,3 +68,4 @@ training/live_server.pid
 training/*.log
 apps/web/out/
 apps/web/next-env.d.ts.bak
+apps/web/tsconfig.tsbuildinfo
