@@ -1,0 +1,86 @@
+'use client';
+
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { ACTIVE, callFn, type Job, type Plan, TERMINAL } from '@/lib/api';
+
+const ICON: Record<string, string> = { completed: '✅', failed: '⛔', cancelled: '⊘' };
+
+/** A plan ARO proposed (an ```aro-plan block): approve it, watch it run, open the result. */
+export function PlanCard({ planId, onOpenAsset, onAnswerInChat }: { planId: string; onOpenAsset?: (assetId: string) => void; onAnswerInChat?: () => void }) {
+  const [plan, setPlan] = useState<Plan | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const started = useRef(Date.now());
+
+  const load = useCallback(async () => {
+    try {
+      setPlan((await callFn<{ plan: Plan }>('aro-jobs', 'plan_get', { plan_id: planId })).plan);
+      setError(null);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    }
+  }, [planId]);
+
+  useEffect(() => { load(); }, [load]);
+  const running = !!plan && plan.jobs.some((j) => !TERMINAL.has(j.state) && j.state !== 'waiting_for_user_approval');
+  useEffect(() => {
+    if (!running) return;
+    const slow = Date.now() - started.current > 120_000;
+    const t = setTimeout(load, slow ? 8000 : 3000);
+    return () => clearTimeout(t);
+  }, [running, plan, load]);
+
+  const act = async (action: 'plan_approve' | 'plan_cancel') => {
+    setBusy(true);
+    try {
+      setPlan((await callFn<{ plan: Plan }>('aro-jobs', action, { plan_id: planId })).plan);
+    } catch (e) {
+      alert(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  if (!plan) {
+    return <div className="card my-2 p-4 text-sm text-text-secondary">{error ? `Couldn't load the plan: ${error}` : 'Loading the plan…'}</div>;
+  }
+  const progress = plan.jobs.length ? plan.jobs.reduce((s, j) => s + (j.state === 'completed' ? 1 : j.progress), 0) / plan.jobs.length : 0;
+  const headline = plan.state === 'proposed' ? 'Plan · waiting for your approval'
+    : plan.jobs.every((j) => j.state === 'cancelled') ? 'Plan · cancelled'
+    : running ? `Working in the background · ${Math.round(progress * 100)}%`
+    : plan.jobs.some((j) => j.state === 'failed') ? 'Plan · finished with a problem' : 'Plan · done';
+  const status = (j: Job) => (j.state === 'failed' ? j.error_message ?? 'Failed' : ACTIVE.has(j.state) && j.stage ? j.stage : j.state === 'completed' ? 'Done' : j.stage || j.state);
+
+  return (
+    <div className="my-2 rounded-card border border-accent-purple/50 bg-gradient-to-r from-accent-purple/15 to-surface p-4">
+      <div className="flex items-center gap-2 text-xs font-semibold text-text-secondary">
+        <span>✨</span><span className="flex-1">{headline}</span>
+        <span className="text-text-muted">{plan.total_credits === 0 ? 'Free' : `${plan.total_credits} credits`}</span>
+      </div>
+      <div className="mt-1 font-bold text-text-primary">{plan.title}</div>
+      {plan.summary && <p className="mt-1 text-sm text-text-secondary">{plan.summary}</p>}
+      {running && <div className="mt-3 h-1.5 overflow-hidden rounded bg-border"><div className="h-full bg-button" style={{ width: `${Math.max(2, progress * 100)}%` }} /></div>}
+      <ul className="mt-2 space-y-2">
+        {plan.jobs.map((j) => (
+          <li key={j.id} className="flex items-start gap-3 text-sm">
+            <span className="w-5 text-center">{ICON[j.state] ?? (ACTIVE.has(j.state) ? '⏳' : '○')}</span>
+            <div className="flex-1">
+              <div className="text-text-primary">{j.title}</div>
+              {j.state !== 'waiting_for_user_approval' && <div className={j.state === 'failed' ? 'text-red-400' : 'text-text-muted'}>{status(j)}</div>}
+            </div>
+            {j.state === 'completed' && j.asset_id && onOpenAsset && <button className="text-accent-violet" onClick={() => onOpenAsset(j.asset_id!)}>Open result</button>}
+          </li>
+        ))}
+        {plan.notes.map((n) => <li key={n} className="flex gap-3 text-sm italic text-text-muted"><span className="w-5 text-center">🔒</span>{n}</li>)}
+      </ul>
+      {plan.state === 'proposed' && (
+        <div className="mt-3 flex flex-wrap gap-2">
+          <button className="btn-primary" disabled={busy} onClick={() => act('plan_approve')}>▶ Approve</button>
+          <button className="btn-ghost" disabled={busy} onClick={() => act('plan_cancel')}>Cancel</button>
+          {onAnswerInChat && <button className="btn text-text-secondary" disabled={busy} onClick={async () => { await act('plan_cancel'); onAnswerInChat(); }}>Answer in chat instead</button>}
+        </div>
+      )}
+      {running && <div className="mt-2 text-right"><button className="text-sm text-text-secondary" disabled={busy} onClick={() => act('plan_cancel')}>Cancel</button></div>}
+    </div>
+  );
+}

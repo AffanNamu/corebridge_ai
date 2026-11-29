@@ -3,8 +3,8 @@
 import { ArtifactWorkspace } from '@/components/artifacts/ArtifactWorkspace';
 import { useArtifactStore } from '@/components/artifacts/artifactStore';
 import { saveArtifactVersion } from '@/data/repositories_impl/artifact-repository';
-import { auth } from '@/data/remote/firebase/firebase-config';
-import { SUPABASE_FUNCTIONS_URL } from '@/data/remote/supabase/supabase-config';
+import { firebase } from '@/lib/firebase';
+import { functionsUrl } from '@/lib/api';
 
 export default function WorkspacePage() {
   const isPanelOpen = useArtifactStore((s) => s.isPanelOpen);
@@ -17,13 +17,13 @@ export default function WorkspacePage() {
 
   const handleExport = async (artifactId: string, format: 'md' | 'pdf' | 'docx' | 'zip') => {
     const tab = openTabs.find((t) => t.artifact.id === artifactId);
-    const idToken = await auth.currentUser?.getIdToken();
+    const idToken = await firebase().auth.currentUser?.getIdToken();
 
     if (!tab || !idToken) {
       throw new Error('No active artifact or not signed in.');
     }
 
-    const response = await fetch(`${SUPABASE_FUNCTIONS_URL}/export-artifact`, {
+    const response = await fetch(`${functionsUrl()}/export-artifact`, {
       method: 'POST',
       headers: {
         Authorization: `Bearer ${idToken}`,

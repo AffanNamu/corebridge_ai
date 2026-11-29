@@ -62,15 +62,16 @@ const studios = <Studio>[
     tagline: 'Generate, edit and produce videos.',
     icon: Icons.movie_creation_rounded,
     colors: [Color(0xFF7C3AED), Color(0xFFC026D3)],
-    status: StudioStatus.comingSoon,
+    status: StudioStatus.preview,
     capabilities: [
-      'Edit clips, photos and music with an on-device editor (no upload, no cost)',
-      'Synced lyrics, captions and animated templates',
-      'Generate scenes from a prompt',
-      'Export MP4 to your Library',
+      'Edit clips, photos and music on your phone: trim, split, reorder, transitions, filters',
+      'Synced lyrics and 19 animated templates',
+      'Export MP4 and save it to your Library or your phone',
+      'Coming later: generating scenes from a prompt',
     ],
-    engineNote: 'The on-device editor (LYRICS Studio) arrives first, at no cost. Generating video from a prompt needs a GPU '
-        'video model that is paid per use, so it comes later and always shows its price first.',
+    engineNote: 'The editor (LYRICS Studio) runs entirely on your phone, so editing and export are free. Generating video '
+        'from a prompt needs a GPU video model that is paid per use, so it comes later and will always show its price first.',
+    route: '/video-studio',
   ),
   Studio(
     id: 'music',
@@ -146,8 +147,10 @@ const studios = <Studio>[
       'Answers from live web results with sources',
       'ARO Verified: key claims checked, with an honest confidence',
       'Can answer only from your own documents (Knowledge Base)',
+      'Deep reports written in the background, exported as PDF or Word',
     ],
     engineNote: 'Powered by ARO 1.5 · Research, web search and ARO Verified. Available now.',
+    route: '/research-studio',
   ),
 ];
 

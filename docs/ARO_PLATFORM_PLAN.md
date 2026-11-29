@@ -393,6 +393,20 @@ tiers and scale-to-zero endpoints. Phase 5 engines cost per use and need your ap
 
 ### Phase 4 — Free Studios (free)
 
+**Progress:** 4.1–4.4 done.
+- **Video Studio (4.3):** the LYRICS Studio web editor is copied into the app (`assets/video_studio/`, kept up to date with `tool/sync_video_studio.sh` at a pinned commit). The app serves it to an in-app browser from the phone itself (127.0.0.1, a fixed port, plain HTTP allowed only for that address), because the editor needs a real web origin for its modules, worker and WebCodecs. Imports come from the phone or the ARO Library. An added script hands each export to the app, which offers "Save to Library" (up to 50 MB) and "Save to phone".
+  - *Checked in Chromium against the real editor:* new project → import a song → Export → a 2.2 MB 1080×1920 video reached the app's save handler, with no page errors.
+  - *Not yet tested on an Android phone.* Android's in-app browser normally exports MP4; desktop Chromium exported WebM.
+- **Research Studio (4.2):** its own screen with deep reports (`research.report` jobs with a live plan card), quick answers with sources, "only my documents", and your reports. PDF and Word export of any text asset uses the existing `export-artifact` function.
+- **Code Studio (4.1):** recent ARO Code tasks are shown on the Code screen. Each task's result (commits, pull request) is saved to the Library as a code asset (`source: agent`).
+- **Web (4.4):** `apps/web` was a scaffold with empty config files and couldn't build. It is now a static Next.js site (no server cost) with:
+  - email sign-in;
+  - the mockup's sidebar;
+  - chat, with ARO Auto, Web and Verify, saved to the same Firestore conversations as the phone, with live plan cards;
+  - Studios, the Video Studio editor in a frame, the Research Studio, Code Studio tasks, Library (upload and open), Projects and History (chats and jobs).
+  - New `Web CI` workflow (type check and static build).
+  - Hosting is not set up yet: `out/` can go on any free static host (see `apps/web/README.md`).
+
 | Step | What | Done when |
 |---|---|---|
 | **4.1** | **Code Studio**: the repo agent inside the new shell, its tasks listed per project, and its results (PRs, diffs) as assets. | A task's PR shows in the project |

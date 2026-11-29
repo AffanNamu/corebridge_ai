@@ -7,7 +7,7 @@ import {
   query,
   updateDoc,
 } from 'firebase/firestore';
-import { firestore } from '../remote/firebase/firebase-config';
+import { firebase } from '@/lib/firebase';
 import type { Artifact, ArtifactVersion } from '@/domain/entities/artifact';
 
 const ARTIFACTS_COLLECTION = 'artifacts';
@@ -17,14 +17,14 @@ export async function saveArtifactVersion(
   artifactId: string,
   content: string,
 ): Promise<ArtifactVersion> {
-  const versionsRef = collection(firestore, ARTIFACTS_COLLECTION, artifactId, VERSIONS_SUBCOLLECTION);
+  const versionsRef = collection(firebase().db, ARTIFACTS_COLLECTION, artifactId, VERSIONS_SUBCOLLECTION);
 
   const versionDoc = await addDoc(versionsRef, {
     content,
     createdAt: Date.now(),
   });
 
-  await updateDoc(doc(firestore, ARTIFACTS_COLLECTION, artifactId), {
+  await updateDoc(doc(firebase().db, ARTIFACTS_COLLECTION, artifactId), {
     currentVersionId: versionDoc.id,
     updatedAt: Date.now(),
   });
@@ -37,7 +37,7 @@ export async function saveArtifactVersion(
 }
 
 export async function loadArtifactVersions(artifactId: string): Promise<ArtifactVersion[]> {
-  const versionsRef = collection(firestore, ARTIFACTS_COLLECTION, artifactId, VERSIONS_SUBCOLLECTION);
+  const versionsRef = collection(firebase().db, ARTIFACTS_COLLECTION, artifactId, VERSIONS_SUBCOLLECTION);
   const snapshot = await getDocs(query(versionsRef, orderBy('createdAt', 'desc')));
 
   return snapshot.docs.map((d) => ({
@@ -58,7 +58,7 @@ export async function createArtifact(params: {
 }): Promise<{ artifact: Artifact; version: ArtifactVersion }> {
   const now = Date.now();
 
-  const artifactRef = await addDoc(collection(firestore, ARTIFACTS_COLLECTION), {
+  const artifactRef = await addDoc(collection(firebase().db, ARTIFACTS_COLLECTION), {
     ownerId: params.ownerId,
     conversationId: params.conversationId,
     projectId: params.projectId ?? null,
@@ -70,7 +70,7 @@ export async function createArtifact(params: {
     updatedAt: now,
   });
 
-  const versionsRef = collection(firestore, ARTIFACTS_COLLECTION, artifactRef.id, VERSIONS_SUBCOLLECTION);
+  const versionsRef = collection(firebase().db, ARTIFACTS_COLLECTION, artifactRef.id, VERSIONS_SUBCOLLECTION);
   const versionDoc = await addDoc(versionsRef, {
     content: params.initialContent,
     createdAt: now,

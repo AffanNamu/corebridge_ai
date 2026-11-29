@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import { onAuthStateChanged } from 'firebase/auth';
-import { auth } from '@/data/remote/firebase/firebase-config';
+import { firebase } from '@/lib/firebase';
 import {
   getUserApiKeys,
   saveUserApiKeys,
@@ -50,7 +50,7 @@ export default function SettingsPage() {
   const [savedMessage, setSavedMessage] = useState(false);
 
   useEffect(() => {
-    const unsubscribe = onAuthStateChanged(auth, async (user) => {
+    const unsubscribe = onAuthStateChanged(firebase().auth, async (user) => {
       if (!user) {
         return;
       }

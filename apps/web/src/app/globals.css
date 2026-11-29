@@ -1,0 +1,47 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  color-scheme: dark;
+}
+
+body {
+  background:
+    radial-gradient(600px 400px at 0% 0%, rgba(91, 124, 255, 0.10), transparent),
+    radial-gradient(700px 500px at 100% 100%, rgba(168, 85, 247, 0.14), transparent),
+    #090818;
+  min-height: 100vh;
+}
+
+.card {
+  @apply rounded-card border border-border bg-surface/90;
+}
+
+.btn {
+  @apply inline-flex items-center justify-center gap-2 rounded-full px-4 py-2 text-sm font-semibold transition disabled:opacity-50;
+}
+
+.btn-primary {
+  @apply btn bg-button text-white shadow-lg shadow-accent-purple/30 hover:brightness-110;
+}
+
+.btn-ghost {
+  @apply btn border border-border text-text-primary hover:bg-raised;
+}
+
+.input {
+  @apply w-full rounded-2xl border border-border bg-surface px-4 py-3 text-text-primary placeholder:text-text-muted focus:border-accent-violet focus:outline-none;
+}
+
+.prose-aro h1 { @apply mb-3 mt-2 text-2xl font-bold; }
+.prose-aro h2 { @apply mb-2 mt-4 text-xl font-semibold; }
+.prose-aro h3 { @apply mb-2 mt-3 text-lg font-semibold; }
+.prose-aro p { @apply my-2 leading-relaxed; }
+.prose-aro ul { @apply my-2 list-disc pl-6; }
+.prose-aro ol { @apply my-2 list-decimal pl-6; }
+.prose-aro a { @apply text-accent-violet underline; }
+.prose-aro code { @apply rounded bg-raised px-1 py-0.5 text-sm; }
+.prose-aro pre { @apply my-3 overflow-x-auto rounded-xl bg-canvas p-3; }
+.prose-aro pre code { @apply bg-transparent p-0; }
+.prose-aro hr { @apply my-4 border-border; }

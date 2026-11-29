@@ -341,3 +341,34 @@ class AgentEvent {
 
   String get text => (data['text'] ?? data['message'] ?? data['summary'] ?? '') as String;
 }
+
+/// The Library entry for what an ARO Code task produced (commits, a pull
+/// request): a short Markdown record that links back to GitHub. Null when the
+/// task changed nothing yet.
+Map<String, dynamic>? agentResultAsset(AgentSession s) {
+  if (s.commitCount == 0 && s.pullRequestUrl == null) return null;
+  final commits = s.timeline.where((t) => t.kind == 'commit').toList();
+  final texts = s.timeline.where((t) => t.kind == 'text' && t.text.trim().isNotEmpty);
+  final String? lastText = texts.isEmpty ? null : texts.last.text.trim();
+  final lines = <String>[
+    '# ${s.title}',
+    '',
+    '- Repository: ${s.repoOwner}/${s.repoName}',
+    '- Branch: ${s.workBranch ?? s.baseBranch}',
+    '- Commits: ${s.commitCount}',
+    if (s.pullRequestUrl != null) '- Pull request: ${s.pullRequestUrl}',
+    if (commits.isNotEmpty) ...['', '## Commits', for (final c in commits) '- ${c.text}${c.url != null ? ' (${c.url})' : ''}'],
+    if (lastText != null && lastText.isNotEmpty) ...['', '## Summary', lastText.length > 4000 ? '${lastText.substring(0, 4000)}…' : lastText],
+  ];
+  return {
+    'kind': 'code',
+    'title': s.pullRequestUrl != null ? 'PR: ${s.title}' : 'Changes: ${s.title}',
+    'source': 'agent',
+    'source_ref': s.id,
+    'version': {
+      'text': lines.join('\n'),
+      'mime': 'text/markdown',
+      'meta': {'repo': '${s.repoOwner}/${s.repoName}', 'branch': s.workBranch, 'pr_url': s.pullRequestUrl, 'commits': s.commitCount},
+    },
+  };
+}

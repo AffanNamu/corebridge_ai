@@ -1,0 +1,99 @@
+'use client';
+
+import { useEffect, useState } from 'react';
+import { type Asset, callFn, formatBytes, type Project } from '@/lib/api';
+import { Markdown } from './Markdown';
+
+/** One Library item: its text, or its file through a short-lived link; rename, move, delete. */
+export function AssetDialog({ assetId, onClose, onChanged }: { assetId: string; onClose: () => void; onChanged?: () => void }) {
+  const [asset, setAsset] = useState<Asset | null>(null);
+  const [projects, setProjects] = useState<Project[]>([]);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    callFn<{ asset: Asset }>('aro-assets', 'asset_get', { id: assetId }).then((r) => setAsset(r.asset)).catch((e) => setError(String(e.message ?? e)));
+    callFn<{ projects: Project[] }>('aro-assets', 'project_list').then((r) => setProjects(r.projects)).catch(() => {});
+  }, [assetId]);
+
+  const run = async (step: () => Promise<unknown>, close = false) => {
+    setBusy(true);
+    try {
+      await step();
+      onChanged?.();
+      if (close) onClose();
+      else setAsset((await callFn<{ asset: Asset }>('aro-assets', 'asset_get', { id: assetId })).asset);
+    } catch (e) {
+      alert(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/60 sm:items-center" onClick={onClose}>
+      <div className="card max-h-[90vh] w-full max-w-3xl overflow-y-auto p-5" onClick={(e) => e.stopPropagation()}>
+        {error && <p className="text-red-400">{error}</p>}
+        {!asset && !error && <p className="text-text-muted">Loading…</p>}
+        {asset && (
+          <>
+            <div className="flex items-start gap-3">
+              <h2 className="flex-1 text-xl font-bold">{asset.title}</h2>
+              <button className="text-text-muted" onClick={onClose}>✕</button>
+            </div>
+            <p className="text-sm text-text-muted">{asset.kind} · v{asset.current_version}{asset.bytes ? ` · ${formatBytes(asset.bytes)}` : ''}</p>
+            <div className="mt-3 flex flex-wrap gap-2">
+              {asset.has_file && (
+                <button className="btn-primary" disabled={busy} onClick={() => run(async () => {
+                  const { url } = await callFn<{ url: string }>('aro-assets', 'asset_url', { id: asset.id });
+                  window.open(url, '_blank', 'noopener');
+                })}>Open file</button>
+              )}
+              {asset.text && <button className="btn-ghost" onClick={() => navigator.clipboard.writeText(asset.text ?? '')}>Copy</button>}
+              <button className="btn-ghost" disabled={busy} onClick={() => {
+                const title = prompt('New name', asset.title);
+                if (title?.trim()) run(() => callFn('aro-assets', 'asset_update', { id: asset.id, title: title.trim() }));
+              }}>Rename</button>
+              <select className="rounded-full border border-border bg-surface px-3 py-2 text-sm" value={asset.project_id ?? ''} disabled={busy}
+                onChange={(e) => run(() => callFn('aro-assets', 'asset_update', { id: asset.id, project_id: e.target.value || null }))}>
+                <option value="">No project</option>
+                {projects.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+              </select>
+              <button className="btn border border-red-500/50 text-red-400" disabled={busy} onClick={() => {
+                if (confirm(`Delete "${asset.title}" and all its versions?`)) run(() => callFn('aro-assets', 'asset_delete', { id: asset.id }), true);
+              }}>Delete</button>
+            </div>
+            {asset.kind === 'image' && asset.has_file && <AssetImage id={asset.id} />}
+            {asset.text && <div className="mt-4 rounded-xl border border-border bg-canvas p-4 text-sm"><Markdown text={asset.text} /></div>}
+          </>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function AssetImage({ id }: { id: string }) {
+  const [url, setUrl] = useState<string | null>(null);
+  useEffect(() => { callFn<{ url: string }>('aro-assets', 'asset_url', { id }).then((r) => setUrl(r.url)).catch(() => {}); }, [id]);
+  // eslint-disable-next-line @next/next/no-img-element
+  return url ? <img src={url} alt="" className="mt-4 max-h-[60vh] rounded-xl" /> : null;
+}
+
+export const KIND_ICON: Record<string, string> = {
+  text: '📝', code: '💻', image: '🖼️', audio: '🎵', video: '🎬', model3d: '🧊', document: '📄', dataset: '📊', other: '📦',
+};
+
+export function AssetRow({ asset, onClick }: { asset: Asset; onClick: () => void }) {
+  return (
+    <button onClick={onClick} className="card flex w-full items-center gap-4 p-3 text-left hover:border-accent-violet/60">
+      <span className="flex h-12 w-12 items-center justify-center rounded-xl bg-brand text-xl">{KIND_ICON[asset.kind] ?? '📦'}</span>
+      <span className="min-w-0 flex-1">
+        <span className="block truncate font-semibold">{asset.title}</span>
+        <span className="block text-xs text-text-muted">
+          {asset.kind}{asset.current_version > 1 ? ` · v${asset.current_version}` : ''}{asset.bytes ? ` · ${formatBytes(asset.bytes)}` : ''} · {new Date(asset.updated_at).toLocaleDateString()}
+        </span>
+      </span>
+      <span className="text-text-muted">›</span>
+    </button>
+  );
+}

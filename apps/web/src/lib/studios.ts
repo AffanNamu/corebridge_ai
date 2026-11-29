@@ -1,0 +1,59 @@
+// The Studios, as in the app (apps/mobile/lib/core/studios/studio_catalog.dart).
+
+export type StudioStatus = 'available' | 'preview' | 'coming_soon';
+
+export interface Studio {
+  id: string;
+  name: string;
+  short: string;
+  tagline: string;
+  emoji: string;
+  colors: [string, string];
+  status: StudioStatus;
+  href?: string;
+  capabilities: string[];
+  note: string;
+}
+
+export const STUDIOS: Studio[] = [
+  {
+    id: 'video', name: 'Video Studio', short: 'Video', tagline: 'Generate, edit and produce videos.', emoji: '🎬', colors: ['#7C3AED', '#C026D3'],
+    status: 'preview', href: '/video-studio/',
+    capabilities: ['Edit clips, photos and music in your browser', 'Synced lyrics and 19 animated templates', 'Export MP4 or WebM', 'Coming later: scenes from a prompt'],
+    note: 'The editor (LYRICS Studio) runs entirely in your browser, so editing and export are free. Generating video from a prompt comes later, with its price shown first.',
+  },
+  {
+    id: 'music', name: 'Music Studio', short: 'Music', tagline: 'Create songs, beats and audio.', emoji: '🎵', colors: ['#DB2777', '#F59E0B'],
+    status: 'coming_soon', capabilities: ['Songs from your lyrics and a style', 'Instrumentals and beats', 'Versions to compare'],
+    note: 'Needs a music engine that is paid per song. ARO can already write the lyrics in chat.',
+  },
+  {
+    id: '3d', name: '3D Studio', short: '3D', tagline: 'Generate and edit 3D models.', emoji: '🧊', colors: ['#0EA5E9', '#2563EB'],
+    status: 'coming_soon', capabilities: ['A 3D model from one photo', 'Repair, textures, detail levels', 'GLB, glTF, OBJ, Unity'],
+    note: 'Powered by the ARO 3D Studio pipeline (TripoSG); it costs GPU time per model, so it comes with the paid engines.',
+  },
+  {
+    id: 'image', name: 'Image Studio', short: 'Image', tagline: 'Create and edit images.', emoji: '🖼️', colors: ['#8B5CF6', '#3B82F6'],
+    status: 'coming_soon', capabilities: ['Images from a prompt', 'Variations and edits', 'Covers and thumbnails'],
+    note: 'Needs an image model on a GPU (planned: FLUX.1-schnell), paid per use.',
+  },
+  {
+    id: 'code', name: 'Code Studio', short: 'Code', tagline: 'Build, debug and deploy applications.', emoji: '💻', colors: ['#6366F1', '#8B5CF6'],
+    status: 'available', href: '/code-studio/',
+    capabilities: ['ARO Code works inside your GitHub repositories', 'Plans, edits, runs tests, opens pull requests', 'Every task is kept in History'],
+    note: 'Powered by ARO 1.5 · Code. Tasks run from the ARO AI app; the web shows your tasks and their results.',
+  },
+  {
+    id: 'voice', name: 'Voice Studio', short: 'Voice', tagline: 'Generate voices and transcribe audio.', emoji: '🎙️', colors: ['#14B8A6', '#06B6D4'],
+    status: 'coming_soon', capabilities: ['Narration from text', 'Transcripts from recordings', 'Your own voice, only with consent'],
+    note: 'Planned engines: Kokoro (speech) and Whisper (transcription); low cost per minute, still paid per use.',
+  },
+  {
+    id: 'research', name: 'Research Studio', short: 'Research', tagline: 'Analyze, research and write.', emoji: '📚', colors: ['#7C3AED', '#4F46E5'],
+    status: 'available', href: '/research-studio/',
+    capabilities: ['Deep reports with citations, in the background', 'ARO Verified: key claims checked', 'Export as PDF or Word from the app'],
+    note: 'Powered by ARO 1.5 · Research, web search and ARO Verified.',
+  },
+];
+
+export const statusLabel = (s: StudioStatus) => (s === 'available' ? 'Available' : s === 'preview' ? 'Preview' : 'Coming soon');

@@ -1,0 +1,308 @@
+import 'dart:io';
+
+import 'package:file_picker/file_picker.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:url_launcher/url_launcher.dart';
+import 'package:webview_flutter/webview_flutter.dart';
+import 'package:webview_flutter_android/webview_flutter_android.dart';
+
+import '../../core/di/providers.dart';
+import '../../core/theme/app_theme.dart';
+import '../../core/video_studio/video_studio_server.dart';
+import '../../domain/entities/aro_asset.dart';
+import '../widgets/asset_widgets.dart';
+
+/// Video Studio editor (docs/ARO_PLATFORM_PLAN.md step 4.3): the LYRICS Studio
+/// editor running on this phone. Editing and export happen on the device (no
+/// upload, no cost); imports come from the phone or the ARO Library, and an
+/// exported video can be saved to the Library, to the phone, or both.
+class VideoStudioScreen extends ConsumerStatefulWidget {
+  const VideoStudioScreen({super.key});
+
+  @override
+  ConsumerState<VideoStudioScreen> createState() => _VideoStudioScreenState();
+}
+
+class _VideoStudioScreenState extends ConsumerState<VideoStudioScreen> {
+  late final VideoStudioServer _server;
+  WebViewController? _web;
+  String? _error;
+  int _loading = 0;
+  final _exportsDir = Directory('${Directory.systemTemp.path}/aro_video_studio');
+
+  @override
+  void initState() {
+    super.initState();
+    _server = VideoStudioServer(loadAsset: rootBundle.load, saveDir: _exportsDir, onSaved: _onSaved);
+    _start();
+  }
+
+  @override
+  void dispose() {
+    _server.stop();
+    _cleanUp();
+    super.dispose();
+  }
+
+  /// Exported and imported copies are temporary: they go when the editor closes.
+  Future<void> _cleanUp() async {
+    try {
+      if (await _exportsDir.exists()) await _exportsDir.delete(recursive: true);
+    } catch (_) {
+      // The phone clears its cache folder by itself anyway.
+    }
+  }
+
+  Future<void> _start() async {
+    try {
+      final url = await _server.start();
+      final controller = WebViewController()
+        ..setJavaScriptMode(JavaScriptMode.unrestricted)
+        ..setBackgroundColor(AppColors.canvas)
+        ..setNavigationDelegate(NavigationDelegate(
+          onProgress: (p) => mounted ? setState(() => _loading = p) : null,
+          onNavigationRequest: (request) {
+            final uri = Uri.tryParse(request.url);
+            if (uri != null && uri.host == '127.0.0.1') return NavigationDecision.navigate;
+            // Links out of the editor open in the phone's browser.
+            if (uri != null && (uri.scheme == 'https' || uri.scheme == 'http')) launchUrl(uri, mode: LaunchMode.externalApplication);
+            return NavigationDecision.prevent;
+          },
+        ));
+      final platform = controller.platform;
+      if (platform is AndroidWebViewController) {
+        await platform.setMediaPlaybackRequiresUserGesture(false);
+        await platform.setOnShowFileSelector(_pickFiles);
+      }
+      await controller.loadRequest(url);
+      if (mounted) setState(() => _web = controller);
+    } catch (e) {
+      if (mounted) setState(() => _error = '$e');
+    }
+  }
+
+  // ---------------------------------------------------------------- imports
+
+  Future<List<String>> _pickFiles(FileSelectorParams params) async {
+    final multiple = params.mode == FileSelectorMode.openMultiple;
+    final source = await showModalBottomSheet<String>(
+      context: context,
+      backgroundColor: AppColors.surfaceRaised,
+      builder: (c) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const ListTile(title: Text('Add to your video', style: TextStyle(fontWeight: FontWeight.w700))),
+            ListTile(leading: const Icon(Icons.phone_android_rounded), title: const Text('From this phone'), onTap: () => Navigator.pop(c, 'device')),
+            ListTile(
+              leading: const Icon(Icons.photo_library_rounded),
+              title: const Text('From your ARO Library'),
+              subtitle: const Text('Images, audio and videos you saved'),
+              onTap: () => Navigator.pop(c, 'library'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (source == 'device') {
+      final picked = await FilePicker.platform.pickFiles(allowMultiple: multiple);
+      return [for (final f in picked?.files ?? const <PlatformFile>[]) if (f.path != null) Uri.file(f.path!).toString()];
+    }
+    if (source == 'library') {
+      final file = await _pickFromLibrary();
+      return file == null ? const [] : [Uri.file(file.path).toString()];
+    }
+    return const [];
+  }
+
+  static const _extensions = {
+    'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp', 'image/gif': 'gif', 'audio/mpeg': 'mp3', 'audio/wav': 'wav',
+    'audio/mp4': 'm4a', 'audio/ogg': 'ogg', 'video/mp4': 'mp4', 'video/webm': 'webm', 'video/quicktime': 'mov',
+  };
+
+  Future<File?> _pickFromLibrary() async {
+    final client = ref.read(assetsClientProvider);
+    List<AroAsset> media;
+    try {
+      final lists = await Future.wait([AssetKind.video, AssetKind.audio, AssetKind.image].map((k) => client.listAssets(kind: k, limit: 100)));
+      media = lists.expand((l) => l).where((a) => a.hasFile).toList()..sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
+    } catch (e) {
+      _snack("Couldn't load your Library: $e");
+      return null;
+    }
+    if (!mounted) return null;
+    final chosen = await showModalBottomSheet<AroAsset>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: AppColors.surfaceRaised,
+      builder: (c) => SafeArea(
+        child: SizedBox(
+          height: MediaQuery.of(c).size.height * 0.6,
+          child: media.isEmpty
+              ? const Center(child: Padding(padding: EdgeInsets.all(32), child: Text('No images, audio or videos in your Library yet.', textAlign: TextAlign.center)))
+              : ListView(
+                  children: [
+                    for (final a in media)
+                      ListTile(leading: Icon(assetIcon(a.kind)), title: Text(a.title), subtitle: Text(assetSubtitle(a)), onTap: () => Navigator.pop(c, a)),
+                  ],
+                ),
+        ),
+      ),
+    );
+    if (chosen == null) return null;
+    try {
+      final url = await client.fileUrl(chosen.id);
+      final http = HttpClient();
+      try {
+        final res = await (await http.getUrl(Uri.parse(url))).close();
+        if (res.statusCode != 200) throw HttpException('download failed (${res.statusCode})');
+        await _exportsDir.create(recursive: true);
+        final ext = _extensions[chosen.mime];
+        final base = chosen.title.replaceAll(RegExp(r'[^\w .()\-]+'), '_');
+        final name = ext == null || base.toLowerCase().endsWith('.$ext') ? base : '$base.$ext';
+        final file = File('${_exportsDir.path}/import-${DateTime.now().millisecondsSinceEpoch}-$name');
+        await res.pipe(file.openWrite());
+        return file;
+      } finally {
+        http.close(force: true);
+      }
+    } catch (e) {
+      _snack("Couldn't get that file: $e");
+      return null;
+    }
+  }
+
+  // ---------------------------------------------------------------- exports
+
+  void _snack(String text) {
+    if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
+  }
+
+  void _onSaved(File file, String name, String mime) {
+    if (!mounted) return;
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: AppColors.surfaceRaised,
+      isDismissible: true,
+      builder: (_) => _ExportSheet(file: file, name: name),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(
+        backgroundColor: AppColors.canvas,
+        title: const Text('Video Studio'),
+        actions: [
+          IconButton(
+            tooltip: 'About the editor',
+            icon: const Icon(Icons.info_outline_rounded),
+            onPressed: () => showDialog(
+              context: context,
+              builder: (c) => AlertDialog(
+                title: const Text('Video Studio editor'),
+                content: const Text(
+                  'Edit clips, photos and music, add synced lyrics and animated templates, and export an MP4. '
+                  'Everything runs on this phone: nothing is uploaded unless you choose "Save to Library".\n\n'
+                  'Making video from a prompt is not available yet.',
+                ),
+                actions: [TextButton(onPressed: () => Navigator.pop(c), child: const Text('OK'))],
+              ),
+            ),
+          ),
+        ],
+        bottom: _web != null && _loading < 100
+            ? PreferredSize(preferredSize: const Size.fromHeight(2), child: LinearProgressIndicator(value: _loading / 100, minHeight: 2))
+            : null,
+      ),
+      body: _error != null
+          ? Center(child: Padding(padding: const EdgeInsets.all(24), child: Text(_error!, textAlign: TextAlign.center)))
+          : _web == null
+              ? const Center(child: CircularProgressIndicator())
+              : WebViewWidget(controller: _web!),
+    );
+  }
+}
+
+/// What to do with an exported video: Library, phone, or both.
+class _ExportSheet extends ConsumerStatefulWidget {
+  final File file;
+  final String name;
+  const _ExportSheet({required this.file, required this.name});
+
+  @override
+  ConsumerState<_ExportSheet> createState() => _ExportSheetState();
+}
+
+class _ExportSheetState extends ConsumerState<_ExportSheet> {
+  bool _busy = false;
+  final _done = <String>{};
+  static const _maxLibraryBytes = 50 * 1024 * 1024;
+
+  Future<void> _run(String key, Future<String?> Function() step) async {
+    setState(() => _busy = true);
+    try {
+      final message = await step();
+      if (message != null) {
+        _done.add(key);
+        if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
+      }
+    } catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Failed: ${e.toString().replaceFirst(RegExp(r'^\w+Exception: '), '')}')));
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final size = widget.file.lengthSync();
+    final tooBig = size > _maxLibraryBytes;
+    return SafeArea(
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(20, 16, 20, 20),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text('Your video is ready', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
+            const SizedBox(height: 4),
+            Text('${widget.name} · ${AroAsset.formatBytes(size)}', style: const TextStyle(color: AppColors.textMuted)),
+            const SizedBox(height: 16),
+            FilledButton.icon(
+              onPressed: _busy || tooBig || _done.contains('library')
+                  ? null
+                  : () => _run('library', () async {
+                        await ref.read(assetsClientProvider).uploadFile(fileName: widget.name, bytes: await widget.file.readAsBytes());
+                        return 'Saved to your Library.';
+                      }),
+              icon: Icon(_done.contains('library') ? Icons.check_rounded : Icons.cloud_upload_rounded),
+              label: Text(_done.contains('library') ? 'Saved to Library' : 'Save to Library'),
+            ),
+            if (tooBig)
+              const Padding(
+                padding: EdgeInsets.only(top: 4),
+                child: Text('Library files can be up to 50 MB. Export at a lower resolution, or save it to the phone.',
+                    style: TextStyle(color: AppColors.textMuted, fontSize: 12)),
+              ),
+            const SizedBox(height: 8),
+            OutlinedButton.icon(
+              onPressed: _busy || _done.contains('phone')
+                  ? null
+                  : () => _run('phone', () async {
+                        final path = await FilePicker.platform.saveFile(fileName: widget.name, bytes: await widget.file.readAsBytes());
+                        return path == null ? null : 'Saved to your phone.';
+                      }),
+              icon: Icon(_done.contains('phone') ? Icons.check_rounded : Icons.save_alt_rounded),
+              label: Text(_done.contains('phone') ? 'Saved to phone' : 'Save to phone'),
+            ),
+            if (_busy) const Padding(padding: EdgeInsets.only(top: 12), child: LinearProgressIndicator()),
+          ],
+        ),
+      ),
+    );
+  }
+}

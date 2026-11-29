@@ -1,0 +1,55 @@
+'use client';
+
+import Link from 'next/link';
+import { useCallback, useEffect, useState } from 'react';
+import { AssetDialog, AssetRow } from '@/components/AssetDialog';
+import { PlanCard } from '@/components/PlanCard';
+import { Shell } from '@/components/Shell';
+import { type Asset, callFn, type Plan } from '@/lib/api';
+import { RequireAuth } from '@/lib/auth';
+
+export default function ResearchStudioPage() {
+  const [question, setQuestion] = useState('');
+  const [planId, setPlanId] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [reports, setReports] = useState<Asset[]>([]);
+  const [open, setOpen] = useState<string | null>(null);
+  const load = useCallback(() => callFn<{ assets: Asset[] }>('aro-assets', 'asset_list', { kind: 'document', query: 'Research:', limit: 50 }).then((r) => setReports(r.assets)).catch(() => {}), []);
+  useEffect(() => { load(); }, [load]);
+  const start = async () => {
+    if (question.trim().length < 5) return alert('Say what the report should be about.');
+    setBusy(true);
+    try {
+      const r = await callFn<{ plan: Plan }>('aro-jobs', 'job_submit', { engine: 'research.report', title: 'Research and write the report', input: { question: question.trim() } });
+      setPlanId(r.plan.id);
+    } catch (e) {
+      alert(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <RequireAuth>
+      <Shell>
+        <div className="mx-auto max-w-3xl p-6">
+          <h1 className="text-3xl font-bold">📚 Research Studio</h1>
+          <p className="mt-1 text-text-secondary">Analyze, research and write.</p>
+          <div className="mt-5 rounded-card border border-accent-purple/50 bg-gradient-to-br from-accent-purple/25 to-surface p-5">
+            <h2 className="text-lg font-bold">Deep research report</h2>
+            <p className="mt-1 text-sm text-text-secondary">ARO searches the web, reads the best sources, writes a report with citations and checks its key claims. It takes a few minutes and runs in the background. Free.</p>
+            <textarea className="input mt-3 min-h-[90px]" maxLength={2000} placeholder="What should the report be about?" value={question} onChange={(e) => setQuestion(e.target.value)} />
+            <div className="mt-3 text-right"><button className="btn-primary" disabled={busy} onClick={start}>▶ Start report</button></div>
+            {planId && <PlanCard key={planId} planId={planId} onOpenAsset={(id) => { setOpen(id); load(); }} />}
+          </div>
+          <div className="mt-4 grid gap-3 sm:grid-cols-2">
+            <Link href="/chat/" className="card p-4 hover:border-accent-violet/60"><div className="text-xl">🌐</div><div className="font-semibold">Quick answer with sources</div><div className="text-sm text-text-muted">Turn on Web and Verify in chat</div></Link>
+            <Link href="/library/" className="card p-4 hover:border-accent-violet/60"><div className="text-xl">🗂️</div><div className="font-semibold">Your Library</div><div className="text-sm text-text-muted">Every report is saved there too</div></Link>
+          </div>
+          <h2 className="mb-3 mt-8 text-xl font-semibold">Your reports</h2>
+          {reports.length === 0 ? <p className="text-text-muted">No reports yet. Start one above.</p> : <div className="space-y-3">{reports.map((a) => <AssetRow key={a.id} asset={a} onClick={() => setOpen(a.id)} />)}</div>}
+        </div>
+        {open && <AssetDialog assetId={open} onClose={() => setOpen(null)} onChanged={load} />}
+      </Shell>
+    </RequireAuth>
+  );
+}

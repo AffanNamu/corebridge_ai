@@ -1,5 +1,5 @@
-import { auth } from '../remote/firebase/firebase-config';
-import { SUPABASE_FUNCTIONS_URL } from '../remote/supabase/supabase-config';
+import { firebase } from '@/lib/firebase';
+import { functionsUrl } from '@/lib/api';
 import { getUserApiKeys } from './user-settings-repository';
 
 interface ChatMessage {
@@ -17,7 +17,7 @@ export async function* streamAssistantReply(params: {
   model: string;
   messages: ChatMessage[];
 }): AsyncGenerator<string> {
-  const user = auth.currentUser;
+  const user = firebase().auth.currentUser;
   if (!user) throw new Error('Not signed in.');
 
   const idToken = await user.getIdToken();
@@ -30,7 +30,7 @@ export async function* streamAssistantReply(params: {
     );
   }
 
-  const response = await fetch(`${SUPABASE_FUNCTIONS_URL}/ai-router`, {
+  const response = await fetch(`${functionsUrl()}/ai-router`, {
     method: 'POST',
     headers: {
       Authorization: `Bearer ${idToken}`,

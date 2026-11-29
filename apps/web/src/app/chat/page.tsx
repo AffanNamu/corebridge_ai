@@ -1,0 +1,184 @@
+'use client';
+
+import {
+  addDoc, collection, doc, limit, onSnapshot, orderBy, query, updateDoc, where,
+} from 'firebase/firestore';
+import Link from 'next/link';
+import { useRouter, useSearchParams } from 'next/navigation';
+import { Suspense, useCallback, useEffect, useRef, useState } from 'react';
+import { AssetDialog } from '@/components/AssetDialog';
+import { Markdown } from '@/components/Markdown';
+import { Shell } from '@/components/Shell';
+import { streamChat } from '@/lib/api';
+import { RequireAuth, useAuth } from '@/lib/auth';
+import { firebase } from '@/lib/firebase';
+import { STUDIOS } from '@/lib/studios';
+
+// Same Firestore layout as the app: conversations/{id} and conversations/{id}/items/{id}.
+interface Conversation { id: string; title: string; updatedAt: number }
+interface Message { id: string; role: 'user' | 'assistant'; content: string; createdAt: number; streaming?: boolean; error?: boolean }
+
+function Chat() {
+  const { user } = useAuth();
+  const router = useRouter();
+  const params = useSearchParams();
+  const conversationId = params?.get('c') ?? null;
+  const [conversations, setConversations] = useState<Conversation[]>([]);
+  const [messages, setMessages] = useState<Message[]>([]);
+  const [draft, setDraft] = useState('');
+  const [sending, setSending] = useState(false);
+  const [status, setStatus] = useState<string | null>(null);
+  const [web, setWeb] = useState(false);
+  const [verify, setVerify] = useState(false);
+  const [openAsset, setOpenAsset] = useState<string | null>(null);
+  const [live, setLive] = useState<Message | null>(null);
+  const bottom = useRef<HTMLDivElement>(null);
+  const prompted = useRef(false);
+
+  // Conversation list.
+  useEffect(() => {
+    if (!user) return;
+    const q = query(collection(firebase().db, 'conversations'), where('ownerId', '==', user.uid), orderBy('updatedAt', 'desc'), limit(50));
+    return onSnapshot(q, (snap) => setConversations(snap.docs.map((d) => ({ id: d.id, title: (d.data().title as string) || 'New conversation', updatedAt: d.data().updatedAt as number }))),
+      () => setConversations([]));
+  }, [user]);
+
+  // Messages of the open conversation.
+  useEffect(() => {
+    if (!conversationId) { setMessages([]); return; }
+    const q = query(collection(firebase().db, 'conversations', conversationId, 'items'), orderBy('createdAt', 'asc'), limit(300));
+    return onSnapshot(q, (snap) => setMessages(snap.docs.map((d) => ({ id: d.id, role: d.data().role, content: d.data().content ?? '', createdAt: d.data().createdAt }))));
+  }, [conversationId]);
+
+  useEffect(() => { bottom.current?.scrollIntoView({ behavior: 'smooth' }); }, [messages, live]);
+
+  const send = useCallback(async (text: string, opts: { orchestrate?: boolean } = {}) => {
+    if (!user || !text.trim() || sending) return;
+    setSending(true);
+    setStatus(null);
+    const db = firebase().db;
+    const now = Date.now();
+    let cid = conversationId;
+    try {
+      if (!cid) {
+        const ref = await addDoc(collection(db, 'conversations'), {
+          ownerId: user.uid, projectId: null, title: text.trim().replace(/\s+/g, ' ').slice(0, 60), pinnedMessageIds: [], createdAt: now, updatedAt: now,
+        });
+        cid = ref.id;
+        router.replace(`/chat/?c=${cid}`);
+      }
+      const history = messages.filter((m) => !m.error).slice(-30).map((m) => ({ role: m.role, content: m.content }));
+      await addDoc(collection(db, 'conversations', cid, 'items'), { role: 'user', content: text, thinking: '', isStreaming: false, createdAt: now });
+      let answer = '';
+      let model: string | undefined;
+      let servedBy: string | undefined;
+      setLive({ id: 'live', role: 'assistant', content: '', createdAt: Date.now(), streaming: true });
+      for await (const ev of streamChat({ messages: [...history, { role: 'user', content: text }], conversationId: cid, orchestrate: opts.orchestrate, webSearch: web, verify })) {
+        if (ev.type === 'delta') { answer += ev.text; setLive((l) => (l ? { ...l, content: answer } : l)); }
+        else if (ev.type === 'status') setStatus(ev.text);
+        else { model = ev.model; servedBy = ev.servedBy; if (ev.notice) setStatus(ev.notice); }
+      }
+      if (answer) {
+        await addDoc(collection(db, 'conversations', cid, 'items'), {
+          role: 'assistant', content: answer, thinking: '', isStreaming: false, createdAt: Date.now(), provider: 'aro', ...(model ? { model } : {}), ...(servedBy ? { servedBy } : {}),
+        });
+      }
+      await updateDoc(doc(db, 'conversations', cid), { updatedAt: Date.now() });
+      setLive(null);
+      setStatus(null);
+    } catch (e) {
+      setLive({ id: 'error', role: 'assistant', content: e instanceof Error ? e.message : String(e), createdAt: Date.now(), error: true });
+    } finally {
+      setSending(false);
+    }
+  }, [user, sending, conversationId, messages, router, web, verify]);
+
+  // A prompt handed over from a Studio page (?prompt=…) is sent once, in a new chat.
+  useEffect(() => {
+    const p = params?.get('prompt');
+    if (p && !conversationId && !prompted.current && user) {
+      prompted.current = true;
+      send(p);
+    }
+  }, [params, conversationId, user, send]);
+
+  const answerInChat = (index: number) => {
+    const question = [...messages.slice(0, index)].reverse().find((m) => m.role === 'user');
+    if (question) send(question.content, { orchestrate: false });
+  };
+
+  const name = (user?.displayName || user?.email?.split('@')[0] || 'there').split(' ')[0];
+  const shown = live ? [...messages, live] : messages;
+
+  return (
+    <div className="flex h-[calc(100vh-57px)] lg:h-screen">
+      <aside className="hidden w-64 shrink-0 flex-col border-r border-border xl:flex">
+        <div className="p-3"><Link href="/chat/" className="btn-ghost w-full">＋ New chat</Link></div>
+        <div className="flex-1 overflow-y-auto px-2 pb-3">
+          {conversations.map((c) => (
+            <Link key={c.id} href={`/chat/?c=${c.id}`} className={`block truncate rounded-lg px-3 py-2 text-sm ${c.id === conversationId ? 'bg-raised text-text-primary' : 'text-text-secondary hover:bg-raised'}`}>{c.title}</Link>
+          ))}
+        </div>
+      </aside>
+      <section className="flex min-w-0 flex-1 flex-col">
+        <div className="flex items-center gap-3 border-b border-border px-4 py-2 text-sm">
+          <span className="rounded-full border border-border bg-surface px-3 py-1">⚡ ARO (Auto)</span>
+          <span className="hidden text-text-muted md:inline">Intelligent mode: chooses the best ARO capability for your task</span>
+          <Link href="/chat/" className="ml-auto btn-ghost py-1">＋ New Chat</Link>
+        </div>
+        <div className="flex-1 overflow-y-auto px-4 py-6">
+          <div className="mx-auto max-w-3xl space-y-5">
+            {shown.length === 0 && (
+              <div className="py-10 text-center">
+                <h1 className="text-3xl font-bold">Hi {name} 👋</h1>
+                <p className="mt-2 text-text-secondary">What would you like to create today?</p>
+                <div className="mx-auto mt-6 grid max-w-lg grid-cols-4 gap-3">
+                  {STUDIOS.map((s) => (
+                    <Link key={s.id} href={s.href ?? `/studio/?id=${s.id}`} className="rounded-2xl border p-3 text-sm" style={{ borderColor: `${s.colors[0]}88`, background: `linear-gradient(135deg, ${s.colors[0]}44, ${s.colors[1]}14)` }}>
+                      <div className="text-2xl">{s.emoji}</div>{s.short}
+                    </Link>
+                  ))}
+                  <Link href="/studios/" className="rounded-2xl border border-border p-3 text-sm"><div className="text-2xl">▦</div>More</Link>
+                </div>
+              </div>
+            )}
+            {shown.map((m, i) => (
+              m.role === 'user' ? (
+                <div key={m.id} className="flex justify-end">
+                  <div className="max-w-[85%] whitespace-pre-wrap rounded-2xl bg-gradient-to-br from-accent-purple to-accent-blue/80 px-4 py-3 text-white">{m.content}</div>
+                </div>
+              ) : (
+                <div key={m.id} className="flex gap-3">
+                  <span className="mt-1 shrink-0">✨</span>
+                  <div className={`min-w-0 flex-1 ${m.error ? 'text-red-400' : ''}`}>
+                    <div className="mb-1 text-xs text-text-muted">ARO AI</div>
+                    {m.content ? <Markdown text={m.content} onOpenAsset={setOpenAsset} onAnswerInChat={() => answerInChat(i)} /> : <span className="text-text-muted">{status ?? 'Thinking…'}</span>}
+                  </div>
+                </div>
+              )
+            ))}
+            {status && live?.content && <p className="text-xs text-text-muted">{status}</p>}
+            <div ref={bottom} />
+          </div>
+        </div>
+        <form className="border-t border-border p-3" onSubmit={(e) => { e.preventDefault(); const t = draft; setDraft(''); send(t); }}>
+          <div className="mx-auto flex max-w-3xl items-end gap-2 rounded-3xl border border-border bg-surface p-2">
+            <textarea className="max-h-48 min-h-[44px] flex-1 resize-none bg-transparent px-3 py-2 outline-none" placeholder="Message ARO AI…" rows={1} value={draft}
+              onChange={(e) => setDraft(e.target.value)}
+              onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); const t = draft; setDraft(''); send(t); } }} />
+            <button className="btn-primary h-11 w-11 p-0" disabled={sending || !draft.trim()} aria-label="Send">➤</button>
+          </div>
+          <div className="mx-auto mt-2 flex max-w-3xl gap-2 text-xs">
+            <button type="button" onClick={() => setWeb(!web)} className={`rounded-full border px-3 py-1 ${web ? 'border-accent-violet text-text-primary' : 'border-border text-text-muted'}`}>🌐 Web</button>
+            <button type="button" onClick={() => setVerify(!verify)} className={`rounded-full border px-3 py-1 ${verify ? 'border-accent-violet text-text-primary' : 'border-border text-text-muted'}`}>✓ Verify</button>
+          </div>
+        </form>
+      </section>
+      {openAsset && <AssetDialog assetId={openAsset} onClose={() => setOpenAsset(null)} />}
+    </div>
+  );
+}
+
+export default function ChatPage() {
+  return <RequireAuth><Shell><Suspense><Chat /></Suspense></Shell></RequireAuth>;
+}

@@ -402,6 +402,14 @@ class _RepoAgentScreenState extends ConsumerState<RepoAgentScreen> {
         // Keep the session in memory so the user can continue, but say it isn't in history.
         if (mounted) _showError("This task couldn't be saved to your history: ${_friendly(e)}");
       }
+      // What the task produced (commits, a pull request) also goes to the Library.
+      final result = session.id.isEmpty ? null : agentResultAsset(session);
+      if (result != null) {
+        ref.read(assetsClientProvider).call('asset_save', result).catchError((Object e) {
+          debugPrint('Library save of the task result failed: $e');
+          return <String, dynamic>{};
+        });
+      }
       _ticker?.cancel();
       if (mounted) {
         setState(() {

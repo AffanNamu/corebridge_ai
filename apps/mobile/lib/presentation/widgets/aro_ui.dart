@@ -211,9 +211,7 @@ class StudioQuickTile extends StatelessWidget {
 
 /// Opens a Studio: live Studios go to their screen, the rest to their info page.
 void openStudio(BuildContext context, WidgetRef ref, Studio studio) {
-  if (studio.id == 'research') {
-    startResearchChat(context, ref);
-  } else if (studio.route != null) {
+  if (studio.route != null) {
     context.push(studio.route!);
   } else {
     context.push('/studios/${studio.id}');

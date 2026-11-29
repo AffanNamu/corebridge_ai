@@ -1,14 +1,10 @@
-export default function HomePage() {
-  return (
-    <main className="flex min-h-screen items-center justify-center bg-canvas">
-      <div className="text-center">
-        <h1 className="text-3xl font-semibold text-text-primary">
-          ARO AI
-        </h1>
-        <p className="mt-2 text-text-secondary">
-          Workspace shell scaffold — chat, artifacts, and files land here.
-        </p>
-      </div>
-    </main>
-  );
+'use client';
+
+import { useRouter } from 'next/navigation';
+import { useEffect } from 'react';
+
+export default function Home() {
+  const router = useRouter();
+  useEffect(() => router.replace('/chat/'), [router]);
+  return null;
 }

@@ -1,0 +1,162 @@
+'use client';
+
+import { firebase } from './firebase';
+
+/** The Supabase Edge Functions base URL (…supabase.co/functions/v1). */
+export function functionsUrl(): string {
+  const explicit = process.env.NEXT_PUBLIC_SUPABASE_FUNCTIONS_URL;
+  if (explicit) return explicit.replace(/\/+$/, '');
+  const base = process.env.NEXT_PUBLIC_SUPABASE_URL;
+  if (!base) throw new Error('This site was built without NEXT_PUBLIC_SUPABASE_URL.');
+  return `${base.replace(/\/+$/, '')}/functions/v1`;
+}
+
+async function token(): Promise<string> {
+  const user = firebase().auth.currentUser;
+  if (!user) throw new Error('Sign in first.');
+  return user.getIdToken();
+}
+
+/** Calls an ARO function ({ action, ...payload }) as the signed-in user. Throws the server's message on failure. */
+export async function callFn<T = any>(fn: 'aro-assets' | 'aro-jobs' | 'aro-knowledge', action: string, payload: Record<string, unknown> = {}): Promise<T> {
+  const res = await fetch(`${functionsUrl()}/${fn}`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${await token()}`, 'content-type': 'application/json' },
+    body: JSON.stringify({ action, ...payload }),
+  });
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(body.error ?? `Request failed (${res.status})`);
+  return body as T;
+}
+
+export type ChatEvent =
+  | { type: 'delta'; text: string }
+  | { type: 'status'; text: string }
+  | { type: 'meta'; model?: string; servedBy?: string; notice?: string };
+
+/** Streams an ARO answer through ai-router. */
+export async function* streamChat(params: {
+  messages: { role: string; content: string }[];
+  model?: string;
+  conversationId?: string;
+  orchestrate?: boolean;
+  webSearch?: boolean;
+  verify?: boolean;
+  signal?: AbortSignal;
+}): AsyncGenerator<ChatEvent> {
+  const res = await fetch(`${functionsUrl()}/ai-router`, {
+    method: 'POST',
+    signal: params.signal,
+    headers: { Authorization: `Bearer ${await token()}`, 'content-type': 'application/json' },
+    body: JSON.stringify({
+      action: 'complete', provider: 'aro', model: params.model ?? 'auto', messages: params.messages, apiKey: '',
+      ...(params.conversationId ? { conversationId: params.conversationId } : {}),
+      ...(params.orchestrate === false ? { orchestrate: false } : {}),
+      ...(params.webSearch ? { webSearch: true } : {}),
+      ...(params.verify ? { verify: true } : {}),
+    }),
+  });
+  if (!res.ok || !res.body) {
+    const body = await res.json().catch(() => ({}));
+    throw new Error(body.error ?? `ARO could not answer (${res.status})`);
+  }
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) return;
+    buffer += decoder.decode(value, { stream: true });
+    const lines = buffer.split('\n');
+    buffer = lines.pop() ?? '';
+    for (const line of lines) {
+      if (!line.startsWith('data: ')) continue;
+      const payload = line.slice(6).trim();
+      if (payload === '[DONE]') return;
+      let event: any;
+      try {
+        event = JSON.parse(payload);
+      } catch {
+        continue;
+      }
+      if (event.error) throw new Error(event.error);
+      if (event.meta) yield { type: 'meta', model: event.meta.model, servedBy: event.meta.servedBy, notice: event.meta.notice };
+      else if (typeof event.delta === 'string') yield { type: 'delta', text: event.delta };
+      else if (typeof event.status === 'string') yield { type: 'status', text: event.status };
+    }
+  }
+}
+
+// ------------------------------------------------------------------ types
+
+export interface Asset {
+  id: string;
+  project_id: string | null;
+  kind: string;
+  title: string;
+  source: string;
+  current_version: number;
+  mime: string;
+  bytes: number;
+  has_file: boolean;
+  preview: string | null;
+  updated_at: string;
+  text?: string | null;
+  versions?: { version: number; created_at: string }[];
+}
+
+export interface Project {
+  id: string;
+  name: string;
+  description: string;
+  legacy_id: string | null;
+  asset_count: number;
+  updated_at: string;
+}
+
+export interface Job {
+  id: string;
+  plan_id: string | null;
+  engine: string;
+  title: string;
+  state: string;
+  stage: string;
+  progress: number;
+  error_message: string | null;
+  asset_id: string | null;
+  created_at: string;
+}
+
+export interface Plan {
+  id: string;
+  title: string;
+  summary: string;
+  notes: string[];
+  state: 'proposed' | 'approved' | 'cancelled';
+  total_credits: number;
+  jobs: Job[];
+}
+
+export const TERMINAL = new Set(['completed', 'failed', 'cancelled']);
+export const ACTIVE = new Set(['queued', 'planning', 'running', 'processing', 'reviewing']);
+
+export function formatBytes(n: number): string {
+  if (n >= 1024 * 1024) return `${(n / (1024 * 1024)).toFixed(1)} MB`;
+  if (n >= 1024) return `${Math.round(n / 1024)} KB`;
+  return `${n} B`;
+}
+
+/** Uploads a file to the Library: a signed upload link, the bytes, then the asset. */
+export async function uploadToLibrary(file: File, projectId?: string): Promise<Asset> {
+  const mime = file.type || 'application/octet-stream';
+  const link = await callFn<{ path: string; bucket: string; upload_url: string }>('aro-assets', 'upload_url', { filename: file.name, mime, bytes: file.size });
+  const put = await fetch(link.upload_url, { method: 'PUT', headers: { 'content-type': mime, 'x-upsert': 'false' }, body: file });
+  if (!put.ok) throw new Error(`Upload failed (${put.status}).`);
+  const kind = mime.startsWith('image/') ? 'image' : mime.startsWith('audio/') ? 'audio' : mime.startsWith('video/') ? 'video'
+    : mime.startsWith('model/') ? 'model3d' : mime.startsWith('text/') ? 'text' : 'document';
+  const out = await callFn<{ asset: Asset }>('aro-assets', 'asset_save', {
+    kind, title: file.name, source: 'upload', ...(projectId ? { project_id: projectId } : {}),
+    version: { storage_path: link.path, storage_bucket: link.bucket, mime, bytes: file.size },
+  });
+  return out.asset;
+}

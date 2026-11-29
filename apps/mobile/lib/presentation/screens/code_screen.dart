@@ -1,4 +1,7 @@
 import 'package:flutter/material.dart';
+import 'history_screen.dart';
+import '../../domain/entities/agent_session.dart';
+import 'package:intl/intl.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -143,12 +146,14 @@ class _CodeScreenState extends ConsumerState<CodeScreen> {
       child: ListView(
         padding: const EdgeInsets.fromLTRB(20, 8, 20, 24),
         children: [
-          Text('Code', style: Theme.of(context).textTheme.headlineMedium),
+          Text('Code Studio', style: Theme.of(context).textTheme.headlineMedium),
           const SizedBox(height: 4),
           Text(
-            'Pick a repository. ARO reads the code, makes the fix and pushes it to GitHub for you.',
+            'Pick a repository. ARO reads the code, makes the fix and pushes it to GitHub for you. '
+            'What it changes is saved in your Library.',
             style: Theme.of(context).textTheme.bodyMedium,
           ),
+          _RecentTasks(),
           const SizedBox(height: 12),
           Row(
             children: [
@@ -313,6 +318,47 @@ class _ConnectGitHubCardState extends State<_ConnectGitHubCard> {
           style: TextStyle(color: AppColors.textMuted, fontSize: 12),
         ),
       ],
+    );
+  }
+}
+
+/// The latest ARO Code tasks from every repository (the full list is in History → Code).
+class _RecentTasks extends ConsumerWidget {
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final uid = ref.watch(firebaseServiceProvider).currentUserId;
+    if (uid == null) return const SizedBox.shrink();
+    return StreamBuilder<List<AgentSession>>(
+      stream: ref.watch(agentSessionRepositoryProvider).watchAllSessions(uid),
+      builder: (context, snap) {
+        final tasks = (snap.data ?? const <AgentSession>[]).take(3).toList();
+        if (tasks.isEmpty) return const SizedBox(height: 4);
+        return Padding(
+          padding: const EdgeInsets.only(top: 16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Text('Recent tasks', style: Theme.of(context).textTheme.titleLarge),
+                  const Spacer(),
+                  TextButton(onPressed: () => context.go('/history'), child: const Text('All tasks')),
+                ],
+              ),
+              for (final t in tasks)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 8),
+                  child: TaskHistoryCard(
+                    task: t,
+                    timeLabel: DateFormat.MMMd().format(t.updatedAt),
+                    onTap: () => context.push('/code/repo', extra: t),
+                    onDelete: () => ref.read(agentSessionRepositoryProvider).delete(t.id),
+                  ),
+                ),
+            ],
+          ),
+        );
+      },
     );
   }
 }

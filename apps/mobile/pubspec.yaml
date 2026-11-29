@@ -37,6 +37,8 @@ dependencies:
   image_picker: ^1.1.2
   permission_handler: ^11.3.1
   speech_to_text: ^7.0.0
+  webview_flutter: ^4.14.1
+  webview_flutter_android: ^4.14.1
 dev_dependencies:
   flutter_test:
     sdk: flutter
@@ -49,6 +51,14 @@ flutter:
   assets:
     - assets/images/
     - assets/icons/
+    # Video Studio editor (copy of LYRICS Studio; see assets/video_studio/SOURCE.md)
+    - assets/video_studio/
+    - assets/video_studio/js/
+    - assets/video_studio/fonts/
+    - assets/video_studio/models/
+    - assets/video_studio/vendor/
+    - assets/video_studio/assets/
+    - assets/video_studio/assets/templates/
 flutter_launcher_icons:
   android: true
   ios: false

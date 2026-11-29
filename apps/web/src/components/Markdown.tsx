@@ -1,0 +1,39 @@
+'use client';
+
+import ReactMarkdown from 'react-markdown';
+import remarkGfm from 'remark-gfm';
+import { PlanCard } from './PlanCard';
+
+/** The plan id in an ```aro-plan block, or null. */
+export function planIdFrom(code: string): string | null {
+  try {
+    const id = JSON.parse(code.trim()).plan_id;
+    return typeof id === 'string' && /^[0-9a-f-]{36}$/.test(id) ? id : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Renders Markdown; ```aro-plan blocks become live plan cards. */
+export function Markdown({ text, onOpenAsset, onAnswerInChat }: { text: string; onOpenAsset?: (id: string) => void; onAnswerInChat?: () => void }) {
+  return (
+    <div className="prose-aro">
+      <ReactMarkdown
+        remarkPlugins={[remarkGfm]}
+        components={{
+          a: ({ node: _n, ...props }) => <a {...props} target="_blank" rel="noreferrer" />,
+          code({ className, children, ...props }) {
+            const lang = /language-([\w-]+)/.exec(className ?? '')?.[1];
+            if (lang === 'aro-plan') {
+              const id = planIdFrom(String(children));
+              if (id) return <PlanCard planId={id} onOpenAsset={onOpenAsset} onAnswerInChat={onAnswerInChat} />;
+            }
+            return <code className={className} {...props}>{children}</code>;
+          },
+        }}
+      >
+        {text}
+      </ReactMarkdown>
+    </div>
+  );
+}

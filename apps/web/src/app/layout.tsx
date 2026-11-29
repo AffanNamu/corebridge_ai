@@ -1,23 +1,19 @@
-import type { Metadata } from 'next';
+import type { Metadata, Viewport } from 'next';
+import { AuthProvider } from '@/lib/auth';
 import './globals.css';
 
 export const metadata: Metadata = {
   title: 'ARO AI',
-  description: 'A premium AI workspace for chat, artifacts, and files.',
+  description: 'One intelligence. Multiple Studios. Chat with ARO and create in the right Studio.',
 };
 
-export default function RootLayout({
-  children,
-}: {
-  children: React.ReactNode;
-}) {
+export const viewport: Viewport = { width: 'device-width', initialScale: 1, themeColor: '#090818' };
+
+export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
     <html lang="en">
-      {/* Using standard system fonts via Tailwind (font-sans) instead of next/font
-        to prevent network timeout crashes during Alpine/Vercel builds.
-      */}
-      <body className="font-sans antialiased bg-background text-text-primary">
-        {children}
+      <body className="font-sans antialiased text-text-primary">
+        <AuthProvider>{children}</AuthProvider>
       </body>
     </html>
   );

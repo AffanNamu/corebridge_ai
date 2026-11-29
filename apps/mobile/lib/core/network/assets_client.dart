@@ -139,5 +139,33 @@ class AssetsClient {
 
   Future<void> deleteAsset(String id) => call('asset_delete', {'id': id});
 
+  /// Turns text into a PDF, Word or Markdown file (the export-artifact function); returns a short-lived download link.
+  Future<String> exportText({required String id, required String title, required String text, required String format}) async {
+    final user = FirebaseAuth.instance.currentUser;
+    if (user == null) throw StateError('Sign in first.');
+    final client = HttpClient();
+    try {
+      final request = await client.postUrl(Uri.parse('$supabaseFunctionsBaseUrl/export-artifact'));
+      request.headers.contentType = ContentType('application', 'json', charset: 'utf-8');
+      request.headers.set('Authorization', 'Bearer ${await user.getIdToken()}');
+      request.add(utf8.encode(jsonEncode({'artifactId': id, 'title': title, 'content': text, 'format': format})));
+      final response = await request.close();
+      final body = await response.transform(utf8.decoder).join();
+      final decoded = (() {
+        try {
+          return jsonDecode(body) as Map<String, dynamic>;
+        } catch (_) {
+          return <String, dynamic>{};
+        }
+      })();
+      if (response.statusCode != 200 || decoded['url'] is! String) {
+        throw HttpException(decoded['error'] as String? ?? 'Export failed (${response.statusCode})');
+      }
+      return decoded['url'] as String;
+    } finally {
+      client.close(force: true);
+    }
+  }
+
   Future<void> deleteMirrored(String source, String sourceRef) => call('asset_delete', {'source': source, 'source_ref': sourceRef});
 }

@@ -121,6 +121,11 @@ class _AssetSheetState extends ConsumerState<_AssetSheet> {
         await launchUrl(Uri.parse(url), mode: LaunchMode.externalApplication);
       });
 
+  Future<void> _export(AroAsset full, String format) => _run(() async {
+        final url = await ref.read(assetsClientProvider).exportText(id: full.id, title: full.title, text: full.text!, format: format);
+        await launchUrl(Uri.parse(url), mode: LaunchMode.externalApplication);
+      });
+
   Future<void> _rename() async {
     final controller = TextEditingController(text: widget.asset.title);
     final name = await showDialog<String>(
@@ -223,6 +228,10 @@ class _AssetSheetState extends ConsumerState<_AssetSheet> {
                       icon: const Icon(Icons.copy_rounded, size: 18),
                       label: const Text('Copy'),
                     ),
+                  if (full?.text != null && (a.kind == AssetKind.document || a.kind == AssetKind.text)) ...[
+                    OutlinedButton.icon(onPressed: _busy ? null : () => _export(full!, 'pdf'), icon: const Icon(Icons.picture_as_pdf_rounded, size: 18), label: const Text('PDF')),
+                    OutlinedButton.icon(onPressed: _busy ? null : () => _export(full!, 'docx'), icon: const Icon(Icons.description_rounded, size: 18), label: const Text('Word')),
+                  ],
                   OutlinedButton.icon(onPressed: _busy ? null : _rename, icon: const Icon(Icons.edit_rounded, size: 18), label: const Text('Rename')),
                   OutlinedButton.icon(onPressed: _busy ? null : _move, icon: const Icon(Icons.drive_file_move_rounded, size: 18), label: const Text('Move')),
                   OutlinedButton.icon(

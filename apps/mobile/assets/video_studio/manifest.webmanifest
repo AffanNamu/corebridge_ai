@@ -1,0 +1,24 @@
+{
+  "name": "LYRICS Studio — offline video & lyric editor",
+  "short_name": "LYRICS",
+  "description": "Edit video, add synced lyrics and animated templates. Fully offline, no account.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#0b0c10",
+  "theme_color": "#0b0c10",
+  "categories": [
+    "video",
+    "music",
+    "multimedia"
+  ],
+  "icons": [
+    {
+      "src": "assets/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
