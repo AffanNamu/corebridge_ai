@@ -5,6 +5,7 @@ import 'package:intl/intl.dart';
 import '../../core/di/providers.dart';
 import '../../core/providers/conversation_provider.dart';
 import '../../core/theme/app_theme.dart';
+import '../../domain/entities/agent_session.dart';
 import '../../domain/entities/conversation_entity.dart';
 import '../widgets/geo_mesh_background.dart';
 
@@ -18,6 +19,9 @@ class HistoryScreen extends ConsumerStatefulWidget {
 class _HistoryScreenState extends ConsumerState<HistoryScreen> {
   final _searchController = TextEditingController();
   String _query = '';
+
+  /// false: chats, true: ARO Code tasks (every connected repo).
+  bool _showTasks = false;
 
   @override
   void dispose() {
@@ -105,7 +109,7 @@ class _HistoryScreenState extends ConsumerState<HistoryScreen> {
       body: Stack(
         children: [
           const Positioned.fill(child: GeoMeshBackground()),
-          StreamBuilder<List<ConversationEntity>>(
+          if (_showTasks) _buildTasks(ownerId) else StreamBuilder<List<ConversationEntity>>(
             stream: conversationsStream,
             builder: (context, snapshot) {
               final isLoading = snapshot.connectionState == ConnectionState.waiting;
@@ -212,8 +216,29 @@ class _HistoryScreenState extends ConsumerState<HistoryScreen> {
 
   SliverToBoxAdapter _buildSearchBar() {
     return SliverToBoxAdapter(
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(24, 0, 24, 24),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          _searchField(),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(24, 0, 24, 16),
+            child: SegmentedButton<bool>(
+              segments: const [
+                ButtonSegment(value: false, icon: Icon(Icons.chat_bubble_outline_rounded, size: 16), label: Text('Chats')),
+                ButtonSegment(value: true, icon: Icon(Icons.code_rounded, size: 16), label: Text('Code tasks')),
+              ],
+              selected: {_showTasks},
+              onSelectionChanged: (v) => setState(() => _showTasks = v.first),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _searchField() {
+    return Padding(
+        padding: const EdgeInsets.fromLTRB(24, 0, 24, 16),
         child: Container(
           height: 48,
           decoration: BoxDecoration(
@@ -231,8 +256,8 @@ class _HistoryScreenState extends ConsumerState<HistoryScreen> {
                   controller: _searchController,
                   onChanged: (value) => setState(() => _query = value),
                   style: const TextStyle(color: AppColors.textPrimary),
-                  decoration: const InputDecoration(
-                    hintText: 'Search conversations...',
+                  decoration: InputDecoration(
+                    hintText: _showTasks ? 'Search tasks or repos...' : 'Search conversations...',
                     hintStyle: TextStyle(color: AppColors.textMuted, fontSize: 14),
                     border: InputBorder.none,
                     isDense: true,
@@ -250,6 +275,94 @@ class _HistoryScreenState extends ConsumerState<HistoryScreen> {
             ],
           ),
         ),
+    );
+  }
+
+  /// ARO Code tasks from every repo, grouped by day like chats.
+  Widget _buildTasks(String ownerId) {
+    return StreamBuilder<List<AgentSession>>(
+      stream: ref.watch(agentSessionRepositoryProvider).watchAllSessions(ownerId),
+      builder: (context, snapshot) {
+        final q = _query.trim().toLowerCase();
+        final tasks = (snapshot.data ?? const <AgentSession>[])
+            .where((t) => q.isEmpty || t.title.toLowerCase().contains(q) || '${t.repoOwner}/${t.repoName}'.toLowerCase().contains(q))
+            .toList();
+        final grouped = <String, List<AgentSession>>{};
+        for (final t in tasks) {
+          grouped.putIfAbsent(_sectionFor(t.updatedAt), () => []).add(t);
+        }
+        final Widget body;
+        if (snapshot.hasError) {
+          body = SliverFillRemaining(
+            child: Center(
+              child: Padding(
+                padding: const EdgeInsets.all(24),
+                child: Text('Could not load code tasks: ${snapshot.error}', style: const TextStyle(color: Colors.redAccent), textAlign: TextAlign.center),
+              ),
+            ),
+          );
+        } else if (snapshot.connectionState == ConnectionState.waiting) {
+          body = const SliverFillRemaining(child: Center(child: CircularProgressIndicator(color: AppColors.accentBlue)));
+        } else if (tasks.isEmpty) {
+          body = SliverFillRemaining(
+            hasScrollBody: false,
+            child: Center(
+              child: Padding(
+                padding: const EdgeInsets.all(32),
+                child: Text(
+                  q.isEmpty ? 'No code tasks yet. Tasks you give ARO in a connected repo are saved here.' : 'No results for "$_query"',
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(color: AppColors.textMuted),
+                ),
+              ),
+            ),
+          );
+        } else {
+          final widgets = <Widget>[];
+          for (final section in _sectionOrder) {
+            final items = grouped[section];
+            if (items == null || items.isEmpty) continue;
+            widgets.add(Padding(
+              padding: const EdgeInsets.fromLTRB(24, 24, 24, 12),
+              child: Text(section.toUpperCase(),
+                  style: const TextStyle(color: AppColors.accentBlue, fontSize: 12, fontWeight: FontWeight.bold, letterSpacing: 0.8)),
+            ));
+            for (final t in items) {
+              widgets.add(Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 6),
+                child: TaskHistoryCard(
+                  task: t,
+                  timeLabel: _timeLabel(t.updatedAt),
+                  onTap: () => context.push('/code/repo', extra: t),
+                  onDelete: () => _confirmDeleteTask(t),
+                ),
+              ));
+            }
+          }
+          body = SliverList(delegate: SliverChildListDelegate(widgets));
+        }
+        return CustomScrollView(slivers: [_buildHeader(), _buildSearchBar(), body, const SliverToBoxAdapter(child: SizedBox(height: 40))]);
+      },
+    );
+  }
+
+  void _confirmDeleteTask(AgentSession task) {
+    showDialog(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        backgroundColor: AppColors.surfaceRaised,
+        title: const Text('Delete task?'),
+        content: Text('"${task.title}" will be removed from your history. Branches and pull requests on GitHub are not touched.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(dialogContext), child: const Text('Cancel')),
+          TextButton(
+            onPressed: () {
+              Navigator.pop(dialogContext);
+              ref.read(agentSessionRepositoryProvider).delete(task.id);
+            },
+            child: const Text('Delete', style: TextStyle(color: Colors.redAccent)),
+          ),
+        ],
       ),
     );
   }
@@ -435,6 +548,81 @@ class _ConversationCard extends StatelessWidget {
                   ),
                 ],
               ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// One ARO Code task in History: title, repo, status and time.
+class TaskHistoryCard extends StatelessWidget {
+  final AgentSession task;
+  final String timeLabel;
+  final VoidCallback onTap;
+  final VoidCallback onDelete;
+
+  const TaskHistoryCard({super.key, required this.task, required this.timeLabel, required this.onTap, required this.onDelete});
+
+  static String statusLabel(String status) => switch (status) {
+        'paused' => 'Paused',
+        'awaiting_confirmation' => 'Waiting for your approval',
+        'awaiting_input' => 'Waiting for your answer',
+        'error' => 'Stopped with an error',
+        _ => 'Done',
+      };
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      decoration: BoxDecoration(
+        color: AppColors.surface,
+        borderRadius: BorderRadius.circular(AppRadii.lg),
+        border: Border.all(color: AppColors.border),
+      ),
+      child: Material(
+        color: Colors.transparent,
+        child: InkWell(
+          borderRadius: BorderRadius.circular(AppRadii.lg),
+          onTap: onTap,
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Row(
+              children: [
+                Container(
+                  width: 40,
+                  height: 40,
+                  decoration: BoxDecoration(
+                    color: AppColors.canvas,
+                    borderRadius: BorderRadius.circular(AppRadii.sm),
+                    border: Border.all(color: AppColors.border),
+                  ),
+                  child: const Icon(Icons.code_rounded, size: 18, color: AppColors.accentBlue),
+                ),
+                const SizedBox(width: 16),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(task.title.isNotEmpty ? task.title : 'Task',
+                          style: const TextStyle(color: Colors.white, fontSize: 15, fontWeight: FontWeight.w600),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis),
+                      const SizedBox(height: 4),
+                      Text('${task.repoOwner}/${task.repoName} · ${statusLabel(task.status)} · $timeLabel',
+                          style: const TextStyle(color: AppColors.textMuted, fontSize: 12),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis),
+                    ],
+                  ),
+                ),
+                IconButton(
+                  icon: const Icon(Icons.delete_outline_rounded, color: AppColors.textMuted, size: 20),
+                  onPressed: onDelete,
+                  tooltip: 'Delete',
+                ),
+              ],
             ),
           ),
         ),

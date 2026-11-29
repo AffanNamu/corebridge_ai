@@ -138,7 +138,31 @@ class AgentSession extends Equatable {
   static const int maxTimelineItems = 400;
   static const int maxDetailedSteps = 60;
 
-  Map<String, dynamic> toMap() {
+  Map<String, dynamic> toMap() => fitDocument(_rawMap());
+
+  /// Firestore rejects documents over 1 MiB, so the saved form is kept under
+  /// [maxDocumentBytes]: first every step loses its full input/output, then the
+  /// oldest steps go, and only as a last resort the resumable state is dropped
+  /// (the task stays in history; continuing it starts from the branch).
+  static const int maxDocumentBytes = 900 * 1024;
+
+  static int documentBytes(Map<String, dynamic> map) => utf8.encode(jsonEncode(map)).length;
+
+  static Map<String, dynamic> fitDocument(Map<String, dynamic> map, {int maxBytes = maxDocumentBytes}) {
+    if (documentBytes(map) <= maxBytes) return map;
+    final out = Map<String, dynamic>.from(map);
+    var timeline = List<Map<String, dynamic>>.from((out['timeline'] as List).map((e) => Map<String, dynamic>.from(e as Map)));
+    timeline = timeline.map((e) => e..remove('input')..remove('output')).toList();
+    out['timeline'] = timeline;
+    while (documentBytes(out) > maxBytes && timeline.length > 20) {
+      timeline = timeline.sublist(timeline.length ~/ 4);
+      out['timeline'] = timeline;
+    }
+    if (documentBytes(out) > maxBytes) out['stateJson'] = null;
+    return out;
+  }
+
+  Map<String, dynamic> _rawMap() {
     var items = timeline.length > maxTimelineItems
         ? timeline.sublist(timeline.length - maxTimelineItems)
         : timeline;

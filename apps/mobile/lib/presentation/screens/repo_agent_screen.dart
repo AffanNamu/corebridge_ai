@@ -21,7 +21,23 @@ import '../widgets/model_picker_chip.dart';
 class RepoAgentScreen extends ConsumerStatefulWidget {
   final GitHubRepo repo;
 
-  const RepoAgentScreen({super.key, required this.repo});
+  /// A past task to reopen (from History).
+  final AgentSession? initialSession;
+
+  const RepoAgentScreen({super.key, required this.repo, this.initialSession});
+
+  /// Opens [session] from History: the repo is rebuilt from what the session saved.
+  factory RepoAgentScreen.forSession(AgentSession session, {Key? key}) => RepoAgentScreen(
+        key: key,
+        repo: GitHubRepo(
+          owner: session.repoOwner,
+          name: session.repoName,
+          defaultBranch: session.baseBranch,
+          isPrivate: true,
+          canPush: true,
+        ),
+        initialSession: session,
+      );
 
   @override
   ConsumerState<RepoAgentScreen> createState() => _RepoAgentScreenState();
@@ -57,6 +73,8 @@ class _RepoAgentScreenState extends ConsumerState<RepoAgentScreen> {
   void initState() {
     super.initState();
     _loadBranches();
+    final initial = widget.initialSession;
+    if (initial != null) WidgetsBinding.instance.addPostFrameCallback((_) => mounted ? _openSession(initial) : null);
   }
 
   @override
@@ -380,8 +398,9 @@ class _RepoAgentScreenState extends ConsumerState<RepoAgentScreen> {
       );
       try {
         session = await ref.read(agentSessionRepositoryProvider).save(session);
-      } catch (_) {
-        // Still keep the session in memory so the user can continue.
+      } catch (e) {
+        // Keep the session in memory so the user can continue, but say it isn't in history.
+        if (mounted) _showError("This task couldn't be saved to your history: ${_friendly(e)}");
       }
       _ticker?.cancel();
       if (mounted) {
@@ -425,6 +444,12 @@ class _RepoAgentScreenState extends ConsumerState<RepoAgentScreen> {
           stream: ref.read(agentSessionRepositoryProvider).watchSessions(uid, widget.repo.owner, widget.repo.name),
           builder: (context, snapshot) {
             final sessions = snapshot.data ?? const [];
+            if (snapshot.hasError) {
+              return Padding(
+                padding: const EdgeInsets.all(32),
+                child: Text("Couldn't load past tasks: ${_friendly(snapshot.error!)}"),
+              );
+            }
             if (snapshot.connectionState == ConnectionState.waiting) {
               return const Padding(padding: EdgeInsets.all(32), child: Center(child: CircularProgressIndicator()));
             }

@@ -1,0 +1,51 @@
+name: Firestore rules and indexes
+
+# Deploys firestore/firestore.rules and firestore/firestore.indexes.json to the
+# Firebase project in .firebaserc. Without them, queries that need a composite
+# index fail and new rules never take effect.
+#
+# One-time setup: Google Cloud console → IAM → Service accounts → create a key
+# (JSON) for an account with the "Firebase Rules Admin" and "Cloud Datastore
+# Index Admin" roles, then add the whole JSON as the repository secret
+# FIREBASE_SERVICE_ACCOUNT. Until the secret exists this workflow only checks
+# that the files are valid JSON and skips the deploy.
+
+on:
+  push:
+    branches: [master, aro-ai-v1]
+    paths: ["firestore/**", "firebase.json", ".firebaserc", ".github/workflows/firestore-deploy.yml"]
+  workflow_dispatch:
+
+concurrency:
+  group: firestore-deploy
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Indexes file is valid JSON
+        run: python3 -m json.tool firestore/firestore.indexes.json > /dev/null
+      - name: Check for the deploy secret
+        id: secret
+        env:
+          SA: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+        run: |
+          if [ -n "$SA" ]; then echo "present=true" >> "$GITHUB_OUTPUT"; else
+            echo "present=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::FIREBASE_SERVICE_ACCOUNT is not set, so nothing was deployed. See the comment at the top of this workflow."
+          fi
+      - uses: actions/setup-node@v4
+        if: steps.secret.outputs.present == 'true'
+        with:
+          node-version: 20
+      - name: Deploy rules and indexes
+        if: steps.secret.outputs.present == 'true'
+        env:
+          SA: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+        run: |
+          printf '%s' "$SA" > "$RUNNER_TEMP/sa.json"
+          export GOOGLE_APPLICATION_CREDENTIALS="$RUNNER_TEMP/sa.json"
+          npx --yes firebase-tools@13.29.1 deploy --only firestore:rules,firestore:indexes --non-interactive
+          rm -f "$RUNNER_TEMP/sa.json"

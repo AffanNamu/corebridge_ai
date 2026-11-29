@@ -14,13 +14,28 @@ class AgentSessionRepositoryImpl implements AgentSessionRepository {
 
   @override
   Stream<List<AgentSession>> watchSessions(String ownerId, String repoOwner, String repoName) {
+    // Equality filters only: Firestore serves this without a composite index,
+    // so history works even where firestore.indexes.json was never deployed.
+    // Newest first is sorted here instead of with orderBy.
     return _sessions
         .where('ownerId', isEqualTo: ownerId)
         .where('repoFullName', isEqualTo: '$repoOwner/$repoName')
-        .orderBy('updatedAt', descending: true)
-        .limit(50)
         .snapshots()
-        .map((snap) => snap.docs.map((d) => AgentSession.fromMap(d.id, d.data())).toList());
+        .map((snap) => newestFirst(snap.docs.map((d) => AgentSession.fromMap(d.id, d.data()))));
+  }
+
+  @override
+  Stream<List<AgentSession>> watchAllSessions(String ownerId) {
+    return _sessions
+        .where('ownerId', isEqualTo: ownerId)
+        .snapshots()
+        .map((snap) => newestFirst(snap.docs.map((d) => AgentSession.fromMap(d.id, d.data())), limit: 200));
+  }
+
+  /// The [limit] most recently updated sessions, newest first.
+  static List<AgentSession> newestFirst(Iterable<AgentSession> sessions, {int limit = 50}) {
+    final list = sessions.toList()..sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
+    return list.length > limit ? list.sublist(0, limit) : list;
   }
 
   @override
