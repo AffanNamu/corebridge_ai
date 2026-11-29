@@ -359,6 +359,12 @@ tiers and scale-to-zero endpoints. Phase 5 engines cost per use and need your ap
 
 ### Phase 2 — Shared data foundation (free)
 
+**Progress:** 2.1–2.4 done and deployed: migration `20261201000000_aro_projects_assets` (live), the `aro-assets` function (live) and the private `aro-assets` bucket.
+- **Projects** now live in Postgres. Firestore projects are copied in once per device; the copy is safe to repeat, and each keeps its old id as `legacy_id`, so old chats still find their project.
+- **Project pages** list the project's assets and chats.
+- **Library → Assets** has a filter for each kind, upload, and per-item actions: open, copy, rename, move, delete.
+- **Mirroring:** saved artifacts and uploaded files are added to the Library as they are saved, and older ones are copied in once.
+
 | Step | What | Done when |
 |---|---|---|
 | **2.1** | Migration: `projects`, `assets`, `asset_versions`, `asset_links` with RLS and service-role RPCs. A new `aro-assets` function (or routes in `aro-jobs`) for list, get, create a version, and a signed URL. | PGlite tests for RPCs and isolation between users |

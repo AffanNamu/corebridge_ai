@@ -1,0 +1,67 @@
+// Supabase Storage through its REST API with the service-role key: signed
+// upload and download links, and deletes. Clients never get storage keys;
+// they upload and download only through short-lived signed URLs.
+
+export interface StorageApi {
+  /** A one-time upload URL for `bucket/path` (PUT the file body to it). */
+  signedUploadUrl(bucket: string, path: string): Promise<string>;
+  /** A download URL valid for `expiresIn` seconds. */
+  signedDownloadUrl(bucket: string, path: string, expiresIn?: number): Promise<string>;
+  remove(bucket: string, paths: string[]): Promise<void>;
+}
+
+export class SupabaseStorage implements StorageApi {
+  constructor(
+    private readonly url: string,
+    private readonly serviceKey: string,
+    private readonly fetchImpl: typeof fetch = fetch,
+  ) {}
+
+  private get base(): string {
+    return `${this.url.replace(/\/+$/, '')}/storage/v1`;
+  }
+
+  private headers(): Record<string, string> {
+    return { apikey: this.serviceKey, Authorization: `Bearer ${this.serviceKey}`, 'content-type': 'application/json' };
+  }
+
+  private static encode(path: string): string {
+    return path.split('/').map(encodeURIComponent).join('/');
+  }
+
+  private async post(route: string, body: unknown): Promise<any> {
+    const res = await this.fetchImpl(`${this.base}${route}`, { method: 'POST', headers: this.headers(), body: JSON.stringify(body) });
+    const text = await res.text();
+    if (!res.ok) throw new Error(`Storage error (${res.status}): ${text.slice(0, 200)}`);
+    return text ? JSON.parse(text) : {};
+  }
+
+  async signedUploadUrl(bucket: string, path: string): Promise<string> {
+    const out = await this.post(`/object/upload/sign/${bucket}/${SupabaseStorage.encode(path)}`, {});
+    if (typeof out.url !== 'string') throw new Error('Storage did not return an upload link.');
+    return `${this.base}${out.url}`;
+  }
+
+  async signedDownloadUrl(bucket: string, path: string, expiresIn = 3600): Promise<string> {
+    const out = await this.post(`/object/sign/${bucket}/${SupabaseStorage.encode(path)}`, { expiresIn });
+    const signed = out.signedURL ?? out.signedUrl;
+    if (typeof signed !== 'string') throw new Error('Storage did not return a download link.');
+    return `${this.base}${signed}`;
+  }
+
+  async remove(bucket: string, paths: string[]): Promise<void> {
+    if (!paths.length) return;
+    const res = await this.fetchImpl(`${this.base}/object/${bucket}`, {
+      method: 'DELETE',
+      headers: this.headers(),
+      body: JSON.stringify({ prefixes: paths }),
+    });
+    if (!res.ok) throw new Error(`Storage error (${res.status}): ${(await res.text()).slice(0, 200)}`);
+  }
+}
+
+export function storageFromEnv(env: (name: string) => string | undefined, fetchImpl?: typeof fetch): StorageApi | null {
+  const url = env('SUPABASE_URL');
+  const key = env('SUPABASE_SERVICE_ROLE_KEY');
+  return url && key ? new SupabaseStorage(url, key, fetchImpl) : null;
+}

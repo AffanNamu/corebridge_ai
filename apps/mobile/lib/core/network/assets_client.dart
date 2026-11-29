@@ -1,0 +1,143 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:firebase_auth/firebase_auth.dart';
+
+import '../../domain/entities/aro_asset.dart';
+
+/// Calls the aro-assets Edge Function: projects and the Library's assets.
+/// Every call is scoped to the signed-in user.
+class AssetsClient {
+  final String supabaseFunctionsBaseUrl;
+
+  AssetsClient(this.supabaseFunctionsBaseUrl);
+
+  Future<Map<String, dynamic>> call(String action, [Map<String, dynamic> payload = const {}]) async {
+    if (supabaseFunctionsBaseUrl.trim().isEmpty) {
+      throw StateError('App was built without SUPABASE_FUNCTIONS_URL. Rebuild with the correct --dart-define.');
+    }
+    final user = FirebaseAuth.instance.currentUser;
+    if (user == null) throw StateError('Sign in first.');
+    final client = HttpClient();
+    try {
+      final request = await client.postUrl(Uri.parse('$supabaseFunctionsBaseUrl/aro-assets'));
+      request.headers.contentType = ContentType('application', 'json', charset: 'utf-8');
+      request.headers.set('Authorization', 'Bearer ${await user.getIdToken()}');
+      request.add(utf8.encode(jsonEncode({'action': action, ...payload})));
+      final response = await request.close();
+      final body = await response.transform(utf8.decoder).join();
+      Map<String, dynamic> decoded;
+      try {
+        decoded = jsonDecode(body) as Map<String, dynamic>;
+      } catch (_) {
+        decoded = {};
+      }
+      if (response.statusCode != 200) {
+        throw HttpException(decoded['error'] as String? ?? 'Request failed (${response.statusCode})');
+      }
+      return decoded;
+    } finally {
+      client.close(force: true);
+    }
+  }
+
+  static List<Map<String, dynamic>> _list(Object? v) => ((v as List?) ?? const []).map((e) => Map<String, dynamic>.from(e as Map)).toList();
+
+  // ---------------------------------------------------------------- projects
+
+  Future<List<AroProject>> listProjects() async => _list((await call('project_list'))['projects']).map(AroProject.fromMap).toList();
+
+  Future<AroProject> saveProject({String? id, required String name, String description = ''}) async =>
+      AroProject.fromMap(Map<String, dynamic>.from((await call('project_save', {if (id != null) 'id': id, 'name': name, 'description': description}))['project'] as Map));
+
+  /// Copies Firestore projects in (safe to repeat: already imported ones are returned as they are).
+  Future<List<AroProject>> importProjects(List<Map<String, String>> projects) async =>
+      _list((await call('project_import', {'projects': projects}))['projects']).map(AroProject.fromMap).toList();
+
+  Future<void> deleteProject(String id) => call('project_delete', {'id': id});
+
+  // ------------------------------------------------------------------ assets
+
+  Future<List<AroAsset>> listAssets({String? projectId, AssetKind? kind, String? query, int limit = 100}) async => _list((await call('asset_list', {
+        if (projectId != null) 'project_id': projectId,
+        if (kind != null) 'kind': kind.name,
+        if (query != null && query.trim().isNotEmpty) 'query': query.trim(),
+        'limit': limit,
+      }))['assets'])
+          .map(AroAsset.fromMap)
+          .toList();
+
+  Future<AroAsset> getAsset(String id) async => AroAsset.fromMap(Map<String, dynamic>.from((await call('asset_get', {'id': id}))['asset'] as Map));
+
+  /// Saves text as an asset (a new one, or a new version of [assetId] or of the asset mirroring [sourceRef]).
+  Future<Map<String, dynamic>> saveText({
+    String? assetId,
+    String? projectId,
+    required AssetKind kind,
+    String? title,
+    String source = 'chat',
+    String? sourceRef,
+    required String text,
+    String mime = 'text/plain',
+    Map<String, dynamic>? meta,
+  }) =>
+      call('asset_save', {
+        if (assetId != null) 'asset_id': assetId,
+        if (projectId != null) 'project_id': projectId,
+        'kind': kind.name,
+        if (title != null) 'title': title,
+        'source': source,
+        if (sourceRef != null) 'source_ref': sourceRef,
+        'version': {'text': text, 'mime': mime, if (meta != null) 'meta': meta},
+      });
+
+  /// Uploads a file to the Library: a signed upload link, the bytes, then the asset.
+  Future<AroAsset> uploadFile({required String fileName, required List<int> bytes, String? projectId, String? title}) async {
+    final mime = mimeForFileName(fileName);
+    final link = await call('upload_url', {'filename': fileName, 'mime': mime, 'bytes': bytes.length});
+    final client = HttpClient();
+    try {
+      final put = await client.putUrl(Uri.parse(link['upload_url'] as String));
+      put.headers.set('content-type', mime);
+      put.headers.set('x-upsert', 'false');
+      put.add(bytes);
+      final res = await put.close();
+      await res.drain<void>();
+      if (res.statusCode >= 300) throw HttpException('Upload failed (${res.statusCode}).');
+    } finally {
+      client.close(force: true);
+    }
+    final saved = await call('asset_save', {
+      'kind': kindForMime(mime).name,
+      'title': title ?? fileName,
+      'source': 'upload',
+      if (projectId != null) 'project_id': projectId,
+      'version': {'storage_path': link['path'], 'storage_bucket': link['bucket'], 'mime': mime, 'bytes': bytes.length},
+    });
+    return AroAsset.fromMap(Map<String, dynamic>.from(saved['asset'] as Map));
+  }
+
+  /// Mirrors existing records (artifacts, uploads) into the Library; returns how many were saved.
+  Future<int> importAssets(List<Map<String, dynamic>> assets) async {
+    var saved = 0;
+    for (var i = 0; i < assets.length; i += 100) {
+      final out = await call('asset_import', {'assets': assets.sublist(i, i + 100 > assets.length ? assets.length : i + 100)});
+      saved += (out['saved'] as num?)?.toInt() ?? 0;
+    }
+    return saved;
+  }
+
+  Future<String> fileUrl(String id, {int? version}) async =>
+      (await call('asset_url', {'id': id, if (version != null) 'version': version}))['url'] as String;
+
+  Future<AroAsset> updateAsset(String id, {String? title, String? projectId, bool clearProject = false}) async =>
+      AroAsset.fromMap(Map<String, dynamic>.from((await call('asset_update', {
+        'id': id,
+        if (title != null) 'title': title,
+        if (projectId != null || clearProject) 'project_id': projectId,
+      }))['asset'] as Map));
+
+  Future<void> deleteAsset(String id) => call('asset_delete', {'id': id});
+
+  Future<void> deleteMirrored(String source, String sourceRef) => call('asset_delete', {'source': source, 'source_ref': sourceRef});
+}

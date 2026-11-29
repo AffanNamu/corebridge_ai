@@ -20,7 +20,9 @@ import '../screens/history_screen.dart';
 import '../screens/knowledge_base_screen.dart';
 import '../screens/memory_screen.dart';
 import '../screens/plan_screen.dart';
+import '../screens/project_detail_screen.dart';
 import '../screens/projects_screen.dart';
+import '../../domain/entities/aro_asset.dart';
 import '../screens/prompt_library_screen.dart';
 import '../screens/settings_screen.dart';
 import '../screens/usage_stats_screen.dart';
@@ -78,6 +80,13 @@ final routerProvider = Provider<GoRouter>((ref) {
           ),
           GoRoute(path: '/library', builder: (context, state) => const LibraryScreen()),
           GoRoute(path: '/projects', builder: (context, state) => const ProjectsScreen()),
+          GoRoute(
+            path: '/projects/:id',
+            builder: (context, state) => ProjectDetailScreen(
+              projectId: state.pathParameters['id'] ?? '',
+              initial: state.extra is AroProject ? state.extra as AroProject : null,
+            ),
+          ),
           GoRoute(path: '/artifacts', builder: (context, state) => const ArtifactsScreen()),
           GoRoute(path: '/files', builder: (context, state) => const FilesScreen()),
           GoRoute(path: '/knowledge-base', builder: (context, state) => const KnowledgeBaseScreen()),

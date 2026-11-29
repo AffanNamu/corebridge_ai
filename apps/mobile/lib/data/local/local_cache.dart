@@ -25,6 +25,23 @@ class LocalCache {
     }
   }
 
+  /// A one-time flag on this device (false when storage isn't open).
+  static bool flag(String key) {
+    try {
+      return Hive.isBoxOpen(_prefsBox) && Hive.box(_prefsBox).get(key) == true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  static Future<void> setFlag(String key) async {
+    try {
+      if (Hive.isBoxOpen(_prefsBox)) await Hive.box(_prefsBox).put(key, true);
+    } catch (_) {
+      // The one-time step just runs again next time; it is safe to repeat.
+    }
+  }
+
   static Future<void> markOnboardingSeen() async {
     try {
       if (Hive.isBoxOpen(_prefsBox)) await Hive.box(_prefsBox).put('onboardingSeen', true);

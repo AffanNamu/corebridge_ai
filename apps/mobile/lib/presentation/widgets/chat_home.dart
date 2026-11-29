@@ -5,7 +5,8 @@ import 'package:go_router/go_router.dart';
 import '../../core/di/providers.dart';
 import '../../core/studios/studio_catalog.dart';
 import '../../core/theme/app_theme.dart';
-import '../../domain/entities/project_entity.dart';
+import '../../core/providers/library_providers.dart';
+import '../../domain/entities/aro_asset.dart';
 import 'aro_ui.dart';
 
 /// The new-chat screen: "Hi <name> 👋 — What would you like to create today?",
@@ -70,25 +71,25 @@ class ChatHome extends ConsumerWidget {
     final email = user?.email ?? '';
     final display = (user?.displayName ?? '').trim();
     final name = display.isNotEmpty ? display.split(' ').first : (email.contains('@') ? email.split('@').first : 'there');
-    final ownerId = firebase.currentUserId;
+    final projects = ref.watch(projectsProvider).valueOrNull ?? const <AroProject>[];
     return ChatHomeView(
       name: name,
       onStudio: (s) => openStudio(context, ref, s),
       onMore: () => context.go('/studios'),
-      recentProjects: ownerId == null
-          ? null
-          : StreamBuilder<List<ProjectEntity>>(
-              stream: ref.watch(projectRepositoryProvider).watchProjects(ownerId),
-              builder: (context, snap) => RecentProjectsCard(projects: snap.data ?? const [], onViewAll: () => context.go('/projects')),
-            ),
+      recentProjects: RecentProjectsCard(
+        projects: projects,
+        onViewAll: () => context.go('/projects'),
+        onOpen: (p) => context.push('/projects/${p.id}', extra: p),
+      ),
     );
   }
 }
 
 class RecentProjectsCard extends StatelessWidget {
-  final List<ProjectEntity> projects;
+  final List<AroProject> projects;
   final VoidCallback onViewAll;
-  const RecentProjectsCard({super.key, required this.projects, required this.onViewAll});
+  final void Function(AroProject project) onOpen;
+  const RecentProjectsCard({super.key, required this.projects, required this.onViewAll, required this.onOpen});
 
   @override
   Widget build(BuildContext context) {
@@ -116,10 +117,12 @@ class RecentProjectsCard extends StatelessWidget {
                 child: const Icon(Icons.folder_rounded, color: Colors.white, size: 20),
               ),
               title: Text(p.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: AppColors.textPrimary, fontWeight: FontWeight.w600)),
-              subtitle: p.description.isEmpty
-                  ? null
-                  : Text(p.description, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: AppColors.textMuted)),
-              onTap: onViewAll,
+              subtitle: Text(
+                  ['${p.assetCount} asset${p.assetCount == 1 ? '' : 's'}', if (p.description.isNotEmpty) p.description].join(' · '),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(color: AppColors.textMuted)),
+              onTap: () => onOpen(p),
             ),
         ],
       ),

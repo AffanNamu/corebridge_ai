@@ -60,6 +60,7 @@ class AppShell extends ConsumerWidget {
   /// The tab a location belongs to, or -1 (detail screens hide the bottom bar).
   static int tabIndexFor(String location) {
     if (location.startsWith('/studios')) return 1;
+    if (location.startsWith('/projects/')) return -1;
     return tabs.indexWhere((t) => t.path == location);
   }
 

@@ -9,6 +9,7 @@ import '../../data/repositories_impl/agent_session_repository_impl.dart';
 import '../../domain/repositories/agent_session_repository.dart';
 import '../../data/remote/supabase/supabase_service.dart';
 import '../../data/repositories_impl/artifact_repository_impl.dart';
+import '../../data/repositories_impl/asset_mirroring.dart';
 import '../../data/repositories_impl/conversation_repository_impl.dart';
 import '../../data/repositories_impl/file_repository_impl.dart';
 import '../../data/repositories_impl/project_repository_impl.dart';
@@ -22,6 +23,7 @@ import '../../domain/usecases/create_artifact_usecase.dart';
 import '../../domain/usecases/send_message_usecase.dart';
 import '../network/admin_client.dart';
 import '../network/agent_client.dart';
+import '../network/assets_client.dart';
 import '../network/knowledge_client.dart';
 import '../network/api_client.dart';
 
@@ -66,13 +68,17 @@ final conversationRepositoryProvider = Provider<ConversationRepository>((ref) {
     ref.watch(supabaseFunctionsUrlProvider),
   );
 });
+final assetsClientProvider = Provider<AssetsClient>((ref) {
+  return AssetsClient(ref.watch(supabaseFunctionsUrlProvider));
+});
+// Artifacts and uploads are also listed in the Library (Phase 2, step 2.4).
 final artifactRepositoryProvider = Provider<ArtifactRepository>((ref) {
-  return ArtifactRepositoryImpl(ref.watch(firestoreProvider));
+  return MirroringArtifactRepository(ArtifactRepositoryImpl(ref.watch(firestoreProvider)), ref.watch(assetsClientProvider));
 });
 final fileRepositoryProvider = Provider<FileRepository>((ref) {
-  return FileRepositoryImpl(
-    ref.watch(firestoreProvider),
-    ref.watch(supabaseServiceProvider),
+  return MirroringFileRepository(
+    FileRepositoryImpl(ref.watch(firestoreProvider), ref.watch(supabaseServiceProvider)),
+    ref.watch(assetsClientProvider),
   );
 });
 final userSettingsRepositoryProvider = Provider<UserSettingsRepository>((ref) {
