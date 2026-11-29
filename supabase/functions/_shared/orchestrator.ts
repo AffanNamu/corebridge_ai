@@ -47,13 +47,26 @@ const RESEARCH = new RegExp(
   ].join('|'),
   'i',
 );
+const IDEA = /\b(should i (build|make|start|launch|create)|is (this|it|my idea) a good (idea|business)|validate my (\w+ )?idea|is there a market for|worth building|good business idea|check my idea)\b/i;
 const SONG = /\b(make|create|compose|produce|generate|record)\b[^.?!\n]{0,40}\b(song|track|beat|nasheed|anthem|jingle)\b/i;
 const VIDEO = /\b(make|create|produce|generate|shoot|edit)\b[^.?!\n]{0,40}\b(video|film|movie|animation|commercial|music video|short)\b/i;
 
 /** The plan for a request, or null when chat should simply answer it. */
 export function proposePlan(text: string): PlanProposal | null {
   const t = text.trim();
-  if (t.length < 12 || t.length > 4_000 || HOW_TO.test(t)) return null;
+  if (t.length < 12 || t.length > 4_000) return null;
+  // "Should I build…?" is a question, but one worth a researched answer.
+  if (IDEA.test(t)) {
+    return {
+      title: `Idea check: ${topic(t)}`,
+      summary: 'ARO researches the problem, who has it, what already exists and the risks, then gives a verdict (GO, CHECK FIRST or STOP) ' +
+        'with sources and cheap experiments to run first.',
+      notes: [],
+      jobs: [{ engine: 'research.report', title: 'Check the idea', input: { question: t, mode: 'idea' } }],
+      intro: "That deserves a researched answer, so I'll check it in the background: the problem, competitors, risks and a verdict. Here's the plan:",
+    };
+  }
+  if (HOW_TO.test(t)) return null;
 
   if (VIDEO.test(t)) {
     return {

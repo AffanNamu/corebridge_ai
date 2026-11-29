@@ -28,6 +28,8 @@ class AgentClient {
     Map<String, dynamic>? confirm,
     /// Answer to a `question` event: {'id': callId, 'choice': text}.
     Map<String, dynamic>? answer,
+    /// Spec mode (sent with a new message): agree a written spec before building.
+    bool? spec,
     CancelToken? cancelToken,
   }) async* {
     if (supabaseFunctionsBaseUrl.trim().isEmpty) {
@@ -61,6 +63,7 @@ class AgentClient {
         if (state != null) 'state': state,
         if (confirm != null) 'confirm': confirm,
         if (answer != null) 'answer': answer,
+        if (spec != null && message != null && message.trim().isNotEmpty) 'spec': spec,
       })));
 
       final response = await request.close();

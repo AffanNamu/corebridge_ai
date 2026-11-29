@@ -314,3 +314,34 @@ Deno.test({ name: 'text.document: writes lyrics as a text asset titled from the 
   assertEquals(textDocument.validate({ brief: 'ok then', kind: 'hologram' }), 'Unknown kind of document.');
   assertEquals(researchReport.validate({ question: 'hi' }), 'Say what the report should be about.');
 } });
+
+Deno.test({ name: 'research.report idea mode: competitors searched, a verdict given, saved as an idea check', ...pg, fn: async () => {
+  const db = await freshDb();
+  const queries: string[] = [];
+  const world = (async (input: string | URL | Request, init?: RequestInit) => {
+    const url = String(input);
+    if (url.startsWith('https://api.tavily.com')) {
+      const q = JSON.parse(String(init?.body)).query;
+      queries.push(q);
+      return Response.json({ results: [{ title: `About ${q}`, url: `https://n.example/${encodeURIComponent(q)}`, content: 'Two delivery apps already serve Jalingo.' }] });
+    }
+    if (url.startsWith('https://aro.example')) {
+      const body = JSON.parse(String(init?.body));
+      const tool = body.tools?.[0]?.function?.name;
+      if (tool) return Response.json({ choices: [{ message: { role: 'assistant', content: 'no tools today' } }] });
+      return Response.json({ choices: [{ message: { role: 'assistant', content: '# Food delivery in Jalingo\n\n**Verdict: CHECK FIRST** Two apps exist [1].\n\n## The problem\nText [1].' } }] });
+    }
+    return new Response('<p>page</p>', { headers: { 'content-type': 'text/html' } });
+  }) as typeof fetch;
+  const job = (await plan(db, 'u1', [{ engine: 'research.report', input: { question: 'Should I build a food delivery app for Jalingo?', mode: 'idea' } }], true)).plan.jobs[0];
+  const deps = runner(db, { context: (_j, timeLeft) => ({ endpoints: [ARO], web: { env: (n: string) => (n === 'TAVILY_API_KEY' ? 'k' : undefined), fetchImpl: world }, fetchImpl: world, timeLeft }) });
+  assertEquals(await runJob(deps), 'completed');
+  assert(queries.some((q) => q.includes('competitors')), 'competitors were searched even without a model plan');
+  const done = await db.rpc<any>('aro_job_get', { p_user: 'u1', p_job: job.id });
+  assertEquals(done.output.verdict, 'CHECK FIRST');
+  const asset = await db.rpc<any>('aro_asset_get', { p_user: 'u1', p_id: done.asset_id });
+  assertEquals(asset.title, 'Idea check: Should I build a food delivery app for Jalingo?');
+  assertEquals(asset.meta.report_kind, 'idea');
+  assertEquals(researchReport.validate({ question: 'hi', mode: 'idea' }), 'Describe your idea in a few words.');
+  assertEquals(researchReport.validate({ question: 'a long enough question', mode: 'poem' }), 'Unknown report mode.');
+} });

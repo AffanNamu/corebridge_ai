@@ -220,6 +220,17 @@ class AgentSession extends Equatable {
     );
   }
 
+  /// Whether the task runs in Spec mode (read from the saved state).
+  bool get specMode {
+    final raw = stateJson;
+    if (raw == null) return false;
+    try {
+      return (jsonDecode(raw) as Map)['specMode'] == true;
+    } catch (_) {
+      return false;
+    }
+  }
+
   /// The agent's plan for the current request, read from the saved state.
   AgentPlan? get plan {
     if (stateJson == null) return null;

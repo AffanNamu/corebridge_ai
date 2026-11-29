@@ -24,6 +24,7 @@ Deno.test('every skill is well-formed, short enough for ARO, and credited when a
     if (s.license.includes('superpowers')) assertStringIncludes(notices, `\`${s.name}\``);
   }
   assertEquals(SKILLS.filter((s) => s.always).map((s) => s.name), ['verification-before-completion']);
+  assertStringIncludes(notices, 'github/spec-kit');
 });
 
 Deno.test('SKILL.md parsing rejects broken files', () => {
@@ -84,4 +85,24 @@ Deno.test('the agent can open another skill with read_skill, and the user sees w
   const system = model.seen[0].messages[0].content as string;
   assertStringIncludes(system, '=== Skill: Systematic debugging');
   void PLAN;
+});
+
+Deno.test('spec mode: switched on with a message, kept for the task, and the agent follows the Spec first skill', async () => {
+  const repo = fakeRepo({ 'src/app.ts': 'export const a = 1;\n' });
+  const model = scriptedModel([{ text: 'I will write the spec first.' }]);
+  const out = await events(await handleRequest(request({ ...base, message: 'Add CSV export to the reports page', spec: true }), {
+    verify, fetchImpl: githubFetch(repo, model.handler),
+  }));
+  const state = out.find((e) => e.type === 'state').state;
+  assertEquals(state.specMode, true);
+  const system = model.seen[0].messages[0].content as string;
+  assertStringIncludes(system, 'SPEC MODE is on');
+  assertStringIncludes(system, '=== Skill: Spec first (spec-driven-development) ===');
+  assertStringIncludes(system, 'docs/specs/<short-name>.md');
+  assertEquals(out.find((e) => e.type === 'skills').skills[0].name, 'spec-driven-development');
+  // Without spec mode the spec skill is only listed.
+  const plain = createState('acme', 'app', 'main', 'branch', 'x');
+  assert(!skillsForRun(plain, 'Add CSV export to the reports page').some((s) => s.name === 'spec-driven-development'));
+  plain.specMode = true;
+  assertEquals(skillsForRun(plain, 'continue')[0].name, 'spec-driven-development');
 });

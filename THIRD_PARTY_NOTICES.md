@@ -32,6 +32,12 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
+## github/spec-kit (MIT)
+
+ARO Code's `spec-driven-development` skill and the Research Studio's "Should I build this?" report follow methods from
+Spec Kit (https://github.com/github/spec-kit, Copyright GitHub, Inc., MIT License): spec → plan → tasks → implement →
+converge, and idea evaluation with a go / check / stop decision. The text is ARO's own.
+
 ## Agent Skills format (Anthropic, Apache-2.0)
 
 The `SKILL.md` layout (front matter with `name`, `description`, `license`, `metadata`; Markdown body) follows the open

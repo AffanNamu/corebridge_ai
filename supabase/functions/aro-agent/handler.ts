@@ -43,7 +43,7 @@ import { type Endpoint, isProviderId, ProviderError } from '../_shared/llm/types
 import { formatIssues, type Review, REVIEW_RULES, runReview } from '../_shared/review.ts';
 import { type SandboxDeps, sandboxConfigured } from '../_shared/sandbox.ts';
 import { CHANGING_TOOLS, fallbackPlan, formatPlan, MAX_PLAN_REFUSALS } from './plan.ts';
-import { matchSkills, type Skill, skillsBlock } from '../_shared/skills/index.ts';
+import { matchSkills, type Skill, skillByName, skillsBlock } from '../_shared/skills/index.ts';
 import {
   type AgentState,
   compactTranscript,
@@ -121,6 +121,10 @@ export function systemPrompt(state: AgentState, lessons: string[] = [], sandbox 
     '6b. Some actions need the user\'s approval (pushing to the base branch, deleting files, sensitive or large commits, opening a pull request). ' +
     'The system asks them; if they decline, do not retry — adjust or ask.',
     '6. Finish with a short summary for the user: what you changed, which files, and anything they should check.',
+    ...(state.specMode
+      ? ['SPEC MODE is on: follow the "Spec first" skill: write docs/specs/<name>.md, get the user\'s approval with ask_user before ' +
+        'building, plan from the requirements (R1…), and check every requirement and acceptance check before committing.']
+      : []),
     'If the request is unclear or a decision is genuinely the user\'s (scope, a trade-off, which behaviour they want), call ask_user ' +
     'with 2–4 options, your recommendation first — do not guess, and do not ask about things you can find out from the code.',
     ...(state.plan
@@ -141,7 +145,12 @@ export function systemPrompt(state: AgentState, lessons: string[] = [], sandbox 
 /** The skills for this run: matched against the new message (or the last one, when continuing) and the plan's goal. */
 export function skillsForRun(state: AgentState, message: string): Skill[] {
   const lastUser = [...state.transcript].reverse().find((m) => m.role === 'user') as { text?: string } | undefined;
-  return matchSkills([message || lastUser?.text || '', state.plan?.goal ?? ''].join(' '));
+  const matched = matchSkills([message || lastUser?.text || '', state.plan?.goal ?? ''].join(' '));
+  // Spec mode always follows the spec skill, plus the best other match.
+  const spec = state.specMode ? skillByName('spec-driven-development') : undefined;
+  if (!spec) return matched;
+  const others = matched.filter((s) => s !== spec && !s.always).slice(0, 1);
+  return [spec, ...others, ...matched.filter((s) => s.always)];
 }
 
 export async function handleRequest(req: Request, deps: AgentDeps): Promise<Response> {
@@ -259,6 +268,8 @@ export async function handleRequest(req: Request, deps: AgentDeps): Promise<Resp
     ? { id: body.answer.id, choice: body.answer.choice.trim().slice(0, 2_000) }
     : undefined;
   const agentState: AgentState = state;
+  // Spec mode is switched on or off with a new message, and kept for the rest of the task.
+  if (message && typeof body.spec === 'boolean') agentState.specMode = body.spec;
 
   // Episodic memory: what went wrong (or what the user corrected) in earlier runs on this repo.
   const lessons = db

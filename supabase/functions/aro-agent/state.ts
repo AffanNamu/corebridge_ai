@@ -27,6 +27,8 @@ export interface AgentState {
   run?: PendingConfirmation | PendingQuestion;
   /** The plan for the current instruction (set_plan). */
   plan?: Plan;
+  /** Spec mode: write and agree a spec before planning, then check the result against it. */
+  specMode?: boolean;
   /** True after a new user message: the next change needs a new or updated plan. */
   planStale?: boolean;
   /** Commits held back by the reviewer since the last successful commit. */

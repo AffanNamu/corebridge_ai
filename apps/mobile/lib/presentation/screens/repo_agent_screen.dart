@@ -44,6 +44,8 @@ class RepoAgentScreen extends ConsumerStatefulWidget {
 }
 
 class _RepoAgentScreenState extends ConsumerState<RepoAgentScreen> {
+  /// Spec mode for new messages (kept with the task).
+  bool _specMode = false;
   final _input = TextEditingController();
   final _scroll = ScrollController();
 
@@ -110,6 +112,7 @@ class _RepoAgentScreenState extends ConsumerState<RepoAgentScreen> {
   void _openSession(AgentSession session) {
     setState(() {
       _session = session;
+      _specMode = session.specMode;
       _timeline
         ..clear()
         ..addAll(session.timeline);
@@ -128,6 +131,7 @@ class _RepoAgentScreenState extends ConsumerState<RepoAgentScreen> {
     if (_running) return;
     setState(() {
       _session = null;
+      _specMode = false;
       _timeline.clear();
       _liveStatus = null;
       _plan = null;
@@ -260,6 +264,7 @@ class _RepoAgentScreenState extends ConsumerState<RepoAgentScreen> {
             continueRun: continueRun,
             confirm: confirm,
             answer: answer,
+            spec: message != null ? _specMode : null,
             state: stateJson == null ? null : jsonDecode(stateJson) as Map<String, dynamic>,
             cancelToken: cancelToken,
           );
@@ -702,8 +707,28 @@ class _RepoAgentScreenState extends ConsumerState<RepoAgentScreen> {
             ),
             Row(
               children: [
-                const Expanded(
-                  child: SingleChildScrollView(scrollDirection: Axis.horizontal, child: ModelPickerChip()),
+                Expanded(
+                  child: SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    child: Row(
+                      children: [
+                        const ModelPickerChip(),
+                        const SizedBox(width: 6),
+                        Tooltip(
+                          message: 'Spec first: ARO writes a short spec (requirements and checks) for you to approve before it builds, '
+                              'then checks every requirement at the end. Best for big features.',
+                          child: FilterChip(
+                            label: const Text('Spec first'),
+                            avatar: Icon(Icons.assignment_outlined, size: 16, color: _specMode ? Colors.white : AppColors.textMuted),
+                            selected: _specMode,
+                            showCheckmark: false,
+                            visualDensity: VisualDensity.compact,
+                            onSelected: _running ? null : (on) => setState(() => _specMode = on),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
                 ),
                 if (_running) ...[
                   IconButton(

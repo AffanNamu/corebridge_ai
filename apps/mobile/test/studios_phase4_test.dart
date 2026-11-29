@@ -40,6 +40,16 @@ void main() {
     expect(agentResultAsset(_session(commits: 1))!['title'], 'Changes: Fix the login bug');
   });
 
+  test('Spec mode is read back from the saved task', () {
+    expect(_session().specMode, isFalse);
+    final spec = AgentSession(
+      id: 's2', ownerId: 'u1', repoOwner: 'acme', repoName: 'app', title: 'CSV export', baseBranch: 'main', pushMode: 'branch',
+      stateJson: '{"specMode": true, "transcript": []}', createdAt: DateTime(2026), updatedAt: DateTime(2026),
+    );
+    expect(spec.specMode, isTrue);
+    expect(_session().copyWith(stateJson: 'not json').specMode, isFalse);
+  });
+
   test('Studios open their own screens', () {
     expect(studioById('research')!.route, '/research-studio');
     expect(studioById('video')!.route, '/video-studio');
