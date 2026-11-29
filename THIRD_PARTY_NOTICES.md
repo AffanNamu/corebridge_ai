@@ -38,6 +38,11 @@ ARO Code's `spec-driven-development` skill and the Research Studio's "Should I b
 Spec Kit (https://github.com/github/spec-kit, Copyright GitHub, Inc., MIT License): spec → plan → tasks → implement →
 converge, and idea evaluation with a go / check / stop decision. The text is ARO's own.
 
+## anthropics/claude-cookbooks (MIT)
+
+The Knowledge Base's context line for each passage (`supabase/functions/_shared/knowledge.ts`, `chunkDocument`) follows the idea
+of the cookbook's "contextual embeddings" recipe (https://github.com/anthropics/claude-cookbooks, MIT). The code is ARO's own.
+
 ## Agent Skills format (Anthropic, Apache-2.0)
 
 The `SKILL.md` layout (front matter with `name`, `description`, `license`, `metadata`; Markdown body) follows the open

@@ -81,7 +81,7 @@ Deno.test('confidence threshold', () => {
 });
 
 Deno.test('citation checks catch made-up and unsupported citations', () => {
-  const passages: Passage[] = [{ label: 'K1', docId: 'd', title: 'Farm guide', part: 1, content: FARM, coverage: 1, cosine: null }];
+  const passages: Passage[] = [{ label: 'K1', docId: 'd', title: 'Farm guide', part: 1, content: FARM, section: '', coverage: 1, cosine: null }];
   const good = verifyCitations('Plant maize after the first heavy rains in May [K1].', passages, true);
   assertEquals([good.cited, good.invalid, good.unsupported, good.uncited], [['K1'], [], 0, false]);
   const bad = verifyCitations('Cassava needs sandy soil and weekly irrigation in Enugu [K1]. Also see [K3].', passages, true);

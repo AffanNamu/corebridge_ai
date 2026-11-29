@@ -18,7 +18,7 @@ import { dbFromEnv } from '../_shared/db.ts';
 import { type DocKind, extract, kindFor } from '../_shared/extract.ts';
 import type { VerifiedUser } from '../_shared/firebase-auth.ts';
 import { CORS_HEADERS, errorResponse, jsonResponse } from '../_shared/http.ts';
-import { chunkText, embedTexts, retrieve } from '../_shared/knowledge.ts';
+import { chunkDocument, embeddingText, embedTexts, retrieve } from '../_shared/knowledge.ts';
 import { kindOf } from '../_shared/memory.ts';
 
 export interface KnowledgeDeps {
@@ -81,13 +81,14 @@ export async function handleRequest(req: Request, deps: KnowledgeDeps): Promise<
           return errorResponse('Send text, or a file as filename + data (base64).', 400);
         }
         if (text.length > MAX_TEXT_CHARS) return errorResponse('This document is too long (max 2 million characters).', 413);
-        const chunks = chunkText(text);
+        title = (title || text.trim().split('\n')[0].replace(/^#+\s*/, '')).slice(0, 200) || 'Untitled';
+        const chunks = chunkDocument(text, title);
         if (!chunks.length) return errorResponse('The document has no text.', 422);
-        title = (title || chunks[0].split('\n')[0]).slice(0, 200) || 'Untitled';
-        const vectors = await embedTexts(chunks, { env, fetchImpl: deps.fetchImpl });
+        // Each passage is embedded with its context line, so it is found together with its document and section.
+        const vectors = await embedTexts(chunks.map(embeddingText), { env, fetchImpl: deps.fetchImpl });
         const result = await db.rpc<{ id?: string; chunks?: number; embedded?: boolean; error?: string }>('aro_kb_add', {
           p_user: uid, p_title: title, p_kind: kind, p_chars: text.length,
-          p_chunks: chunks.map((content, i) => (vectors ? { content, embedding: JSON.stringify(vectors[i]) } : { content })),
+          p_chunks: chunks.map(({ content, context }, i) => (vectors ? { content, context, embedding: JSON.stringify(vectors[i]) } : { content, context })),
         });
         if (result?.error) return errorResponse(result.error, 409);
         return jsonResponse({ ...result, title });
