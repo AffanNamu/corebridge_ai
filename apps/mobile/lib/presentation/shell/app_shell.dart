@@ -4,81 +4,145 @@ import 'package:go_router/go_router.dart';
 import '../../core/di/providers.dart';
 import '../../core/providers/conversation_provider.dart';
 import '../../core/providers/scaffold_key_provider.dart';
+import '../../core/studios/studio_catalog.dart';
 import '../../core/theme/app_theme.dart';
+import '../widgets/aro_ui.dart';
 
+/// One navigation destination.
+class NavItem {
+  final String path;
+  final IconData icon;
+  final String label;
+
+  /// Detail screens are pushed (real back-stack entry) instead of switched to.
+  final bool push;
+  const NavItem(this.path, this.icon, this.label, {this.push = false});
+}
+
+/// The app frame (docs/ARO_PLATFORM_PLAN.md step 1.2).
+///
+/// Phones: a bottom bar with the four main places (Chat, Studios, Projects,
+/// Library) plus a drawer with everything else. Wide screens (web, tablets):
+/// a left sidebar with the same places, the Studios list and the workspace tools.
 class AppShell extends ConsumerWidget {
   final Widget child;
 
   const AppShell({super.key, required this.child});
 
-  static const _mainItems = [
-    _NavItem('/home', Icons.home_outlined, 'Home'),
-    _NavItem('/chat', Icons.chat_bubble_outline_rounded, 'Chat'),
-    _NavItem('/code', Icons.terminal_rounded, 'Code'),
-    _NavItem('/projects', Icons.folder_special_outlined, 'Projects'),
-    _NavItem('/artifacts', Icons.code_outlined, 'Artifacts'),
-    _NavItem('/files', Icons.folder_copy_outlined, 'Files'),
-    _NavItem('/knowledge-base', Icons.menu_book_outlined, 'Knowledge Base'),
-    _NavItem('/prompt-library', Icons.library_books_outlined, 'Prompt Library'),
-    _NavItem('/history', Icons.history_rounded, 'History'),
+  /// Bottom bar on phones, top of the sidebar on wide screens.
+  static const tabs = [
+    NavItem('/chat', Icons.chat_bubble_outline_rounded, 'Chat'),
+    NavItem('/studios', Icons.grid_view_rounded, 'Studios'),
+    NavItem('/projects', Icons.folder_outlined, 'Projects'),
+    NavItem('/library', Icons.photo_library_outlined, 'Library'),
   ];
 
-  // These are "detail" screens, not peer tabs — navigated to with
-  // push() so GoRouter gives them a real back-stack entry, which the
-  // system back button (and an AppBar back arrow) can pop naturally.
-  static const _settingsItems = [
-    _NavItem('/plan', Icons.workspace_premium_outlined, 'Models & Plan', push: true),
-    _NavItem('/settings', Icons.settings_outlined, 'Settings', push: true),
-    _NavItem('/api-providers', Icons.power_settings_new_rounded, 'API Providers', push: true),
-    _NavItem('/usage-stats', Icons.bar_chart_rounded, 'Usage & Stats', push: true),
+  static const more = [
+    NavItem('/history', Icons.history_rounded, 'History'),
+    NavItem('/code', Icons.terminal_rounded, 'Code (repositories)'),
+    NavItem('/artifacts', Icons.code_outlined, 'Artifacts'),
+    NavItem('/files', Icons.folder_copy_outlined, 'Files'),
+    NavItem('/knowledge-base', Icons.menu_book_outlined, 'Knowledge Base'),
+    NavItem('/prompt-library', Icons.library_books_outlined, 'Prompt Library'),
+    NavItem('/memory', Icons.psychology_outlined, 'Memory', push: true),
   ];
 
-  Widget _buildDrawerContent(BuildContext context, WidgetRef ref, {required bool inDrawer}) {
+  static const account = [
+    NavItem('/plan', Icons.workspace_premium_outlined, 'Models & Plan', push: true),
+    NavItem('/settings', Icons.settings_outlined, 'Settings', push: true),
+    NavItem('/api-providers', Icons.vpn_key_outlined, 'API Providers', push: true),
+    NavItem('/usage-stats', Icons.bar_chart_rounded, 'Usage & Stats', push: true),
+  ];
+
+  /// Every path reachable from the frame (checked by tests against the router).
+  static List<String> get allPaths => [...tabs, ...more, ...account].map((e) => e.path).toList();
+
+  /// The tab a location belongs to, or -1 (detail screens hide the bottom bar).
+  static int tabIndexFor(String location) {
+    if (location.startsWith('/studios')) return 1;
+    return tabs.indexWhere((t) => t.path == location);
+  }
+
+  static void _go(BuildContext context, WidgetRef ref, NavItem item) {
+    if (item.path == '/chat') ref.read(activeConversationIdProvider.notifier).state = null;
+    item.push ? context.push(item.path) : context.go(item.path);
+  }
+
+  Widget _sidebar(BuildContext context, WidgetRef ref, {required bool inDrawer}) {
     final email = ref.watch(firebaseServiceProvider).auth.currentUser?.email ?? '';
-    final currentPath = GoRouterState.of(context).matchedLocation;
+    final location = GoRouterState.of(context).matchedLocation;
+
+    Widget tile(NavItem item, {double indent = 0}) {
+      final selected = item.path == location || (item.path == '/studios' && location.startsWith('/studios/'));
+      return Padding(
+        padding: EdgeInsets.fromLTRB(10 + indent, 2, 10, 2),
+        child: Container(
+          decoration: selected
+              ? BoxDecoration(gradient: AppColors.buttonGradient, borderRadius: BorderRadius.circular(AppRadii.md))
+              : null,
+          child: ListTile(
+            dense: true,
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(AppRadii.md)),
+            leading: Icon(item.icon, size: 20, color: selected ? Colors.white : AppColors.textSecondary),
+            title: Text(item.label,
+                style: TextStyle(color: selected ? Colors.white : AppColors.textPrimary, fontWeight: selected ? FontWeight.w600 : FontWeight.w400)),
+            onTap: () {
+              if (inDrawer) Navigator.of(context).pop();
+              _go(context, ref, item);
+            },
+          ),
+        ),
+      );
+    }
+
+    Widget header(String text) => Padding(
+          padding: const EdgeInsets.fromLTRB(24, 16, 16, 6),
+          child: Text(text.toUpperCase(), style: const TextStyle(color: AppColors.textMuted, fontSize: 11, fontWeight: FontWeight.w700, letterSpacing: 0.8)),
+        );
 
     return Container(
-      color: AppColors.surface,
+      decoration: const BoxDecoration(
+        gradient: LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter, colors: [Color(0xFF15122E), AppColors.canvas]),
+      ),
       child: SafeArea(
         child: Column(
           children: [
             Padding(
-              padding: const EdgeInsets.fromLTRB(16, 12, 8, 8),
+              padding: const EdgeInsets.fromLTRB(20, 14, 8, 10),
               child: Row(
                 children: [
-                  Container(
-                    width: 36,
-                    height: 36,
-                    decoration: BoxDecoration(gradient: AppColors.brandGradient, borderRadius: BorderRadius.circular(10)),
-                    alignment: Alignment.center,
-                    child: const Icon(Icons.auto_awesome_rounded, color: Colors.white, size: 18),
-                  ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text('ARO AI', style: Theme.of(context).textTheme.titleLarge),
-                        Text('Your AI workspace', style: Theme.of(context).textTheme.labelSmall),
-                      ],
-                    ),
-                  ),
+                  const AroLogo(size: 28),
+                  const Spacer(),
                   if (inDrawer)
-                    IconButton(
-                      icon: const Icon(Icons.close_rounded, color: AppColors.textMuted),
-                      onPressed: () => Navigator.of(context).pop(),
-                    ),
+                    IconButton(icon: const Icon(Icons.close_rounded, color: AppColors.textMuted), onPressed: () => Navigator.of(context).pop()),
                 ],
               ),
             ),
-            const Divider(height: 1),
             Expanded(
               child: ListView(
-                padding: const EdgeInsets.symmetric(vertical: 8),
+                padding: const EdgeInsets.only(bottom: 8),
                 children: [
-                  ..._mainItems.map((item) => _drawerTile(context, ref, item, currentPath, inDrawer)),
-                  const Padding(padding: EdgeInsets.symmetric(vertical: 8), child: Divider(height: 1)),
-                  ..._settingsItems.map((item) => _drawerTile(context, ref, item, currentPath, inDrawer)),
+                  ...tabs.take(2).map(tile),
+                  for (final s in studios)
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(26, 0, 10, 0),
+                      child: ListTile(
+                        dense: true,
+                        visualDensity: VisualDensity.compact,
+                        leading: StudioIcon(studio: s, size: 20),
+                        title: Text(s.name, style: const TextStyle(color: AppColors.textSecondary, fontSize: 13)),
+                        trailing: s.isLive ? null : const Text('Soon', style: TextStyle(color: AppColors.textMuted, fontSize: 11)),
+                        onTap: () {
+                          if (inDrawer) Navigator.of(context).pop();
+                          openStudio(context, ref, s);
+                        },
+                      ),
+                    ),
+                  ...tabs.skip(2).map(tile),
+                  header('Workspace'),
+                  ...more.map(tile),
+                  header('Account'),
+                  ...account.map(tile),
                 ],
               ),
             ),
@@ -89,16 +153,7 @@ class AppShell extends ConsumerWidget {
                 padding: const EdgeInsets.all(14),
                 child: Row(
                   children: [
-                    Container(
-                      width: 36,
-                      height: 36,
-                      decoration: const BoxDecoration(gradient: AppColors.brandGradient, shape: BoxShape.circle),
-                      alignment: Alignment.center,
-                      child: Text(
-                        email.isNotEmpty ? email[0].toUpperCase() : '?',
-                        style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700),
-                      ),
-                    ),
+                    _Avatar(email: email),
                     const SizedBox(width: 10),
                     Expanded(
                       child: Text(email, style: const TextStyle(color: AppColors.textPrimary, fontWeight: FontWeight.w600), overflow: TextOverflow.ellipsis),
@@ -114,29 +169,7 @@ class AppShell extends ConsumerWidget {
     );
   }
 
-  Widget _drawerTile(BuildContext context, WidgetRef ref, _NavItem item, String currentPath, bool inDrawer) {
-    final isSelected = item.path == currentPath;
-    return ListTile(
-      leading: Icon(item.icon, color: isSelected ? AppColors.accentBlue : AppColors.textSecondary, size: 20),
-      title: Text(item.label, style: TextStyle(color: isSelected ? AppColors.accentBlue : AppColors.textPrimary, fontWeight: isSelected ? FontWeight.w600 : FontWeight.w400)),
-      selected: isSelected,
-      selectedTileColor: AppColors.accentBlue.withValues(alpha: 0.08),
-      dense: true,
-      onTap: () {
-        if (inDrawer) Navigator.of(context).pop();
-        if (item.path == '/chat') {
-          ref.read(activeConversationIdProvider.notifier).state = null;
-        }
-        if (item.push) {
-          context.push(item.path);
-        } else {
-          context.go(item.path);
-        }
-      },
-    );
-  }
-
-  void _showAccountMenu(BuildContext context, WidgetRef ref) {
+  static void _showAccountMenu(BuildContext context, WidgetRef ref) {
     showModalBottomSheet(
       context: context,
       backgroundColor: AppColors.surfaceRaised,
@@ -145,22 +178,15 @@ class AppShell extends ConsumerWidget {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            ListTile(
-              leading: const Icon(Icons.settings_outlined, color: AppColors.accentBlue),
-              title: const Text('Settings'),
-              onTap: () {
-                Navigator.pop(sheetContext);
-                context.push('/settings');
-              },
-            ),
-            ListTile(
-              leading: const Icon(Icons.vpn_key_rounded, color: AppColors.accentBlue),
-              title: const Text('API Providers'),
-              onTap: () {
-                Navigator.pop(sheetContext);
-                context.push('/api-providers');
-              },
-            ),
+            for (final item in account)
+              ListTile(
+                leading: Icon(item.icon, color: AppColors.accentViolet),
+                title: Text(item.label),
+                onTap: () {
+                  Navigator.pop(sheetContext);
+                  context.push(item.path);
+                },
+              ),
             ListTile(
               leading: const Icon(Icons.logout_rounded, color: Colors.redAccent),
               title: const Text('Sign out'),
@@ -178,14 +204,14 @@ class AppShell extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final isWide = MediaQuery.of(context).size.width >= 900;
-    final currentPath = GoRouterState.of(context).matchedLocation;
-    final isHome = currentPath == '/home';
+    final location = GoRouterState.of(context).matchedLocation;
+    final tabIndex = tabIndexFor(location);
 
     final content = isWide
         ? Scaffold(
             body: Row(
               children: [
-                SizedBox(width: 260, child: _buildDrawerContent(context, ref, inDrawer: false)),
+                SizedBox(width: 272, child: _sidebar(context, ref, inDrawer: false)),
                 const VerticalDivider(width: 1),
                 Expanded(child: child),
               ],
@@ -193,35 +219,79 @@ class AppShell extends ConsumerWidget {
           )
         : Scaffold(
             key: ref.watch(scaffoldKeyProvider),
-            drawer: Drawer(
-              width: 280,
-              backgroundColor: AppColors.surface,
-              child: _buildDrawerContent(context, ref, inDrawer: true),
-            ),
+            drawer: Drawer(width: 300, backgroundColor: AppColors.canvas, child: _sidebar(context, ref, inDrawer: true)),
             body: child,
+            bottomNavigationBar: tabIndex < 0
+                ? null
+                : NavigationBar(
+                    selectedIndex: tabIndex,
+                    onDestinationSelected: (i) => _go(context, ref, tabs[i]),
+                    destinations: [for (final t in tabs) NavigationDestination(icon: Icon(t.icon), label: t.label)],
+                  ),
           );
 
-    // Hardware back button: if we're on a top-level tab that isn't
-    // Home, go to Home instead of exiting the app. If a detail screen
-    // (Settings/API Providers/Usage Stats) is pushed on top, GoRouter's
-    // push() already gives it a proper back-stack entry, so the
-    // default pop behavior (handled automatically) takes it back here
-    // — this PopScope only governs the tab layer itself.
+    // Back on a main tab other than Chat goes to Chat instead of leaving the app.
+    // Pushed detail screens have their own back-stack entry and pop normally.
     return PopScope(
-      canPop: isHome,
+      canPop: location == '/chat',
       onPopInvokedWithResult: (didPop, result) {
         if (didPop) return;
-        context.go('/home');
+        context.go('/chat');
       },
       child: content,
     );
   }
 }
 
-class _NavItem {
-  final String path;
-  final IconData icon;
-  final String label;
-  final bool push;
-  const _NavItem(this.path, this.icon, this.label, {this.push = false});
+class _Avatar extends StatelessWidget {
+  final String email;
+  const _Avatar({required this.email});
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: 36,
+      height: 36,
+      decoration: const BoxDecoration(gradient: AppColors.brandGradient, shape: BoxShape.circle),
+      alignment: Alignment.center,
+      child: Text(email.isNotEmpty ? email[0].toUpperCase() : '?', style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700)),
+    );
+  }
+}
+
+/// Top bar of the main screens on phones: menu, ARO AI logo, an action and the account avatar.
+class AroTopBar extends ConsumerWidget {
+  final Widget? action;
+  const AroTopBar({super.key, this.action});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final isWide = MediaQuery.of(context).size.width >= 900;
+    final email = ref.watch(firebaseServiceProvider).auth.currentUser?.email ?? '';
+    return SafeArea(
+      bottom: false,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(8, 6, 12, 4),
+        child: Row(
+          children: [
+            if (!isWide)
+              IconButton(
+                icon: const Icon(Icons.menu_rounded, color: AppColors.textPrimary),
+                tooltip: 'Menu',
+                onPressed: () => ref.read(scaffoldKeyProvider).currentState?.openDrawer(),
+              )
+            else
+              const SizedBox(width: 8),
+            Expanded(child: Center(child: isWide ? const SizedBox.shrink() : const AroLogo(size: 24))),
+            if (action != null) action!,
+            InkWell(
+              customBorder: const CircleBorder(),
+              onTap: () => AppShell._showAccountMenu(context, ref),
+              child: Padding(padding: const EdgeInsets.all(4), child: _Avatar(email: email)),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
 }

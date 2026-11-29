@@ -348,6 +348,8 @@ tiers and scale-to-zero endpoints. Phase 5 engines cost per use and need your ap
 
 ### Phase 1 — New navigation and design (free)
 
+**Progress:** 1.1–1.4 done. What changed: new colours and shared components; a bottom bar (Chat · Studios · Projects · Library) with a drawer on phones and a sidebar on wide screens; a welcome screen and Log In / Sign Up tabs; a Studios hub and Studio pages; a chat home with a Studio tile for each Studio. Chat is the start screen, and every old screen is still in the menu. Library gathers Artifacts and Files until Phase 2's asset store. Each Studio's status comes from `core/studios/studio_catalog.dart`: Code and Research are Available, the rest are Coming soon.
+
 | Step | What | Done when |
 |---|---|---|
 | **1.1** | **Design tokens and components** from the mockups: colours, type scale, cards, chips, bottom bar, Studio tiles, job card. Done once in `core/theme` and shared by every new screen. | Golden/widget tests for the components |

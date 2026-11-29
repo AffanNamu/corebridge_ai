@@ -12,8 +12,11 @@ import '../screens/repo_agent_screen.dart';
 import '../../domain/entities/agent_session.dart';
 import '../../domain/entities/github_repo.dart';
 import '../screens/files_screen.dart';
+import '../screens/library_screen.dart';
+import '../screens/onboarding_screen.dart';
+import '../screens/studios_screen.dart';
+import '../../data/local/local_cache.dart';
 import '../screens/history_screen.dart';
-import '../screens/home_screen.dart';
 import '../screens/knowledge_base_screen.dart';
 import '../screens/memory_screen.dart';
 import '../screens/plan_screen.dart';
@@ -23,25 +26,39 @@ import '../screens/settings_screen.dart';
 import '../screens/usage_stats_screen.dart';
 import '../shell/app_shell.dart';
 
+/// Where to send someone: signed out → the welcome screen (first time) or log in;
+/// signed in → never back to the welcome or log-in screens.
+String? authRedirect({required String location, required bool isLoggedIn, required bool onboardingSeen}) {
+  final isPublic = location == '/auth' || location == '/welcome';
+  if (!isLoggedIn) {
+    if (isPublic) return null;
+    return onboardingSeen ? '/auth' : '/welcome';
+  }
+  if (isPublic) return '/chat';
+  return null;
+}
+
 final routerProvider = Provider<GoRouter>((ref) {
   final authState = ref.watch(authStateProvider);
 
   return GoRouter(
-    initialLocation: '/home',
-    redirect: (context, state) {
-      final isLoggedIn = authState.value != null;
-      final isAuthRoute = state.matchedLocation == '/auth';
-
-      if (!isLoggedIn && !isAuthRoute) return '/auth';
-      if (isLoggedIn && isAuthRoute) return '/home';
-      return null;
-    },
+    initialLocation: '/chat',
+    redirect: (context, state) => authRedirect(
+      location: state.matchedLocation,
+      isLoggedIn: authState.value != null,
+      onboardingSeen: LocalCache.onboardingSeen,
+    ),
     routes: [
-      GoRoute(path: '/auth', builder: (context, state) => const AuthScreen()),
+      GoRoute(path: '/welcome', builder: (context, state) => const OnboardingScreen()),
+      GoRoute(
+        path: '/auth',
+        builder: (context, state) => AuthScreen(startWithSignUp: state.uri.queryParameters['mode'] == 'signup'),
+      ),
       ShellRoute(
         builder: (context, state, child) => AppShell(child: child),
         routes: [
-          GoRoute(path: '/home', builder: (context, state) => const HomeScreen()),
+          // The old home screen became the chat home; keep old links working.
+          GoRoute(path: '/home', redirect: (context, state) => '/chat'),
           GoRoute(path: '/chat', builder: (context, state) => const ChatScreen()),
           GoRoute(path: '/code', builder: (context, state) => const CodeScreen()),
           // Pushed from CodeScreen with the chosen repo as `extra`; falls back
@@ -54,6 +71,12 @@ final routerProvider = Provider<GoRouter>((ref) {
               return repo is GitHubRepo ? RepoAgentScreen(repo: repo) : const CodeScreen();
             },
           ),
+          GoRoute(path: '/studios', builder: (context, state) => const StudiosScreen()),
+          GoRoute(
+            path: '/studios/:id',
+            builder: (context, state) => StudioDetailScreen(studioId: state.pathParameters['id'] ?? ''),
+          ),
+          GoRoute(path: '/library', builder: (context, state) => const LibraryScreen()),
           GoRoute(path: '/projects', builder: (context, state) => const ProjectsScreen()),
           GoRoute(path: '/artifacts', builder: (context, state) => const ArtifactsScreen()),
           GoRoute(path: '/files', builder: (context, state) => const FilesScreen()),

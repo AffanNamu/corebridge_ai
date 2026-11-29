@@ -1,11 +1,16 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 import '../../core/di/providers.dart';
 import '../../core/theme/app_theme.dart';
+import '../widgets/aro_ui.dart';
 import '../widgets/geo_mesh_background.dart';
 
+/// Log in / Sign up (docs/ARO_PLATFORM_PLAN.md step 1.3). Email and password
+/// through Firebase Auth; other sign-in methods are shown as not available yet.
 class AuthScreen extends ConsumerStatefulWidget {
-  const AuthScreen({super.key});
+  final bool startWithSignUp;
+  const AuthScreen({super.key, this.startWithSignUp = false});
 
   @override
   ConsumerState<AuthScreen> createState() => _AuthScreenState();
@@ -14,24 +19,34 @@ class AuthScreen extends ConsumerStatefulWidget {
 class _AuthScreenState extends ConsumerState<AuthScreen> {
   final _emailController = TextEditingController();
   final _passwordController = TextEditingController();
-  bool _isRegistering = false;
+  late bool _isRegistering = widget.startWithSignUp;
   bool _isLoading = false;
   bool _obscurePassword = true;
   String? _errorMessage;
 
+  @override
+  void dispose() {
+    _emailController.dispose();
+    _passwordController.dispose();
+    super.dispose();
+  }
+
   Future<void> _submit() async {
+    final email = _emailController.text.trim();
+    if (email.isEmpty || _passwordController.text.isEmpty) {
+      setState(() => _errorMessage = 'Enter your email and password.');
+      return;
+    }
     setState(() {
       _isLoading = true;
       _errorMessage = null;
     });
-
     final firebaseService = ref.read(firebaseServiceProvider);
-
     try {
       if (_isRegistering) {
-        await firebaseService.registerWithEmail(_emailController.text.trim(), _passwordController.text);
+        await firebaseService.registerWithEmail(email, _passwordController.text);
       } else {
-        await firebaseService.signInWithEmail(_emailController.text.trim(), _passwordController.text);
+        await firebaseService.signInWithEmail(email, _passwordController.text);
       }
     } catch (e) {
       setState(() => _errorMessage = e.toString().replaceFirst('Exception: ', ''));
@@ -43,20 +58,57 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
   Future<void> _forgotPassword() async {
     final email = _emailController.text.trim();
     if (email.isEmpty) {
-      setState(() => _errorMessage = 'Enter your email above first, then tap "Forgot Password?"');
+      setState(() => _errorMessage = 'Enter your email above first, then tap "Forgot password?"');
       return;
     }
     try {
       await ref.read(firebaseAuthProvider).sendPasswordResetEmail(email: email);
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Password reset email sent to $email')),
-        );
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Password reset email sent to $email')));
       }
     } catch (e) {
       setState(() => _errorMessage = e.toString().replaceFirst('Exception: ', ''));
     }
   }
+
+  Widget _modeTabs() {
+    Widget tab(String label, bool signUp) {
+      final selected = _isRegistering == signUp;
+      return Expanded(
+        child: GestureDetector(
+          onTap: () => setState(() {
+            _isRegistering = signUp;
+            _errorMessage = null;
+          }),
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 180),
+            height: 48,
+            alignment: Alignment.center,
+            decoration: BoxDecoration(gradient: selected ? AppColors.buttonGradient : null, borderRadius: BorderRadius.circular(24)),
+            child: Text(label,
+                style: TextStyle(color: selected ? Colors.white : AppColors.textSecondary, fontSize: 16, fontWeight: selected ? FontWeight.w700 : FontWeight.w500)),
+          ),
+        ),
+      );
+    }
+
+    return Container(
+      padding: const EdgeInsets.all(4),
+      decoration: BoxDecoration(color: AppColors.surface, borderRadius: BorderRadius.circular(28), border: Border.all(color: AppColors.border)),
+      child: Row(children: [tab('Log In', false), tab('Sign Up', true)]),
+    );
+  }
+
+  InputDecoration _field(String hint, IconData icon, {Widget? suffix}) => InputDecoration(
+        hintText: hint,
+        prefixIcon: Icon(icon, color: AppColors.textMuted),
+        suffixIcon: suffix,
+        filled: true,
+        fillColor: AppColors.surface,
+        contentPadding: const EdgeInsets.symmetric(vertical: 18),
+        enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(18), borderSide: const BorderSide(color: AppColors.border)),
+        focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(18), borderSide: const BorderSide(color: AppColors.accentViolet)),
+      );
 
   @override
   Widget build(BuildContext context) {
@@ -64,100 +116,99 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
       body: Stack(
         children: [
           const Positioned.fill(child: GeoMeshBackground()),
-          Center(
-            child: SingleChildScrollView(
-              padding: const EdgeInsets.symmetric(horizontal: 28),
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 400),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Container(
-                      width: 88,
-                      height: 88,
-                      decoration: BoxDecoration(gradient: AppColors.brandGradient, borderRadius: BorderRadius.circular(24)),
-                      alignment: Alignment.center,
-                      child: const Icon(Icons.auto_awesome_rounded, color: Colors.white, size: 42),
-                    ),
-                    const SizedBox(height: 16),
-                    Text('ARO AI', style: Theme.of(context).textTheme.headlineLarge),
-                    const SizedBox(height: 32),
-                    TextField(
-                      controller: _emailController,
-                      keyboardType: TextInputType.emailAddress,
-                      decoration: const InputDecoration(
-                        hintText: 'Your email',
-                        prefixIcon: Icon(Icons.mail_outline_rounded),
-                      ),
-                    ),
-                    const SizedBox(height: 14),
-                    TextField(
-                      controller: _passwordController,
-                      obscureText: _obscurePassword,
-                      decoration: InputDecoration(
-                        hintText: 'Your password',
-                        prefixIcon: const Icon(Icons.lock_outline_rounded),
-                        suffixIcon: IconButton(
-                          icon: Icon(_obscurePassword ? Icons.visibility_off_outlined : Icons.visibility_outlined),
-                          onPressed: () => setState(() => _obscurePassword = !_obscurePassword),
+          SafeArea(
+            child: Center(
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 16),
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 420),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      if (GoRouter.maybeOf(context)?.canPop() ?? false)
+                        Align(
+                          alignment: Alignment.centerLeft,
+                          child: IconButton(icon: const Icon(Icons.arrow_back_ios_new_rounded), onPressed: () => context.pop()),
                         ),
+                      const AroLogoMark(size: 72),
+                      const SizedBox(height: 10),
+                      const Text('ARO AI', style: TextStyle(color: AppColors.textPrimary, fontSize: 32, fontWeight: FontWeight.w800, letterSpacing: 1)),
+                      const SizedBox(height: 18),
+                      ShaderMask(
+                        shaderCallback: (r) => const LinearGradient(colors: [Color(0xFFD8B4FE), Colors.white]).createShader(r),
+                        child: Text(_isRegistering ? 'Create your account' : 'Welcome Back',
+                            style: const TextStyle(color: Colors.white, fontSize: 30, fontWeight: FontWeight.w800)),
                       ),
-                    ),
-                    if (_errorMessage != null) ...[
-                      const SizedBox(height: 12),
-                      Text(_errorMessage!, style: const TextStyle(color: Colors.redAccent, fontSize: 13), textAlign: TextAlign.center),
-                    ],
-                    const SizedBox(height: 24),
-                    SizedBox(
-                      width: double.infinity,
-                      height: 52,
-                      child: DecoratedBox(
-                        decoration: BoxDecoration(gradient: AppColors.brandGradient, borderRadius: BorderRadius.circular(28)),
-                        child: ElevatedButton(
-                          onPressed: _isLoading ? null : _submit,
-                          style: ElevatedButton.styleFrom(
-                            backgroundColor: Colors.transparent,
-                            shadowColor: Colors.transparent,
-                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(28)),
+                      const SizedBox(height: 6),
+                      Text(_isRegistering ? 'Start creating with ARO AI' : 'Log in to your ARO AI account',
+                          style: const TextStyle(color: AppColors.textSecondary, fontSize: 16)),
+                      const SizedBox(height: 24),
+                      _modeTabs(),
+                      const SizedBox(height: 20),
+                      TextField(
+                        controller: _emailController,
+                        keyboardType: TextInputType.emailAddress,
+                        autofillHints: const [AutofillHints.email],
+                        decoration: _field('Email', Icons.mail_outline_rounded),
+                      ),
+                      const SizedBox(height: 14),
+                      TextField(
+                        controller: _passwordController,
+                        obscureText: _obscurePassword,
+                        autofillHints: [_isRegistering ? AutofillHints.newPassword : AutofillHints.password],
+                        onSubmitted: (_) => _submit(),
+                        decoration: _field(
+                          'Password',
+                          Icons.lock_outline_rounded,
+                          suffix: IconButton(
+                            icon: Icon(_obscurePassword ? Icons.visibility_outlined : Icons.visibility_off_outlined, color: AppColors.textMuted),
+                            onPressed: () => setState(() => _obscurePassword = !_obscurePassword),
                           ),
-                          child: _isLoading
-                              ? const SizedBox(height: 20, width: 20, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
-                              : Text(_isRegistering ? 'Create Account' : 'Log In', style: const TextStyle(fontWeight: FontWeight.w700)),
                         ),
                       ),
-                    ),
-                    const SizedBox(height: 14),
-                    if (!_isRegistering)
-                      TextButton(onPressed: _forgotPassword, child: const Text('Forgot Password?')),
-                    TextButton(
-                      onPressed: () => setState(() => _isRegistering = !_isRegistering),
-                      child: Text(_isRegistering ? 'Already have an account? Sign in' : "Don't have an account? Register"),
-                    ),
-                    const SizedBox(height: 8),
-                    Row(
-                      children: [
-                        Expanded(child: Divider(color: AppColors.border)),
-                        Padding(
-                          padding: const EdgeInsets.symmetric(horizontal: 12),
-                          child: Text('Or continue with:', style: Theme.of(context).textTheme.labelSmall),
-                        ),
-                        Expanded(child: Divider(color: AppColors.border)),
+                      if (!_isRegistering)
+                        Align(
+                          alignment: Alignment.centerRight,
+                          child: TextButton(
+                            onPressed: _forgotPassword,
+                            child: const Text('Forgot password?', style: TextStyle(color: AppColors.accentViolet, fontWeight: FontWeight.w600)),
+                          ),
+                        )
+                      else
+                        const SizedBox(height: 16),
+                      if (_errorMessage != null) ...[
+                        Text(_errorMessage!, style: const TextStyle(color: Colors.redAccent, fontSize: 13), textAlign: TextAlign.center),
+                        const SizedBox(height: 12),
                       ],
-                    ),
-                    const SizedBox(height: 16),
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        _SocialButton(icon: Icons.g_mobiledata_rounded),
-                        const SizedBox(width: 16),
-                        _SocialButton(icon: Icons.code_rounded),
-                        const SizedBox(width: 16),
-                        _SocialButton(icon: Icons.apple_rounded),
-                      ],
-                    ),
-                    const SizedBox(height: 4),
-                    Text('Social sign-in coming soon', style: Theme.of(context).textTheme.labelSmall),
-                  ],
+                      SizedBox(
+                        width: double.infinity,
+                        child: GradientButton(label: _isRegistering ? 'Create Account' : 'Log In', loading: _isLoading, onPressed: _submit),
+                      ),
+                      const SizedBox(height: 26),
+                      Row(
+                        children: [
+                          const Expanded(child: Divider(color: AppColors.border)),
+                          Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 12),
+                            child: Text('Or continue with', style: Theme.of(context).textTheme.bodyMedium),
+                          ),
+                          const Expanded(child: Divider(color: AppColors.border)),
+                        ],
+                      ),
+                      const SizedBox(height: 16),
+                      const Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                        children: [
+                          _SocialButton(icon: Icons.g_mobiledata_rounded, name: 'Google'),
+                          _SocialButton(icon: Icons.apple_rounded, name: 'Apple'),
+                          _SocialButton(icon: Icons.window_rounded, name: 'Microsoft'),
+                          _SocialButton(icon: Icons.code_rounded, name: 'GitHub'),
+                        ],
+                      ),
+                      const SizedBox(height: 10),
+                      Text('These sign-in options are not available yet. Use email for now.', textAlign: TextAlign.center, style: Theme.of(context).textTheme.labelSmall),
+                    ],
+                  ),
                 ),
               ),
             ),
@@ -170,20 +221,22 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
 
 class _SocialButton extends StatelessWidget {
   final IconData icon;
-  const _SocialButton({required this.icon});
+  final String name;
+  const _SocialButton({required this.icon, required this.name});
 
   @override
   Widget build(BuildContext context) {
-    return InkWell(
-      borderRadius: BorderRadius.circular(24),
-      onTap: () => ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Social sign-in is coming soon.')),
-      ),
-      child: Container(
-        width: 48,
-        height: 48,
-        decoration: BoxDecoration(shape: BoxShape.circle, color: AppColors.surface, border: Border.all(color: AppColors.border)),
-        child: Icon(icon, color: AppColors.textSecondary),
+    return Tooltip(
+      message: '$name sign-in: not available yet',
+      child: InkWell(
+        borderRadius: BorderRadius.circular(18),
+        onTap: () => ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$name sign-in is not available yet. Use email for now.'))),
+        child: Container(
+          width: 64,
+          height: 56,
+          decoration: BoxDecoration(color: AppColors.surface, borderRadius: BorderRadius.circular(18), border: Border.all(color: AppColors.border)),
+          child: Icon(icon, color: AppColors.textMuted, size: 28),
+        ),
       ),
     );
   }

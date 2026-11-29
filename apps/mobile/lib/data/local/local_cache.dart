@@ -10,6 +10,27 @@ class LocalCache {
     await Hive.openBox(AppConstants.pendingWritesBox);
     await Hive.openBox(AppConstants.cacheBoxConversations);
     await Hive.openBox(AppConstants.cacheBoxArtifacts);
+    await Hive.openBox(_prefsBox);
+  }
+
+  static const _prefsBox = 'prefs';
+
+  /// Whether the welcome screen was already shown on this device.
+  /// False when storage isn't open (tests), so the welcome simply shows again.
+  static bool get onboardingSeen {
+    try {
+      return Hive.isBoxOpen(_prefsBox) && Hive.box(_prefsBox).get('onboardingSeen') == true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  static Future<void> markOnboardingSeen() async {
+    try {
+      if (Hive.isBoxOpen(_prefsBox)) await Hive.box(_prefsBox).put('onboardingSeen', true);
+    } catch (_) {
+      // Only means the welcome screen shows once more.
+    }
   }
 
   static Box get pendingWrites => Hive.box(AppConstants.pendingWritesBox);

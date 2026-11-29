@@ -9,6 +9,7 @@ import '../../core/utils/cancel_token.dart';
 import '../../domain/entities/ai_stream_event.dart';
 import '../../domain/entities/chat_attachment.dart';
 import '../../domain/entities/message_entity.dart';
+import '../widgets/chat_home.dart';
 import '../widgets/geo_mesh_background.dart';
 import '../widgets/chat_composer.dart';
 import '../widgets/model_selector_bar.dart';
@@ -420,7 +421,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                     _isLoadingHistory
                         ? const Center(child: CircularProgressIndicator(color: AppColors.accentBlue))
                         : _messages.isEmpty
-                            ? const _EmptyChatState()
+                            ? const ChatHome()
                             : ListView.builder(
                                 controller: _scrollController,
                                 padding: const EdgeInsets.all(16),
@@ -485,32 +486,6 @@ class _ScrollToBottomButton extends StatelessWidget {
           ),
           alignment: Alignment.center,
           child: const Icon(Icons.keyboard_arrow_down_rounded, color: AppColors.accentBlue, size: 24),
-        ),
-      ),
-    );
-  }
-}
-
-class _EmptyChatState extends StatelessWidget {
-  const _EmptyChatState();
-
-  @override
-  Widget build(BuildContext context) {
-    return Center(
-      child: Padding(
-        padding: const EdgeInsets.all(32),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            ShaderMask(
-              shaderCallback: (bounds) => AppColors.brandGradient.createShader(bounds),
-              child: const Icon(Icons.auto_awesome_rounded, size: 48, color: Colors.white),
-            ),
-            const SizedBox(height: 16),
-            Text('Start a conversation', style: Theme.of(context).textTheme.titleLarge),
-            const SizedBox(height: 6),
-            Text('Ask anything, attach an image, or pick a model above to get started.', textAlign: TextAlign.center, style: Theme.of(context).textTheme.bodyMedium),
-          ],
         ),
       ),
     );

@@ -5,22 +5,38 @@ import 'package:flutter/material.dart';
 class AppColors {
   AppColors._();
 
-  static const Color canvas = Color(0xFF0A0A12);
-  static const Color surface = Color(0xFF13131F);
-  static const Color surfaceRaised = Color(0xFF1B1B2B);
-  static const Color border = Color(0xFF2A2A3D);
+  // Deep navy-violet surfaces and a violet → blue accent, from the ARO AI
+  // product mockups (Chat, Studios, Video Studio, onboarding, login).
+  static const Color canvas = Color(0xFF090818);
+  static const Color surface = Color(0xFF14122B);
+  static const Color surfaceRaised = Color(0xFF1C1A3A);
+  static const Color border = Color(0xFF2E2B55);
 
-  static const Color accentBlue = Color(0xFF4F8EF7);
+  static const Color accentBlue = Color(0xFF5B7CFF);
   static const Color accentViolet = Color(0xFFA855F7);
+  static const Color accentPurple = Color(0xFF8B5CF6);
+  static const Color accentCyan = Color(0xFF22D3EE);
+  static const Color success = Color(0xFF22C55E);
+  static const Color warning = Color(0xFFF59E0B);
 
-  static const Color textPrimary = Color(0xFFF4F4F8);
-  static const Color textSecondary = Color(0xFFA0A0B8);
-  static const Color textMuted = Color(0xFF6B6B80);
+  static const Color textPrimary = Color(0xFFF5F3FF);
+  static const Color textSecondary = Color(0xFFB4B0D6);
+  static const Color textMuted = Color(0xFF77739C);
 
   static const LinearGradient brandGradient = LinearGradient(
     begin: Alignment.topLeft,
     end: Alignment.bottomRight,
-    colors: [accentBlue, accentViolet],
+    colors: [accentViolet, accentBlue],
+  );
+
+  /// Primary buttons and the active nav pill: violet on the left, blue on the right.
+  static const LinearGradient buttonGradient = LinearGradient(colors: [Color(0xFF9D4EDD), Color(0xFF5B7CFF)]);
+
+  /// The ARO "A" mark.
+  static const LinearGradient logoGradient = LinearGradient(
+    begin: Alignment.bottomLeft,
+    end: Alignment.topRight,
+    colors: [Color(0xFFEC4899), Color(0xFFA855F7), Color(0xFF5B7CFF), Color(0xFF22D3EE)],
   );
 }
 
@@ -37,10 +53,10 @@ class AppTheme {
 
   static ThemeData dark() {
     final colorScheme = ColorScheme.fromSeed(
-      seedColor: AppColors.accentBlue,
+      seedColor: AppColors.accentPurple,
       brightness: Brightness.dark,
       surface: AppColors.surface,
-      primary: AppColors.accentBlue,
+      primary: AppColors.accentPurple,
       secondary: AppColors.accentViolet,
     );
 
@@ -101,18 +117,20 @@ class AppTheme {
       ),
       navigationBarTheme: NavigationBarThemeData(
         backgroundColor: AppColors.surface,
-        indicatorColor: AppColors.accentBlue.withValues(alpha: 0.2),
+        surfaceTintColor: Colors.transparent,
+        height: 68,
+        indicatorColor: AppColors.accentPurple.withValues(alpha: 0.28),
         labelTextStyle: WidgetStateProperty.resolveWith((states) {
           final selected = states.contains(WidgetState.selected);
           return TextStyle(
-            color: selected ? AppColors.accentBlue : AppColors.textMuted,
-            fontSize: 11,
+            color: selected ? AppColors.textPrimary : AppColors.textMuted,
+            fontSize: 12,
             fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
           );
         }),
         iconTheme: WidgetStateProperty.resolveWith((states) {
           final selected = states.contains(WidgetState.selected);
-          return IconThemeData(color: selected ? AppColors.accentBlue : AppColors.textMuted);
+          return IconThemeData(color: selected ? AppColors.accentViolet : AppColors.textMuted);
         }),
       ),
       navigationRailTheme: NavigationRailThemeData(
