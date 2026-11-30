@@ -48,6 +48,12 @@ of the cookbook's "contextual embeddings" recipe (https://github.com/anthropics/
 The `@aro` GitHub Action (`integrations/github-action/`) follows its workflow (a mention in an issue or pull request →
 work on a branch → reply in the thread), https://github.com/anthropics/claude-code-action. No code was copied.
 
+## wshobson/agents and VoltAgent/awesome-claude-code-subagents (MIT)
+
+ARO Code's specialist experts (`supabase/functions/_shared/experts.ts`) follow their idea of task-specific expert roles
+(https://github.com/wshobson/agents, https://github.com/VoltAgent/awesome-claude-code-subagents). ARO's guidance and
+checklists are written for ARO; no prompts were copied.
+
 ## Agent Skills format (Anthropic, Apache-2.0)
 
 The `SKILL.md` layout (front matter with `name`, `description`, `license`, `metadata`; Markdown body) follows the open

@@ -44,6 +44,7 @@ import { formatIssues, type Review, REVIEW_RULES, runReview } from '../_shared/r
 import { type SandboxDeps, sandboxConfigured } from '../_shared/sandbox.ts';
 import { CHANGING_TOOLS, fallbackPlan, formatPlan, MAX_PLAN_REFUSALS } from './plan.ts';
 import { McpRegistry, type McpTool, parseMcpServers } from '../_shared/mcp.ts';
+import { type Expert, expertsBlock, expertsFor, reviewBlock, reviewExperts, sessionPaths } from '../_shared/experts.ts';
 import { matchSkills, type Skill, skillByName, skillsBlock } from '../_shared/skills/index.ts';
 import {
   type AgentState,
@@ -78,7 +79,7 @@ const DEFAULT_MAX_RUN_TOKENS = 400_000;
 const MAX_REPEATED_CALLS = 3;
 /** Tool definitions + system prompt, in tokens, kept free in ARO's context. */
 // System prompt incl. up to 2 skills in full + the skill index (~1,800 tokens).
-const AGENT_PROMPT_TOKENS = 5_300;
+const AGENT_PROMPT_TOKENS = 5_500;
 const DEFAULT_ARO_TURN_TOKENS = 4_096;
 /** Commits the reviewer may hold back in a row before the agent may commit anyway (with the notes). */
 export const MAX_REVIEW_ROUNDS = 2;
@@ -88,7 +89,7 @@ const LESSONS_PER_RUN = 8;
 export const MAX_TEST_ROUNDS = 2;
 const TEST_TIMEOUT_SECONDS = 240;
 
-export function systemPrompt(state: AgentState, lessons: string[] = [], sandbox = false, skills: Skill[] = [], docs = false, mcpTools: McpTool[] = []): string {
+export function systemPrompt(state: AgentState, lessons: string[] = [], sandbox = false, skills: Skill[] = [], docs = false, mcpTools: McpTool[] = [], experts: Expert[] = []): string {
   const push = state.pushMode === 'direct'
     ? `Commits are pushed DIRECTLY to "${state.baseBranch}". Be careful: this is the branch people use.`
     : `Commits go to the working branch "${state.workBranch}" (created from "${state.baseBranch}"). ` +
@@ -162,6 +163,7 @@ export function systemPrompt(state: AgentState, lessons: string[] = [], sandbox 
       : []),
     '',
     skillsBlock(skills),
+    ...(experts.length ? ['', expertsBlock(experts)] : []),
   ].join('\n');
 }
 
@@ -496,6 +498,7 @@ export async function runAgent(
     if (state.plan) state.planStale = true;
   };
   let tokens = 0, step = 0, repeats = 0, invalidStreak = 0, planRefusals = 0;
+  let shownExperts = '';
   let lastInvalid = '';
   let lastCall = '';
   let turn: (AssistantTurn & { endpoint: Endpoint }) | undefined;
@@ -569,11 +572,20 @@ export async function runAgent(
           phase = 'paused';
           break;
         }
+        // The experts follow the files being worked on, so they can change during the task.
+        const request = lastUserText(state);
+        const experts = expertsFor(request, sessionPaths(state.transcript, state.pending, request));
+        const expertKey = experts.map((e) => e.name).join(',');
+        if (expertKey && expertKey !== shownExperts) {
+          send({ type: 'experts', experts: experts.map((e) => ({ name: e.name, title: e.title })) });
+          send({ type: 'status', text: `Expert: ${experts.map((e) => e.title).join(', ')}` });
+        }
+        shownExperts = expertKey || shownExperts;
         send({ type: 'status', text: step === 0 ? 'Thinking…' : 'Working…' });
         for (let attempt = 1; ; attempt++) {
           const started = options.now();
           try {
-            turn = await callWithFallback(endpoints, systemPrompt(state, options.lessons, runner.sandboxEnabled, options.skills, runner.docsEnabled, runner.mcp?.tools), compactTranscript(state.transcript, caps.transcriptChars), tools, options.fetchImpl, caps.turnTokens);
+            turn = await callWithFallback(endpoints, systemPrompt(state, options.lessons, runner.sandboxEnabled, options.skills, runner.docsEnabled, runner.mcp?.tools, experts), compactTranscript(state.transcript, caps.transcriptChars), tools, options.fetchImpl, caps.turnTokens);
             const used = turn.usage ?? {
               input: Math.ceil(JSON.stringify(state.transcript).length / 3),
               output: Math.ceil((turn.text.length + JSON.stringify(turn.toolCalls).length) / 3),
@@ -725,11 +737,12 @@ export async function runAgent(
             } else {
               send({ type: 'status', text: 'Reviewing the changes before committing…' });
               const reviewStarted = options.now();
-              const review = await reviewStaged(state, runner, endpoints, call, options, caps, testNote);
+              const checkers = reviewExperts(lastUserText(state), Object.keys(state.pending));
+              const review = await reviewStaged(state, runner, endpoints, call, options, caps, testNote, checkers);
               if (review) {
                 if (review.usage) tokens += review.usage.input + review.usage.output;
                 await options.log?.({ model: review.endpoint.model, servedBy: review.endpoint.servedBy, usage: review.usage, latencyMs: options.now() - reviewStarted });
-                send({ type: 'review', verdict: review.verdict, issues: review.issues });
+                send({ type: 'review', verdict: review.verdict, issues: review.issues, experts: checkers.map((e) => e.title) });
                 if (review.verdict === 'revise') {
                   state.reviewRejections = (state.reviewRejections ?? 0) + 1;
                   await record('review', `A commit was held back by review: ${review.blockers.map((b) => (b.file ? `${b.file}: ` : '') + b.problem).join(' | ')}`);
@@ -818,6 +831,7 @@ async function reviewStaged(
   options: RunOptions,
   caps: RunCaps,
   testNote = '',
+  checkers: Expert[] = [],
 ): Promise<Review | null> {
   const limit = Math.min(MAX_REVIEW_DIFF_CHARS, caps.transcriptChars ? Math.floor(caps.transcriptChars / 2) : MAX_REVIEW_DIFF_CHARS);
   const paths = Object.keys(state.pending).sort();
@@ -844,7 +858,8 @@ async function reviewStaged(
     `Staged diff:\n${diffs.join('\n\n')}`,
   ].join('\n\n');
   const system = 'You review a coding agent\'s staged changes before they are committed. You see only the request, the plan and the diff: ' +
-    'judge whether the diff correctly and safely does what was asked. Answer by calling submit_review.\n' + REVIEW_RULES;
+    'judge whether the diff correctly and safely does what was asked. Answer by calling submit_review.\n' + REVIEW_RULES +
+    (checkers.length ? `\n\n${reviewBlock(checkers)}` : '');
   return await runReview(endpoints, system, content, { fetchImpl: options.fetchImpl, maxTokens: caps.turnTokens ? Math.min(caps.turnTokens, 900) : 900 });
 }
 

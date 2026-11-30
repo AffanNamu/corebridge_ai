@@ -328,9 +328,15 @@ class _RepoAgentScreenState extends ConsumerState<RepoAgentScreen> {
               // The working methods ARO follows for this request (debugging, test first, security…).
               final titles = ((event.data['skills'] as List?) ?? const []).whereType<Map>().map((s) => '${s['title']}').toList();
               if (titles.isNotEmpty) _timeline.add(AgentTimelineItem(kind: 'skills', text: titles.join(' · '), at: at));
+            case 'experts':
+              // The specialist ARO is working as, chosen from the files it is touching (Flutter, database…).
+              final titles = ((event.data['experts'] as List?) ?? const []).whereType<Map>().map((s) => '${s['title']}').toList();
+              if (titles.isNotEmpty) _timeline.add(AgentTimelineItem(kind: 'experts', text: titles.join(' · '), at: at));
             case 'review':
               final issues = ((event.data['issues'] as List?) ?? const []).whereType<Map>().toList();
               final held = event.data['verdict'] == 'revise';
+              final reviewers = ((event.data['experts'] as List?) ?? const []).whereType<String>().toList();
+              final by = reviewers.isEmpty ? '' : 'Checked as: ${reviewers.join(', ')}';
               _timeline.add(AgentTimelineItem(
                 kind: 'review',
                 text: held
@@ -338,9 +344,10 @@ class _RepoAgentScreenState extends ConsumerState<RepoAgentScreen> {
                     : issues.isEmpty
                         ? 'Review passed'
                         : 'Review passed with ${issues.length} note${issues.length == 1 ? '' : 's'}',
-                detail: issues
-                    .map((i) => '${i['severity'] == 'blocker' ? 'Must fix' : 'Note'}: ${i['file'] != null ? '${i['file']} — ' : ''}${i['problem']}')
-                    .join('\n'),
+                detail: [
+                  if (by.isNotEmpty) by,
+                  ...issues.map((i) => '${i['severity'] == 'blocker' ? 'Must fix' : 'Note'}: ${i['file'] != null ? '${i['file']} — ' : ''}${i['problem']}'),
+                ].join('\n'),
                 ok: !held,
                 at: at,
               ));
@@ -873,6 +880,19 @@ class _TimelineTile extends StatelessWidget {
         );
       case 'tool':
         return _ToolTile(item: item);
+      case 'experts':
+        return Padding(
+          padding: const EdgeInsets.symmetric(vertical: 4),
+          child: Row(
+            children: [
+              const Icon(Icons.psychology_outlined, size: 16, color: AppColors.accentCyan),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text('Expert: ${item.text}', style: const TextStyle(color: AppColors.textSecondary, fontSize: 13, fontStyle: FontStyle.italic)),
+              ),
+            ],
+          ),
+        );
       case 'skills':
         return Padding(
           padding: const EdgeInsets.symmetric(vertical: 4),
