@@ -7,6 +7,7 @@ import type { ToolCall, ToolDefinition, ToolResult } from '../_shared/llm/tool_c
 import { CALC_TOOLS, runCalcTool } from '../_shared/calc.ts';
 import { type JsonSchema, validate } from '../_shared/schema.ts';
 import { readPage, type WebDeps, webSearch } from '../_shared/web.ts';
+import { DocsError, docsLookupConfigured, lookupDocs } from '../_shared/docs_lookup.ts';
 import { findFiles, grep, loadSnapshot, type Snapshot } from '../_shared/repo_snapshot.ts';
 import {
   formatResult, isJobId, runSandbox, runWorkspace, workspaceConfigured, type SandboxDeps, SandboxError, type SandboxInput, type SandboxOutcome, sandboxResult, toolchainsFor,
@@ -212,11 +213,31 @@ export const SANDBOX_TOOLS: ToolDefinition[] = [
   },
 ];
 
-export function toolDefinitions(options: { sandbox: boolean }): ToolDefinition[] {
-  return options.sandbox ? [...TOOL_DEFINITIONS, ...SANDBOX_TOOLS] : TOOL_DEFINITIONS;
+/** Current library documentation (Context7). Offered only when the CONTEXT7_API_KEY secret is set. */
+export const DOCS_TOOL: ToolDefinition = {
+  name: 'lookup_docs',
+  description:
+    'Get current documentation and code examples for a library, framework or SDK (e.g. "next.js", "flutter_riverpod", ' +
+    '"supabase-js"), answering one specific question. Use it before writing code against an API you are not sure about. ' +
+    'Pass the version the repo uses (from package.json, pubspec.yaml, …) when you know it.',
+  parameters: {
+    type: 'object',
+    properties: {
+      library: { type: 'string', description: 'Library name, or a Context7 id like "/vercel/next.js".' },
+      question: { type: 'string', description: 'What you need, e.g. "middleware that redirects signed-out users".' },
+      version: { type: 'string', description: 'Optional version, e.g. "14.2.3".' },
+    },
+    required: ['library', 'question'],
+  },
+};
+/** Documentation lookups per request (each one uses the owner's Context7 quota). */
+export const MAX_DOC_LOOKUPS = 5;
+
+export function toolDefinitions(options: { sandbox: boolean; docs?: boolean }): ToolDefinition[] {
+  return [...TOOL_DEFINITIONS, ...(options.docs ? [DOCS_TOOL] : []), ...(options.sandbox ? SANDBOX_TOOLS : [])];
 }
 
-const TOOLS_BY_NAME = new Map([...TOOL_DEFINITIONS, ...SANDBOX_TOOLS].map((t) => [t.name, t]));
+const TOOLS_BY_NAME = new Map([...TOOL_DEFINITIONS, DOCS_TOOL, ...SANDBOX_TOOLS].map((t) => [t.name, t]));
 /** Sandbox jobs per request (each one is billed CPU time). */
 export const MAX_SANDBOX_RUNS = 6;
 const MAX_SANDBOX_FILE_BYTES = 6 * 1024 * 1024;
@@ -298,6 +319,13 @@ export class ToolRunner {
   get sandboxEnabled(): boolean {
     return !!this.sandbox;
   }
+
+  /** Documentation lookup is on when the Context7 key is set. */
+  get docsEnabled(): boolean {
+    return !!this.web && docsLookupConfigured(this.web.env);
+  }
+
+  private docLookups = 0;
 
   /** The ref to read from: the working branch once it exists on GitHub. */
   private get readRef(): string {
@@ -407,6 +435,8 @@ export class ToolRunner {
         return await this.webSearch(requireString(args, 'query'));
       case 'read_webpage':
         return await this.readWebpage(requireString(args, 'url'));
+      case 'lookup_docs':
+        return await this.lookupDocs(requireString(args, 'library'), requireString(args, 'question'), optionalString(args.version));
       case 'calculate':
       case 'date_math':
         return runCalcTool(call.name, args);
@@ -601,6 +631,19 @@ export class ToolRunner {
     if (!results.length) return `No web results for "${query}" (${provider}).`;
     return results.map((r, i) => `[${i + 1}] ${r.title}\n${r.url}\n${r.snippet}`).join('\n\n') +
       '\n\nUse read_webpage on the most relevant result before relying on it, and cite the URLs you used.';
+  }
+
+  private async lookupDocs(library: string, question: string, version?: string): Promise<string> {
+    if (!this.docsEnabled) throw new Error('Documentation lookup is not available here. Use web_search.');
+    if (this.docLookups >= MAX_DOC_LOOKUPS) {
+      throw new Error(`You already looked up documentation ${MAX_DOC_LOOKUPS} times in this run. Use what you found, or web_search.`);
+    }
+    this.docLookups++;
+    try {
+      return await lookupDocs(library, question, this.web!, { version, maxChars: 6_000 });
+    } catch (err) {
+      throw err instanceof DocsError ? err : new Error('The documentation lookup failed. Use web_search instead.');
+    }
   }
 
   private async readWebpage(url: string): Promise<string> {
