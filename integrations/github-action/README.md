@@ -73,6 +73,6 @@ Outputs: `status` (`completed`, `awaiting_input`, `paused`, `failed`, `error` or
 
 ## Development
 
-`lib.js` holds the pure parts (event parsing, the message ARO gets, the reply comment). Run its tests with `node --test test/`. No dependencies; it runs on Node 24.
+`lib.js` holds the pure parts (event parsing, the message ARO gets, the reply comment). Run its tests with `node --test test/*.test.js`. No dependencies; it runs on Node 24.
 
 The approach follows anthropics/claude-code-action (MIT): mention → work on a branch → reply in the thread. ARO's code is its own.
