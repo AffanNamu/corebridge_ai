@@ -30,6 +30,8 @@ class AgentClient {
     Map<String, dynamic>? answer,
     /// Spec mode (sent with a new message): agree a written spec before building.
     bool? spec,
+    /// The user's connected tool servers (MCP), sent with every request.
+    List<Map<String, dynamic>> mcp = const [],
     CancelToken? cancelToken,
   }) async* {
     if (supabaseFunctionsBaseUrl.trim().isEmpty) {
@@ -64,6 +66,7 @@ class AgentClient {
         if (confirm != null) 'confirm': confirm,
         if (answer != null) 'answer': answer,
         if (spec != null && message != null && message.trim().isNotEmpty) 'spec': spec,
+        if (mcp.isNotEmpty) 'mcp': mcp,
       })));
 
       final response = await request.close();

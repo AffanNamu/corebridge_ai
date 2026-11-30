@@ -28,6 +28,7 @@ import '../screens/projects_screen.dart';
 import '../../domain/entities/aro_asset.dart';
 import '../screens/prompt_library_screen.dart';
 import '../screens/aro_github_screen.dart';
+import '../screens/connected_tools_screen.dart';
 import '../screens/settings_screen.dart';
 import '../screens/usage_stats_screen.dart';
 import '../shell/app_shell.dart';
@@ -110,6 +111,7 @@ final routerProvider = Provider<GoRouter>((ref) {
           // entry — the system back button pops them correctly.
           GoRoute(path: '/settings', builder: (context, state) => const SettingsScreen()),
           GoRoute(path: '/aro-github', builder: (context, state) => const AroGitHubScreen()),
+          GoRoute(path: '/connected-tools', builder: (context, state) => const ConnectedToolsScreen()),
           GoRoute(path: '/memory', builder: (context, state) => const MemoryScreen()),
           GoRoute(path: '/api-providers', builder: (context, state) => const ApiProvidersScreen()),
           GoRoute(path: '/usage-stats', builder: (context, state) => const UsageStatsScreen()),

@@ -8,6 +8,7 @@ import { CALC_TOOLS, runCalcTool } from '../_shared/calc.ts';
 import { type JsonSchema, validate } from '../_shared/schema.ts';
 import { readPage, type WebDeps, webSearch } from '../_shared/web.ts';
 import { DocsError, docsLookupConfigured, lookupDocs } from '../_shared/docs_lookup.ts';
+import { isMcpToolName, type McpRegistry } from '../_shared/mcp.ts';
 import { findFiles, grep, loadSnapshot, type Snapshot } from '../_shared/repo_snapshot.ts';
 import {
   formatResult, isJobId, runSandbox, runWorkspace, workspaceConfigured, type SandboxDeps, SandboxError, type SandboxInput, type SandboxOutcome, sandboxResult, toolchainsFor,
@@ -271,6 +272,7 @@ const CI_BLOCKED_PATH = /(^|\/)(\.github\/workflows\/|\.env|secrets?[./]|credent
  */
 export function ciDecision(call: ToolCall, state: AgentState): { approve: true } | { approve: false; reason: string } {
   if (call.name === 'create_pull_request') return { approve: true };
+  if (isMcpToolName(call.name)) return { approve: false, reason: 'Connected tools that can change things need approval in the ARO app.' };
   if (state.pushMode === 'direct' || state.workBranch === state.baseBranch) {
     return { approve: false, reason: 'ARO on GitHub never pushes straight to the base branch.' };
   }
@@ -327,6 +329,9 @@ export class ToolRunner {
 
   private docLookups = 0;
 
+  /** The user's connected MCP tools for this request (none when not connected). */
+  mcp?: McpRegistry;
+
   /** The ref to read from: the working branch once it exists on GitHub. */
   private get readRef(): string {
     return this.state.branchCreated ? this.state.workBranch : this.state.baseBranch;
@@ -357,6 +362,18 @@ export class ToolRunner {
 
   /** Schema check only: an error result for an invalid call, or null when it may run. */
   check(call: ToolCall): ToolResult | null {
+    const mcpTool = isMcpToolName(call.name) ? this.mcp?.get(call.name) : undefined;
+    if (mcpTool) {
+      // Servers send any JSON Schema: check the shape and the required fields; the server checks the rest.
+      if ('_invalid_json' in call.args) {
+        return { id: call.id, name: call.name, content: 'The arguments were not valid JSON. Send a JSON object.', isError: true, invalid: true };
+      }
+      const required = Array.isArray(mcpTool.inputSchema.required) ? (mcpTool.inputSchema.required as string[]) : [];
+      const missing = required.filter((k) => call.args[k] === undefined || call.args[k] === null);
+      return missing.length
+        ? { id: call.id, name: call.name, isError: true, invalid: true, content: `Missing ${missing.join(', ')} for ${call.name}, so it was not run.` }
+        : null;
+    }
     const def = TOOLS_BY_NAME.get(call.name);
     if (!def) return { id: call.id, name: call.name, content: `Unknown tool "${call.name}".`, isError: true, invalid: true };
     if ('_invalid_json' in call.args) {
@@ -384,6 +401,17 @@ export class ToolRunner {
    * request (it notifies other people). Returns what to ask, or null.
    */
   needsConfirmation(call: ToolCall): Confirmation | null {
+    const mcpTool = isMcpToolName(call.name) ? this.mcp?.get(call.name) : undefined;
+    if (mcpTool && !mcpTool.readOnly) {
+      const args = JSON.stringify(call.args);
+      return {
+        summary: `Use "${mcpTool.remoteName}" on ${mcpTool.server}`,
+        details: [
+          `This connected tool doesn't say it only reads, so it may change things in ${mcpTool.server}.`,
+          `With: ${args.length > 600 ? `${args.slice(0, 600)}…` : args}`,
+        ],
+      };
+    }
     if (call.name === 'create_pull_request') {
       return {
         summary: `Open a pull request "${String(call.args.title ?? '').slice(0, 120)}" from ${this.state.workBranch} into ${this.state.baseBranch}`,
@@ -408,6 +436,10 @@ export class ToolRunner {
 
   private async dispatch(call: ToolCall): Promise<string> {
     const args = call.args;
+    if (isMcpToolName(call.name) && this.mcp?.get(call.name)) {
+      this.emit({ type: 'status', text: `Using ${this.mcp.get(call.name)!.server}…` });
+      return await this.mcp.call(call.name, args);
+    }
     switch (call.name) {
       case 'list_files':
         return await this.listFiles(optionalString(args.path));

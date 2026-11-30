@@ -13,6 +13,7 @@ import '../../core/theme/app_theme.dart';
 import '../../core/utils/cancel_token.dart';
 import '../../domain/entities/agent_session.dart';
 import '../../domain/entities/github_repo.dart';
+import '../../domain/entities/mcp_server.dart';
 import '../../domain/entities/user_api_keys.dart';
 import '../widgets/model_picker_chip.dart';
 
@@ -250,6 +251,14 @@ class _RepoAgentScreenState extends ConsumerState<RepoAgentScreen> {
     var commitCount = session.commitCount;
     String? prUrl = session.pullRequestUrl;
 
+    // Connected tool servers (MCP): sent with every request, including approvals and answers.
+    final mcp = (await ref.read(mcpServersRepositoryProvider).load(uid).catchError((_) => const <McpServer>[]))
+            .where((s) => s.enabled)
+            .take(3)
+            .map((s) => s.toRequest())
+            .toList();
+    if (!mounted) return;
+
     try {
       final stream = ref.read(agentClientProvider).run(
             provider: option.provider,
@@ -265,6 +274,7 @@ class _RepoAgentScreenState extends ConsumerState<RepoAgentScreen> {
             confirm: confirm,
             answer: answer,
             spec: message != null ? _specMode : null,
+            mcp: mcp,
             state: stateJson == null ? null : jsonDecode(stateJson) as Map<String, dynamic>,
             cancelToken: cancelToken,
           );
@@ -1089,7 +1099,8 @@ class _ToolRun {
 }
 
 (String, IconData) _toolLabel(AgentTimelineItem item) =>
-    _TimelineTile._toolLabels[item.detail] ?? (item.detail ?? 'Tool', Icons.build_outlined);
+    _TimelineTile._toolLabels[item.detail] ??
+    (item.detail?.startsWith('mcp_') == true ? ('Used a connected tool', Icons.extension_outlined) : (item.detail ?? 'Tool', Icons.build_outlined));
 
 /// One tool step; tap to see its full input and output.
 class _ToolTile extends StatelessWidget {

@@ -270,6 +270,13 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                 onTap: () => context.push('/aro-github'),
               ),
               _row(
+                icon: Icons.extension_outlined,
+                label: 'Connected tools',
+                subtitle: 'Let ARO Code use your own tools (MCP servers) such as Notion, Linear or a database.',
+                trailing: const Icon(Icons.chevron_right_rounded, color: AppColors.textMuted),
+                onTap: () => context.push('/connected-tools'),
+              ),
+              _row(
                 icon: Icons.code_rounded,
                 label: 'Code Mode',
                 subtitle: 'Optimize responses for code and technical tasks.',
