@@ -4,7 +4,9 @@ import '../../core/providers/selected_model_provider.dart';
 import '../../core/theme/app_theme.dart';
 
 class ModelPickerChip extends ConsumerWidget {
-  const ModelPickerChip({super.key});
+  /// Chat modes (Brainstorm, Teach me, Short answers) apply to chat only, not ARO Code.
+  final bool showChatMode;
+  const ModelPickerChip({super.key, this.showChatMode = true});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -102,9 +104,69 @@ class ModelPickerChip extends ConsumerWidget {
           tooltip: 'Fact-check the answer against sources and show how confident ARO is',
           onTap: () => ref.read(verifyAnswersProvider.notifier).state = !verify,
         ),
+        if (showChatMode) ...[
+          const SizedBox(width: 6),
+          const _ChatModeChip(),
+        ],
       ],
     );
   }
+}
+
+/// One tap to change how ARO answers: Brainstorm, Teach me or Short answers (or Normal).
+class _ChatModeChip extends ConsumerWidget {
+  const _ChatModeChip();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final mode = ref.watch(chatModeProvider);
+    final active = mode != null && chatModes.containsKey(mode);
+    final color = active ? AppColors.accentBlue : AppColors.textMuted;
+    return PopupMenuButton<String>(
+      tooltip: 'How ARO answers',
+      color: AppColors.surfaceRaised,
+      offset: const Offset(0, -8),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(AppRadii.md)),
+      onSelected: (v) => ref.read(chatModeProvider.notifier).state = v == 'normal' ? null : v,
+      itemBuilder: (context) => [
+        PopupMenuItem(value: 'normal', child: _modeRow('Normal', 'ARO decides how much to say', !active)),
+        for (final e in chatModes.entries) PopupMenuItem(value: e.key, child: _modeRow(e.value.$1, e.value.$2, mode == e.key)),
+      ],
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+        decoration: BoxDecoration(
+          color: active ? AppColors.accentBlue.withValues(alpha: 0.15) : Colors.transparent,
+          borderRadius: BorderRadius.circular(14),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(Icons.tune_rounded, size: 14, color: color),
+            const SizedBox(width: 4),
+            Text(active ? chatModes[mode]!.$1 : 'Mode',
+                style: TextStyle(fontSize: 12, color: color, fontWeight: active ? FontWeight.w600 : FontWeight.w400)),
+          ],
+        ),
+      ),
+    );
+  }
+
+  static Widget _modeRow(String title, String subtitle, bool selected) => Row(
+        children: [
+          Icon(selected ? Icons.radio_button_checked : Icons.radio_button_unchecked, size: 18, color: selected ? AppColors.accentBlue : AppColors.textMuted),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(title, style: const TextStyle(fontWeight: FontWeight.w600)),
+                Text(subtitle, style: const TextStyle(fontSize: 12, color: AppColors.textMuted)),
+              ],
+            ),
+          ),
+        ],
+      );
 }
 
 class _ToggleChip extends StatelessWidget {

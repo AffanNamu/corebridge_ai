@@ -41,6 +41,7 @@ abstract class ConversationRepository {
     required String apiKey,
     bool thinkingEnabled,
     bool webSearch,
+    String? mode,
     bool knowledgeOnly,
     bool verify,
     bool orchestrate,

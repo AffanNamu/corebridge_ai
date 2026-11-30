@@ -729,7 +729,7 @@ class _RepoAgentScreenState extends ConsumerState<RepoAgentScreen> {
                     scrollDirection: Axis.horizontal,
                     child: Row(
                       children: [
-                        const ModelPickerChip(),
+                        const ModelPickerChip(showChatMode: false),
                         const SizedBox(width: 6),
                         Tooltip(
                           message: 'Spec first: ARO writes a short spec (requirements and checks) for you to approve before it builds, '

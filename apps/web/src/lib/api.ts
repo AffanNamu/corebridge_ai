@@ -18,7 +18,7 @@ async function token(): Promise<string> {
 }
 
 /** Calls an ARO function ({ action, ...payload }) as the signed-in user. Throws the server's message on failure. */
-export async function callFn<T = any>(fn: 'aro-assets' | 'aro-jobs' | 'aro-knowledge', action: string, payload: Record<string, unknown> = {}): Promise<T> {
+export async function callFn<T = any>(fn: 'aro-assets' | 'aro-jobs' | 'aro-knowledge' | 'ai-router', action: string, payload: Record<string, unknown> = {}): Promise<T> {
   const res = await fetch(`${functionsUrl()}/${fn}`, {
     method: 'POST',
     headers: { Authorization: `Bearer ${await token()}`, 'content-type': 'application/json' },
@@ -35,6 +35,13 @@ export type ChatEvent =
   | { type: 'meta'; model?: string; servedBy?: string; notice?: string };
 
 /** Streams an ARO answer through ai-router. */
+export type ChatMode = 'brainstorm' | 'teach' | 'short';
+export const CHAT_MODES: { id: ChatMode; label: string; hint: string }[] = [
+  { id: 'brainstorm', label: 'Brainstorm', hint: 'Many varied ideas, then the strongest ones' },
+  { id: 'teach', label: 'Teach me', hint: 'Step by step, with an example and a quick check' },
+  { id: 'short', label: 'Short answers', hint: 'Straight to the point, a few lines' },
+];
+
 export async function* streamChat(params: {
   messages: { role: string; content: string }[];
   model?: string;
@@ -42,6 +49,8 @@ export async function* streamChat(params: {
   orchestrate?: boolean;
   webSearch?: boolean;
   verify?: boolean;
+  /** Chat mode: how ARO answers. */
+  mode?: ChatMode;
   signal?: AbortSignal;
 }): AsyncGenerator<ChatEvent> {
   const res = await fetch(`${functionsUrl()}/ai-router`, {
@@ -54,6 +63,7 @@ export async function* streamChat(params: {
       ...(params.orchestrate === false ? { orchestrate: false } : {}),
       ...(params.webSearch ? { webSearch: true } : {}),
       ...(params.verify ? { verify: true } : {}),
+      ...(params.mode ? { mode: params.mode } : {}),
     }),
   });
   if (!res.ok || !res.body) {

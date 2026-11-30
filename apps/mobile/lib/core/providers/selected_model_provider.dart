@@ -47,6 +47,16 @@ final thinkingModeEnabledProvider = StateProvider<bool>((ref) => false);
 /// Off still lets the server search when the message asks for it ("search online…").
 final webSearchEnabledProvider = StateProvider<bool>((ref) => false);
 
+/// Chat mode, one tap in the composer: null (normal), 'brainstorm', 'teach' or 'short' (ai-router body.mode).
+final chatModeProvider = StateProvider<String?>((ref) => null);
+
+/// The chat modes shown in the composer: id → (label, icon name, what it does).
+const chatModes = <String, (String, String)>{
+  'brainstorm': ('Brainstorm', 'Many varied ideas, then the strongest ones'),
+  'teach': ('Teach me', 'Step by step, with an example and a quick check'),
+  'short': ('Short answers', 'Straight to the point, a few lines'),
+};
+
 /// "Only my documents": answer only from the Knowledge Base, never guess.
 final knowledgeOnlyProvider = StateProvider<bool>((ref) => false);
 

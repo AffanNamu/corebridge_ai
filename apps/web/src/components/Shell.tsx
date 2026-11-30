@@ -17,6 +17,7 @@ const MORE = [
   { href: '/projects/', label: 'Projects', icon: '📁' },
   { href: '/library/', label: 'Library', icon: '🖼️' },
   { href: '/history/', label: 'History', icon: '🕘' },
+  { href: '/usage/', label: 'Usage', icon: '📊' },
   { href: '/settings/', label: 'Settings', icon: '⚙️' },
 ];
 

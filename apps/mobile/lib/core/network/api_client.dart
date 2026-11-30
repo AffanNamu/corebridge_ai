@@ -16,6 +16,7 @@ class AiRouterClient {
     required String apiKey,
     bool thinkingEnabled = false,
     bool webSearch = false,
+    String? mode,
     bool knowledgeOnly = false,
     bool verify = false,
     String? conversationId,
@@ -54,6 +55,7 @@ class AiRouterClient {
         'apiKey': apiKey,
         'thinkingEnabled': thinkingEnabled,
         if (webSearch) 'webSearch': true,
+        if (mode != null) 'mode': mode,
         if (knowledgeOnly) 'knowledge': 'strict',
         if (verify) 'verify': true,
         if (conversationId != null) 'conversationId': conversationId,
@@ -188,7 +190,13 @@ class AiRouterClient {
   }
 
   /// The user's plan, credits and per-model access (ai-router 'overview').
-  Future<Map<String, dynamic>> overview() async {
+  Future<Map<String, dynamic>> overview() => _action({'action': 'overview'});
+
+  /// What the user has used: today, this month and day by day (ai-router action "usage").
+  Future<Map<String, dynamic>> usage({int days = 30}) async =>
+      Map<String, dynamic>.from((await _action({'action': 'usage', 'days': days}))['usage'] as Map? ?? const {});
+
+  Future<Map<String, dynamic>> _action(Map<String, dynamic> payload) async {
     if (supabaseFunctionsBaseUrl.trim().isEmpty) {
       throw StateError('App was built without SUPABASE_FUNCTIONS_URL. Rebuild with the correct --dart-define.');
     }
@@ -200,7 +208,7 @@ class AiRouterClient {
       final request = await client.postUrl(Uri.parse('$supabaseFunctionsBaseUrl/ai-router'));
       request.headers.contentType = ContentType('application', 'json', charset: 'utf-8');
       request.headers.set('Authorization', 'Bearer $idToken');
-      request.add(utf8.encode(jsonEncode({'action': 'overview'})));
+      request.add(utf8.encode(jsonEncode(payload)));
       final response = await request.close();
       final body = await response.transform(utf8.decoder).join();
       if (response.statusCode != 200) throw HttpException(_errorMessage(response.statusCode, body));

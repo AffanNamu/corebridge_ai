@@ -142,6 +142,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     final selectedModel = ref.read(selectedModelProvider);
     final thinkingEnabled = selectedModel.supportsThinking && ref.read(thinkingModeEnabledProvider);
     final webSearch = ref.read(webSearchEnabledProvider);
+    final chatMode = ref.read(chatModeProvider);
     final knowledgeOnly = ref.read(knowledgeOnlyProvider);
     final verify = ref.read(verifyAnswersProvider);
 
@@ -218,6 +219,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
         attachments: attachments,
         thinkingEnabled: thinkingEnabled,
         webSearch: webSearch,
+        mode: chatMode,
         knowledgeOnly: knowledgeOnly,
         verify: verify,
         orchestrate: orchestrate,

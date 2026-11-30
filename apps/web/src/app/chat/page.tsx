@@ -9,7 +9,7 @@ import { Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { AssetDialog } from '@/components/AssetDialog';
 import { Markdown } from '@/components/Markdown';
 import { Shell } from '@/components/Shell';
-import { streamChat } from '@/lib/api';
+import { CHAT_MODES, type ChatMode, streamChat } from '@/lib/api';
 import { RequireAuth, useAuth } from '@/lib/auth';
 import { firebase } from '@/lib/firebase';
 import { STUDIOS } from '@/lib/studios';
@@ -30,6 +30,7 @@ function Chat() {
   const [status, setStatus] = useState<string | null>(null);
   const [web, setWeb] = useState(false);
   const [verify, setVerify] = useState(false);
+  const [mode, setMode] = useState<ChatMode | ''>('');
   const [openAsset, setOpenAsset] = useState<string | null>(null);
   const [live, setLive] = useState<Message | null>(null);
   const bottom = useRef<HTMLDivElement>(null);
@@ -73,7 +74,7 @@ function Chat() {
       let model: string | undefined;
       let servedBy: string | undefined;
       setLive({ id: 'live', role: 'assistant', content: '', createdAt: Date.now(), streaming: true });
-      for await (const ev of streamChat({ messages: [...history, { role: 'user', content: text }], conversationId: cid, orchestrate: opts.orchestrate, webSearch: web, verify })) {
+      for await (const ev of streamChat({ messages: [...history, { role: 'user', content: text }], conversationId: cid, orchestrate: opts.orchestrate, webSearch: web, verify, mode: mode || undefined })) {
         if (ev.type === 'delta') { answer += ev.text; setLive((l) => (l ? { ...l, content: answer } : l)); }
         else if (ev.type === 'status') setStatus(ev.text);
         else { model = ev.model; servedBy = ev.servedBy; if (ev.notice) setStatus(ev.notice); }
@@ -91,7 +92,7 @@ function Chat() {
     } finally {
       setSending(false);
     }
-  }, [user, sending, conversationId, messages, router, web, verify]);
+  }, [user, sending, conversationId, messages, router, web, verify, mode]);
 
   // A prompt handed over from a Studio page (?prompt=…) is sent once, in a new chat.
   useEffect(() => {
@@ -171,6 +172,16 @@ function Chat() {
           <div className="mx-auto mt-2 flex max-w-3xl gap-2 text-xs">
             <button type="button" onClick={() => setWeb(!web)} className={`rounded-full border px-3 py-1 ${web ? 'border-accent-violet text-text-primary' : 'border-border text-text-muted'}`}>🌐 Web</button>
             <button type="button" onClick={() => setVerify(!verify)} className={`rounded-full border px-3 py-1 ${verify ? 'border-accent-violet text-text-primary' : 'border-border text-text-muted'}`}>✓ Verify</button>
+            <select
+              aria-label="How ARO answers"
+              value={mode}
+              onChange={(e) => setMode(e.target.value as ChatMode | '')}
+              title={CHAT_MODES.find((m) => m.id === mode)?.hint ?? 'ARO decides how much to say'}
+              className={`rounded-full border bg-transparent px-3 py-1 ${mode ? 'border-accent-violet text-text-primary' : 'border-border text-text-muted'}`}
+            >
+              <option value="">Mode: Normal</option>
+              {CHAT_MODES.map((m) => <option key={m.id} value={m.id}>{m.label}</option>)}
+            </select>
           </div>
         </form>
       </section>

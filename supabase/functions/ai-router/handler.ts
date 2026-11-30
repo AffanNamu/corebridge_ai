@@ -68,6 +68,7 @@ import {
 } from '../_shared/web.ts';
 import { isAdmin, overview, refund } from '../_shared/entitlements.ts';
 import type { VerifiedUser } from '../_shared/firebase-auth.ts';
+import { CHAT_MODES, parseChatMode } from '../_shared/chat_modes.ts';
 import { CORS_HEADERS, jsonResponse, SSE_DONE, SSE_HEADERS, sseFrame } from '../_shared/http.ts';
 import { streamChat } from '../_shared/llm/chat_stream.ts';
 import { Capability, listModels } from '../_shared/llm/list_models.ts';
@@ -121,6 +122,18 @@ export async function handleRequest(req: Request, deps: RouterDeps): Promise<Res
       return jsonResponse({ ...(await overview(db, user.uid)), is_admin: isAdmin(user.uid, env) });
     } catch (err) {
       return errorResponse(err instanceof Error ? err.message : 'Database error', 502);
+    }
+  }
+
+  // What the user has used: today, this month and day by day (credits, requests, tokens, areas).
+  if (body?.action === 'usage') {
+    if (!db) return errorResponse("Plans aren't set up on the server yet.", 503);
+    try {
+      const days = Number.isInteger(body.days) ? body.days : 30;
+      return jsonResponse({ usage: await db.rpc('aro_user_usage', { p_user: user.uid, p_days: days }) });
+    } catch (err) {
+      console.error('usage failed:', err instanceof Error ? err.message : err);
+      return errorResponse("Couldn't load your usage. Try again shortly.", 502);
     }
   }
 
@@ -245,13 +258,18 @@ export async function handleRequest(req: Request, deps: RouterDeps): Promise<Res
     finalMessages = withSystemBlock(finalMessages, helpBlock(help, overviewData));
   }
 
+  // Chat mode (one tap in the composer): Brainstorm, Teach me or Short answers.
+  const mode = parseChatMode(body.mode);
+  if (mode) finalMessages = withSystemBlock(finalMessages, CHAT_MODES[mode].instructions);
+  const modeCap = mode ? CHAT_MODES[mode].maxTokens : undefined;
+
   // ARO: cap the answer length by plan and keep the conversation inside the context window.
   // Past 70% of the window, older messages are condensed into a summary instead of being dropped.
   let maxTokens: number | undefined;
   let trimmed = 0;
   let summarized = 0;
   if (aro) {
-    maxTokens = limits.max_output_tokens ?? DEFAULT_ARO_MAX_TOKENS;
+    maxTokens = Math.min(limits.max_output_tokens ?? DEFAULT_ARO_MAX_TOKENS, modeCap ?? Infinity);
     const webRoom = web ? WEB_CONTEXT_TOKENS : 0;
     const inputBudget = aroContextTokens(env) - maxTokens - CONTEXT_MARGIN_TOKENS - webRoom;
     const condensed = await condenseConversation(finalMessages, inputBudget, { db, userId: user.uid, endpoint: endpoints[0], fetchImpl: deps.fetchImpl });
@@ -260,6 +278,8 @@ export async function handleRequest(req: Request, deps: RouterDeps): Promise<Res
     const fit = fitToContext(finalMessages, inputBudget);
     finalMessages = fit.messages;
     trimmed = fit.droppedMessages + (fit.truncated ? 1 : 0);
+  } else if (modeCap) {
+    maxTokens = modeCap;
   }
 
   const traceId = crypto.randomUUID();

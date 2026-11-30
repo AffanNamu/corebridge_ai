@@ -54,6 +54,11 @@ ARO Code's specialist experts (`supabase/functions/_shared/experts.ts`) follow t
 (https://github.com/wshobson/agents, https://github.com/VoltAgent/awesome-claude-code-subagents). ARO's guidance and
 checklists are written for ARO; no prompts were copied.
 
+## SuperClaude-Org/SuperClaude_Framework (MIT)
+
+Chat modes (Brainstorm, Teach me, Short answers; `supabase/functions/_shared/chat_modes.ts`) follow its idea of behaviour
+modes (https://github.com/SuperClaude-Org/SuperClaude_Framework). The instructions are written for ARO; no text was copied.
+
 ## Agent Skills format (Anthropic, Apache-2.0)
 
 The `SKILL.md` layout (front matter with `name`, `description`, `license`, `metadata`; Markdown body) follows the open
