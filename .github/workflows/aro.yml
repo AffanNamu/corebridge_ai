@@ -1,0 +1,27 @@
+name: ARO
+on:
+  issue_comment:
+    types: [created]
+  pull_request_review_comment:
+    types: [created]
+  pull_request_review:
+    types: [submitted]
+  issues:
+    types: [opened, assigned]
+
+permissions:
+  contents: write
+  issues: write
+  pull-requests: write
+
+jobs:
+  aro:
+    if: contains(github.event.comment.body || github.event.review.body || github.event.issue.body || '', '@aro')
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    concurrency:
+      group: aro-${{ github.event.issue.number || github.event.pull_request.number }}
+    steps:
+      - uses: AffanNamu/corebridge_ai/integrations/github-action@master
+        with:
+          aro_api_key: ${{ secrets.ARO_API_KEY }}
