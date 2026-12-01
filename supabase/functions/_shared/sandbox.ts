@@ -8,13 +8,19 @@
 // Without SANDBOX_URL the agent's sandbox tools are not offered.
 
 export interface SandboxInput {
-  mode: 'repo' | 'python';
+  mode: 'repo' | 'python' | 'browser';
   repo_url?: string;
   files?: Record<string, string | null>;
   command?: string;
   code?: string;
   toolchains?: ('node' | 'go')[];
   timeout_seconds: number;
+  /** Browser checks: build with `setup`, serve with `serve` (listening on `port`) or from `static_dir`, open `paths`. */
+  setup?: string;
+  serve?: string;
+  static_dir?: string;
+  port?: number;
+  paths?: string[];
 }
 
 export interface SandboxResult {

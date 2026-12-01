@@ -59,6 +59,12 @@ checklists are written for ARO; no prompts were copied.
 Chat modes (Brainstorm, Teach me, Short answers; `supabase/functions/_shared/chat_modes.ts`) follow its idea of behaviour
 modes (https://github.com/SuperClaude-Org/SuperClaude_Framework). The instructions are written for ARO; no text was copied.
 
+## microsoft/playwright and playwright-mcp (Apache-2.0)
+
+Browser checks (`check_in_browser`) install Playwright for Python and its headless Chromium in the code sandbox at run
+time (https://github.com/microsoft/playwright-python, Apache-2.0); nothing of it is bundled in ARO. The idea of an
+agent checking pages in a real browser comes from https://github.com/microsoft/playwright-mcp.
+
 ## Agent Skills format (Anthropic, Apache-2.0)
 
 The `SKILL.md` layout (front matter with `name`, `description`, `license`, `metadata`; Markdown body) follows the open

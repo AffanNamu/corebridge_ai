@@ -189,6 +189,27 @@ export const SANDBOX_TOOLS: ToolDefinition[] = [
     },
   },
   {
+    name: 'check_in_browser',
+    description:
+      'Open this repository\'s web app (working branch + your staged changes) in a real headless browser and report what a ' +
+      'visitor would get: HTTP status, JavaScript and console errors, failed requests, broken images, sideways scrolling on a ' +
+      'phone, headings and visible text. Use it after changing a web front end and before committing; fix every PROBLEM it ' +
+      'reports. How to build and serve the site is worked out from package.json (Next.js, Vite, a start script or static ' +
+      'files); pass setup / serve / static_dir to override. The server must listen on 127.0.0.1 and the given port ($PORT).',
+    parameters: {
+      type: 'object',
+      properties: {
+        paths: { type: 'array', minItems: 1, maxItems: 5, items: { type: 'string', minLength: 1, maxLength: 200 }, description: 'Pages to open, e.g. ["/", "/settings"]. Default ["/"].' },
+        setup: { type: 'string', maxLength: 1000, description: 'Install and build, e.g. "npm ci && npm run build".' },
+        serve: { type: 'string', maxLength: 500, description: 'Command that serves the site on 127.0.0.1:$PORT, e.g. "npx vite preview --port 4173 --host 127.0.0.1".' },
+        static_dir: { type: 'string', maxLength: 200, description: 'Serve these built files instead of a command, e.g. "dist".' },
+        port: { type: 'integer', minimum: 1025, maximum: 65535 },
+        timeout_seconds: { type: 'integer', minimum: 60, maximum: 300 },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
     name: 'run_python',
     description: 'Run a Python 3.12 script in an isolated sandbox (no repository) and return its output. ' +
       'Use it for data processing or heavy maths that calculate cannot do.',
@@ -503,6 +524,8 @@ export class ToolRunner {
       }
       case 'sandbox_result':
         return (await this.collect(requireString(args, 'job_id'))).text;
+      case 'check_in_browser':
+        return (await this.checkInBrowser(args)).text;
       case 'read_skill': {
         const skill = skillByName(requireString(args, 'name'));
         if (!skill) return 'No skill with that name.';
@@ -630,6 +653,73 @@ export class ToolRunner {
     }
     if (files.has('go.mod')) return { command: 'go test ./...', toolchains: ['go'], label: 'go test' };
     return null;
+  }
+
+  /** How to build and serve this repository's web app, from its files (null: can't tell). */
+  async webPlan(): Promise<{ setup?: string; serve?: string; static_dir?: string; node: boolean; label: string } | null> {
+    const files = new Set((await this.loadTree()).filter((e) => e.type === 'blob').map((e) => e.path));
+    for (const [path, content] of Object.entries(this.state.pending)) content === null ? files.delete(path) : files.add(path);
+    if (files.has('package.json')) {
+      let pkg: any = {};
+      try {
+        pkg = JSON.parse((await this.currentText('package.json')) ?? '{}');
+      } catch { /* treat as no scripts */ }
+      const deps = { ...pkg.dependencies, ...pkg.devDependencies };
+      const scripts = pkg.scripts ?? {};
+      const corepack = 'corepack enable --install-directory "$HOME/.local/bin"';
+      const [install, run] = files.has('pnpm-lock.yaml')
+        ? [`${corepack} && pnpm install --frozen-lockfile`, 'pnpm run']
+        : files.has('yarn.lock')
+        ? [`${corepack} && yarn install`, 'yarn run']
+        : [files.has('package-lock.json') ? 'npm ci --no-audit --no-fund' : 'npm install --no-audit --no-fund', 'npm run'];
+      const setup = typeof scripts.build === 'string' ? `${install} && ${run} build` : install;
+      if (deps.next) {
+        const config = [...files].find((f) => /^next\.config\.[cm]?[jt]s$/.test(f));
+        const exported = config && /output\s*:\s*['"]export['"]/.test((await this.currentText(config)) ?? '');
+        return exported
+          ? { setup, static_dir: 'out', node: true, label: 'Next.js (static export)' }
+          : { setup, serve: 'npx next start -p "$PORT" -H 127.0.0.1', node: true, label: 'Next.js' };
+      }
+      if (deps.vite) return { setup, serve: 'npx vite preview --port "$PORT" --strictPort --host 127.0.0.1', node: true, label: 'Vite' };
+      if (typeof scripts.start === 'string') return { setup, serve: `${run} start`, node: true, label: `${run} start` };
+      const out = ['dist', 'build', 'out', 'public'].find((d) => [...files].some((f) => f.startsWith(`${d}/`)));
+      return { setup, static_dir: out ?? 'dist', node: true, label: `static files in ${out ?? 'dist'}` };
+    }
+    for (const dir of ['', 'docs/', 'public/', 'site/']) {
+      if (files.has(`${dir}index.html`)) return { static_dir: dir.replace(/\/$/, '') || '.', node: false, label: `static files${dir ? ` in ${dir}` : ''}` };
+    }
+    return null;
+  }
+
+  private async checkInBrowser(args: Record<string, unknown>): Promise<SandboxRun> {
+    if (!this.sandbox?.env('SANDBOX_URL')?.trim()) throw new Error('Browser checks need the serverless sandbox, which is not set up here.');
+    const files = { ...this.state.pending };
+    if (Object.values(files).reduce((n, c) => n + (c?.length ?? 0), 0) > MAX_SANDBOX_FILE_BYTES) {
+      throw new Error('The staged changes are too large to send to the sandbox (6 MB max). Commit some first.');
+    }
+    const custom = optionalString(args.setup) !== undefined || optionalString(args.serve) !== undefined || optionalString(args.static_dir) !== undefined;
+    const plan = custom ? null : await this.webPlan();
+    if (!custom && !plan) {
+      throw new Error("Couldn't tell how to run this site (no package.json or index.html). Pass setup and serve, or static_dir.");
+    }
+    const setup = optionalString(args.setup) ?? plan?.setup;
+    const serve = optionalString(args.serve) ?? (custom ? undefined : plan?.serve);
+    const staticDir = optionalString(args.static_dir) ?? (custom ? undefined : plan?.static_dir);
+    if (staticDir !== undefined && staticDir !== '.') safePath(staticDir);
+    const node = (plan?.node ?? false) || toolchainsFor(`${setup ?? ''} ${serve ?? ''}`).includes('node');
+    if (plan) this.emit({ type: 'status', text: `Opening the site in a browser (${plan.label})…` });
+    return await this.runSandboxJob({
+      mode: 'browser',
+      repo_url: await this.github.tarballUrl(this.readRef),
+      files,
+      setup,
+      serve,
+      static_dir: staticDir,
+      port: optionalInt(args.port) ?? 4173,
+      paths: Array.isArray(args.paths) && args.paths.length ? (args.paths as string[]) : ['/'],
+      toolchains: node ? ['node'] : [],
+      timeout_seconds: optionalInt(args.timeout_seconds) ?? 280,
+    }, 'The browser check');
   }
 
   /** Every text file of the working branch (downloaded once per request) with the staged edits applied. */

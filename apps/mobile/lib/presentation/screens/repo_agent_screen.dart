@@ -831,6 +831,7 @@ class _TimelineTile extends StatelessWidget {
     'set_plan': ('Updated plan', Icons.checklist_rounded),
     'web_search': ('Searched the web', Icons.travel_explore_rounded),
     'lookup_docs': ('Checked the docs', Icons.menu_book_rounded),
+    'check_in_browser': ('Checked in a browser', Icons.web_rounded),
     'read_webpage': ('Read', Icons.public_rounded),
     'calculate': ('Calculated', Icons.calculate_outlined),
     'date_math': ('Worked out dates', Icons.event_outlined),

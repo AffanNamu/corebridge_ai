@@ -69,6 +69,7 @@ export const EXPERTS: Expert[] = [
       'Only NEXT_PUBLIC_ / VITE_ variables reach the browser: never put secrets in them.',
       'Type props (no `any`); reuse the project\'s components and styles.',
       'Accessible markup: real buttons and links, labels for inputs, alt text for images.',
+      'Before committing UI changes, open the pages with check_in_browser (if you have it) and fix every PROBLEM it reports.',
     ],
     review: [
       'Effects with missing dependencies or no cleanup (stale data, loops, leaks).',
