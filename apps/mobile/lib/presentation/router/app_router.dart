@@ -28,6 +28,7 @@ import '../screens/projects_screen.dart';
 import '../../domain/entities/aro_asset.dart';
 import '../screens/prompt_library_screen.dart';
 import '../screens/aro_github_screen.dart';
+import '../screens/background_tasks_screen.dart';
 import '../screens/connected_tools_screen.dart';
 import '../screens/settings_screen.dart';
 import '../screens/usage_stats_screen.dart';
@@ -68,6 +69,11 @@ final routerProvider = Provider<GoRouter>((ref) {
           GoRoute(path: '/home', redirect: (context, state) => '/chat'),
           GoRoute(path: '/chat', builder: (context, state) => const ChatScreen()),
           GoRoute(path: '/code', builder: (context, state) => const CodeScreen()),
+          // Background tasks for the repo passed as `extra` (from ARO Code); the repo list otherwise.
+          GoRoute(
+            path: '/code/background',
+            builder: (context, state) => state.extra is GitHubRepo ? BackgroundTasksScreen(repo: state.extra as GitHubRepo) : const CodeScreen(),
+          ),
           // Pushed from CodeScreen with the chosen repo as `extra`; falls back
           // to the repo list if opened without one (e.g. after a restart).
           GoRoute(

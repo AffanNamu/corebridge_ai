@@ -48,6 +48,13 @@ jobs:
 
 Then write `@aro fix the crash when the cart is empty` on an issue.
 
+## Background tasks from the ARO app
+
+In ARO Code, the 🚀 **Background tasks** button starts tasks without writing the issue yourself. The app opens an issue titled
+`[ARO] …` whose body calls `@aro`, and this action does the work. Several tasks run at once, each on its own branch, and the
+app shows their progress and pull requests and lets you answer ARO's questions. Your GitHub token needs **Issues: Read and
+write** (and **Workflows: Read and write** if you want the app to add this workflow for you).
+
 ## Inputs
 
 | Input | Default | What it does |

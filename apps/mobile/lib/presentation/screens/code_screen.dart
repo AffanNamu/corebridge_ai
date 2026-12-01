@@ -258,7 +258,8 @@ class _ConnectGitHubCardState extends State<_ConnectGitHubCard> {
     const steps = [
       'Open GitHub → Fine-grained token (button below).',
       'Repository access: choose the repos ARO may work on.',
-      'Permissions: Contents → Read and write, Pull requests → Read and write. Optional: Actions → Read (lets ARO see CI results).',
+      'Permissions: Contents → Read and write, Pull requests → Read and write. Optional: Actions → Read (lets ARO see CI results); '
+      'Issues → Read and write and Workflows → Read and write (for background tasks).',
       'Generate the token, copy it, and paste it here.',
     ];
     return ListView(

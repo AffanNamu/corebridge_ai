@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_markdown/flutter_markdown.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/di/providers.dart';
@@ -533,6 +534,11 @@ class _RepoAgentScreenState extends ConsumerState<RepoAgentScreen> {
         ),
         actions: [
           if (_context != null) _ContextMeter(value: _context!),
+          IconButton(
+            icon: const Icon(Icons.rocket_launch_outlined),
+            tooltip: 'Background tasks',
+            onPressed: () => context.push('/code/background', extra: widget.repo),
+          ),
           IconButton(icon: const Icon(Icons.history_rounded), tooltip: 'Past tasks', onPressed: _showSessions),
           IconButton(icon: const Icon(Icons.add_rounded), tooltip: 'New task', onPressed: _running ? null : _newSession),
         ],
