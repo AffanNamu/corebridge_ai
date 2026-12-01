@@ -131,6 +131,7 @@ export async function resolveAro(
   requested: string | undefined,
   messages: ChatMessage[],
   env: Env,
+  admin = false,
 ): Promise<AroResolution> {
   if (!db) {
     throw new ProviderError("ARO plans aren't set up on the server yet (Supabase database secrets are missing).", 503, false);
@@ -149,14 +150,17 @@ export async function resolveAro(
 
   let aroModel: AroModelId = route.model;
   let notice: string | undefined;
-  let auth = await authorize(db, userId, aroModel);
+  // Admins: no plan check or daily request count (the request is still counted for the stats).
+  const check = (model: AroModelId) =>
+    admin ? db.rpc<Authorization>('aro_admin_authorize', { p_user: userId, p_model: model }) : authorize(db, userId, model);
+  let auth = await check(aroModel);
 
   // Auto never blocks the user: if the specialist isn't available to them,
   // ARO 1.5 answers and the app explains why.
   if (!auth.allowed && auto && aroModel !== 'aro-1.5' && !images) {
     notice = `${denialMessage(auth, aroName(aroModel))} ARO 1.5's general capability answered instead.`;
     aroModel = 'aro-1.5';
-    auth = await authorize(db, userId, aroModel);
+    auth = await check(aroModel);
   }
   if (!auth.allowed) {
     if (images && auth.reason === 'model_unavailable') {

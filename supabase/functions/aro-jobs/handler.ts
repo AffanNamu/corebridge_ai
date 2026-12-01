@@ -19,7 +19,8 @@
 // lease (see runner.ts). Watching a plan (plan_get) or the tick moves them on.
 
 import { aroEndpoints } from '../_shared/aro.ts';
-import { gate, logUsage } from '../_shared/cost.ts';
+import { gate, GateError, logUsage } from '../_shared/cost.ts';
+import { isAdmin } from '../_shared/entitlements.ts';
 import type { Db } from '../_shared/db.ts';
 import { dbFromEnv } from '../_shared/db.ts';
 import type { VerifiedUser } from '../_shared/firebase-auth.ts';
@@ -133,7 +134,7 @@ export async function handleRequest(req: Request, deps: JobsDeps): Promise<Respo
       }
       case 'plan_approve': {
         const planId = uuid(body.plan_id, 'plan id');
-        const limits = await gate(db, uid, true);
+        const limits = await gate(db, uid, true, isAdmin(uid, env));
         if (!limits.allowed) {
           return errorResponse(limits.reason === 'budget_exceeded'
             ? "ARO's daily budget is used up. Try again tomorrow."
@@ -154,7 +155,7 @@ export async function handleRequest(req: Request, deps: JobsDeps): Promise<Respo
         const problem = engine.validate(input);
         if (problem) throw new BadRequest(problem);
         if (body.project_id) uuid(body.project_id, 'project id');
-        const limits = await gate(db, uid, true);
+        const limits = await gate(db, uid, true, isAdmin(uid, env));
         if (!limits.allowed) return errorResponse('Too many requests right now. Try again in a minute.', 429);
         const title = typeof body.title === 'string' && body.title.trim() ? body.title.trim().slice(0, 200) : undefined;
         const out = await db.rpc<any>('aro_job_plan_create', {
@@ -174,7 +175,7 @@ export async function handleRequest(req: Request, deps: JobsDeps): Promise<Respo
         const input = body.input && typeof body.input === 'object' ? body.input : {};
         const problem = validateReleaseKit(input);
         if (problem) throw new BadRequest(problem);
-        const limits = await gate(db, uid, true);
+        const limits = await gate(db, uid, true, isAdmin(uid, env));
         if (!limits.allowed) return errorResponse('Too many requests right now. Try again in a minute.', 429);
         const kit = releaseKit(input);
         const project = await db.rpc<any>('aro_project_save', {
@@ -191,7 +192,7 @@ export async function handleRequest(req: Request, deps: JobsDeps): Promise<Respo
         return result(out?.plan ? { ...out, project: project.project } : out);
       }
       case 'refresh_derived': {
-        const limits = await gate(db, uid, true);
+        const limits = await gate(db, uid, true, isAdmin(uid, env));
         if (!limits.allowed) return errorResponse('Too many requests right now. Try again in a minute.', 429);
         const out = await db.rpc<any>('aro_job_refresh_derived', { p_user: uid, p_asset: uuid(body.asset_id, 'asset id') });
         if (out?.plan) kick(out.plan.jobs ?? []);
@@ -219,6 +220,12 @@ export async function handleRequest(req: Request, deps: JobsDeps): Promise<Respo
     }
   } catch (err) {
     if (err instanceof BadRequest) return errorResponse(err.message, 400);
+    // Rate limits, ARO's daily budget or the plan's token allowance: say which, and when to try again.
+    if (err instanceof GateError) {
+      const res = errorResponse(err.message, 429);
+      if (err.gate.retry_after_s) res.headers.set('retry-after', String(err.gate.retry_after_s));
+      return res;
+    }
     console.error('aro-jobs failed:', err instanceof Error ? err.message : err);
     return errorResponse('Something went wrong. Try again.', 500);
   }

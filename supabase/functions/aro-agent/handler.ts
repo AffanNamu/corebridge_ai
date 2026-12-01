@@ -233,10 +233,10 @@ export async function handleRequest(req: Request, deps: AgentDeps): Promise<Resp
       // app says why. One request per run.
       const routing = [{ role: 'user' as const, content: message || 'continue' }];
       try {
-        aro = await resolveAro(db, user.uid, 'aro-code', routing, env);
+        aro = await resolveAro(db, user.uid, 'aro-code', routing, env, limits.admin === true);
       } catch (err) {
         if (!(err instanceof ProviderError) || ![402, 429, 503].includes(err.status) || !db) throw err;
-        aro = await resolveAro(db, user.uid, 'aro-1.5', routing, env);
+        aro = await resolveAro(db, user.uid, 'aro-1.5', routing, env, limits.admin === true);
         aroNotice = `${err.message} ARO 1.5 is working on this with its general capability instead.`;
       }
       endpoints = aro.endpoints;
@@ -332,11 +332,29 @@ export async function handleRequest(req: Request, deps: AgentDeps): Promise<Resp
     maxTokens: limits.agent_max_tokens ?? DEFAULT_MAX_RUN_TOKENS,
     turnTokens,
     // ARO's window is small: keep the transcript inside it (~3 characters per token).
-    transcriptChars: aro ? Math.max(20_000, (aroContextTokens(env) - (turnTokens ?? 0) - AGENT_PROMPT_TOKENS) * 3) : undefined,
+    transcriptChars: aro
+      ? Math.max(20_000, (Math.min(aroContextTokens(env), limits.context_tokens ?? Infinity) - (turnTokens ?? 0) - AGENT_PROMPT_TOKENS) * 3)
+      : undefined,
   };
   const traceId = crypto.randomUUID();
   const log = (event: Omit<UsageEvent, 'traceId' | 'userId' | 'surface' | 'provider' | 'aroModel'>) =>
     logUsage(db, { ...event, traceId, userId: user.uid, surface: 'agent', provider: body.provider, aroModel: aro?.aroModel }, env, deps.fetchImpl);
+
+  // ARO Code tasks running at once (the plan's cap; admins have none): a slot until this request ends.
+  let lease: string | undefined;
+  if (db && !limits.admin && limits.max_concurrent_agents) {
+    const slot = await db.rpc<{ ok: boolean; lease?: string; active: number; max: number } | null>('aro_agent_lease_acquire', {
+      p_user: user.uid, p_max: limits.max_concurrent_agents, p_seconds: Math.ceil(budgetMs / 1000) + 120,
+    }).catch(() => null);
+    if (slot && !slot.ok) {
+      return errorResponse(
+        `You already have ${slot.active} ARO Code task${slot.active === 1 ? '' : 's'} running (your plan allows ${slot.max} at once). ` +
+          'Wait for one to finish, then try again.',
+        429,
+      );
+    }
+    lease = slot?.lease;
+  }
 
   const stream = new ReadableStream<Uint8Array>({
     async start(controller) {
@@ -399,6 +417,7 @@ export async function handleRequest(req: Request, deps: AgentDeps): Promise<Resp
         send({ type: 'done', status });
         controller.enqueue(SSE_DONE);
         controller.close();
+        if (lease) await db!.rpc('aro_agent_lease_release', { p_lease: lease }).catch(() => {});
       }
     },
   });

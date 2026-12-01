@@ -137,7 +137,13 @@ class _PlanScreenState extends ConsumerState<PlanScreen> {
     final usage = !available
         ? 'Coming soon'
         : included
-            ? (limit == null ? 'Unlimited today · $used used' : '$used of $limit used today')
+            ? (limit == null
+                ? (_data?['is_admin'] == true
+                    ? 'Unlimited (admin) · $used used today'
+                    : _data?['allowance'] is Map
+                        ? '$used used today · uses your token allowance'
+                        : 'Unlimited today · $used used')
+                : '$used of $limit used today')
             : (model['credit_cost'] as num? ?? 0) > 0
                 ? 'Not in your plan · ${model['credit_cost']} credits per request'
                 : 'Not in your plan';

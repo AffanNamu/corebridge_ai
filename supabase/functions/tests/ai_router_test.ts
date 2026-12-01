@@ -78,7 +78,7 @@ Deno.test({ name: 'ARO streams from the ARO server with its system prompt and me
   assertEquals(out[0].meta.servedBy, 'aro');
   assertEquals(out[0].meta.model, 'aro-1.5');
   assertEquals(out[0].meta.aroModel, 'aro-1.5');
-  assertEquals(out[0].meta.usage, { plan: 'free', via: 'plan', limit: 50, remaining: 49, credits: null });
+  assertEquals(out[0].meta.usage, { plan: 'free', via: 'plan', limit: null, remaining: null, credits: null }); // Free: tokens, not a request count
   assertEquals(out[1], { thinking: 'hmm' });
   assertEquals(out.slice(2), [{ delta: 'Hello' }, { delta: ' world' }, '[DONE]']);
   assertEquals(sentBody.messages[0].role, 'system');

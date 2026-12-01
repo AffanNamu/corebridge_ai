@@ -118,7 +118,8 @@ Deno.test({ name: 'overview lists plan, credits and per-model access for the app
   assertEquals(o.plan.id, 'free');
   assertEquals(o.credits, 0);
   const byId = Object.fromEntries(o.models.map((m: any) => [m.id, m]));
-  assertEquals([byId['aro-1.5'].included, byId['aro-1.5'].daily_limit, byId['aro-1.5'].used_today], [true, 50, 1]);
+  // Free is limited by its token allowance, not a number of requests.
+  assertEquals([byId['aro-1.5'].included, byId['aro-1.5'].daily_limit, byId['aro-1.5'].used_today], [true, null, 1]);
   assertEquals(byId['aro-code'].included, false);
   assertEquals(o.plans.map((p: any) => p.id), ['free', 'pro', 'premium']);
   assertEquals(o.plans[1].models['aro-code'], 200);

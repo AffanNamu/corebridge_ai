@@ -211,15 +211,16 @@ Deno.test({ name: '"Only my documents": no model call and no charge when nothing
   assertStringIncludes(n.answer, "I couldn't find anything about this in your Knowledge Base (1 document searched)");
   assertEquals(none.bodies.length, 0);
   assertEquals(n.meta.servedBy, 'knowledge');
-  // Both refused requests were given back: the allowance shown is the same each time.
-  assertEquals(n.meta.usage.remaining, e.meta.usage.remaining);
+  // Both refused requests were given back: nothing is counted.
+  const counted = async () => (await db.sql<{ requests: number }>(`select coalesce(sum(requests), 0)::int as requests from aro_usage_daily where user_id = 'u1'`))[0].requests;
+  assertEquals(await counted(), 0);
 
   const hit = fakeAro('Use 25 kg of NPK fertiliser per hectare [K1].');
   const h = await ask(db, 'u1', 'How much NPK fertiliser per hectare?', hit, { knowledge: 'strict' });
   assertStringIncludes(hit.chats()[0].messages[0].content, 'answer ONLY from the passages below');
   assert(!h.answer.includes('Citation check'));
   const next = await ask(db, 'u1', 'How much NPK fertiliser per hectare?', fakeAro('25 kg [K1].'), { knowledge: 'strict' });
-  assertEquals(next.meta.usage.remaining, h.meta.usage.remaining - 1, 'answered requests are counted');
+  assertEquals(await counted(), 2, 'answered requests are counted');
 } });
 
 Deno.test({ name: 'memory in chat: nothing without consent; remember, use, extract and forget once it is on', ...pg, fn: async () => {

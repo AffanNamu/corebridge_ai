@@ -75,6 +75,20 @@ When a cap is hit, the run **pauses** and the user can tap *Continue*. That star
 - **Agent:** old tool output is shortened. For ARO, the transcript is cut to fit its 32k window, dropping the oldest exchanges first, then shortening the largest file reads.
 - **Chat:** ARO conversations are fitted to `ARO_CONTEXT_TOKENS` minus the answer budget. The newest messages are kept; if the last message alone is too long, its middle is removed. The meta frame reports `trimmed` when that happens.
 
+**Token allowances (migration `20261207000000_aro_token_allowance`).** Plans can cap ARO tokens instead of counting requests:
+
+| Free | Allowance |
+|---|---|
+| Every 3 hours (the window starts with the first message and refreshes 3 hours later) | 1.5M input, 0.5M output, 2M total |
+| Per UTC day | 8M |
+| Per calendar month | 60M |
+| ARO Code tasks at once | 2 |
+| Context window | 128K (capped by the model's own window: ARO 1.5 serves 32K today) |
+
+Free has no daily request count on its models any more; per-answer length is 4,096 tokens, and long answers continue automatically. Only ARO's own models count: chats with the user's own Claude, ChatGPT, Gemini or Qwen key, and cached answers, are free. Tokens are counted by a trigger on `aro_usage_events`; `aro_token_check` runs before each ARO request (chat, ARO Code, jobs). When a cap is reached, the user is told which one and when it refreshes (HTTP 429 with `retry-after`). The Usage page shows the three meters. Pro and Premium have no token caps yet (set the columns on `aro_plans` to add them). The per-minute and per-hour request limits stay as spam protection.
+
+**Admins (`ADMIN_UIDS`) have no limits:** no rate limits, no budget stop, no token allowance, no daily request counts (`aro_admin_authorize`; requests are still counted for the stats), no cap on ARO Code tasks at once, the model's full context window, and long answers continue for up to 20 rounds.
+
 **Answer length.** ARO's `max_tokens` comes from `aro_plans.max_output_tokens`: Free 1,024, Pro 4,096, Premium 8,192. This cap is per model call, not per answer. When an answer reaches it (the provider reports `length`, `max_tokens` or `MAX_TOKENS`), ai-router asks the same model to continue from the last word and streams the continuation into the same message, up to 4 more times (`CONTINUE_ROUNDS`) and only within 100 s of the request. So a Free answer can be about 5,000 tokens long. Past that, the answer ends with "Say **continue** to get the rest." instead of stopping mid-sentence. The **Short answers** mode never continues. The extra calls count as one request toward the plan's daily limits.
 
 **Rate limits.** These apply to every provider, so a single user can't flood the functions:

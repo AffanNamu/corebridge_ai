@@ -193,8 +193,11 @@ class AiRouterClient {
   Future<Map<String, dynamic>> overview() => _action({'action': 'overview'});
 
   /// What the user has used: today, this month and day by day (ai-router action "usage").
-  Future<Map<String, dynamic>> usage({int days = 30}) async =>
-      Map<String, dynamic>.from((await _action({'action': 'usage', 'days': days}))['usage'] as Map? ?? const {});
+  /// Also carries `allowance` (the plan's token allowance now) and `is_admin` (no limits).
+  Future<Map<String, dynamic>> usage({int days = 30}) async {
+    final out = await _action({'action': 'usage', 'days': days});
+    return {...Map<String, dynamic>.from(out['usage'] as Map? ?? const {}), 'allowance': out['allowance'], 'is_admin': out['is_admin'] == true};
+  }
 
   Future<Map<String, dynamic>> _action(Map<String, dynamic> payload) async {
     if (supabaseFunctionsBaseUrl.trim().isEmpty) {

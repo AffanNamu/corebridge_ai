@@ -56,6 +56,7 @@ class _UsageStatsScreenState extends ConsumerState<UsageStatsScreen> {
               child: ListView(
                 padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
                 children: [
+                  _allowance(usage),
                   ..._todayMeters(),
                   const SizedBox(height: 12),
                   Row(children: [
@@ -80,6 +81,53 @@ class _UsageStatsScreenState extends ConsumerState<UsageStatsScreen> {
         ],
       ),
     );
+  }
+
+  /// The plan's ARO token allowance: the 3-hour window, today and this month (admins: unlimited).
+  Widget _allowance(Map<String, dynamic> usage) {
+    if (usage['is_admin'] == true) {
+      return _section('ARO tokens', const Text('Unlimited: you are an admin, so no token, request or speed limits apply.',
+          style: TextStyle(color: AppColors.textSecondary)));
+    }
+    final a = _map(usage['allowance']);
+    final w = _map(a['window']);
+    if (w['total_limit'] == null && _map(a['day'])['limit'] == null && _map(a['month'])['limit'] == null) return const SizedBox.shrink();
+    final resets = DateTime.tryParse('${w['resets_at'] ?? ''}')?.toLocal();
+    final hours = _int(w['hours']) == 0 ? 3 : _int(w['hours']);
+    final windowUsed = _int(w['input_used']) + _int(w['output_used']);
+    return _section('ARO tokens', Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      if (a['allowed'] == false)
+        Padding(
+          padding: const EdgeInsets.only(bottom: 8),
+          child: Text(
+            'Used up. ${a['resets_at'] != null ? 'Refreshes at ${DateFormat.MMMd().add_jm().format(DateTime.parse('${a['resets_at']}').toLocal())}.' : ''}',
+            style: const TextStyle(color: AppColors.warning, fontWeight: FontWeight.w600),
+          ),
+        ),
+      if (w['total_limit'] != null)
+        _TokenMeter(
+          label: 'This $hours-hour window',
+          used: windowUsed,
+          limit: _int(w['total_limit']),
+          note: resets == null
+              ? 'Starts with your next message'
+              : 'Refreshes at ${DateFormat.jm().format(resets)} · ${_compact(_int(w['input_used']))} in, ${_compact(_int(w['output_used']))} out',
+        ),
+      if (_map(a['day'])['limit'] != null)
+        _TokenMeter(label: "Today's tokens", used: _int(_map(a['day'])['used']), limit: _int(_map(a['day'])['limit']), note: 'Refreshes at midnight UTC'),
+      if (_map(a['month'])['limit'] != null)
+        _TokenMeter(label: "This month's tokens", used: _int(_map(a['month'])['used']), limit: _int(_map(a['month'])['limit']), note: 'Refreshes on the 1st'),
+      if (a['max_concurrent_agents'] != null)
+        Padding(
+          padding: const EdgeInsets.only(top: 6),
+          child: Text('Up to ${a['max_concurrent_agents']} ARO Code tasks at once.', style: const TextStyle(color: AppColors.textMuted, fontSize: 12)),
+        ),
+      const Padding(
+        padding: EdgeInsets.only(top: 4),
+        child: Text('Only ARO models count. Chats with your own Claude, ChatGPT, Gemini or Qwen key are free here.',
+            style: TextStyle(color: AppColors.textMuted, fontSize: 12)),
+      ),
+    ]));
   }
 
   /// Today's requests against each daily limit (from the plan), as meters.
@@ -190,6 +238,35 @@ class _Meter extends StatelessWidget {
         child: LinearProgressIndicator(value: share, minHeight: 8, color: color, backgroundColor: AppColors.surfaceRaised),
       ),
     ]);
+  }
+}
+
+class _TokenMeter extends StatelessWidget {
+  final String label;
+  final int used;
+  final int limit;
+  final String note;
+  const _TokenMeter({required this.label, required this.used, required this.limit, required this.note});
+
+  @override
+  Widget build(BuildContext context) {
+    final share = limit <= 0 ? 0.0 : (used / limit).clamp(0.0, 1.0);
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Row(children: [
+          Expanded(child: Text(label, style: const TextStyle(color: AppColors.textSecondary))),
+          Text('${_compact(used)} of ${_compact(limit)}', style: TextStyle(color: share >= 1 ? AppColors.warning : AppColors.textSecondary, fontSize: 13)),
+        ]),
+        const SizedBox(height: 4),
+        ClipRRect(
+          borderRadius: BorderRadius.circular(4),
+          child: LinearProgressIndicator(value: share, minHeight: 8, color: share >= 1 ? AppColors.warning : AppColors.accentBlue, backgroundColor: AppColors.surfaceRaised),
+        ),
+        const SizedBox(height: 2),
+        Text(note, style: const TextStyle(color: AppColors.textMuted, fontSize: 11)),
+      ]),
+    );
   }
 }
 

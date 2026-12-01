@@ -121,7 +121,12 @@ export async function handleRequest(req: Request, deps: RouterDeps): Promise<Res
   if (body?.action === 'overview') {
     if (!db) return errorResponse("Plans aren't set up on the server yet.", 503);
     try {
-      return jsonResponse({ ...(await overview(db, user.uid)), is_admin: isAdmin(user.uid, env) });
+      const admin = isAdmin(user.uid, env);
+      const [data, allowance] = await Promise.all([
+        overview(db, user.uid),
+        admin ? Promise.resolve(null) : db.rpc('aro_token_check', { p_user: user.uid }).catch(() => null),
+      ]);
+      return jsonResponse({ ...(data as Record<string, unknown>), allowance, is_admin: admin });
     } catch (err) {
       return errorResponse(err instanceof Error ? err.message : 'Database error', 502);
     }
@@ -132,7 +137,12 @@ export async function handleRequest(req: Request, deps: RouterDeps): Promise<Res
     if (!db) return errorResponse("Plans aren't set up on the server yet.", 503);
     try {
       const days = Number.isInteger(body.days) ? body.days : 30;
-      return jsonResponse({ usage: await db.rpc('aro_user_usage', { p_user: user.uid, p_days: days }) });
+      const admin = isAdmin(user.uid, env);
+      const [usage, allowance] = await Promise.all([
+        db.rpc('aro_user_usage', { p_user: user.uid, p_days: days }),
+        admin ? Promise.resolve(null) : db.rpc('aro_token_check', { p_user: user.uid }).catch(() => null),
+      ]);
+      return jsonResponse({ usage, allowance, is_admin: admin });
     } catch (err) {
       console.error('usage failed:', err instanceof Error ? err.message : err);
       return errorResponse("Couldn't load your usage. Try again shortly.", 502);
@@ -173,7 +183,7 @@ export async function handleRequest(req: Request, deps: RouterDeps): Promise<Res
   let aro: AroResolution | undefined;
   try {
     if (provider === 'aro') {
-      aro = await resolveAro(db, user.uid, body.model, messages, env);
+      aro = await resolveAro(db, user.uid, body.model, messages, env, limits.admin === true);
       endpoints = aro.endpoints;
     } else {
       endpoints = resolveEndpoints(provider, body.model, body.apiKey, 'chat', env);
@@ -274,7 +284,9 @@ export async function handleRequest(req: Request, deps: RouterDeps): Promise<Res
   if (aro) {
     maxTokens = Math.min(limits.max_output_tokens ?? DEFAULT_ARO_MAX_TOKENS, modeCap ?? Infinity);
     const webRoom = web ? WEB_CONTEXT_TOKENS : 0;
-    const inputBudget = aroContextTokens(env) - maxTokens - CONTEXT_MARGIN_TOKENS - webRoom;
+    // The model's window, or the plan's cap if smaller.
+    const windowTokens = Math.min(aroContextTokens(env), limits.context_tokens ?? Infinity);
+    const inputBudget = windowTokens - maxTokens - CONTEXT_MARGIN_TOKENS - webRoom;
     aroInputBudget = inputBudget;
     const condensed = await condenseConversation(finalMessages, inputBudget, { db, userId: user.uid, endpoint: endpoints[0], fetchImpl: deps.fetchImpl });
     finalMessages = condensed.messages;
@@ -400,7 +412,7 @@ export async function handleRequest(req: Request, deps: RouterDeps): Promise<Res
           maxTokens,
           onText: (text) => { if (answer.length <= MAX_REVIEWED_ANSWER_CHARS) answer += text; },
           // Long answers continue automatically instead of stopping mid-sentence ("Short answers" mode stays short).
-          continueRounds: mode === 'short' ? 0 : CONTINUE_ROUNDS,
+          continueRounds: mode === 'short' ? 0 : limits.admin ? ADMIN_CONTINUE_ROUNDS : CONTINUE_ROUNDS,
           fit: aroInputBudget ? (m) => fitToContext(m, aroInputBudget!).messages : undefined,
           deadline: started + CONTINUE_DEADLINE_MS,
         });
@@ -539,6 +551,8 @@ export interface StreamOptions {
 
 /** Long answers continue automatically for this many extra rounds. */
 export const CONTINUE_ROUNDS = 4;
+/** Admins: as many rounds as fit in the request's time. */
+export const ADMIN_CONTINUE_ROUNDS = 20;
 /** How much of the answer so far a continuation request shows the model (its tail). */
 const CONTINUE_TAIL_CHARS = 12_000;
 export const CONTINUE_PROMPT = 'Your previous answer was cut off by the length limit. Continue it exactly from where it stopped: ' +

@@ -9,7 +9,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 class FakeRouter extends AiRouterClient {
-  FakeRouter() : super('https://functions.example');
+  final bool admin;
+  FakeRouter({this.admin = false}) : super('https://functions.example');
 
   @override
   Future<Map<String, dynamic>> usage({int days = 30}) async => {
@@ -24,6 +25,16 @@ class FakeRouter extends AiRouterClient {
           {'model_id': 'aro-code', 'name': 'ARO 1.5 · Code', 'requests': 8, 'credits': 12},
         ],
         'jobs': {'completed': 3, 'credits': 4},
+        'is_admin': admin,
+        'allowance': admin
+            ? null
+            : {
+                'allowed': true,
+                'max_concurrent_agents': 2,
+                'window': {'hours': 3, 'input_used': 300000, 'output_used': 200000, 'total_limit': 2000000, 'resets_at': '2026-12-01T18:00:00Z'},
+                'day': {'used': 1200000, 'limit': 8000000},
+                'month': {'used': 9000000, 'limit': 60000000},
+              },
         'ledger': [
           {'delta': -6, 'reason': 'usage', 'model_id': 'aro-code', 'at': '2026-11-30T10:00:00Z'},
           {'delta': 20, 'reason': 'purchase', 'model_id': null, 'at': '2026-11-29T09:00:00Z'},
@@ -66,6 +77,27 @@ void main() {
     expect(find.text('Balance: 14 credits'), findsOneWidget);
     expect(find.text('+20'), findsOneWidget);
     expect(find.text('Used · aro-code'), findsOneWidget);
+    // Token allowance: the 3-hour window, today, this month.
+    expect(find.text('ARO tokens'), findsOneWidget);
+    expect(find.text('This 3-hour window'), findsOneWidget);
+    expect(find.text('500.0k of 2.0M'), findsOneWidget);
+    expect(find.text('1.2M of 8.0M'), findsOneWidget);
+    expect(find.text('9.0M of 60.0M'), findsOneWidget);
+    expect(find.text('Up to 2 ARO Code tasks at once.'), findsOneWidget);
+  });
+
+  testWidgets('admins see that no limits apply', (tester) async {
+    tester.view.physicalSize = const Size(900, 3000);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(ProviderScope(
+      overrides: [aiRouterClientProvider.overrideWithValue(FakeRouter(admin: true))],
+      child: MaterialApp(theme: AppTheme.dark(), home: const UsageStatsScreen()),
+    ));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(find.textContaining('Unlimited: you are an admin'), findsOneWidget);
+    expect(find.text('This 3-hour window'), findsNothing);
   });
 
   testWidgets('chat Mode chip: pick a mode, then back to Normal; hidden in ARO Code', (tester) async {

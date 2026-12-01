@@ -161,7 +161,7 @@ Deno.test({ name: "ARO answers are capped by the plan's max_output_tokens and us
   const db = await testDb();
   const server = aroServer();
   await frames(await chat(ask('hi', { cache: false }), { verify, db, fetchImpl: server.fetchImpl, env: ARO_ENV }));
-  assertEquals(server.bodies[0].max_tokens, 1024); // Free
+  assertEquals(server.bodies[0].max_tokens, 4096); // Free (long answers continue automatically)
   assertEquals(server.bodies[0].stream_options, { include_usage: true });
 
   await db.rpc('aro_admin_upsert_plan', { p_admin: 'admin', p_plan: { id: 'free', max_output_tokens: 300 } });
@@ -179,7 +179,7 @@ Deno.test({ name: "long chats are fitted to ARO's context window, newest message
   }
   messages.push({ role: 'user', content: 'latest question' });
   const out = await frames(await chat(post('ai-router', { provider: 'aro', model: 'aro-1.5', messages }), {
-    verify, db, fetchImpl: server.fetchImpl, env: env({ ARO_MODEL_BASE_URL: 'https://aro.example/v1', ARO_CONTEXT_TOKENS: '16384' }),
+    verify, db, fetchImpl: server.fetchImpl, env: env({ ARO_MODEL_BASE_URL: 'https://aro.example/v1', ARO_CONTEXT_TOKENS: '20000' }),
   }));
   // Past 70% of the window the oldest messages are first condensed into a summary (one extra call),
   // then whatever still doesn't fit is trimmed.
@@ -191,7 +191,7 @@ Deno.test({ name: "long chats are fitted to ARO's context window, newest message
   assertEquals(sent.at(-1)!.content, 'latest question');
   assertEquals(sent[1].role, 'user', 'never starts with an assistant turn');
   const tokens = sent.reduce((s, m) => s + estimateTokens(m.content), 0);
-  assert(tokens <= 16384 - 1024 - 256, `sent ${tokens} tokens`);
+  assert(tokens <= 20000 - 4096 - 256, `sent ${tokens} tokens`);
   // The summary made room, so nothing had to be dropped.
   assertEquals(out[0].meta.trimmed, undefined);
 } });

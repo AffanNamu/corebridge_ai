@@ -16,10 +16,19 @@ type Env = (name: string) => string | undefined;
 
 export interface GateResult {
   allowed: boolean;
-  reason?: 'rate_limited' | 'budget_exceeded';
+  reason?: 'rate_limited' | 'budget_exceeded' | 'tokens_exhausted';
   window?: 'minute' | 'hour';
   limit?: number;
   retry_after_s?: number;
+  /** tokens_exhausted: which allowance ran out, and when it refreshes. */
+  period?: 'window' | 'day' | 'month';
+  resets_at?: string;
+  /** The plan's context-window cap (tokens); the model's own window still applies. */
+  context_tokens?: number | null;
+  /** ARO Code tasks the plan may run at once (null: no cap). */
+  max_concurrent_agents?: number | null;
+  /** Admins: no limits of any kind. */
+  admin?: boolean;
   plan?: string;
   max_output_tokens?: number;
   agent_max_steps?: number;
@@ -31,13 +40,20 @@ export interface GateResult {
  * their plan's rate limit, or (for ARO's own GPUs) the daily budget is used up.
  * Without a database, everything is allowed.
  */
-/** Admins (ADMIN_UIDS) are never rate-limited or stopped by the budget, and get the largest caps. */
+/**
+ * Admins (ADMIN_UIDS): no rate limits, no budget stop, no token allowance, no daily request counts,
+ * no cap on agents at once; the largest answers and agent runs the model and the function allow.
+ */
 export const ADMIN_LIMITS: GateResult = {
   allowed: true,
+  admin: true,
   plan: 'admin',
-  max_output_tokens: 8192,
-  agent_max_steps: 50,
-  agent_max_tokens: 3_000_000,
+  // Per model call; long answers continue automatically (20 rounds for admins), so answers aren't capped.
+  max_output_tokens: 8_192,
+  agent_max_steps: 1_000,
+  agent_max_tokens: 1_000_000_000,
+  context_tokens: null,
+  max_concurrent_agents: null,
 };
 
 export async function gate(db: Db | null, userId: string, ownGpu: boolean, admin = false): Promise<GateResult> {
@@ -55,8 +71,17 @@ export async function gate(db: Db | null, userId: string, ownGpu: boolean, admin
     }
     throw err;
   }
-  if (result.allowed) return result;
-  throw new GateError(gateMessage(result), result);
+  if (!result.allowed) throw new GateError(gateMessage(result), result);
+  // ARO's own models: the plan's token allowance (3-hour window, day, month).
+  if (ownGpu) {
+    const tokens = await db.rpc<GateResult | null>('aro_token_check', { p_user: userId }).catch((err) => {
+      console.error('token allowance check failed:', err instanceof Error ? err.message : err);
+      return null;
+    });
+    if (tokens && !tokens.allowed) throw new GateError(gateMessage(tokens), { ...result, ...tokens });
+    if (tokens) return { ...result, context_tokens: tokens.context_tokens, max_concurrent_agents: tokens.max_concurrent_agents };
+  }
+  return result;
 }
 
 export class GateError extends ProviderError {
@@ -72,7 +97,18 @@ function wait(seconds = 60): string {
   return minutes < 90 ? `${minutes} minutes` : `${Math.ceil(minutes / 60)} hours`;
 }
 
+function untilTime(resetsAt?: string, seconds?: number): string {
+  const at = resetsAt ? new Date(resetsAt) : null;
+  const clock = at && !isNaN(at.getTime()) ? ` (at ${at.toISOString().slice(11, 16)} UTC)` : '';
+  return `in ${wait(seconds)}${clock}`;
+}
+
 export function gateMessage(result: GateResult): string {
+  if (result.reason === 'tokens_exhausted') {
+    const which = result.period === 'month' ? "this month's" : result.period === 'day' ? "today's" : 'this 3-hour';
+    return `You've used ${which} ARO token allowance on your plan. It refreshes ${untilTime(result.resets_at, result.retry_after_s)}. ` +
+      'Upgrade for more, or pick Claude, ChatGPT, Gemini or Qwen with your own key meanwhile.';
+  }
   if (result.reason === 'budget_exceeded') {
     return "ARO's models are at capacity for today. Try again later, upgrade your plan for priority, " +
       'or pick Claude, ChatGPT, Gemini or Qwen with your own key.';
