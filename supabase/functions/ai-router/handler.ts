@@ -86,6 +86,8 @@ export interface RouterDeps {
 const MAX_MESSAGES = 200;
 const MAX_TOTAL_CHARS = 400_000;
 const DEFAULT_ARO_MAX_TOKENS = 2048;
+/** No new continuation round of a long answer after this long (the function must finish in time). */
+const CONTINUE_DEADLINE_MS = 100_000;
 /** Room kept for the chat template and tokenizer differences. */
 const CONTEXT_MARGIN_TOKENS = 256;
 const MAX_CACHED_ANSWER_CHARS = 20_000;
@@ -266,12 +268,14 @@ export async function handleRequest(req: Request, deps: RouterDeps): Promise<Res
   // ARO: cap the answer length by plan and keep the conversation inside the context window.
   // Past 70% of the window, older messages are condensed into a summary instead of being dropped.
   let maxTokens: number | undefined;
+  let aroInputBudget: number | undefined;
   let trimmed = 0;
   let summarized = 0;
   if (aro) {
     maxTokens = Math.min(limits.max_output_tokens ?? DEFAULT_ARO_MAX_TOKENS, modeCap ?? Infinity);
     const webRoom = web ? WEB_CONTEXT_TOKENS : 0;
     const inputBudget = aroContextTokens(env) - maxTokens - CONTEXT_MARGIN_TOKENS - webRoom;
+    aroInputBudget = inputBudget;
     const condensed = await condenseConversation(finalMessages, inputBudget, { db, userId: user.uid, endpoint: endpoints[0], fetchImpl: deps.fetchImpl });
     finalMessages = condensed.messages;
     summarized = condensed.summarized;
@@ -395,6 +399,10 @@ export async function handleRequest(req: Request, deps: RouterDeps): Promise<Res
         }, metaExtra, {
           maxTokens,
           onText: (text) => { if (answer.length <= MAX_REVIEWED_ANSWER_CHARS) answer += text; },
+          // Long answers continue automatically instead of stopping mid-sentence ("Short answers" mode stays short).
+          continueRounds: mode === 'short' ? 0 : CONTINUE_ROUNDS,
+          fit: aroInputBudget ? (m) => fitToContext(m, aroInputBudget!).messages : undefined,
+          deadline: started + CONTINUE_DEADLINE_MS,
         });
         served = result.endpoint;
         usage = result.usage;
@@ -517,12 +525,33 @@ export interface StreamOptions {
   maxTokens?: number;
   /** Called with each piece of answer text (not thinking). */
   onText?: (text: string) => void;
+  /**
+   * Extra rounds when an answer is cut by the max-tokens cap: the model continues from its last word,
+   * streamed into the same answer. 0 = never continue.
+   */
+  continueRounds?: number;
+  /** Shrinks a continuation request to the model's window (ARO's is small). */
+  fit?: (messages: ChatMessage[]) => ChatMessage[];
+  /** No new continuation round after this time (epoch ms): the request must end in time. */
+  deadline?: number;
+  now?: () => number;
 }
+
+/** Long answers continue automatically for this many extra rounds. */
+export const CONTINUE_ROUNDS = 4;
+/** How much of the answer so far a continuation request shows the model (its tail). */
+const CONTINUE_TAIL_CHARS = 12_000;
+export const CONTINUE_PROMPT = 'Your previous answer was cut off by the length limit. Continue it exactly from where it stopped: ' +
+  'do not repeat anything, do not add an introduction, a summary or a closing; just keep writing from the last word ' +
+  '(inside the same code block, table or list if you were in one).';
+export const MORE_NOTICE = '\n\n_[This answer is long. Say **continue** to get the rest.]_';
 
 /**
  * Tries each endpoint in order. Moves to the next one only if the current
  * one failed before producing any output, so users never see two answers
- * glued together. Returns the endpoint that answered and its token usage.
+ * glued together. When an answer is cut by the length cap, the same model
+ * continues it (up to `continueRounds` times) into the same stream, so long
+ * answers arrive whole. Returns the endpoint that answered and its token usage.
  */
 export async function streamWithFallback(
   endpoints: Endpoint[],
@@ -532,36 +561,72 @@ export async function streamWithFallback(
   emit: (frame: Uint8Array) => void,
   metaExtra: Record<string, unknown> = {},
   options: StreamOptions = {},
-): Promise<{ endpoint: Endpoint; usage?: Usage }> {
+): Promise<{ endpoint: Endpoint; usage?: Usage; continued?: number; cut?: boolean }> {
   let lastError: unknown;
+  const now = options.now ?? Date.now;
   for (const [index, endpoint] of endpoints.entries()) {
     let started = false;
     let usage: Usage | undefined;
+    const addUsage = (u: { input: number; output: number; cached?: number }) => {
+      usage = { input: (usage?.input ?? 0) + u.input, output: (usage?.output ?? 0) + u.output, cached: (usage?.cached ?? 0) + (u.cached ?? 0) };
+    };
     const meta = () => sseFrame({ meta: { servedBy: endpoint.servedBy, model: endpoint.model, ...metaExtra } });
     try {
       let tail = '';
-      for await (const event of streamChat(endpoint, messages, { thinking, fetchImpl, maxTokens: options.maxTokens })) {
-        if (event.type === 'usage') {
-          usage = { input: event.input, output: event.output, cached: event.cached };
-          continue;
-        }
-        if (!started) {
-          started = true;
-          emit(meta());
-        }
-        if (event.type === 'content') {
-          tail = (tail + event.text).slice(-REPEAT_WINDOW);
-          if (isRepeating(tail)) {
-            // The model is stuck repeating itself: stop and say so instead of streaming filler.
-            emit(sseFrame({ delta: REPEAT_NOTICE }));
-            return { endpoint, usage };
+      let answer = '';
+      let round = 0;
+      let request = messages;
+      while (true) {
+        let stop: string | undefined;
+        try {
+          for await (const event of streamChat(endpoint, request, { thinking: thinking && round === 0, fetchImpl, maxTokens: options.maxTokens })) {
+            if (event.type === 'usage') {
+              addUsage(event);
+              continue;
+            }
+            if (event.type === 'stop') {
+              stop = event.reason;
+              continue;
+            }
+            if (!started) {
+              started = true;
+              emit(meta());
+            }
+            if (event.type === 'content') {
+              tail = (tail + event.text).slice(-REPEAT_WINDOW);
+              if (isRepeating(tail)) {
+                // The model is stuck repeating itself: stop and say so instead of streaming filler.
+                emit(sseFrame({ delta: REPEAT_NOTICE }));
+                return { endpoint, usage, continued: round };
+              }
+              answer += event.text;
+              options.onText?.(event.text);
+            }
+            emit(sseFrame(event.type === 'thinking' ? { thinking: event.text } : { delta: event.text }));
           }
-          options.onText?.(event.text);
+        } catch (err) {
+          // A continuation that fails keeps what was already written and says how to get the rest.
+          if (round === 0) throw err;
+          console.warn(`ai-router: continuation ${round} failed: ${(err as Error).message}`);
+          emit(sseFrame({ delta: MORE_NOTICE }));
+          return { endpoint, usage, continued: round - 1, cut: true };
         }
-        emit(sseFrame(event.type === 'thinking' ? { thinking: event.text } : { delta: event.text }));
+        if (stop !== 'length' || !answer.trim() || !options.continueRounds) break;
+        if (round >= options.continueRounds || (options.deadline && now() > options.deadline)) {
+          emit(sseFrame({ delta: MORE_NOTICE }));
+          return { endpoint, usage, continued: round, cut: true };
+        }
+        round++;
+        emit(sseFrame({ status: 'Continuing the answer…' }));
+        request = [
+          ...messages,
+          { role: 'assistant', content: answer.slice(-CONTINUE_TAIL_CHARS) },
+          { role: 'user', content: CONTINUE_PROMPT },
+        ];
+        if (options.fit) request = options.fit(request);
       }
       if (!started) emit(meta());
-      return { endpoint, usage };
+      return { endpoint, usage, continued: round };
     } catch (err) {
       lastError = err;
       if (err && typeof err === 'object') (err as { endpoint?: Endpoint }).endpoint = endpoint;

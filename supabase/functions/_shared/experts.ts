@@ -51,6 +51,7 @@ export const EXPERTS: Expert[] = [
       'Keep build() fast and side-effect free; prefer small widgets and const constructors.',
       'Use the state management the app already uses (Riverpod, Bloc, Provider…); don\'t add another.',
       'Avoid `!` on values that can really be null; handle the null case.',
+      'After changing screens, check them with check_in_browser (if you have it): use steps to tap to the screen and take a screenshot.',
     ],
     review: [
       'BuildContext or setState used after an await without a mounted check.',

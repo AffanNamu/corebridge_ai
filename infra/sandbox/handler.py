@@ -23,6 +23,7 @@ Isolation: the command runs as an unprivileged user with a minimal environment
 output cap; the worker is refreshed after every job.
 """
 
+import hashlib
 import json
 import os
 import pwd
@@ -43,6 +44,9 @@ MAX_FILES_BYTES = 8 * 1024 * 1024
 NODE_URL = "https://nodejs.org/dist/v22.11.0/node-v22.11.0-linux-x64.tar.xz"
 GO_URL = "https://go.dev/dl/go1.23.3.linux-amd64.tar.gz"
 USER = "sandbox"
+FLUTTER_VERSION = "3.50.1"
+FLUTTER_URL = f"https://storage.googleapis.com/flutter_infra_release/releases/stable/linux/flutter_linux_{FLUTTER_VERSION}-stable.tar.xz"
+FLUTTER_SHA256 = "4ad17fc8462fbcef2ba19ff4a78c0a16b7147fde1add8578e267ea62cdb92678"
 PLAYWRIGHT_VERSION = "1.49.1"
 BROWSERS = "/opt/pw-browsers"
 
@@ -105,6 +109,20 @@ def _install(toolchains: list) -> str:
         _download(GO_URL, f"{tmp}/go.tar.gz")
         subprocess.run(["tar", "-xzf", f"{tmp}/go.tar.gz", "-C", "/opt"], check=True)
         notes.append("go 1.23")
+    if "flutter" in toolchains and not os.path.exists("/opt/flutter/bin/flutter"):
+        archive = f"{tmp}/flutter.tar.xz"
+        _download(FLUTTER_URL, archive, limit=2 * 1024 * 1024 * 1024)
+        digest = hashlib.sha256()
+        with open(archive, "rb") as f:
+            while chunk := f.read(1 << 20):
+                digest.update(chunk)
+        if digest.hexdigest() != FLUTTER_SHA256:
+            raise ValueError("the Flutter download did not match its checksum")
+        subprocess.run(["tar", "-xJf", archive, "-C", "/opt"], check=True)
+        os.remove(archive)
+        # The sandbox user runs Flutter, which writes its own cache.
+        subprocess.run(["chown", "-R", f"{USER}:{USER}", "/opt/flutter"], check=True)
+        notes.append(f"flutter {FLUTTER_VERSION}")
     if "browser" in toolchains and not os.path.exists(f"{BROWSERS}/.ready"):
         pip = [sys.executable, "-m", "pip", "install", "-q", "--no-cache-dir", "--root-user-action=ignore", f"playwright=={PLAYWRIGHT_VERSION}"]
         subprocess.run(pip, check=True, stdout=subprocess.DEVNULL)
@@ -121,7 +139,9 @@ def _install(toolchains: list) -> str:
 def _env(extra: dict = None) -> dict:
     user = pwd.getpwnam(USER)
     return {
-        "PATH": "/opt/node/bin:/opt/go/bin:/home/sandbox/.local/bin:/usr/local/bin:/usr/bin:/bin",
+        "PATH": "/opt/flutter/bin:/opt/node/bin:/opt/go/bin:/home/sandbox/.local/bin:/usr/local/bin:/usr/bin:/bin",
+        "FLUTTER_SUPPRESS_ANALYTICS": "true",
+        "PUB_CACHE": f"{user.pw_dir}/.pub-cache",
         "HOME": user.pw_dir,
         "LANG": "C.UTF-8",
         "CI": "1",
@@ -163,11 +183,31 @@ import base64, json, sys
 from playwright.sync_api import sync_playwright
 
 port, paths, result_file = int(sys.argv[1]), json.loads(sys.argv[2]), sys.argv[3]
+steps = json.loads(sys.argv[4]) if len(sys.argv) > 4 else []
+base = f"http://127.0.0.1:{port}"
 SHOT_BUDGET = 2_400_000  # base64 characters for all screenshots together
 shots_size = 0
+JS_FACTS = '''() => {
+  const labels = [...document.querySelectorAll('[aria-label]')].map(e => e.getAttribute('aria-label').trim()).filter(Boolean);
+  const own = (document.body ? document.body.innerText : '').trim();
+  const text = (own.length >= 40 ? own : [own, ...labels].filter(Boolean).join('\\n'));
+  return {
+    title: document.title,
+    text: text.replace(/\\n{3,}/g, '\\n\\n').slice(0, 1200),
+    headings: [...document.querySelectorAll('h1,h2,h3,[role=heading]')].slice(0, 12).map(h => (h.tagName.startsWith('H') ? h.tagName : 'Heading') + ': ' + (h.innerText || h.getAttribute('aria-label') || '').trim().slice(0, 80)),
+    links: document.querySelectorAll('a[href],[role=link]').length,
+    buttons: document.querySelectorAll('button,[role=button]').length,
+    inputs: document.querySelectorAll('input,select,textarea,[role=textbox]').length,
+    unlabelled: [...document.querySelectorAll('input:not([type=hidden]),select,textarea')].filter(e => !(e.labels && e.labels.length) && !e.getAttribute('aria-label') && !e.getAttribute('placeholder')).length,
+    images: document.images.length,
+    broken: [...document.images].filter(i => i.complete && i.naturalWidth === 0).map(i => i.getAttribute('src')).slice(0, 5),
+    noAlt: [...document.images].filter(i => !i.hasAttribute('alt')).length,
+  };
+}'''
+IS_FLUTTER = "() => !!(document.querySelector('flutter-view, flt-glass-pane, flt-scene-host') || window._flutter)"
 
 
-def shot(page, path, view, quality):
+def shot(page, path, view, quality=60):
     global shots_size
     data = base64.b64encode(page.screenshot(type="jpeg", quality=quality)).decode()
     if shots_size + len(data) > SHOT_BUDGET:
@@ -176,56 +216,133 @@ def shot(page, path, view, quality):
     return {"path": path, "view": view, "jpeg": data}
 
 
-base = f"http://127.0.0.1:{port}"
-JS_FACTS = '''() => ({
-  title: document.title,
-  text: (document.body ? document.body.innerText : '').replace(/\\n{3,}/g, '\\n\\n').slice(0, 1200),
-  headings: [...document.querySelectorAll('h1,h2,h3')].slice(0, 12).map(h => h.tagName + ': ' + h.innerText.trim().slice(0, 80)),
-  links: document.querySelectorAll('a[href]').length,
-  buttons: document.querySelectorAll('button,[role=button]').length,
-  inputs: document.querySelectorAll('input,select,textarea').length,
-  unlabelled: [...document.querySelectorAll('input:not([type=hidden]),select,textarea')].filter(e => !(e.labels && e.labels.length) && !e.getAttribute('aria-label') && !e.getAttribute('placeholder')).length,
-  images: document.images.length,
-  broken: [...document.images].filter(i => i.complete && i.naturalWidth === 0).map(i => i.getAttribute('src')).slice(0, 5),
-  noAlt: [...document.images].filter(i => !i.hasAttribute('alt')).length,
-})'''
-out, shots = [], []
+def settle(page):
+    '''Waits for the page; for Flutter apps, for the first frame, then turns on the accessibility tree.'''
+    page.wait_for_timeout(400)
+    if not page.evaluate(IS_FLUTTER):
+        return False
+    try:
+        page.wait_for_function("() => !!document.querySelector('flutter-view, flt-glass-pane')", timeout=20000)
+    except Exception:
+        pass
+    page.wait_for_timeout(1500)
+    page.evaluate("() => { const p = document.querySelector('flt-semantics-placeholder'); if (p) p.click(); }")
+    page.wait_for_timeout(800)
+    return True
+
+
+def find(page, label):
+    for loc in (page.get_by_role("button", name=label), page.get_by_role("link", name=label), page.get_by_role("tab", name=label),
+                page.get_by_label(label), page.get_by_text(label), page.get_by_placeholder(label)):
+        try:
+            if loc.count():
+                return loc.first
+        except Exception:  # noqa: BLE001
+            pass
+    return None
+
+
+def listen(page, sink):
+    page.on("console", lambda m: sink["console"].append(f"{m.type}: {m.text}"[:300]) if m.type == "error" else None)
+    page.on("pageerror", lambda e: sink["errors"].append(str(e)[:400]))
+
+
+out, shots, step_log = [], [], []
 with sync_playwright() as p:
     browser = p.chromium.launch()
     for path in paths[:5]:
         page = browser.new_page(viewport={"width": 1280, "height": 800})
         found = {"path": path, "console": [], "errors": [], "failed": [], "bad": []}
-        page.on("console", lambda m: found["console"].append(f"{m.type}: {m.text}"[:300]) if m.type == "error" else None)
-        page.on("pageerror", lambda e: found["errors"].append(str(e)[:400]))
+        listen(page, found)
         page.on("requestfailed", lambda r: found["failed"].append(f"{r.method} {r.url} ({r.failure})"[:300]))
         page.on("response", lambda r: found["bad"].append(f"{r.status} {r.url}"[:300]) if r.status >= 400 else None)
         try:
-            res = page.goto(base + path, wait_until="networkidle", timeout=30000)
+            res = page.goto(base + path, wait_until="networkidle", timeout=45000)
             found["status"] = res.status if res else None
-            page.wait_for_timeout(400)
+            found["flutter"] = settle(page)
             found.update(page.evaluate(JS_FACTS))
-            shots.append(shot(page, path, "desktop", 60))
+            shots.append(shot(page, path, "desktop"))
             page.set_viewport_size({"width": 390, "height": 844})
-            page.wait_for_timeout(300)
-            found["phone_overflow"] = page.evaluate("() => Math.max(0, document.documentElement.scrollWidth - window.innerWidth)")
-            shots.append(shot(page, path, "phone", 60))
+            page.wait_for_timeout(1000 if found["flutter"] else 300)
+            found["phone_overflow"] = 0 if found["flutter"] else page.evaluate("() => Math.max(0, document.documentElement.scrollWidth - window.innerWidth)")
+            shots.append(shot(page, path, "phone"))
         except Exception as e:  # noqa: BLE001
             found["nav_error"] = str(e)[:400]
         page.close()
         for k in ("console", "errors", "failed", "bad"):
             found[k] = found[k][:8]
         out.append(found)
+
+    # Steps: tap, type and take screenshots on a phone-size screen, starting at the first page.
+    if steps:
+        page = browser.new_page(viewport={"width": 390, "height": 844})
+        try:
+            page.goto(base + (paths[0] if paths else "/"), wait_until="networkidle", timeout=45000)
+            settle(page)
+        except Exception as e:  # noqa: BLE001
+            step_log.append({"step": "open the app", "ok": False, "error": str(e)[:300]})
+            steps = []
+        for st in steps[:15]:
+            sink = {"console": [], "errors": []}
+            listen(page, sink)
+            entry = {"ok": True}
+            try:
+                if st.get("tap"):
+                    entry["step"] = f'tap "{st["tap"]}"'
+                    el = find(page, str(st["tap"]))
+                    if el is None:
+                        raise ValueError(f'nothing labelled "{st["tap"]}" on the screen')
+                    el.click(timeout=8000)
+                    page.wait_for_timeout(int(st.get("wait", 1200)))
+                elif "type" in st:
+                    entry["step"] = f'type into "{st.get("into", "")}"'
+                    if st.get("into"):
+                        el = find(page, str(st["into"]))
+                        if el is None:
+                            raise ValueError(f'no field labelled "{st["into"]}"')
+                        el.click(timeout=8000)
+                    page.keyboard.type(str(st["type"])[:500], delay=20)
+                    page.wait_for_timeout(500)
+                elif st.get("press"):
+                    entry["step"] = f'press {st["press"]}'
+                    page.keyboard.press(str(st["press"])[:30])
+                    page.wait_for_timeout(800)
+                elif st.get("go"):
+                    entry["step"] = f'open {st["go"]}'
+                    page.goto(base + str(st["go"]), wait_until="networkidle", timeout=45000)
+                    settle(page)
+                elif st.get("back"):
+                    entry["step"] = "go back"
+                    page.go_back(wait_until="networkidle", timeout=20000)
+                    page.wait_for_timeout(1000)
+                elif "wait" in st:
+                    entry["step"] = f'wait {int(st["wait"])} ms'
+                    page.wait_for_timeout(min(int(st["wait"]), 10000))
+                elif "screenshot" in st:
+                    name = str(st.get("screenshot") or f"step {len(step_log) + 1}")[:60]
+                    entry["step"] = f'screenshot "{name}"'
+                    shots.append(shot(page, name, "phone"))
+                    entry["text"] = page.evaluate(JS_FACTS)["text"].replace("\n", " / ")
+                else:
+                    entry.update(step=json.dumps(st)[:80], ok=False, error="unknown step")
+            except Exception as e:  # noqa: BLE001
+                entry.update(ok=False, error=str(e).split("\n")[0][:300])
+            entry.update(sink)
+            step_log.append(entry)
+        page.close()
     browser.close()
 with open(result_file, "w", encoding="utf-8") as f:
-    json.dump({"pages": out, "screenshots": [s for s in shots if s]}, f)
-print(f"checked {len(out)} page(s), {len([s for s in shots if s])} screenshot(s)")
+    json.dump({"pages": out, "screenshots": [s for s in shots if s], "steps": step_log}, f)
+print(f"checked {len(out)} page(s), {len(step_log)} step(s), {len([s for s in shots if s])} screenshot(s)")
 """
 
 
-def _report(pages: list) -> tuple:
+def _report(pages: list, steps: list = ()) -> tuple:
     """A readable report for the agent, and whether a problem was found."""
     lines, problem = [], False
     for p in pages:
+        if p.get("flutter"):
+            lines.append(f"(Flutter app: drawn on a canvas; text below comes from its accessibility labels.)")
         status = p.get("status")
         head = f"{p['path']} — " + (f"could not open: {p['nav_error']}" if p.get("nav_error") else f"HTTP {status}, title \"{p.get('title', '')}\"")
         lines.append(head)
@@ -255,11 +372,51 @@ def _report(pages: list) -> tuple:
                 lines.append("  Headings: " + " | ".join(p["headings"]))
             text = (p.get("text") or "").strip()
             lines.append("  Visible text: " + (text[:700].replace("\n", " / ") if text else "(none: the page is blank)"))
-            if not text:
+            if not text and not p.get("flutter"):
                 problem = True
         lines.append("")
-    verdict = "Problems found (see PROBLEM lines)." if problem else "No problems found."
+    if steps:
+        lines.append("Steps (phone size, 390x844):")
+        for i, st in enumerate(steps, 1):
+            mark = "ok" if st.get("ok") else "FAILED"
+            lines.append(f"  {i}. {st.get('step')} — {mark}{(': ' + st['error']) if st.get('error') else ''}")
+            if st.get("text"):
+                lines.append(f"     Screen now shows: {st['text'][:400]}")
+            if not st.get("ok"):
+                problem = True
+        for key, label in (("errors", "JavaScript errors during the steps"), ("console", "Console errors during the steps")):
+            found = [e for st in steps for e in st.get(key, [])]
+            if found:
+                problem = True
+                lines.append(f"  PROBLEM: {label}:\n    " + "\n    ".join(found[:8]))
+        lines.append("")
+    verdict = "Problems found (see PROBLEM and FAILED lines)." if problem else "No problems found."
     return "\n".join(lines) + verdict, problem
+
+
+SPA_SERVER = r"""
+import http.server, os, sys
+root, port = os.path.realpath(sys.argv[1]), int(sys.argv[2])
+# Single-page apps only (Flutter web builds, or when asked): plain sites keep their real 404s.
+spa = (len(sys.argv) > 3 and sys.argv[3] == "spa") or any(os.path.exists(os.path.join(root, f)) for f in ("flutter_bootstrap.js", "flutter.js"))
+
+class Handler(http.server.SimpleHTTPRequestHandler):
+    def __init__(self, *a, **k):
+        super().__init__(*a, directory=root, **k)
+
+    def send_head(self):
+        # Single-page apps (Flutter web, React routers): unknown paths without a file extension get index.html.
+        path = self.translate_path(self.path)
+        name = os.path.basename(self.path.split("?")[0].split("#")[0])
+        if spa and not os.path.exists(path) and "." not in name and os.path.exists(os.path.join(root, "index.html")):
+            self.path = "/index.html"
+        return super().send_head()
+
+    def log_message(self, *a):
+        pass
+
+http.server.ThreadingHTTPServer(("127.0.0.1", port), Handler).serve_forever()
+"""
 
 
 def _wait_port(port: int, proc, seconds: int) -> bool:
@@ -295,7 +452,10 @@ def browser_check(inp: dict, repo: str, work: str, deadline: float) -> dict:
         args = ["bash", "-c", serve]
     else:
         static = _safe_join(repo, inp["static_dir"]) if inp.get("static_dir") not in (None, "", ".") else repo
-        args = ["python3", "-m", "http.server", str(port), "--bind", "127.0.0.1", "--directory", static]
+        with open(f"{work}/spa_server.py", "w", encoding="utf-8") as f:
+            f.write(SPA_SERVER)
+        shutil.chown(f"{work}/spa_server.py", USER, USER)
+        args = ["python3", "-I", f"{work}/spa_server.py", static, str(port), "spa" if inp.get("spa") else "plain"]
     server = subprocess.Popen(args, cwd=repo, env=_env({"PORT": str(port), "HOST": "127.0.0.1"}), user=user.pw_uid,
                               group=user.pw_gid, extra_groups=[], stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
     try:
@@ -308,14 +468,15 @@ def browser_check(inp: dict, repo: str, work: str, deadline: float) -> dict:
             f.write(CHECK_SCRIPT)
         shutil.chown(f"{work}/check.py", USER, USER)
         result_file = f"{work}/result.json"
-        r = _run(["python3", "-I", f"{work}/check.py", str(port), json.dumps(paths), result_file], work, left())
+        steps = inp.get("steps") if isinstance(inp.get("steps"), list) else []
+        r = _run(["python3", "-I", f"{work}/check.py", str(port), json.dumps(paths), result_file, json.dumps(steps[:15])], work, left())
         try:
             with open(result_file, encoding="utf-8") as f:
                 data = json.load(f)
-            pages, screenshots = data["pages"], data.get("screenshots", [])
+            pages, screenshots, step_log = data["pages"], data.get("screenshots", []), data.get("steps", [])
         except (OSError, ValueError, KeyError):
             return {**r, "output": f"The browser check could not run.\n{r['output']}"}
-        text, problem = _report(pages)
+        text, problem = _report(pages, step_log)
         return {"exit_code": 1 if problem else 0, "timed_out": False, "duration_ms": r["duration_ms"], "output": _clip(text),
                 "pages": pages, "screenshots": screenshots}
     finally:
@@ -325,11 +486,11 @@ def browser_check(inp: dict, repo: str, work: str, deadline: float) -> dict:
 
 def run_job(inp: dict) -> dict:
     mode = inp.get("mode", "repo")
-    timeout = max(10, min(int(inp.get("timeout_seconds") or 120), 300))
+    timeout = max(10, min(int(inp.get("timeout_seconds") or 120), 540 if mode == "browser" else 300))
     work = tempfile.mkdtemp(prefix="job-")
     try:
         setup = []
-        toolchains = [t for t in (inp.get("toolchains") or []) if t in ("node", "go")]
+        toolchains = [t for t in (inp.get("toolchains") or []) if t in ("node", "go", "flutter")]
         if mode == "browser":
             toolchains.append("browser")
         if toolchains:

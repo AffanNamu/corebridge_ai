@@ -46,7 +46,9 @@ export interface Endpoint {
 export type StreamEvent =
   | { type: 'content' | 'thinking'; text: string }
   /** Token usage for the whole reply, when the provider reports it (last event). */
-  | { type: 'usage'; input: number; output: number; cached?: number };
+  | { type: 'usage'; input: number; output: number; cached?: number }
+  /** Why the answer ended: 'length' when it hit the max-tokens cap (it was cut), else the provider's reason. */
+  | { type: 'stop'; reason: string };
 
 export class ProviderError extends Error {
   constructor(

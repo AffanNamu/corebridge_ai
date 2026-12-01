@@ -13,7 +13,7 @@ export interface SandboxInput {
   files?: Record<string, string | null>;
   command?: string;
   code?: string;
-  toolchains?: ('node' | 'go')[];
+  toolchains?: ('node' | 'go' | 'flutter')[];
   timeout_seconds: number;
   /** Browser checks: build with `setup`, serve with `serve` (listening on `port`) or from `static_dir`, open `paths`. */
   setup?: string;
@@ -21,6 +21,10 @@ export interface SandboxInput {
   static_dir?: string;
   port?: number;
   paths?: string[];
+  /** Taps, typing and screenshots on a phone-size screen after opening the first page. */
+  steps?: Record<string, unknown>[];
+  /** Serve index.html for unknown paths (single-page apps; Flutter web builds always). */
+  spa?: boolean;
 }
 
 export interface SandboxResult {

@@ -65,7 +65,7 @@ Deno.test('ARO Code checks the staged page in a browser and sees the problem it 
   assertEquals(job.port, 4173);
   assertStringIncludes(job.files['src/App.tsx'], 'undefinedThing');
   assert(!JSON.stringify(sandbox.inputs).includes('github_pat_test'), 'the GitHub token never reaches the sandbox');
-  assert(out.some((e) => e.type === 'status' && e.text === 'Opening the site in a browser (Vite)…'));
+  assert(out.some((e) => e.type === 'status' && e.text === 'Opening the app in a browser (Vite)…'));
   const result = model.seen[2].messages.filter((m: any) => m.role === 'tool').at(-1).content;
   assertStringIncludes(result, 'The browser check finished with exit code 1 in 9.0s (failed)');
   assertStringIncludes(result, 'ReferenceError: undefinedThing is not defined');
@@ -83,7 +83,7 @@ Deno.test('custom setup and serve override the guess; unknown sites and no sandb
   const fetchImpl = (async (url: string, init?: RequestInit) => (url.startsWith('https://sandbox.example/') ? sandbox.handle(url, init) : gh(url, init))) as typeof fetch;
   await events(await handleRequest(request({ ...base, message: 'check the flask app' }), { verify, env: env(), fetchImpl }));
   const results = model.seen[2].messages.filter((m: any) => m.role === 'tool').map((m: any) => m.content);
-  assertStringIncludes(results[0], "Couldn't tell how to run this site");
+  assertStringIncludes(results[0], "Couldn't tell how to run this app");
   assertEquals(sandbox.inputs.length, 1);
   assertEquals([sandbox.inputs[0].setup, sandbox.inputs[0].serve, sandbox.inputs[0].static_dir, sandbox.inputs[0].toolchains], ['pip install -r requirements.txt', 'python3 -m flask run --port $PORT', undefined, []]);
 
@@ -165,4 +165,45 @@ Deno.test('ARO Code shows browser-check screenshots to the user; the model gets 
   }));
   assertEquals(out2.filter((e) => e.type === 'screenshots'), []);
   assert(!JSON.stringify(m2.seen).includes(JPEG));
+});
+
+// ------------------------------------------------------------- Flutter apps and steps
+
+const PUBSPEC = 'name: shop\nenvironment:\n  sdk: ^3.5.0\ndependencies:\n  flutter:\n    sdk: flutter\n';
+
+Deno.test('webPlan: Flutter apps at the root, in a subfolder (found or named), and not confused with Dart packages', async () => {
+  const plan = async (files: Record<string, string>, appDir = '') => {
+    const runner = new ToolRunner(new GitHubClient('t', 'acme', 'app', githubFetch(fakeRepo(files), () => ({}))), createState('acme', 'app', 'main', 'branch', 'x'), () => {});
+    return await runner.webPlan(appDir);
+  };
+  const root = await plan({ 'pubspec.yaml': PUBSPEC, 'lib/main.dart': '' });
+  assertEquals([root?.static_dir, root?.flutter, root?.spa, root?.label], ['build/web', true, true, 'Flutter (web build)']);
+  assertStringIncludes(root!.setup!, 'flutter create --platforms=web .');
+  assertStringIncludes(root!.setup!, 'flutter build web --release');
+  const nested = await plan({ 'README.md': '', 'apps/mobile/pubspec.yaml': PUBSPEC, 'apps/mobile/lib/main.dart': '' });
+  assertEquals(nested?.static_dir, 'apps/mobile/build/web');
+  assertEquals(nested?.label, 'Flutter (web build) in apps/mobile');
+  assert(nested!.setup!.startsWith("cd 'apps/mobile' && "));
+  const named = await plan({ 'apps/web/package.json': JSON.stringify({ devDependencies: { vite: '5' } }), 'apps/mobile/pubspec.yaml': PUBSPEC }, 'apps/web');
+  assertStringIncludes(named!.serve!, "cd 'apps/web' && npx vite preview");
+  assertEquals(await plan({ 'pubspec.yaml': 'name: utils\ndependencies:\n  http: ^1.0.0\n' }), null, 'a plain Dart package is not an app');
+});
+
+Deno.test('Flutter check: steps, the Flutter toolchain, single-page serving and a longer time limit reach the sandbox', async () => {
+  const repo = fakeRepo({ 'pubspec.yaml': PUBSPEC, 'lib/main.dart': 'void main() {}' });
+  const sandbox = fakeSandbox(() => ({
+    exit_code: 0, output: 'Steps (phone size, 390x844):\n  1. tap "Settings" — ok\nNo problems found.',
+    screenshots: [{ path: 'settings', view: 'phone', jpeg: JPEG }],
+  }));
+  const steps = [{ tap: 'Settings' }, { screenshot: 'settings' }];
+  const model = scriptedModel([{ calls: [{ name: 'check_in_browser', args: { steps } }] }, { text: 'Settings opens.' }]);
+  const gh = githubFetch(repo, model.handler);
+  const fetchImpl = (async (url: string, init?: RequestInit) => (url.startsWith('https://sandbox.example/') ? sandbox.handle(url, init) : gh(url, init))) as typeof fetch;
+  const out = await events(await handleRequest(request({ ...base, message: 'check the settings screen' }), { verify, env: env(), fetchImpl, storage: new MemoryStorage() }));
+  const job = sandbox.inputs[0];
+  assertEquals(job.toolchains, ['flutter']);
+  assertEquals(job.steps, steps);
+  assertEquals([job.spa, job.timeout_seconds, job.static_dir], [true, 540, 'build/web']);
+  assert(out.some((e) => e.type === 'status' && e.text.includes('building a Flutter app takes a few minutes')));
+  assertEquals(out.find((e) => e.type === 'screenshots').items[0].path, 'settings');
 });

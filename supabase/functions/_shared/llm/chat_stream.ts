@@ -129,6 +129,7 @@ async function* streamAnthropic(
   );
 
   const usage = { input: 0, output: 0, cached: 0 };
+  let stop: string | undefined;
   for await (const payload of readSseData(response.body!)) {
     let event: any;
     try {
@@ -146,6 +147,9 @@ async function* streamAnthropic(
       usage.output = u.output_tokens ?? 0;
     }
     if (event.type === 'message_delta' && event.usage?.output_tokens != null) usage.output = event.usage.output_tokens;
+    if (event.type === 'message_delta' && typeof event.delta?.stop_reason === 'string') {
+      stop = event.delta.stop_reason === 'max_tokens' ? 'length' : event.delta.stop_reason;
+    }
     if (event.type !== 'content_block_delta') continue;
     if (event.delta?.type === 'thinking_delta' && event.delta.thinking) {
       yield { type: 'thinking', text: event.delta.thinking };
@@ -153,6 +157,7 @@ async function* streamAnthropic(
       yield { type: 'content', text: event.delta.text };
     }
   }
+  if (stop) yield { type: 'stop', reason: stop };
   if (usage.input || usage.output) yield { type: 'usage', ...usage };
 }
 
@@ -201,6 +206,7 @@ async function* streamOpenAI(
 
   let usage: StreamEvent | undefined;
   let produced = false;
+  let stop: string | undefined;
   for await (const payload of readSseData(response.body!)) {
     if (payload === '[DONE]') break;
     let event: any;
@@ -223,6 +229,8 @@ async function* streamOpenAI(
         cached: event.usage.prompt_tokens_details?.cached_tokens ?? 0,
       };
     }
+    const finish = event.choices?.[0]?.finish_reason;
+    if (typeof finish === 'string' && finish) stop = finish;
     const delta = event.choices?.[0]?.delta;
     if (!delta) continue;
     const reasoning = delta.reasoning_content ?? delta.reasoning;
@@ -235,6 +243,7 @@ async function* streamOpenAI(
       yield { type: 'content', text: delta.content };
     }
   }
+  if (stop) yield { type: 'stop', reason: stop };
   if (usage) yield usage;
 }
 
@@ -272,6 +281,7 @@ async function* streamGemini(
   const response = await post(url, { 'x-goog-api-key': endpoint.apiKey }, body, options, 'Gemini API');
 
   let usage: StreamEvent | undefined;
+  let geminiStop: string | undefined;
   for await (const payload of readSseData(response.body!)) {
     let event: any;
     try {
@@ -291,10 +301,13 @@ async function* streamGemini(
         cached: meta.cachedContentTokenCount ?? 0,
       };
     }
+    const finish = event.candidates?.[0]?.finishReason;
+    if (typeof finish === 'string' && finish) geminiStop = finish === 'MAX_TOKENS' ? 'length' : finish.toLowerCase();
     for (const part of event.candidates?.[0]?.content?.parts ?? []) {
       if (typeof part.text !== 'string' || !part.text) continue;
       yield { type: part.thought ? 'thinking' : 'content', text: part.text };
     }
   }
+  if (geminiStop) yield { type: 'stop', reason: geminiStop };
   if (usage) yield usage;
 }

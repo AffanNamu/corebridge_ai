@@ -75,7 +75,7 @@ When a cap is hit, the run **pauses** and the user can tap *Continue*. That star
 - **Agent:** old tool output is shortened. For ARO, the transcript is cut to fit its 32k window, dropping the oldest exchanges first, then shortening the largest file reads.
 - **Chat:** ARO conversations are fitted to `ARO_CONTEXT_TOKENS` minus the answer budget. The newest messages are kept; if the last message alone is too long, its middle is removed. The meta frame reports `trimmed` when that happens.
 
-**Answer length.** ARO's `max_tokens` comes from `aro_plans.max_output_tokens`: Free 1,024, Pro 4,096, Premium 8,192.
+**Answer length.** ARO's `max_tokens` comes from `aro_plans.max_output_tokens`: Free 1,024, Pro 4,096, Premium 8,192. This cap is per model call, not per answer. When an answer reaches it (the provider reports `length`, `max_tokens` or `MAX_TOKENS`), ai-router asks the same model to continue from the last word and streams the continuation into the same message, up to 4 more times (`CONTINUE_ROUNDS`) and only within 100 s of the request. So a Free answer can be about 5,000 tokens long. Past that, the answer ends with "Say **continue** to get the rest." instead of stopping mid-sentence. The **Short answers** mode never continues. The extra calls count as one request toward the plan's daily limits.
 
 **Rate limits.** These apply to every provider, so a single user can't flood the functions:
 

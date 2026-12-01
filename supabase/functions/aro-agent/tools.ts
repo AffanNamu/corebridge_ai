@@ -192,20 +192,38 @@ export const SANDBOX_TOOLS: ToolDefinition[] = [
   {
     name: 'check_in_browser',
     description:
-      'Open this repository\'s web app (working branch + your staged changes) in a real headless browser and report what a ' +
-      'visitor would get: HTTP status, JavaScript and console errors, failed requests, broken images, sideways scrolling on a ' +
-      'phone, headings and visible text. Use it after changing a web front end and before committing; fix every PROBLEM it ' +
-      'reports. How to build and serve the site is worked out from package.json (Next.js, Vite, a start script or static ' +
-      'files); pass setup / serve / static_dir to override. The server must listen on 127.0.0.1 and the given port ($PORT).',
+      'Open this repository\'s app (working branch + your staged changes) in a real headless browser and report what a user ' +
+      'would get: HTTP status, JavaScript and console errors, failed requests, broken images, sideways scrolling on a phone, ' +
+      'headings and visible text. Screenshots (desktop and phone) are shown to the user. Works for websites (Next.js, Vite, ' +
+      'React, static) and Flutter apps (built for the web; text is read from Flutter\'s accessibility labels). Use `steps` to ' +
+      'tap through the app on a phone-size screen and photograph screens, e.g. [{"screenshot":"home"},{"tap":"Settings"},' +
+      '{"screenshot":"settings"}]. Fix every PROBLEM or FAILED step it reports. Setup is worked out from package.json or ' +
+      'pubspec.yaml; pass setup / serve / static_dir (or app_dir for an app in a subfolder) to override. A server must listen ' +
+      'on 127.0.0.1:$PORT. Flutter builds take a few minutes; if it is still running, collect it with sandbox_result.',
     parameters: {
       type: 'object',
       properties: {
         paths: { type: 'array', minItems: 1, maxItems: 5, items: { type: 'string', minLength: 1, maxLength: 200 }, description: 'Pages to open, e.g. ["/", "/settings"]. Default ["/"].' },
+        steps: {
+          type: 'array', maxItems: 15,
+          description: 'Actions on a phone-size screen, starting at the first page. Each is one of: {"tap": "label or text"}, ' +
+            '{"type": "text", "into": "field label"}, {"press": "Enter"}, {"go": "/path"}, {"back": true}, {"wait": 1000}, {"screenshot": "name"}.',
+          items: {
+            type: 'object',
+            properties: {
+              tap: { type: 'string', maxLength: 100 }, type: { type: 'string', maxLength: 500 }, into: { type: 'string', maxLength: 100 },
+              press: { type: 'string', maxLength: 30 }, go: { type: 'string', maxLength: 200 }, back: { type: 'boolean' },
+              wait: { type: 'integer', minimum: 0, maximum: 10000 }, screenshot: { type: 'string', maxLength: 60 },
+            },
+            additionalProperties: false,
+          },
+        },
+        app_dir: { type: 'string', maxLength: 200, description: 'The app\'s folder when it is not the repository root, e.g. "apps/mobile".' },
         setup: { type: 'string', maxLength: 1000, description: 'Install and build, e.g. "npm ci && npm run build".' },
         serve: { type: 'string', maxLength: 500, description: 'Command that serves the site on 127.0.0.1:$PORT, e.g. "npx vite preview --port 4173 --host 127.0.0.1".' },
         static_dir: { type: 'string', maxLength: 200, description: 'Serve these built files instead of a command, e.g. "dist".' },
         port: { type: 'integer', minimum: 1025, maximum: 65535 },
-        timeout_seconds: { type: 'integer', minimum: 60, maximum: 300 },
+        timeout_seconds: { type: 'integer', minimum: 60, maximum: 540 },
       },
       additionalProperties: false,
     },
@@ -326,6 +344,19 @@ export type ToolEvent =
   | { type: 'screenshots'; items: { path: string; view: 'desktop' | 'phone'; url: string }[] };
 
 export type SandboxRun = { outcome: SandboxOutcome; text: string };
+
+/** How to build and serve an app for a browser check. */
+export interface WebPlan {
+  setup?: string;
+  serve?: string;
+  static_dir?: string;
+  node: boolean;
+  flutter?: boolean;
+  spa?: boolean;
+  label: string;
+}
+
+const shellQuote = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
 
 export class ToolRunner {
   private tree: TreeEntry[] | null = null;
@@ -676,14 +707,45 @@ export class ToolRunner {
     return null;
   }
 
-  /** How to build and serve this repository's web app, from its files (null: can't tell). */
-  async webPlan(): Promise<{ setup?: string; serve?: string; static_dir?: string; node: boolean; label: string } | null> {
-    const files = new Set((await this.loadTree()).filter((e) => e.type === 'blob').map((e) => e.path));
-    for (const [path, content] of Object.entries(this.state.pending)) content === null ? files.delete(path) : files.add(path);
+  /** How to build and serve this repository's app, from its files (null: can't tell). `appDir`: the app's folder. */
+  async webPlan(appDir = ''): Promise<WebPlan | null> {
+    const all = new Set((await this.loadTree()).filter((e) => e.type === 'blob').map((e) => e.path));
+    for (const [path, content] of Object.entries(this.state.pending)) content === null ? all.delete(path) : all.add(path);
+    const dir = appDir.replace(/^\.?\/+|\/+$/g, '');
+    if (dir) safePath(dir);
+    const prefix = dir ? `${dir}/` : '';
+    const files = new Set([...all].filter((f) => f.startsWith(prefix)).map((f) => f.slice(prefix.length)));
+    const within = (plan: WebPlan | null): WebPlan | null => !plan || !dir ? plan : {
+      ...plan,
+      setup: plan.setup ? `cd ${shellQuote(dir)} && ${plan.setup}` : undefined,
+      serve: plan.serve ? `cd ${shellQuote(dir)} && ${plan.serve}` : undefined,
+      static_dir: plan.static_dir ? (plan.static_dir === '.' ? dir : `${dir}/${plan.static_dir}`) : undefined,
+      label: `${plan.label} in ${dir}`,
+    };
+    // Flutter: built for the web (a headless browser runs it); its text is read from the accessibility tree.
+    if (files.has('pubspec.yaml') && /^\s{2,}flutter:\s*\n\s+sdk:\s*flutter/m.test((await this.currentText(`${prefix}pubspec.yaml`)) ?? '')) {
+      return within({
+        setup: '([ -f web/index.html ] || flutter create --platforms=web . >/dev/null) && flutter pub get && flutter build web --release --no-wasm-dry-run',
+        static_dir: 'build/web', node: false, flutter: true, spa: true, label: 'Flutter (web build)',
+      });
+    }
+    if (!dir) {
+      // A Flutter or web app in a subfolder (monorepos such as apps/mobile).
+      const nested = [...all].filter((f) => /^([^/]+\/){1,2}pubspec\.yaml$/.test(f)).sort((a, b) => a.length - b.length);
+      for (const pub of nested) {
+        if (/^\s{2,}flutter:\s*\n\s+sdk:\s*flutter/m.test((await this.currentText(pub)) ?? '') && !files.has('package.json') && !files.has('index.html')) {
+          return this.webPlan(pub.replace(/\/pubspec\.yaml$/, ''));
+        }
+      }
+    }
+    return within(await this.plainWebPlan(files, prefix));
+  }
+
+  private async plainWebPlan(files: Set<string>, prefix: string): Promise<WebPlan | null> {
     if (files.has('package.json')) {
       let pkg: any = {};
       try {
-        pkg = JSON.parse((await this.currentText('package.json')) ?? '{}');
+        pkg = JSON.parse((await this.currentText(`${prefix}package.json`)) ?? '{}');
       } catch { /* treat as no scripts */ }
       const deps = { ...pkg.dependencies, ...pkg.devDependencies };
       const scripts = pkg.scripts ?? {};
@@ -696,7 +758,7 @@ export class ToolRunner {
       const setup = typeof scripts.build === 'string' ? `${install} && ${run} build` : install;
       if (deps.next) {
         const config = [...files].find((f) => /^next\.config\.[cm]?[jt]s$/.test(f));
-        const exported = config && /output\s*:\s*['"]export['"]/.test((await this.currentText(config)) ?? '');
+        const exported = config && /output\s*:\s*['"]export['"]/.test((await this.currentText(`${prefix}${config}`)) ?? '');
         return exported
           ? { setup, static_dir: 'out', node: true, label: 'Next.js (static export)' }
           : { setup, serve: 'npx next start -p "$PORT" -H 127.0.0.1', node: true, label: 'Next.js' };
@@ -719,16 +781,21 @@ export class ToolRunner {
       throw new Error('The staged changes are too large to send to the sandbox (6 MB max). Commit some first.');
     }
     const custom = optionalString(args.setup) !== undefined || optionalString(args.serve) !== undefined || optionalString(args.static_dir) !== undefined;
-    const plan = custom ? null : await this.webPlan();
+    const plan = custom ? null : await this.webPlan(optionalString(args.app_dir) ?? '');
     if (!custom && !plan) {
-      throw new Error("Couldn't tell how to run this site (no package.json or index.html). Pass setup and serve, or static_dir.");
+      throw new Error("Couldn't tell how to run this app (no package.json, pubspec.yaml or index.html). Pass setup and serve, or static_dir, or app_dir.");
     }
     const setup = optionalString(args.setup) ?? plan?.setup;
     const serve = optionalString(args.serve) ?? (custom ? undefined : plan?.serve);
     const staticDir = optionalString(args.static_dir) ?? (custom ? undefined : plan?.static_dir);
     if (staticDir !== undefined && staticDir !== '.') safePath(staticDir);
-    const node = (plan?.node ?? false) || toolchainsFor(`${setup ?? ''} ${serve ?? ''}`).includes('node');
-    if (plan) this.emit({ type: 'status', text: `Opening the site in a browser (${plan.label})…` });
+    const tools = toolchainsFor(`${setup ?? ''} ${serve ?? ''}`);
+    const toolchains: ('node' | 'go' | 'flutter')[] = [
+      ...((plan?.node || tools.includes('node')) ? ['node' as const] : []),
+      ...((plan?.flutter || /\bflutter\b/.test(setup ?? '')) ? ['flutter' as const] : []),
+    ];
+    const flutter = toolchains.includes('flutter');
+    if (plan) this.emit({ type: 'status', text: `Opening the app in a browser (${plan.label})${flutter ? '; building a Flutter app takes a few minutes' : ''}…` });
     const run = await this.runSandboxJob({
       mode: 'browser',
       repo_url: await this.github.tarballUrl(this.readRef),
@@ -738,8 +805,10 @@ export class ToolRunner {
       static_dir: staticDir,
       port: optionalInt(args.port) ?? 4173,
       paths: Array.isArray(args.paths) && args.paths.length ? (args.paths as string[]) : ['/'],
-      toolchains: node ? ['node'] : [],
-      timeout_seconds: optionalInt(args.timeout_seconds) ?? 280,
+      ...(Array.isArray(args.steps) && args.steps.length ? { steps: args.steps as Record<string, unknown>[] } : {}),
+      ...(plan?.spa || flutter ? { spa: true } : {}),
+      toolchains,
+      timeout_seconds: optionalInt(args.timeout_seconds) ?? (flutter ? 540 : 280),
     }, 'The browser check');
     return await this.showScreenshots(run);
   }
