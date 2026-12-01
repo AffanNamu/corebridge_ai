@@ -8,6 +8,10 @@ export interface StorageApi {
   /** A download URL valid for `expiresIn` seconds. */
   signedDownloadUrl(bucket: string, path: string, expiresIn?: number): Promise<string>;
   remove(bucket: string, paths: string[]): Promise<void>;
+  /** Stores bytes at `bucket/path` (server side, overwriting). */
+  upload(bucket: string, path: string, body: Uint8Array, contentType: string): Promise<void>;
+  /** Files directly inside `prefix/` (not recursive), newest name first. */
+  list(bucket: string, prefix: string, limit?: number): Promise<{ name: string }[]>;
 }
 
 export class SupabaseStorage implements StorageApi {
@@ -47,6 +51,20 @@ export class SupabaseStorage implements StorageApi {
     const signed = out.signedURL ?? out.signedUrl;
     if (typeof signed !== 'string') throw new Error('Storage did not return a download link.');
     return `${this.base}${signed}`;
+  }
+
+  async upload(bucket: string, path: string, body: Uint8Array, contentType: string): Promise<void> {
+    const res = await this.fetchImpl(`${this.base}/object/${bucket}/${SupabaseStorage.encode(path)}`, {
+      method: 'POST',
+      headers: { apikey: this.serviceKey, Authorization: `Bearer ${this.serviceKey}`, 'content-type': contentType, 'x-upsert': 'true' },
+      body: body as BodyInit,
+    });
+    if (!res.ok) throw new Error(`Storage error (${res.status}): ${(await res.text()).slice(0, 200)}`);
+  }
+
+  async list(bucket: string, prefix: string, limit = 100): Promise<{ name: string }[]> {
+    const out = await this.post(`/object/list/${bucket}`, { prefix, limit, offset: 0, sortBy: { column: 'name', order: 'desc' } });
+    return Array.isArray(out) ? out.filter((o) => typeof o?.name === 'string' && o.id) : [];
   }
 
   async remove(bucket: string, paths: string[]): Promise<void> {

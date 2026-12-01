@@ -17,6 +17,7 @@ import '../../domain/entities/github_repo.dart';
 import '../../domain/entities/mcp_server.dart';
 import '../../domain/entities/user_api_keys.dart';
 import '../widgets/model_picker_chip.dart';
+import '../widgets/screenshot_strip.dart';
 
 /// Works inside one GitHub repo with the ARO coding agent: the user
 /// describes a task, ARO explores the code, edits it and pushes commits.
@@ -329,6 +330,17 @@ class _RepoAgentScreenState extends ConsumerState<RepoAgentScreen> {
               // The working methods ARO follows for this request (debugging, test first, security…).
               final titles = ((event.data['skills'] as List?) ?? const []).whereType<Map>().map((s) => '${s['title']}').toList();
               if (titles.isNotEmpty) _timeline.add(AgentTimelineItem(kind: 'skills', text: titles.join(' · '), at: at));
+            case 'screenshots':
+              // What the pages looked like in the browser check (desktop and phone), stored for 7 days.
+              final items = ((event.data['items'] as List?) ?? const []).whereType<Map>().toList();
+              if (items.isNotEmpty) {
+                _timeline.add(AgentTimelineItem(
+                  kind: 'screenshots',
+                  text: '${items.length} screenshot${items.length == 1 ? '' : 's'} from the browser check',
+                  detail: jsonEncode(items),
+                  at: at,
+                ));
+              }
             case 'experts':
               // The specialist ARO is working as, chosen from the files it is touching (Flutter, database…).
               final titles = ((event.data['experts'] as List?) ?? const []).whereType<Map>().map((s) => '${s['title']}').toList();
@@ -887,6 +899,8 @@ class _TimelineTile extends StatelessWidget {
         );
       case 'tool':
         return _ToolTile(item: item);
+      case 'screenshots':
+        return ScreenshotStrip(item: item);
       case 'experts':
         return Padding(
           padding: const EdgeInsets.symmetric(vertical: 4),

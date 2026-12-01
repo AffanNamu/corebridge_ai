@@ -29,6 +29,8 @@ export interface SandboxResult {
   output: string;
   duration_ms: number;
   setup?: string;
+  /** Browser checks: page screenshots (JPEG, base64); stored by aro-agent, never shown to the model. */
+  screenshots?: { path: string; view: string; jpeg: string }[];
 }
 
 export type SandboxOutcome =

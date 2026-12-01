@@ -94,3 +94,75 @@ Deno.test('custom setup and serve override the guess; unknown sites and no sandb
   }));
   assertStringIncludes(m2.seen[1].messages.filter((m: any) => m.role === 'tool').at(-1).content, 'need the serverless sandbox');
 });
+
+// ------------------------------------------------------------- screenshots
+
+import { screenshotSaver, SCREENSHOTS_KEPT } from '../_shared/screenshots.ts';
+import type { StorageApi } from '../_shared/storage.ts';
+
+// The smallest valid JPEG header bytes are enough for the checks (FF D8 FF ...).
+const JPEG = btoa(String.fromCharCode(0xff, 0xd8, 0xff, 0xe0, 1, 2, 3, 4));
+
+class MemoryStorage implements StorageApi {
+  files = new Map<string, Uint8Array>();
+  links: { path: string; expires?: number }[] = [];
+  signedUploadUrl() { return Promise.resolve(''); }
+  signedDownloadUrl(_b: string, path: string, expires?: number) {
+    this.links.push({ path, expires });
+    return Promise.resolve(`https://storage.example/sign/${path}?token=t`);
+  }
+  remove(_b: string, paths: string[]) { for (const p of paths) this.files.delete(p); return Promise.resolve(); }
+  upload(_b: string, path: string, body: Uint8Array) { this.files.set(path, body); return Promise.resolve(); }
+  list(_b: string, prefix: string) {
+    return Promise.resolve([...this.files.keys()].filter((k) => k.startsWith(`${prefix}/`)).map((k) => ({ name: k.slice(prefix.length + 1) })));
+  }
+}
+
+Deno.test('screenshotSaver: private per-user files, 7-day links, only JPEGs, newest 40 kept', async () => {
+  const storage = new MemoryStorage();
+  let t = 1_000;
+  const save = screenshotSaver(storage, 'u1', () => t++);
+  const out = await save([
+    { path: '/', view: 'desktop', jpeg: JPEG },
+    { path: '/', view: 'phone', jpeg: JPEG },
+    { path: '/x', view: 'desktop', jpeg: btoa('<script>not an image</script>') },
+  ]);
+  assertEquals(out.map((s) => [s.path, s.view]), [['/', 'desktop'], ['/', 'phone']]);
+  assert(out.every((s) => s.url.startsWith('https://storage.example/sign/u1/screenshots/')));
+  assertEquals(storage.links[0].expires, 7 * 24 * 3600);
+  assert([...storage.files.keys()].every((k) => k.startsWith('u1/screenshots/')));
+  for (let i = 0; i < 30; i++) await save([{ path: '/', view: 'desktop', jpeg: JPEG }, { path: '/', view: 'phone', jpeg: JPEG }]);
+  assertEquals(storage.files.size, SCREENSHOTS_KEPT);
+  const newest = [...storage.files.keys()].sort().at(-1)!;
+  assertStringIncludes(newest, String(1_000 + 30).padStart(15, '0'));
+});
+
+Deno.test('ARO Code shows browser-check screenshots to the user; the model gets only a note', async () => {
+  const repo = fakeRepo({ 'index.html': '<h1>Hi</h1>' });
+  const sandbox = fakeSandbox(() => ({
+    exit_code: 0, output: '/ — HTTP 200, title "Hi"\nNo problems found.',
+    screenshots: [{ path: '/', view: 'desktop', jpeg: JPEG }, { path: '/', view: 'phone', jpeg: JPEG }],
+  }));
+  const model = scriptedModel([{ calls: [{ name: 'check_in_browser', args: {} }] }, { text: 'The page looks right.' }]);
+  const gh = githubFetch(repo, model.handler);
+  const fetchImpl = (async (url: string, init?: RequestInit) => (url.startsWith('https://sandbox.example/') ? sandbox.handle(url, init) : gh(url, init))) as typeof fetch;
+  const storage = new MemoryStorage();
+  const out = await events(await handleRequest(request({ ...base, message: 'check the home page' }), { verify, env: env(), fetchImpl, storage }));
+  const shots = out.find((e) => e.type === 'screenshots');
+  assertEquals(shots.items.map((s: any) => s.view), ['desktop', 'phone']);
+  assertStringIncludes(shots.items[0].url, 'https://storage.example/sign/u1/screenshots/');
+  const result = model.seen[1].messages.filter((m: any) => m.role === 'tool').at(-1).content;
+  assertStringIncludes(result, '2 screenshot(s) of these pages were shown to the user');
+  assert(!JSON.stringify(model.seen).includes(JPEG), 'image data never reaches the model');
+  assert(!JSON.stringify(out.find((e) => e.type === 'state')).includes(JPEG), 'or the saved session');
+
+  // No storage configured: the check still works, nothing is shown.
+  const m2 = scriptedModel([{ calls: [{ name: 'check_in_browser', args: {} }] }, { text: 'ok' }]);
+  const gh2 = githubFetch(repo, m2.handler);
+  const out2 = await events(await handleRequest(request({ ...base, message: 'check' }), {
+    verify, env: env(), storage: null,
+    fetchImpl: (async (url: string, init?: RequestInit) => (url.startsWith('https://sandbox.example/') ? sandbox.handle(url, init) : gh2(url, init))) as typeof fetch,
+  }));
+  assertEquals(out2.filter((e) => e.type === 'screenshots'), []);
+  assert(!JSON.stringify(m2.seen).includes(JPEG));
+});

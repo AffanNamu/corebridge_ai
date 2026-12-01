@@ -9,6 +9,7 @@ import { type JsonSchema, validate } from '../_shared/schema.ts';
 import { readPage, type WebDeps, webSearch } from '../_shared/web.ts';
 import { DocsError, docsLookupConfigured, lookupDocs } from '../_shared/docs_lookup.ts';
 import { isMcpToolName, type McpRegistry } from '../_shared/mcp.ts';
+import type { ScreenshotSaver } from '../_shared/screenshots.ts';
 import { findFiles, grep, loadSnapshot, type Snapshot } from '../_shared/repo_snapshot.ts';
 import {
   formatResult, isJobId, runSandbox, runWorkspace, workspaceConfigured, type SandboxDeps, SandboxError, type SandboxInput, type SandboxOutcome, sandboxResult, toolchainsFor,
@@ -321,7 +322,8 @@ export type ToolEvent =
   | { type: 'pull_request'; number: number; url: string }
   | { type: 'plan'; plan: AgentState['plan'] }
   | { type: 'status'; text: string }
-  | { type: 'skills'; skills: { name: string; title: string }[] };
+  | { type: 'skills'; skills: { name: string; title: string }[] }
+  | { type: 'screenshots'; items: { path: string; view: 'desktop' | 'phone'; url: string }[] };
 
 export type SandboxRun = { outcome: SandboxOutcome; text: string };
 
@@ -352,6 +354,25 @@ export class ToolRunner {
 
   /** The user's connected MCP tools for this request (none when not connected). */
   mcp?: McpRegistry;
+
+  /** Stores browser-check screenshots and returns links for the app (none: not stored). */
+  saveScreenshots?: ScreenshotSaver;
+
+  /** Shows a finished browser check's screenshots to the user; returns a note for the model. */
+  private async showScreenshots(run: SandboxRun): Promise<SandboxRun> {
+    const shots = run.outcome.state === 'done' ? run.outcome.result.screenshots ?? [] : [];
+    if (run.outcome.state === 'done') delete run.outcome.result.screenshots;
+    if (!shots.length || !this.saveScreenshots) return run;
+    try {
+      const items = await this.saveScreenshots(shots);
+      if (!items.length) return run;
+      this.emit({ type: 'screenshots', items });
+      return { ...run, text: `${run.text}\n(${items.length} screenshot(s) of these pages were shown to the user.)` };
+    } catch (err) {
+      console.error('saving screenshots failed', err instanceof Error ? err.message : err);
+      return run;
+    }
+  }
 
   /** The ref to read from: the working branch once it exists on GitHub. */
   private get readRef(): string {
@@ -608,7 +629,7 @@ export class ToolRunner {
         const passed = outcome.result.exit_code === 0 && !outcome.result.timed_out;
         this.state.verified = passed ? { hash: this.state.verified.hash, passed: true } : undefined;
       }
-      return { outcome, text: this.describe(outcome, 'The job') };
+      return await this.showScreenshots({ outcome, text: this.describe(outcome, 'The job') });
     } catch (err) {
       throw err instanceof SandboxError ? new Error(err.message) : err;
     }
@@ -708,7 +729,7 @@ export class ToolRunner {
     if (staticDir !== undefined && staticDir !== '.') safePath(staticDir);
     const node = (plan?.node ?? false) || toolchainsFor(`${setup ?? ''} ${serve ?? ''}`).includes('node');
     if (plan) this.emit({ type: 'status', text: `Opening the site in a browser (${plan.label})…` });
-    return await this.runSandboxJob({
+    const run = await this.runSandboxJob({
       mode: 'browser',
       repo_url: await this.github.tarballUrl(this.readRef),
       files,
@@ -720,6 +741,7 @@ export class ToolRunner {
       toolchains: node ? ['node'] : [],
       timeout_seconds: optionalInt(args.timeout_seconds) ?? 280,
     }, 'The browser check');
+    return await this.showScreenshots(run);
   }
 
   /** Every text file of the working branch (downloaded once per request) with the staged edits applied. */

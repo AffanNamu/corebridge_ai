@@ -13,6 +13,8 @@ class FakeStorage implements StorageApi {
   signedUploadUrl(bucket: string, path: string) { return Promise.resolve(`https://s.example/upload/${bucket}/${path}?token=t`); }
   signedDownloadUrl(bucket: string, path: string) { return Promise.resolve(`https://s.example/get/${bucket}/${path}?token=t`); }
   remove(_bucket: string, paths: string[]) { this.removed.push(...paths); return Promise.resolve(); }
+  upload() { return Promise.resolve(); }
+  list() { return Promise.resolve([]); }
 }
 
 function call(db: TestDb, uid: string, body: Record<string, unknown>, storage: StorageApi | null = new FakeStorage()) {

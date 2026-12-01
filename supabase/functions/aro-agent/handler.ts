@@ -43,6 +43,8 @@ import { type Endpoint, isProviderId, ProviderError } from '../_shared/llm/types
 import { formatIssues, type Review, REVIEW_RULES, runReview } from '../_shared/review.ts';
 import { type SandboxDeps, sandboxConfigured } from '../_shared/sandbox.ts';
 import { CHANGING_TOOLS, fallbackPlan, formatPlan, MAX_PLAN_REFUSALS } from './plan.ts';
+import { screenshotSaver, type ScreenshotSaver } from '../_shared/screenshots.ts';
+import { type StorageApi, storageFromEnv } from '../_shared/storage.ts';
 import { McpRegistry, type McpTool, parseMcpServers } from '../_shared/mcp.ts';
 import { type Expert, expertsBlock, expertsFor, reviewBlock, reviewExperts, sessionPaths } from '../_shared/experts.ts';
 import { matchSkills, type Skill, skillByName, skillsBlock } from '../_shared/skills/index.ts';
@@ -63,6 +65,8 @@ import { ciDecision, type SandboxRun, toolDefinitions, ToolRunner } from './tool
 
 export interface AgentDeps {
   verify: (req: Request) => Promise<VerifiedUser | null>;
+  /** Where browser-check screenshots are stored (default: Supabase Storage from env; null: not stored). */
+  storage?: StorageApi | null;
   env?: (name: string) => string | undefined;
   fetchImpl?: typeof fetch;
   now?: () => number;
@@ -357,8 +361,10 @@ export async function handleRequest(req: Request, deps: AgentDeps): Promise<Resp
         send({ type: 'mcp', servers: mcp.report });
       }
       try {
+        const storage = deps.storage === undefined ? storageFromEnv(env, deps.fetchImpl) : deps.storage;
         status = await runAgent(agentState, endpoints, github, send, {
           mcp,
+          saveScreenshots: storage ? screenshotSaver(storage, user.uid) : undefined,
           fetchImpl: deps.fetchImpl, deadline: now() + budgetMs, now, progress, caps, log,
           web: { env, fetchImpl: deps.fetchImpl },
           decision,
@@ -430,6 +436,8 @@ interface RunOptions {
   skills?: Skill[];
   /** The user's connected MCP servers for this request. */
   mcp?: McpRegistry;
+  /** Stores browser-check screenshots for the app. */
+  saveScreenshots?: ScreenshotSaver;
   /** Lessons from earlier runs on this repository (episodic log), shown in the system prompt. */
   lessons?: string[];
   /** Adds an entry to the episodic log. */
@@ -484,6 +492,7 @@ export async function runAgent(
   const runner = new ToolRunner(github, state, (event) => send(event), options.web,
     options.sandbox ? { ...options.sandbox, now: options.now, deadline: () => options.deadline } : undefined);
   runner.mcp = options.mcp;
+  runner.saveScreenshots = options.saveScreenshots;
   const tools = [...toolDefinitions({ sandbox: runner.sandboxEnabled, docs: runner.docsEnabled }), ...(options.mcp?.definitions() ?? [])];
   const caps = options.caps ?? { maxSteps: MAX_STEPS_PER_REQUEST, maxTokens: DEFAULT_MAX_RUN_TOKENS };
   const sleep = options.sleep ?? ((ms: number) => new Promise((r) => setTimeout(r, ms)));

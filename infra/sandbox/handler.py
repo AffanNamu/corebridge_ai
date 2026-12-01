@@ -159,10 +159,23 @@ def _run(args: list, cwd: str, timeout: int, extra_env: dict = None) -> dict:
 
 
 CHECK_SCRIPT = r"""
-import json, sys
+import base64, json, sys
 from playwright.sync_api import sync_playwright
 
-port, paths = int(sys.argv[1]), json.loads(sys.argv[2])
+port, paths, result_file = int(sys.argv[1]), json.loads(sys.argv[2]), sys.argv[3]
+SHOT_BUDGET = 2_400_000  # base64 characters for all screenshots together
+shots_size = 0
+
+
+def shot(page, path, view, quality):
+    global shots_size
+    data = base64.b64encode(page.screenshot(type="jpeg", quality=quality)).decode()
+    if shots_size + len(data) > SHOT_BUDGET:
+        return None
+    shots_size += len(data)
+    return {"path": path, "view": view, "jpeg": data}
+
+
 base = f"http://127.0.0.1:{port}"
 JS_FACTS = '''() => ({
   title: document.title,
@@ -176,7 +189,7 @@ JS_FACTS = '''() => ({
   broken: [...document.images].filter(i => i.complete && i.naturalWidth === 0).map(i => i.getAttribute('src')).slice(0, 5),
   noAlt: [...document.images].filter(i => !i.hasAttribute('alt')).length,
 })'''
-out = []
+out, shots = [], []
 with sync_playwright() as p:
     browser = p.chromium.launch()
     for path in paths[:5]:
@@ -191,9 +204,11 @@ with sync_playwright() as p:
             found["status"] = res.status if res else None
             page.wait_for_timeout(400)
             found.update(page.evaluate(JS_FACTS))
+            shots.append(shot(page, path, "desktop", 60))
             page.set_viewport_size({"width": 390, "height": 844})
             page.wait_for_timeout(300)
             found["phone_overflow"] = page.evaluate("() => Math.max(0, document.documentElement.scrollWidth - window.innerWidth)")
+            shots.append(shot(page, path, "phone", 60))
         except Exception as e:  # noqa: BLE001
             found["nav_error"] = str(e)[:400]
         page.close()
@@ -201,7 +216,9 @@ with sync_playwright() as p:
             found[k] = found[k][:8]
         out.append(found)
     browser.close()
-print(json.dumps(out))
+with open(result_file, "w", encoding="utf-8") as f:
+    json.dump({"pages": out, "screenshots": [s for s in shots if s]}, f)
+print(f"checked {len(out)} page(s), {len([s for s in shots if s])} screenshot(s)")
 """
 
 
@@ -290,13 +307,17 @@ def browser_check(inp: dict, repo: str, work: str, deadline: float) -> dict:
         with open(f"{work}/check.py", "w", encoding="utf-8") as f:
             f.write(CHECK_SCRIPT)
         shutil.chown(f"{work}/check.py", USER, USER)
-        r = _run(["python3", "-I", f"{work}/check.py", str(port), json.dumps(paths)], work, left())
+        result_file = f"{work}/result.json"
+        r = _run(["python3", "-I", f"{work}/check.py", str(port), json.dumps(paths), result_file], work, left())
         try:
-            pages = json.loads(r["output"].strip().splitlines()[-1])
-        except (ValueError, IndexError):
+            with open(result_file, encoding="utf-8") as f:
+                data = json.load(f)
+            pages, screenshots = data["pages"], data.get("screenshots", [])
+        except (OSError, ValueError, KeyError):
             return {**r, "output": f"The browser check could not run.\n{r['output']}"}
         text, problem = _report(pages)
-        return {"exit_code": 1 if problem else 0, "timed_out": False, "duration_ms": r["duration_ms"], "output": _clip(text), "pages": pages}
+        return {"exit_code": 1 if problem else 0, "timed_out": False, "duration_ms": r["duration_ms"], "output": _clip(text),
+                "pages": pages, "screenshots": screenshots}
     finally:
         os.killpg(server.pid, signal.SIGKILL) if server.poll() is None else None
         log.close()
