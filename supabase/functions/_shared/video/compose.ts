@@ -35,6 +35,20 @@ interface TypePair {
   upper?: boolean;
 }
 
+const SERIF_FACES = new Set(['Fraunces', 'EB Garamond']);
+const MONO_FACES = new Set(['IBM Plex Mono']);
+
+/**
+ * A font stack with a Noto fallback of the same kind. Most display faces lack letters that many languages need
+ * (Hausa ɓ ɗ ƙ ƴ, Yoruba ẹ ọ ṣ, Igbo, Twi ɛ ɔ, ...); with Noto behind them the browser takes only the missing letters
+ * from Noto at the same weight, so no letter is dropped or swapped for a look-alike.
+ */
+export function fontStack(family: string): string {
+  if (SERIF_FACES.has(family)) return `'${family}', 'Noto Serif', serif`;
+  if (MONO_FACES.has(family)) return `'${family}', 'Noto Sans Mono', monospace`;
+  return `'${family}', 'Noto Sans', sans-serif`;
+}
+
 export const TYPE_STYLES: Record<string, TypePair> = {
   editorial: { display: 'Fraunces', body: 'Inter Tight', displayWeight: 600, tracking: '-0.02em' },
   grotesk: { display: 'Space Grotesk', body: 'Space Grotesk', displayWeight: 700, tracking: '-0.03em' },
@@ -117,7 +131,7 @@ export function composeVideo(s: Storyboard): string {
 <style>
   html, body { margin: 0; background: ${look.bg}; }
   #root { position: relative; width: ${z.w}px; height: ${z.h}px; overflow: hidden; background: ${look.bg}; color: ${look.fg};
-    font-family: '${type.body}', sans-serif; -webkit-font-smoothing: antialiased; }
+    font-family: ${fontStack(type.body)}; -webkit-font-smoothing: antialiased; }
   #root::after { content: ''; position: absolute; inset: 0; pointer-events: none; z-index: 5; background-image: ${grain};
     opacity: ${look.grain}; mix-blend-mode: overlay; }
   #root > section.beat { position: absolute; inset: 0; display: grid; place-items: center; padding: 0 ${z.pad}px; box-sizing: border-box; }
@@ -129,7 +143,7 @@ export function composeVideo(s: Storyboard): string {
     color: ${look.muted}; font-variant-numeric: tabular-nums; }
   .stack { display: flex; flex-direction: column; align-items: flex-start; gap: ${Math.round(z.body * 0.6)}px; max-width: ${Math.round(z.w * 0.82)}px; }
   .stack.center { align-items: center; text-align: center; margin: 0 auto; }
-  .display { font-family: '${type.display}', serif; font-weight: ${type.displayWeight}; letter-spacing: ${type.tracking}; margin: 0;
+  .display { font-family: ${fontStack(type.display)}; font-weight: ${type.displayWeight}; letter-spacing: ${type.tracking}; margin: 0;
     line-height: 1.04; ${type.upper ? 'text-transform: uppercase;' : ''} }
   .title { font-size: ${z.title}px; }
   .statement { font-size: ${Math.round(z.title * 0.8)}px; }
@@ -139,7 +153,7 @@ export function composeVideo(s: Storyboard): string {
   .big { font-size: ${z.big}px; color: ${look.accent}; line-height: .9; letter-spacing: -0.04em; }
   .sub, .label { font-size: ${z.body}px; color: ${look.muted}; margin: 0; line-height: 1.3; max-width: ${Math.round(z.w * 0.7)}px; }
   .label { text-transform: uppercase; letter-spacing: .14em; font-size: ${Math.round(z.body * 0.62)}px; }
-  .mark { font-family: '${type.display}', serif; font-size: ${Math.round(z.title * 1.6)}px; line-height: .5; color: ${look.accent}; }
+  .mark { font-family: ${fontStack(type.display)}; font-size: ${Math.round(z.title * 1.6)}px; line-height: .5; color: ${look.accent}; }
   .w { display: inline-block; overflow: hidden; vertical-align: top; padding-bottom: .08em; margin-bottom: -.08em; }
   .w > span { display: inline-block; animation: rise .85s cubic-bezier(.16,1,.3,1) both; }
   @keyframes rise { from { transform: translateY(108%); } to { transform: translateY(0); } }

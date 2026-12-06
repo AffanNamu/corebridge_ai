@@ -57,6 +57,7 @@ BROWSERS = "/opt/pw-browsers"
 HYPERFRAMES_VERSION = "0.9.64"
 HYPERFRAMES_DIR = "/opt/hyperframes"
 MAX_HTML_BYTES = 400_000
+FONTS_DIR = "/opt/aro-fonts"  # baked into the sandbox image (infra/sandbox/image/fonts.py)
 MAX_VIDEO_BYTES = 50 * 1024 * 1024
 NO_TELEMETRY = {"HYPERFRAMES_NO_TELEMETRY": "1", "HYPERFRAMES_NO_UPDATE_CHECK": "1", "DO_NOT_TRACK": "1",
                 "PUPPETEER_SKIP_DOWNLOAD": "1", "NPM_CONFIG_UPDATE_NOTIFIER": "false", "NPM_CONFIG_FUND": "false"}
@@ -539,7 +540,37 @@ def _probe(path: str) -> dict:
             "width": int(stream.get("width") or 0), "height": int(stream.get("height") or 0)}
 
 
-def render_video(inp: dict, work: str, timeout: int) -> dict:
+def _embed_fonts(html: str, project: str) -> tuple:
+    """Declare every baked-in font family the composition names, with its files beside the page, so HyperFrames finds
+    the faces already declared and never fetches Google Fonts. Returns (html, families embedded). Without the baked
+    fonts (an older image) the page is left as it is and HyperFrames fetches them itself."""
+    import re
+    try:
+        with open(f"{FONTS_DIR}/index.json", encoding="utf-8") as f:
+            index = json.load(f)
+    except (OSError, ValueError):
+        return html, []
+    named = {name.strip().strip("'\"").lower() for stack in re.findall(r"font-family\s*:\s*([^;}<]+)", html)
+             for name in stack.split(",")}
+    ids = sorted({index[n] for n in named if n in index})
+    if not ids:
+        return html, []
+    os.makedirs(f"{project}/aro-fonts", exist_ok=True)
+    css = []
+    for fid in ids:
+        folder = f"{FONTS_DIR}/{fid}"
+        for name in os.listdir(folder):
+            if name.endswith(".woff2"):
+                shutil.copy(f"{folder}/{name}", f"{project}/aro-fonts/{name}")
+        with open(f"{folder}/face.css", encoding="utf-8") as f:
+            css.append(f.read())
+    tag = '<style data-aro-fonts="true">\n' + "".join(css) + "</style>"
+    at = html.lower().find("<head>")
+    html = html[:at + 6] + tag + html[at + 6:] if at >= 0 else tag + html
+    return html, ids
+
+
+def render_video(inp: dict, work: str, timeout: int, progress=None) -> dict:
     html = str(inp.get("html") or "")
     if not html.strip() or len(html.encode("utf-8")) > MAX_HTML_BYTES:
         return {"error": "The video composition is missing or too large."}
@@ -549,9 +580,11 @@ def render_video(inp: dict, work: str, timeout: int) -> dict:
     fps = inp.get("fps") if inp.get("fps") in (24, 25, 30, 60) else 30
     project = f"{work}/video"
     os.makedirs(project)
+    html, fonts = _embed_fonts(html, project)
     with open(f"{project}/index.html", "w", encoding="utf-8") as f:
         f.write(html)
     subprocess.run(["chown", "-R", f"{USER}:{USER}", work], check=True)
+    _stage(progress, "rendering")
     env = {**NO_TELEMETRY, "HYPERFRAMES_BROWSER_PATH": _headless_shell(), "HYPERFRAMES_FFMPEG_PATH": shutil.which("ffmpeg") or "ffmpeg"}
     r = _run([f"{HYPERFRAMES_DIR}/node_modules/.bin/hyperframes", "render", "--output", "out.mp4", "--quality", quality,
               "--fps", str(fps), "--quiet"], project, timeout, env)
@@ -562,6 +595,7 @@ def render_video(inp: dict, work: str, timeout: int) -> dict:
     if size > MAX_VIDEO_BYTES:
         return {**r, "exit_code": 1, "output": "The rendered video is larger than 50 MB."}
     facts = _probe(out)
+    _stage(progress, "uploading")
     _put(inp["upload_url"], out, "video/mp4")
     poster = False
     if str(inp.get("poster_upload_url") or "").startswith("https://"):
@@ -572,10 +606,19 @@ def render_video(inp: dict, work: str, timeout: int) -> dict:
             _put(inp["poster_upload_url"], jpg, "image/jpeg")
             poster = True
     return {**r, "output": f"Rendered and uploaded {facts['seconds']}s at {facts['width']}x{facts['height']} ({size} bytes).",
-            "video": {**facts, "bytes": size, "fps": fps, "poster": poster}}
+            "video": {**facts, "bytes": size, "fps": fps, "poster": poster, "fonts": fonts}}
 
 
-def run_job(inp: dict) -> dict:
+def _stage(progress, stage: str) -> None:
+    """Tell the caller what the render is doing (shown live in the app). Best effort: never fails the job."""
+    if progress:
+        try:
+            progress({"stage": stage})
+        except Exception:  # noqa: BLE001
+            pass
+
+
+def run_job(inp: dict, progress=None) -> dict:
     mode = inp.get("mode", "repo")
     timeout = max(10, min(int(inp.get("timeout_seconds") or 120), 540 if mode in ("browser", "video") else 300))
     work = tempfile.mkdtemp(prefix="job-")
@@ -588,9 +631,10 @@ def run_job(inp: dict) -> dict:
             setup.append(_install(toolchains))
         if mode == "video":
             started = time.time()
+            _stage(progress, "setting up")
             setup.append(_install(["node", "browser", "ffmpeg", "hyperframes"]))
             left = max(30, int(timeout - (time.time() - started)))
-            return {**render_video(inp, work, left), "setup": ", ".join(s for s in setup if s)}
+            return {**render_video(inp, work, left, progress), "setup": ", ".join(s for s in setup if s)}
         if mode == "python":
             code = str(inp.get("code") or "")
             if not code.strip():
@@ -638,7 +682,9 @@ def run_job(inp: dict) -> dict:
 def handler(job):
     # Restart the worker after every job: one job can never affect the next.
     # (runpod >= 1.7 removes "refresh_worker" from the output; an "error" key marks the job failed.)
-    return {**run_job(job.get("input") or {}), "refresh_worker": True}
+    def progress(update: dict) -> None:
+        runpod.serverless.progress_update(job, update)
+    return {**run_job(job.get("input") or {}, progress), "refresh_worker": True}
 
 
 if __name__ == "__main__":

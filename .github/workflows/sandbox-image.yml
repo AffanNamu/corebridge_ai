@@ -1,0 +1,102 @@
+name: Sandbox image
+
+# Builds the ARO code sandbox worker (infra/sandbox/image/Dockerfile): Chromium, ffmpeg, Node, HyperFrames and the video
+# fonts preinstalled, so a video render starts at once instead of spending minutes installing. Proves it by rendering a
+# real ARO Video composition through infra/sandbox/handler.py with NO network, then publishes it to GitHub Container
+# Registry so the RunPod sandbox endpoint can run it by digest. The self-test runs BEFORE the push: a broken image never
+# reaches the registry. CPU only, free for a public repository.
+
+on:
+  push:
+    branches: [aro-ai-v1, master]
+    paths:
+      - infra/sandbox/**
+      - supabase/functions/_shared/video/compose.ts
+      - .github/workflows/sandbox-image.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sandbox-image-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  image:
+    name: Build · offline render self-test · push to GHCR
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      packages: write  # publish ghcr.io/<owner>/aro-sandbox; nothing else
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
+
+      - name: The self-test composition matches the motion kit
+        run: |
+          deno run --allow-read --allow-write=infra/sandbox/image infra/sandbox/image/selftest-fixture.ts
+          git diff --exit-code infra/sandbox/image/selftest-video.html \
+            || { echo "::error::Regenerate it: deno run -A infra/sandbox/image/selftest-fixture.ts"; exit 1; }
+
+      - name: Image name
+        run: |
+          owner=$(echo "${{ github.repository_owner }}" | tr '[:upper:]' '[:lower:]')
+          echo "IMAGE=ghcr.io/${owner}/aro-sandbox" >> "$GITHUB_ENV"
+          echo "TAG=sha-${GITHUB_SHA::12}" >> "$GITHUB_ENV"
+
+      - name: Build
+        run: |
+          docker build \
+            --label "org.opencontainers.image.source=https://github.com/${{ github.repository }}" \
+            --label "org.opencontainers.image.revision=${GITHUB_SHA}" \
+            --label "org.opencontainers.image.description=ARO sandbox worker (code runs, browser checks, ARO Video renders)" \
+            --label "org.opencontainers.image.licenses=Apache-2.0 AND OFL-1.1 AND LGPL-2.1-or-later" \
+            -t "$IMAGE:$TAG" infra/sandbox/image
+          docker image ls "$IMAGE"
+
+      - name: Self-test, offline (renders a real ARO Video composition through handler.py)
+        run: |
+          mkdir -p selftest-out && chmod 777 selftest-out
+          docker run --rm --network none -v "$PWD/infra/sandbox:/t:ro" -v "$PWD/selftest-out:/out" "$IMAGE:$TAG" python /t/image/selftest.py
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: sandbox-selftest
+          path: selftest-out/
+          if-no-files-found: ignore
+
+      - name: Push
+        run: |
+          echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+          docker push "$IMAGE:$TAG"
+          ref=$(docker inspect --format '{{index .RepoDigests 0}}' "$IMAGE:$TAG")
+          docker logout ghcr.io
+          size=$(docker image inspect --format '{{.Size}}' "$IMAGE:$TAG")
+          {
+            echo "### Sandbox image"
+            echo
+            echo "- tag: \`$IMAGE:$TAG\`"
+            echo "- **pin this in RunPod:** \`$ref\`"
+            echo "- unpacked size: $((size / 1000000)) MB"
+          } >> "$GITHUB_STEP_SUMMARY"
+          echo "::notice title=Sandbox image::$ref"
+
+      - name: Can RunPod pull it without a password?
+        run: |
+          repo="${IMAGE#ghcr.io/}"
+          token=$(curl -fsS "https://ghcr.io/token?scope=repository:${repo}:pull" | jq -r '.token // empty' || true)
+          code=$(curl -s -o /dev/null -w '%{http_code}' -H "Authorization: Bearer ${token}" \
+            -H "Accept: application/vnd.oci.image.index.v1+json,application/vnd.oci.image.manifest.v1+json,application/vnd.docker.distribution.manifest.v2+json" \
+            "https://ghcr.io/v2/${repo}/manifests/${TAG}")
+          if [ "$code" = "200" ]; then
+            echo "- anonymous pull: **yes** (package is public; RunPod needs no registry credential)" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "- anonymous pull: **no** (HTTP $code). Make the package public (Package settings -> Change visibility) or give RunPod a registry credential." >> "$GITHUB_STEP_SUMMARY"
+            echo "::warning title=Sandbox image is private::Anonymous pull returned HTTP $code"
+          fi

@@ -99,5 +99,8 @@ International (https://creativecommons.org/licenses/by/4.0/). ARO's motion-kit r
 **Impeccable** (https://github.com/pbakaus/impeccable), Apache-2.0, © Paul Bakaus. Its design vocabulary and anti-slop rules inform
 ARO's taste rules for video. No code is included.
 
-Fonts used in videos (Fraunces, Inter Tight, Space Grotesk, EB Garamond, Barlow, Barlow Condensed, IBM Plex Sans and Mono) are fetched from
-Google Fonts at render time under the SIL Open Font License 1.1.
+Fonts used in videos (Fraunces, Inter Tight, Space Grotesk, EB Garamond, Barlow, Barlow Condensed, IBM Plex Sans and Mono, and Noto Sans,
+Serif and Sans Mono as fallbacks for letters the others lack) are under the SIL Open Font License 1.1. The sandbox image
+(`infra/sandbox/image`) bakes them in from the pinned Fontsource packages (`@fontsource/*` 5.3.0, MIT packaging); the OFL text ships
+inside each package. The image also installs Debian's ffmpeg (LGPL/GPL, run as a separate program), Noto fonts (OFL), Node.js (MIT),
+Playwright's Chromium headless shell (Apache-2.0 / BSD) and HyperFrames (Apache-2.0).

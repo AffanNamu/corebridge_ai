@@ -1,0 +1,56 @@
+# ARO sandbox worker image: the same python:3.12-bookworm base the endpoint used, with everything a video render needs
+# installed ahead of time, so a render no longer spends 2-3 minutes installing it.
+#
+# Build context = infra/sandbox/image. Built, self-tested offline and published to ghcr.io/affannamu/aro-sandbox by
+# .github/workflows/sandbox-image.yml (selftest.py renders a real ARO composition through handler.py with no network);
+# the RunPod endpoint runs it by digest. The handler itself is NOT baked in: it still
+# arrives through the endpoint's SANDBOX_HANDLER env (checked against SANDBOX_HANDLER_SHA256), so handler changes need no rebuild.
+#
+# What is installed (the handler's _install() skips anything already present; the paths and versions match it):
+#   * Node.js 22.11.0       /opt/node, checked against nodejs.org's SHASUMS256.txt
+#   * Playwright 1.49.1     + its headless Chromium shell in /opt/pw-browsers (Apache-2.0)
+#   * ffmpeg                from Debian (LGPL/GPL, a separate program), plus Noto fonts for fallback glyphs
+#   * HyperFrames 0.9.64    /opt/hyperframes (Apache-2.0), telemetry off
+#   * the video fonts       /opt/aro-fonts, full families from pinned Fontsource packages (SIL OFL), embedded by the handler
+#                           so a render never fetches a font (works offline, and every subset's glyphs are there)
+#   * Noto fonts            fallback glyphs for other scripts (Arabic, Devanagari, CJK, ...) and emoji
+FROM python:3.12-bookworm@sha256:d1f53c761efb83cc3c238a8ee02e85384c7482f2b282fcbc817e5a38e3d55cd7
+
+ARG NODE_VERSION=22.11.0
+ARG PLAYWRIGHT_VERSION=1.49.1
+ARG HYPERFRAMES_VERSION=0.9.64
+
+ENV DEBIAN_FRONTEND=noninteractive PIP_NO_CACHE_DIR=1 PYTHONUNBUFFERED=1 \
+    PLAYWRIGHT_BROWSERS_PATH=/opt/pw-browsers \
+    HYPERFRAMES_NO_TELEMETRY=1 HYPERFRAMES_NO_UPDATE_CHECK=1 DO_NOT_TRACK=1 PUPPETEER_SKIP_DOWNLOAD=1 \
+    NPM_CONFIG_UPDATE_NOTIFIER=false NPM_CONFIG_FUND=false
+
+RUN useradd -m sandbox \
+ && pip install --root-user-action=ignore runpod==1.12.0 "playwright==${PLAYWRIGHT_VERSION}"
+
+RUN set -eux; cd /tmp; \
+    curl -fsSLO "https://nodejs.org/dist/v${NODE_VERSION}/node-v${NODE_VERSION}-linux-x64.tar.xz"; \
+    curl -fsSLO "https://nodejs.org/dist/v${NODE_VERSION}/SHASUMS256.txt"; \
+    grep " node-v${NODE_VERSION}-linux-x64.tar.xz\$" SHASUMS256.txt | sha256sum -c -; \
+    mkdir -p /opt/node; tar -xJf "node-v${NODE_VERSION}-linux-x64.tar.xz" -C /opt/node --strip-components=1; \
+    rm -f node-v*.tar.xz SHASUMS256.txt; /opt/node/bin/node --version
+
+RUN set -eux; python -m playwright install --with-deps --only-shell chromium; \
+    apt-get install -y --no-install-recommends ffmpeg fonts-noto-core fonts-noto-cjk fonts-noto-color-emoji; \
+    rm -rf /var/lib/apt/lists/*; chmod -R a+rX /opt/pw-browsers; touch /opt/pw-browsers/.ready
+
+RUN set -eux; mkdir -p /opt/hyperframes; \
+    PATH=/opt/node/bin:$PATH npm install --prefix /opt/hyperframes --no-audit --omit=dev "hyperframes@${HYPERFRAMES_VERSION}"; \
+    chmod -R a+rX /opt/hyperframes; /opt/hyperframes/node_modules/.bin/hyperframes --version || true
+
+# The motion kit's fonts (SIL OFL, from pinned Fontsource packages): the handler embeds them, so no font is fetched at
+# render time. Keep this list in step with TYPE_STYLES and fontStack() in supabase/functions/_shared/video/compose.ts.
+# Noto Sans/Serif/Mono are the fallbacks for letters the display faces lack (Hausa ɓ ɗ ƙ, Yoruba ẹ ọ ṣ, ...).
+COPY fonts.py /opt/aro-fonts-build.py
+RUN set -eux; mkdir -p /tmp/fontsrc; \
+    PATH=/opt/node/bin:$PATH npm install --prefix /tmp/fontsrc --no-audit \
+      @fontsource/fraunces@5.3.0 @fontsource/inter-tight@5.3.0 @fontsource/space-grotesk@5.3.0 @fontsource/eb-garamond@5.3.0 \
+      @fontsource/barlow-condensed@5.3.0 @fontsource/barlow@5.3.0 @fontsource/ibm-plex-sans@5.3.0 @fontsource/ibm-plex-mono@5.3.0 \
+      @fontsource/noto-sans@5.3.0 @fontsource/noto-serif@5.3.0 @fontsource/noto-sans-mono@5.3.0; \
+    python /opt/aro-fonts-build.py /tmp/fontsrc/node_modules/@fontsource /opt/aro-fonts; \
+    rm -rf /tmp/fontsrc /opt/aro-fonts-build.py; chmod -R a+rX /opt/aro-fonts; du -sh /opt/aro-fonts
