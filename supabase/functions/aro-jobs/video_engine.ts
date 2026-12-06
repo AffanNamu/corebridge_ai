@@ -1,4 +1,4 @@
-// video.motion — ARO Video 1.0: "make a video about …" becomes a finished MP4 in the Library.
+// video.motion — ARO Video 1.1: "make a video about …" becomes a finished MP4 in the Library.
 //
 //   direct  ARO 1.5 writes a storyboard (story, beats, look); code checks taste and timing (storyboard.ts).
 //   render  ARO's motion kit turns it into a HyperFrames composition (compose.ts); the sandbox renders it
@@ -25,7 +25,7 @@ import {
 } from '../_shared/video/storyboard.ts';
 import type { JobContext, JobEngine, StepResult } from './engines.ts';
 
-export const VIDEO_ENGINE_NAME = 'ARO Video 1.0';
+export const VIDEO_ENGINE_NAME = 'ARO Video 1.1';
 const BUCKET = 'aro-assets';
 const MAX_RENDERS = 3;
 /** The sandbox may take this long for one render (installs on a cold worker + rendering). */
@@ -86,6 +86,43 @@ async function direct(brief: string, opts: { seconds: number; aspect?: Aspect },
     if (!lastTry) return 'wait';
   }
   return fallbackStoryboard(brief, opts);
+}
+
+const SHAPE_NAMES: Record<Aspect, string> = { '16:9': 'wide', '9:16': 'vertical', '1:1': 'square' };
+
+/**
+ * A remake of a finished ARO video in another shape: the same storyboard (story, words, look, timing) laid out for the
+ * new shape, so ARO is not asked again and the facts stay exactly as approved. The new video links back to the original.
+ */
+export function remakeJob(asset: Record<string, any>, aspect: string): { title: string; input: Record<string, unknown> } | string {
+  if (!ASPECTS.includes(aspect as Aspect)) return 'The shape must be 16:9, 9:16 or 1:1.';
+  const board = asset?.meta?.storyboard;
+  if (asset?.kind !== 'video' || !board || typeof board !== 'object' || !Array.isArray(board.beats)) {
+    return 'Only videos made by ARO Video can be remade in another shape.';
+  }
+  if ((asset.meta.aspect ?? board.aspect) === aspect) return `This video is already ${aspect}.`;
+  const storyboard = { ...board, aspect } as Storyboard;
+  const title = String(board.title || asset.title || 'Video');
+  const prompt = typeof asset.prompt === 'string' ? asset.prompt.trim() : '';
+  return {
+    title: `${title} (${SHAPE_NAMES[aspect as Aspect]})`.slice(0, 200),
+    input: {
+      brief: (prompt.length >= 5 ? prompt : `A video: ${title}`).slice(0, 2000),
+      aspect,
+      seconds: clampSeconds(totalSeconds(storyboard)) ?? 20,
+      storyboard,
+      from_assets: [asset.id],
+    },
+  };
+}
+
+/** What the render is doing, in words for the app, and how far along it is. */
+function renderStage(outcome: { queued?: boolean; stage?: string }, waits: number): { stage: string; progress: number } {
+  if (outcome.stage === 'uploading') return { stage: 'Saving the video to your Library', progress: 0.95 };
+  if (outcome.stage === 'rendering') return { stage: 'Rendering the video', progress: Math.min(0.9, 0.45 + waits * 0.08) };
+  if (outcome.stage === 'setting up') return { stage: 'Getting the renderer ready', progress: 0.38 };
+  if (outcome.queued) return { stage: 'Waiting for a free renderer', progress: 0.3 };
+  return { stage: 'Rendering the video', progress: Math.min(0.9, 0.35 + waits * 0.1) };
 }
 
 function pathsFor(job: { id: string; userId: string }) {
@@ -166,14 +203,11 @@ function renderAgain(s: Record<string, any>, why: string): StepResult {
   return { kind: 'continue', step: 'render', stepState: rest, stage: 'The render stopped; trying again', progress: 0.3 };
 }
 
-function finishOrWait(outcome: SandboxOutcome, s: Record<string, any>, job: { id: string; userId: string }, brief: string): StepResult {
+function finishOrWait(outcome: SandboxOutcome, s: Record<string, any>, job: { id: string; userId: string; input?: Record<string, any> }, brief: string): StepResult {
   const storyboard = s.storyboard as Storyboard;
   if (outcome.state === 'running') {
     const waits = Number(s.waits ?? 0) + 1;
-    return {
-      kind: 'continue', step: 'wait', stepState: { ...s, render_job: outcome.jobId, waits }, state: 'processing',
-      stage: 'Rendering the video', progress: Math.min(0.9, 0.35 + waits * 0.1),
-    };
+    return { kind: 'continue', step: 'wait', stepState: { ...s, render_job: outcome.jobId, waits }, state: 'processing', ...renderStage(outcome, waits) };
   }
   const r = outcome.result;
   if (r.exit_code !== 0 || !r.video) return renderAgain(s, r.output || 'no video came back');
@@ -182,6 +216,7 @@ function finishOrWait(outcome: SandboxOutcome, s: Record<string, any>, job: { id
     engine: VIDEO_ENGINE_NAME, seconds: r.video.seconds, width: r.video.width, height: r.video.height, fps: r.video.fps,
     aspect: storyboard.aspect, look: storyboard.look, type: storyboard.type, beats: storyboard.beats.length,
     poster_path: r.video.poster ? paths.poster : null, storyboard, notes: s.notes ?? [],
+    ...(Array.isArray(job.input?.from_assets) && job.input.storyboard ? { remade_from: job.input.from_assets[0] } : {}),
   };
   return {
     kind: 'done',

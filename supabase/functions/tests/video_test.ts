@@ -1,9 +1,10 @@
-// ARO Video 1.0: storyboard rules, the composer, the video.motion engine and chat routing.
+// ARO Video 1.1: storyboard rules, the composer, the video.motion engine and chat routing.
 
 import { assert, assertEquals, assertMatch, assertStringIncludes } from 'jsr:@std/assert@1';
-import { aspectFromBrief, secondsFromBrief, videoMotion, videoOptions } from '../aro-jobs/video_engine.ts';
+import { aspectFromBrief, remakeJob, secondsFromBrief, videoMotion, videoOptions } from '../aro-jobs/video_engine.ts';
+import { sandboxResult } from '../_shared/sandbox.ts';
 import { runJob, type RunnerDeps } from '../aro-jobs/runner.ts';
-import { composeVideo, SIZES } from '../_shared/video/compose.ts';
+import { composeVideo, fontStack, SIZES } from '../_shared/video/compose.ts';
 import { fallbackStoryboard, fixStoryboard, parseStoryboard, readSeconds, totalSeconds } from '../_shared/video/storyboard.ts';
 import { proposePlan } from '../_shared/orchestrator.ts';
 import type { Endpoint } from '../_shared/llm/types.ts';
@@ -122,6 +123,7 @@ function world(log: string[], renders: string[][]) {
     if (url.endsWith('/run')) {
       const body = JSON.parse(String(init?.body));
       log.push(`run ${body.input.mode} ${body.input.html.includes('Rice from Kebbi')} ${body.input.upload_url.includes('/videos/')}`);
+      log.push(`size ${body.input.html.match(/data-width="(\d+)" data-height="(\d+)"/)?.slice(1).join('x')}`);
       return Response.json({ id: `render-job-${++job}` });
     }
     const id = url.split('/status/')[1];
@@ -133,6 +135,7 @@ function world(log: string[], renders: string[][]) {
       return Response.json({ status, output: { exit_code: 0, timed_out: false, output: 'ok', duration_ms: 60_000,
         video: { seconds: 7, width: 1920, height: 1080, bytes: 1_234_567, fps: 30, poster: true } } });
     }
+    if (status.startsWith('IN_PROGRESS:')) return Response.json({ status: 'IN_PROGRESS', output: { stage: status.slice(12) } });
     if (status === 'BROKEN') return Response.json({ status: 'COMPLETED', output: { exit_code: 1, timed_out: false, output: 'The video did not render.', duration_ms: 1 } });
     return Response.json({ status });
   }) as typeof fetch;
@@ -167,7 +170,7 @@ Deno.test({ name: 'video.motion: directs, renders in the sandbox, waits, saves t
   const done = await db.rpc<any>('aro_job_get', { p_user: 'u1', p_job: job.id });
   assertEquals(done.state, 'completed');
   assertEquals(done.output.seconds, 7);
-  assertEquals(done.output.engine, 'ARO Video 1.0');
+  assertEquals(done.output.engine, 'ARO Video 1.1');
   const asset = await db.rpc<any>('aro_asset_get', { p_user: 'u1', p_id: done.asset_id });
   assertEquals(asset.kind, 'video');
   assertEquals(asset.title, 'Rice from Kebbi');
@@ -279,4 +282,93 @@ Deno.test('video storyboard: figures and quotes must come from the request (inve
   assert(kinds.includes('quote:We never close early now'), "the user's own quote stays a quote");
   assertStringIncludes(notes.join(' '), 'Turned a quote');
   assertStringIncludes(notes.join(' '), 'Left out a figure');
+});
+
+Deno.test('sandbox poll: reports the queue and the stage the worker is at', async () => {
+  const reply = (body: unknown) => (() => Promise.resolve(Response.json(body))) as unknown as typeof fetch;
+  const sb = (body: unknown) => ({ env: (n: string) => ({ SANDBOX_URL: 'https://sandbox.example/v2/sb1', SANDBOX_API_KEY: 'k' } as Record<string, string>)[n], fetchImpl: reply(body) });
+  assertEquals(await sandboxResult('job-1', sb({ status: 'IN_QUEUE' }), 0), { state: 'running', jobId: 'job-1', queued: true });
+  assertEquals(await sandboxResult('job-1', sb({ status: 'IN_PROGRESS', output: { stage: 'rendering' } }), 0), { state: 'running', jobId: 'job-1', queued: false, stage: 'rendering' });
+  assertEquals(await sandboxResult('job-1', sb({ status: 'IN_PROGRESS', output: { stage: 42 } }), 0), { state: 'running', jobId: 'job-1', queued: false });
+});
+
+Deno.test({ name: 'video.motion: the job shows what the render is doing, in words', ...pg, fn: async () => {
+  const db = await testDb();
+  const log: string[] = [];
+  const job = (await submit(db, { brief: 'Make a video about rice from Kebbi' })).plan.jobs[0];
+  let now = 'IN_QUEUE';
+  const model = world(log, []);
+  const live = (async (input: string | URL | Request, init?: RequestInit) => {
+    const url = String(input);
+    if (url.startsWith('https://aro.example')) return model(input, init);
+    if (url.endsWith('/run')) return Response.json({ id: 'render-job-1' });
+    if (now === 'COMPLETED') {
+      return Response.json({ status: now, output: { exit_code: 0, timed_out: false, output: 'ok', duration_ms: 1, video: { seconds: 7, width: 1920, height: 1080, bytes: 9, fps: 30, poster: true } } });
+    }
+    return Response.json(now.startsWith('IN_PROGRESS:') ? { status: 'IN_PROGRESS', output: { stage: now.slice(12) } } : { status: now });
+  }) as typeof fetch;
+  for (const [status, words] of [
+    ['IN_QUEUE', 'Waiting for a free renderer'], ['IN_PROGRESS:setting up', 'Getting the renderer ready'],
+    ['IN_PROGRESS:rendering', 'Rendering the video'], ['IN_PROGRESS:uploading', 'Saving the video to your Library'],
+  ]) {
+    now = status;
+    assertEquals(await runJob(deps(db, live, log), job.id), 'yielded'); // one slice, as one tick
+    const got = await db.rpc<any>('aro_job_get', { p_user: 'u1', p_job: job.id });
+    assertEquals([status, got.stage], [status, words]);
+  }
+  now = 'COMPLETED';
+  assertEquals(await runJob(deps(db, live, log), job.id), 'completed');
+} });
+
+Deno.test({ name: 'video remake: the same storyboard in another shape, linked to the original, without asking ARO again', ...pg, fn: async () => {
+  const db = await testDb();
+  const log: string[] = [];
+  await submit(db, { brief: 'Make a video about rice from Kebbi' });
+  assertEquals(await runJob(deps(db, world(log, [['COMPLETED']]), log)), 'completed');
+  const [first] = await db.rpc<any[]>('aro_asset_list', { p_user: 'u1', p_filter: { kind: 'video' } });
+  const original = await db.rpc<any>('aro_asset_get', { p_user: 'u1', p_id: first.id });
+
+  assertEquals(remakeJob(original, '16:9'), 'This video is already 16:9.');
+  assertEquals(remakeJob(original, '4:3'), 'The shape must be 16:9, 9:16 or 1:1.');
+  assertEquals(remakeJob({ kind: 'document', meta: {} }, '9:16'), 'Only videos made by ARO Video can be remade in another shape.');
+  const job = remakeJob(original, '9:16');
+  if (typeof job === 'string') throw new Error(job);
+  assertEquals(job.title, 'Rice from Kebbi (vertical)');
+  assertEquals(job.input.from_assets, [original.id]);
+  assertEquals(videoMotion.validate(job.input), null);
+
+  const log2: string[] = [];
+  await db.rpc<any>('aro_job_plan_create', { p_user: 'u1', p_plan: { title: job.title, jobs: [{ engine: 'video.motion', title: job.title, input: job.input }] }, p_approve: true });
+  assertEquals(await runJob(deps(db, world(log2, [['COMPLETED']]), log2)), 'completed');
+  assert(!log2.some((l) => l.startsWith('model')), 'no model call');
+  assertEquals(log2.filter((l) => l.startsWith('size')), ['size 1080x1920']);
+  const vertical = (await db.rpc<any[]>('aro_asset_list', { p_user: 'u1', p_filter: { kind: 'video' } }))[0];
+  assert(vertical.id !== original.id);
+  assertEquals(vertical.meta.aspect, '9:16');
+  assertEquals(vertical.meta.remade_from, original.id);
+  assertEquals(vertical.meta.storyboard.beats.map((b: any) => b.text), original.meta.storyboard.beats.map((b: any) => b.text));
+  const full = await db.rpc<any>('aro_asset_get', { p_user: 'u1', p_id: vertical.id });
+  assertEquals(full.links.map((l: any) => [l.to_asset, l.relation]), [[original.id, 'derived_from']]);
+} });
+
+Deno.test({ name: 'video posters: only the user\'s own poster paths are handed out for signing', ...pg, fn: async () => {
+  const db = await testDb();
+  await submit(db, { brief: 'Make a video about rice from Kebbi' });
+  assertEquals(await runJob(deps(db, world([], [['COMPLETED']]), [])), 'completed');
+  const [video] = await db.rpc<any[]>('aro_asset_list', { p_user: 'u1', p_filter: { kind: 'video' } });
+  const posters = await db.rpc<any>('aro_asset_posters', { p_user: 'u1', p_ids: [video.id] });
+  assertEquals(posters, { [video.id]: video.meta.poster_path });
+  assertEquals(await db.rpc<any>('aro_asset_posters', { p_user: 'u2', p_ids: [video.id] }), {});
+  // A poster path pointing outside the user's folder is never returned.
+  await db.sql(`update aro_asset_versions set meta = jsonb_set(meta, '{poster_path}', '"u2/videos/x.jpg"') where asset_id = '${video.id}'`);
+  assertEquals(await db.rpc<any>('aro_asset_posters', { p_user: 'u1', p_ids: [video.id] }), {});
+} });
+
+Deno.test('video fonts: every stack falls back to Noto of the same kind, so no letter is dropped', () => {
+  assertEquals(fontStack('IBM Plex Sans'), "'IBM Plex Sans', 'Noto Sans', sans-serif");
+  assertEquals(fontStack('Fraunces'), "'Fraunces', 'Noto Serif', serif");
+  assertEquals(fontStack('IBM Plex Mono'), "'IBM Plex Mono', 'Noto Sans Mono', monospace");
+  const html = composeVideo({ ...STORYBOARD, type: 'classic' } as any);
+  assertStringIncludes(html, "'EB Garamond', 'Noto Serif', serif");
+  assert(!/font-family: '[^']+', (serif|sans-serif);/.test(html), 'no stack without a Noto fallback');
 });

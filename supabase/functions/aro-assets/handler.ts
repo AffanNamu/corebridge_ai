@@ -13,6 +13,7 @@
 //   asset_import    { assets: [asset_save bodies with source_ref] }   → { saved, failed }  (mirroring, ≤ 100)
 //   upload_url      { filename, mime, bytes }          → { bucket, path, upload_url }  (PUT the file there, then asset_save)
 //   asset_url       { id, version? }                   → { url, mime, expires_in }
+//   poster_urls     { ids }                            → { posters: { id: url }, expires_in }  (video thumbnails, ≤ 50)
 //   asset_update    { id, title?, project_id? }        → { asset }
 //   asset_delete    { id } | { source, source_ref }    → { deleted }
 //
@@ -200,6 +201,24 @@ export async function handleRequest(req: Request, deps: AssetsDeps): Promise<Res
         if (!file) return errorResponse('That asset has no file.', 404);
         const url = await storage().signedDownloadUrl(file.bucket, file.path, 3600);
         return jsonResponse({ url, mime: file.mime, expires_in: 3600 });
+      }
+      case 'poster_urls': {
+        // Poster frames of video assets, for thumbnails: { posters: { [asset id]: signed url } } (up to 50 per call).
+        const ids = Array.isArray(body.ids) ? [...new Set(body.ids.filter((x: unknown) => typeof x === 'string' && UUID.test(x)))].slice(0, 50) : [];
+        if (!ids.length) return jsonResponse({ posters: {}, expires_in: 3600 });
+        const paths: Record<string, string> = (await db.rpc('aro_asset_posters', { p_user: uid, p_ids: ids })) ?? {};
+        const store = storage();
+        const posters: Record<string, string> = {};
+        await Promise.all(Object.entries(paths).map(async ([assetId, path]) => {
+          // Belt and braces: the SQL already keeps only paths in the user's own folder.
+          if (typeof path !== 'string' || !path.startsWith(`${uid}/`) || path.includes('..')) return;
+          try {
+            posters[assetId] = await store.signedDownloadUrl('aro-assets', path, 3600);
+          } catch {
+            // A missing poster just means no thumbnail.
+          }
+        }));
+        return jsonResponse({ posters, expires_in: 3600 });
       }
       case 'asset_update': {
         const patch: Record<string, unknown> = {};

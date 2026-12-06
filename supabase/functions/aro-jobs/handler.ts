@@ -11,6 +11,7 @@
 //   job_cancel    { id }                       → { job }
 //   kit_submit    { kit: "release", input: { idea, style?, languages? } }  → { plan, project }  (started at once)
 //   refresh_derived { asset_id }               → { plan }     (re-make what was made from an asset, with its current version)
+//   video_remake  { asset_id, aspect }         → { plan }     (the same ARO video in another shape: 16:9, 9:16 or 1:1)
 //
 // POST { action: "tick" } with header x-aro-tick-token (the scheduler, every minute):
 //   fails jobs past their deadline, then runs what is waiting  → { expired, ran }
@@ -27,6 +28,7 @@ import type { VerifiedUser } from '../_shared/firebase-auth.ts';
 import { CORS_HEADERS, errorResponse, jsonResponse } from '../_shared/http.ts';
 import { type JobContext, type JobEngine, LIVE_ENGINES } from './engines.ts';
 import { runJobs } from './runner.ts';
+import { remakeJob } from './video_engine.ts';
 import { sandboxConfigured } from '../_shared/sandbox.ts';
 import { storageFromEnv } from '../_shared/storage.ts';
 import { releaseKit, validateReleaseKit } from '../_shared/kits.ts';
@@ -210,6 +212,29 @@ export async function handleRequest(req: Request, deps: JobsDeps): Promise<Respo
         const out = await db.rpc<any>('aro_job_refresh_derived', { p_user: uid, p_asset: uuid(body.asset_id, 'asset id') });
         if (out?.plan) kick(out.plan.jobs ?? []);
         return result(out, ['Asset not found.']);
+      }
+      case 'video_remake': {
+        const asset = await db.rpc<any>('aro_asset_get', { p_user: uid, p_id: uuid(body.asset_id, 'asset id') });
+        if (!asset) return errorResponse('Video not found.', 404);
+        const job = remakeJob(asset, String(body.aspect ?? ''));
+        if (typeof job === 'string') throw new BadRequest(job);
+        const engine = engines['video.motion'];
+        if (!engine) throw new BadRequest('Video rendering is not available right now.');
+        const problem = engine.validate(job.input);
+        if (problem) throw new BadRequest(problem);
+        const limits = await gate(db, uid, true, isAdmin(uid, env));
+        if (!limits.allowed) return errorResponse('Too many requests right now. Try again in a minute.', 429);
+        const out = await db.rpc<any>('aro_job_plan_create', {
+          p_user: uid,
+          p_plan: {
+            title: job.title, project_id: asset.project_id ?? null,
+            conversation_id: typeof body.conversation_id === 'string' ? body.conversation_id : null,
+            jobs: [{ engine: engine.id, title: job.title, input: job.input }],
+          },
+          p_approve: true,
+        });
+        if (out?.plan) kick(out.plan.jobs ?? []);
+        return result(out);
       }
       case 'job_list': {
         const filter: Record<string, unknown> = {};

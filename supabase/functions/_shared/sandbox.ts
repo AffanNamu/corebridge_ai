@@ -42,12 +42,13 @@ export interface SandboxResult {
   /** Browser checks: page screenshots (JPEG, base64); stored by aro-agent, never shown to the model. */
   screenshots?: { path: string; view: string; jpeg: string }[];
   /** Videos: what was rendered and uploaded. */
-  video?: { seconds: number; width: number; height: number; bytes: number; fps: number; poster: boolean };
+  video?: { seconds: number; width: number; height: number; bytes: number; fps: number; poster: boolean; fonts?: string[] };
 }
 
 export type SandboxOutcome =
   | { state: 'done'; result: SandboxResult; jobId: string }
-  | { state: 'running'; jobId: string };
+  /** Still going: `queued` while it waits for a worker; `stage` is what the worker reported last (e.g. "rendering"). */
+  | { state: 'running'; jobId: string; queued?: boolean; stage?: string };
 
 export interface SandboxDeps {
   env: (name: string) => string | undefined;
@@ -133,7 +134,10 @@ async function poll(jobId: string, deps: SandboxDeps, waitMs: number): Promise<S
     if (TERMINAL_FAIL.has(data.status)) {
       throw new SandboxError(`The sandbox job ${String(data.status).toLowerCase().replace('_', ' ')}${data.error ? `: ${String(data.error).slice(0, 300)}` : ''}.`);
     }
-    if (now() >= until) return { state: 'running', jobId };
+    if (now() >= until) {
+      const stage = typeof data.output?.stage === 'string' ? data.output.stage.slice(0, 40) : undefined;
+      return { state: 'running', jobId, queued: data.status === 'IN_QUEUE', ...(stage ? { stage } : {}) };
+    }
     await sleep(Math.min(2_000, Math.max(250, until - now())));
   }
 }
