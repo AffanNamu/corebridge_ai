@@ -1,9 +1,10 @@
-// ARO Video 1.0: the composer. Turns a checked storyboard into a HyperFrames composition (HTML + CSS).
+// ARO Video 1.1: the composer. Turns a checked storyboard into a HyperFrames composition (HTML + CSS).
 //
 // ARO's own motion kit: curated looks (no purple-blue "AI" gradients, no glows), type pairings from
 // Google Fonts (SIL OFL), and CSS-only motion (HyperFrames seeks CSS animations frame by frame, so no
 // GSAP is needed). Every text is escaped; nothing here runs user code. Deterministic: the same
-// storyboard always renders the same frames.
+// storyboard always renders the same frames. Type is sized in code (fitFont) from each font's measured
+// letter widths, so a long word or line shrinks to fit the frame instead of running off it.
 
 import { type Aspect, type Beat, type Storyboard, totalSeconds } from './storyboard.ts';
 
@@ -25,6 +26,10 @@ export const LOOK_STYLES: Record<string, Look> = {
   sun: { bg: '#ffd447', fg: '#1b1a17', muted: '#5b4f2e', accent: '#1b1a17', grain: 0.08 },
   mono: { bg: '#f7f7f5', fg: '#111111', muted: '#6b6b6b', accent: '#111111', grain: 0.05 },
   night: { bg: '#0b0d12', fg: '#e9edf3', muted: '#8a93a3', accent: '#7cc4ff', grain: 0.06 },
+  dusk: { bg: '#1f232b', fg: '#f3ece4', muted: '#a9a29b', accent: '#f29e6d', grain: 0.07 },
+  linen: { bg: '#ede7db', fg: '#26231f', muted: '#6e665c', accent: '#2f6b4a', grain: 0.09 },
+  ember: { bg: '#140e0c', fg: '#f7eee7', muted: '#ab9a90', accent: '#ff5a36', grain: 0.08 },
+  slate: { bg: '#e3e8ed', fg: '#13202c', muted: '#526170', accent: '#1f55c0', grain: 0.05 },
 };
 
 interface TypePair {
@@ -33,6 +38,16 @@ interface TypePair {
   displayWeight: number;
   tracking: string;
   upper?: boolean;
+  /** Average advance widths in em of the display face (measured from the font files, tracking included). */
+  em: Metrics;
+}
+
+/** Average advance widths in em: lowercase, uppercase, digits, space. */
+export interface Metrics {
+  lower: number;
+  upper: number;
+  digit: number;
+  space: number;
 }
 
 const SERIF_FACES = new Set(['Fraunces', 'EB Garamond']);
@@ -50,11 +65,11 @@ export function fontStack(family: string): string {
 }
 
 export const TYPE_STYLES: Record<string, TypePair> = {
-  editorial: { display: 'Fraunces', body: 'Inter Tight', displayWeight: 600, tracking: '-0.02em' },
-  grotesk: { display: 'Space Grotesk', body: 'Space Grotesk', displayWeight: 700, tracking: '-0.03em' },
-  classic: { display: 'EB Garamond', body: 'EB Garamond', displayWeight: 600, tracking: '-0.01em' },
-  condensed: { display: 'Barlow Condensed', body: 'Barlow', displayWeight: 700, tracking: '0.01em', upper: true },
-  technical: { display: 'IBM Plex Sans', body: 'IBM Plex Mono', displayWeight: 600, tracking: '-0.015em' },
+  editorial: { display: 'Fraunces', body: 'Inter Tight', displayWeight: 600, tracking: '-0.02em', em: { lower: 0.516, upper: 0.693, digit: 0.573, space: 0.217 } },
+  grotesk: { display: 'Space Grotesk', body: 'Space Grotesk', displayWeight: 700, tracking: '-0.03em', em: { lower: 0.511, upper: 0.578, digit: 0.563, space: 0.254 } },
+  classic: { display: 'EB Garamond', body: 'EB Garamond', displayWeight: 600, tracking: '-0.01em', em: { lower: 0.434, upper: 0.659, digit: 0.503, space: 0.225 } },
+  condensed: { display: 'Barlow Condensed', body: 'Barlow', displayWeight: 700, tracking: '0.01em', upper: true, em: { lower: 0.411, upper: 0.467, digit: 0.436, space: 0.2 } },
+  technical: { display: 'IBM Plex Sans', body: 'IBM Plex Mono', displayWeight: 600, tracking: '-0.015em', em: { lower: 0.497, upper: 0.628, digit: 0.585, space: 0.236 } },
 };
 
 export const SIZES: Record<Aspect, { w: number; h: number; title: number; big: number; body: number; pad: number }> = {
@@ -63,37 +78,144 @@ export const SIZES: Record<Aspect, { w: number; h: number; title: number; big: n
   '1:1': { w: 1080, h: 1080, title: 110, big: 250, body: 44, pad: 96 },
 };
 
+/** Scripts set one character per em, which may break between any two characters (CJK). */
+const WIDE = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\u3000-\u303f\uff00-\uffef]/u;
+// A CJK character keeps the closing punctuation after it, so no line starts with "，" or "。".
+const TOKENS = /\s+|[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\u3000-\u303f\uff00-\uffef][、。，．！？：；」』）〉》】〕…ー）！？]*|[^\s\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\u3000-\u303f\uff00-\uffef]+/gu;
+
+function charEm(c: string, m: Metrics, upper: boolean): number {
+  if (WIDE.test(c)) return 1;
+  if (/\p{M}/u.test(c)) return 0;
+  if (/\p{Nd}/u.test(c)) return m.digit;
+  if (/\p{Lu}/u.test(c) || (upper && /\p{L}/u.test(c))) return m.upper;
+  if (/\p{L}/u.test(c)) return m.lower;
+  return m.lower * 0.8; // punctuation and symbols
+}
+
+/**
+ * The largest font size (≤ base) at which `text` fits `width` pixels in at most `maxLines` lines without breaking a
+ * word: a greedy line wrap on measured letter widths, with a margin for wide letters. Never below `floor` × base
+ * (the CSS still breaks a word as a last resort).
+ */
+export function fitFont(text: string, base: number, width: number, maxLines: number, m: Metrics, upper = false, floor = 0.38): number {
+  const tokens: { em: number; gap: number }[] = [];
+  let gap = false;
+  for (const tok of text.match(TOKENS) ?? []) {
+    if (/^\s+$/.test(tok)) {
+      gap = true;
+      continue;
+    }
+    tokens.push({ em: [...tok].reduce((sum, c) => sum + charEm(c, m, upper), 0) * 1.07, gap: gap ? m.space : 0 });
+    gap = false;
+  }
+  const min = Math.round(base * floor);
+  for (let size = base; size > min; size = Math.floor(size * 0.95)) {
+    let lines = 1;
+    let x = 0;
+    let fits = true;
+    for (const t of tokens) {
+      const w = t.em * size;
+      if (w > width) {
+        fits = false;
+        break;
+      }
+      if (x > 0 && x + t.gap * size + w > width) {
+        lines++;
+        x = w;
+      } else {
+        x += (x > 0 ? t.gap * size : 0) + w;
+      }
+    }
+    if (fits && lines <= maxLines) return size;
+  }
+  return min;
+}
+
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
 const r1 = (n: number) => Math.round(n * 100) / 100;
 
-/** Words that each rise in turn (stagger in seconds). */
-const risingWords = (text: string, start: number, stagger: number) =>
-  text.split(/\s+/).filter(Boolean)
-    .map((w, i) => `<span class="w"><span style="animation-delay:${r1(start + i * stagger)}s">${esc(w)}</span></span>`).join(' ');
+/**
+ * Words that each rise in turn (stagger in seconds). CJK text rises character by character (it has no spaces and may
+ * break between any two characters); the whole reveal stays under about a second however long the line is.
+ */
+function risingWords(text: string, start: number, stagger: number): string {
+  const parts: string[] = [];
+  let space = false;
+  for (const tok of text.match(TOKENS) ?? []) {
+    if (/^\s+$/.test(tok)) space = true;
+    else {
+      parts.push(`${space && parts.length ? ' ' : ''}\u0000${tok}`);
+      space = false;
+    }
+  }
+  const step = Math.min(stagger, 1 / Math.max(1, parts.length));
+  return parts.map((p, i) => {
+    const [gap, word] = p.split('\u0000');
+    return `${gap}<span class="w"><span style="animation-delay:${r1(start + i * step)}s">${esc(word)}</span></span>`;
+  }).join('');
+}
 
-function beatBody(b: Beat): string {
+interface Frame {
+  z: (typeof SIZES)[Aspect];
+  type: TypePair;
+  /** Width a line of display type may take (the text column, less a margin for the camera drift). */
+  width: number;
+  /** Extra lines a tall frame allows before type shrinks. */
+  extraLines: number;
+}
+
+/** An inline font size that makes `text` fit (see fitFont). */
+function sized(f: Frame, text: string, base: number, maxLines: number, floor?: number, fixedLines = false): string {
+  const size = fitFont(text, base, f.width, maxLines + (fixedLines ? 0 : f.extraLines), f.type.em, !!f.type.upper, floor);
+  // CJK glyphs are taller than Latin ones: give their lines more room.
+  return `font-size:${size}px${WIDE.test(text) ? ';line-height:1.22' : ''}`;
+}
+
+function beatBody(b: Beat, f: Frame): string {
+  const { z } = f;
   switch (b.kind) {
     case 'title':
       return `<div class="stack"><div class="rule" style="animation-delay:.25s"></div>` +
-        `<h1 class="display title">${risingWords(b.text, 0.05, 0.09)}</h1>` +
+        `<h1 class="display title" style="${sized(f, b.text, z.title, 3)}">${risingWords(b.text, 0.05, 0.09)}</h1>` +
         (b.sub ? `<p class="sub fade" style="animation-delay:.55s">${esc(b.sub)}</p>` : '') + `</div>`;
     case 'statement':
-      return `<div class="stack"><h2 class="display statement">${risingWords(b.text, 0.05, 0.07)}</h2>` +
+      return `<div class="stack"><h2 class="display statement" style="${sized(f, b.text, Math.round(z.title * 0.8), 4)}">${risingWords(b.text, 0.05, 0.07)}</h2>` +
         (b.sub ? `<p class="sub fade" style="animation-delay:.6s">${esc(b.sub)}</p>` : '') + `</div>`;
     case 'number':
-      return `<div class="stack center"><div class="display big pop">${esc(b.text)}</div>` +
+      return `<div class="stack center"><div class="display big pop" style="${sized(f, b.text, z.big, 1, 0.25, true)}">${esc(b.text)}</div>` +
         (b.sub ? `<p class="label fade" style="animation-delay:.4s">${esc(b.sub)}</p>` : '') + `</div>`;
+    case 'word':
+      // One or two words, as large as the frame allows, letter by letter.
+      let n = 0;
+      return `<div class="stack center"><div class="display word" style="${sized(f, b.text, Math.round(z.big * 0.9), 2, 0.25)}">${
+        b.text.split(/\s+/).filter(Boolean).map((word) => `<span class="nb">${
+          [...word].map((c) => `<span class="w"><span style="animation-delay:${r1(0.04 + n++ * 0.045)}s">${esc(c)}</span></span>`).join('')
+        }</span>`).join(' ')
+      }</div>` + (b.sub ? `<p class="sub fade" style="animation-delay:.6s">${esc(b.sub)}</p>` : '') + `</div>`;
     case 'list':
-      return `<div class="stack"><h2 class="display listhead">${risingWords(b.text, 0.05, 0.07)}</h2><ul class="items">` +
+      return `<div class="stack"><h2 class="display listhead" style="${sized(f, b.text, Math.round(z.title * 0.66), 2)}">${risingWords(b.text, 0.05, 0.07)}</h2><ul class="items">` +
         (b.items ?? []).map((it, i) => `<li class="slide" style="animation-delay:${r1(0.35 + i * 0.22)}s"><i></i>${esc(it)}</li>`).join('') +
         `</ul></div>`;
+    case 'chart': {
+      // Bars grow to scale, one after another; each figure is shown as the user wrote it.
+      const bars = b.bars ?? [];
+      const max = Math.max(...bars.map((x) => x.value), 0) || 1;
+      return `<div class="stack chart"><h2 class="display listhead" style="${sized(f, b.text, Math.round(z.title * 0.6), 2)}">${risingWords(b.text, 0.05, 0.07)}</h2>` +
+        `<div class="bars">` + bars.map((x, i) => {
+          const at = r1(0.4 + i * 0.25);
+          return `<div class="blabel fade" style="animation-delay:${at}s">${esc(x.label)}</div>` +
+            `<div class="track"><div class="fill" style="width:${Math.max(2, Math.round((x.value / max) * 1000) / 10)}%;animation-delay:${r1(at + 0.1)}s"></div></div>` +
+            `<div class="bval fade" style="animation-delay:${r1(at + 0.55)}s">${esc(x.display)}</div>`;
+        }).join('') + `</div>` +
+        (b.sub ? `<p class="label fade" style="animation-delay:${r1(0.6 + bars.length * 0.25)}s">${esc(b.sub)}</p>` : '') + `</div>`;
+    }
     case 'quote':
       return `<div class="stack"><div class="mark fade" style="animation-delay:0s">“</div>` +
-        `<blockquote class="display quote">${b.text.split(/\s+/).filter(Boolean)
+        `<blockquote class="display quote" style="${sized(f, b.text, Math.round(z.title * 0.6), 6)}">${b.text.split(/\s+/).filter(Boolean)
           .map((w, i) => `<span class="fade" style="animation-delay:${r1(0.15 + i * 0.05)}s">${esc(w)}</span>`).join(' ')}</blockquote>` +
         (b.sub ? `<p class="sub fade" style="animation-delay:${r1(0.4 + b.text.split(/\s+/).length * 0.05)}s">— ${esc(b.sub)}</p>` : '') + `</div>`;
     case 'end':
-      return `<div class="stack center"><h2 class="display end">${risingWords(b.text, 0.05, 0.08)}</h2>` +
+      return `<div class="stack center"><h2 class="display end" style="${sized(f, b.text, Math.round(z.title * 0.92), 3)}">${risingWords(b.text, 0.05, 0.08)}</h2>` +
         `<div class="rule center" style="animation-delay:.45s"></div>` +
         (b.sub ? `<p class="sub fade" style="animation-delay:.6s">${esc(b.sub)}</p>` : '') + `</div>`;
   }
@@ -105,6 +227,7 @@ export function composeVideo(s: Storyboard): string {
   const type = TYPE_STYLES[s.type] ?? TYPE_STYLES.editorial;
   const z = SIZES[s.aspect] ?? SIZES['16:9'];
   const total = totalSeconds(s);
+  const frame: Frame = { z, type, width: Math.round(Math.min(z.w * 0.82, z.w - 2 * z.pad) * 0.95), extraLines: s.aspect === '9:16' ? 2 : 0 };
   let t = 0;
   const sections = s.beats.map((b, i) => {
     const start = r1(t);
@@ -114,7 +237,7 @@ export function composeVideo(s: Storyboard): string {
     return `<section id="b${i + 1}" class="clip beat k-${b.kind}" data-start="${start}" data-duration="${r1(b.seconds)}" data-track-index="0">` +
       `<div class="count fade" style="animation-delay:.1s">${String(i + 1).padStart(2, '0')} / ${String(s.beats.length).padStart(2, '0')}</div>` +
       `<div class="cam" style="animation-duration:${r1(b.seconds)}s">` +
-      `<div class="out" style="${last ? '' : `animation-delay:${r1(Math.max(0, b.seconds - 0.3))}s`}${last ? 'animation:none' : ''}">${beatBody(b)}</div>` +
+      `<div class="out" style="${last ? '' : `animation-delay:${r1(Math.max(0, b.seconds - 0.3))}s`}${last ? 'animation:none' : ''}">${beatBody(b, frame)}</div>` +
       `</div></section>`;
   }).join('\n    ');
 
@@ -144,7 +267,7 @@ export function composeVideo(s: Storyboard): string {
   .stack { display: flex; flex-direction: column; align-items: flex-start; gap: ${Math.round(z.body * 0.6)}px; max-width: ${Math.round(z.w * 0.82)}px; }
   .stack.center { align-items: center; text-align: center; margin: 0 auto; }
   .display { font-family: ${fontStack(type.display)}; font-weight: ${type.displayWeight}; letter-spacing: ${type.tracking}; margin: 0;
-    line-height: 1.04; ${type.upper ? 'text-transform: uppercase;' : ''} }
+    line-height: 1.04; overflow-wrap: break-word; ${type.upper ? 'text-transform: uppercase;' : ''} }
   .title { font-size: ${z.title}px; }
   .statement { font-size: ${Math.round(z.title * 0.8)}px; }
   .listhead { font-size: ${Math.round(z.title * 0.66)}px; }
@@ -168,6 +291,16 @@ export function composeVideo(s: Storyboard): string {
   .items { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: ${Math.round(z.body * 0.5)}px; }
   .items li { font-size: ${Math.round(z.body * 1.35)}px; display: flex; align-items: center; gap: ${Math.round(z.body * 0.45)}px; }
   .items li i { width: ${Math.round(z.body * 0.32)}px; height: ${Math.round(z.body * 0.32)}px; background: ${look.accent}; flex: none; }
+  .word { line-height: .95; letter-spacing: -0.03em; color: ${look.fg}; }
+  .word .nb { white-space: nowrap; }
+  .stack.chart { width: 100%; }
+  .bars { width: 100%; display: grid; grid-template-columns: minmax(0, max-content) 1fr max-content; align-items: center;
+    column-gap: ${Math.round(z.body * 0.5)}px; row-gap: ${Math.round(z.body * 0.55)}px; }
+  .blabel { font-size: ${Math.round(z.body * 0.9)}px; color: ${look.fg}; max-width: ${Math.round(z.w * 0.3)}px; line-height: 1.15; }
+  .track { height: ${Math.round(z.body * 0.62)}px; background: color-mix(in srgb, ${look.muted} 22%, transparent); }
+  .fill { height: 100%; background: ${look.accent}; transform-origin: left; animation: grow 1s cubic-bezier(.16,1,.3,1) both; }
+  .bval { font-family: ${fontStack(type.display)}; font-weight: ${type.displayWeight}; font-size: ${Math.round(z.body * 1.05)}px;
+    font-variant-numeric: tabular-nums; color: ${look.fg}; }
   .slide { animation: slide .7s cubic-bezier(.16,1,.3,1) both; }
   @keyframes slide { from { opacity: 0; transform: translateX(-${Math.round(z.body * 0.8)}px); } to { opacity: 1; transform: none; } }
 </style>

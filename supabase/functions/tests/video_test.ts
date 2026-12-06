@@ -4,8 +4,8 @@ import { assert, assertEquals, assertMatch, assertStringIncludes } from 'jsr:@st
 import { aspectFromBrief, remakeJob, secondsFromBrief, videoMotion, videoOptions } from '../aro-jobs/video_engine.ts';
 import { sandboxResult } from '../_shared/sandbox.ts';
 import { runJob, type RunnerDeps } from '../aro-jobs/runner.ts';
-import { composeVideo, fontStack, SIZES } from '../_shared/video/compose.ts';
-import { fallbackStoryboard, fixStoryboard, parseStoryboard, readSeconds, totalSeconds } from '../_shared/video/storyboard.ts';
+import { composeVideo, fitFont, fontStack, LOOK_STYLES, SIZES, TYPE_STYLES } from '../_shared/video/compose.ts';
+import { DIRECTOR_SYSTEM, fallbackStoryboard, figureValue, fixStoryboard, LOOKS, parseStoryboard, pickLook, readSeconds, totalSeconds } from '../_shared/video/storyboard.ts';
 import { proposePlan } from '../_shared/orchestrator.ts';
 import type { Endpoint } from '../_shared/llm/types.ts';
 import type { StorageApi } from '../_shared/storage.ts';
@@ -371,4 +371,74 @@ Deno.test('video fonts: every stack falls back to Noto of the same kind, so no l
   const html = composeVideo({ ...STORYBOARD, type: 'classic' } as any);
   assertStringIncludes(html, "'EB Garamond', 'Noto Serif', serif");
   assert(!/font-family: '[^']+', (serif|sans-serif);/.test(html), 'no stack without a Noto fallback');
+});
+
+Deno.test('video chart: bars only from figures in the request; otherwise the heading becomes a plain line', () => {
+  const brief = 'Kano has 420 MW of solar, Kaduna 300 MW and Lagos 75 MW';
+  const chart = (bars: unknown) => fixStoryboard({ beats: [{ kind: 'chart', text: 'Solar by state', bars, seconds: 3 }] } as any, { brief, seconds: 10 });
+  const ok = chart([{ label: 'Kano', value: '420 MW' }, { label: 'Kaduna', value: '300 MW' }, { label: 'Lagos', value: '75 MW' }]);
+  const beat = ok.storyboard.beats.find((b) => b.kind === 'chart')!;
+  assertEquals(beat.bars, [{ label: 'Kano', value: 420, display: '420 MW' }, { label: 'Kaduna', value: 300, display: '300 MW' }, { label: 'Lagos', value: 75, display: '75 MW' }]);
+  assertEquals(ok.notes, []);
+
+  const invented = chart([{ label: 'Kano', value: '420 MW' }, { label: 'Abuja', value: '999 MW' }, { label: 'Lagos', value: '75 MW' }]);
+  assertEquals(invented.storyboard.beats.find((b) => b.kind === 'chart')!.bars!.map((b) => b.label), ['Kano', 'Lagos']);
+  assertStringIncludes(invented.notes.join(' '), 'chart figures that were not in your request');
+
+  const tooFew = chart([{ label: 'Kano', value: '420 MW' }, { label: 'Abuja', value: '999 MW' }]);
+  assert(!tooFew.storyboard.beats.some((b) => b.kind === 'chart'));
+  assert(tooFew.storyboard.beats.some((b) => b.kind === 'statement' && b.text === 'Solar by state'));
+
+  assertEquals([figureValue('1,200'), figureValue('3,5'), figureValue('42%'), figureValue('₦2.5m'), figureValue('none')].map(String), ['1200', '3.5', '42', '2.5', 'NaN']);
+  const html = composeVideo(ok.storyboard);
+  assertStringIncludes(html, 'width:100%'); // the largest bar is full length
+  assertStringIncludes(html, 'width:17.9%'); // 75 / 420
+  assertStringIncludes(html, '420 MW');
+});
+
+Deno.test('video word scene: one or two words, kept whole, as large as the frame allows', () => {
+  const { storyboard, notes } = fixStoryboard({ beats: [{ kind: 'word', text: 'Right now, today', seconds: 2 }] } as any, { seconds: 8 });
+  const word = storyboard.beats.find((b) => b.kind === 'word')!;
+  assertEquals(word.text, 'Right now,');
+  assertStringIncludes(notes.join(' '), 'Shortened a word beat');
+  const html = composeVideo(storyboard);
+  assertEquals(html.match(/<span class="nb">/g)?.length, 2);
+  assert(DIRECTOR_SYSTEM.includes('word (one or two words') && DIRECTOR_SYSTEM.includes('chart (2-5 bars'));
+});
+
+Deno.test('video type fitting: long words and long lines shrink to fit; short text keeps its size', () => {
+  const m = TYPE_STYLES.editorial.em;
+  assertEquals(fitFont('Rice from Kebbi', 156, 1500, 3, m), 156);
+  const long = fitFont('Donaudampfschifffahrtsgesellschaft', 156, 1500, 3, m);
+  assert(long < 156 && long * 34 * m.lower * 1.07 <= 1500, `the longest word fits: ${long}`);
+  assertEquals(fitFont('Donaudampfschifffahrtsgesellschaft', 156, 850, 3, m), Math.round(156 * 0.38), 'never below the floor (CSS breaks the word then)');
+  const lines = fitFont('Pharmaceutical manufacturers distribute vaccines internationally through refrigerated warehouses nationwide', 124, 850, 4, m);
+  assert(lines < 124);
+  assert(fitFont('太阳能让诊所整夜保持开放，每一个社区都能得到照顾和希望', 124, 850, 4, m) >= 124 * 0.38, 'CJK may break between characters');
+  // Uppercase (condensed type) is wider than the same text in lowercase.
+  const c = TYPE_STYLES.condensed.em;
+  assert(fitFont('Extraordinary infrastructure', 300, 1800, 1, c, true) < fitFont('Extraordinary infrastructure', 300, 1800, 1, c, false));
+  // Vertical frames allow more lines before shrinking.
+  const board = (aspect: '16:9' | '9:16') => composeVideo({ title: 't', aspect, look: 'ink', type: 'editorial', beats: [
+    { kind: 'statement', text: 'Pharmaceutical manufacturers distribute vaccines internationally through refrigerated warehouses nationwide', seconds: 3 }] } as any);
+  const size = (html: string) => Number(html.match(/class="display statement" style="font-size:(\d+)px/)![1]);
+  assert(size(board('9:16')) > SIZES['9:16'].title * 0.8 * 0.6, 'vertical keeps the statement large');
+});
+
+Deno.test('video looks: every look is readable (WCAG contrast) and the director can pick it', () => {
+  const lum = (hex: string) => {
+    const c = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255).map((v) => v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
+    return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+  };
+  const ratio = (a: string, b: string) => {
+    const [x, y] = [lum(a), lum(b)].sort((p, q) => q - p);
+    return (x + 0.05) / (y + 0.05);
+  };
+  assertEquals(Object.keys(LOOK_STYLES).sort(), [...LOOKS].sort());
+  for (const [name, l] of Object.entries(LOOK_STYLES)) {
+    assert(ratio(l.fg, l.bg) >= 7, `${name}: text`);
+    assert(ratio(l.muted, l.bg) >= 4.5, `${name}: secondary text`);
+    assert(ratio(l.accent, l.bg) >= 3, `${name}: accent`);
+  }
+  assertEquals([pickLook('A football match promo'), pickLook('Our wedding day'), pickLook('School budget report'), pickLook('Concert tonight')], ['ember', 'linen', 'slate', 'dusk']);
 });

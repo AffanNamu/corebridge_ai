@@ -1,4 +1,4 @@
-// ARO Video 1.0: the storyboard. ARO 1.5 directs (story, beats, look); code checks taste and timing.
+// ARO Video 1.1: the storyboard. ARO 1.5 directs (story, beats, look); code checks taste and timing.
 //
 // The model never writes HTML: it fills a small, strict storyboard, and compose.ts turns that into a
 // HyperFrames composition with ARO's own motion kit. The method (a story first, one idea per beat,
@@ -7,7 +7,14 @@
 // code are ARO's own. See THIRD_PARTY_NOTICES.md.
 
 export type Aspect = '16:9' | '9:16' | '1:1';
-export type BeatKind = 'title' | 'statement' | 'number' | 'list' | 'quote' | 'end';
+export type BeatKind = 'title' | 'statement' | 'number' | 'list' | 'quote' | 'word' | 'chart' | 'end';
+
+/** One bar of a chart beat: `display` is the figure as written ("42%"), `value` its number. */
+export interface Bar {
+  label: string;
+  value: number;
+  display: string;
+}
 
 export interface Beat {
   kind: BeatKind;
@@ -17,6 +24,8 @@ export interface Beat {
   sub?: string;
   /** list: up to 4 short items. */
   items?: string[];
+  /** chart: 2-5 bars, every figure from the request. */
+  bars?: Bar[];
   seconds: number;
 }
 
@@ -30,25 +39,29 @@ export interface Storyboard {
   beats: Beat[];
 }
 
-export const LOOKS = ['ink', 'paper', 'forest', 'clay', 'tide', 'sun', 'mono', 'night'] as const;
+export const LOOKS = ['ink', 'paper', 'forest', 'clay', 'tide', 'sun', 'mono', 'night', 'dusk', 'linen', 'ember', 'slate'] as const;
 export const TYPES = ['editorial', 'grotesk', 'classic', 'condensed', 'technical'] as const;
-const KINDS: BeatKind[] = ['title', 'statement', 'number', 'list', 'quote', 'end'];
+const KINDS: BeatKind[] = ['title', 'statement', 'number', 'list', 'quote', 'word', 'chart', 'end'];
 
 export const MIN_SECONDS = 6;
 export const MAX_SECONDS = 60;
 const MAX_BEATS = 14;
-const WORDS: Record<BeatKind, number> = { title: 7, statement: 10, number: 3, list: 5, quote: 18, end: 6 };
+const WORDS: Record<BeatKind, number> = { title: 7, statement: 10, number: 3, list: 5, quote: 18, word: 2, chart: 6, end: 6 };
 
 export const DIRECTOR_SYSTEM = [
   'You are the director of ARO Video. You turn a request into a short motion-design film: kinetic type, numbers and simple scenes.',
   'Method: find the story first (who it is for, what they want, the turn, the payoff). Then cut it into beats: one idea per beat,',
   'a new beat every 1.5 to 3.5 seconds, concrete words, no filler, no clichés ("unlock", "elevate", "revolutionize", "seamless").',
   'Open with a title beat, end with an end beat that lands the payoff or the call to action.',
-  'Never invent facts, statistics, prices, dates, names or quotes: use a number beat only for figures the user gave you.',
+  'Beat kinds: title, statement (one line), number (one figure, with a short label in "sub"), list (2-4 short items),',
+  'quote (only the user\'s own words), word (one or two words, huge, for emphasis; use at most once), chart (2-5 bars',
+  'comparing figures; "text" is the heading), end.',
+  'Never invent facts, statistics, prices, dates, names or quotes: number and chart beats use only figures the user gave you.',
   'Pick a look and a type pairing that fit the subject. Write in the language of the request.',
   'Answer with JSON only, exactly this shape:',
   '{"title": "...", "aspect": "16:9|9:16|1:1", "look": "' + LOOKS.join('|') + '", "type": "' + TYPES.join('|') + '",',
-  ' "beats": [{"kind": "title|statement|number|list|quote|end", "text": "...", "sub": "optional", "items": ["only for list"], "seconds": 2.5}]}',
+  ' "beats": [{"kind": "title|statement|number|list|quote|word|chart|end", "text": "...", "sub": "optional", "items": ["only for list"],',
+  '   "bars": [{"label": "only for chart", "value": "42%"}], "seconds": 2.5}]}',
 ].join('\n');
 
 export function directorPrompt(brief: string, opts: { seconds?: number; aspect?: Aspect } = {}): string {
@@ -67,7 +80,8 @@ const words = (s: string) => s.split(/\s+/).filter(Boolean);
 
 /** Reading time: about 3 words a second, plus time for the motion to land. */
 export const readSeconds = (b: Beat) => {
-  const n = words(b.text).length + words(b.sub ?? '').length * 0.6 + (b.items ?? []).reduce((s, i) => s + words(i).length, 0);
+  const n = words(b.text).length + words(b.sub ?? '').length * 0.6 + (b.items ?? []).reduce((s, i) => s + words(i).length, 0) +
+    (b.bars ?? []).length * 2.4;
   return Math.max(b.kind === 'number' ? 1.8 : 1.5, Math.round((n / 3 + 0.9) * 10) / 10);
 };
 
@@ -108,6 +122,24 @@ export function figuresFromBrief(text: string, brief: string): boolean {
   return figures.length > 0 && figures.every((f) => b.includes(f) || b.includes(f.replace(',', '')) || (NUMBER_WORDS[f] && b.includes(` ${NUMBER_WORDS[f]} `)));
 }
 
+/** The number in a figure as written: "1,200" → 1200, "3,5" → 3.5, "42%" → 42. NaN when there is none. */
+export function figureValue(display: string): number {
+  const m = display.match(/\d+(?:[.,]\d+)*/);
+  if (!m) return NaN;
+  const f = /^\d{1,3}(,\d{3})+(\.\d+)?$/.test(m[0]) ? m[0].replace(/,/g, '') : m[0].replace(',', '.');
+  return Number(f);
+}
+
+/** Chart bars from the model's answer: labelled, numeric, and (when the request is known) every figure from it. */
+function chartBars(raw: unknown, facts: string): { bars: Bar[]; dropped: boolean } {
+  const all = (Array.isArray(raw) ? raw : []).slice(0, 8).map((x: any) => {
+    const display = clean(x?.value ?? x?.display, 16);
+    return { label: words(clean(x?.label, 40)).slice(0, 4).join(' '), display, value: figureValue(display) };
+  }).filter((x) => x.label && x.display && Number.isFinite(x.value) && x.value >= 0);
+  const bars = facts ? all.filter((x) => figuresFromBrief(x.display, facts)) : all;
+  return { bars: bars.slice(0, 5), dropped: bars.length < all.length };
+}
+
 /** A quote is the user's own words: it appears in the request. */
 export const quoteFromBrief = (text: string, brief: string) => norm(brief).includes(norm(text));
 
@@ -129,6 +161,16 @@ export function fixStoryboard(input: Partial<Storyboard>, opts: { seconds?: numb
         continue;
       }
       beats.push({ kind, text: words(text).slice(0, 6).join(' '), items, seconds: 0 });
+      continue;
+    }
+    if (kind === 'chart') {
+      const { bars, dropped } = chartBars((b as Beat).bars, facts);
+      if (dropped) notes.push('Left out chart figures that were not in your request.');
+      if (bars.length < 2 || Math.max(...bars.map((x) => x.value)) <= 0) {
+        beats.push({ kind: 'statement', text: words(text).slice(0, WORDS.statement).join(' '), seconds: 0 });
+        continue;
+      }
+      beats.push({ kind, text: words(text).slice(0, WORDS.chart).join(' '), sub, bars, seconds: Number((b as Beat).seconds) || 0 });
       continue;
     }
     if (kind === 'number' && (!/\d/.test(text) || (facts && !figuresFromBrief(text, facts)))) {
@@ -217,6 +259,10 @@ export function pickLook(brief: string): string {
   if (/\b(kids?|fun|summer|party|sale|launch)\b/.test(t)) return 'sun';
   if (/\b(book|essay|history|news|story|poem)\b/.test(t)) return 'paper';
   if (/\b(code|developer|api|data|security|tech)\b/.test(t)) return 'night';
+  if (/\b(sport|football|fitness|gym|race|energy|fire|bold)\b/.test(t)) return 'ember';
+  if (/\b(evening|music|film|cinema|concert|night ?life)\b/.test(t)) return 'dusk';
+  if (/\b(wedding|fashion|beauty|wellness|spa|interior)\b/.test(t)) return 'linen';
+  if (/\b(finance|bank|business|school|education|report|budget)\b/.test(t)) return 'slate';
   return 'ink';
 }
 
