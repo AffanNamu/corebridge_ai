@@ -13,6 +13,7 @@ export function AssetDialog({ assetId, onClose, onChanged }: { assetId: string; 
   const [busy, setBusy] = useState(false);
   const [editing, setEditing] = useState<string | null>(null);
   const [updatePlan, setUpdatePlan] = useState<string | null>(null);
+  const [remakePlan, setRemakePlan] = useState<string | null>(null);
 
   useEffect(() => {
     callFn<{ asset: Asset }>('aro-assets', 'asset_get', { id: assetId }).then((r) => setAsset(r.asset)).catch((e) => setError(String(e.message ?? e)));
@@ -50,7 +51,7 @@ export function AssetDialog({ assetId, onClose, onChanged }: { assetId: string; 
                 <button className="btn-primary" disabled={busy} onClick={() => run(async () => {
                   const { url } = await callFn<{ url: string }>('aro-assets', 'asset_url', { id: asset.id });
                   window.open(url, '_blank', 'noopener');
-                })}>Open file</button>
+                })}>{asset.kind === 'video' ? 'Open in a new tab' : 'Open file'}</button>
               )}
               {asset.text && <button className="btn-ghost" onClick={() => navigator.clipboard.writeText(asset.text ?? '')}>Copy</button>}
               {asset.text != null && !asset.has_file && <button className="btn-ghost" disabled={busy} onClick={() => setEditing(asset.text ?? '')}>Edit</button>}
@@ -108,6 +109,22 @@ export function AssetDialog({ assetId, onClose, onChanged }: { assetId: string; 
               <p className="mt-3 text-sm text-text-muted">Made from: {asset.links.map((l) => `${l.title} (v${l.to_version})`).join(', ')}</p>
             )}
             {asset.kind === 'image' && asset.has_file && <AssetImage id={asset.id} />}
+            {asset.kind === 'video' && asset.has_file && <AssetVideo id={asset.id} aspect={String(asset.meta?.aspect ?? '16:9')} />}
+            {asset.kind === 'video' && asset.meta?.storyboard && (
+              <div className="mt-4">
+                <div className="font-semibold">Make it in another shape</div>
+                <p className="text-sm text-text-muted">Same words, look and timing, laid out again for the new shape.</p>
+                <div className="mt-2 flex flex-wrap gap-2">
+                  {SHAPES.filter(([aspect]) => aspect !== asset.meta?.aspect).map(([aspect, name]) => (
+                    <button key={aspect} className="btn-ghost" disabled={busy || !!remakePlan} onClick={() => run(async () => {
+                      const r = await callFn<{ plan: Plan }>('aro-jobs', 'video_remake', { asset_id: asset.id, aspect });
+                      setRemakePlan(r.plan.id);
+                    })}>{name} {aspect}</button>
+                  ))}
+                </div>
+                {remakePlan && <PlanCard planId={remakePlan} />}
+              </div>
+            )}
             {asset.text && <div className="mt-4 rounded-xl border border-border bg-canvas p-4 text-sm"><Markdown text={asset.text} /></div>}
           </>
         )}
@@ -123,14 +140,38 @@ function AssetImage({ id }: { id: string }) {
   return url ? <img src={url} alt="" className="mt-4 max-h-[60vh] rounded-xl" /> : null;
 }
 
+const SHAPES: [string, string][] = [['16:9', 'Wide'], ['9:16', 'Vertical'], ['1:1', 'Square']];
+
+/** Plays a video asset in the page, with its poster frame first. */
+function AssetVideo({ id, aspect }: { id: string; aspect: string }) {
+  const [url, setUrl] = useState<string | null>(null);
+  const [poster, setPoster] = useState<string | undefined>();
+  useEffect(() => {
+    callFn<{ url: string }>('aro-assets', 'asset_url', { id }).then((r) => setUrl(r.url)).catch(() => {});
+    callFn<{ posters: Record<string, string> }>('aro-assets', 'poster_urls', { ids: [id] }).then((r) => setPoster(r.posters[id])).catch(() => {});
+  }, [id]);
+  const ratio = aspect === '9:16' ? '9 / 16' : aspect === '1:1' ? '1 / 1' : '16 / 9';
+  return (
+    <video
+      key={url ?? 'none'} src={url ?? undefined} poster={poster} controls playsInline preload="metadata"
+      className="mx-auto mt-4 max-h-[60vh] max-w-full rounded-xl bg-black" style={{ aspectRatio: ratio }}
+    />
+  );
+}
+
 export const KIND_ICON: Record<string, string> = {
   text: '📝', code: '💻', image: '🖼️', audio: '🎵', video: '🎬', model3d: '🧊', document: '📄', dataset: '📊', other: '📦',
 };
 
-export function AssetRow({ asset, onClick }: { asset: Asset; onClick: () => void }) {
+export function AssetRow({ asset, onClick, posterUrl }: { asset: Asset; onClick: () => void; posterUrl?: string }) {
   return (
     <button onClick={onClick} className="card flex w-full items-center gap-4 p-3 text-left hover:border-accent-violet/60">
-      <span className="flex h-12 w-12 items-center justify-center rounded-xl bg-brand text-xl">{KIND_ICON[asset.kind] ?? '📦'}</span>
+      {posterUrl ? (
+        // eslint-disable-next-line @next/next/no-img-element
+        <img src={posterUrl} alt="" className="h-12 w-12 shrink-0 rounded-xl bg-black object-cover" />
+      ) : (
+        <span className="flex h-12 w-12 items-center justify-center rounded-xl bg-brand text-xl">{KIND_ICON[asset.kind] ?? '📦'}</span>
+      )}
       <span className="min-w-0 flex-1">
         <span className="block truncate font-semibold">{asset.title}</span>
         <span className="block text-xs text-text-muted">

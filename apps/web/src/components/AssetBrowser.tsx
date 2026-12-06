@@ -14,6 +14,7 @@ export function AssetBrowser({ projectId, emptyText }: { projectId?: string; emp
   const [error, setError] = useState<string | null>(null);
   const [open, setOpen] = useState<string | null>(null);
   const [uploading, setUploading] = useState(false);
+  const [posters, setPosters] = useState<Record<string, string>>({});
   const input = useRef<HTMLInputElement>(null);
 
   const load = useCallback(async () => {
@@ -21,6 +22,8 @@ export function AssetBrowser({ projectId, emptyText }: { projectId?: string; emp
       const r = await callFn<{ assets: Asset[] }>('aro-assets', 'asset_list', { ...(kind ? { kind } : {}), ...(projectId ? { project_id: projectId } : {}), ...(q.trim() ? { query: q.trim() } : {}), limit: 200 });
       setAssets(r.assets);
       setError(null);
+      const videos = r.assets.filter((a) => a.kind === 'video' && a.meta?.poster_path).map((a) => a.id).slice(0, 50);
+      if (videos.length) callFn<{ posters: Record<string, string> }>('aro-assets', 'poster_urls', { ids: videos }).then((p) => setPosters(p.posters)).catch(() => {});
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     }
@@ -54,7 +57,7 @@ export function AssetBrowser({ projectId, emptyText }: { projectId?: string; emp
         {error && <p className="text-red-400">Couldn&apos;t load: {error} <button className="underline" onClick={load}>Try again</button></p>}
         {!assets && !error && <p className="text-text-muted">Loading…</p>}
         {assets?.length === 0 && <p className="py-10 text-center text-text-muted">{kind ? 'Nothing of this kind yet.' : emptyText}</p>}
-        {assets?.map((a) => <AssetRow key={a.id} asset={a} onClick={() => setOpen(a.id)} />)}
+        {assets?.map((a) => <AssetRow key={a.id} asset={a} posterUrl={posters[a.id]} onClick={() => setOpen(a.id)} />)}
       </div>
       {open && <AssetDialog assetId={open} onClose={() => setOpen(null)} onChanged={load} />}
     </div>

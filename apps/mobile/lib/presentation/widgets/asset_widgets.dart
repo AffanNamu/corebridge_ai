@@ -11,6 +11,7 @@ import '../../core/theme/app_theme.dart';
 import '../../domain/entities/aro_asset.dart';
 import 'aro_ui.dart';
 import 'plan_card.dart';
+import 'video_widgets.dart';
 
 IconData assetIcon(AssetKind kind) => switch (kind) {
       AssetKind.text => Icons.notes_rounded,
@@ -44,7 +45,9 @@ String assetSubtitle(AroAsset a) => [
 class AssetTile extends StatelessWidget {
   final AroAsset asset;
   final VoidCallback onTap;
-  const AssetTile({super.key, required this.asset, required this.onTap});
+  /// A signed poster frame (videos): shown as the thumbnail instead of the kind's icon.
+  final String? posterUrl;
+  const AssetTile({super.key, required this.asset, required this.onTap, this.posterUrl});
 
   @override
   Widget build(BuildContext context) {
@@ -56,8 +59,17 @@ class AssetTile extends StatelessWidget {
           Container(
             width: 48,
             height: 48,
+            clipBehavior: Clip.antiAlias,
             decoration: BoxDecoration(gradient: LinearGradient(colors: assetColors(asset.kind)), borderRadius: BorderRadius.circular(AppRadii.md)),
-            child: Icon(assetIcon(asset.kind), color: Colors.white),
+            child: posterUrl == null
+                ? Icon(assetIcon(asset.kind), color: Colors.white)
+                : Stack(
+                    fit: StackFit.expand,
+                    children: [
+                      Image.network(posterUrl!, fit: BoxFit.cover, errorBuilder: (_, __, ___) => Icon(assetIcon(asset.kind), color: Colors.white)),
+                      const Center(child: Icon(Icons.play_circle_fill_rounded, color: Colors.white70, size: 22)),
+                    ],
+                  ),
           ),
           const SizedBox(width: 14),
           Expanded(
@@ -103,6 +115,13 @@ class _AssetSheetState extends ConsumerState<_AssetSheet> {
   late Future<AroAsset> _full = ref.read(assetsClientProvider).getAsset(widget.asset.id);
   bool _busy = false;
   String? _updatePlanId;
+  String? _remakePlanId;
+
+  /// The same video laid out in another shape (no new storyboard; it links back to this one).
+  Future<void> _remake(String aspect) => _run(() async {
+        final plan = await ref.read(jobsClientProvider).remakeVideo(widget.asset.id, aspect);
+        if (mounted) setState(() => _remakePlanId = plan.id);
+      });
 
   void _reload() => setState(() => _full = ref.read(assetsClientProvider).getAsset(widget.asset.id));
 
@@ -258,16 +277,22 @@ class _AssetSheetState extends ConsumerState<_AssetSheet> {
               const SizedBox(height: 4),
               Text(assetSubtitle(full ?? a), style: const TextStyle(color: AppColors.textMuted)),
               const SizedBox(height: 16),
+              if (a.kind == AssetKind.video && a.hasFile) ...[
+                AroVideoPlayer(assetId: a.id, aspect: (full ?? a).meta['aspect']),
+                const SizedBox(height: 12),
+              ],
               Wrap(
                 spacing: 8,
                 runSpacing: 8,
                 children: [
-                  if (a.hasFile)
-                    FilledButton.icon(
+                  if (a.hasFile && a.kind == AssetKind.video)
+                    OutlinedButton.icon(
                       onPressed: _busy ? null : _openFile,
-                      icon: Icon(a.kind == AssetKind.video ? Icons.play_arrow_rounded : Icons.open_in_new_rounded, size: 18),
-                      label: Text(a.kind == AssetKind.video ? 'Play video' : 'Open'),
-                    ),
+                      icon: const Icon(Icons.open_in_new_rounded, size: 18),
+                      label: const Text('Open in another app'),
+                    )
+                  else if (a.hasFile)
+                    FilledButton.icon(onPressed: _busy ? null : _openFile, icon: const Icon(Icons.open_in_new_rounded, size: 18), label: const Text('Open')),
                   if (full?.text != null)
                     OutlinedButton.icon(
                       onPressed: () {
@@ -298,6 +323,27 @@ class _AssetSheetState extends ConsumerState<_AssetSheet> {
                   ),
                 ],
               ),
+              if (a.kind == AssetKind.video && (full ?? a).meta['storyboard'] is Map) ...[
+                const SizedBox(height: 16),
+                const Text('Make it in another shape', style: TextStyle(color: AppColors.textPrimary, fontWeight: FontWeight.w600)),
+                const SizedBox(height: 4),
+                const Text('Same words, look and timing, laid out again for the new shape.', style: TextStyle(color: AppColors.textMuted, fontSize: 12.5)),
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    for (final (aspect, name, icon) in videoShapes)
+                      if (aspect != (full ?? a).meta['aspect'])
+                        FilledButton.tonalIcon(
+                          onPressed: _busy || _remakePlanId != null ? null : () => _remake(aspect),
+                          icon: Icon(icon, size: 18),
+                          label: Text('$name $aspect'),
+                        ),
+                  ],
+                ),
+                if (_remakePlanId != null) PlanCard(key: ValueKey(_remakePlanId), planId: _remakePlanId!),
+              ],
               const SizedBox(height: 16),
               if (snap.hasError)
                 Text("Couldn't load it: ${snap.error}", style: const TextStyle(color: Colors.redAccent))
@@ -385,6 +431,8 @@ class AssetList extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    final videoIds = [for (final a in assets.valueOrNull ?? const <AroAsset>[]) if (a.kind == AssetKind.video && a.meta['poster_path'] != null) a.id];
+    final posters = videoIds.isEmpty ? const <String, String>{} : ref.watch(posterUrlsProvider(videoIds.join(','))).valueOrNull ?? const <String, String>{};
     return assets.when(
       loading: () => const Center(child: CircularProgressIndicator()),
       error: (e, _) => Center(
@@ -408,7 +456,11 @@ class AssetList extends ConsumerWidget {
                 padding: padding,
                 itemCount: list.length,
                 separatorBuilder: (_, __) => const SizedBox(height: 10),
-                itemBuilder: (context, i) => AssetTile(asset: list[i], onTap: () => showAssetSheet(context, ref, list[i], onChanged: onChanged)),
+                itemBuilder: (context, i) => AssetTile(
+                  asset: list[i],
+                  posterUrl: posters[list[i].id],
+                  onTap: () => showAssetSheet(context, ref, list[i], onChanged: onChanged),
+                ),
               ),
             ),
     );

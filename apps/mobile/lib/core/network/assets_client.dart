@@ -130,6 +130,17 @@ class AssetsClient {
   Future<String> fileUrl(String id, {int? version}) async =>
       (await call('asset_url', {'id': id, if (version != null) 'version': version}))['url'] as String;
 
+  /// Signed poster-frame links for video assets (thumbnails), keyed by asset id. Unknown or poster-less ids are left out.
+  Future<Map<String, String>> posterUrls(List<String> ids) async {
+    if (ids.isEmpty) return const {};
+    final out = <String, String>{};
+    for (var i = 0; i < ids.length; i += 50) {
+      final page = await call('poster_urls', {'ids': ids.sublist(i, i + 50 > ids.length ? ids.length : i + 50)});
+      (page['posters'] as Map? ?? const {}).forEach((k, v) => out['$k'] = '$v');
+    }
+    return out;
+  }
+
   Future<AroAsset> updateAsset(String id, {String? title, String? projectId, bool clearProject = false}) async =>
       AroAsset.fromMap(Map<String, dynamic>.from((await call('asset_update', {
         'id': id,

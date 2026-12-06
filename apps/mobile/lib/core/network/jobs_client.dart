@@ -67,6 +67,10 @@ class JobsClient {
   /// Re-makes what was made from [assetId] with its current version (new versions of the same items).
   Future<AroPlan> refreshDerived(String assetId) async => _plan(await call('refresh_derived', {'asset_id': assetId}));
 
+  /// The same ARO video laid out in another shape ('16:9', '9:16' or '1:1'); starts at once.
+  Future<AroPlan> remakeVideo(String assetId, String aspect, {String? conversationId}) async =>
+      _plan(await call('video_remake', {'asset_id': assetId, 'aspect': aspect, if (conversationId != null) 'conversation_id': conversationId}));
+
   Future<List<AroJob>> listJobs({String? conversationId, bool activeOnly = false, int limit = 50}) async =>
       ((await call('job_list', {if (conversationId != null) 'conversation_id': conversationId, if (activeOnly) 'active': true, 'limit': limit}))['jobs'] as List? ?? const [])
           .map((e) => AroJob.fromMap(Map<String, dynamic>.from(e as Map)))
