@@ -6,7 +6,9 @@ import { PlanCard } from '@/components/PlanCard';
 import { Shell } from '@/components/Shell';
 import { type Asset, callFn, type Plan } from '@/lib/api';
 import { RequireAuth } from '@/lib/auth';
-import { ARO3D_DISCLOSURE, ARO3D_LABEL, browserCountry, MODEL3D_CATEGORIES, uploadForJob } from '@/lib/model3d';
+import { ARO3D_DISCLOSURE, ARO3D_LABEL, ARO3D_PHOTO_PREP, browserCountry, MODEL3D_CATEGORIES, uploadForJob } from '@/lib/model3d';
+import { Box, WandSparkles } from 'lucide-react';
+import { StudioGlyph } from '@/components/Icons';
 
 const MAX_PHOTO = 6_000_000;
 
@@ -73,11 +75,12 @@ export default function ThreeDStudioPage() {
     <RequireAuth>
       <Shell>
         <div className="mx-auto max-w-3xl p-6">
-          <h1 className="text-3xl font-bold">🧊 3D Studio</h1>
+          <h1 className="flex items-center gap-3 text-3xl font-bold"><StudioGlyph id="3d" size={30} />3D Studio</h1>
           <p className="mt-1 text-text-secondary">One photo becomes a game-ready 3D model: a GLB with detail levels and collision, checked by ARO and saved to your Library.</p>
           <div className="mt-5 studio-panel">
             <h2 className="text-lg font-bold">1. The photo</h2>
-            <p className="mt-1 text-sm text-text-secondary">The whole object in view, from the front corner if you can, on a plain background. One object per photo.</p>
+            <p className="mt-1 text-sm text-text-secondary">The whole object in view, from a front corner if you can, in good light. One object per photo.</p>
+            <p className="mt-2 flex gap-2 text-sm text-text-secondary"><WandSparkles size={16} aria-hidden className="mt-0.5 shrink-0 text-accent-text" /><span>{ARO3D_PHOTO_PREP}</span></p>
             {/* eslint-disable-next-line @next/next/no-img-element */}
             {preview && <img src={preview} alt="" className="mt-3 h-48 w-full rounded-card object-cover" />}
             <input className="mt-3 block text-sm" type="file" accept="image/png,image/jpeg,image/webp" onChange={(e) => pick(e.target.files?.[0])} />
@@ -101,7 +104,7 @@ export default function ThreeDStudioPage() {
             <p className="mt-3 text-sm text-text-secondary">
               {price != null ? `${price} credits per model. ` : ''}About 3 minutes; the first model after a quiet spell can take up to about 8. If it fails, your credits come back.
             </p>
-            <div className="mt-3 text-right"><button className="btn-primary" disabled={busy} onClick={start}>🧊 Build 3D model</button></div>
+            <div className="mt-3 text-right"><button className="btn-primary" disabled={busy} onClick={start}><Box size={16} aria-hidden className="mr-1.5 inline -mt-0.5" />Build 3D model</button></div>
             {planId && <PlanCard key={planId} planId={planId} onOpenAsset={(id) => { setOpen(id); load(); }} />}
           </div>
           <p className="mt-3 text-xs text-text-muted">Good to know: the texture comes from one photo, so sides it does not show are filled in; wheels are part of the body for now.</p>

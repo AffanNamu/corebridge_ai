@@ -34,7 +34,10 @@ void main() {
 
   test('the viewer page escapes the link and the title', () {
     final html = modelViewerHtml('https://s.example/m.glb?token=a&b="x"', 'Truck <script>');
-    expect(html, contains('src="https://s.example/m.glb?token=a&amp;b=&quot;x&quot;"'));
+    expect(html, contains('data-glb="https://s.example/m.glb?token=a&amp;b=&quot;x&quot;"'));
+    // Only the full-detail mesh is shown: lower detail levels and the collision hull are filtered out of the scene.
+    expect(html, contains('aro_collision_group'));
+    expect(html, contains('aro_lod'));
     expect(html, contains('alt="Truck &lt;script&gt;"'));
     expect(html, contains('@google/model-viewer@3.5.0'));
   });

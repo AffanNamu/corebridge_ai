@@ -7,7 +7,7 @@ import { Shell } from '@/components/Shell';
 import { StatusBadge } from '@/components/StatusBadge';
 import { STUDIOS, studioTint } from '@/lib/studios';
 import { ThemePicker, useTheme } from '@/lib/theme';
-import { Sparkles } from 'lucide-react';
+import { Box, SendHorizontal, Sparkles } from 'lucide-react';
 import { JobStateGlyph, StudioGlyph } from '@/components/Icons';
 
 /**
@@ -144,7 +144,7 @@ export default function DesignSystemPage() {
             </div>
             <div className="flex items-end gap-2 rounded-3xl border border-border bg-surface p-2">
               <textarea className="min-h-[44px] flex-1 resize-none bg-transparent px-3 py-2 outline-none placeholder:text-text-muted" placeholder="Message ARO AI…" rows={1} />
-              <button className="btn-primary h-11 w-11 p-0" aria-label="Send">➤</button>
+              <button className="btn-primary h-11 w-11 p-0" aria-label="Send"><SendHorizontal size={18} aria-hidden className="mx-auto" /></button>
             </div>
           </div>
         </Section>
@@ -163,7 +163,7 @@ export default function DesignSystemPage() {
               <div className="mt-2 inline-block rounded-md bg-text-primary px-2 py-1 text-xs text-canvas-alt">Tooltip</div>
             </div>
             <div className="flex flex-col items-center justify-center rounded-card border border-dashed border-border p-6 text-center">
-              <div className="text-3xl">🧊</div>
+              <Box size={32} aria-hidden className="text-accent-text" />
               <div className="mt-2 font-semibold">No 3D models yet</div>
               <p className="text-sm text-text-muted">Build one from a photo.</p>
             </div>

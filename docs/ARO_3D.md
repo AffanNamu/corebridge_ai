@@ -2,8 +2,9 @@
 
 Status: **preview**. The engine, app, web and chat parts are built and tested; the engine row is `preview` in `aro_engines`.
 
-ARO 3D 1.0 turns one photo into a game-ready 3D model: a GLB with detail levels (LODs) and a collision mesh. ARO checks the model
-and saves it to the user's Library.
+ARO 3D 1.0 turns one photo into a game-ready 3D model: a GLB with detail levels (LODs) and a collision mesh. ARO checks the
+photo first, removes people and busy backgrounds from it, checks the finished model against the photo, and saves it to the
+user's Library.
 
 It is **built on open models**: ARO's game-ready pipeline (repository `AffanNamu/ARO-3D-STUDIO`) runs TripoSG by VAST-AI on a
 RunPod Serverless GPU. It is not a model trained from scratch.
@@ -14,14 +15,54 @@ photo (app, web or chat)
    ▼
 aro-jobs: 3d.from_image  (aro-jobs/model3d_engine.ts)
    submit  read the photo; check its type (PNG/JPEG/WebP by its first bytes), size (≤ 6 MB) and SHA-256
+   check   a vision model looks at the photo: refuse people, scenes, several objects, cut-off, blurry or dark photos;
+           otherwise use it as it is, or clean it                                          (model3d_photo.ts)
+   clean   an image-editing model removes the people and the busy background; the copy is kept at
+           <user>/3d/<job>/photo_clean.png, then the vision model checks it is the same, whole object with nobody left
    send    POST /run to the aro-worker endpoint (inline mode); the run id is saved before anything else
    poll    IN_QUEUE: "Waiting for a GPU" (cold start about 5 min) · IN_PROGRESS: "Building the 3D model" (about 3 min)
-   save    fetch the result again; check every file; store model.glb, thumbnail.png and report.json under <user>/3d/<job>/
+   save    fetch the result again; check every file; the vision model compares the render with the photo
+           (score 0–10): a poor model is made once more with a new seed; then store model.glb, thumbnail.png and
+           report.json under <user>/3d/<job>/
    ▼
-asset  kind model3d, mime model/gltf-binary, sha256, meta { engine, extents_m, checks, needs_human, thumbnail_path, … }
+asset  kind model3d, mime model/gltf-binary, sha256,
+       meta { engine, extents_m, checks, needs_human, thumbnail_path, photo_check, review, runs, prep_cost_usd, … }
    ▼
 Library (thumbnail) · 3D viewer (<model-viewer>) · Download GLB
 ```
+
+## Photo preparation (why it exists)
+
+The 3D engine turns everything it sees as "the object" into the model. A real photo, such as a keke napep on a busy Kano street
+with the driver and a passenger inside, would give a model with people fused into it and pieces of the street around it. ARO 3D
+never models people, so ARO prepares every photo first (`aro-jobs/model3d_photo.ts`), using RunPod's hosted models, paid per call
+with the same RunPod key:
+
+| Step | Model | What it decides | Cost | Time |
+|---|---|---|---|---|
+| Check the photo | Kimi K2.6 (vision, thinking off) | person or character → refused; no clear object, several objects, cut off, blurry, too dark → refused with what to do instead; people on or around it, a busy background or something in front → clean; otherwise use as taken | ≈ $0.003 | ≈ 6 s |
+| Clean it | Qwen Image Edit 2511 | removes every person and replaces the background with plain charcoal (light objects) or white (dark ones), changing nothing else | $0.02 | ≈ 20 s |
+| Check the clean copy | Kimi K2.6 | same object, shape and colours kept, complete, nobody left. If not: people in the photo → refused (never sent to the engine); only a busy background → the original photo is used | ≈ $0.004 | ≈ 8 s |
+| Review the model | Kimi K2.6 | compares the model's render with the photo: score 0–10. Poor (wrong object, people in it, under 4, or missing major parts under 6) → made once more with a new seed; poor twice → not saved, not charged | ≈ $0.004 | ≈ 8 s |
+
+* Each refusal fails the job before any GPU time, so the credits come back at once.
+* "Object" (other) as the category becomes what the check is sure the photo shows; a category the user chose is kept.
+* The user's own photo stays the asset's source (`photo_path`); the clean copy is `photo_check.clean_photo_path`.
+* If the vision model cannot be reached, the job is retried later (no GPU time used, nothing charged).
+* Images go to the vision model inline (data URLs); a signed link makes RunPod's proxy answer 502. The editing model takes a
+  15-minute signed link.
+* The clean-up asks for the object to float with no ground, floor or shadow: the 3D engine turns a ground shadow into a
+  floor slab under the model.
+* Live check on the keke photo (6 December 2026): found the keke and the people, removed all of them and the street,
+  kept the yellow body and its markings, and the clean copy passed its check.
+
+## What the viewer shows
+
+The GLB is game-ready: four detail levels (`Raw_Mesh_LOD0`–`LOD3`, marked `extras.aro_lod`) and an untextured collision hull
+(`Collision` / `COL_Hull`, marked `extras.aro_collision_group` / `aro_collider`), all in one scene. A plain glTF viewer draws
+every one of them, so the white hull covers the model. The app and the website therefore fetch the file, keep only the
+full-detail mesh in the scene list (nothing else in the file changes) and show that from memory: `viewableGlbJs` in
+`model3d_viewer_screen.dart`, `viewableGlb` in `apps/web/src/lib/model3d.ts`. **Download GLB** always gives the full file.
 
 ## The checks before a model is saved
 
@@ -37,7 +78,8 @@ From the worker's handoff (`docs/integration/corebridge.md` §3.4 in the 3D repo
   * Timeouts, dropped connections and 5xx answers fail the job and return the credits.
   * A job that restarts at the `send` step under a new attempt (its worker died mid-send) also fails instead of sending.
   * Only a 429 (refused, so nothing was queued) is asked again, up to 3 times.
-* A worker error marked `retryable` starts **one** new run (at most 2 runs per job). Any other error ends the job.
+* A worker error marked `retryable`, or a model the review finds poor, starts **one** new run (at most 2 runs per job). Any
+  other error ends the job. Each new run enters `send` with the current attempt recorded, so the money rule above still holds.
 * Every failure returns the reserved credits (`aro_job_end`). Credits are charged only when the model is saved.
 * The job's deadline is 45 minutes. A cold start fits comfortably; anything longer expires and the credits come back.
 
@@ -53,6 +95,16 @@ endpoint or the worker's own measurements.
 | Warm worker | about 170 s of work + 5 s idle timeout | **≈ $0.065** |
 | Cold start (first job after idle) | + about 300 s while the 20 GB image loads (counted as billed, to be safe) | **≈ $0.18** |
 | Worst case with failures | cold start + 15% of jobs failing (failed jobs return credits, so their GPU time is unpaid) | **≈ $0.20** |
+
+**Photo preparation per model:** check $0.003 + clean $0.02 + check of the clean copy $0.004 + review $0.004 ≈ **$0.031** (a
+photo that needs no cleaning: ≈ $0.007). A second run after a poor review adds one more GPU run and review.
+
+| Case | GPU | Photo preparation | Total |
+|---|---|---|---|
+| Warm, cleaned photo | $0.065 | $0.031 | **≈ $0.10** |
+| Cold start, cleaned photo | $0.18 | $0.031 | **≈ $0.21** |
+| Cold start, poor first model, made again warm | $0.18 + $0.065 | $0.035 | **≈ $0.28** |
+| Worst case: cold start, made twice, still poor (not charged) | $0.245 | $0.035 | **≈ $0.28 lost** |
 
 The endpoint also allows 24 GB Ampere GPUs, which cost less, so these are upper bounds. Supabase storage for a model (about 5 MB)
 is a fraction of a cent.
@@ -70,16 +122,21 @@ Plans include no free credits, so every credit is paid for.
 
 | | Cost | Income (worst pack) | Profit | Margin |
 |---|---|---|---|---|
-| Worst case (cold start + failures) | ₦340 | ₦614 | ₦274 | **45%** |
-| Warm worker | ₦111 | ₦614 | ₦503 | **82%** |
+| Worst case for a saved model (cold start, made twice, 15% failures) | ₦550 | ₦614 | ₦64 | **10%** |
+| Cold start, cleaned photo, 15% failures | ₦410 | ₦614 | ₦204 | **33%** |
+| Warm worker, cleaned photo | ₦170 | ₦614 | ₦444 | **72%** |
 
-**Verdict: profitable in every case.** At 80 credits a model costs a user ₦640–800 (about US$0.40–0.50). That is below what the
-hosted 3D services charge per model. Below about **45 credits** the worst case would lose money, so never price it under 50.
+**Verdict: profitable in every case where a model is saved.** At 80 credits a model costs a user ₦640–800 (about US$0.40–0.50),
+below what the hosted 3D services charge per model. The thin case is a cold start that also needs a second run; most jobs run
+warm once traffic is steady. A model that is poor twice is not charged (≈ ₦480 lost). Even if every job were a cold start and
+1 in 8 ended poor twice, the average would still make about 22%; it only loses money overall past about 3 jobs in 10. Below
+about **72 credits** the worst saved case would lose money, so never price it under 75.
 
 Things that would change this:
 * the naira weakening past about ₦3,000 per US$ (then raise the price);
 * RunPod's GPU price rising;
-* the failure rate passing about 40%.
+* the failure rate passing about 40%;
+* more than about 1 job in 8 ending "poor twice" (check `meta.review` scores; tune the review thresholds or the photo advice).
 
 `aro_engines.credits_per_job` changes the price at once, with no deploy.
 
@@ -105,6 +162,7 @@ country header in front of the functions would make this stronger.
 | Part | Files |
 |---|---|
 | Engine | `supabase/functions/aro-jobs/model3d_engine.ts`, registered in `engines.ts` (`LIVE_ENGINES`) |
+| Photo preparation | `supabase/functions/aro-jobs/model3d_photo.ts`: prompts, the vision and editing calls, and the decisions (pure functions, tested) |
 | Territory | `supabase/functions/_shared/territory.ts`; checks in `aro-jobs/handler.ts` and `ai-router/handler.ts` |
 | Chat | `_shared/orchestrator.ts` `propose3d`. "Turn this photo into a 3D model" with a photo becomes a plan card with the price, which the user approves. It runs before model routing, which would otherwise send a photo to Vision. Without a photo, ARO asks for one. |
 | Storage | `StorageApi.download` (`_shared/storage.ts`) reads the photo with the service key |
@@ -112,7 +170,7 @@ country header in front of the functions would make this stronger.
 | Catalogue | `models/catalog.json` → `aro-creative` → component `ARO 3D 1.0` (not a new model id, so the family's identity rules and plans are unchanged) |
 | App | `three_d_studio_screen.dart`, `model3d_viewer_screen.dart` (webview + `<model-viewer>` 3.5.0), `asset_widgets.dart` (thumbnail, "Open in 3D"), routes `/3d-studio` and `/model-viewer` |
 | Web | `apps/web/src/app/3d-studio/page.tsx`, `components/Model3dView.tsx`, `lib/model3d.ts`; Library thumbnails; the asset dialog shows the model |
-| Tests | `supabase/functions/tests/model3d_test.ts` (11), `apps/mobile/test/three_d_studio_test.dart` (5), `training/tests/test_models.py` |
+| Tests | `supabase/functions/tests/model3d_test.ts` (11), `model3d_photo_test.ts` (12), `apps/mobile/test/three_d_studio_test.dart` (5), `training/tests/test_models.py` |
 
 ## Settings (Supabase secrets)
 
@@ -120,6 +178,9 @@ country header in front of the functions would make this stronger.
   replace it with a full base URL.
 * `ARO_3D_RUNPOD_API_KEY`: optional. Without it the engine uses `SANDBOX_API_KEY`, then `ARO_MODEL_API_KEY`. For least privilege,
   make a RunPod key restricted to the `aro-worker` endpoint and set it here.
+
+* Photo preparation (optional overrides): `ARO_3D_PUBLIC_BASE` (default `https://api.runpod.ai/v2`), `ARO_3D_VISION_MODEL`
+  (default `kimi-k2.6`), `ARO_3D_EDIT_ENDPOINT` (default `qwen-image-edit-2511`). It uses the engine's RunPod key.
 
 Without `ARO_3D_ENDPOINT_ID` the engine fails at once with "ARO 3D isn't set up on this server yet" and returns the credits.
 
@@ -131,4 +192,6 @@ Without `ARO_3D_ENDPOINT_ID` the engine fails at once with "ARO 3D isn't set up 
   for any model.
 * Cancelling a job in ARO does not stop the GPU run already started (it finishes and is not saved). A cancel call to RunPod's
   `/cancel` is a later improvement.
-* No characters or people yet (the category is refused).
+* No characters or people (the category is refused, and the photo check refuses photos of people).
+* The clean-up redraws the background, so reflections and shadows from the old street disappear; very fine details (thin
+  wires, mesh grilles) can soften. The check of the clean copy refuses a changed object.

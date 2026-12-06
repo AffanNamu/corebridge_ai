@@ -43,6 +43,10 @@ final model3dPriceProvider = FutureProvider.autoDispose<int?>((ref) async {
   return (row?['credits_per_job'] as num?)?.toInt();
 });
 
+/// What ARO does to the photo before the 3D engine sees it (aro-jobs/model3d_photo.ts).
+const photoPrepNote = 'ARO checks your photo first. People in or around the object and busy backgrounds are removed '
+    'automatically; ARO 3D never models people. If a photo cannot make a good model, you are told why and not charged.';
+
 /// 3D Studio: one photo becomes a game-ready 3D model (GLB with detail levels and collision) in the Library.
 class ThreeDStudioScreen extends ConsumerStatefulWidget {
   const ThreeDStudioScreen({super.key});
@@ -153,8 +157,16 @@ class _ThreeDStudioScreenState extends ConsumerState<ThreeDStudioScreen> {
               children: [
                 Text('1. The photo', style: TextStyle(color: AppColors.textPrimary, fontSize: 17, fontWeight: FontWeight.w700)),
                 const SizedBox(height: 4),
-                Text('The whole object in view, from the front corner if you can, on a plain background. One object per photo.',
+                Text('The whole object in view, from a front corner if you can, in good light. One object per photo.',
                     style: TextStyle(color: AppColors.textSecondary, fontSize: 13, height: 1.35)),
+                const SizedBox(height: 6),
+                Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Icon(Icons.auto_fix_high_rounded, size: 16, color: AppColors.accentText),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text(photoPrepNote, style: TextStyle(color: AppColors.textSecondary, fontSize: 13, height: 1.35)),
+                  ),
+                ]),
                 const SizedBox(height: 10),
                 if (_photo != null)
                   ClipRRect(borderRadius: BorderRadius.circular(12), child: Image.memory(_photo!, height: 180, width: double.infinity, fit: BoxFit.cover)),

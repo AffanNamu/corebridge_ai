@@ -13,7 +13,7 @@ import { CHAT_MODES, type ChatMode, streamChat } from '@/lib/api';
 import { RequireAuth, useAuth } from '@/lib/auth';
 import { firebase } from '@/lib/firebase';
 import { STUDIOS, studioTint } from '@/lib/studios';
-import { LayoutGrid } from 'lucide-react';
+import { Globe, LayoutGrid, SendHorizontal, ShieldCheck, Sparkles, Zap } from 'lucide-react';
 import { StudioGlyph } from '@/components/Icons';
 
 // Same Firestore layout as the app: conversations/{id} and conversations/{id}/items/{id}.
@@ -125,7 +125,7 @@ function Chat() {
       </aside>
       <section className="flex min-w-0 flex-1 flex-col">
         <div className="flex items-center gap-3 border-b border-border px-4 py-2 text-sm">
-          <span className="rounded-full border border-border bg-surface px-3 py-1">⚡ ARO (Auto)</span>
+          <span className="rounded-full border border-border bg-surface px-3 py-1"><Zap size={14} aria-hidden className="mr-1 inline -mt-0.5 text-accent-text" />ARO (Auto)</span>
           <span className="hidden text-text-muted md:inline">Intelligent mode: chooses the best ARO capability for your task</span>
           <Link href="/chat/" className="ml-auto btn-ghost py-1">＋ New Chat</Link>
         </div>
@@ -152,7 +152,7 @@ function Chat() {
                 </div>
               ) : (
                 <div key={m.id} className="flex gap-3">
-                  <span className="mt-1 shrink-0">✨</span>
+                  <Sparkles size={18} aria-hidden className="mt-1 shrink-0 text-accent-text" />
                   <div className={`min-w-0 flex-1 ${m.error ? 'text-error' : ''}`}>
                     <div className="mb-1 text-xs text-text-muted">ARO AI</div>
                     {m.content ? <Markdown text={m.content} onOpenAsset={setOpenAsset} onAnswerInChat={() => answerInChat(i)} /> : <span className="text-text-muted">{status ?? 'Thinking…'}</span>}
@@ -169,11 +169,11 @@ function Chat() {
             <textarea className="max-h-48 min-h-[44px] flex-1 resize-none bg-transparent px-3 py-2 outline-none" placeholder="Message ARO AI…" rows={1} value={draft}
               onChange={(e) => setDraft(e.target.value)}
               onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); const t = draft; setDraft(''); send(t); } }} />
-            <button className="btn-primary h-11 w-11 p-0" disabled={sending || !draft.trim()} aria-label="Send">➤</button>
+            <button className="btn-primary h-11 w-11 p-0" disabled={sending || !draft.trim()} aria-label="Send"><SendHorizontal size={18} aria-hidden className="mx-auto" /></button>
           </div>
           <div className="mx-auto mt-2 flex max-w-3xl gap-2 text-xs">
-            <button type="button" onClick={() => setWeb(!web)} className={`rounded-full border px-3 py-1 ${web ? 'border-accent bg-accent/10 text-text-primary' : 'border-border text-text-muted'}`}>🌐 Web</button>
-            <button type="button" onClick={() => setVerify(!verify)} className={`rounded-full border px-3 py-1 ${verify ? 'border-accent bg-accent/10 text-text-primary' : 'border-border text-text-muted'}`}>✓ Verify</button>
+            <button type="button" onClick={() => setWeb(!web)} className={`rounded-full border px-3 py-1 ${web ? 'border-accent bg-accent/10 text-text-primary' : 'border-border text-text-muted'}`}><Globe size={14} aria-hidden className="mr-1 inline -mt-0.5" />Web</button>
+            <button type="button" onClick={() => setVerify(!verify)} className={`rounded-full border px-3 py-1 ${verify ? 'border-accent bg-accent/10 text-text-primary' : 'border-border text-text-muted'}`}><ShieldCheck size={14} aria-hidden className="mr-1 inline -mt-0.5" />Verify</button>
             <select
               aria-label="How ARO answers"
               value={mode}

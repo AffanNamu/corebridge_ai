@@ -9,6 +9,7 @@ import { callFn, type Project } from '@/lib/api';
 import { RequireAuth, useAuth } from '@/lib/auth';
 import { firebase } from '@/lib/firebase';
 import { AssetBrowser } from '@/components/AssetBrowser';
+import { MessageSquare } from 'lucide-react';
 
 function ProjectView() {
   const id = useSearchParams()?.get('id') ?? '';
@@ -40,7 +41,7 @@ function ProjectView() {
       <AssetBrowser projectId={project.id} emptyText="No assets in this project yet. Open an item in your Library and move it here." />
       <h2 className="mb-3 mt-8 text-xl font-semibold">Chats</h2>
       {mine.length === 0 ? <p className="text-text-muted">No chats in this project yet.</p> : mine.map((c) => (
-        <Link key={c.id} href={`/chat/?c=${c.id}`} className="block rounded-lg px-3 py-2 hover:bg-raised">💬 {c.title}</Link>
+        <Link key={c.id} href={`/chat/?c=${c.id}`} className="block rounded-lg px-3 py-2 hover:bg-raised"><MessageSquare size={14} aria-hidden className="mr-2 inline -mt-0.5 text-accent-text" />{c.title}</Link>
       ))}
     </div>
   );

@@ -7,6 +7,8 @@ import { PlanCard } from '@/components/PlanCard';
 import { Shell } from '@/components/Shell';
 import { callFn, type Plan } from '@/lib/api';
 import { RequireAuth } from '@/lib/auth';
+import { Sparkles } from 'lucide-react';
+import { StudioGlyph } from '@/components/Icons';
 
 const STYLES = ['Afrobeats', 'Amapiano', 'Hip-hop', 'R&B', 'Pop', 'Gospel', 'Highlife', 'Nasheed (voice only)', 'Reggae', 'Rock'];
 const LANGUAGES = ['English', 'Hausa', 'Yoruba', 'Igbo', 'Swahili', 'Arabic', 'French', 'Spanish', 'Portuguese', 'Hindi'];
@@ -43,7 +45,7 @@ export default function MusicStudioPage() {
     <RequireAuth>
       <Shell>
         <div className="mx-auto max-w-3xl p-6">
-          <h1 className="text-3xl font-bold">🎵 Music Studio</h1>
+          <h1 className="flex items-center gap-3 text-3xl font-bold"><StudioGlyph id="music" size={30} />Music Studio</h1>
           <p className="mt-1 text-text-secondary">Create songs, beats and audio. Preview: the Release Kit is free; producing the music is coming soon.</p>
           <div className="mt-5 studio-panel">
             <div className="flex items-center"><h2 className="flex-1 text-lg font-bold">Release Kit</h2><span className="rounded-full border border-success/50 bg-success/15 px-2 py-0.5 text-[11px] font-semibold text-success">Free</span></div>
@@ -64,7 +66,7 @@ export default function MusicStudioPage() {
                 </button>
               ))}
             </div>
-            <div className="mt-4 text-right"><button className="btn-primary" disabled={busy} onClick={start}>✨ Make my Release Kit</button></div>
+            <div className="mt-4 text-right"><button className="btn-primary" disabled={busy} onClick={start}><Sparkles size={16} aria-hidden className="mr-1.5 inline -mt-0.5" />Make my Release Kit</button></div>
             {planId && <PlanCard key={planId} planId={planId} onOpenAsset={setOpen} />}
             {projectId && <div className="text-right"><Link className="text-sm text-accent-text" href={`/project/?id=${projectId}`}>Open the project →</Link></div>}
           </div>

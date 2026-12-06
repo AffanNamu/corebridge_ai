@@ -5,6 +5,7 @@ import { useEffect, useState } from 'react';
 import { Shell } from '@/components/Shell';
 import { RequireAuth, useAuth } from '@/lib/auth';
 import { firebase } from '@/lib/firebase';
+import { StudioGlyph } from '@/components/Icons';
 
 interface Task { id: string; title: string; repo: string; status: string; pr: string | null; commits: number; updatedAt: number }
 
@@ -26,7 +27,7 @@ export default function CodeStudioPage() {
     <RequireAuth>
       <Shell>
         <div className="mx-auto max-w-3xl p-6">
-          <h1 className="text-3xl font-bold">💻 Code Studio</h1>
+          <h1 className="flex items-center gap-3 text-3xl font-bold"><StudioGlyph id="code" size={30} />Code Studio</h1>
           <p className="mt-1 text-text-secondary">ARO Code works inside your GitHub repositories: it plans, edits, runs tests and opens pull requests.</p>
           <div className="card mt-4 p-4 text-sm text-text-secondary">ℹ️ Starting a task works in the ARO AI app for now (Code Studio). Your tasks and what they changed are shown here.</div>
           <h2 className="mb-3 mt-6 text-xl font-semibold">Your tasks</h2>

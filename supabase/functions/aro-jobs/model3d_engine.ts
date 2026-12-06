@@ -14,6 +14,10 @@
 // whether it was received, the job fails and the credits come back.
 
 import type { JobContext, JobEngine, StepResult } from './engines.ts';
+import {
+  checkCleaned, checkPhoto, cleanPrompt, dataUrl, decide, decideClean, editSizeFor, editStatus, fetchImage, imageSize, type ModelReview,
+  type PhotoAiDeps, photoAiFromEnv, type PhotoReport, reviewModel, type ReviewVerdict, startEdit,
+} from './model3d_photo.ts';
 
 export const MODEL3D_ENGINE_NAME = 'ARO 3D 1.0';
 export const MODEL3D_BUILT_ON = 'TripoSG (VAST-AI), an open model, plus ARO\'s game-ready pipeline';
@@ -43,6 +47,8 @@ export interface Model3dDeps {
   fetchImpl?: typeof fetch;
   now?: () => number;
   sleep?: (ms: number) => Promise<void>;
+  /** The hosted vision and image-editing models that check and clean the photo and review the model (model3d_photo.ts). */
+  photoAi?: PhotoAiDeps;
 }
 
 /** ARO_3D_ENDPOINT_ID (or ARO_3D_URL) and a RunPod key: ARO_3D_RUNPOD_API_KEY, else the key ARO already uses. */
@@ -51,21 +57,22 @@ export function model3dFromEnv(env: (name: string) => string | undefined, fetchI
   const url = env('ARO_3D_URL')?.trim().replace(/\/+$/, '');
   const base = url || (id && /^[a-z0-9]{6,40}$/i.test(id) ? `https://api.runpod.ai/v2/${id}` : '');
   const key = env('ARO_3D_RUNPOD_API_KEY')?.trim() || env('SANDBOX_API_KEY')?.trim() || env('ARO_MODEL_API_KEY')?.trim() || '';
-  return base && key ? { base, key, fetchImpl } : undefined;
+  return base && key ? { base, key, fetchImpl, photoAi: photoAiFromEnv(env, key, fetchImpl) } : undefined;
 }
 
 const num = (v: unknown) => (v === undefined || v === null || v === '' ? undefined : Number(v));
 
-/** The worker's settings from the job input (only the keys its schema allows). */
-export function settingsFor(input: Record<string, any>) {
+/** The worker's settings from the job input (only the keys its schema allows). A later run gets a new seed. */
+export function settingsFor(input: Record<string, any>, run = 1, category?: string) {
   const out: Record<string, unknown> = {
     preset: PRESETS.includes(input.preset) ? input.preset : 'STANDARD',
-    category: input.category,
+    category: category ?? input.category,
     target_faces: Number.isInteger(input.target_faces) ? input.target_faces : 24_000,
     texture_resolution: TEXTURES.includes(Number(input.texture_resolution)) ? Number(input.texture_resolution) : 1024,
   };
   for (const k of ['length_m', 'width_m', 'height_m']) if (num(input[k]) !== undefined) out[k] = Math.round(Number(input[k]) * 1000) / 1000;
   if (Number.isInteger(input.seed)) out.seed = input.seed;
+  if (run > 1) out.seed = (Number.isInteger(input.seed) ? input.seed : 0) + 7919 * (run - 1);
   return out;
 }
 
@@ -134,7 +141,7 @@ function ownPath(path: string, userId: string): boolean {
 
 export function pathsFor(job: { id: string; userId: string }) {
   const dir = `${job.userId}/3d/${job.id}`;
-  return { glb: `${dir}/model.glb`, thumbnail: `${dir}/thumbnail.png`, report: `${dir}/report.json` };
+  return { glb: `${dir}/model.glb`, thumbnail: `${dir}/thumbnail.png`, report: `${dir}/report.json`, cleanPhoto: `${dir}/photo_clean.png` };
 }
 
 async function rp(deps: Model3dDeps, path: string, init: RequestInit & { timeoutMs: number }): Promise<Response> {
@@ -149,13 +156,30 @@ async function rp(deps: Model3dDeps, path: string, init: RequestInit & { timeout
 const sleepOf = (deps: Model3dDeps) => deps.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
 
 /** After a worker error: a retryable one starts a new run (up to MAX_RUNS); anything else ends the job (credits back). */
-function afterWorkerError(s: Record<string, any>, raw: unknown): StepResult {
+function afterWorkerError(s: Record<string, any>, raw: unknown, attempt: number): StepResult {
   const e = workerError(raw);
-  const runs = Number(s.runs ?? 1);
-  if (e.retryable && runs < MAX_RUNS) {
-    return { kind: 'continue', step: 'submit', stepState: { runs }, state: 'processing', stage: 'The 3D engine stopped; trying again', progress: 0.1 };
-  }
+  if (e.retryable && Number(s.runs ?? 1) < MAX_RUNS) return newRun(s, attempt, 'The 3D engine stopped; trying again');
   return { kind: 'fail', message: `The 3D model could not be made: ${e.message}` };
+}
+
+/** On to `send` with the prepared photo. `send_attempt` is set here, so a re-run after a crash never sends twice. */
+function toSend(s: Record<string, any>, attempt: number, stage = 'Starting the 3D engine'): StepResult {
+  const { run_id: _r, sent_at: _s, started_at: _t, progress: _p, ...rest } = s;
+  return {
+    kind: 'continue', step: 'send', stepState: { ...rest, runs: Number(s.runs ?? 0) + 1, send_attempt: attempt }, state: 'processing', stage, progress: 0.2,
+  };
+}
+
+const newRun = (s: Record<string, any>, attempt: number, stage: string) => toSend(s, attempt, stage);
+
+/** The photo the 3D engine gets: the user's own, or ARO's cleaned copy. */
+function chosenPhoto(s: Record<string, any>, path: string): string {
+  return typeof s.photo?.path === 'string' ? s.photo.path : path;
+}
+
+async function describe(bytes: Uint8Array) {
+  const type = sniffImage(bytes);
+  return type ? { sha256: await sha256Hex(bytes), bytes: bytes.length, content_type: type } : null;
 }
 
 export const model3dFromImage: JobEngine = {
@@ -198,29 +222,63 @@ export const model3dFromImage: JobEngine = {
         } catch (err) {
           return { kind: 'fail', message: `The photo could not be read: ${err instanceof Error ? err.message : err}` };
         }
-        const type = sniffImage(photo);
-        if (!type) return { kind: 'fail', message: 'The photo must be a PNG, JPEG or WebP image.' };
-        const image = { sha256: await sha256Hex(photo), bytes: photo.length, content_type: type };
-        // Saved before anything is sent: `send` knows which attempt may send (see the money rule above).
+        const image = await describe(photo);
+        if (!image) return { kind: 'fail', message: 'The photo must be a PNG, JPEG or WebP image.' };
+        const next = { image, photo: { path, ...image }, runs: 0, busy: 0 };
+        if (!deps.photoAi) return toSend(next, job.attempt);
+        return { kind: 'continue', step: 'check', stepState: next, state: 'processing', stage: 'Checking the photo', progress: 0.04 };
+      }
+
+      case 'check': {
+        // What is in the photo: refuse people as the subject, and anything that cannot make a good model, before any GPU time.
+        const photo = (await ctx.storage.download(BUCKET, path, MAX_PHOTO_BYTES)).body;
+        let report: PhotoReport;
+        let cost = 0;
+        try {
+          ({ report, cost } = await checkPhoto(deps.photoAi!, dataUrl(photo, s.image.content_type), CATEGORIES, Math.max(20_000, ctx.timeLeft() - 15_000), false));
+        } catch (err) {
+          return { kind: 'retry', message: `ARO could not check the photo: ${err instanceof Error ? err.message : err}` };
+        }
+        const decision = decide(report);
+        const next: Record<string, any> = { ...s, report, prep_cost: cost };
+        // A confident reading of what the object is replaces "Object" (other); the user's own choice is kept otherwise.
+        if (job.input.category === 'other' && report.category_confident && report.category !== 'other') next.category = report.category;
+        if (decision.action === 'refuse') return { kind: 'fail', message: decision.reason };
+        if (decision.action === 'use') return toSend(next, job.attempt, 'The photo looks good; starting the 3D engine');
         return {
-          kind: 'continue', step: 'send', stepState: { image, runs: Number(s.runs ?? 0) + 1, busy: Number(s.busy ?? 0), send_attempt: job.attempt },
-          state: 'processing', stage: 'Starting the 3D engine', progress: 0.08,
+          kind: 'continue', step: 'clean', stepState: { ...next, clean_why: decision.why }, state: 'processing',
+          stage: `Removing ${decision.why.join(' and ')} from the photo`, progress: 0.07,
         };
+      }
+
+      case 'clean': {
+        if (typeof s.edit_id !== 'string') {
+          const photo = (await ctx.storage.download(BUCKET, path, MAX_PHOTO_BYTES)).body;
+          try {
+            const link = await ctx.storage.signedDownloadUrl(BUCKET, path, 900);
+            const edit_id = await startEdit(deps.photoAi!, link, cleanPrompt(s.report.subject, s.report.subject_tone), editSizeFor(imageSize(photo)));
+            return { kind: 'continue', step: 'clean', stepState: { ...s, edit_id, edit_started: (deps.now ?? Date.now)() }, state: 'processing', stage: `Removing ${(s.clean_why ?? ['the background']).join(' and ')} from the photo`, progress: 0.09 };
+          } catch (err) {
+            return { kind: 'retry', message: `ARO could not clean up the photo: ${err instanceof Error ? err.message : err}` };
+          }
+        }
+        return await cleanWait(job, ctx, deps, s, path);
       }
 
       case 'send': {
         if (s.send_attempt !== job.attempt) {
           return { kind: 'fail', message: 'ARO lost track of the 3D engine while starting it, so it was not started twice. Your credits were returned; try again.' };
         }
-        const photo = (await ctx.storage.download(BUCKET, path, MAX_PHOTO_BYTES)).body;
-        if (photo.length !== s.image?.bytes || (await sha256Hex(photo)) !== s.image?.sha256) {
+        const use = s.photo ?? { path, ...s.image };
+        const photo = (await ctx.storage.download(BUCKET, chosenPhoto(s, path), 12_000_000)).body;
+        if (photo.length !== use.bytes || (await sha256Hex(photo)) !== use.sha256) {
           return { kind: 'fail', message: 'The photo changed while the job was starting. Try again.' };
         }
         const body = {
           input: {
             schema_version: 1, job_id: job.id, kind: 'image_to_3d', engine: 'triposg',
-            image: { data_b64: toBase64(photo), sha256: s.image.sha256, bytes: s.image.bytes, content_type: s.image.content_type },
-            settings: settingsFor(job.input), outputs: 'inline', limits: { max_glb_bytes: 150_000_000 },
+            image: { data_b64: toBase64(photo), sha256: use.sha256, bytes: use.bytes, content_type: use.content_type },
+            settings: settingsFor(job.input, Number(s.runs ?? 1), s.category), outputs: 'inline', limits: { max_glb_bytes: 150_000_000 },
           },
           policy: { executionTimeout: 900_000, ttl: 2_700_000 },
         };
@@ -268,11 +326,11 @@ export const model3dFromImage: JobEngine = {
           }
           const status = String(data?.status ?? '');
           if (status === 'COMPLETED') {
-            if (data.output?.error) return afterWorkerError(s, data.output.error);
+            if (data.output?.error) return afterWorkerError(s, data.output.error, job.attempt);
             return { kind: 'continue', step: 'save', stepState: s, state: 'processing', stage: 'Checking and saving the model', progress: 0.9 };
           }
           if (['FAILED', 'CANCELLED', 'TIMED_OUT'].includes(status)) {
-            return afterWorkerError(s, data.output?.error ?? data.error ?? `The 3D engine job ${status.toLowerCase().replace('_', ' ')}.`);
+            return afterWorkerError(s, data.output?.error ?? data.error ?? `The 3D engine job ${status.toLowerCase().replace('_', ' ')}.`, job.attempt);
           }
           const working = status === 'IN_PROGRESS';
           const startedAt = working ? Number(s.started_at ?? now()) : undefined;
@@ -297,7 +355,55 @@ export const model3dFromImage: JobEngine = {
   },
 };
 
-async function save(job: { id: string; userId: string; input: Record<string, any> }, ctx: JobContext, deps: Model3dDeps, s: Record<string, any>): Promise<StepResult> {
+/** Waits for the clean-up, keeps ARO's copy, and checks it is the same object with nobody left in it. */
+async function cleanWait(job: { id: string; userId: string; attempt: number }, ctx: JobContext, deps: Model3dDeps, s: Record<string, any>, path: string): Promise<StepResult> {
+  const now = deps.now ?? Date.now;
+  const until = now() + Math.max(2_000, Math.min(60_000, ctx.timeLeft() - 45_000));
+  const stage = `Removing ${(s.clean_why ?? ['the background']).join(' and ')} from the photo`;
+  for (;;) {
+    const st = await editStatus(deps.photoAi!, s.edit_id).catch(() => ({ state: 'working' as const }));
+    if (st.state === 'failed') return afterClean(s, job.attempt, path, null);
+    if (st.state === 'done') {
+      let cleaned: Uint8Array;
+      try {
+        cleaned = await fetchImage(st.url, deps.fetchImpl);
+      } catch {
+        return { kind: 'continue', step: 'clean', stepState: s, state: 'processing', stage, progress: 0.12 };
+      }
+      const info = await describe(cleaned);
+      if (!info) return afterClean(s, job.attempt, path, null);
+      const cleanPath = pathsFor(job).cleanPhoto;
+      await ctx.storage!.upload(BUCKET, cleanPath, cleaned, info.content_type);
+      const original = (await ctx.storage!.download(BUCKET, path, MAX_PHOTO_BYTES)).body;
+      try {
+        const { check, cost } = await checkCleaned(deps.photoAi!, dataUrl(original, s.image.content_type), dataUrl(cleaned, info.content_type), Math.max(20_000, ctx.timeLeft() - 15_000), false);
+        const next = { ...s, prep_cost: Number(s.prep_cost ?? 0) + st.cost + cost, clean_check: check };
+        const out = decideClean(check, s.report);
+        if ('refuse' in out) return { kind: 'fail', message: out.refuse };
+        if (out.use === 'clean') return toSend({ ...next, photo: { path: cleanPath, ...info }, cleaned: true }, job.attempt, 'Photo cleaned; starting the 3D engine');
+        return afterClean(next, job.attempt, path, check.problems);
+      } catch (err) {
+        return { kind: 'retry', message: `ARO could not check the cleaned photo: ${err instanceof Error ? err.message : err}` };
+      }
+    }
+    if (now() >= until) return { kind: 'continue', step: 'clean', stepState: s, state: 'processing', stage, progress: 0.11 };
+    await sleepOf(deps)(Math.min(3_000, Math.max(250, until - now())));
+  }
+}
+
+/** The clean-up did not work out: people must never reach the 3D engine; a busy background alone is something it can cut out. */
+function afterClean(s: Record<string, any>, attempt: number, path: string, problems: string[] | null): StepResult {
+  const report = s.report as PhotoReport;
+  if (report.people_count > 0) {
+    return {
+      kind: 'fail',
+      message: `ARO could not cleanly remove the people from this photo, and ARO 3D never models people, so you were not charged. Take a photo of the ${report.subject} with nobody in or around it.`,
+    };
+  }
+  return toSend({ ...s, photo: { path, ...s.image }, cleaned: false, clean_problems: problems ?? [] }, attempt, 'Starting the 3D engine with your photo');
+}
+
+async function save(job: { id: string; userId: string; attempt: number; input: Record<string, any> }, ctx: JobContext, deps: Model3dDeps, s: Record<string, any>): Promise<StepResult> {
   let data: any;
   try {
     const res = await rp(deps, `/status/${s.run_id}`, { method: 'GET', timeoutMs: 60_000 });
@@ -309,7 +415,7 @@ async function save(job: { id: string; userId: string; input: Record<string, any
   }
   const out = data?.output;
   if (data?.status !== 'COMPLETED' || !out || typeof out !== 'object') return { kind: 'fail', message: 'The finished model expired before it was saved. Your credits were returned.' };
-  if (out.error) return afterWorkerError(s, out.error);
+  if (out.error) return afterWorkerError(s, out.error, job.attempt);
   // The checks (docs/integration/corebridge.md 3.4): a real model, every file exactly as the worker described it.
   if (out.ok !== true) return { kind: 'fail', message: 'The 3D engine did not report a finished model.' };
   if (out.engine?.test_double !== false) return { kind: 'fail', message: 'The 3D engine returned a test stand-in instead of an AI model; it was not saved.' };
@@ -332,14 +438,33 @@ async function save(job: { id: string; userId: string; input: Record<string, any
     report = files.report ? JSON.parse(new TextDecoder().decode(files.report)) : {};
   } catch { /* the model is still good */ }
 
+  // ARO looks at the finished model next to the photo. A poor one is made again (once); never charged for if still poor.
+  let review: (ModelReview & { verdict: ReviewVerdict }) | null = null;
+  if (deps.photoAi && thumb) {
+    try {
+      const used = (await ctx.storage!.download(BUCKET, chosenPhoto(s, photoPath(job.input)), 12_000_000)).body;
+      const r = await reviewModel(deps.photoAi, dataUrl(used, s.photo?.content_type ?? s.image?.content_type ?? 'image/jpeg'), dataUrl(thumb, 'image/png'), Math.max(20_000, ctx.timeLeft() - 25_000), false);
+      review = { ...r.review, verdict: r.verdict };
+      s = { ...s, prep_cost: Number(s.prep_cost ?? 0) + r.cost, reviews: [...(s.reviews ?? []), review] };
+    } catch { /* the review is a bonus: without it the model is saved as checked by the worker */ }
+  }
+  if (review?.verdict === 'poor') {
+    if (Number(s.runs ?? 1) < MAX_RUNS) return newRun(s, job.attempt, "The first model didn't match your photo well enough; making another");
+    return {
+      kind: 'fail',
+      message: 'ARO made the model twice, but neither matched your photo well enough, so it was not saved and you were not charged. ' +
+        'A photo from a front corner, with the whole object in view and good light, usually works best.',
+    };
+  }
+
   const paths = pathsFor(job);
   await ctx.storage!.upload(BUCKET, paths.glb, glb, 'model/gltf-binary');
   if (thumb) await ctx.storage!.upload(BUCKET, paths.thumbnail, thumb, 'image/png');
   if (files.report) await ctx.storage!.upload(BUCKET, paths.report, files.report, 'application/json');
 
   const v = out.validation ?? report.validation ?? {};
-  const category = String(job.input.category);
-  const settings = settingsFor(job.input);
+  const category = String(s.category ?? job.input.category);
+  const settings = settingsFor(job.input, Number(s.runs ?? 1), s.category);
   const gpuSeconds = Number(out.stats?.total_s) || undefined;
   if (gpuSeconds) ctx.onUsage?.({ model: 'aro-3d-1.0', servedBy: 'runpod', latencyMs: Math.round(gpuSeconds * 1000) });
   const meta = {
@@ -351,6 +476,11 @@ async function save(job: { id: string; userId: string; input: Record<string, any
     needs_human: Array.isArray(report.needs_human) ? report.needs_human.slice(0, 20) : [],
     thumbnail_path: thumb ? paths.thumbnail : null, report_path: files.report ? paths.report : null, photo_path: photoPath(job.input),
     not_returned: Array.isArray(out.not_returned) ? out.not_returned : [], gpu_seconds: gpuSeconds ?? null,
+    photo_check: s.report
+      ? { subject: s.report.subject, people_removed: s.cleaned ? Number(s.report.people_count) : 0, background_removed: s.cleaned === true, clean_photo_path: s.cleaned ? s.photo.path : null }
+      : null,
+    review: review ? { score: review.score, verdict: review.verdict, problems: review.problems } : null,
+    runs: Number(s.runs ?? 1), prep_cost_usd: Math.round(Number(s.prep_cost ?? 0) * 10000) / 10000,
     // Tencent community licence: outputs may not be used to improve other AI models.
     training_allowed: false, label: 'Made with ARO 3D',
   };
@@ -360,6 +490,7 @@ async function save(job: { id: string; userId: string; input: Record<string, any
     output: {
       summary: `${title}: a game-ready 3D model (GLB, ${(glb.length / 1e6).toFixed(1)} MB) with detail levels and collision.`,
       storage_path: paths.glb, thumbnail_path: meta.thumbnail_path, engine: MODEL3D_ENGINE_NAME, checks: meta.checks,
+      photo_check: meta.photo_check, review: meta.review,
     },
     asset: {
       kind: 'model3d', title,

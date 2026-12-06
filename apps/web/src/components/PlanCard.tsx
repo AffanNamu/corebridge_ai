@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { ACTIVE, callFn, type Job, type Plan, TERMINAL } from '@/lib/api';
 import { browserCountry } from '@/lib/model3d';
 import { JobStateGlyph } from './Icons';
+import { Lock, Sparkles } from 'lucide-react';
 
 
 /** A plan ARO proposed (an ```aro-plan block): approve it, watch it run, open the result. */
@@ -55,7 +56,7 @@ export function PlanCard({ planId, onOpenAsset, onAnswerInChat }: { planId: stri
   return (
     <div className="my-2 rounded-card border border-accent/40 bg-gradient-to-r from-accent/10 to-surface p-4">
       <div className="flex items-center gap-2 text-xs font-semibold text-text-secondary">
-        <span>✨</span><span className="flex-1">{headline}</span>
+        <Sparkles size={14} aria-hidden className="text-accent-text" /><span className="flex-1">{headline}</span>
         <span className="text-text-muted">{plan.total_credits === 0 ? 'Free' : `${plan.total_credits} credits`}</span>
       </div>
       <div className="mt-1 font-bold text-text-primary">{plan.title}</div>
@@ -72,7 +73,7 @@ export function PlanCard({ planId, onOpenAsset, onAnswerInChat }: { planId: stri
             {j.state === 'completed' && j.asset_id && onOpenAsset && <button className="text-accent-text" onClick={() => onOpenAsset(j.asset_id!)}>Open result</button>}
           </li>
         ))}
-        {plan.notes.map((n) => <li key={n} className="flex gap-3 text-sm italic text-text-muted"><span className="w-5 text-center">🔒</span>{n}</li>)}
+        {plan.notes.map((n) => <li key={n} className="flex gap-3 text-sm italic text-text-muted"><Lock size={14} aria-hidden className="mt-0.5 w-5 shrink-0" />{n}</li>)}
       </ul>
       {plan.state === 'proposed' && (
         <div className="mt-3 flex flex-wrap gap-2">

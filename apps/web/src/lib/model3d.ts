@@ -5,6 +5,26 @@ import { callFn } from './api';
 /** The company that provides ARO 3D (the Tencent licence asks for the provider's legal name). */
 export const ARO3D_PROVIDER = 'Nassara CoreTech Ventures';
 
+/** What ARO does to the photo before the 3D engine sees it (supabase/functions/aro-jobs/model3d_photo.ts). */
+export const ARO3D_PHOTO_PREP = 'ARO checks your photo first. People in or around the object and busy backgrounds are removed ' +
+  'automatically; ARO 3D never models people. If a photo cannot make a good model, you are told why and not charged.';
+
+/** How ARO prepared the photo (meta.photo_check), e.g. "Cleaned by ARO: 2 people and the background removed". */
+export function photoPrepSummary(meta: Record<string, any> | undefined): string | null {
+  const p = meta?.photo_check;
+  if (!p || typeof p !== 'object') return null;
+  const people = Number(p.people_removed) || 0;
+  const removed = [...(people > 0 ? [people === 1 ? '1 person' : `${people} people`] : []), ...(p.background_removed === true ? ['the background'] : [])];
+  return removed.length ? `Cleaned by ARO: ${removed.join(' and ')} removed` : 'Used as taken (checked by ARO)';
+}
+
+/** ARO's look at the finished model next to the photo (meta.review), e.g. "8/10, great". */
+export function reviewSummary(meta: Record<string, any> | undefined): string | null {
+  const r = meta?.review;
+  if (!r || typeof r.score !== 'number') return null;
+  return `${r.score}/10, ${r.verdict ?? 'checked'}${Number(meta?.runs) > 1 ? ' (made twice; the better one kept)' : ''}`;
+}
+
 export const ARO3D_DISCLOSURE = `ARO 3D 1.0 is provided by ${ARO3D_PROVIDER}. It is built on open models: ARO's game-ready pipeline runs TripoSG ` +
   '(by VAST-AI), parts of which are under Tencent community licences. Tencent is not affiliated with, and does not sponsor or ' +
   'endorse, ARO or this service. Not available in the European Union, the United Kingdom or South Korea.';
@@ -41,6 +61,31 @@ export async function uploadForJob(file: File): Promise<string> {
 const MODEL_VIEWER = 'https://cdn.jsdelivr.net/npm/@google/model-viewer@3.5.0/dist/model-viewer.min.js';
 
 /** Loads Google's <model-viewer> (Apache-2.0) once. */
+/**
+ * Shows only what a person should see of an ARO 3D GLB: the full-detail mesh. The file also holds lower detail levels and a
+ * collision hull for game engines; a plain glTF viewer draws them all, and the untextured hull hides the model. The scene list
+ * is filtered (nothing else changes) and the result shown from memory. Same code as the app's `viewableGlbJs`.
+ */
+export async function viewableGlb(url: string): Promise<string> {
+  const buf = await (await fetch(url)).arrayBuffer();
+  const dv = new DataView(buf);
+  if (dv.getUint32(0, true) !== 0x46546C67 || dv.getUint32(16, true) !== 0x4E4F534A) return url;
+  const len = dv.getUint32(12, true);
+  const json = JSON.parse(new TextDecoder().decode(new Uint8Array(buf, 20, len)));
+  const shown = (i: number) => { const e: any = (json.nodes[i] || {}).extras || {}; return !e.aro_collision_group && !e.aro_collider && !((e.aro_lod || {}).level > 0); };
+  for (const n of (json.nodes || []) as any[]) if (n.children) n.children = n.children.filter(shown);
+  for (const s of (json.scenes || []) as any[]) if (s.nodes) s.nodes = s.nodes.filter(shown);
+  const text = new TextEncoder().encode(JSON.stringify(json));
+  const pad = (4 - (text.length % 4)) % 4;
+  const rest = new Uint8Array(buf, 20 + len);
+  const out = new Uint8Array(20 + text.length + pad + rest.length);
+  const o = new DataView(out.buffer);
+  out.set(new Uint8Array(buf, 0, 8));
+  o.setUint32(8, out.length, true); o.setUint32(12, text.length + pad, true); o.setUint32(16, 0x4E4F534A, true);
+  out.set(text, 20); out.fill(0x20, 20 + text.length, 20 + text.length + pad); out.set(rest, 20 + text.length + pad);
+  return URL.createObjectURL(new Blob([out], { type: 'model/gltf-binary' }));
+}
+
 export function loadModelViewer(): void {
   if (typeof document === 'undefined' || document.querySelector(`script[src="${MODEL_VIEWER}"]`)) return;
   const s = document.createElement('script');

@@ -7,6 +7,8 @@ import { PlanCard } from '@/components/PlanCard';
 import { Shell } from '@/components/Shell';
 import { type Asset, callFn, type Plan } from '@/lib/api';
 import { RequireAuth } from '@/lib/auth';
+import { Globe, Images, Lightbulb } from 'lucide-react';
+import { StudioGlyph } from '@/components/Icons';
 
 export default function ResearchStudioPage() {
   const [question, setQuestion] = useState('');
@@ -48,7 +50,7 @@ export default function ResearchStudioPage() {
     <RequireAuth>
       <Shell>
         <div className="mx-auto max-w-3xl p-6">
-          <h1 className="text-3xl font-bold">📚 Research Studio</h1>
+          <h1 className="flex items-center gap-3 text-3xl font-bold"><StudioGlyph id="research" size={30} />Research Studio</h1>
           <p className="mt-1 text-text-secondary">Analyze, research and write.</p>
           <div className="mt-5 studio-panel">
             <h2 className="text-lg font-bold">Deep research report</h2>
@@ -58,15 +60,15 @@ export default function ResearchStudioPage() {
             {planId && <PlanCard key={planId} planId={planId} onOpenAsset={(id) => { setOpen(id); load(); }} />}
           </div>
           <div className="card mt-4 p-5">
-            <h2 className="text-lg font-bold">💡 Should I build this?</h2>
+            <h2 className="flex items-center gap-2 text-lg font-bold"><Lightbulb size={18} aria-hidden className="text-accent-text" />Should I build this?</h2>
             <p className="mt-1 text-sm text-text-secondary">Describe an app, product or business idea. ARO researches the problem, who has it, what already exists and the risks, then gives a verdict (GO, CHECK FIRST or STOP) with sources and cheap experiments to run first. Free.</p>
             <textarea className="input mt-3 min-h-[70px]" maxLength={2000} placeholder='e.g. "A delivery app for small shops in Jalingo, paid per order"' value={idea} onChange={(e) => setIdea(e.target.value)} />
             <div className="mt-3 text-right"><button className="btn-ghost" disabled={busy} onClick={checkIdea}>Check my idea</button></div>
             {ideaPlanId && <PlanCard key={ideaPlanId} planId={ideaPlanId} onOpenAsset={(id) => { setOpen(id); load(); }} />}
           </div>
           <div className="mt-4 grid gap-3 sm:grid-cols-2">
-            <Link href="/chat/" className="card p-4 hover:border-accent/60"><div className="text-xl">🌐</div><div className="font-semibold">Quick answer with sources</div><div className="text-sm text-text-muted">Turn on Web and Verify in chat</div></Link>
-            <Link href="/library/" className="card p-4 hover:border-accent/60"><div className="text-xl">🗂️</div><div className="font-semibold">Your Library</div><div className="text-sm text-text-muted">Every report is saved there too</div></Link>
+            <Link href="/chat/" className="card p-4 hover:border-accent/60"><Globe size={22} aria-hidden className="text-accent-text" /><div className="font-semibold">Quick answer with sources</div><div className="text-sm text-text-muted">Turn on Web and Verify in chat</div></Link>
+            <Link href="/library/" className="card p-4 hover:border-accent/60"><Images size={22} aria-hidden className="text-accent-text" /><div className="font-semibold">Your Library</div><div className="text-sm text-text-muted">Every report is saved there too</div></Link>
           </div>
           <h2 className="mb-3 mt-8 text-xl font-semibold">Your reports and idea checks</h2>
           {reports.length === 0 ? <p className="text-text-muted">No reports yet. Start one above.</p> : <div className="space-y-3">{reports.map((a) => <AssetRow key={a.id} asset={a} onClick={() => setOpen(a.id)} />)}</div>}

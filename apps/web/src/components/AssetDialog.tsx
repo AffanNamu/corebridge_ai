@@ -6,6 +6,7 @@ import { type Asset, callFn, formatBytes, lyricsForVideo, type Plan, type Projec
 import { PlanCard } from './PlanCard';
 import { Markdown } from './Markdown';
 import { KindGlyph } from './Icons';
+import { Clapperboard, X } from 'lucide-react';
 
 /** One Library item: its text, or its file through a short-lived link; rename, move, delete. */
 export function AssetDialog({ assetId, onClose, onChanged }: { assetId: string; onClose: () => void; onChanged?: () => void }) {
@@ -45,7 +46,7 @@ export function AssetDialog({ assetId, onClose, onChanged }: { assetId: string; 
           <>
             <div className="flex items-start gap-3">
               <h2 className="flex-1 text-xl font-bold">{asset.title}</h2>
-              <button className="text-text-muted" onClick={onClose}>✕</button>
+              <button className="text-text-muted hover:text-text-primary" onClick={onClose} aria-label="Close"><X size={18} aria-hidden /></button>
             </div>
             <p className="text-sm text-text-muted">{asset.kind} · v{asset.current_version}{asset.bytes ? ` · ${formatBytes(asset.bytes)}` : ''}</p>
             <div className="mt-3 flex flex-wrap gap-2">
@@ -59,7 +60,7 @@ export function AssetDialog({ assetId, onClose, onChanged }: { assetId: string; 
               {asset.text != null && !asset.has_file && <button className="btn-ghost" disabled={busy} onClick={() => setEditing(asset.text ?? '')}>Edit</button>}
               {asset.meta?.document_kind === 'lyrics' && asset.text && (
                 <button className="btn-ghost" onClick={async () => { await navigator.clipboard.writeText(lyricsForVideo(asset.text ?? '')); window.location.href = '/video-studio/?lyrics=1'; }}>
-                  🎬 Make lyric video
+                  <Clapperboard size={14} aria-hidden className="mr-1.5 inline -mt-0.5" />Make lyric video
                 </button>
               )}
               <button className="btn-ghost" disabled={busy} onClick={() => {
@@ -112,7 +113,7 @@ export function AssetDialog({ assetId, onClose, onChanged }: { assetId: string; 
             )}
             {asset.kind === 'image' && asset.has_file && <AssetImage id={asset.id} />}
             {asset.kind === 'video' && asset.has_file && <AssetVideo id={asset.id} aspect={String(asset.meta?.aspect ?? '16:9')} />}
-            {asset.kind === 'model3d' && asset.has_file && <Model3dView id={asset.id} title={asset.title} />}
+            {asset.kind === 'model3d' && asset.has_file && <Model3dView id={asset.id} title={asset.title} meta={asset.meta} />}
             {asset.kind === 'video' && asset.meta?.storyboard && (
               <div className="mt-4">
                 <div className="font-semibold">Make it in another shape</div>

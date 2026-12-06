@@ -13,6 +13,31 @@ import '../../domain/entities/aro_asset.dart';
 /// The label every ARO 3D model carries (docs/ARO_3D.md, licence duties).
 const aro3dLabel = 'Made with ARO 3D · ARO 3D 1.0 is built on open models (TripoSG by VAST-AI)';
 
+/// Shows only what a person should see of an ARO 3D GLB: the full-detail mesh. The file also holds lower detail levels and a
+/// collision hull for game engines; a plain glTF viewer would draw them all, and the untextured hull hides the model.
+/// The file is fetched, its scene list filtered (nothing else changes), and shown from memory. Same code as the website's
+/// `viewableGlb` (apps/web/src/lib/model3d.ts).
+const viewableGlbJs = r"""
+async function viewable(url) {
+  const buf = await (await fetch(url)).arrayBuffer();
+  const dv = new DataView(buf);
+  if (dv.getUint32(0, true) !== 0x46546C67 || dv.getUint32(16, true) !== 0x4E4F534A) return url;
+  const len = dv.getUint32(12, true);
+  const json = JSON.parse(new TextDecoder().decode(new Uint8Array(buf, 20, len)));
+  const shown = (i) => { const e = (json.nodes[i] || {}).extras || {}; return !e.aro_collision_group && !e.aro_collider && !((e.aro_lod || {}).level > 0); };
+  for (const n of json.nodes || []) if (n.children) n.children = n.children.filter(shown);
+  for (const s of json.scenes || []) if (s.nodes) s.nodes = s.nodes.filter(shown);
+  const text = new TextEncoder().encode(JSON.stringify(json));
+  const pad = (4 - (text.length % 4)) % 4;
+  const rest = new Uint8Array(buf, 20 + len);
+  const out = new Uint8Array(20 + text.length + pad + rest.length);
+  const o = new DataView(out.buffer);
+  out.set(new Uint8Array(buf, 0, 8));
+  o.setUint32(8, out.length, true); o.setUint32(12, text.length + pad, true); o.setUint32(16, 0x4E4F534A, true);
+  out.set(text, 20); out.fill(0x20, 20 + text.length, 20 + text.length + pad); out.set(rest, 20 + text.length + pad);
+  return URL.createObjectURL(new Blob([out], { type: 'model/gltf-binary' }));
+}""";
+
 /// The page that shows a GLB: Google's <model-viewer> (Apache-2.0), pinned, from jsDelivr. Text is escaped.
 /// [background] and [text] are CSS colours from the active theme.
 String modelViewerHtml(String glbUrl, String title, {String background = '#101A12', String text = '#A5B5A5'}) {
@@ -22,9 +47,12 @@ String modelViewerHtml(String glbUrl, String title, {String background = '#101A1
 <style>html,body{margin:0;height:100%;background:${esc.convert(background)};color:${esc.convert(text)};font-family:sans-serif}
 model-viewer{width:100%;height:100%;--poster-color:transparent}
 #hint{position:fixed;bottom:8px;width:100%;text-align:center;font-size:12px;opacity:.7}</style></head>
-<body><model-viewer src="${esc.convert(glbUrl)}" alt="${esc.convert(title)}" camera-controls auto-rotate auto-rotate-delay="1500"
+<body><model-viewer id="mv" data-glb="${esc.convert(glbUrl)}" alt="${esc.convert(title)}" camera-controls auto-rotate auto-rotate-delay="1500"
  shadow-intensity="1" exposure="1.05" interaction-prompt="auto" touch-action="pan-y"></model-viewer>
-<div id="hint">Drag to turn · pinch to zoom</div></body></html>''';
+<div id="hint">Drag to turn · pinch to zoom</div>
+<script>$viewableGlbJs
+const mv = document.getElementById('mv');
+viewable(mv.dataset.glb).catch(() => mv.dataset.glb).then((u) => { mv.src = u; });</script></body></html>''';
 }
 
 /// ARO 3D models in the app: turn, zoom, check what ARO measured, download the GLB.
@@ -109,6 +137,8 @@ class _Model3dViewerScreenState extends ConsumerState<Model3dViewerScreen> {
           const SizedBox(height: 16),
           _Fact('Category', '${meta['category'] ?? 'other'}'.replaceAll('_', ' ')),
           if (extents.length == 3) _Fact('Size (m)', extents.map((e) => e.toStringAsFixed(2)).join(' × ')),
+          if (photoPrepSummary(meta) case final prep?) _Fact('Photo', prep),
+          if (reviewSummary(meta) case final review?) _Fact('ARO review', review),
           if (checks['status'] != null) _Fact('ARO checks', '${checks['status']}${checks['overall'] != null ? ' (${checks['overall']}/100)' : ''}'),
           if (needsHuman.isNotEmpty) ...[
             const SizedBox(height: 8),
@@ -136,4 +166,25 @@ class _Fact extends StatelessWidget {
           Expanded(child: Text(value, style: TextStyle(color: AppColors.textPrimary))),
         ]),
       );
+}
+
+/// How ARO prepared the photo, e.g. "Cleaned by ARO: 2 people and the background removed" (meta.photo_check).
+String? photoPrepSummary(Map<String, dynamic> meta) {
+  final p = meta['photo_check'];
+  if (p is! Map) return null;
+  final people = (p['people_removed'] as num?)?.toInt() ?? 0;
+  final removed = [
+    if (people > 0) people == 1 ? '1 person' : '$people people',
+    if (p['background_removed'] == true) 'the background',
+  ];
+  return removed.isEmpty ? 'Used as taken (checked by ARO)' : 'Cleaned by ARO: ${removed.join(' and ')} removed';
+}
+
+/// ARO's look at the finished model next to the photo, e.g. "8/10, great" (meta.review).
+String? reviewSummary(Map<String, dynamic> meta) {
+  final r = meta['review'];
+  if (r is! Map || r['score'] is! num) return null;
+  final score = (r['score'] as num);
+  final runs = (meta['runs'] as num?)?.toInt() ?? 1;
+  return '${score == score.roundToDouble() ? score.toInt() : score}/10, ${r['verdict'] ?? 'checked'}${runs > 1 ? ' (made twice; the better one kept)' : ''}';
 }
