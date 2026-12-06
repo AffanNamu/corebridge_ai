@@ -197,3 +197,18 @@ Deno.test('storage client builds Supabase signed URLs', async () => {
   await s.remove('aro-assets', []);
   assertEquals(calls.length, 3);
 });
+
+Deno.test({ name: 'files: deleting a 3D model also removes its thumbnail, views, report and cleaned photo', ...pg, fn: async () => {
+  const db = await testDb();
+  const storage = new FakeStorage();
+  const dir = 'u1/3d/0b8f3c6e-1111-4222-8333-944455556666';
+  const saved = await call(db, 'u1', {
+    action: 'asset_save', kind: 'model3d', title: 'Keke', source: 'job',
+    version: { storage_path: `${dir}/model.glb`, mime: 'model/gltf-binary', bytes: 10 },
+  }, storage);
+  assertEquals(saved.status, 200);
+  assertEquals((await call(db, 'u1', { action: 'asset_delete', id: saved.asset.id }, storage)).deleted, true);
+  assertEquals(storage.removed.sort(), [
+    `${dir}/model.glb`, `${dir}/photo_clean.png`, `${dir}/report.json`, `${dir}/thumbnail.png`, `${dir}/views.png`,
+  ]);
+} });

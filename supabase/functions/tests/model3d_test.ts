@@ -15,6 +15,7 @@ const pg = { sanitizeResources: false, sanitizeOps: false };
 const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3, 4, 5, 6, 7, 8]);
 const GLB = new TextEncoder().encode('glTF\u0002\u0000\u0000\u0000 a tiny model for tests');
 const THUMB = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 9, 9, 9, 9, 9]);
+const VIEWS = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 7, 7, 7]);
 const REPORT = new TextEncoder().encode(JSON.stringify({ final_extents_m: [6.9, 2.5, 3.4], needs_human: ['check the wheels'], validation: { status: 'NEEDS_REVIEW' } }));
 const b64 = (b: Uint8Array) => btoa(String.fromCharCode(...b));
 
@@ -23,8 +24,8 @@ async function result(opts: { testDouble?: boolean; badSha?: boolean; notGlb?: b
   const file = async (role: string, b: Uint8Array) => ({ role, bytes: b.length, sha256: opts.badSha && role === 'glb' ? '0'.repeat(64) : await sha256Hex(b) });
   return {
     schema_version: 1, ok: true, engine: { id: 'triposg', version: 'VAST-AI/TripoSG@test', test_double: opts.testDouble === true },
-    files: [await file('glb', glb), await file('thumbnail', THUMB), await file('report', REPORT)],
-    inline_files: { glb: b64(glb), thumbnail: b64(THUMB), report: b64(REPORT) },
+    files: [await file('glb', glb), await file('thumbnail', THUMB), await file('report', REPORT), await file('views', VIEWS)],
+    inline_files: { glb: b64(glb), thumbnail: b64(THUMB), report: b64(REPORT), views: b64(VIEWS) },
     not_returned: ['raw_mesh'], stats: { total_s: 167.1 },
     validation: { status: 'NEEDS_REVIEW', overall: 75.6, critical_failures: 3, major_failures: 7 },
   };
@@ -107,6 +108,7 @@ Deno.test({ name: '3d.from_image: photo → RunPod (queued, working, done) → c
   assertEquals(log.find((l) => l.startsWith('settings')), 'settings category,length_m,preset,target_faces,texture_resolution');
   assert(log.includes(`upload aro-assets/u1/3d/${job.id}/model.glb model/gltf-binary ${GLB.length}`));
   assert(log.includes(`upload aro-assets/u1/3d/${job.id}/thumbnail.png image/png ${THUMB.length}`));
+  assert(log.includes(`upload aro-assets/u1/3d/${job.id}/views.png image/png ${VIEWS.length}`));
   const done = await jobOf(db, job.id);
   assertEquals(done.state, 'completed');
   assertEquals(done.charged_credits, 80);
@@ -120,6 +122,7 @@ Deno.test({ name: '3d.from_image: photo → RunPod (queued, working, done) → c
   assertEquals(row.meta.extents_m, [6.9, 2.5, 3.4]);
   assertEquals(row.meta.checks.status, 'NEEDS_REVIEW');
   assertEquals(row.meta.thumbnail_path, `u1/3d/${job.id}/thumbnail.png`);
+  assertEquals(row.meta.views_path, `u1/3d/${job.id}/views.png`);
   assertEquals(row.meta.training_allowed, false);
 } });
 

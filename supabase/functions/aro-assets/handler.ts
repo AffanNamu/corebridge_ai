@@ -36,6 +36,7 @@ export interface AssetsDeps {
 export const ASSET_KINDS = ['text', 'code', 'image', 'audio', 'video', 'model3d', 'document', 'dataset', 'other'] as const;
 const SOURCES = ['chat', 'studio', 'upload', 'agent', 'artifact', 'job'];
 const MAX_FILE_BYTES = 50 * 1024 * 1024;
+const MODEL3D_SIDE_FILES = ['thumbnail.png', 'views.png', 'report.json', 'photo_clean.png'];
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 /** File types the Library accepts (by prefix or exact type). */
 const MIME_OK = [/^image\//, /^audio\//, /^video\//, /^text\//, /^model\/gltf/, /^application\/(pdf|json|zip|octet-stream)$/,
@@ -241,7 +242,12 @@ export async function handleRequest(req: Request, deps: AssetsDeps): Promise<Res
         const out: any = await db.rpc('aro_asset_delete', { p_user: uid, p_id: assetId });
         if (out?.error) return result(out);
         // Only files in our own bucket are removed; uploads in "files" stay with the Files screen.
-        const own = (out.files ?? []).filter((f: any) => f.bucket === 'aro-assets').map((f: any) => f.path);
+        const own: string[] = (out.files ?? []).filter((f: any) => f.bucket === 'aro-assets').map((f: any) => f.path);
+        // A 3D model's files sit next to it (aro-jobs/model3d_engine.ts pathsFor): they go with it.
+        for (const path of [...own]) {
+          const m = /^([^/]+)\/3d\/([^/]+)\/model\.glb$/.exec(path);
+          if (m && m[1] === uid) own.push(...MODEL3D_SIDE_FILES.map((name) => `${m[1]}/3d/${m[2]}/${name}`));
+        }
         if (own.length) {
           try {
             await storage().remove('aro-assets', own);

@@ -142,7 +142,10 @@ function ownPath(path: string, userId: string): boolean {
 
 export function pathsFor(job: { id: string; userId: string }) {
   const dir = `${job.userId}/3d/${job.id}`;
-  return { glb: `${dir}/model.glb`, thumbnail: `${dir}/thumbnail.png`, report: `${dir}/report.json`, cleanPhoto: `${dir}/photo_clean.png` };
+  return {
+    glb: `${dir}/model.glb`, thumbnail: `${dir}/thumbnail.png`, views: `${dir}/views.png`, report: `${dir}/report.json`,
+    cleanPhoto: `${dir}/photo_clean.png`,
+  };
 }
 
 async function rp(deps: Model3dDeps, path: string, init: RequestInit & { timeoutMs: number }): Promise<Response> {
@@ -421,7 +424,8 @@ async function save(job: { id: string; userId: string; attempt: number; input: R
   if (out.ok !== true) return { kind: 'fail', message: 'The 3D engine did not report a finished model.' };
   if (out.engine?.test_double !== false) return { kind: 'fail', message: 'The 3D engine returned a test stand-in instead of an AI model; it was not saved.' };
   const files: Record<string, Uint8Array> = {};
-  for (const role of ['glb', 'thumbnail', 'report']) {
+  // views: the worker's 2x2 sheet of the textured model from the front, right, back and left (optional, newer workers)
+  for (const role of ['glb', 'thumbnail', 'report', 'views']) {
     const b64 = out.inline_files?.[role];
     if (typeof b64 !== 'string') continue;
     const bytes = fromBase64(b64);
@@ -438,7 +442,9 @@ async function save(job: { id: string; userId: string; attempt: number; input: R
   try {
     ({ glb, removed: ground } = removeGroundPieces(files.glb));
   } catch { /* an unexpected layout: the worker's file is saved as it is */ }
-  const thumb = files.thumbnail && files.thumbnail[0] === 0x89 && files.thumbnail[1] === 0x50 ? files.thumbnail : undefined;
+  const isPng = (b?: Uint8Array) => !!b && b[0] === 0x89 && b[1] === 0x50;
+  const thumb = isPng(files.thumbnail) ? files.thumbnail : undefined;
+  const views = isPng(files.views) ? files.views : undefined;
   let report: any = {};
   try {
     report = files.report ? JSON.parse(new TextDecoder().decode(files.report)) : {};
@@ -466,6 +472,7 @@ async function save(job: { id: string; userId: string; attempt: number; input: R
   const paths = pathsFor(job);
   await ctx.storage!.upload(BUCKET, paths.glb, glb, 'model/gltf-binary');
   if (thumb) await ctx.storage!.upload(BUCKET, paths.thumbnail, thumb, 'image/png');
+  if (views) await ctx.storage!.upload(BUCKET, paths.views, views, 'image/png');
   if (files.report) await ctx.storage!.upload(BUCKET, paths.report, files.report, 'application/json');
 
   const v = out.validation ?? report.validation ?? {};
@@ -480,7 +487,7 @@ async function save(job: { id: string; userId: string; attempt: number; input: R
     extents_m: report.final_extents_m ?? null,
     checks: { status: v.status ?? null, overall: v.overall ?? null, critical_failures: v.critical_failures ?? null, major_failures: v.major_failures ?? null },
     needs_human: Array.isArray(report.needs_human) ? report.needs_human.slice(0, 20) : [],
-    thumbnail_path: thumb ? paths.thumbnail : null, report_path: files.report ? paths.report : null, photo_path: photoPath(job.input),
+    thumbnail_path: thumb ? paths.thumbnail : null, views_path: views ? paths.views : null, report_path: files.report ? paths.report : null, photo_path: photoPath(job.input),
     not_returned: Array.isArray(out.not_returned) ? out.not_returned : [], gpu_seconds: gpuSeconds ?? null,
     photo_check: s.report
       ? { subject: s.report.subject, people_removed: s.cleaned ? Number(s.report.people_count) : 0, background_removed: s.cleaned === true, clean_photo_path: s.cleaned ? s.photo.path : null }
