@@ -12,7 +12,7 @@ on:
         required: true
         default: "1"
       app_icon_url:
-        description: "Direct URL to a PNG app icon. Leave blank to use the APP_ICON_URL repo variable."
+        description: "Optional: direct URL to a PNG to use as the app icon for this build only. Leave blank to use the committed ARO AI icon."
         required: false
         default: ""
   push:
@@ -55,78 +55,32 @@ jobs:
           channel: "stable"
           cache: true
 
-      - name: Resolve app icon URL
-        id: icon_url
-        run: |
-          if [ -n "${{ github.event.inputs.app_icon_url }}" ]; then
-            echo "url=${{ github.event.inputs.app_icon_url }}" >> "$GITHUB_OUTPUT"
-          else
-            echo "url=${{ vars.APP_ICON_URL }}" >> "$GITHUB_OUTPUT"
-          fi
-
-      - name: Download app icon (with fallback placeholder)
+      - name: App icon (the committed ARO AI icon, or a one-off override)
         shell: bash
+        env:
+          ICON_URL: ${{ github.event.inputs.app_icon_url }}
         run: |
-          set -uo pipefail
-          mkdir -p assets/icon
-          ICON_PATH="assets/icon/icon.png"
-          ICON_URL="${{ steps.icon_url.outputs.url }}"
-          ICON_OK=0
+          set -euo pipefail
+          ICON="assets/icon/icon.png"
+          FG="assets/icon/icon_foreground.png"
+          is_png() { [ -f "$1" ] && [ "$(wc -c < "$1")" -gt 1000 ] && file "$1" | grep -q "PNG image"; }
 
-          is_valid_image() {
-            [ -f "$1" ] && [ "$(wc -c < "$1")" -gt 1000 ] && file "$1" | grep -qiE "PNG|image"
-          }
-
-          if [ -n "$ICON_URL" ]; then
-            echo "Attempt 1: direct curl download..."
-            curl -fsSL --retry 3 --retry-delay 3 --max-time 60 \
-              -A "Mozilla/5.0 (X11; Linux x86_64)" \
-              "$ICON_URL" -o "$ICON_PATH" || true
-
-            if is_valid_image "$ICON_PATH"; then
-              echo "Attempt 1 succeeded."
-              ICON_OK=1
-            else
-              rm -f "$ICON_PATH"
-              echo "Attempt 1 failed, trying wget..."
-              wget --no-check-certificate -q -O "$ICON_PATH" "$ICON_URL" || true
-              if is_valid_image "$ICON_PATH"; then
-                echo "Attempt 2 (wget) succeeded."
-                ICON_OK=1
-              else
-                rm -f "$ICON_PATH"
-              fi
-            fi
+          if [ -n "${ICON_URL:-}" ]; then
+            echo "Using the icon from the app_icon_url input for this build only."
+            curl -fsSL --retry 3 --retry-delay 3 --max-time 60 "$ICON_URL" -o "$ICON"
+            is_png "$ICON" || { echo "::error::app_icon_url did not return a PNG image."; exit 1; }
+            # Android shows only the middle two thirds of the adaptive foreground: place the icon inside that area.
+            command -v convert >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends imagemagick; }
+            SIZE=$(identify -format '%w' "$ICON")
+            convert -size "${SIZE}x${SIZE}" xc:none \( "$ICON" -resize 64% \) -gravity center -composite "$FG"
           else
-            echo "No icon URL provided (input or APP_ICON_URL variable both empty)."
+            echo "Using the committed ARO AI icon (assets/brand/aro_icon.png)."
           fi
 
-          if [ "$ICON_OK" -eq 0 ]; then
-            echo "Falling back to a generated placeholder icon..."
-            sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends imagemagick
-            convert -size 1024x1024 xc:"#191919" \
-              -fill "#D97757" -gravity center -pointsize 400 \
-              -annotate 0 "C" "$ICON_PATH" 2>/dev/null || \
-            python3 - <<'PYEOF'
-          import struct, zlib, pathlib
-          def make_png(size=1024, rgb=(25,25,25)):
-              def chunk(tag, data):
-                  c = zlib.crc32(tag + data) & 0xffffffff
-                  return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", c)
-              sig = b'\x89PNG\r\n\x1a\n'
-              ihdr = chunk(b'IHDR', struct.pack(">IIBBBBB", size, size, 8, 2, 0, 0, 0))
-              row = b'\x00' + bytes(rgb) * size
-              idat = chunk(b'IDAT', zlib.compress(row * size, 1))
-              iend = chunk(b'IEND', b'')
-              return sig + ihdr + idat + iend
-          pathlib.Path("assets/icon/icon.png").write_bytes(make_png())
-          PYEOF
-            echo "::warning::Using a generated placeholder icon — set the APP_ICON_URL repo variable to a real direct image URL."
-          fi
-
-          echo "=== Final icon check ==="
-          file "$ICON_PATH"
-          wc -c < "$ICON_PATH"
+          for f in "$ICON" "$FG"; do
+            is_png "$f" || { echo "::error::$f is missing or not a PNG. See apps/mobile/assets/icon/README.txt."; exit 1; }
+            file "$f"
+          done
 
       - name: Resolve version
         id: version

@@ -1,4 +1,6 @@
 import 'dart:async';
+import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:corebridge_mobile/core/di/providers.dart';
 import 'package:corebridge_mobile/core/studios/studio_catalog.dart';
@@ -162,7 +164,13 @@ void main() {
   testWidgets('the logo is the approved icon file, never a drawn stand-in', (t) async {
     await t.pumpWidget(_app(ThemeMode.dark, home: const AroLogoMark(size: 40)));
     final img = t.widget<Image>(find.byType(Image));
-    expect((img.image as AssetImage).assetName, aroIconAsset);
+    final provider = img.image is ResizeImage ? (img.image as ResizeImage).imageProvider : img.image;
+    expect((provider as AssetImage).assetName, aroIconAsset);
+    // The approved icon ships with the app: a square PNG.
+    final bytes = File(aroIconAsset).readAsBytesSync();
+    expect(bytes.sublist(1, 4), 'PNG'.codeUnits);
+    final width = ByteData.sublistView(bytes, 16, 20).getUint32(0), height = ByteData.sublistView(bytes, 20, 24).getUint32(0);
+    expect(width, height);
     expect(find.byType(CustomPaint).evaluate().where((e) => (e.widget as CustomPaint).painter != null), isEmpty);
   });
 }

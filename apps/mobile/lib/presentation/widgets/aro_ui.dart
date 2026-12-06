@@ -12,7 +12,7 @@ import '../../core/theme/app_theme.dart';
 /// Where the approved ARO AI icon lives. It is used exactly as supplied: never redrawn, recoloured or approximated.
 const aroIconAsset = 'assets/brand/aro_icon.png';
 
-/// The approved ARO AI icon (green globe, ribbon A, orbital ring, dark background).
+/// The approved ARO AI icon: a neon-green ribbon A crossed by an orbital ring, on a dark rounded tile with green waves.
 ///
 /// If the file is not in the build yet, an empty rounded tile holds its place: ARO never draws a stand-in logo.
 class AroLogoMark extends StatelessWidget {
@@ -32,6 +32,8 @@ class AroLogoMark extends StatelessWidget {
           width: size,
           height: size,
           fit: BoxFit.cover,
+          // Decode at the size shown, not the full 1254 px master.
+          cacheWidth: (size * (MediaQuery.maybeDevicePixelRatioOf(context) ?? 3)).ceil(),
           filterQuality: FilterQuality.medium,
           errorBuilder: (_, __, ___) => Container(
             width: size,

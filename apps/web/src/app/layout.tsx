@@ -6,7 +6,13 @@ import './globals.css';
 export const metadata: Metadata = {
   title: 'ARO AI',
   description: 'One intelligence. Multiple Studios. Chat with ARO and create in the right Studio.',
-  icons: { icon: '/brand/aro-icon.png', apple: '/brand/aro-icon.png' },
+  icons: {
+    icon: [
+      { url: '/brand/aro-icon-48.png', sizes: '48x48', type: 'image/png' },
+      { url: '/brand/aro-icon.png', sizes: '512x512', type: 'image/png' },
+    ],
+    apple: { url: '/brand/aro-icon-180.png', sizes: '180x180' },
+  },
 };
 
 export const viewport: Viewport = {

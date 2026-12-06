@@ -198,6 +198,13 @@ void main() {
           for (var i = 0; i < 6; i++) {
             await t.pump(const Duration(milliseconds: 200));
           }
+          // Wait for images (the ARO AI icon) to finish loading, then draw them.
+          await t.runAsync(() async {
+            for (final e in find.byType(Image).evaluate().toList()) {
+              await precacheImage((e.widget as Image).image, e);
+            }
+          });
+          await t.pump();
           await t.runAsync(() async {
             final boundary = key.currentContext!.findRenderObject()! as RenderRepaintBoundary;
             final image = await boundary.toImage();

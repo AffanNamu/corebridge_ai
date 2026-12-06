@@ -101,15 +101,17 @@ To change a colour, edit `design/tokens.json`, then the matching values in `app_
 
 ## The ARO AI icon
 
-The approved icon (green globe, ribbon A, orbital ring, no play symbol) is used exactly as supplied and is never redrawn.
+The approved icon (a neon-green ribbon A crossed by an orbital ring, on a dark rounded tile with green waves) is used
+exactly as supplied and is never redrawn or recoloured. The master is 1254 × 1254 px.
 
 | Where | File |
 | --- | --- |
-| App (logo in screens) | `apps/mobile/assets/brand/aro_icon.png` |
-| Website (logo, favicon, Apple touch icon) | `apps/web/public/brand/aro-icon.png` |
-| App launcher icon | supplied to CI through `APP_ICON_URL` |
+| Master, and the logo in app screens | `apps/mobile/assets/brand/aro_icon.png` |
+| Android launcher icon | `apps/mobile/assets/icon/icon.png` (same file) and `icon_foreground.png` (the same icon placed in Android's adaptive-icon safe area, on black) |
+| Website logo / favicon / Apple touch icon | `apps/web/public/brand/aro-icon.png` (512 px), `aro-icon-48.png`, `aro-icon-180.png`: the master scaled down, nothing else changed |
 
-Until the files are added, both show a plain dark tile in the icon's place.
+To change the icon, replace all of these from the new master (see `apps/mobile/assets/icon/README.txt`). If a file is
+missing, the app and website show a plain dark tile in its place, never a drawn stand-in.
 
 ## Screenshots
 

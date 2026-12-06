@@ -1,8 +1,8 @@
-/** Where the approved ARO AI icon is served (public/brand/aro-icon.png): the same file as the app's icon. */
+/** Where the approved ARO AI icon is served: the app's icon (assets/brand/aro_icon.png) scaled to 512 px, otherwise unchanged. */
 export const ARO_ICON_SRC = '/brand/aro-icon.png';
 
 /**
- * The approved ARO AI icon (green globe, ribbon A, orbital ring, dark background), shown exactly as supplied.
+ * The approved ARO AI icon (a neon-green ribbon A crossed by an orbital ring, on a dark rounded tile), shown exactly as supplied.
  * It is never redrawn or approximated; until the file is added, a plain dark tile holds its place.
  */
 export function LogoMark({ size = 28 }: { size?: number }) {
