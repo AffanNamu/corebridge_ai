@@ -169,20 +169,20 @@ class _BackgroundTasksScreenState extends ConsumerState<BackgroundTasksScreen> {
           children: [
             Text('$_owner/$_name', style: const TextStyle(fontWeight: FontWeight.w600)),
             const SizedBox(height: 4),
-            const Text(
+            Text(
               'Tasks here run on your repository\'s own GitHub runner, several at once, each on its own branch. '
               'They keep going when the app is closed and come back as pull requests.',
               style: TextStyle(color: AppColors.textSecondary, height: 1.4),
             ),
             const SizedBox(height: 12),
-            if (_error != null) Text(_error!, style: const TextStyle(color: AppColors.warning)),
+            if (_error != null) Text(_error!, style: TextStyle(color: AppColors.warning)),
             if (_hasWorkflow == false) _setupCard(),
             if (_hasWorkflow == true) _composer(),
             const SizedBox(height: 16),
             if (tasks == null && _error == null)
               const Center(child: Padding(padding: EdgeInsets.all(24), child: CircularProgressIndicator()))
             else if (tasks != null && tasks.isEmpty)
-              const Padding(padding: EdgeInsets.symmetric(vertical: 16), child: Text('No background tasks yet.', style: TextStyle(color: AppColors.textMuted)))
+              Padding(padding: const EdgeInsets.symmetric(vertical: 16), child: Text('No background tasks yet.', style: TextStyle(color: AppColors.textMuted)))
             else if (tasks != null)
               for (final t in tasks) _TaskCard(task: t, repo: widget.repo, onReply: (a) => _reply(t, a), onOpen: _open),
           ],
@@ -197,7 +197,7 @@ class _BackgroundTasksScreenState extends ConsumerState<BackgroundTasksScreen> {
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           const Text('Set up ARO on GitHub for this repository', style: TextStyle(fontWeight: FontWeight.w600)),
           const SizedBox(height: 6),
-          const Text(
+          Text(
             'It needs the ARO workflow file and your ARO API key saved as the ARO_API_KEY secret. '
             'ARO can add the workflow for you; the secret you add on GitHub yourself.',
             style: TextStyle(color: AppColors.textSecondary, height: 1.4),
@@ -230,12 +230,12 @@ class _BackgroundTasksScreenState extends ConsumerState<BackgroundTasksScreen> {
         Expanded(
           child: Text(
             full ? 'You have $maxActive tasks running. Wait for one to finish.' : '$_active of $maxActive running',
-            style: const TextStyle(color: AppColors.textMuted, fontSize: 13),
+            style: TextStyle(color: AppColors.textMuted, fontSize: 13),
           ),
         ),
       ]),
       const SizedBox(height: 4),
-      const Text('Tasks that change the same files may conflict; ARO says so in its pull request.',
+      Text('Tasks that change the same files may conflict; ARO says so in its pull request.',
           style: TextStyle(color: AppColors.textMuted, fontSize: 12)),
     ]);
   }
@@ -266,9 +266,9 @@ class _TaskCardState extends State<_TaskCard> {
     final t = widget.task;
     final color = switch (t.state) {
       BackgroundTaskState.done => AppColors.success,
-      BackgroundTaskState.question || BackgroundTaskState.paused => AppColors.accentViolet,
+      BackgroundTaskState.question || BackgroundTaskState.paused => AppColors.accentText,
       BackgroundTaskState.stopped || BackgroundTaskState.stalled => AppColors.warning,
-      _ => AppColors.accentBlue,
+      _ => AppColors.accentText,
     };
     return Card(
       color: AppColors.surface,
@@ -281,14 +281,14 @@ class _TaskCardState extends State<_TaskCard> {
             const SizedBox(width: 8),
             Text(t.label, style: TextStyle(color: color, fontWeight: FontWeight.w600, fontSize: 13)),
             const Spacer(),
-            Text('#${t.number} · ${DateFormat.MMMd().add_jm().format(t.createdAt)}', style: const TextStyle(color: AppColors.textMuted, fontSize: 12)),
+            Text('#${t.number} · ${DateFormat.MMMd().add_jm().format(t.createdAt)}', style: TextStyle(color: AppColors.textMuted, fontSize: 12)),
           ]),
           const SizedBox(height: 6),
           Text(t.title, style: const TextStyle(fontWeight: FontWeight.w600)),
-          if (t.summary != null) Padding(padding: const EdgeInsets.only(top: 4), child: Text(t.summary!, style: const TextStyle(color: AppColors.textSecondary))),
+          if (t.summary != null) Padding(padding: const EdgeInsets.only(top: 4), child: Text(t.summary!, style: TextStyle(color: AppColors.textSecondary))),
           if (t.state == BackgroundTaskState.stalled)
-            const Padding(
-              padding: EdgeInsets.only(top: 4),
+            Padding(
+              padding: const EdgeInsets.only(top: 4),
               child: Text('GitHub hasn\'t started it. Check that the ARO_API_KEY secret is saved and Actions are on for this repository.',
                   style: TextStyle(color: AppColors.textSecondary)),
             ),

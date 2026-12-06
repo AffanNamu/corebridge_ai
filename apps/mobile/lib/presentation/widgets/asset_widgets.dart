@@ -27,12 +27,12 @@ IconData assetIcon(AssetKind kind) => switch (kind) {
     };
 
 List<Color> assetColors(AssetKind kind) => switch (kind) {
-      AssetKind.image => const [Color(0xFF8B5CF6), Color(0xFF3B82F6)],
-      AssetKind.audio => const [Color(0xFFDB2777), Color(0xFFF59E0B)],
-      AssetKind.video => const [Color(0xFF7C3AED), Color(0xFFC026D3)],
-      AssetKind.model3d => const [Color(0xFF0EA5E9), Color(0xFF2563EB)],
-      AssetKind.code => const [Color(0xFF6366F1), Color(0xFF8B5CF6)],
-      _ => const [Color(0xFF475569), Color(0xFF334155)],
+      AssetKind.image => [AppColors.category(0), AppColors.category(1)],
+      AssetKind.audio => [AppColors.category(2), AppColors.category(1)],
+      AssetKind.video => [AppColors.category(1), AppColors.category(4)],
+      AssetKind.model3d => [AppColors.category(3), AppColors.category(1)],
+      AssetKind.code => [AppColors.category(4), AppColors.category(1)],
+      _ => [AppColors.textMuted, AppColors.border],
     };
 
 /// "Code · v2 · 4 KB · Nov 29".
@@ -63,11 +63,11 @@ class AssetTile extends StatelessWidget {
             clipBehavior: Clip.antiAlias,
             decoration: BoxDecoration(gradient: LinearGradient(colors: assetColors(asset.kind)), borderRadius: BorderRadius.circular(AppRadii.md)),
             child: posterUrl == null
-                ? Icon(assetIcon(asset.kind), color: Colors.white)
+                ? Icon(assetIcon(asset.kind), color: AppColors.onAccent)
                 : Stack(
                     fit: StackFit.expand,
                     children: [
-                      Image.network(posterUrl!, fit: BoxFit.cover, errorBuilder: (_, __, ___) => Icon(assetIcon(asset.kind), color: Colors.white)),
+                      Image.network(posterUrl!, fit: BoxFit.cover, errorBuilder: (_, __, ___) => Icon(assetIcon(asset.kind), color: AppColors.onAccent)),
                       const Center(child: Icon(Icons.play_circle_fill_rounded, color: Colors.white70, size: 22)),
                     ],
                   ),
@@ -78,13 +78,13 @@ class AssetTile extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(asset.title, maxLines: 1, overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(color: AppColors.textPrimary, fontSize: 15, fontWeight: FontWeight.w600)),
+                    style: TextStyle(color: AppColors.textPrimary, fontSize: 15, fontWeight: FontWeight.w600)),
                 const SizedBox(height: 3),
-                Text(assetSubtitle(asset), maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: AppColors.textMuted, fontSize: 12.5)),
+                Text(assetSubtitle(asset), maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: AppColors.textMuted, fontSize: 12.5)),
               ],
             ),
           ),
-          const Icon(Icons.chevron_right_rounded, color: AppColors.textMuted),
+          Icon(Icons.chevron_right_rounded, color: AppColors.textMuted),
         ],
       ),
     );
@@ -243,7 +243,7 @@ class _AssetSheetState extends ConsumerState<_AssetSheet> {
         content: Text('"${widget.asset.title}" and all its versions will be deleted.'),
         actions: [
           TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Cancel')),
-          TextButton(onPressed: () => Navigator.pop(c, true), child: const Text('Delete', style: TextStyle(color: Colors.redAccent))),
+          TextButton(onPressed: () => Navigator.pop(c, true), child: Text('Delete', style: TextStyle(color: AppColors.error))),
         ],
       ),
     );
@@ -269,14 +269,14 @@ class _AssetSheetState extends ConsumerState<_AssetSheet> {
               const SizedBox(height: 16),
               Row(
                 children: [
-                  Icon(assetIcon(a.kind), color: AppColors.accentViolet),
+                  Icon(assetIcon(a.kind), color: AppColors.accentText),
                   const SizedBox(width: 10),
                   Expanded(child: Text(full?.title ?? a.title, style: Theme.of(context).textTheme.titleLarge)),
                   if (_busy) const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2)),
                 ],
               ),
               const SizedBox(height: 4),
-              Text(assetSubtitle(full ?? a), style: const TextStyle(color: AppColors.textMuted)),
+              Text(assetSubtitle(full ?? a), style: TextStyle(color: AppColors.textMuted)),
               const SizedBox(height: 16),
               if (a.kind == AssetKind.model3d && a.hasFile) ...[
                 FilledButton.icon(
@@ -288,7 +288,7 @@ class _AssetSheetState extends ConsumerState<_AssetSheet> {
                   label: const Text('Open in 3D'),
                 ),
                 const SizedBox(height: 6),
-                const Text(aro3dLabel, style: TextStyle(color: AppColors.textMuted, fontSize: 12)),
+                Text(aro3dLabel, style: TextStyle(color: AppColors.textMuted, fontSize: 12)),
                 const SizedBox(height: 12),
               ],
               if (a.kind == AssetKind.video && a.hasFile) ...[
@@ -332,16 +332,16 @@ class _AssetSheetState extends ConsumerState<_AssetSheet> {
                   OutlinedButton.icon(onPressed: _busy ? null : _move, icon: const Icon(Icons.drive_file_move_rounded, size: 18), label: const Text('Move')),
                   OutlinedButton.icon(
                     onPressed: _busy ? null : _delete,
-                    icon: const Icon(Icons.delete_outline_rounded, size: 18, color: Colors.redAccent),
-                    label: const Text('Delete', style: TextStyle(color: Colors.redAccent)),
+                    icon: Icon(Icons.delete_outline_rounded, size: 18, color: AppColors.error),
+                    label: Text('Delete', style: TextStyle(color: AppColors.error)),
                   ),
                 ],
               ),
               if (a.kind == AssetKind.video && (full ?? a).meta['storyboard'] is Map) ...[
                 const SizedBox(height: 16),
-                const Text('Make it in another shape', style: TextStyle(color: AppColors.textPrimary, fontWeight: FontWeight.w600)),
+                Text('Make it in another shape', style: TextStyle(color: AppColors.textPrimary, fontWeight: FontWeight.w600)),
                 const SizedBox(height: 4),
-                const Text('Same words, look and timing, laid out again for the new shape.', style: TextStyle(color: AppColors.textMuted, fontSize: 12.5)),
+                Text('Same words, look and timing, laid out again for the new shape.', style: TextStyle(color: AppColors.textMuted, fontSize: 12.5)),
                 const SizedBox(height: 8),
                 Wrap(
                   spacing: 8,
@@ -360,7 +360,7 @@ class _AssetSheetState extends ConsumerState<_AssetSheet> {
               ],
               const SizedBox(height: 16),
               if (snap.hasError)
-                Text("Couldn't load it: ${snap.error}", style: const TextStyle(color: Colors.redAccent))
+                Text("Couldn't load it: ${snap.error}", style: TextStyle(color: AppColors.error))
               else if (full == null)
                 const Padding(padding: EdgeInsets.all(24), child: Center(child: CircularProgressIndicator()))
               else ...[
@@ -375,14 +375,14 @@ class _AssetSheetState extends ConsumerState<_AssetSheet> {
                   ),
                 if (full.usedBy.isNotEmpty) ...[
                   const SizedBox(height: 16),
-                  const Text('Made into', style: TextStyle(color: AppColors.textPrimary, fontWeight: FontWeight.w600)),
+                  Text('Made into', style: TextStyle(color: AppColors.textPrimary, fontWeight: FontWeight.w600)),
                   for (final u in full.usedBy)
                     ListTile(
                       dense: true,
                       contentPadding: EdgeInsets.zero,
                       leading: Icon(assetIcon(AssetKind.parse(u['kind'] as String?)), color: AppColors.textMuted),
                       title: Text('${u['title']}'),
-                      subtitle: u['stale'] == true ? Text('Made from version ${u['made_from_version']}', style: const TextStyle(color: AppColors.warning)) : null,
+                      subtitle: u['stale'] == true ? Text('Made from version ${u['made_from_version']}', style: TextStyle(color: AppColors.warning)) : null,
                     ),
                   if (full.staleCount > 0 && _updatePlanId == null)
                     Container(
@@ -398,7 +398,7 @@ class _AssetSheetState extends ConsumerState<_AssetSheet> {
                           Expanded(
                             child: Text(
                               '${full.staleCount} item${full.staleCount == 1 ? ' was' : 's were'} made from an older version. Update them to match this one?',
-                              style: const TextStyle(color: AppColors.textSecondary, fontSize: 13),
+                              style: TextStyle(color: AppColors.textSecondary, fontSize: 13),
                             ),
                           ),
                           const SizedBox(width: 8),
@@ -410,7 +410,7 @@ class _AssetSheetState extends ConsumerState<_AssetSheet> {
                 ],
                 if (full.links.isNotEmpty) ...[
                   const SizedBox(height: 16),
-                  const Text('Made from', style: TextStyle(color: AppColors.textPrimary, fontWeight: FontWeight.w600)),
+                  Text('Made from', style: TextStyle(color: AppColors.textPrimary, fontWeight: FontWeight.w600)),
                   for (final l in full.links)
                     ListTile(
                       dense: true,
@@ -421,10 +421,10 @@ class _AssetSheetState extends ConsumerState<_AssetSheet> {
                 ],
                 if (full.versions.length > 1) ...[
                   const SizedBox(height: 16),
-                  Text('${full.versions.length} versions', style: const TextStyle(color: AppColors.textPrimary, fontWeight: FontWeight.w600)),
+                  Text('${full.versions.length} versions', style: TextStyle(color: AppColors.textPrimary, fontWeight: FontWeight.w600)),
                   for (final v in full.versions.take(10))
                     Text('v${v['version']} · ${DateFormat.yMMMd().add_jm().format(DateTime.parse(v['created_at'] as String).toLocal())}',
-                        style: const TextStyle(color: AppColors.textMuted, height: 1.6)),
+                        style: TextStyle(color: AppColors.textMuted, height: 1.6)),
                 ],
               ],
             ],
@@ -467,7 +467,7 @@ class AssetList extends ConsumerWidget {
         ),
       ),
       data: (list) => list.isEmpty
-          ? Center(child: Padding(padding: const EdgeInsets.all(32), child: Text(emptyText, textAlign: TextAlign.center, style: const TextStyle(color: AppColors.textMuted))))
+          ? Center(child: Padding(padding: const EdgeInsets.all(32), child: Text(emptyText, textAlign: TextAlign.center, style: TextStyle(color: AppColors.textMuted))))
           : RefreshIndicator(
               onRefresh: () async => onChanged(),
               child: ListView.separated(

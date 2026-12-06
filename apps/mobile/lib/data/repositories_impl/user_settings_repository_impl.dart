@@ -45,4 +45,19 @@ class UserSettingsRepositoryImpl implements UserSettingsRepository {
       'trainingConsentUpdatedAt': DateTime.now().millisecondsSinceEpoch,
     }, SetOptions(merge: true));
   }
+
+  @override
+  Future<String?> getThemeMode(String uid) async {
+    final doc = await _firestore.collection('users').doc(uid).get();
+    final v = doc.data()?['themeMode'];
+    return v is String ? v : null;
+  }
+
+  @override
+  Future<void> setThemeMode(String uid, String mode) async {
+    await _firestore.collection('users').doc(uid).set({
+      'themeMode': mode,
+      'themeModeUpdatedAt': DateTime.now().millisecondsSinceEpoch,
+    }, SetOptions(merge: true));
+  }
 }

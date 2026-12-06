@@ -370,7 +370,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
           autofocus: true,
           minLines: 3,
           maxLines: 8,
-          style: const TextStyle(color: AppColors.textPrimary),
+          style: TextStyle(color: AppColors.textPrimary),
           decoration: const InputDecoration(hintText: 'Optional — write the answer you expected'),
         ),
         actions: [
@@ -431,7 +431,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                 child: Stack(
                   children: [
                     _isLoadingHistory
-                        ? const Center(child: CircularProgressIndicator(color: AppColors.accentBlue))
+                        ? Center(child: CircularProgressIndicator(color: AppColors.accentText))
                         : _messages.isEmpty
                             ? const ChatHome()
                             : ListView.builder(
@@ -500,7 +500,7 @@ class _ScrollToBottomButton extends StatelessWidget {
             border: Border.all(color: AppColors.border),
           ),
           alignment: Alignment.center,
-          child: const Icon(Icons.keyboard_arrow_down_rounded, color: AppColors.accentBlue, size: 24),
+          child: Icon(Icons.keyboard_arrow_down_rounded, color: AppColors.accentText, size: 24),
         ),
       ),
     );

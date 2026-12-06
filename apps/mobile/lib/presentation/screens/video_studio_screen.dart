@@ -226,7 +226,7 @@ class _VideoStudioScreenState extends ConsumerState<VideoStudioScreen> {
           if (_showLyricsHint)
             MaterialBanner(
               backgroundColor: AppColors.surfaceRaised,
-              leading: const Icon(Icons.lyrics_rounded, color: AppColors.accentViolet),
+              leading: Icon(Icons.lyrics_rounded, color: AppColors.accentText),
               content: Text(
                 'The lyrics of "${widget.lyricsTitle}" are copied. In the editor: open or create a project, '
                 'add your song, then open Lyrics and paste them.',
@@ -289,7 +289,7 @@ class _ExportSheetState extends ConsumerState<_ExportSheet> {
           children: [
             const Text('Your video is ready', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
             const SizedBox(height: 4),
-            Text('${widget.name} · ${AroAsset.formatBytes(size)}', style: const TextStyle(color: AppColors.textMuted)),
+            Text('${widget.name} · ${AroAsset.formatBytes(size)}', style: TextStyle(color: AppColors.textMuted)),
             const SizedBox(height: 16),
             FilledButton.icon(
               onPressed: _busy || tooBig || _done.contains('library')
@@ -302,8 +302,8 @@ class _ExportSheetState extends ConsumerState<_ExportSheet> {
               label: Text(_done.contains('library') ? 'Saved to Library' : 'Save to Library'),
             ),
             if (tooBig)
-              const Padding(
-                padding: EdgeInsets.only(top: 4),
+              Padding(
+                padding: const EdgeInsets.only(top: 4),
                 child: Text('Library files can be up to 50 MB. Export at a lower resolution, or save it to the phone.',
                     style: TextStyle(color: AppColors.textMuted, fontSize: 12)),
               ),

@@ -94,7 +94,7 @@ class _PlanCardState extends ConsumerState<PlanCard> {
         child: _error == null
             ? const Padding(padding: EdgeInsets.all(12), child: Center(child: SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2))))
             : Row(children: [
-                Expanded(child: Text("Couldn't load the plan: $_error", style: const TextStyle(color: AppColors.textSecondary))),
+                Expanded(child: Text("Couldn't load the plan: $_error", style: TextStyle(color: AppColors.textSecondary))),
                 TextButton(onPressed: _load, child: const Text('Retry')),
               ]),
       );
@@ -126,8 +126,8 @@ class _Frame extends StatelessWidget {
         padding: const EdgeInsets.all(14),
         decoration: BoxDecoration(
           borderRadius: BorderRadius.circular(AppRadii.lg),
-          border: Border.all(color: AppColors.accentPurple.withValues(alpha: 0.5)),
-          gradient: LinearGradient(colors: [AppColors.accentPurple.withValues(alpha: 0.16), AppColors.surface.withValues(alpha: 0.9)]),
+          border: Border.all(color: AppColors.accent.withValues(alpha: 0.5)),
+          gradient: LinearGradient(colors: [AppColors.accent.withValues(alpha: 0.16), AppColors.surface.withValues(alpha: 0.9)]),
         ),
         child: child,
       );
@@ -153,11 +153,11 @@ class PlanCardView extends StatelessWidget {
   });
 
   Widget _stateIcon(AroJob job) => switch (job.state) {
-        JobState.completed => const Icon(Icons.check_circle_rounded, color: AppColors.success, size: 20),
-        JobState.failed => const Icon(Icons.error_rounded, color: Colors.redAccent, size: 20),
-        JobState.cancelled => const Icon(Icons.cancel_rounded, color: AppColors.textMuted, size: 20),
+        JobState.completed => Icon(Icons.check_circle_rounded, color: AppColors.success, size: 20),
+        JobState.failed => Icon(Icons.error_rounded, color: AppColors.error, size: 20),
+        JobState.cancelled => Icon(Icons.cancel_rounded, color: AppColors.textMuted, size: 20),
         JobState.waitingForUserApproval || JobState.waitingForDependency || JobState.queued =>
-          const Icon(Icons.radio_button_unchecked_rounded, color: AppColors.textMuted, size: 20),
+          Icon(Icons.radio_button_unchecked_rounded, color: AppColors.textMuted, size: 20),
         _ => const SizedBox(width: 20, height: 20, child: Padding(padding: EdgeInsets.all(2), child: CircularProgressIndicator(strokeWidth: 2))),
       };
 
@@ -180,17 +180,17 @@ class PlanCardView extends StatelessWidget {
         children: [
           Row(
             children: [
-              const Icon(Icons.auto_awesome_rounded, color: AppColors.accentViolet, size: 18),
+              Icon(Icons.auto_awesome_rounded, color: AppColors.accentText, size: 18),
               const SizedBox(width: 8),
-              Expanded(child: Text(headline, style: const TextStyle(color: AppColors.textSecondary, fontSize: 12.5, fontWeight: FontWeight.w600))),
-              Text(plan.totalCredits == 0 ? 'Free' : '${plan.totalCredits} credits', style: const TextStyle(color: AppColors.textMuted, fontSize: 12)),
+              Expanded(child: Text(headline, style: TextStyle(color: AppColors.textSecondary, fontSize: 12.5, fontWeight: FontWeight.w600))),
+              Text(plan.totalCredits == 0 ? 'Free' : '${plan.totalCredits} credits', style: TextStyle(color: AppColors.textMuted, fontSize: 12)),
             ],
           ),
           const SizedBox(height: 6),
-          Text(plan.title, style: const TextStyle(color: AppColors.textPrimary, fontSize: 15.5, fontWeight: FontWeight.w700)),
+          Text(plan.title, style: TextStyle(color: AppColors.textPrimary, fontSize: 15.5, fontWeight: FontWeight.w700)),
           if (plan.summary.isNotEmpty) ...[
             const SizedBox(height: 4),
-            Text(plan.summary, style: const TextStyle(color: AppColors.textSecondary, fontSize: 13, height: 1.35)),
+            Text(plan.summary, style: TextStyle(color: AppColors.textSecondary, fontSize: 13, height: 1.35)),
           ],
           if (running) ...[
             const SizedBox(height: 10),
@@ -212,10 +212,10 @@ class PlanCardView extends StatelessWidget {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text(job.title, style: const TextStyle(color: AppColors.textPrimary, fontSize: 13.5)),
+                        Text(job.title, style: TextStyle(color: AppColors.textPrimary, fontSize: 13.5)),
                         if (job.state != JobState.waitingForUserApproval)
                           Text(job.statusLine,
-                              style: TextStyle(color: job.state == JobState.failed ? Colors.redAccent : AppColors.textMuted, fontSize: 12)),
+                              style: TextStyle(color: job.state == JobState.failed ? AppColors.error : AppColors.textMuted, fontSize: 12)),
                       ],
                     ),
                   ),
@@ -230,9 +230,9 @@ class PlanCardView extends StatelessWidget {
               child: Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  const Icon(Icons.lock_clock_rounded, color: AppColors.textMuted, size: 20),
+                  Icon(Icons.lock_clock_rounded, color: AppColors.textMuted, size: 20),
                   const SizedBox(width: 10),
-                  Expanded(child: Text(note, style: const TextStyle(color: AppColors.textMuted, fontSize: 13, fontStyle: FontStyle.italic))),
+                  Expanded(child: Text(note, style: TextStyle(color: AppColors.textMuted, fontSize: 13, fontStyle: FontStyle.italic))),
                 ],
               ),
             ),

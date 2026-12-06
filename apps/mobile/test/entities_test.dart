@@ -92,7 +92,7 @@ void main() {
 
   test('AgentSession reads the step awaiting approval from its state', () {
     final at = DateTime.fromMillisecondsSinceEpoch(1000);
-    final state = '{"run":{"phase":"awaiting_confirmation","callId":"c1","name":"create_pull_request",'
+    const state = '{"run":{"phase":"awaiting_confirmation","callId":"c1","name":"create_pull_request",'
         '"summary":"Open a pull request","details":["Collaborators may be notified."]}}';
     final session = AgentSession(
       id: 's', ownerId: 'u', repoOwner: 'o', repoName: 'r', title: 't', baseBranch: 'main', pushMode: 'branch',

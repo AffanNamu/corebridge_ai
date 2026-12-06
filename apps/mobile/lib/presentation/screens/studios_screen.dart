@@ -87,15 +87,15 @@ class StudioCard extends StatelessWidget {
         children: [
           Align(alignment: Alignment.topRight, child: StatusBadge(status: studio.status, label: studio.statusLabel)),
           Expanded(child: Center(child: StudioIcon(studio: studio, size: 56))),
-          Text(studio.name, style: const TextStyle(color: AppColors.textPrimary, fontSize: 17, fontWeight: FontWeight.w700)),
+          Text(studio.name, style: TextStyle(color: AppColors.textPrimary, fontSize: 17, fontWeight: FontWeight.w700)),
           const SizedBox(height: 4),
           Row(
             crossAxisAlignment: CrossAxisAlignment.end,
             children: [
               Expanded(
-                child: Text(studio.tagline, maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(color: AppColors.textSecondary, fontSize: 12.5)),
+                child: Text(studio.tagline, maxLines: 2, overflow: TextOverflow.ellipsis, style: TextStyle(color: AppColors.textSecondary, fontSize: 12.5)),
               ),
-              const Icon(Icons.arrow_forward_rounded, size: 18, color: AppColors.textSecondary),
+              Icon(Icons.arrow_forward_rounded, size: 18, color: AppColors.textSecondary),
             ],
           ),
         ],
@@ -153,7 +153,7 @@ class StudioDetailView extends StatelessWidget {
               children: [
                 StudioIcon(studio: studio, size: 72),
                 const SizedBox(height: 14),
-                Text(studio.tagline, textAlign: TextAlign.center, style: const TextStyle(color: AppColors.textPrimary, fontSize: 16)),
+                Text(studio.tagline, textAlign: TextAlign.center, style: TextStyle(color: AppColors.textPrimary, fontSize: 16)),
                 const SizedBox(height: 10),
                 StatusBadge(status: studio.status, label: studio.statusLabel),
               ],
@@ -171,7 +171,7 @@ class StudioDetailView extends StatelessWidget {
                   Icon(studio.isLive ? Icons.check_circle_rounded : Icons.radio_button_unchecked_rounded,
                       size: 18, color: studio.isLive ? AppColors.success : AppColors.textMuted),
                   const SizedBox(width: 10),
-                  Expanded(child: Text(c, style: const TextStyle(color: AppColors.textSecondary, fontSize: 14))),
+                  Expanded(child: Text(c, style: TextStyle(color: AppColors.textSecondary, fontSize: 14))),
                 ],
               ),
             ),
@@ -180,9 +180,9 @@ class StudioDetailView extends StatelessWidget {
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const Icon(Icons.info_outline_rounded, color: AppColors.accentViolet, size: 20),
+                Icon(Icons.info_outline_rounded, color: AppColors.accentText, size: 20),
                 const SizedBox(width: 10),
-                Expanded(child: Text(studio.engineNote, style: const TextStyle(color: AppColors.textSecondary, fontSize: 13.5, height: 1.4))),
+                Expanded(child: Text(studio.engineNote, style: TextStyle(color: AppColors.textSecondary, fontSize: 13.5, height: 1.4))),
               ],
             ),
           ),
@@ -193,12 +193,12 @@ class StudioDetailView extends StatelessWidget {
           ],
           OutlinedButton.icon(
             onPressed: onAskAro,
-            icon: const Icon(Icons.auto_awesome_rounded, color: AppColors.accentViolet),
+            icon: Icon(Icons.auto_awesome_rounded, color: AppColors.accentText),
             label: Text(studio.isLive ? 'Ask ARO AI in chat' : 'Plan it with ARO AI in chat for now',
-                style: const TextStyle(color: AppColors.textPrimary)),
+                style: TextStyle(color: AppColors.textPrimary)),
             style: OutlinedButton.styleFrom(
               minimumSize: const Size.fromHeight(52),
-              side: const BorderSide(color: AppColors.border),
+              side: BorderSide(color: AppColors.border),
               shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(28)),
             ),
           ),

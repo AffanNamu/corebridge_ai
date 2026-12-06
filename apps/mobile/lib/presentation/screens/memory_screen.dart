@@ -125,27 +125,27 @@ class _MemoryScreenState extends ConsumerState<MemoryScreen> {
             SwitchListTile(
               contentPadding: EdgeInsets.zero,
               value: enabled ?? false,
-              activeThumbColor: AppColors.accentBlue,
+              activeThumbColor: AppColors.accentText,
               onChanged: enabled == null ? null : _toggle,
-              title: const Text('Let ARO remember things about me', style: TextStyle(color: AppColors.textPrimary)),
-              subtitle: const Text(
+              title: Text('Let ARO remember things about me', style: TextStyle(color: AppColors.textPrimary)),
+              subtitle: Text(
                 'When on, ARO keeps short notes from what you tell it — like your name, work, language or how you like answers — '
                 'and uses them in later chats. Say "remember that…" or "forget…" any time. Health, religion, politics, money '
                 'and ID details are not saved automatically. Only you can see these.',
                 style: TextStyle(color: AppColors.textMuted, fontSize: 12, height: 1.35),
               ),
             ),
-            if (_error != null) Padding(padding: const EdgeInsets.all(12), child: Text(_error!, style: const TextStyle(color: Colors.redAccent))),
+            if (_error != null) Padding(padding: const EdgeInsets.all(12), child: Text(_error!, style: TextStyle(color: AppColors.error))),
             if (enabled == null && _error == null) const Padding(padding: EdgeInsets.all(32), child: Center(child: CircularProgressIndicator())),
             if (enabled == false && _memories.isNotEmpty)
-              const Padding(
-                padding: EdgeInsets.symmetric(vertical: 8),
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 8),
                 child: Text('Memory is off: these are kept but not used. Delete them if you no longer want them.',
                     style: TextStyle(color: AppColors.textSecondary, fontSize: 13)),
               ),
             if (enabled != null && _memories.isEmpty)
-              const Padding(
-                padding: EdgeInsets.all(24),
+              Padding(
+                padding: const EdgeInsets.all(24),
                 child: Center(child: Text('Nothing remembered yet.', style: TextStyle(color: AppColors.textMuted))),
               ),
             for (final m in _memories)
@@ -154,12 +154,12 @@ class _MemoryScreenState extends ConsumerState<MemoryScreen> {
                 child: ListTile(
                   leading: Icon(
                     switch (m['kind']) { 'rule' => Icons.rule_rounded, 'preference' => Icons.favorite_border_rounded, _ => Icons.info_outline_rounded },
-                    color: AppColors.accentBlue,
+                    color: AppColors.accentText,
                   ),
                   title: Text('${m['content']}'),
                   subtitle: Text(
                     switch (m['source']) { 'explicit' => 'You asked ARO to remember', 'manual' => 'Added by you', _ => 'Noticed from your chat' },
-                    style: const TextStyle(color: AppColors.textMuted, fontSize: 12),
+                    style: TextStyle(color: AppColors.textMuted, fontSize: 12),
                   ),
                   trailing: IconButton(icon: const Icon(Icons.close_rounded), tooltip: 'Forget this', onPressed: () => _delete(m['id'] as String)),
                 ),

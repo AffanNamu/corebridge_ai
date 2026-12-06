@@ -14,11 +14,12 @@ import '../../domain/entities/aro_asset.dart';
 const aro3dLabel = 'Made with ARO 3D · ARO 3D 1.0 is built on open models (TripoSG by VAST-AI)';
 
 /// The page that shows a GLB: Google's <model-viewer> (Apache-2.0), pinned, from jsDelivr. Text is escaped.
-String modelViewerHtml(String glbUrl, String title) {
+/// [background] and [text] are CSS colours from the active theme.
+String modelViewerHtml(String glbUrl, String title, {String background = '#101A12', String text = '#A5B5A5'}) {
   const esc = HtmlEscape(HtmlEscapeMode.attribute);
   return '''<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <script type="module" src="https://cdn.jsdelivr.net/npm/@google/model-viewer@3.5.0/dist/model-viewer.min.js"></script>
-<style>html,body{margin:0;height:100%;background:#0d0f17;color:#9aa3b2;font-family:sans-serif}
+<style>html,body{margin:0;height:100%;background:${esc.convert(background)};color:${esc.convert(text)};font-family:sans-serif}
 model-viewer{width:100%;height:100%;--poster-color:transparent}
 #hint{position:fixed;bottom:8px;width:100%;text-align:center;font-size:12px;opacity:.7}</style></head>
 <body><model-viewer src="${esc.convert(glbUrl)}" alt="${esc.convert(title)}" camera-controls auto-rotate auto-rotate-delay="1500"
@@ -27,6 +28,9 @@ model-viewer{width:100%;height:100%;--poster-color:transparent}
 }
 
 /// ARO 3D models in the app: turn, zoom, check what ARO measured, download the GLB.
+/// '#RRGGBB' for a colour.
+String _css(Color c) => '#${(c.toARGB32() & 0xFFFFFF).toRadixString(16).padLeft(6, '0')}';
+
 class Model3dViewerScreen extends ConsumerStatefulWidget {
   final AroAsset asset;
   const Model3dViewerScreen({super.key, required this.asset});
@@ -60,7 +64,7 @@ class _Model3dViewerScreenState extends ConsumerState<Model3dViewerScreen> {
         ..setNavigationDelegate(NavigationDelegate(
           onNavigationRequest: (r) => r.url.startsWith('about:') || r.url.startsWith('data:') ? NavigationDecision.navigate : NavigationDecision.prevent,
         ));
-      await controller.loadHtmlString(modelViewerHtml(url, widget.asset.title));
+      await controller.loadHtmlString(modelViewerHtml(url, widget.asset.title, background: _css(AppColors.surface), text: _css(AppColors.textSecondary)));
       if (mounted) setState(() => _web = controller);
     } catch (e) {
       if (mounted) setState(() => _error = e.toString().replaceFirst(RegExp(r'^\w+Exception: '), ''));
@@ -108,11 +112,11 @@ class _Model3dViewerScreenState extends ConsumerState<Model3dViewerScreen> {
           if (checks['status'] != null) _Fact('ARO checks', '${checks['status']}${checks['overall'] != null ? ' (${checks['overall']}/100)' : ''}'),
           if (needsHuman.isNotEmpty) ...[
             const SizedBox(height: 8),
-            const Text('Worth a look before you use it', style: TextStyle(color: AppColors.textPrimary, fontWeight: FontWeight.w600)),
-            for (final n in needsHuman.take(6)) Padding(padding: const EdgeInsets.only(top: 4), child: Text('• $n', style: const TextStyle(color: AppColors.textSecondary))),
+            Text('Worth a look before you use it', style: TextStyle(color: AppColors.textPrimary, fontWeight: FontWeight.w600)),
+            for (final n in needsHuman.take(6)) Padding(padding: const EdgeInsets.only(top: 4), child: Text('• $n', style: TextStyle(color: AppColors.textSecondary))),
           ],
           const SizedBox(height: 16),
-          const Text(aro3dLabel, style: TextStyle(color: AppColors.textMuted, fontSize: 12)),
+          Text(aro3dLabel, style: TextStyle(color: AppColors.textMuted, fontSize: 12)),
         ],
       ),
     );
@@ -128,8 +132,8 @@ class _Fact extends StatelessWidget {
   Widget build(BuildContext context) => Padding(
         padding: const EdgeInsets.only(bottom: 6),
         child: Row(children: [
-          SizedBox(width: 110, child: Text(label, style: const TextStyle(color: AppColors.textMuted))),
-          Expanded(child: Text(value, style: const TextStyle(color: AppColors.textPrimary))),
+          SizedBox(width: 110, child: Text(label, style: TextStyle(color: AppColors.textMuted))),
+          Expanded(child: Text(value, style: TextStyle(color: AppColors.textPrimary))),
         ]),
       );
 }

@@ -135,7 +135,7 @@ class _ChatComposerState extends State<ChatComposer> {
           mainAxisSize: MainAxisSize.min,
           children: [
             ListTile(
-              leading: const Icon(Icons.photo_library_outlined, color: AppColors.accentBlue),
+              leading: Icon(Icons.photo_library_outlined, color: AppColors.accentText),
               title: const Text('Photo Library'),
               onTap: () {
                 Navigator.pop(sheetContext);
@@ -143,7 +143,7 @@ class _ChatComposerState extends State<ChatComposer> {
               },
             ),
             ListTile(
-              leading: const Icon(Icons.photo_camera_outlined, color: AppColors.accentBlue),
+              leading: Icon(Icons.photo_camera_outlined, color: AppColors.accentText),
               title: const Text('Take Photo'),
               onTap: () {
                 Navigator.pop(sheetContext);
@@ -151,7 +151,7 @@ class _ChatComposerState extends State<ChatComposer> {
               },
             ),
             ListTile(
-              leading: const Icon(Icons.insert_drive_file_outlined, color: AppColors.accentBlue),
+              leading: Icon(Icons.insert_drive_file_outlined, color: AppColors.accentText),
               title: const Text('Attach File (text)'),
               onTap: () {
                 Navigator.pop(sheetContext);
@@ -273,8 +273,8 @@ class _ChatComposerState extends State<ChatComposer> {
                         focusNode: _focusNode,
                         minLines: 1,
                         maxLines: 5,
-                        cursorColor: AppColors.accentBlue,
-                        style: const TextStyle(color: AppColors.textPrimary, fontSize: 15),
+                        cursorColor: AppColors.accentText,
+                        style: TextStyle(color: AppColors.textPrimary, fontSize: 15),
                         onChanged: (_) => setState(() {}),
                         decoration: InputDecoration(
                           hintText: _isListening
@@ -282,7 +282,7 @@ class _ChatComposerState extends State<ChatComposer> {
                               : (_attachedContent != null || _attachedImages.isNotEmpty)
                                   ? 'Add a message (optional)…'
                                   : 'Message ARO…',
-                          hintStyle: TextStyle(color: _isListening ? AppColors.accentBlue : AppColors.textMuted),
+                          hintStyle: TextStyle(color: _isListening ? AppColors.accentText : AppColors.textMuted),
                           border: InputBorder.none,
                           enabledBorder: InputBorder.none,
                           focusedBorder: InputBorder.none,
@@ -295,7 +295,7 @@ class _ChatComposerState extends State<ChatComposer> {
                   Row(
                     children: [
                       IconButton(
-                        icon: const Icon(Icons.add_circle_outline_rounded, color: AppColors.textSecondary),
+                        icon: Icon(Icons.add_circle_outline_rounded, color: AppColors.textSecondary),
                         tooltip: 'Add files',
                         onPressed: widget.isSending ? null : _showAttachMenu,
                       ),
@@ -311,7 +311,7 @@ class _ChatComposerState extends State<ChatComposer> {
                         _isListening
                             ? _BreathingMicButton(onTap: _toggleVoiceInput)
                             : IconButton(
-                                icon: const Icon(Icons.graphic_eq_rounded, color: AppColors.textSecondary),
+                                icon: Icon(Icons.graphic_eq_rounded, color: AppColors.textSecondary),
                                 tooltip: 'Voice input',
                                 onPressed: _toggleVoiceInput,
                               ),
@@ -324,8 +324,8 @@ class _ChatComposerState extends State<ChatComposer> {
                         margin: const EdgeInsets.only(right: 2),
                         child: IconButton(
                           icon: widget.isSending
-                              ? const Icon(Icons.stop_rounded, color: AppColors.textPrimary)
-                              : const Icon(Icons.arrow_upward_rounded, color: Colors.white),
+                              ? Icon(Icons.stop_rounded, color: AppColors.textPrimary)
+                              : Icon(Icons.arrow_upward_rounded, color: AppColors.onAccent),
                           onPressed: widget.isSending ? widget.onStop : (_hasText ? _submit : null),
                         ),
                       ),
@@ -399,20 +399,20 @@ class _ChatComposerState extends State<ChatComposer> {
               height: 32,
               decoration: BoxDecoration(gradient: AppColors.brandGradient, borderRadius: BorderRadius.circular(AppRadii.sm)),
               alignment: Alignment.center,
-              child: const Icon(Icons.description_rounded, color: Colors.white, size: 16),
+              child: Icon(Icons.description_rounded, color: AppColors.onAccent, size: 16),
             ),
             const SizedBox(width: 10),
             Expanded(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  const Text('Text attached', style: TextStyle(color: AppColors.textPrimary, fontWeight: FontWeight.w600, fontSize: 13)),
-                  Text('$lineCount lines · will send as an artifact', style: const TextStyle(color: AppColors.textMuted, fontSize: 11)),
+                  Text('Text attached', style: TextStyle(color: AppColors.textPrimary, fontWeight: FontWeight.w600, fontSize: 13)),
+                  Text('$lineCount lines · will send as an artifact', style: TextStyle(color: AppColors.textMuted, fontSize: 11)),
                 ],
               ),
             ),
             IconButton(
-              icon: const Icon(Icons.close_rounded, size: 18, color: AppColors.textMuted),
+              icon: Icon(Icons.close_rounded, size: 18, color: AppColors.textMuted),
               onPressed: _removeAttachment,
             ),
           ],
@@ -433,6 +433,15 @@ class _BreathingMicButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final glow = Container(
+      width: 34,
+      height: 34,
+      decoration: BoxDecoration(
+        shape: BoxShape.circle,
+        color: AppColors.accent.withValues(alpha: AppColors.isDark ? 0.25 : 0.18),
+        boxShadow: AppColors.glow(strength: 1.4),
+      ),
+    );
     return InkWell(
       customBorder: const CircleBorder(),
       onTap: onTap,
@@ -442,25 +451,14 @@ class _BreathingMicButton extends StatelessWidget {
         child: Stack(
           alignment: Alignment.center,
           children: [
-            Container(
-              width: 34,
-              height: 34,
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                color: AppColors.accentBlue.withValues(alpha: 0.30),
-                boxShadow: [
-                  BoxShadow(
-                    color: AppColors.accentBlue.withValues(alpha: 0.55),
-                    blurRadius: 14,
-                    spreadRadius: 1,
-                  ),
-                ],
-              ),
-            )
-                .animate(onPlay: (controller) => controller.repeat(reverse: true))
-                .scaleXY(begin: 0.85, end: 1.2, duration: 800.ms, curve: Curves.easeInOut)
-                .fade(begin: 0.55, end: 1.0, duration: 800.ms, curve: Curves.easeInOut),
-            const Icon(Icons.mic_rounded, color: AppColors.accentBlue, size: 20),
+            if (MediaQuery.of(context).disableAnimations)
+              glow // Reduced motion: a steady glow still shows ARO is listening.
+            else
+              glow
+                  .animate(onPlay: (controller) => controller.repeat(reverse: true))
+                  .scaleXY(begin: 0.85, end: 1.2, duration: 800.ms, curve: Curves.easeInOut)
+                  .fade(begin: 0.55, end: 1.0, duration: 800.ms, curve: Curves.easeInOut),
+            Icon(Icons.mic_rounded, color: AppColors.accentText, size: 20),
           ],
         ),
       ),

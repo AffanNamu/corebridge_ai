@@ -42,6 +42,25 @@ class LocalCache {
     }
   }
 
+  /// The theme chosen on this device ('system', 'dark' or 'light'); null when storage isn't open or never set.
+  static String? get themeMode {
+    try {
+      if (!Hive.isBoxOpen(_prefsBox)) return null;
+      final v = Hive.box(_prefsBox).get('themeMode');
+      return v is String ? v : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  static Future<void> setThemeMode(String mode) async {
+    try {
+      if (Hive.isBoxOpen(_prefsBox)) await Hive.box(_prefsBox).put('themeMode', mode);
+    } catch (_) {
+      // Only means the choice is not remembered on this device; the account copy still is.
+    }
+  }
+
   static Future<void> markOnboardingSeen() async {
     try {
       if (Hive.isBoxOpen(_prefsBox)) await Hive.box(_prefsBox).put('onboardingSeen', true);

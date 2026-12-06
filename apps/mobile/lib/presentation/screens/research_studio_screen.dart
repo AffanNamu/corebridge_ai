@@ -111,9 +111,9 @@ class _ResearchStudioScreenState extends ConsumerState<ResearchStudioScreen> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  const Text('Deep research report', style: TextStyle(color: AppColors.textPrimary, fontSize: 17, fontWeight: FontWeight.w700)),
+                  Text('Deep research report', style: TextStyle(color: AppColors.textPrimary, fontSize: 17, fontWeight: FontWeight.w700)),
                   const SizedBox(height: 4),
-                  const Text(
+                  Text(
                     'ARO searches the web, reads the best sources, writes a report with citations and checks its key claims. '
                     'It takes a few minutes and runs in the background. Free.',
                     style: TextStyle(color: AppColors.textSecondary, fontSize: 13, height: 1.35),
@@ -145,9 +145,9 @@ class _ResearchStudioScreenState extends ConsumerState<ResearchStudioScreen> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  const Text('Should I build this?', style: TextStyle(color: AppColors.textPrimary, fontSize: 17, fontWeight: FontWeight.w700)),
+                  Text('Should I build this?', style: TextStyle(color: AppColors.textPrimary, fontSize: 17, fontWeight: FontWeight.w700)),
                   const SizedBox(height: 4),
-                  const Text(
+                  Text(
                     'Describe an app, product or business idea. ARO researches the problem, who has it, what already exists and the '
                     'risks, then gives a verdict: GO, CHECK FIRST or STOP, with sources and cheap experiments to run first. Free.',
                     style: TextStyle(color: AppColors.textSecondary, fontSize: 13, height: 1.35),
@@ -207,9 +207,9 @@ class _ResearchStudioScreenState extends ConsumerState<ResearchStudioScreen> {
             const SizedBox(height: 8),
             reports.when(
               loading: () => const Padding(padding: EdgeInsets.all(24), child: Center(child: CircularProgressIndicator())),
-              error: (e, _) => Text("Couldn't load your reports: $e", style: const TextStyle(color: AppColors.textMuted)),
+              error: (e, _) => Text("Couldn't load your reports: $e", style: TextStyle(color: AppColors.textMuted)),
               data: (list) => list.isEmpty
-                  ? const Text('No reports yet. Start one above; it will be saved here and in your Library.', style: TextStyle(color: AppColors.textMuted))
+                  ? Text('No reports yet. Start one above; it will be saved here and in your Library.', style: TextStyle(color: AppColors.textMuted))
                   : Column(
                       children: [
                         for (final a in list)
@@ -244,11 +244,11 @@ class _ActionCard extends StatelessWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Icon(icon, color: AppColors.accentViolet),
+            Icon(icon, color: AppColors.accentText),
             const SizedBox(height: 8),
-            Text(title, style: const TextStyle(color: AppColors.textPrimary, fontWeight: FontWeight.w600)),
+            Text(title, style: TextStyle(color: AppColors.textPrimary, fontWeight: FontWeight.w600)),
             const SizedBox(height: 2),
-            Text(subtitle, style: const TextStyle(color: AppColors.textMuted, fontSize: 12)),
+            Text(subtitle, style: TextStyle(color: AppColors.textMuted, fontSize: 12)),
           ],
         ),
       );

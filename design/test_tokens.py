@@ -1,0 +1,106 @@
+"""Checks the ARO design tokens: text stays readable in both themes, and the app and web use exactly these colours.
+
+Run: python3 -m pytest design/test_tokens.py
+"""
+import json
+import re
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+TOKENS = json.loads((ROOT / "design" / "tokens.json").read_text())
+THEMES = TOKENS["themes"]
+
+
+def _lum(hex_color: str) -> float:
+    h = hex_color.lstrip("#")
+    out = []
+    for i in (0, 2, 4):
+        c = int(h[i:i + 2], 16) / 255
+        out.append(c / 12.92 if c <= 0.03928 else ((c + 0.055) / 1.055) ** 2.4)
+    return 0.2126 * out[0] + 0.7152 * out[1] + 0.0722 * out[2]
+
+
+def contrast(a: str, b: str) -> float:
+    la, lb = sorted((_lum(a), _lum(b)), reverse=True)
+    return (la + 0.05) / (lb + 0.05)
+
+
+def _mix(a: str, b: str) -> str:
+    ha, hb = a.lstrip("#"), b.lstrip("#")
+    return "#" + "".join(f"{(int(ha[i:i + 2], 16) + int(hb[i:i + 2], 16)) // 2:02X}" for i in (0, 2, 4))
+
+
+BACKGROUNDS = ("canvas", "canvasAlt", "surface", "surfaceRaised", "surfaceSoft")
+TEXT = ("textPrimary", "textSecondary", "textMuted", "accentText", "success", "warning", "error")
+
+
+def test_both_themes_have_the_same_tokens():
+    assert set(THEMES["dark"]) == set(THEMES["light"])
+
+
+def test_the_spec_colours_are_used_exactly():
+    d, l = THEMES["dark"], THEMES["light"]
+    assert (d["canvas"], d["canvasAlt"], d["surface"], d["surfaceRaised"]) == ("#050905", "#0B120C", "#101A12", "#142017")
+    assert (d["accent"], d["accentAlt"], d["textPrimary"], d["textSecondary"], d["border"]) == ("#39FF14", "#00C853", "#F5FFF5", "#A5B5A5", "#263829")
+    assert (l["canvas"], l["canvasAlt"], l["surface"], l["surfaceSoft"]) == ("#F5F9F5", "#FFFFFF", "#FFFFFF", "#EAF6EC")
+    assert (l["accent"], l["accentAlt"], l["textPrimary"], l["textSecondary"], l["border"]) == ("#00A83B", "#008D32", "#102414", "#526456", "#DCE8DE")
+    assert TOKENS["brand"]["electricGreen"] == "#39FF14"
+
+
+def test_text_is_readable_on_every_background():
+    """WCAG AA: 4.5:1 for normal text."""
+    bad = []
+    for name, theme in THEMES.items():
+        for fg in TEXT:
+            for bg in BACKGROUNDS:
+                ratio = contrast(theme[fg], theme[bg])
+                if ratio < 4.5:
+                    bad.append(f"{name}: {fg} on {bg} = {ratio:.2f}")
+    assert not bad, bad
+
+
+def test_no_bright_green_small_text_on_white():
+    light = THEMES["light"]
+    assert light["accentText"] not in ("#39FF14", "#00FF1A", "#B6FF00", light["accent"])
+    assert contrast(light["accentText"], "#FFFFFF") >= 4.5
+
+
+def test_buttons_and_controls():
+    for name, theme in THEMES.items():
+        # Labels on solid and gradient buttons.
+        assert contrast(theme["onAccent"], theme["accentStrong"]) >= 4.5, name
+        assert contrast(theme["onAccent"], _mix(theme["buttonFrom"], theme["buttonTo"])) >= 4.5, name
+        for end in ("buttonFrom", "buttonTo"):
+            assert contrast(theme["onAccent"], theme[end]) >= 3, (name, end)
+        # Non-text controls (switches, progress, selected marks) sit on cards: 3:1 there.
+        assert contrast(theme["accent"], theme["surface"]) >= 3, name
+        # Focus rings use accentText, so they show at 3:1 on every background.
+        for bg in BACKGROUNDS:
+            assert contrast(theme["accentText"], theme[bg]) >= 3, (name, bg)
+
+
+def _hexes(text: str) -> set[str]:
+    return {m.upper() for m in re.findall(r"#[0-9A-Fa-f]{6}\b", text)}
+
+
+def test_the_app_palette_matches_the_tokens():
+    dart = (ROOT / "apps/mobile/lib/core/theme/app_theme.dart").read_text()
+    for name, theme in THEMES.items():
+        block = re.search(rf"static const {name} = AroPalette\((.*?)\);", dart, re.S)
+        assert block, f"AroPalette.{name} is missing"
+        for key, value in theme.items():
+            m = re.search(rf"\b{key}: Color\(0xFF([0-9A-Fa-f]{{6}})\)", block.group(1))
+            assert m, f"{name}.{key} is missing in the app"
+            assert "#" + m.group(1).upper() == value.upper(), f"app {name}.{key} is #{m.group(1)}, tokens say {value}"
+
+
+def test_the_web_palette_matches_the_tokens():
+    css = (ROOT / "apps/web/src/app/globals.css").read_text()
+    for name, theme in THEMES.items():
+        block = re.search(rf"/\* theme:{name} \*/(.*?)/\* end:{name} \*/", css, re.S)
+        assert block, f"the {name} theme block is missing in globals.css"
+        for key, value in theme.items():
+            var = re.sub(r"([A-Z])", lambda m: "-" + m.group(1).lower(), key)
+            h = value.lstrip("#")
+            rgb = f"{int(h[0:2], 16)} {int(h[2:4], 16)} {int(h[4:6], 16)}"
+            assert re.search(rf"--aro-{var}: {rgb};", block.group(1)), f"web {name} --aro-{var} should be {rgb} ({value})"

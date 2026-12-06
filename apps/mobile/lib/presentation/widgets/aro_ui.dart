@@ -9,41 +9,39 @@ import '../../core/theme/app_theme.dart';
 
 /// Shared building blocks of the ARO AI design (docs/ARO_PLATFORM_PLAN.md step 1.1).
 
-/// The ARO "A" mark: a gradient chevron with an inner stroke.
+/// Where the approved ARO AI icon lives. It is used exactly as supplied: never redrawn, recoloured or approximated.
+const aroIconAsset = 'assets/brand/aro_icon.png';
+
+/// The approved ARO AI icon (green globe, ribbon A, orbital ring, dark background).
+///
+/// If the file is not in the build yet, an empty rounded tile holds its place: ARO never draws a stand-in logo.
 class AroLogoMark extends StatelessWidget {
   final double size;
   const AroLogoMark({super.key, this.size = 28});
 
   @override
   Widget build(BuildContext context) {
-    return SizedBox(width: size, height: size, child: CustomPaint(painter: _AroMarkPainter()));
+    final radius = BorderRadius.circular(size * 0.22);
+    return Semantics(
+      label: 'ARO AI',
+      image: true,
+      child: ClipRRect(
+        borderRadius: radius,
+        child: Image.asset(
+          aroIconAsset,
+          width: size,
+          height: size,
+          fit: BoxFit.cover,
+          filterQuality: FilterQuality.medium,
+          errorBuilder: (_, __, ___) => Container(
+            width: size,
+            height: size,
+            decoration: BoxDecoration(color: const Color(0xFF050905), borderRadius: radius, border: Border.all(color: AppColors.border)),
+          ),
+        ),
+      ),
+    );
   }
-}
-
-class _AroMarkPainter extends CustomPainter {
-  @override
-  void paint(Canvas canvas, Size size) {
-    final w = size.width, h = size.height;
-    final rect = Offset.zero & size;
-    final stroke = Paint()
-      ..shader = AppColors.logoGradient.createShader(rect)
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = w * 0.17
-      ..strokeCap = StrokeCap.round
-      ..strokeJoin = StrokeJoin.round;
-    final outer = Path()
-      ..moveTo(w * 0.12, h * 0.9)
-      ..lineTo(w * 0.5, h * 0.1)
-      ..lineTo(w * 0.88, h * 0.9);
-    canvas.drawPath(outer, stroke);
-    final inner = Path()
-      ..moveTo(w * 0.36, h * 0.7)
-      ..lineTo(w * 0.62, h * 0.7);
-    canvas.drawPath(inner, stroke..strokeWidth = w * 0.11);
-  }
-
-  @override
-  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
 }
 
 /// Mark plus the "ARO AI" wordmark.
@@ -79,13 +77,18 @@ class GlassCard extends StatelessWidget {
     return Container(
       decoration: BoxDecoration(
         borderRadius: radius,
-        border: Border.all(color: tint == null ? AppColors.border : tint!.first.withValues(alpha: 0.55)),
+        border: Border.all(color: tint == null ? AppColors.border : tint!.first.withValues(alpha: AppColors.isDark ? 0.35 : 0.45)),
+        boxShadow: AppColors.cardShadow,
+        // A restrained green wash for tinted cards; plain cards stay calm surfaces.
         gradient: LinearGradient(
           begin: Alignment.topLeft,
           end: Alignment.bottomRight,
           colors: tint == null
-              ? [AppColors.surfaceRaised.withValues(alpha: 0.9), AppColors.surface.withValues(alpha: 0.9)]
-              : [tint!.first.withValues(alpha: 0.32), tint!.last.withValues(alpha: 0.12)],
+              ? (AppColors.isDark ? [AppColors.surfaceRaised, AppColors.surface] : [AppColors.surface, AppColors.surface])
+              : [
+                  Color.alphaBlend(tint!.first.withValues(alpha: AppColors.isDark ? 0.14 : 0.10), AppColors.surface),
+                  Color.alphaBlend(tint!.last.withValues(alpha: AppColors.isDark ? 0.04 : 0.03), AppColors.surface),
+                ],
         ),
       ),
       child: Material(
@@ -96,7 +99,7 @@ class GlassCard extends StatelessWidget {
   }
 }
 
-/// Violet → blue pill button (Log In, Get Started, Ask ARO AI).
+/// The primary pill button (Log In, Get Started, Ask ARO AI): the ARO green gradient with a controlled glow.
 class GradientButton extends StatelessWidget {
   final String label;
   final VoidCallback? onPressed;
@@ -115,7 +118,7 @@ class GradientButton extends StatelessWidget {
         decoration: BoxDecoration(
           gradient: AppColors.buttonGradient,
           borderRadius: BorderRadius.circular(28),
-          boxShadow: [BoxShadow(color: AppColors.accentPurple.withValues(alpha: 0.35), blurRadius: 18, offset: const Offset(0, 6))],
+          boxShadow: enabled ? AppColors.glow() : null,
         ),
         child: Material(
           color: Colors.transparent,
@@ -124,13 +127,13 @@ class GradientButton extends StatelessWidget {
             onTap: enabled ? onPressed : null,
             child: Center(
               child: loading
-                  ? const SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
+                  ? SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2, color: AppColors.onAccent))
                   : Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
                         const SizedBox(width: 24),
-                        Text(label, style: const TextStyle(color: Colors.white, fontSize: 17, fontWeight: FontWeight.w700)),
-                        if (trailingIcon != null) ...[const SizedBox(width: 10), Icon(trailingIcon, color: Colors.white, size: 20)],
+                        Text(label, style: TextStyle(color: AppColors.onAccent, fontSize: 17, fontWeight: FontWeight.w700)),
+                        if (trailingIcon != null) ...[const SizedBox(width: 10), Icon(trailingIcon, color: AppColors.onAccent, size: 20)],
                         const SizedBox(width: 24),
                       ],
                     ),
@@ -167,7 +170,7 @@ class StatusBadge extends StatelessWidget {
   }
 }
 
-/// Gradient-filled icon in a Studio's colours.
+/// A Studio's icon in its green tone (solid in the light theme, so it stays crisp on white).
 class StudioIcon extends StatelessWidget {
   final Studio studio;
   final double size;
@@ -175,8 +178,9 @@ class StudioIcon extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    if (!AppColors.isDark) return Icon(studio.icon, size: size, color: studio.colors.last);
     return ShaderMask(
-      shaderCallback: (r) => LinearGradient(colors: [studio.colors.first, studio.colors.last, Colors.white]).createShader(r),
+      shaderCallback: (r) => LinearGradient(colors: [studio.colors.first, studio.colors.last]).createShader(r),
       child: Icon(studio.icon, size: size, color: Colors.white),
     );
   }
@@ -202,7 +206,7 @@ class StudioQuickTile extends StatelessWidget {
         children: [
           icon,
           const SizedBox(height: 6),
-          Text(label, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: AppColors.textPrimary, fontSize: 13, fontWeight: FontWeight.w500)),
+          Text(label, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: AppColors.textPrimary, fontSize: 13, fontWeight: FontWeight.w500)),
         ],
       ),
     );

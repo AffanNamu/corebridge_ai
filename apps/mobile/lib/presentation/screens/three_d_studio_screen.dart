@@ -151,9 +151,9 @@ class _ThreeDStudioScreenState extends ConsumerState<ThreeDStudioScreen> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const Text('1. The photo', style: TextStyle(color: AppColors.textPrimary, fontSize: 17, fontWeight: FontWeight.w700)),
+                Text('1. The photo', style: TextStyle(color: AppColors.textPrimary, fontSize: 17, fontWeight: FontWeight.w700)),
                 const SizedBox(height: 4),
-                const Text('The whole object in view, from the front corner if you can, on a plain background. One object per photo.',
+                Text('The whole object in view, from the front corner if you can, on a plain background. One object per photo.',
                     style: TextStyle(color: AppColors.textSecondary, fontSize: 13, height: 1.35)),
                 const SizedBox(height: 10),
                 if (_photo != null)
@@ -164,7 +164,7 @@ class _ThreeDStudioScreenState extends ConsumerState<ThreeDStudioScreen> {
                   OutlinedButton.icon(onPressed: () => _pick(ImageSource.camera), icon: const Icon(Icons.photo_camera_rounded, size: 18), label: const Text('Take photo')),
                 ]),
                 const SizedBox(height: 16),
-                const Text('2. What it is', style: TextStyle(color: AppColors.textPrimary, fontSize: 17, fontWeight: FontWeight.w700)),
+                Text('2. What it is', style: TextStyle(color: AppColors.textPrimary, fontSize: 17, fontWeight: FontWeight.w700)),
                 const SizedBox(height: 8),
                 DropdownButtonFormField<String>(
                   key: const ValueKey('category'),
@@ -177,7 +177,7 @@ class _ThreeDStudioScreenState extends ConsumerState<ThreeDStudioScreen> {
                 const SizedBox(height: 8),
                 TextField(controller: _title, maxLength: 120, decoration: const InputDecoration(labelText: 'Name (optional)', isDense: true)),
                 const SizedBox(height: 8),
-                const Text('3. Real size (optional, but it fixes the proportions)',
+                Text('3. Real size (optional, but it fixes the proportions)',
                     style: TextStyle(color: AppColors.textPrimary, fontSize: 15, fontWeight: FontWeight.w600)),
                 const SizedBox(height: 8),
                 Row(children: [_size(_length, 'Length'), const SizedBox(width: 8), _size(_width, 'Width'), const SizedBox(width: 8), _size(_height, 'Height')]),
@@ -195,7 +195,7 @@ class _ThreeDStudioScreenState extends ConsumerState<ThreeDStudioScreen> {
                 Text(
                   '${price != null ? '$price credits per model. ' : ''}About 3 minutes; the first model after a quiet spell can take up to about 8. '
                   'If it fails, your credits come back.',
-                  style: const TextStyle(color: AppColors.textSecondary, fontSize: 13, height: 1.35),
+                  style: TextStyle(color: AppColors.textSecondary, fontSize: 13, height: 1.35),
                 ),
                 Align(
                   alignment: Alignment.centerRight,
@@ -213,14 +213,14 @@ class _ThreeDStudioScreenState extends ConsumerState<ThreeDStudioScreen> {
             ),
           ),
           const SizedBox(height: 12),
-          const Text(
+          Text(
             'Good to know: the texture comes from one photo, so sides it does not show are filled in; wheels are part of the body for now.',
             style: TextStyle(color: AppColors.textMuted, fontSize: 12, height: 1.35),
           ),
           const SizedBox(height: 6),
-          const Text(aro3dDisclosure, style: TextStyle(color: AppColors.textMuted, fontSize: 12, height: 1.35)),
+          Text(aro3dDisclosure, style: TextStyle(color: AppColors.textMuted, fontSize: 12, height: 1.35)),
           const SizedBox(height: 6),
-          const Text(aro3dLabel, style: TextStyle(color: AppColors.textMuted, fontSize: 12)),
+          Text(aro3dLabel, style: TextStyle(color: AppColors.textMuted, fontSize: 12)),
           const SizedBox(height: 16),
           Text('Your 3D models', style: Theme.of(context).textTheme.titleLarge),
           const SizedBox(height: 8),

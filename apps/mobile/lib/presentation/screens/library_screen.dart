@@ -29,12 +29,12 @@ class LibraryScreen extends ConsumerWidget {
               padding: const EdgeInsets.fromLTRB(20, 4, 20, 0),
               child: Row(children: [Text('Library', style: Theme.of(context).textTheme.headlineLarge)]),
             ),
-            const TabBar(
-              indicatorColor: AppColors.accentViolet,
+            TabBar(
+              indicatorColor: AppColors.accentText,
               labelColor: AppColors.textPrimary,
               unselectedLabelColor: AppColors.textMuted,
               dividerColor: AppColors.border,
-              tabs: [
+              tabs: const [
                 Tab(icon: Icon(Icons.auto_awesome_mosaic_rounded, size: 18), text: 'Assets'),
                 Tab(icon: Icon(Icons.code_outlined, size: 18), text: 'Artifacts'),
                 Tab(icon: Icon(Icons.folder_copy_outlined, size: 18), text: 'Files'),

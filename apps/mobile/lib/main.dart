@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'core/theme/app_theme.dart';
+import 'core/theme/theme_controller.dart';
 import 'data/local/local_cache.dart';
 import 'presentation/router/app_router.dart';
 
@@ -28,11 +29,17 @@ class AroApp extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final router = ref.watch(routerProvider);
+    final choice = ref.watch(themeControllerProvider);
 
     return MaterialApp.router(
       title: 'ARO AI',
       debugShowCheckedModeBanner: false,
-      theme: AppTheme.dark(),
+      theme: AppTheme.light(),
+      darkTheme: AppTheme.dark(),
+      themeMode: choice.mode,
+      // Switch at once: a cross-fade would mix the two palettes for a moment.
+      themeAnimationDuration: Duration.zero,
+      builder: (context, child) => AroThemeScope(child: child ?? const SizedBox.shrink()),
       routerConfig: router,
     );
   }

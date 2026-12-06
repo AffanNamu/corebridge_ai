@@ -45,8 +45,8 @@ class ChatHomeView extends StatelessWidget {
                     StudioQuickTile(label: s.shortName, icon: StudioIcon(studio: s, size: 26), colors: s.colors, onTap: () => onStudio(s)),
                   StudioQuickTile(
                     label: 'More',
-                    icon: const Icon(Icons.grid_view_rounded, size: 26, color: AppColors.textSecondary),
-                    colors: const [AppColors.border, AppColors.surface],
+                    icon: Icon(Icons.grid_view_rounded, size: 26, color: AppColors.textSecondary),
+                    colors: [AppColors.border, AppColors.surface],
                     onTap: onMore,
                   ),
                 ],
@@ -103,7 +103,7 @@ class RecentProjectsCard extends StatelessWidget {
             children: [
               Text('Recent Projects', style: Theme.of(context).textTheme.titleLarge),
               const Spacer(),
-              TextButton(onPressed: onViewAll, child: const Text('View All', style: TextStyle(color: AppColors.accentViolet))),
+              TextButton(onPressed: onViewAll, child: Text('View All', style: TextStyle(color: AppColors.accentText))),
             ],
           ),
           for (final p in recent.take(2))
@@ -114,14 +114,14 @@ class RecentProjectsCard extends StatelessWidget {
                 width: 40,
                 height: 40,
                 decoration: BoxDecoration(gradient: AppColors.brandGradient, borderRadius: BorderRadius.circular(AppRadii.sm)),
-                child: const Icon(Icons.folder_rounded, color: Colors.white, size: 20),
+                child: Icon(Icons.folder_rounded, color: AppColors.onAccent, size: 20),
               ),
-              title: Text(p.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: AppColors.textPrimary, fontWeight: FontWeight.w600)),
+              title: Text(p.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: AppColors.textPrimary, fontWeight: FontWeight.w600)),
               subtitle: Text(
                   ['${p.assetCount} asset${p.assetCount == 1 ? '' : 's'}', if (p.description.isNotEmpty) p.description].join(' · '),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(color: AppColors.textMuted)),
+                  style: TextStyle(color: AppColors.textMuted)),
               onTap: () => onOpen(p),
             ),
         ],

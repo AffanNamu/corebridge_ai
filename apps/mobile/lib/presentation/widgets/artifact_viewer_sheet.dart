@@ -1,5 +1,7 @@
 import 'dart:ui';
 import 'package:flutter/material.dart';
+
+import '../../core/theme/app_theme.dart';
 import 'package:flutter/services.dart';
 
 class ArtifactViewerSheet extends StatelessWidget {
@@ -33,15 +35,15 @@ class ArtifactViewerSheet extends StatelessWidget {
           child: BackdropFilter(
             filter: ImageFilter.blur(sigmaX: 20, sigmaY: 20),
             child: Container(
-              color: const Color(0xFF0F111A).withOpacity(0.85),
+              color: AppColors.surface.withValues(alpha: 0.92),
               child: Column(
                 children: [
                   // --- Header Bar ---
                   Container(
                     padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
                     decoration: BoxDecoration(
-                      border: Border(bottom: BorderSide(color: Colors.white.withOpacity(0.1))),
-                      color: Colors.black.withOpacity(0.2),
+                      border: Border(bottom: BorderSide(color: AppColors.border)),
+                      color: AppColors.surfaceRaised,
                     ),
                     child: Row(
                       children: [
@@ -50,8 +52,8 @@ class ArtifactViewerSheet extends StatelessWidget {
                         Expanded(
                           child: Text(
                             title,
-                            style: const TextStyle(
-                              color: Colors.white,
+                            style: TextStyle(
+                              color: AppColors.textPrimary,
                               fontSize: 16,
                               fontWeight: FontWeight.w600,
                             ),
@@ -59,12 +61,12 @@ class ArtifactViewerSheet extends StatelessWidget {
                           ),
                         ),
                         IconButton(
-                          icon: const Icon(Icons.copy_rounded, color: Colors.white70, size: 20),
+                          icon: Icon(Icons.copy_rounded, color: AppColors.textSecondary, size: 20),
                           onPressed: () => _copyToClipboard(context),
                           tooltip: 'Copy Raw Content',
                         ),
                         IconButton(
-                          icon: const Icon(Icons.close_rounded, color: Colors.white70, size: 24),
+                          icon: Icon(Icons.close_rounded, color: AppColors.textSecondary, size: 24),
                           onPressed: () => Navigator.pop(context),
                         ),
                       ],
@@ -80,11 +82,11 @@ class ArtifactViewerSheet extends StatelessWidget {
                         padding: const EdgeInsets.all(16),
                         child: SelectableText(
                           content,
-                          style: const TextStyle(
+                          style: TextStyle(
                             fontFamily: 'monospace',
                             fontSize: 14,
                             height: 1.5,
-                            color: Colors.white70,
+                            color: AppColors.textSecondary,
                           ),
                         ),
                       ),

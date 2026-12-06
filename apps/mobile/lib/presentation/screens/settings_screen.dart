@@ -6,6 +6,7 @@ import '../../core/di/providers.dart';
 import '../../core/providers/app_preferences_provider.dart';
 import '../../core/providers/selected_model_provider.dart';
 import '../../core/theme/app_theme.dart';
+import '../../core/theme/theme_controller.dart';
 
 class SettingsScreen extends ConsumerStatefulWidget {
   const SettingsScreen({super.key});
@@ -63,7 +64,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
         content: TextField(
           controller: controller,
           autofocus: true,
-          style: const TextStyle(color: AppColors.textPrimary),
+          style: TextStyle(color: AppColors.textPrimary),
           decoration: const InputDecoration(hintText: 'Display name'),
         ),
         actions: [
@@ -95,7 +96,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
           TextButton(onPressed: () => Navigator.pop(dialogContext, false), child: const Text('Cancel')),
           TextButton(
             onPressed: () => Navigator.pop(dialogContext, true),
-            child: const Text('Delete all', style: TextStyle(color: Colors.redAccent)),
+            child: Text('Delete all', style: TextStyle(color: AppColors.error)),
           ),
         ],
       ),
@@ -138,7 +139,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
           mainAxisSize: MainAxisSize.min,
           children: options.map((o) => ListTile(
             title: Text(o),
-            trailing: o == current ? const Icon(Icons.check_rounded, color: AppColors.accentBlue) : null,
+            trailing: o == current ? Icon(Icons.check_rounded, color: AppColors.accentText) : null,
             onTap: () => Navigator.pop(sheetContext, o),
           )).toList(),
         ),
@@ -176,11 +177,11 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                   Container(
                     width: 48,
                     height: 48,
-                    decoration: const BoxDecoration(gradient: AppColors.brandGradient, shape: BoxShape.circle),
+                    decoration: BoxDecoration(gradient: AppColors.brandGradient, shape: BoxShape.circle),
                     alignment: Alignment.center,
                     child: Text(
                       (_displayName?.isNotEmpty == true ? _displayName![0] : (email.isNotEmpty ? email[0] : '?')).toUpperCase(),
-                      style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700, fontSize: 18),
+                      style: TextStyle(color: AppColors.onAccent, fontWeight: FontWeight.w700, fontSize: 18),
                     ),
                   ),
                   const SizedBox(width: 12),
@@ -190,9 +191,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                       children: [
                         Text(
                           _isLoadingProfile ? '…' : (_displayName?.isNotEmpty == true ? _displayName! : email.split('@').first),
-                          style: const TextStyle(color: AppColors.textPrimary, fontWeight: FontWeight.w600, fontSize: 15),
+                          style: TextStyle(color: AppColors.textPrimary, fontWeight: FontWeight.w600, fontSize: 15),
                         ),
-                        Text(email, style: const TextStyle(color: AppColors.textMuted, fontSize: 13)),
+                        Text(email, style: TextStyle(color: AppColors.textMuted, fontSize: 13)),
                       ],
                     ),
                   ),
@@ -204,37 +205,24 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
             title: 'Appearance',
             subtitle: 'Customize the look and feel of ARO AI.',
             children: [
-              _row(
-                icon: Icons.wb_sunny_outlined,
-                label: 'Theme',
-                trailing: Container(
-                  decoration: BoxDecoration(color: AppColors.canvas, borderRadius: BorderRadius.circular(8)),
-                  padding: const EdgeInsets.all(3),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      _themeChip('Light', selected: false, onTap: () => _showComingSoon('Light theme')),
-                      _themeChip('Dark', selected: true, onTap: () {}),
-                      _themeChip('System', selected: false, onTap: () => _showComingSoon('System theme')),
-                    ],
-                  ),
-                ),
-              ),
-              const SizedBox(height: 14),
-              _row(
-                icon: Icons.palette_outlined,
-                label: 'Accent Color',
-                trailing: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    _accentDot(AppColors.accentBlue, isSelected: true),
-                    _accentDot(Colors.blueAccent, isSelected: false),
-                    _accentDot(Colors.greenAccent.shade400, isSelected: false),
-                    _accentDot(Colors.orangeAccent, isSelected: false),
-                    _accentDot(Colors.pinkAccent, isSelected: false),
+              Text('Theme', style: TextStyle(color: AppColors.textPrimary, fontWeight: FontWeight.w600, fontSize: 14)),
+              const SizedBox(height: 8),
+              SizedBox(
+                width: double.infinity,
+                child: SegmentedButton<AroThemeChoice>(
+                  key: const ValueKey('themeChoice'),
+                  showSelectedIcon: false,
+                  segments: [
+                    for (final c in AroThemeChoice.values)
+                      ButtonSegment(value: c, icon: Icon(c.icon, size: 18), label: Text(c == AroThemeChoice.system ? 'System' : c.label)),
                   ],
+                  selected: {ref.watch(themeControllerProvider)},
+                  onSelectionChanged: (s) => ref.read(themeControllerProvider.notifier).choose(s.first),
                 ),
               ),
+              const SizedBox(height: 6),
+              Text('System default follows your device. Your choice is saved and follows your account to your other devices.',
+                  style: TextStyle(color: AppColors.textMuted, fontSize: 12, height: 1.35)),
             ],
           ),
           _sectionCard(
@@ -266,14 +254,14 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                 icon: Icons.hub_outlined,
                 label: 'ARO on GitHub',
                 subtitle: 'Mention @aro in an issue or pull request and ARO does the work. Make API keys here.',
-                trailing: const Icon(Icons.chevron_right_rounded, color: AppColors.textMuted),
+                trailing: Icon(Icons.chevron_right_rounded, color: AppColors.textMuted),
                 onTap: () => context.push('/aro-github'),
               ),
               _row(
                 icon: Icons.extension_outlined,
                 label: 'Connected tools',
                 subtitle: 'Let ARO Code use your own tools (MCP servers) such as Notion, Linear or a database.',
-                trailing: const Icon(Icons.chevron_right_rounded, color: AppColors.textMuted),
+                trailing: Icon(Icons.chevron_right_rounded, color: AppColors.textMuted),
                 onTap: () => context.push('/connected-tools'),
               ),
               _row(
@@ -282,7 +270,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                 subtitle: 'Optimize responses for code and technical tasks.',
                 trailing: Switch(
                   value: codeMode,
-                  activeColor: AppColors.accentBlue,
+                  activeColor: AppColors.accentText,
                   onChanged: (v) => ref.read(codeModeProvider.notifier).state = v,
                 ),
               ),
@@ -296,14 +284,14 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                 icon: Icons.storage_outlined,
                 label: 'Data Control',
                 subtitle: 'View and manage your data.',
-                trailing: const Icon(Icons.chevron_right_rounded, color: AppColors.textMuted),
+                trailing: Icon(Icons.chevron_right_rounded, color: AppColors.textMuted),
                 onTap: () => _showComingSoon('Data control'),
               ),
               _row(
                 icon: Icons.psychology_alt_outlined,
                 label: 'Memory',
                 subtitle: 'Off unless you turn it on. Choose what ARO remembers about you across chats; see and delete everything.',
-                trailing: const Icon(Icons.chevron_right_rounded, color: AppColors.textMuted),
+                trailing: Icon(Icons.chevron_right_rounded, color: AppColors.textMuted),
                 onTap: () => context.push('/memory'),
               ),
               _row(
@@ -312,7 +300,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                 subtitle: 'Allow your ARO 1.5 chats and 👍/👎 feedback to train future ARO models. Personal details are removed first. Chats with Claude, ChatGPT, Gemini or Qwen are never used.',
                 trailing: Switch(
                   value: _trainingConsent,
-                  activeThumbColor: AppColors.accentBlue,
+                  activeThumbColor: AppColors.accentText,
                   onChanged: _isLoadingProfile ? null : _setTrainingConsent,
                 ),
               ),
@@ -320,8 +308,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                 icon: Icons.delete_outline_rounded,
                 label: 'Clear Conversation History',
                 subtitle: 'Permanently delete all your conversations.',
-                labelColor: Colors.redAccent,
-                trailing: const Icon(Icons.chevron_right_rounded, color: Colors.redAccent),
+                labelColor: AppColors.error,
+                trailing: Icon(Icons.chevron_right_rounded, color: AppColors.error),
                 onTap: _clearHistory,
               ),
             ],
@@ -334,19 +322,19 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                 icon: Icons.mail_outline_rounded,
                 label: 'Email Notifications',
                 subtitle: 'Receive updates via email.',
-                trailing: Switch(value: emailNotif, activeColor: AppColors.accentBlue, onChanged: (v) => ref.read(emailNotificationsProvider.notifier).state = v),
+                trailing: Switch(value: emailNotif, activeColor: AppColors.accentText, onChanged: (v) => ref.read(emailNotificationsProvider.notifier).state = v),
               ),
               _row(
                 icon: Icons.notifications_none_rounded,
                 label: 'In-App Notifications',
                 subtitle: 'Receive notifications within the app.',
-                trailing: Switch(value: inAppNotif, activeColor: AppColors.accentBlue, onChanged: (v) => ref.read(inAppNotificationsProvider.notifier).state = v),
+                trailing: Switch(value: inAppNotif, activeColor: AppColors.accentText, onChanged: (v) => ref.read(inAppNotificationsProvider.notifier).state = v),
               ),
               _row(
                 icon: Icons.card_giftcard_rounded,
                 label: 'Tips & Updates',
                 subtitle: 'Get tips, product updates, and news.',
-                trailing: Switch(value: tipsNotif, activeColor: AppColors.accentBlue, onChanged: (v) => ref.read(tipsNotificationsProvider.notifier).state = v),
+                trailing: Switch(value: tipsNotif, activeColor: AppColors.accentText, onChanged: (v) => ref.read(tipsNotificationsProvider.notifier).state = v),
               ),
             ],
           ),
@@ -358,8 +346,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                 icon: Icons.logout_rounded,
                 label: 'Sign Out',
                 subtitle: 'Sign out from your account on this device.',
-                labelColor: Colors.redAccent,
-                trailing: const Icon(Icons.chevron_right_rounded, color: Colors.redAccent),
+                labelColor: AppColors.error,
+                trailing: Icon(Icons.chevron_right_rounded, color: AppColors.error),
                 onTap: () => ref.read(firebaseServiceProvider).signOut(),
               ),
             ],
@@ -393,8 +381,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(title, style: const TextStyle(color: AppColors.textPrimary, fontWeight: FontWeight.w700, fontSize: 16)),
-                    Text(subtitle, style: const TextStyle(color: AppColors.textMuted, fontSize: 12)),
+                    Text(title, style: TextStyle(color: AppColors.textPrimary, fontWeight: FontWeight.w700, fontSize: 16)),
+                    Text(subtitle, style: TextStyle(color: AppColors.textMuted, fontSize: 12)),
                   ],
                 ),
               ),
@@ -430,7 +418,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(label, style: TextStyle(color: labelColor ?? AppColors.textPrimary, fontWeight: FontWeight.w600, fontSize: 14)),
-                  if (subtitle != null) Text(subtitle, style: const TextStyle(color: AppColors.textMuted, fontSize: 12)),
+                  if (subtitle != null) Text(subtitle, style: TextStyle(color: AppColors.textMuted, fontSize: 12)),
                 ],
               ),
             ),
@@ -445,42 +433,11 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
-        Text(value, style: const TextStyle(color: AppColors.textSecondary, fontSize: 13)),
-        const Icon(Icons.chevron_right_rounded, color: AppColors.textMuted),
+        Text(value, style: TextStyle(color: AppColors.textSecondary, fontSize: 13)),
+        Icon(Icons.chevron_right_rounded, color: AppColors.textMuted),
       ],
     );
   }
 
-  Widget _themeChip(String label, {required bool selected, required VoidCallback onTap}) {
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(6),
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-        decoration: BoxDecoration(
-          color: selected ? AppColors.accentBlue : Colors.transparent,
-          borderRadius: BorderRadius.circular(6),
-        ),
-        child: Text(label, style: TextStyle(color: selected ? Colors.white : AppColors.textMuted, fontSize: 12, fontWeight: FontWeight.w600)),
-      ),
-    );
-  }
 
-  Widget _accentDot(Color color, {required bool isSelected}) {
-    return Padding(
-      padding: const EdgeInsets.only(left: 6),
-      child: InkWell(
-        onTap: () => _showComingSoon('Custom accent colors'),
-        child: Container(
-          width: 22,
-          height: 22,
-          decoration: BoxDecoration(
-            shape: BoxShape.circle,
-            color: color,
-            border: isSelected ? Border.all(color: Colors.white, width: 2) : null,
-          ),
-        ),
-      ),
-    );
-  }
 }

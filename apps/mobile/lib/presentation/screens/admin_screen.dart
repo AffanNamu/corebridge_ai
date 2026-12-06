@@ -137,8 +137,8 @@ class _ModelsTab extends StatelessWidget {
     return ListView(
       padding: const EdgeInsets.all(16),
       children: [
-        const Padding(
-          padding: EdgeInsets.only(bottom: 12),
+        Padding(
+          padding: const EdgeInsets.only(bottom: 12),
           child: Text(
             'Live/Preview models can be used; Planned/Disabled are refused by the server for everyone.',
             style: TextStyle(color: AppColors.textMuted),
@@ -146,7 +146,7 @@ class _ModelsTab extends StatelessWidget {
         ),
         ...models.map((m) => _section(context, m['name'] as String, [
               Row(children: [
-                const Text('Status', style: TextStyle(color: AppColors.textSecondary)),
+                Text('Status', style: TextStyle(color: AppColors.textSecondary)),
                 const Spacer(),
                 DropdownButton<String>(
                   value: m['status'] as String,
@@ -158,7 +158,7 @@ class _ModelsTab extends StatelessWidget {
                 ),
               ]),
               Row(children: [
-                Text('Credits per request: ${m['credit_cost']}', style: const TextStyle(color: AppColors.textSecondary)),
+                Text('Credits per request: ${m['credit_cost']}', style: TextStyle(color: AppColors.textSecondary)),
                 const Spacer(),
                 TextButton(
                   onPressed: () async {
@@ -172,7 +172,7 @@ class _ModelsTab extends StatelessWidget {
               ]),
               SwitchListTile(
                 contentPadding: EdgeInsets.zero,
-                title: const Text('Shown in the chat model picker', style: TextStyle(color: AppColors.textSecondary)),
+                title: Text('Shown in the chat model picker', style: TextStyle(color: AppColors.textSecondary)),
                 value: m['chat_selectable'] == true,
                 onChanged: (v) => run('updateModel', {'id': m['id'], 'patch': {'chat_selectable': v}}),
               ),
@@ -207,7 +207,7 @@ class _PlansTab extends StatelessWidget {
           return _section(context, '${plan['name']} (${plan['id']})', [
             Row(children: [
               Text('Price: ${plan['price_minor']} ${plan['currency']} minor units / month',
-                  style: const TextStyle(color: AppColors.textSecondary)),
+                  style: TextStyle(color: AppColors.textSecondary)),
               const Spacer(),
               TextButton(
                 onPressed: () async {
@@ -221,7 +221,7 @@ class _PlansTab extends StatelessWidget {
             ]),
             SwitchListTile(
               contentPadding: EdgeInsets.zero,
-              title: const Text('Active', style: TextStyle(color: AppColors.textSecondary)),
+              title: Text('Active', style: TextStyle(color: AppColors.textSecondary)),
               value: plan['active'] == true,
               onChanged: (v) => run('upsertPlan', {'plan': {'id': plan['id'], 'active': v}}),
             ),
@@ -231,7 +231,7 @@ class _PlansTab extends StatelessWidget {
               final included = limits.containsKey(id);
               final limit = limits[id];
               return Row(children: [
-                Expanded(child: Text(m['name'] as String, style: const TextStyle(color: AppColors.textPrimary))),
+                Expanded(child: Text(m['name'] as String, style: TextStyle(color: AppColors.textPrimary))),
                 if (included)
                   TextButton(
                     onPressed: () async {
@@ -503,7 +503,7 @@ class _EvaluationsTabState extends State<_EvaluationsTab> {
               DataCell(Text(cand.toStringAsFixed(3))),
               DataCell(Text(curr.toStringAsFixed(3))),
               DataCell(Text((cand - curr >= 0 ? '+' : '') + (cand - curr).toStringAsFixed(3),
-                  style: TextStyle(color: cand >= curr ? Colors.greenAccent : Colors.redAccent))),
+                  style: TextStyle(color: cand >= curr ? AppColors.success : AppColors.error))),
               DataCell(Text(latency == null ? '—' : '$latency')),
               DataCell(Text(r['promoted'] == true ? 'Published' : 'Kept current')),
             ]);

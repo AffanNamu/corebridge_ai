@@ -98,7 +98,7 @@ class _CodeScreenState extends ConsumerState<CodeScreen> {
           TextButton(onPressed: () => Navigator.pop(dialogContext, false), child: const Text('Cancel')),
           TextButton(
             onPressed: () => Navigator.pop(dialogContext, true),
-            child: const Text('Disconnect', style: TextStyle(color: Colors.redAccent)),
+            child: Text('Disconnect', style: TextStyle(color: AppColors.error)),
           ),
         ],
       ),
@@ -122,7 +122,7 @@ class _CodeScreenState extends ConsumerState<CodeScreen> {
           const ModelSelectorBar(),
           Expanded(
             child: _loading
-                ? const Center(child: CircularProgressIndicator(color: AppColors.accentBlue))
+                ? Center(child: CircularProgressIndicator(color: AppColors.accentText))
                 : _keys.hasGitHub
                     ? _buildRepoList()
                     : _ConnectGitHubCard(
@@ -157,12 +157,12 @@ class _CodeScreenState extends ConsumerState<CodeScreen> {
           const SizedBox(height: 12),
           Row(
             children: [
-              const Icon(Icons.check_circle_rounded, color: Colors.greenAccent, size: 16),
+              Icon(Icons.check_circle_rounded, color: AppColors.success, size: 16),
               const SizedBox(width: 6),
               Expanded(
                 child: Text(
                   'Connected as @${_keys.githubLogin ?? ''}',
-                  style: const TextStyle(color: AppColors.textSecondary, fontSize: 13),
+                  style: TextStyle(color: AppColors.textSecondary, fontSize: 13),
                 ),
               ),
               TextButton(onPressed: _disconnect, child: const Text('Disconnect')),
@@ -171,8 +171,8 @@ class _CodeScreenState extends ConsumerState<CodeScreen> {
           const SizedBox(height: 8),
           TextField(
             onChanged: (v) => setState(() => _query = v),
-            style: const TextStyle(color: AppColors.textPrimary),
-            decoration: const InputDecoration(
+            style: TextStyle(color: AppColors.textPrimary),
+            decoration: InputDecoration(
               hintText: 'Search repositories',
               prefixIcon: Icon(Icons.search_rounded, color: AppColors.textMuted),
             ),
@@ -181,7 +181,7 @@ class _CodeScreenState extends ConsumerState<CodeScreen> {
           if (_error != null)
             Padding(
               padding: const EdgeInsets.only(bottom: 12),
-              child: Text(_error!, style: const TextStyle(color: Colors.redAccent)),
+              child: Text(_error!, style: TextStyle(color: AppColors.error)),
             ),
           if (repos.isEmpty)
             Padding(
@@ -210,7 +210,7 @@ class _CodeScreenState extends ConsumerState<CodeScreen> {
       child: ListTile(
         contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
         leading: Icon(repo.isPrivate ? Icons.lock_outline_rounded : Icons.public_rounded, color: AppColors.textMuted, size: 20),
-        title: Text(repo.fullName, style: const TextStyle(color: AppColors.textPrimary, fontWeight: FontWeight.w600)),
+        title: Text(repo.fullName, style: TextStyle(color: AppColors.textPrimary, fontWeight: FontWeight.w600)),
         subtitle: Text(
           [
             if (repo.description?.isNotEmpty == true) repo.description!,
@@ -218,9 +218,9 @@ class _CodeScreenState extends ConsumerState<CodeScreen> {
           ].join(' · '),
           maxLines: 2,
           overflow: TextOverflow.ellipsis,
-          style: const TextStyle(color: AppColors.textMuted, fontSize: 12),
+          style: TextStyle(color: AppColors.textMuted, fontSize: 12),
         ),
-        trailing: const Icon(Icons.chevron_right_rounded, color: AppColors.textMuted),
+        trailing: Icon(Icons.chevron_right_rounded, color: AppColors.textMuted),
         onTap: () => context.push('/code/repo', extra: repo),
       ),
     );
@@ -280,11 +280,11 @@ class _ConnectGitHubCardState extends State<_ConnectGitHubCard> {
               children: [
                 CircleAvatar(
                   radius: 11,
-                  backgroundColor: AppColors.accentBlue.withValues(alpha: 0.2),
-                  child: Text('${index + 1}', style: const TextStyle(color: AppColors.accentBlue, fontSize: 12)),
+                  backgroundColor: AppColors.accent.withValues(alpha: 0.2),
+                  child: Text('${index + 1}', style: TextStyle(color: AppColors.accentText, fontSize: 12)),
                 ),
                 const SizedBox(width: 10),
-                Expanded(child: Text(step, style: const TextStyle(color: AppColors.textSecondary))),
+                Expanded(child: Text(step, style: TextStyle(color: AppColors.textSecondary))),
               ],
             ),
           ),
@@ -298,13 +298,13 @@ class _ConnectGitHubCardState extends State<_ConnectGitHubCard> {
         TextField(
           controller: _controller,
           obscureText: true,
-          style: const TextStyle(color: AppColors.textPrimary),
+          style: TextStyle(color: AppColors.textPrimary),
           decoration: const InputDecoration(hintText: 'Paste your token (github_pat_…)'),
         ),
         if (widget.error != null)
           Padding(
             padding: const EdgeInsets.only(top: 8),
-            child: Text(widget.error!, style: const TextStyle(color: Colors.redAccent)),
+            child: Text(widget.error!, style: TextStyle(color: AppColors.error)),
           ),
         const SizedBox(height: 12),
         FilledButton(
@@ -314,7 +314,7 @@ class _ConnectGitHubCardState extends State<_ConnectGitHubCard> {
               : const Text('Connect'),
         ),
         const SizedBox(height: 16),
-        const Text(
+        Text(
           'Your token is stored in your private profile and is only sent to GitHub through ARO AI\'s agent. Revoke it on GitHub at any time.',
           style: TextStyle(color: AppColors.textMuted, fontSize: 12),
         ),

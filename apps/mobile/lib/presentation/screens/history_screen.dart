@@ -93,7 +93,7 @@ class _HistoryScreenState extends ConsumerState<HistoryScreen> {
               Navigator.pop(dialogContext);
               ref.read(conversationRepositoryProvider).deleteConversation(conversation.id);
             },
-            child: const Text('Delete', style: TextStyle(color: Colors.redAccent)),
+            child: Text('Delete', style: TextStyle(color: AppColors.error)),
           ),
         ],
       ),
@@ -104,7 +104,7 @@ class _HistoryScreenState extends ConsumerState<HistoryScreen> {
   Widget build(BuildContext context) {
     final ownerId = ref.watch(firebaseServiceProvider).currentUserId;
     if (ownerId == null) {
-      return const Scaffold(
+      return Scaffold(
         backgroundColor: AppColors.canvas,
         body: Center(child: Text('Not signed in.', style: TextStyle(color: AppColors.textPrimary))),
       );
@@ -136,15 +136,15 @@ class _HistoryScreenState extends ConsumerState<HistoryScreen> {
                   _buildHeader(),
                   _buildSearchBar(),
                   if (isLoading)
-                    const SliverFillRemaining(
-                      child: Center(child: CircularProgressIndicator(color: AppColors.accentBlue)),
+                    SliverFillRemaining(
+                      child: Center(child: CircularProgressIndicator(color: AppColors.accentText)),
                     )
                   else if (hasError)
                     SliverFillRemaining(
                       child: Center(
                         child: Padding(
                           padding: const EdgeInsets.all(24),
-                          child: Text('Could not load conversations: ${snapshot.error}', style: const TextStyle(color: Colors.redAccent), textAlign: TextAlign.center),
+                          child: Text('Could not load conversations: ${snapshot.error}', style: TextStyle(color: AppColors.error), textAlign: TextAlign.center),
                         ),
                       ),
                     )
@@ -156,7 +156,7 @@ class _HistoryScreenState extends ConsumerState<HistoryScreen> {
                   else if (grouped.isEmpty)
                     SliverFillRemaining(
                       hasScrollBody: false,
-                      child: Center(child: Text('No results for "$_query"', style: const TextStyle(color: AppColors.textMuted))),
+                      child: Center(child: Text('No results for "$_query"', style: TextStyle(color: AppColors.textMuted))),
                     )
                   else
                     _buildConversationList(grouped),
@@ -184,14 +184,14 @@ class _HistoryScreenState extends ConsumerState<HistoryScreen> {
               Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  const Text('History', style: TextStyle(color: Colors.white, fontSize: 28, fontWeight: FontWeight.bold)),
+                  Text('History', style: TextStyle(color: AppColors.textPrimary, fontSize: 28, fontWeight: FontWeight.bold)),
                   const SizedBox(height: 4),
                   Text('Review and manage your past AI conversations.', style: TextStyle(color: AppColors.textMuted, fontSize: 14)),
                 ],
               ),
               Container(
                 decoration: BoxDecoration(
-                  color: AppColors.accentBlue,
+                  color: AppColors.accentStrong,
                   borderRadius: BorderRadius.circular(AppRadii.md),
                 ),
                 child: Material(
@@ -202,13 +202,13 @@ class _HistoryScreenState extends ConsumerState<HistoryScreen> {
                       context.go('/chat');
                     },
                     borderRadius: BorderRadius.circular(AppRadii.md),
-                    child: const Padding(
-                      padding: EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
                       child: Row(
                         children: [
-                          Icon(Icons.add_rounded, color: Colors.white, size: 20),
-                          SizedBox(width: 8),
-                          Text('New Chat', style: TextStyle(color: Colors.white, fontWeight: FontWeight.w600)),
+                          Icon(Icons.add_rounded, color: AppColors.onAccent, size: 20),
+                          const SizedBox(width: 8),
+                          Text('New Chat', style: TextStyle(color: AppColors.onAccent, fontWeight: FontWeight.w600)),
                         ],
                       ),
                     ),
@@ -262,13 +262,13 @@ class _HistoryScreenState extends ConsumerState<HistoryScreen> {
           padding: const EdgeInsets.symmetric(horizontal: 16),
           child: Row(
             children: [
-              const Icon(Icons.search_rounded, color: AppColors.textMuted, size: 20),
+              Icon(Icons.search_rounded, color: AppColors.textMuted, size: 20),
               const SizedBox(width: 12),
               Expanded(
                 child: TextField(
                   controller: _searchController,
                   onChanged: (value) => setState(() => _query = value),
-                  style: const TextStyle(color: AppColors.textPrimary),
+                  style: TextStyle(color: AppColors.textPrimary),
                   decoration: InputDecoration(
                     hintText: switch (_tab) { HistoryTab.tasks => 'Search tasks or repos...', HistoryTab.jobs => 'Search jobs...', _ => 'Search conversations...' },
                     hintStyle: TextStyle(color: AppColors.textMuted, fontSize: 14),
@@ -283,7 +283,7 @@ class _HistoryScreenState extends ConsumerState<HistoryScreen> {
                     _searchController.clear();
                     _query = '';
                   }),
-                  child: const Icon(Icons.close_rounded, size: 18, color: AppColors.textMuted),
+                  child: Icon(Icons.close_rounded, size: 18, color: AppColors.textMuted),
                 ),
             ],
           ),
@@ -310,12 +310,12 @@ class _HistoryScreenState extends ConsumerState<HistoryScreen> {
             child: Center(
               child: Padding(
                 padding: const EdgeInsets.all(24),
-                child: Text('Could not load code tasks: ${snapshot.error}', style: const TextStyle(color: Colors.redAccent), textAlign: TextAlign.center),
+                child: Text('Could not load code tasks: ${snapshot.error}', style: TextStyle(color: AppColors.error), textAlign: TextAlign.center),
               ),
             ),
           );
         } else if (snapshot.connectionState == ConnectionState.waiting) {
-          body = const SliverFillRemaining(child: Center(child: CircularProgressIndicator(color: AppColors.accentBlue)));
+          body = SliverFillRemaining(child: Center(child: CircularProgressIndicator(color: AppColors.accentText)));
         } else if (tasks.isEmpty) {
           body = SliverFillRemaining(
             hasScrollBody: false,
@@ -325,7 +325,7 @@ class _HistoryScreenState extends ConsumerState<HistoryScreen> {
                 child: Text(
                   q.isEmpty ? 'No code tasks yet. Tasks you give ARO in a connected repo are saved here.' : 'No results for "$_query"',
                   textAlign: TextAlign.center,
-                  style: const TextStyle(color: AppColors.textMuted),
+                  style: TextStyle(color: AppColors.textMuted),
                 ),
               ),
             ),
@@ -338,7 +338,7 @@ class _HistoryScreenState extends ConsumerState<HistoryScreen> {
             widgets.add(Padding(
               padding: const EdgeInsets.fromLTRB(24, 24, 24, 12),
               child: Text(section.toUpperCase(),
-                  style: const TextStyle(color: AppColors.accentBlue, fontSize: 12, fontWeight: FontWeight.bold, letterSpacing: 0.8)),
+                  style: TextStyle(color: AppColors.accentText, fontSize: 12, fontWeight: FontWeight.bold, letterSpacing: 0.8)),
             ));
             for (final t in items) {
               widgets.add(Padding(
@@ -372,12 +372,12 @@ class _HistoryScreenState extends ConsumerState<HistoryScreen> {
             child: Center(
               child: Padding(
                 padding: const EdgeInsets.all(24),
-                child: Text('Could not load jobs: ${snapshot.error}', style: const TextStyle(color: Colors.redAccent), textAlign: TextAlign.center),
+                child: Text('Could not load jobs: ${snapshot.error}', style: TextStyle(color: AppColors.error), textAlign: TextAlign.center),
               ),
             ),
           );
         } else if (snapshot.connectionState == ConnectionState.waiting) {
-          body = const SliverFillRemaining(child: Center(child: CircularProgressIndicator(color: AppColors.accentBlue)));
+          body = SliverFillRemaining(child: Center(child: CircularProgressIndicator(color: AppColors.accentText)));
         } else if (jobs.isEmpty) {
           body = SliverFillRemaining(
             hasScrollBody: false,
@@ -387,7 +387,7 @@ class _HistoryScreenState extends ConsumerState<HistoryScreen> {
                 child: Text(
                   q.isEmpty ? 'No background jobs yet. Ask ARO for a research report, or to make a song or a video, and approve the plan.' : 'No results for "$_query"',
                   textAlign: TextAlign.center,
-                  style: const TextStyle(color: AppColors.textMuted),
+                  style: TextStyle(color: AppColors.textMuted),
                 ),
               ),
             ),
@@ -451,7 +451,7 @@ class _HistoryScreenState extends ConsumerState<HistoryScreen> {
               Navigator.pop(dialogContext);
               ref.read(agentSessionRepositoryProvider).delete(task.id);
             },
-            child: const Text('Delete', style: TextStyle(color: Colors.redAccent)),
+            child: Text('Delete', style: TextStyle(color: AppColors.error)),
           ),
         ],
       ),
@@ -470,7 +470,7 @@ class _HistoryScreenState extends ConsumerState<HistoryScreen> {
               children: [
                 Text(
                   section.toUpperCase(),
-                  style: const TextStyle(color: AppColors.accentBlue, fontSize: 12, fontWeight: FontWeight.bold, letterSpacing: 0.8),
+                  style: TextStyle(color: AppColors.accentText, fontSize: 12, fontWeight: FontWeight.bold, letterSpacing: 0.8),
                 ),
                 const SizedBox(width: 16),
                 Expanded(child: Container(height: 1, color: AppColors.border)),
@@ -511,8 +511,8 @@ class _HistoryScreenState extends ConsumerState<HistoryScreen> {
               decoration: BoxDecoration(
                 gradient: LinearGradient(
                   colors: [
-                    AppColors.accentBlue.withValues(alpha: 0.15),
-                    AppColors.accentViolet.withValues(alpha: 0.15),
+                    AppColors.accent.withValues(alpha: 0.15),
+                    AppColors.accent.withValues(alpha: 0.15),
                   ],
                 ),
                 shape: BoxShape.circle,
@@ -537,10 +537,10 @@ class _HistoryScreenState extends ConsumerState<HistoryScreen> {
                 ref.read(activeConversationIdProvider.notifier).state = null;
                 context.go('/chat');
               },
-              icon: const Icon(Icons.add_rounded, color: AppColors.accentBlue),
-              label: const Text('Start a new chat', style: TextStyle(color: AppColors.accentBlue, fontWeight: FontWeight.w600)),
+              icon: Icon(Icons.add_rounded, color: AppColors.accentText),
+              label: Text('Start a new chat', style: TextStyle(color: AppColors.accentText, fontWeight: FontWeight.w600)),
               style: OutlinedButton.styleFrom(
-                side: const BorderSide(color: AppColors.border),
+                side: BorderSide(color: AppColors.border),
                 padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
                 shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(AppRadii.md)),
               ),
@@ -578,11 +578,11 @@ class _ConversationCard extends StatelessWidget {
         alignment: Alignment.centerRight,
         padding: const EdgeInsets.only(right: 24),
         decoration: BoxDecoration(
-          color: Colors.redAccent.withValues(alpha: 0.15), 
+          color: AppColors.error.withValues(alpha: 0.15), 
           borderRadius: BorderRadius.circular(AppRadii.lg),
-          border: Border.all(color: Colors.redAccent.withValues(alpha: 0.3)),
+          border: Border.all(color: AppColors.error.withValues(alpha: 0.3)),
         ),
-        child: const Icon(Icons.delete_outline_rounded, color: Colors.redAccent),
+        child: Icon(Icons.delete_outline_rounded, color: AppColors.error),
       ),
       child: Container(
         decoration: BoxDecoration(
@@ -607,7 +607,7 @@ class _ConversationCard extends StatelessWidget {
                       borderRadius: BorderRadius.circular(AppRadii.sm),
                       border: Border.all(color: AppColors.border),
                     ),
-                    child: const Icon(Icons.chat_bubble_outline_rounded, size: 18, color: AppColors.accentBlue),
+                    child: Icon(Icons.chat_bubble_outline_rounded, size: 18, color: AppColors.accentText),
                   ),
                   const SizedBox(width: 16),
                   Expanded(
@@ -616,16 +616,16 @@ class _ConversationCard extends StatelessWidget {
                       children: [
                         Text(
                           conversation.title.isNotEmpty ? conversation.title : 'New Conversation',
-                          style: const TextStyle(color: Colors.white, fontSize: 15, fontWeight: FontWeight.w600),
+                          style: TextStyle(color: AppColors.textPrimary, fontSize: 15, fontWeight: FontWeight.w600),
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                         ),
                         const SizedBox(height: 4),
                         Row(
                           children: [
-                            const Icon(Icons.access_time_rounded, size: 12, color: AppColors.textMuted),
+                            Icon(Icons.access_time_rounded, size: 12, color: AppColors.textMuted),
                             const SizedBox(width: 4),
-                            Text(timeLabel, style: const TextStyle(color: AppColors.textMuted, fontSize: 12)),
+                            Text(timeLabel, style: TextStyle(color: AppColors.textMuted, fontSize: 12)),
                           ],
                         ),
                       ],
@@ -633,7 +633,7 @@ class _ConversationCard extends StatelessWidget {
                   ),
                   const SizedBox(width: 12),
                   IconButton(
-                    icon: const Icon(Icons.delete_outline_rounded, color: AppColors.textMuted, size: 20),
+                    icon: Icon(Icons.delete_outline_rounded, color: AppColors.textMuted, size: 20),
                     onPressed: onDelete,
                     tooltip: 'Delete',
                   ),
@@ -689,7 +689,7 @@ class TaskHistoryCard extends StatelessWidget {
                     borderRadius: BorderRadius.circular(AppRadii.sm),
                     border: Border.all(color: AppColors.border),
                   ),
-                  child: const Icon(Icons.code_rounded, size: 18, color: AppColors.accentBlue),
+                  child: Icon(Icons.code_rounded, size: 18, color: AppColors.accentText),
                 ),
                 const SizedBox(width: 16),
                 Expanded(
@@ -697,19 +697,19 @@ class TaskHistoryCard extends StatelessWidget {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(task.title.isNotEmpty ? task.title : 'Task',
-                          style: const TextStyle(color: Colors.white, fontSize: 15, fontWeight: FontWeight.w600),
+                          style: TextStyle(color: AppColors.textPrimary, fontSize: 15, fontWeight: FontWeight.w600),
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis),
                       const SizedBox(height: 4),
                       Text('${task.repoOwner}/${task.repoName} · ${statusLabel(task.status)} · $timeLabel',
-                          style: const TextStyle(color: AppColors.textMuted, fontSize: 12),
+                          style: TextStyle(color: AppColors.textMuted, fontSize: 12),
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis),
                     ],
                   ),
                 ),
                 IconButton(
-                  icon: const Icon(Icons.delete_outline_rounded, color: AppColors.textMuted, size: 20),
+                  icon: Icon(Icons.delete_outline_rounded, color: AppColors.textMuted, size: 20),
                   onPressed: onDelete,
                   tooltip: 'Delete',
                 ),
@@ -734,13 +734,13 @@ class JobHistoryCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final color = switch (job.state) {
       JobState.completed => AppColors.success,
-      JobState.failed => Colors.redAccent,
+      JobState.failed => AppColors.error,
       JobState.cancelled => AppColors.textMuted,
-      _ => AppColors.accentViolet,
+      _ => AppColors.accentText,
     };
     return Material(
       color: AppColors.surface,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(AppRadii.lg), side: const BorderSide(color: AppColors.border)),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(AppRadii.lg), side: BorderSide(color: AppColors.border)),
       child: InkWell(
         borderRadius: BorderRadius.circular(AppRadii.lg),
         onTap: onTap,
@@ -756,10 +756,10 @@ class JobHistoryCard extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(job.title, maxLines: 1, overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(color: Colors.white, fontSize: 15, fontWeight: FontWeight.w600)),
+                        style: TextStyle(color: AppColors.textPrimary, fontSize: 15, fontWeight: FontWeight.w600)),
                     const SizedBox(height: 4),
                     Text([job.statusLine, if (timeLabel.isNotEmpty) timeLabel].join(' · '), maxLines: 2, overflow: TextOverflow.ellipsis,
-                        style: TextStyle(color: job.state == JobState.failed ? Colors.redAccent : AppColors.textMuted, fontSize: 12)),
+                        style: TextStyle(color: job.state == JobState.failed ? AppColors.error : AppColors.textMuted, fontSize: 12)),
                     if (job.state.isActive) ...[
                       const SizedBox(height: 8),
                       LinearProgressIndicator(value: job.progress.clamp(0.02, 1.0), minHeight: 4, backgroundColor: AppColors.border),
@@ -768,7 +768,7 @@ class JobHistoryCard extends StatelessWidget {
                 ),
               ),
               if (onCancel != null) TextButton(onPressed: onCancel, child: const Text('Cancel'))
-              else if (onTap != null) const Icon(Icons.chevron_right_rounded, color: AppColors.textMuted),
+              else if (onTap != null) Icon(Icons.chevron_right_rounded, color: AppColors.textMuted),
             ],
           ),
         ),

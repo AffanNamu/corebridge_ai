@@ -34,9 +34,9 @@ class OnboardingScreen extends StatelessWidget {
                       const Spacer(flex: 2),
                       const AroLogoMark(size: 96),
                       const SizedBox(height: 18),
-                      const Text('ARO AI', style: TextStyle(color: AppColors.textPrimary, fontSize: 44, fontWeight: FontWeight.w800, letterSpacing: 1)),
+                      Text('ARO AI', style: TextStyle(color: AppColors.textPrimary, fontSize: 44, fontWeight: FontWeight.w800, letterSpacing: 1)),
                       const SizedBox(height: 12),
-                      const Text(
+                      Text(
                         'One Intelligence. Multiple Studios.\nUnlimited Possibilities.',
                         textAlign: TextAlign.center,
                         style: TextStyle(color: AppColors.textSecondary, fontSize: 18, height: 1.4),
@@ -62,7 +62,7 @@ class OnboardingScreen extends StatelessWidget {
                                         FittedBox(
                                           fit: BoxFit.scaleDown,
                                           child: Text('${shown[i].shortName}\nStudio', textAlign: TextAlign.center, maxLines: 2,
-                                              style: const TextStyle(color: AppColors.textPrimary, fontSize: 12, fontWeight: FontWeight.w600)),
+                                              style: TextStyle(color: AppColors.textPrimary, fontSize: 12, fontWeight: FontWeight.w600)),
                                         ),
                                       ],
                                     ),
@@ -73,7 +73,7 @@ class OnboardingScreen extends StatelessWidget {
                         ),
                       ),
                       const SizedBox(height: 14),
-                      const Text(
+                      Text(
                         'Chat with ARO, then let it work in the right Studio: code, research, and soon video, music, 3D, images and voice.',
                         textAlign: TextAlign.center,
                         style: TextStyle(color: AppColors.textMuted, fontSize: 13.5, height: 1.4),
@@ -85,10 +85,10 @@ class OnboardingScreen extends StatelessWidget {
                         alignment: WrapAlignment.center,
                         crossAxisAlignment: WrapCrossAlignment.center,
                         children: [
-                          const Text('Already have an account?', style: TextStyle(color: AppColors.textSecondary)),
+                          Text('Already have an account?', style: TextStyle(color: AppColors.textSecondary)),
                           TextButton(
                             onPressed: () => _continue(context, signUp: false),
-                            child: const Text('Log in', style: TextStyle(color: AppColors.accentViolet, fontWeight: FontWeight.w700)),
+                            child: Text('Log in', style: TextStyle(color: AppColors.accentText, fontWeight: FontWeight.w700)),
                           ),
                         ],
                       ),

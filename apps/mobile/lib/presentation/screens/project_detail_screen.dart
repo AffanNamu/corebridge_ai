@@ -39,11 +39,11 @@ class ProjectDetailScreen extends ConsumerWidget {
             IconButton(icon: const Icon(Icons.edit_rounded), tooltip: 'Edit', onPressed: () => showProjectDialog(context, ref, project: project)),
             IconButton(icon: const Icon(Icons.delete_outline_rounded), tooltip: 'Delete', onPressed: () => _delete(context, ref, project)),
           ],
-          bottom: const TabBar(
-            indicatorColor: AppColors.accentViolet,
+          bottom: TabBar(
+            indicatorColor: AppColors.accentText,
             labelColor: AppColors.textPrimary,
             unselectedLabelColor: AppColors.textMuted,
-            tabs: [Tab(text: 'Assets'), Tab(text: 'Chats')],
+            tabs: const [Tab(text: 'Assets'), Tab(text: 'Chats')],
           ),
         ),
         body: Column(
@@ -82,7 +82,7 @@ class ProjectDetailScreen extends ConsumerWidget {
         content: Text('"${project.name}" will be deleted. Its assets and chats stay in your Library and History.'),
         actions: [
           TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Cancel')),
-          TextButton(onPressed: () => Navigator.pop(c, true), child: const Text('Delete', style: TextStyle(color: Colors.redAccent))),
+          TextButton(onPressed: () => Navigator.pop(c, true), child: Text('Delete', style: TextStyle(color: AppColors.error))),
         ],
       ),
     );
@@ -114,14 +114,14 @@ class _ProjectChats extends ConsumerWidget {
         if (!snap.hasData) return const Center(child: CircularProgressIndicator());
         final chats = snap.data!.where((c) => c.projectId == project.chatProjectId || c.projectId == project.id).toList();
         if (chats.isEmpty) {
-          return const Center(child: Padding(padding: EdgeInsets.all(32), child: Text('No chats in this project yet.', style: TextStyle(color: AppColors.textMuted))));
+          return Center(child: Padding(padding: const EdgeInsets.all(32), child: Text('No chats in this project yet.', style: TextStyle(color: AppColors.textMuted))));
         }
         return ListView(
           padding: const EdgeInsets.fromLTRB(12, 8, 12, 24),
           children: [
             for (final c in chats)
               ListTile(
-                leading: const Icon(Icons.chat_bubble_outline_rounded, color: AppColors.accentViolet),
+                leading: Icon(Icons.chat_bubble_outline_rounded, color: AppColors.accentText),
                 title: Text(c.title.isEmpty ? 'New conversation' : c.title, maxLines: 1, overflow: TextOverflow.ellipsis),
                 subtitle: Text(DateFormat.yMMMd().format(c.updatedAt)),
                 onTap: () {

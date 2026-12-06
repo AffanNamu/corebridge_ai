@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import '../theme/app_theme.dart';
+
 /// Whether a Studio works today. Shown on every Studio tile; never overstated.
 enum StudioStatus {
   /// Works now, end to end.
@@ -19,7 +21,8 @@ class Studio {
   final String shortName;
   final String tagline;
   final IconData icon;
-  final List<Color> colors;
+  /// Which pair of ARO greens tints this Studio (see [AroPalette.categories]); follows the theme.
+  final int tone;
   final StudioStatus status;
 
   /// What it will do (shown on its page).
@@ -37,12 +40,15 @@ class Studio {
     required this.shortName,
     required this.tagline,
     required this.icon,
-    required this.colors,
+    required this.tone,
     required this.status,
     required this.capabilities,
     required this.engineNote,
     this.route,
   });
+
+  /// The Studio's two tint colours in the active theme.
+  List<Color> get colors => [AppColors.category(tone), AppColors.category(tone + 1)];
 
   bool get isLive => status != StudioStatus.comingSoon;
 
@@ -61,7 +67,7 @@ const studios = <Studio>[
     shortName: 'Video',
     tagline: 'Generate, edit and produce videos.',
     icon: Icons.movie_creation_rounded,
-    colors: [Color(0xFF7C3AED), Color(0xFFC026D3)],
+    tone: 0,
     status: StudioStatus.preview,
     capabilities: [
       'Edit clips, photos and music on your phone: trim, split, reorder, transitions, filters',
@@ -79,7 +85,7 @@ const studios = <Studio>[
     shortName: 'Music',
     tagline: 'Create songs, beats and audio.',
     icon: Icons.music_note_rounded,
-    colors: [Color(0xFFDB2777), Color(0xFFF59E0B)],
+    tone: 2,
     status: StudioStatus.preview,
     capabilities: [
       'Release Kit: lyrics, release copy (captions, hashtags, bio, pitch) and a lyric video plan from one idea',
@@ -97,7 +103,7 @@ const studios = <Studio>[
     shortName: '3D',
     tagline: 'Generate and edit 3D models.',
     icon: Icons.view_in_ar_rounded,
-    colors: [Color(0xFF0EA5E9), Color(0xFF2563EB)],
+    tone: 3,
     status: StudioStatus.preview,
     capabilities: [
       'A game-ready 3D model from one photo: GLB with detail levels and collision',
@@ -115,7 +121,7 @@ const studios = <Studio>[
     shortName: 'Image',
     tagline: 'Create and edit images.',
     icon: Icons.image_rounded,
-    colors: [Color(0xFF8B5CF6), Color(0xFF3B82F6)],
+    tone: 4,
     status: StudioStatus.comingSoon,
     capabilities: ['Images from a prompt', 'Variations and edits', 'Covers and thumbnails for your other projects'],
     engineNote: 'Needs an image model on a GPU (planned: FLUX.1-schnell). A few seconds of GPU per image, paid per use.',
@@ -126,7 +132,7 @@ const studios = <Studio>[
     shortName: 'Code',
     tagline: 'Build, debug and deploy applications.',
     icon: Icons.code_rounded,
-    colors: [Color(0xFF6366F1), Color(0xFF8B5CF6)],
+    tone: 1,
     status: StudioStatus.available,
     capabilities: [
       'ARO Code works inside your GitHub repositories',
@@ -143,7 +149,7 @@ const studios = <Studio>[
     shortName: 'Voice',
     tagline: 'Generate voices and transcribe audio.',
     icon: Icons.mic_rounded,
-    colors: [Color(0xFF14B8A6), Color(0xFF06B6D4)],
+    tone: 2,
     status: StudioStatus.comingSoon,
     capabilities: ['Natural narration from text', 'Transcripts from recordings', 'Your own voice, only with your consent'],
     engineNote: 'Planned engines: Kokoro (speech) and Whisper (transcription). Low cost per minute, still paid per use.',
@@ -154,7 +160,7 @@ const studios = <Studio>[
     shortName: 'Research',
     tagline: 'Analyze, research and write.',
     icon: Icons.layers_rounded,
-    colors: [Color(0xFF7C3AED), Color(0xFF4F46E5)],
+    tone: 0,
     status: StudioStatus.available,
     capabilities: [
       'Answers from live web results with sources',

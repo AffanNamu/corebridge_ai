@@ -513,12 +513,12 @@ class _RepoAgentScreenState extends ConsumerState<RepoAgentScreen> {
                             'awaiting_confirmation' => Icons.help_outline_rounded,
                             _ => Icons.task_alt_rounded,
                           },
-                          color: s.status == 'error' ? Colors.redAccent : AppColors.accentBlue,
+                          color: s.status == 'error' ? AppColors.error : AppColors.accentText,
                         ),
                         title: Text(s.title, maxLines: 1, overflow: TextOverflow.ellipsis),
                         subtitle: Text(
                           '${s.commitCount} commit${s.commitCount == 1 ? '' : 's'} · ${s.workBranch ?? s.baseBranch}',
-                          style: const TextStyle(color: AppColors.textMuted, fontSize: 12),
+                          style: TextStyle(color: AppColors.textMuted, fontSize: 12),
                         ),
                         onTap: () {
                           Navigator.pop(sheetContext);
@@ -626,9 +626,9 @@ class _RepoAgentScreenState extends ConsumerState<RepoAgentScreen> {
         const SizedBox(height: 20),
         Row(
           children: [
-            const Icon(Icons.call_split_rounded, size: 18, color: AppColors.textMuted),
+            Icon(Icons.call_split_rounded, size: 18, color: AppColors.textMuted),
             const SizedBox(width: 8),
-            const Text('Base branch', style: TextStyle(color: AppColors.textSecondary)),
+            Text('Base branch', style: TextStyle(color: AppColors.textSecondary)),
             const Spacer(),
             DropdownButton<String>(
               value: branches.contains(_baseBranch) ? _baseBranch : widget.repo.defaultBranch,
@@ -641,18 +641,18 @@ class _RepoAgentScreenState extends ConsumerState<RepoAgentScreen> {
         SwitchListTile(
           contentPadding: EdgeInsets.zero,
           value: _pushDirect,
-          activeThumbColor: AppColors.accentBlue,
+          activeThumbColor: AppColors.accentText,
           onChanged: _confirmDirectPush,
-          title: Text('Push directly to $_baseBranch', style: const TextStyle(color: AppColors.textPrimary)),
+          title: Text('Push directly to $_baseBranch', style: TextStyle(color: AppColors.textPrimary)),
           subtitle: Text(
             _pushDirect
                 ? 'Commits land on $_baseBranch right away.'
                 : 'Off: ARO pushes to its own aro/… branch and opens a pull request for you to merge.',
-            style: const TextStyle(color: AppColors.textMuted, fontSize: 12),
+            style: TextStyle(color: AppColors.textMuted, fontSize: 12),
           ),
         ),
         const SizedBox(height: 12),
-        const Text('Try:', style: TextStyle(color: AppColors.textMuted)),
+        Text('Try:', style: TextStyle(color: AppColors.textMuted)),
         const SizedBox(height: 6),
         for (final example in const [
           'Find out why the login screen crashes and fix it',
@@ -664,7 +664,7 @@ class _RepoAgentScreenState extends ConsumerState<RepoAgentScreen> {
             child: ActionChip(
               label: Text(example),
               backgroundColor: AppColors.surface,
-              side: const BorderSide(color: AppColors.border),
+              side: BorderSide(color: AppColors.border),
               onPressed: () => _input.text = example,
             ),
           ),
@@ -724,7 +724,7 @@ class _RepoAgentScreenState extends ConsumerState<RepoAgentScreen> {
               controller: _input,
               minLines: 1,
               maxLines: 6,
-              style: const TextStyle(color: AppColors.textPrimary),
+              style: TextStyle(color: AppColors.textPrimary),
               decoration: InputDecoration(
                 hintText: _running
                     ? 'Queue a message…'
@@ -754,7 +754,7 @@ class _RepoAgentScreenState extends ConsumerState<RepoAgentScreen> {
                               'then checks every requirement at the end. Best for big features.',
                           child: FilterChip(
                             label: const Text('Spec first'),
-                            avatar: Icon(Icons.assignment_outlined, size: 16, color: _specMode ? Colors.white : AppColors.textMuted),
+                            avatar: Icon(Icons.assignment_outlined, size: 16, color: _specMode ? AppColors.accentText : AppColors.textMuted),
                             selected: _specMode,
                             showCheckmark: false,
                             visualDensity: VisualDensity.compact,
@@ -767,7 +767,7 @@ class _RepoAgentScreenState extends ConsumerState<RepoAgentScreen> {
                 ),
                 if (_running) ...[
                   IconButton(
-                    icon: const Icon(Icons.playlist_add_rounded, color: AppColors.accentBlue),
+                    icon: Icon(Icons.playlist_add_rounded, color: AppColors.accentText),
                     tooltip: 'Queue message (sent when ARO finishes this step)',
                     onPressed: () {
                       final text = _input.text.trim();
@@ -779,13 +779,13 @@ class _RepoAgentScreenState extends ConsumerState<RepoAgentScreen> {
                     },
                   ),
                   IconButton(
-                    icon: const Icon(Icons.stop_circle_rounded, color: Colors.redAccent),
+                    icon: Icon(Icons.stop_circle_rounded, color: AppColors.error),
                     tooltip: 'Stop',
                     onPressed: () => _cancelToken?.cancel(),
                   ),
                 ] else
                   IconButton(
-                    icon: const Icon(Icons.arrow_upward_rounded, color: AppColors.accentBlue),
+                    icon: Icon(Icons.arrow_upward_rounded, color: AppColors.accentText),
                     tooltip: 'Send',
                     onPressed: () {
                       final text = _input.text.trim();
@@ -812,12 +812,12 @@ class _LiveStatus extends StatelessWidget {
       padding: const EdgeInsets.symmetric(vertical: 8),
       child: Row(
         children: [
-          const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2, color: AppColors.accentBlue)),
+          SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2, color: AppColors.accentText)),
           const SizedBox(width: 10),
           Expanded(
             child: Text(
               elapsed.isEmpty ? text : '$elapsed · $text',
-              style: const TextStyle(color: AppColors.textMuted, fontStyle: FontStyle.italic),
+              style: TextStyle(color: AppColors.textMuted, fontStyle: FontStyle.italic),
             ),
           ),
         ],
@@ -871,7 +871,7 @@ class _TimelineTile extends StatelessWidget {
             padding: const EdgeInsets.all(12),
             constraints: BoxConstraints(maxWidth: MediaQuery.of(context).size.width * 0.8),
             decoration: BoxDecoration(gradient: AppColors.brandGradient, borderRadius: BorderRadius.circular(AppRadii.lg)),
-            child: Text(item.text, style: const TextStyle(color: Colors.white)),
+            child: Text(item.text, style: TextStyle(color: AppColors.onAccent)),
           ),
         );
       case 'text':
@@ -881,7 +881,7 @@ class _TimelineTile extends StatelessWidget {
             data: item.text,
             selectable: true,
             styleSheet: MarkdownStyleSheet.fromTheme(Theme.of(context)).copyWith(
-              p: const TextStyle(color: AppColors.textPrimary, fontSize: 15, height: 1.4),
+              p: TextStyle(color: AppColors.textPrimary, fontSize: 15, height: 1.4),
             ),
           ),
         );
@@ -891,9 +891,9 @@ class _TimelineTile extends StatelessWidget {
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              const Icon(Icons.help_outline_rounded, size: 18, color: AppColors.accentBlue),
+              Icon(Icons.help_outline_rounded, size: 18, color: AppColors.accentText),
               const SizedBox(width: 8),
-              Expanded(child: Text('ARO asked: ${item.text}', style: const TextStyle(color: AppColors.textPrimary, fontWeight: FontWeight.w600))),
+              Expanded(child: Text('ARO asked: ${item.text}', style: TextStyle(color: AppColors.textPrimary, fontWeight: FontWeight.w600))),
             ],
           ),
         );
@@ -906,10 +906,10 @@ class _TimelineTile extends StatelessWidget {
           padding: const EdgeInsets.symmetric(vertical: 4),
           child: Row(
             children: [
-              const Icon(Icons.psychology_outlined, size: 16, color: AppColors.accentCyan),
+              Icon(Icons.psychology_outlined, size: 16, color: AppColors.accentText),
               const SizedBox(width: 8),
               Expanded(
-                child: Text('Expert: ${item.text}', style: const TextStyle(color: AppColors.textSecondary, fontSize: 13, fontStyle: FontStyle.italic)),
+                child: Text('Expert: ${item.text}', style: TextStyle(color: AppColors.textSecondary, fontSize: 13, fontStyle: FontStyle.italic)),
               ),
             ],
           ),
@@ -919,10 +919,10 @@ class _TimelineTile extends StatelessWidget {
           padding: const EdgeInsets.symmetric(vertical: 4),
           child: Row(
             children: [
-              const Icon(Icons.auto_awesome_rounded, size: 16, color: AppColors.accentViolet),
+              Icon(Icons.auto_awesome_rounded, size: 16, color: AppColors.accentText),
               const SizedBox(width: 8),
               Expanded(
-                child: Text('Following: ${item.text}', style: const TextStyle(color: AppColors.textSecondary, fontSize: 13, fontStyle: FontStyle.italic)),
+                child: Text('Following: ${item.text}', style: TextStyle(color: AppColors.textSecondary, fontSize: 13, fontStyle: FontStyle.italic)),
               ),
             ],
           ),
@@ -935,21 +935,21 @@ class _TimelineTile extends StatelessWidget {
           decoration: BoxDecoration(
             color: AppColors.surface,
             borderRadius: BorderRadius.circular(AppRadii.md),
-            border: Border.all(color: Colors.greenAccent.withValues(alpha: 0.35)),
+            border: Border.all(color: AppColors.success.withValues(alpha: 0.35)),
           ),
           child: ListTile(
             dense: true,
-            leading: Icon(isPr ? Icons.merge_type_rounded : Icons.commit_rounded, color: Colors.greenAccent),
-            title: Text(item.text, style: const TextStyle(color: AppColors.textPrimary, fontWeight: FontWeight.w600)),
+            leading: Icon(isPr ? Icons.merge_type_rounded : Icons.commit_rounded, color: AppColors.success),
+            title: Text(item.text, style: TextStyle(color: AppColors.textPrimary, fontWeight: FontWeight.w600)),
             subtitle: item.detail == null
                 ? null
-                : Text(item.detail!, style: const TextStyle(color: AppColors.textMuted, fontFamily: 'monospace', fontSize: 12)),
-            trailing: item.url == null ? null : const Icon(Icons.open_in_new_rounded, size: 18, color: AppColors.textMuted),
+                : Text(item.detail!, style: TextStyle(color: AppColors.textMuted, fontFamily: 'monospace', fontSize: 12)),
+            trailing: item.url == null ? null : Icon(Icons.open_in_new_rounded, size: 18, color: AppColors.textMuted),
             onTap: () => _open(item.url),
           ),
         );
       case 'review':
-        final color = item.ok ? Colors.greenAccent : Colors.amberAccent;
+        final color = item.ok ? AppColors.success : AppColors.warning;
         return Container(
           margin: const EdgeInsets.symmetric(vertical: 6),
           padding: const EdgeInsets.all(12),
@@ -965,13 +965,13 @@ class _TimelineTile extends StatelessWidget {
                 children: [
                   Icon(item.ok ? Icons.verified_outlined : Icons.rate_review_outlined, size: 18, color: color),
                   const SizedBox(width: 8),
-                  Expanded(child: Text(item.text, style: const TextStyle(color: AppColors.textPrimary, fontWeight: FontWeight.w600))),
+                  Expanded(child: Text(item.text, style: TextStyle(color: AppColors.textPrimary, fontWeight: FontWeight.w600))),
                 ],
               ),
               if ((item.detail ?? '').isNotEmpty)
                 Padding(
                   padding: const EdgeInsets.only(top: 6),
-                  child: Text(item.detail!, style: const TextStyle(color: AppColors.textSecondary, fontSize: 13)),
+                  child: Text(item.detail!, style: TextStyle(color: AppColors.textSecondary, fontSize: 13)),
                 ),
             ],
           ),
@@ -981,17 +981,17 @@ class _TimelineTile extends StatelessWidget {
           margin: const EdgeInsets.symmetric(vertical: 6),
           padding: const EdgeInsets.all(12),
           decoration: BoxDecoration(
-            color: Colors.amber.withValues(alpha: 0.10),
+            color: AppColors.warning.withValues(alpha: 0.10),
             borderRadius: BorderRadius.circular(AppRadii.md),
-            border: Border.all(color: Colors.amberAccent.withValues(alpha: 0.4)),
+            border: Border.all(color: AppColors.warning.withValues(alpha: 0.4)),
           ),
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              const Icon(Icons.front_hand_outlined, size: 18, color: Colors.amberAccent),
+              Icon(Icons.front_hand_outlined, size: 18, color: AppColors.warning),
               const SizedBox(width: 8),
               Expanded(
-                child: Text('Needs your approval: ${item.text}', style: const TextStyle(color: AppColors.textPrimary)),
+                child: Text('Needs your approval: ${item.text}', style: TextStyle(color: AppColors.textPrimary)),
               ),
             ],
           ),
@@ -1001,16 +1001,16 @@ class _TimelineTile extends StatelessWidget {
           margin: const EdgeInsets.symmetric(vertical: 6),
           padding: const EdgeInsets.all(12),
           decoration: BoxDecoration(
-            color: Colors.red.withValues(alpha: 0.12),
+            color: AppColors.error.withValues(alpha: 0.12),
             borderRadius: BorderRadius.circular(AppRadii.md),
-            border: Border.all(color: Colors.redAccent.withValues(alpha: 0.4)),
+            border: Border.all(color: AppColors.error.withValues(alpha: 0.4)),
           ),
-          child: Text(item.text, style: const TextStyle(color: AppColors.textPrimary)),
+          child: Text(item.text, style: TextStyle(color: AppColors.textPrimary)),
         );
       default:
         return Padding(
           padding: const EdgeInsets.symmetric(vertical: 4),
-          child: Text(item.text, style: const TextStyle(color: AppColors.textMuted, fontStyle: FontStyle.italic)),
+          child: Text(item.text, style: TextStyle(color: AppColors.textMuted, fontStyle: FontStyle.italic)),
         );
     }
   }
@@ -1031,22 +1031,22 @@ class _ApprovalCard extends StatelessWidget {
       decoration: BoxDecoration(
         color: AppColors.surfaceRaised,
         borderRadius: BorderRadius.circular(AppRadii.lg),
-        border: Border.all(color: Colors.amberAccent.withValues(alpha: 0.5)),
+        border: Border.all(color: AppColors.warning.withValues(alpha: 0.5)),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         mainAxisSize: MainAxisSize.min,
         children: [
-          const Text('ARO wants to:', style: TextStyle(color: AppColors.textMuted, fontSize: 12)),
+          Text('ARO wants to:', style: TextStyle(color: AppColors.textMuted, fontSize: 12)),
           const SizedBox(height: 4),
-          Text(pending.summary, style: const TextStyle(color: AppColors.textPrimary, fontWeight: FontWeight.w600)),
+          Text(pending.summary, style: TextStyle(color: AppColors.textPrimary, fontWeight: FontWeight.w600)),
           for (final line in pending.details)
             Padding(
               padding: const EdgeInsets.only(top: 4),
-              child: Text('• $line', style: const TextStyle(color: AppColors.textSecondary, fontSize: 13)),
+              child: Text('• $line', style: TextStyle(color: AppColors.textSecondary, fontSize: 13)),
             ),
           const SizedBox(height: 4),
-          const Text(
+          Text(
             'Or type a message instead to tell ARO what to do differently.',
             style: TextStyle(color: AppColors.textMuted, fontSize: 12),
           ),
@@ -1073,9 +1073,10 @@ class _PlanCard extends StatelessWidget {
   final AgentPlan plan;
   const _PlanCard({required this.plan});
 
-  static const _icons = {
-    'done': (Icons.check_circle_rounded, Colors.greenAccent),
-    'in_progress': (Icons.radio_button_checked_rounded, AppColors.accentBlue),
+  // A getter, so the colours follow the theme.
+  static Map<String, (IconData, Color)> get _icons => {
+    'done': (Icons.check_circle_rounded, AppColors.success),
+    'in_progress': (Icons.radio_button_checked_rounded, AppColors.accentText),
     'skipped': (Icons.remove_circle_outline_rounded, AppColors.textMuted),
   };
 
@@ -1086,18 +1087,18 @@ class _PlanCard extends StatelessWidget {
       decoration: BoxDecoration(
         color: AppColors.surface,
         borderRadius: BorderRadius.circular(AppRadii.md),
-        border: Border.all(color: AppColors.accentBlue.withValues(alpha: 0.3)),
+        border: Border.all(color: AppColors.accent.withValues(alpha: 0.3)),
       ),
       child: Theme(
         data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
         child: ExpansionTile(
           dense: true,
-          leading: const Icon(Icons.checklist_rounded, color: AppColors.accentBlue, size: 20),
+          leading: Icon(Icons.checklist_rounded, color: AppColors.accentText, size: 20),
           title: Text(
             'Plan · ${plan.done}/${plan.steps.length} done',
-            style: const TextStyle(color: AppColors.textPrimary, fontWeight: FontWeight.w600, fontSize: 14),
+            style: TextStyle(color: AppColors.textPrimary, fontWeight: FontWeight.w600, fontSize: 14),
           ),
-          subtitle: Text(plan.goal, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: AppColors.textMuted, fontSize: 12)),
+          subtitle: Text(plan.goal, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: AppColors.textMuted, fontSize: 12)),
           childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
           children: [
             for (final step in plan.steps)
@@ -1160,20 +1161,20 @@ class _ToolTile extends StatelessWidget {
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Icon(icon, size: 15, color: item.ok ? AppColors.textMuted : Colors.redAccent),
+            Icon(icon, size: 15, color: item.ok ? AppColors.textMuted : AppColors.error),
             const SizedBox(width: 8),
             Expanded(
               child: Text.rich(
                 TextSpan(children: [
-                  TextSpan(text: '$label ', style: const TextStyle(color: AppColors.textSecondary, fontWeight: FontWeight.w600)),
-                  TextSpan(text: item.text, style: TextStyle(color: item.ok ? AppColors.textMuted : Colors.redAccent, fontFamily: 'monospace')),
+                  TextSpan(text: '$label ', style: TextStyle(color: AppColors.textSecondary, fontWeight: FontWeight.w600)),
+                  TextSpan(text: item.text, style: TextStyle(color: item.ok ? AppColors.textMuted : AppColors.error, fontFamily: 'monospace')),
                 ]),
                 maxLines: 2,
                 overflow: TextOverflow.ellipsis,
                 style: const TextStyle(fontSize: 12.5),
               ),
             ),
-            if (hasDetails) const Icon(Icons.chevron_right_rounded, size: 16, color: AppColors.textMuted),
+            if (hasDetails) Icon(Icons.chevron_right_rounded, size: 16, color: AppColors.textMuted),
           ],
         ),
       ),
@@ -1208,14 +1209,14 @@ class _ToolGroup extends StatelessWidget {
               padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
               child: Row(
                 children: [
-                  const Icon(Icons.terminal_rounded, size: 16, color: AppColors.textMuted),
+                  Icon(Icons.terminal_rounded, size: 16, color: AppColors.textMuted),
                   const SizedBox(width: 8),
                   Expanded(
                     child: Text(
                       'Ran ${run.items.length} steps · $lastLabel ${run.items.last.text}${failed > 0 ? ' · $failed failed' : ''}',
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: TextStyle(color: failed > 0 ? Colors.redAccent : AppColors.textSecondary, fontSize: 13),
+                      style: TextStyle(color: failed > 0 ? AppColors.error : AppColors.textSecondary, fontSize: 13),
                     ),
                   ),
                   Icon(expanded ? Icons.expand_less_rounded : Icons.expand_more_rounded, size: 18, color: AppColors.textMuted),
@@ -1255,12 +1256,12 @@ void _showStep(BuildContext context, AgentTimelineItem item) {
               IconButton(icon: const Icon(Icons.close_rounded), onPressed: () => Navigator.pop(sheetContext)),
             ],
           ),
-          Text(item.text, style: const TextStyle(color: AppColors.textSecondary)),
+          Text(item.text, style: TextStyle(color: AppColors.textSecondary)),
           if (item.input != null) _CodeSection(title: 'Input', text: item.input!),
           if (item.output != null) _CodeSection(title: item.ok ? 'Output' : 'Output (failed)', text: item.output!),
           if (item.input == null && item.output == null)
-            const Padding(
-              padding: EdgeInsets.only(top: 16),
+            Padding(
+              padding: const EdgeInsets.only(top: 16),
               child: Text('Details aren\'t available for this step (older steps keep only a summary).',
                   style: TextStyle(color: AppColors.textMuted)),
             ),
@@ -1284,7 +1285,7 @@ class _CodeSection extends StatelessWidget {
         children: [
           Row(
             children: [
-              Expanded(child: Text(title, style: const TextStyle(color: AppColors.textMuted, fontSize: 13))),
+              Expanded(child: Text(title, style: TextStyle(color: AppColors.textMuted, fontSize: 13))),
               IconButton(
                 icon: const Icon(Icons.copy_rounded, size: 18),
                 tooltip: 'Copy',
@@ -1303,7 +1304,7 @@ class _CodeSection extends StatelessWidget {
               borderRadius: BorderRadius.circular(AppRadii.md),
               border: Border.all(color: AppColors.border),
             ),
-            child: SelectableText(text, style: const TextStyle(fontFamily: 'monospace', fontSize: 12.5, color: AppColors.textPrimary, height: 1.35)),
+            child: SelectableText(text, style: TextStyle(fontFamily: 'monospace', fontSize: 12.5, color: AppColors.textPrimary, height: 1.35)),
           ),
         ],
       ),
@@ -1325,15 +1326,15 @@ class _QuestionCard extends StatelessWidget {
       decoration: BoxDecoration(
         color: AppColors.surfaceRaised,
         borderRadius: BorderRadius.circular(AppRadii.lg),
-        border: Border.all(color: AppColors.accentBlue.withValues(alpha: 0.5)),
+        border: Border.all(color: AppColors.accent.withValues(alpha: 0.5)),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         mainAxisSize: MainAxisSize.min,
         children: [
-          const Text('Question', style: TextStyle(color: AppColors.textMuted, fontSize: 12)),
+          Text('Question', style: TextStyle(color: AppColors.textMuted, fontSize: 12)),
           const SizedBox(height: 4),
-          Text(question.question, style: const TextStyle(color: AppColors.textPrimary, fontWeight: FontWeight.w600)),
+          Text(question.question, style: TextStyle(color: AppColors.textPrimary, fontWeight: FontWeight.w600)),
           const SizedBox(height: 10),
           for (final o in question.ordered)
             Padding(
@@ -1355,7 +1356,7 @@ class _QuestionCard extends StatelessWidget {
                 ),
               ),
             ),
-          const Text('Or type your own answer below.', style: TextStyle(color: AppColors.textMuted, fontSize: 12)),
+          Text('Or type your own answer below.', style: TextStyle(color: AppColors.textMuted, fontSize: 12)),
         ],
       ),
     );
@@ -1384,9 +1385,9 @@ class _ContextMeter extends StatelessWidget {
                 value: value,
                 strokeWidth: 3,
                 backgroundColor: AppColors.border,
-                color: value > 0.85 ? Colors.orangeAccent : AppColors.accentBlue,
+                color: value > 0.85 ? AppColors.warning : AppColors.accentText,
               ),
-              Text('$pct', style: const TextStyle(fontSize: 10, color: AppColors.textSecondary)),
+              Text('$pct', style: TextStyle(fontSize: 10, color: AppColors.textSecondary)),
             ],
           ),
         ),
@@ -1409,13 +1410,13 @@ class _BranchChip extends StatelessWidget {
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          const Icon(Icons.call_split_rounded, size: 12, color: AppColors.textMuted),
+          Icon(Icons.call_split_rounded, size: 12, color: AppColors.textMuted),
           const SizedBox(width: 3),
           Flexible(
             child: Text(
               [if (branch != null) branch!, if (pr != null) 'PR #$pr'].join(' · '),
               overflow: TextOverflow.ellipsis,
-              style: const TextStyle(fontSize: 11, color: AppColors.textMuted),
+              style: TextStyle(fontSize: 11, color: AppColors.textMuted),
             ),
           ),
         ],

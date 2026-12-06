@@ -155,13 +155,13 @@ class _ChatMessageBubbleState extends State<ChatMessageBubble> {
                 child: Row(
                   children: [
                     if (widget.message.isThinkingStreaming)
-                      const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2, color: AppColors.accentBlue))
+                      SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2, color: AppColors.accentText))
                     else
-                      const Icon(Icons.psychology_outlined, size: 16, color: AppColors.accentBlue),
+                      Icon(Icons.psychology_outlined, size: 16, color: AppColors.accentText),
                     const SizedBox(width: 8),
                     Text(
                       widget.message.isThinkingStreaming ? 'Thinking…' : 'Thought process',
-                      style: const TextStyle(color: AppColors.textSecondary, fontSize: 13, fontWeight: FontWeight.w500),
+                      style: TextStyle(color: AppColors.textSecondary, fontSize: 13, fontWeight: FontWeight.w500),
                     ),
                     const Spacer(),
                     Icon(_thinkingExpanded ? Icons.expand_less_rounded : Icons.expand_more_rounded, size: 18, color: AppColors.textMuted),
@@ -172,7 +172,7 @@ class _ChatMessageBubbleState extends State<ChatMessageBubble> {
             if (_thinkingExpanded)
               Padding(
                 padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
-                child: Text(thinking, style: const TextStyle(color: AppColors.textMuted, fontSize: 13, height: 1.4, fontStyle: FontStyle.italic)),
+                child: Text(thinking, style: TextStyle(color: AppColors.textMuted, fontSize: 13, height: 1.4, fontStyle: FontStyle.italic)),
               ),
           ],
         ),
@@ -252,10 +252,10 @@ class _ChatMessageBubbleState extends State<ChatMessageBubble> {
           }
         },
         styleSheet: MarkdownStyleSheet(
-          p: TextStyle(color: isUser ? Colors.white : (widget.isError ? Colors.redAccent.shade100 : AppColors.textPrimary), fontSize: 15, height: 1.4),
-          a: const TextStyle(color: AppColors.accentBlue, decoration: TextDecoration.underline),
-          strong: TextStyle(color: isUser ? Colors.white : AppColors.textPrimary, fontWeight: FontWeight.w700),
-          code: const TextStyle(backgroundColor: Colors.black26, fontFamily: 'monospace', fontSize: 13),
+          p: TextStyle(color: isUser ? AppColors.onAccent : AppColors.textPrimary, fontSize: 15, height: 1.4),
+          a: TextStyle(color: AppColors.accentText, decoration: TextDecoration.underline),
+          strong: TextStyle(color: isUser ? AppColors.onAccent : AppColors.textPrimary, fontWeight: FontWeight.w700),
+          code: TextStyle(backgroundColor: isUser ? Colors.black26 : AppColors.surfaceRaised, color: isUser ? AppColors.onAccent : AppColors.textPrimary, fontFamily: 'monospace', fontSize: 13),
         ),
       ),
     );
@@ -269,14 +269,14 @@ class _ChatMessageBubbleState extends State<ChatMessageBubble> {
     return Container(
       margin: const EdgeInsets.symmetric(vertical: 4),
       width: double.infinity,
-      decoration: BoxDecoration(color: Colors.black.withValues(alpha: 0.3), borderRadius: BorderRadius.circular(AppRadii.sm), border: Border.all(color: AppColors.border)),
+      decoration: BoxDecoration(color: AppColors.isDark ? Colors.black.withValues(alpha: 0.3) : AppColors.surfaceRaised, borderRadius: BorderRadius.circular(AppRadii.sm), border: Border.all(color: AppColors.border)),
       child: Stack(
         children: [
           Padding(
             padding: const EdgeInsets.fromLTRB(10, 10, 40, 10),
             child: SingleChildScrollView(
               scrollDirection: Axis.horizontal,
-              child: Text(code, style: const TextStyle(fontFamily: 'monospace', fontSize: 13, color: AppColors.textPrimary)),
+              child: Text(code, style: TextStyle(fontFamily: 'monospace', fontSize: 13, color: AppColors.textPrimary)),
             ),
           ),
           Positioned(
@@ -285,8 +285,8 @@ class _ChatMessageBubbleState extends State<ChatMessageBubble> {
             child: InkWell(
               borderRadius: BorderRadius.circular(8),
               onTap: () => _copyCode(code),
-              child: const Padding(
-                padding: EdgeInsets.all(6),
+              child: Padding(
+                padding: const EdgeInsets.all(6),
                 child: Icon(Icons.copy_rounded, size: 15, color: AppColors.textMuted),
               ),
             ),
@@ -314,29 +314,29 @@ class _ChatMessageBubbleState extends State<ChatMessageBubble> {
                   height: 36,
                   decoration: BoxDecoration(gradient: AppColors.brandGradient, borderRadius: BorderRadius.circular(AppRadii.sm)),
                   alignment: Alignment.center,
-                  child: const Icon(Icons.code_rounded, color: Colors.white, size: 18),
+                  child: Icon(Icons.code_rounded, color: AppColors.onAccent, size: 18),
                 ),
                 const SizedBox(width: 10),
                 Expanded(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text(title.isEmpty ? 'Code artifact' : title, style: const TextStyle(color: AppColors.textPrimary, fontWeight: FontWeight.w600, fontSize: 14), maxLines: 1, overflow: TextOverflow.ellipsis),
+                      Text(title.isEmpty ? 'Code artifact' : title, style: TextStyle(color: AppColors.textPrimary, fontWeight: FontWeight.w600, fontSize: 14), maxLines: 1, overflow: TextOverflow.ellipsis),
                       const SizedBox(height: 2),
-                      Text('$language · $lineCount lines', style: const TextStyle(color: AppColors.textMuted, fontSize: 12)),
+                      Text('$language · $lineCount lines', style: TextStyle(color: AppColors.textMuted, fontSize: 12)),
                     ],
                   ),
                 ),
                 InkWell(
                   borderRadius: BorderRadius.circular(8),
                   onTap: () => _copyCode(code),
-                  child: const Padding(
-                    padding: EdgeInsets.all(6),
+                  child: Padding(
+                    padding: const EdgeInsets.all(6),
                     child: Icon(Icons.copy_rounded, size: 16, color: AppColors.textMuted),
                   ),
                 ),
                 const SizedBox(width: 2),
-                const Icon(Icons.chevron_right_rounded, color: AppColors.textMuted),
+                Icon(Icons.chevron_right_rounded, color: AppColors.textMuted),
               ],
             ),
           ),
@@ -359,7 +359,7 @@ class _ChatMessageBubbleState extends State<ChatMessageBubble> {
           margin: const EdgeInsets.symmetric(vertical: 6),
           padding: const EdgeInsets.all(14),
           decoration: BoxDecoration(color: AppColors.surface, borderRadius: BorderRadius.circular(AppRadii.lg), border: Border.all(color: AppColors.border)),
-          child: const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2, color: AppColors.accentBlue)),
+          child: SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2, color: AppColors.accentText)),
         ),
       );
     }
@@ -377,9 +377,9 @@ class _ChatMessageBubbleState extends State<ChatMessageBubble> {
               constraints: BoxConstraints(maxWidth: MediaQuery.of(context).size.width * 0.82),
               decoration: BoxDecoration(
                 gradient: isUser ? AppColors.brandGradient : null,
-                color: isUser ? null : (widget.isError ? Colors.red.withValues(alpha: 0.12) : AppColors.surface),
+                color: isUser ? null : (widget.isError ? AppColors.error.withValues(alpha: 0.12) : AppColors.surface),
                 borderRadius: BorderRadius.circular(AppRadii.lg),
-                border: isUser ? null : Border.all(color: widget.isError ? Colors.redAccent.withValues(alpha: 0.4) : AppColors.border),
+                border: isUser ? null : Border.all(color: widget.isError ? AppColors.error.withValues(alpha: 0.4) : AppColors.border),
               ),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -391,7 +391,7 @@ class _ChatMessageBubbleState extends State<ChatMessageBubble> {
                       padding: const EdgeInsets.only(top: 4),
                       child: Text(
                         'Stopped',
-                        style: TextStyle(color: (isUser ? Colors.white : AppColors.textMuted).withValues(alpha: 0.7), fontSize: 12, fontStyle: FontStyle.italic),
+                        style: TextStyle(color: isUser ? AppColors.onAccent.withValues(alpha: 0.8) : AppColors.textMuted, fontSize: 12, fontStyle: FontStyle.italic),
                       ),
                     ),
                 ],
@@ -413,18 +413,18 @@ class _ChatMessageBubbleState extends State<ChatMessageBubble> {
                   if (widget.onRate != null) ...[
                     _MiniIconButton(
                       icon: widget.message.rating == 1 ? Icons.thumb_up_alt_rounded : Icons.thumb_up_alt_outlined,
-                      color: widget.message.rating == 1 ? AppColors.accentBlue : null,
+                      color: widget.message.rating == 1 ? AppColors.accentText : null,
                       onTap: () => widget.onRate!(1),
                     ),
                     _MiniIconButton(
                       icon: widget.message.rating == -1 ? Icons.thumb_down_alt_rounded : Icons.thumb_down_alt_outlined,
-                      color: widget.message.rating == -1 ? AppColors.accentViolet : null,
+                      color: widget.message.rating == -1 ? AppColors.accentText : null,
                       onTap: () => widget.onRate!(-1),
                     ),
                   ],
                   if (widget.message.servedBy == 'fallback')
-                    const Padding(
-                      padding: EdgeInsets.only(left: 6),
+                    Padding(
+                      padding: const EdgeInsets.only(left: 6),
                       child: Text('Answered by backup model — ARO is offline', style: TextStyle(color: AppColors.textMuted, fontSize: 11)),
                     ),
                 ],

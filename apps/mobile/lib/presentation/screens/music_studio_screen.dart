@@ -74,11 +74,11 @@ class _MusicStudioScreenState extends ConsumerState<MusicStudioScreen> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Row(children: [
-                  const Expanded(child: Text('Release Kit', style: TextStyle(color: AppColors.textPrimary, fontSize: 18, fontWeight: FontWeight.w700))),
-                  StatusBadge(status: StudioStatus.available, label: 'Free'),
+                  Expanded(child: Text('Release Kit', style: TextStyle(color: AppColors.textPrimary, fontSize: 18, fontWeight: FontWeight.w700))),
+                  const StatusBadge(status: StudioStatus.available, label: 'Free'),
                 ]),
                 const SizedBox(height: 4),
-                const Text(
+                Text(
                   'From one idea: the lyrics, then the release copy (captions for TikTok, Reels, WhatsApp and X, hashtags, bio, '
                   'press pitch) and a plan for the lyric video and three short clips, all written from those lyrics and kept '
                   'together in a new project.',
@@ -92,7 +92,7 @@ class _MusicStudioScreenState extends ConsumerState<MusicStudioScreen> {
                   maxLength: 1500,
                   decoration: const InputDecoration(hintText: 'What is the song about? e.g. "Sunrise over Kano, hope after a hard year"'),
                 ),
-                const Text('Style', style: TextStyle(color: AppColors.textPrimary, fontWeight: FontWeight.w600)),
+                Text('Style', style: TextStyle(color: AppColors.textPrimary, fontWeight: FontWeight.w600)),
                 const SizedBox(height: 6),
                 Wrap(
                   spacing: 6,
@@ -103,7 +103,7 @@ class _MusicStudioScreenState extends ConsumerState<MusicStudioScreen> {
                   ],
                 ),
                 const SizedBox(height: 12),
-                const Text('Languages (the first is the lyrics; the others get captions too)',
+                Text('Languages (the first is the lyrics; the others get captions too)',
                     style: TextStyle(color: AppColors.textPrimary, fontWeight: FontWeight.w600)),
                 const SizedBox(height: 6),
                 Wrap(
@@ -151,7 +151,7 @@ class _MusicStudioScreenState extends ConsumerState<MusicStudioScreen> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const Text('How it fits together', style: TextStyle(color: AppColors.textPrimary, fontWeight: FontWeight.w600)),
+                Text('How it fits together', style: TextStyle(color: AppColors.textPrimary, fontWeight: FontWeight.w600)),
                 const SizedBox(height: 6),
                 for (final line in const [
                   'Open the lyrics in your project and tap "Make lyric video" to make it in the Video Studio.',
@@ -161,8 +161,8 @@ class _MusicStudioScreenState extends ConsumerState<MusicStudioScreen> {
                   Padding(
                     padding: const EdgeInsets.symmetric(vertical: 3),
                     child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                      const Text('•  ', style: TextStyle(color: AppColors.textMuted)),
-                      Expanded(child: Text(line, style: const TextStyle(color: AppColors.textSecondary, fontSize: 13))),
+                      Text('•  ', style: TextStyle(color: AppColors.textMuted)),
+                      Expanded(child: Text(line, style: TextStyle(color: AppColors.textSecondary, fontSize: 13))),
                     ]),
                   ),
               ],

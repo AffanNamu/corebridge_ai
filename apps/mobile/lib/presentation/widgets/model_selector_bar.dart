@@ -14,7 +14,7 @@ class ModelSelectorBar extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     return AroTopBar(
       action: IconButton(
-        icon: const Icon(Icons.edit_square, color: AppColors.textPrimary),
+        icon: Icon(Icons.edit_square, color: AppColors.textPrimary),
         tooltip: 'New chat',
         onPressed: () {
           ref.read(activeConversationIdProvider.notifier).state = null;

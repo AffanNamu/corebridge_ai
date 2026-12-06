@@ -39,14 +39,14 @@ class PromptLibraryScreen extends ConsumerWidget {
             Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const Text('Prompt Library', style: TextStyle(color: Colors.white, fontSize: 28, fontWeight: FontWeight.bold)),
+                Text('Prompt Library', style: TextStyle(color: AppColors.textPrimary, fontSize: 28, fontWeight: FontWeight.bold)),
                 const SizedBox(height: 4),
                 Text('Discover, use and save powerful prompts to get better results.', style: TextStyle(color: AppColors.textMuted, fontSize: 14)),
               ],
             ),
             Container(
               decoration: BoxDecoration(
-                color: AppColors.accentBlue,
+                color: AppColors.accentStrong,
                 borderRadius: BorderRadius.circular(AppRadii.md),
               ),
               child: Material(
@@ -54,13 +54,13 @@ class PromptLibraryScreen extends ConsumerWidget {
                 child: InkWell(
                   onTap: () {},
                   borderRadius: BorderRadius.circular(AppRadii.md),
-                  child: const Padding(
-                    padding: EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
                     child: Row(
                       children: [
-                        Icon(Icons.add_rounded, color: Colors.white, size: 20),
-                        SizedBox(width: 8),
-                        Text('New Prompt', style: TextStyle(color: Colors.white, fontWeight: FontWeight.w600)),
+                        Icon(Icons.add_rounded, color: AppColors.onAccent, size: 20),
+                        const SizedBox(width: 8),
+                        Text('New Prompt', style: TextStyle(color: AppColors.onAccent, fontWeight: FontWeight.w600)),
                       ],
                     ),
                   ),
@@ -88,10 +88,10 @@ class PromptLibraryScreen extends ConsumerWidget {
                   border: Border.all(color: AppColors.border),
                 ),
                 padding: const EdgeInsets.symmetric(horizontal: 16),
-                child: const Row(
+                child: Row(
                   children: [
                     Icon(Icons.search_rounded, color: AppColors.textMuted, size: 20),
-                    SizedBox(width: 12),
+                    const SizedBox(width: 12),
                     Expanded(
                       child: TextField(
                         style: TextStyle(color: AppColors.textPrimary),
@@ -117,14 +117,14 @@ class PromptLibraryScreen extends ConsumerWidget {
               child: Row(
                 children: [
                   IconButton(
-                    icon: const Icon(Icons.grid_view_rounded, color: AppColors.accentViolet, size: 18),
+                    icon: Icon(Icons.grid_view_rounded, color: AppColors.accentText, size: 18),
                     onPressed: () {},
                     constraints: const BoxConstraints(minWidth: 40, minHeight: 48),
                     padding: EdgeInsets.zero,
                   ),
                   Container(width: 1, height: 24, color: AppColors.border),
                   IconButton(
-                    icon: const Icon(Icons.format_list_bulleted_rounded, color: AppColors.textMuted, size: 18),
+                    icon: Icon(Icons.format_list_bulleted_rounded, color: AppColors.textMuted, size: 18),
                     onPressed: () {},
                     constraints: const BoxConstraints(minWidth: 40, minHeight: 48),
                     padding: EdgeInsets.zero,
@@ -145,9 +145,9 @@ class PromptLibraryScreen extends ConsumerWidget {
       decoration: BoxDecoration(color: AppColors.surface, borderRadius: BorderRadius.circular(AppRadii.md), border: Border.all(color: AppColors.border)),
       child: Row(
         children: [
-          Text(label, style: const TextStyle(color: AppColors.textSecondary, fontSize: 14)),
+          Text(label, style: TextStyle(color: AppColors.textSecondary, fontSize: 14)),
           const SizedBox(width: 8),
-          const Icon(Icons.keyboard_arrow_down_rounded, color: AppColors.textMuted, size: 20),
+          Icon(Icons.keyboard_arrow_down_rounded, color: AppColors.textMuted, size: 20),
         ],
       ),
     );
@@ -155,12 +155,12 @@ class PromptLibraryScreen extends ConsumerWidget {
 
   SliverToBoxAdapter _buildCategories(WidgetRef ref, String activeCategory) {
     final categories = [
-      _Category('All Prompts', Icons.grid_view_rounded, 286, AppColors.accentViolet),
-      _Category('Writing', Icons.edit_rounded, 64, AppColors.accentViolet),
-      _Category('Code', Icons.code_rounded, 58, Colors.greenAccent),
-      _Category('Business', Icons.work_rounded, 52, Colors.orangeAccent),
-      _Category('Marketing', Icons.campaign_rounded, 38, Colors.pinkAccent),
-      _Category('Education', Icons.school_rounded, 28, Colors.tealAccent),
+      _Category('All Prompts', Icons.grid_view_rounded, 286, AppColors.accentText),
+      _Category('Writing', Icons.edit_rounded, 64, AppColors.accentText),
+      _Category('Code', Icons.code_rounded, 58, AppColors.category(1)),
+      _Category('Business', Icons.work_rounded, 52, AppColors.category(2)),
+      _Category('Marketing', Icons.campaign_rounded, 38, AppColors.category(3)),
+      _Category('Education', Icons.school_rounded, 28, AppColors.category(4)),
     ];
 
     return SliverToBoxAdapter(
@@ -195,9 +195,9 @@ class PromptLibraryScreen extends ConsumerWidget {
                         child: Icon(cat.icon, color: isActive ? cat.color : cat.color.withValues(alpha: 0.8), size: 24),
                       ),
                       const SizedBox(height: 12),
-                      Text(cat.name, style: const TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.w600)),
+                      Text(cat.name, style: TextStyle(color: AppColors.textPrimary, fontSize: 13, fontWeight: FontWeight.w600)),
                       const SizedBox(height: 4),
-                      Text(cat.count.toString(), style: const TextStyle(color: AppColors.textMuted, fontSize: 12)),
+                      Text(cat.count.toString(), style: TextStyle(color: AppColors.textMuted, fontSize: 12)),
                     ],
                   ),
                 ),
@@ -248,15 +248,15 @@ class PromptLibraryScreen extends ConsumerWidget {
               Container(
                 width: 64,
                 height: 64,
-                decoration: BoxDecoration(color: AppColors.accentBlue.withValues(alpha: 0.1), shape: BoxShape.circle),
-                child: const Icon(Icons.star_rounded, color: AppColors.accentBlue, size: 32),
+                decoration: BoxDecoration(color: AppColors.accent.withValues(alpha: 0.1), shape: BoxShape.circle),
+                child: Icon(Icons.star_rounded, color: AppColors.accentText, size: 32),
               ),
               const SizedBox(width: 20),
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    const Text('Create your own prompt', style: TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.bold)),
+                    Text('Create your own prompt', style: TextStyle(color: AppColors.textPrimary, fontSize: 18, fontWeight: FontWeight.bold)),
                     const SizedBox(height: 4),
                     Text('Save your custom prompts and use them anytime you need.', style: TextStyle(color: AppColors.textMuted, fontSize: 14)),
                   ],
@@ -265,10 +265,10 @@ class PromptLibraryScreen extends ConsumerWidget {
               const SizedBox(width: 20),
               OutlinedButton.icon(
                 onPressed: () {},
-                icon: const Icon(Icons.add_rounded, color: AppColors.accentViolet),
-                label: const Text('Create Prompt', style: TextStyle(color: AppColors.accentViolet, fontWeight: FontWeight.w600)),
+                icon: Icon(Icons.add_rounded, color: AppColors.accentText),
+                label: Text('Create Prompt', style: TextStyle(color: AppColors.accentText, fontWeight: FontWeight.w600)),
                 style: OutlinedButton.styleFrom(
-                  side: const BorderSide(color: AppColors.border),
+                  side: BorderSide(color: AppColors.border),
                   padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
                   shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(AppRadii.md)),
                 ),
@@ -282,10 +282,10 @@ class PromptLibraryScreen extends ConsumerWidget {
 
   SliverToBoxAdapter _buildPopularCollections() {
     final collections = [
-      _Collection('Content Creation Kit', '12 prompts', 'Everything you need for content creation', Icons.edit_rounded, AppColors.accentViolet),
-      _Collection('Developer Toolkit', '15 prompts', 'Essential prompts for developers', Icons.code_rounded, Colors.greenAccent),
-      _Collection('Marketing Mastery', '11 prompts', 'Marketing prompts that drive results', Icons.campaign_rounded, Colors.pinkAccent),
-      _Collection('Business Essentials', '10 prompts', 'Core business prompts for success', Icons.work_rounded, Colors.orangeAccent),
+      _Collection('Content Creation Kit', '12 prompts', 'Everything you need for content creation', Icons.edit_rounded, AppColors.accentText),
+      _Collection('Developer Toolkit', '15 prompts', 'Essential prompts for developers', Icons.code_rounded, AppColors.category(1)),
+      _Collection('Marketing Mastery', '11 prompts', 'Marketing prompts that drive results', Icons.campaign_rounded, AppColors.category(3)),
+      _Collection('Business Essentials', '10 prompts', 'Core business prompts for success', Icons.work_rounded, AppColors.category(2)),
     ];
 
     return SliverToBoxAdapter(
@@ -299,8 +299,8 @@ class PromptLibraryScreen extends ConsumerWidget {
               child: Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  const Text('Popular Collections', style: TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.bold)),
-                  TextButton(onPressed: () {}, child: const Text('View all', style: TextStyle(color: AppColors.accentBlue))),
+                  Text('Popular Collections', style: TextStyle(color: AppColors.textPrimary, fontSize: 18, fontWeight: FontWeight.bold)),
+                  TextButton(onPressed: () {}, child: Text('View all', style: TextStyle(color: AppColors.accentText))),
                 ],
               ),
             ),
@@ -333,9 +333,9 @@ class PromptLibraryScreen extends ConsumerWidget {
                               child: Column(
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
-                                  Text(col.title, style: const TextStyle(color: Colors.white, fontSize: 14, fontWeight: FontWeight.w600)),
+                                  Text(col.title, style: TextStyle(color: AppColors.textPrimary, fontSize: 14, fontWeight: FontWeight.w600)),
                                   const SizedBox(height: 2),
-                                  Text(col.count, style: const TextStyle(color: AppColors.textMuted, fontSize: 12)),
+                                  Text(col.count, style: TextStyle(color: AppColors.textMuted, fontSize: 12)),
                                 ],
                               ),
                             ),
@@ -344,8 +344,8 @@ class PromptLibraryScreen extends ConsumerWidget {
                         const SizedBox(height: 16),
                         Row(
                           children: [
-                            Expanded(child: Text(col.desc, style: const TextStyle(color: AppColors.textSecondary, fontSize: 13))),
-                            const Icon(Icons.chevron_right_rounded, color: AppColors.textMuted, size: 20),
+                            Expanded(child: Text(col.desc, style: TextStyle(color: AppColors.textSecondary, fontSize: 13))),
+                            Icon(Icons.chevron_right_rounded, color: AppColors.textMuted, size: 20),
                           ],
                         )
                       ],
@@ -394,11 +394,11 @@ class _PromptCard extends StatelessWidget {
             ],
           ),
           const Spacer(),
-          Text(prompt.title, style: const TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.w600)),
+          Text(prompt.title, style: TextStyle(color: AppColors.textPrimary, fontSize: 16, fontWeight: FontWeight.w600)),
           const SizedBox(height: 8),
           Text(
             prompt.description,
-            style: const TextStyle(color: AppColors.textMuted, fontSize: 13, height: 1.4),
+            style: TextStyle(color: AppColors.textMuted, fontSize: 13, height: 1.4),
             maxLines: 3,
             overflow: TextOverflow.ellipsis,
           ),
@@ -416,16 +416,16 @@ class _PromptCard extends StatelessWidget {
             ],
           ),
           const SizedBox(height: 16),
-          const Divider(height: 1, color: AppColors.border),
+          Divider(height: 1, color: AppColors.border),
           const SizedBox(height: 16),
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
               Row(
                 children: [
-                  const Icon(Icons.visibility_outlined, color: AppColors.textMuted, size: 16),
+                  Icon(Icons.visibility_outlined, color: AppColors.textMuted, size: 16),
                   const SizedBox(width: 6),
-                  Text(prompt.views, style: const TextStyle(color: AppColors.textSecondary, fontSize: 13)),
+                  Text(prompt.views, style: TextStyle(color: AppColors.textSecondary, fontSize: 13)),
                 ],
               ),
               Container(
@@ -434,10 +434,10 @@ class _PromptCard extends StatelessWidget {
                   border: Border.all(color: AppColors.border),
                   borderRadius: BorderRadius.circular(6),
                 ),
-                child: const Row(
+                child: Row(
                   children: [
                     Icon(Icons.copy_rounded, color: AppColors.textSecondary, size: 14),
-                    SizedBox(width: 6),
+                    const SizedBox(width: 6),
                     Text('Use', style: TextStyle(color: AppColors.textSecondary, fontSize: 13, fontWeight: FontWeight.w500)),
                   ],
                 ),
@@ -480,14 +480,15 @@ class _Prompt {
   const _Prompt(this.title, this.description, this.category, this.views, this.icon, this.color, this.isStarred);
 }
 
-const _mockPrompts = [
+// A getter, so the colours follow the theme.
+List<_Prompt> get _mockPrompts => [
   _Prompt(
     'Blog Post Writer',
     'Generate engaging, SEO-friendly blog posts on any topic with structured headings.',
     'Writing',
     '12.4K',
     Icons.description_rounded,
-    AppColors.accentViolet,
+    AppColors.accentText,
     true,
   ),
   _Prompt(
@@ -496,7 +497,7 @@ const _mockPrompts = [
     'Code',
     '9.8K',
     Icons.code_rounded,
-    Colors.greenAccent,
+    AppColors.category(1),
     true,
   ),
   _Prompt(
@@ -505,7 +506,7 @@ const _mockPrompts = [
     'Business',
     '7.6K',
     Icons.bar_chart_rounded,
-    Colors.orangeAccent,
+    AppColors.category(2),
     true,
   ),
   _Prompt(
@@ -514,7 +515,7 @@ const _mockPrompts = [
     'Marketing',
     '8.1K',
     Icons.campaign_rounded,
-    Colors.pinkAccent,
+    AppColors.category(3),
     false,
   ),
   _Prompt(
@@ -523,7 +524,7 @@ const _mockPrompts = [
     'Education',
     '6.3K',
     Icons.school_rounded,
-    Colors.tealAccent,
+    AppColors.category(4),
     false,
   ),
   _Prompt(
@@ -532,7 +533,7 @@ const _mockPrompts = [
     'Writing',
     '5.7K',
     Icons.email_rounded,
-    AppColors.accentViolet,
+    AppColors.accentText,
     false,
   ),
   _Prompt(
@@ -541,7 +542,7 @@ const _mockPrompts = [
     'Business',
     '5.2K',
     Icons.lightbulb_rounded,
-    Colors.orangeAccent,
+    AppColors.warning,
     false,
   ),
   _Prompt(
@@ -550,7 +551,7 @@ const _mockPrompts = [
     'Writing',
     '4.9K',
     Icons.format_list_bulleted_rounded,
-    AppColors.accentViolet,
+    AppColors.accentText,
     false,
   ),
   _Prompt(
@@ -559,7 +560,7 @@ const _mockPrompts = [
     'Code',
     '4.1K',
     Icons.grid_on_rounded,
-    Colors.greenAccent,
+    AppColors.success,
     false,
   ),
 ];

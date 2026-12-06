@@ -13,7 +13,7 @@ class ArtifactsScreen extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final ownerId = ref.watch(firebaseServiceProvider).currentUserId;
     if (ownerId == null) {
-      return const Scaffold(
+      return Scaffold(
         backgroundColor: AppColors.canvas,
         body: Center(child: Text('Not signed in.', style: TextStyle(color: AppColors.textPrimary))),
       );
@@ -28,7 +28,7 @@ class ArtifactsScreen extends ConsumerWidget {
         stream: artifactsStream,
         builder: (context, snapshot) {
           if (!snapshot.hasData) {
-            return const Center(child: CircularProgressIndicator(color: AppColors.accentBlue));
+            return Center(child: CircularProgressIndicator(color: AppColors.accentText));
           }
 
           final allArtifacts = snapshot.data!;
@@ -53,7 +53,7 @@ class ArtifactsScreen extends ConsumerWidget {
               _buildStatsRow(allArtifacts), // Pass all so stats don't change on filter
               _buildFilterRow(ref, activeFilter),
               if (filteredArtifacts.isEmpty)
-                const SliverFillRemaining(
+                SliverFillRemaining(
                   child: Center(child: Text('No artifacts found.', style: TextStyle(color: AppColors.textMuted))),
                 )
               else
@@ -78,14 +78,14 @@ class ArtifactsScreen extends ConsumerWidget {
             Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const Text('Artifacts', style: TextStyle(color: Colors.white, fontSize: 28, fontWeight: FontWeight.bold)),
+                Text('Artifacts', style: TextStyle(color: AppColors.textPrimary, fontSize: 28, fontWeight: FontWeight.bold)),
                 const SizedBox(height: 4),
                 Text('Your AI-generated content, all in one place.', style: TextStyle(color: AppColors.textMuted, fontSize: 14)),
               ],
             ),
             Container(
               decoration: BoxDecoration(
-                color: AppColors.accentBlue,
+                color: AppColors.accentStrong,
                 borderRadius: BorderRadius.circular(AppRadii.md),
               ),
               child: Material(
@@ -93,15 +93,15 @@ class ArtifactsScreen extends ConsumerWidget {
                 child: InkWell(
                   onTap: () {},
                   borderRadius: BorderRadius.circular(AppRadii.md),
-                  child: const Padding(
-                    padding: EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
                     child: Row(
                       children: [
-                        Icon(Icons.add_rounded, color: Colors.white, size: 20),
-                        SizedBox(width: 8),
-                        Text('New Artifact', style: TextStyle(color: Colors.white, fontWeight: FontWeight.w600)),
-                        SizedBox(width: 4),
-                        Icon(Icons.keyboard_arrow_down_rounded, color: Colors.white, size: 20),
+                        Icon(Icons.add_rounded, color: AppColors.onAccent, size: 20),
+                        const SizedBox(width: 8),
+                        Text('New Artifact', style: TextStyle(color: AppColors.onAccent, fontWeight: FontWeight.w600)),
+                        const SizedBox(width: 4),
+                        Icon(Icons.keyboard_arrow_down_rounded, color: AppColors.onAccent, size: 20),
                       ],
                     ),
                   ),
@@ -129,10 +129,10 @@ class ArtifactsScreen extends ConsumerWidget {
                   border: Border.all(color: AppColors.border),
                 ),
                 padding: const EdgeInsets.symmetric(horizontal: 16),
-                child: const Row(
+                child: Row(
                   children: [
                     Icon(Icons.search_rounded, color: AppColors.textMuted, size: 20),
-                    SizedBox(width: 12),
+                    const SizedBox(width: 12),
                     Expanded(
                       child: TextField(
                         style: TextStyle(color: AppColors.textPrimary),
@@ -158,7 +158,7 @@ class ArtifactsScreen extends ConsumerWidget {
                 border: Border.all(color: AppColors.border),
               ),
               child: IconButton(
-                icon: const Icon(Icons.tune_rounded, color: AppColors.textSecondary, size: 20),
+                icon: Icon(Icons.tune_rounded, color: AppColors.textSecondary, size: 20),
                 onPressed: () {},
               ),
             )
@@ -180,15 +180,15 @@ class ArtifactsScreen extends ConsumerWidget {
         padding: const EdgeInsets.fromLTRB(24, 24, 24, 24),
         child: Row(
           children: [
-            _statCard(icon: Icons.auto_awesome_motion_rounded, iconColor: AppColors.accentBlue, count: artifacts.length, label: 'Total Artifacts', sub: 'All time'),
+            _statCard(icon: Icons.auto_awesome_motion_rounded, iconColor: AppColors.accentText, count: artifacts.length, label: 'Total Artifacts', sub: 'All time'),
             const SizedBox(width: 16),
-            _statCard(icon: Icons.code_rounded, iconColor: Colors.purpleAccent, count: code, label: 'Code', sub: '</>'),
+            _statCard(icon: Icons.code_rounded, iconColor: AppColors.category(0), count: code, label: 'Code', sub: '</>'),
             const SizedBox(width: 16),
-            _statCard(icon: Icons.description_outlined, iconColor: Colors.blueAccent, count: docs, label: 'Documents', sub: ''),
+            _statCard(icon: Icons.description_outlined, iconColor: AppColors.category(1), count: docs, label: 'Documents', sub: ''),
             const SizedBox(width: 16),
-            _statCard(icon: Icons.image_outlined, iconColor: Colors.orangeAccent, count: visuals, label: 'Visuals', sub: ''),
+            _statCard(icon: Icons.image_outlined, iconColor: AppColors.category(2), count: visuals, label: 'Visuals', sub: ''),
             const SizedBox(width: 16),
-            _statCard(icon: Icons.category_outlined, iconColor: Colors.pinkAccent, count: other, label: 'Other', sub: ''),
+            _statCard(icon: Icons.category_outlined, iconColor: AppColors.category(3), count: other, label: 'Other', sub: ''),
           ],
         ),
       ),
@@ -213,12 +213,12 @@ class ArtifactsScreen extends ConsumerWidget {
             child: Icon(icon, color: iconColor, size: 20),
           ),
           const SizedBox(height: 16),
-          Text(count.toString(), style: const TextStyle(color: Colors.white, fontSize: 24, fontWeight: FontWeight.bold)),
+          Text(count.toString(), style: TextStyle(color: AppColors.textPrimary, fontSize: 24, fontWeight: FontWeight.bold)),
           const SizedBox(height: 4),
-          Text(label, style: const TextStyle(color: AppColors.textPrimary, fontSize: 14, fontWeight: FontWeight.w500)),
+          Text(label, style: TextStyle(color: AppColors.textPrimary, fontSize: 14, fontWeight: FontWeight.w500)),
           if (sub.isNotEmpty) ...[
             const SizedBox(height: 2),
-            Text(sub, style: const TextStyle(color: AppColors.textMuted, fontSize: 12)),
+            Text(sub, style: TextStyle(color: AppColors.textMuted, fontSize: 12)),
           ]
         ],
       ),
@@ -245,7 +245,7 @@ class ArtifactsScreen extends ConsumerWidget {
                       backgroundColor: Colors.transparent,
                       selectedColor: AppColors.surfaceRaised,
                       labelStyle: TextStyle(
-                        color: active == f ? Colors.white : AppColors.textSecondary,
+                        color: active == f ? AppColors.textPrimary : AppColors.textSecondary,
                         fontWeight: active == f ? FontWeight.w600 : FontWeight.normal,
                       ),
                       side: BorderSide(color: active == f ? AppColors.border : Colors.transparent),
@@ -258,10 +258,10 @@ class ArtifactsScreen extends ConsumerWidget {
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
               decoration: BoxDecoration(color: AppColors.surface, borderRadius: BorderRadius.circular(8), border: Border.all(color: AppColors.border)),
-              child: const Row(
+              child: Row(
                 children: [
                   Text('Sort by: Recent', style: TextStyle(color: AppColors.textSecondary, fontSize: 12)),
-                  SizedBox(width: 4),
+                  const SizedBox(width: 4),
                   Icon(Icons.keyboard_arrow_down_rounded, color: AppColors.textMuted, size: 16),
                 ],
               ),
@@ -272,14 +272,14 @@ class ArtifactsScreen extends ConsumerWidget {
               child: Row(
                 children: [
                   IconButton(
-                    icon: const Icon(Icons.grid_view_rounded, color: AppColors.accentBlue, size: 18),
+                    icon: Icon(Icons.grid_view_rounded, color: AppColors.accentText, size: 18),
                     onPressed: () {},
                     constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
                     padding: EdgeInsets.zero,
                   ),
                   Container(width: 1, height: 20, color: AppColors.border),
                   IconButton(
-                    icon: const Icon(Icons.format_list_bulleted_rounded, color: AppColors.textMuted, size: 18),
+                    icon: Icon(Icons.format_list_bulleted_rounded, color: AppColors.textMuted, size: 18),
                     onPressed: () {},
                     constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
                     padding: EdgeInsets.zero,
@@ -327,15 +327,15 @@ class ArtifactsScreen extends ConsumerWidget {
               Container(
                 width: 64,
                 height: 64,
-                decoration: BoxDecoration(color: AppColors.accentBlue.withValues(alpha: 0.1), borderRadius: BorderRadius.circular(16)),
-                child: const Icon(Icons.category_rounded, color: AppColors.accentBlue, size: 32),
+                decoration: BoxDecoration(color: AppColors.accent.withValues(alpha: 0.1), borderRadius: BorderRadius.circular(16)),
+                child: Icon(Icons.category_rounded, color: AppColors.accentText, size: 32),
               ),
               const SizedBox(width: 20),
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    const Text('Create something amazing', style: TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.bold)),
+                    Text('Create something amazing', style: TextStyle(color: AppColors.textPrimary, fontSize: 18, fontWeight: FontWeight.bold)),
                     const SizedBox(height: 4),
                     Text('Artifacts help you save and organize AI-generated content so you can reuse and share it anytime.', style: TextStyle(color: AppColors.textMuted, fontSize: 14)),
                   ],
@@ -344,10 +344,10 @@ class ArtifactsScreen extends ConsumerWidget {
               const SizedBox(width: 20),
               ElevatedButton.icon(
                 onPressed: () {},
-                icon: const Icon(Icons.add_rounded, color: Colors.white),
-                label: const Text('New Artifact', style: TextStyle(color: Colors.white, fontWeight: FontWeight.w600)),
+                icon: Icon(Icons.add_rounded, color: AppColors.onAccent),
+                label: Text('New Artifact', style: TextStyle(color: AppColors.onAccent, fontWeight: FontWeight.w600)),
                 style: ElevatedButton.styleFrom(
-                  backgroundColor: AppColors.accentBlue,
+                  backgroundColor: AppColors.accentStrong,
                   padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
                   shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(AppRadii.md)),
                 ),
@@ -366,11 +366,11 @@ class _ArtifactGridCard extends StatelessWidget {
 
   Color _getColorForType(String type) {
     switch (type.toLowerCase()) {
-      case 'code': return Colors.purpleAccent;
-      case 'document': return Colors.blueAccent;
-      case 'visual': return Colors.greenAccent;
-      case 'data': return Colors.orangeAccent;
-      default: return Colors.pinkAccent;
+      case 'code': return AppColors.category(0);
+      case 'document': return AppColors.category(1);
+      case 'visual': return AppColors.category(2);
+      case 'data': return AppColors.category(4);
+      default: return AppColors.category(3);
     }
   }
 
@@ -438,21 +438,21 @@ class _ArtifactGridCard extends StatelessWidget {
                       Expanded(
                         child: Text(
                           title,
-                          style: const TextStyle(color: Colors.white, fontSize: 15, fontWeight: FontWeight.w600, height: 1.2),
+                          style: TextStyle(color: AppColors.textPrimary, fontSize: 15, fontWeight: FontWeight.w600, height: 1.2),
                           maxLines: 2,
                           overflow: TextOverflow.ellipsis,
                         ),
                       ),
                       if (typeName.toLowerCase() == 'document') ...[
                          const SizedBox(width: 8),
-                         const Icon(Icons.more_vert_rounded, color: AppColors.textMuted, size: 18),
+                         Icon(Icons.more_vert_rounded, color: AppColors.textMuted, size: 18),
                       ]
                     ],
                   ),
                   const SizedBox(height: 8),
                   Text(
                     description,
-                    style: const TextStyle(color: AppColors.textMuted, fontSize: 13, height: 1.4),
+                    style: TextStyle(color: AppColors.textMuted, fontSize: 13, height: 1.4),
                     maxLines: 3,
                     overflow: TextOverflow.ellipsis,
                   ),
@@ -471,7 +471,7 @@ class _ArtifactGridCard extends StatelessWidget {
                           style: TextStyle(color: typeColor, fontSize: 10, fontWeight: FontWeight.bold),
                         ),
                       ),
-                      const Text('May 24, 2025', style: TextStyle(color: AppColors.textSecondary, fontSize: 12)),
+                      Text('May 24, 2025', style: TextStyle(color: AppColors.textSecondary, fontSize: 12)),
                     ],
                   )
                 ],

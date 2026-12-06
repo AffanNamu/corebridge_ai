@@ -56,7 +56,7 @@ class FakeFiles implements FileRepository {
 
 void main() {
   test('assets and projects parse from the server', () {
-    final a = AroAsset.fromMap({
+    final a = AroAsset.fromMap(const {
       'id': 'a', 'kind': 'model3d', 'title': 'Truck', 'current_version': 3, 'mime': 'model/gltf-binary', 'bytes': 2 * 1024 * 1024,
       'has_file': true, 'updated_at': '2026-11-29T10:00:00Z', 'versions': [{'version': 3}], 'links': [],
     });
@@ -65,9 +65,9 @@ void main() {
     expect(a.versions.single['version'], 3);
     expect(AroAsset.formatBytes(a.bytes), '2.0 MB');
     expect(AssetKind.parse('hologram'), AssetKind.other);
-    final p = AroProject.fromMap({'id': 'p', 'name': 'Album', 'legacy_id': 'fs1', 'asset_count': 2, 'updated_at': '2026-11-29T10:00:00Z'});
+    final p = AroProject.fromMap(const {'id': 'p', 'name': 'Album', 'legacy_id': 'fs1', 'asset_count': 2, 'updated_at': '2026-11-29T10:00:00Z'});
     expect(p.chatProjectId, 'fs1');
-    expect(AroProject.fromMap({'id': 'p', 'name': 'New', 'updated_at': null}).chatProjectId, 'p');
+    expect(AroProject.fromMap(const {'id': 'p', 'name': 'New', 'updated_at': null}).chatProjectId, 'p');
   });
 
   test('file types map to Library kinds', () {

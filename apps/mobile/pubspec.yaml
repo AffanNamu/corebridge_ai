@@ -53,6 +53,7 @@ flutter:
   assets:
     - assets/images/
     - assets/icons/
+    - assets/brand/
     # Video Studio editor (copy of LYRICS Studio; see assets/video_studio/SOURCE.md)
     - assets/video_studio/
     - assets/video_studio/js/

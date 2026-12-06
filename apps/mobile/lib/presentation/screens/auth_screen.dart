@@ -86,7 +86,7 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
             alignment: Alignment.center,
             decoration: BoxDecoration(gradient: selected ? AppColors.buttonGradient : null, borderRadius: BorderRadius.circular(24)),
             child: Text(label,
-                style: TextStyle(color: selected ? Colors.white : AppColors.textSecondary, fontSize: 16, fontWeight: selected ? FontWeight.w700 : FontWeight.w500)),
+                style: TextStyle(color: selected ? AppColors.onAccent : AppColors.textSecondary, fontSize: 16, fontWeight: selected ? FontWeight.w700 : FontWeight.w500)),
           ),
         ),
       );
@@ -106,8 +106,8 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
         filled: true,
         fillColor: AppColors.surface,
         contentPadding: const EdgeInsets.symmetric(vertical: 18),
-        enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(18), borderSide: const BorderSide(color: AppColors.border)),
-        focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(18), borderSide: const BorderSide(color: AppColors.accentViolet)),
+        enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(18), borderSide: BorderSide(color: AppColors.border)),
+        focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(18), borderSide: BorderSide(color: AppColors.accentText)),
       );
 
   @override
@@ -132,16 +132,16 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
                         ),
                       const AroLogoMark(size: 72),
                       const SizedBox(height: 10),
-                      const Text('ARO AI', style: TextStyle(color: AppColors.textPrimary, fontSize: 32, fontWeight: FontWeight.w800, letterSpacing: 1)),
+                      Text('ARO AI', style: TextStyle(color: AppColors.textPrimary, fontSize: 32, fontWeight: FontWeight.w800, letterSpacing: 1)),
                       const SizedBox(height: 18),
                       ShaderMask(
-                        shaderCallback: (r) => const LinearGradient(colors: [Color(0xFFD8B4FE), Colors.white]).createShader(r),
+                        shaderCallback: (r) => LinearGradient(colors: [AppColors.accentText, AppColors.textPrimary]).createShader(r),
                         child: Text(_isRegistering ? 'Create your account' : 'Welcome Back',
                             style: const TextStyle(color: Colors.white, fontSize: 30, fontWeight: FontWeight.w800)),
                       ),
                       const SizedBox(height: 6),
                       Text(_isRegistering ? 'Start creating with ARO AI' : 'Log in to your ARO AI account',
-                          style: const TextStyle(color: AppColors.textSecondary, fontSize: 16)),
+                          style: TextStyle(color: AppColors.textSecondary, fontSize: 16)),
                       const SizedBox(height: 24),
                       _modeTabs(),
                       const SizedBox(height: 20),
@@ -171,13 +171,13 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
                           alignment: Alignment.centerRight,
                           child: TextButton(
                             onPressed: _forgotPassword,
-                            child: const Text('Forgot password?', style: TextStyle(color: AppColors.accentViolet, fontWeight: FontWeight.w600)),
+                            child: Text('Forgot password?', style: TextStyle(color: AppColors.accentText, fontWeight: FontWeight.w600)),
                           ),
                         )
                       else
                         const SizedBox(height: 16),
                       if (_errorMessage != null) ...[
-                        Text(_errorMessage!, style: const TextStyle(color: Colors.redAccent, fontSize: 13), textAlign: TextAlign.center),
+                        Text(_errorMessage!, style: TextStyle(color: AppColors.error, fontSize: 13), textAlign: TextAlign.center),
                         const SizedBox(height: 12),
                       ],
                       SizedBox(
@@ -187,12 +187,12 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
                       const SizedBox(height: 26),
                       Row(
                         children: [
-                          const Expanded(child: Divider(color: AppColors.border)),
+                          Expanded(child: Divider(color: AppColors.border)),
                           Padding(
                             padding: const EdgeInsets.symmetric(horizontal: 12),
                             child: Text('Or continue with', style: Theme.of(context).textTheme.bodyMedium),
                           ),
-                          const Expanded(child: Divider(color: AppColors.border)),
+                          Expanded(child: Divider(color: AppColors.border)),
                         ],
                       ),
                       const SizedBox(height: 16),

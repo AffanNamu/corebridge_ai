@@ -12,7 +12,7 @@ void main() {
   });
 
   test('an item knows what was made from it and what is out of date', () {
-    final a = AroAsset.fromMap({
+    final a = AroAsset.fromMap(const {
       'id': 'l1', 'kind': 'text', 'title': 'Dawn Over Kano', 'current_version': 2, 'updated_at': '2026-11-29T10:00:00Z',
       'meta': {'document_kind': 'lyrics'},
       'used_by': [
@@ -23,7 +23,7 @@ void main() {
     expect(a.isLyrics, isTrue);
     expect(a.usedBy, hasLength(2));
     expect(a.staleCount, 1);
-    expect(AroAsset.fromMap({'id': 'x', 'kind': 'text', 'title': 't', 'updated_at': null}).staleCount, 0);
+    expect(AroAsset.fromMap(const {'id': 'x', 'kind': 'text', 'title': 't', 'updated_at': null}).staleCount, 0);
   });
 
   testWidgets('Music Studio offers the free Release Kit and says what is coming later', (tester) async {

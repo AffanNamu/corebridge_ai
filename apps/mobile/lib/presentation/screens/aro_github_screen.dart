@@ -162,7 +162,7 @@ class _AroGitHubScreenState extends ConsumerState<AroGitHubScreen> {
       body: ListView(
         padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
         children: [
-          const Text(
+          Text(
             'Write @aro in an issue or pull request, and ARO answers, reviews or fixes it, then replies there. '
             'It runs on your repository\'s own GitHub runner and uses your ARO plan.',
             style: TextStyle(color: AppColors.textSecondary, height: 1.4),
@@ -171,7 +171,7 @@ class _AroGitHubScreenState extends ConsumerState<AroGitHubScreen> {
           _step(1, 'Make an API key', 'Then save it in your repository as the secret ARO_API_KEY.'),
           const SizedBox(height: 8),
           if (_error != null)
-            Text(_error!, style: const TextStyle(color: AppColors.warning))
+            Text(_error!, style: TextStyle(color: AppColors.warning))
           else if (_keys == null)
             const Padding(padding: EdgeInsets.all(12), child: Center(child: CircularProgressIndicator()))
           else
@@ -179,7 +179,7 @@ class _AroGitHubScreenState extends ConsumerState<AroGitHubScreen> {
               Card(
                 color: AppColors.surface,
                 child: ListTile(
-                  leading: const Icon(Icons.key_rounded, color: AppColors.accentViolet),
+                  leading: Icon(Icons.key_rounded, color: AppColors.accentText),
                   title: Text(k.name),
                   subtitle: Text('${k.prefix}…  ·  made ${k.createdAt == null ? '' : date.format(k.createdAt!)}'
                       '${k.lastUsedAt == null ? '  ·  never used' : '  ·  last used ${date.format(k.lastUsedAt!)}'}'),
@@ -200,7 +200,7 @@ class _AroGitHubScreenState extends ConsumerState<AroGitHubScreen> {
           Container(
             padding: const EdgeInsets.all(12),
             decoration: BoxDecoration(color: AppColors.surface, borderRadius: BorderRadius.circular(12), border: Border.all(color: AppColors.border)),
-            child: SelectableText(aroWorkflowYaml, style: const TextStyle(fontFamily: 'monospace', fontSize: 12, height: 1.35)),
+            child: const SelectableText(aroWorkflowYaml, style: TextStyle(fontFamily: 'monospace', fontSize: 12, height: 1.35)),
           ),
           Align(
             alignment: Alignment.centerLeft,
@@ -214,7 +214,7 @@ class _AroGitHubScreenState extends ConsumerState<AroGitHubScreen> {
             ),
           ),
           const SizedBox(height: 8),
-          const Text(
+          Text(
             'Also turn on Settings → Actions → General → "Allow GitHub Actions to create and approve pull requests", '
             'so ARO can open its pull request.',
             style: TextStyle(color: AppColors.textMuted, fontSize: 13, height: 1.4),
@@ -222,7 +222,7 @@ class _AroGitHubScreenState extends ConsumerState<AroGitHubScreen> {
           const SizedBox(height: 24),
           _step(3, 'Mention @aro', 'For example: "@aro fix the crash when the cart is empty" or "@aro review this".'),
           const SizedBox(height: 8),
-          const Text(
+          Text(
             '• Only the owner, members and collaborators can call ARO, so strangers can\'t spend your plan.\n'
             '• ARO works on a branch and opens a pull request; on a pull request it adds commits to that branch.\n'
             '• It never pushes to your main branch and never changes workflow or secret files.\n'
@@ -237,14 +237,14 @@ class _AroGitHubScreenState extends ConsumerState<AroGitHubScreen> {
   Widget _step(int n, String title, String subtitle) => Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          CircleAvatar(radius: 13, backgroundColor: AppColors.accentPurple, child: Text('$n', style: const TextStyle(fontSize: 13, color: Colors.white))),
+          CircleAvatar(radius: 13, backgroundColor: AppColors.accentStrong, child: Text('$n', style: TextStyle(fontSize: 13, color: AppColors.onAccent))),
           const SizedBox(width: 10),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(title, style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 16)),
-                Text(subtitle, style: const TextStyle(color: AppColors.textMuted, fontSize: 13)),
+                Text(subtitle, style: TextStyle(color: AppColors.textMuted, fontSize: 13)),
               ],
             ),
           ),

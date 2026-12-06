@@ -33,7 +33,7 @@ class ModelPickerChip extends ConsumerWidget {
                         Text(option.label),
                         if (option.supportsThinking) ...[
                           const SizedBox(width: 6),
-                          const Icon(Icons.psychology_outlined, size: 14, color: AppColors.accentBlue),
+                          Icon(Icons.psychology_outlined, size: 14, color: AppColors.accentText),
                         ],
                       ],
                     ),
@@ -44,10 +44,10 @@ class ModelPickerChip extends ConsumerWidget {
             children: [
               Text(
                 selected.label,
-                style: const TextStyle(color: AppColors.textSecondary, fontSize: 13, fontWeight: FontWeight.w500),
+                style: TextStyle(color: AppColors.textSecondary, fontSize: 13, fontWeight: FontWeight.w500),
               ),
               const SizedBox(width: 2),
-              const Icon(Icons.keyboard_arrow_down_rounded, size: 16, color: AppColors.textMuted),
+              Icon(Icons.keyboard_arrow_down_rounded, size: 16, color: AppColors.textMuted),
             ],
           ),
         ),
@@ -59,19 +59,19 @@ class ModelPickerChip extends ConsumerWidget {
             child: Container(
               padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
               decoration: BoxDecoration(
-                color: thinkingEnabled ? AppColors.accentBlue.withValues(alpha: 0.15) : Colors.transparent,
+                color: thinkingEnabled ? AppColors.accent.withValues(alpha: 0.15) : Colors.transparent,
                 borderRadius: BorderRadius.circular(14),
               ),
               child: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  Icon(Icons.psychology_outlined, size: 14, color: thinkingEnabled ? AppColors.accentBlue : AppColors.textMuted),
+                  Icon(Icons.psychology_outlined, size: 14, color: thinkingEnabled ? AppColors.accentText : AppColors.textMuted),
                   const SizedBox(width: 4),
                   Text(
                     'Thinking',
                     style: TextStyle(
                       fontSize: 12,
-                      color: thinkingEnabled ? AppColors.accentBlue : AppColors.textMuted,
+                      color: thinkingEnabled ? AppColors.accentText : AppColors.textMuted,
                       fontWeight: thinkingEnabled ? FontWeight.w600 : FontWeight.w400,
                     ),
                   ),
@@ -121,7 +121,7 @@ class _ChatModeChip extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final mode = ref.watch(chatModeProvider);
     final active = mode != null && chatModes.containsKey(mode);
-    final color = active ? AppColors.accentBlue : AppColors.textMuted;
+    final color = active ? AppColors.accentText : AppColors.textMuted;
     return PopupMenuButton<String>(
       tooltip: 'How ARO answers',
       color: AppColors.surfaceRaised,
@@ -135,7 +135,7 @@ class _ChatModeChip extends ConsumerWidget {
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
         decoration: BoxDecoration(
-          color: active ? AppColors.accentBlue.withValues(alpha: 0.15) : Colors.transparent,
+          color: active ? AppColors.accent.withValues(alpha: 0.15) : Colors.transparent,
           borderRadius: BorderRadius.circular(14),
         ),
         child: Row(
@@ -153,7 +153,7 @@ class _ChatModeChip extends ConsumerWidget {
 
   static Widget _modeRow(String title, String subtitle, bool selected) => Row(
         children: [
-          Icon(selected ? Icons.radio_button_checked : Icons.radio_button_unchecked, size: 18, color: selected ? AppColors.accentBlue : AppColors.textMuted),
+          Icon(selected ? Icons.radio_button_checked : Icons.radio_button_unchecked, size: 18, color: selected ? AppColors.accentText : AppColors.textMuted),
           const SizedBox(width: 10),
           Expanded(
             child: Column(
@@ -161,7 +161,7 @@ class _ChatModeChip extends ConsumerWidget {
               mainAxisSize: MainAxisSize.min,
               children: [
                 Text(title, style: const TextStyle(fontWeight: FontWeight.w600)),
-                Text(subtitle, style: const TextStyle(fontSize: 12, color: AppColors.textMuted)),
+                Text(subtitle, style: TextStyle(fontSize: 12, color: AppColors.textMuted)),
               ],
             ),
           ),
@@ -180,7 +180,7 @@ class _ToggleChip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final color = enabled ? AppColors.accentBlue : AppColors.textMuted;
+    final color = enabled ? AppColors.accentText : AppColors.textMuted;
     return Tooltip(
       message: tooltip,
       child: InkWell(
@@ -189,7 +189,7 @@ class _ToggleChip extends StatelessWidget {
         child: Container(
           padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
           decoration: BoxDecoration(
-            color: enabled ? AppColors.accentBlue.withValues(alpha: 0.15) : Colors.transparent,
+            color: enabled ? AppColors.accent.withValues(alpha: 0.15) : Colors.transparent,
             borderRadius: BorderRadius.circular(14),
           ),
           child: Row(

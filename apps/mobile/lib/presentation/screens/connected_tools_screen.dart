@@ -95,29 +95,29 @@ class _ConnectedToolsScreenState extends ConsumerState<ConnectedToolsScreen> {
       body: ListView(
         padding: const EdgeInsets.fromLTRB(16, 8, 16, 96),
         children: [
-          const Text(
+          Text(
             'Connect your own tools to ARO Code with an MCP server address (for example Notion, Linear, Sentry, a database '
             'or your own API). ARO can then look things up there and, after asking you, make changes.',
             style: TextStyle(color: AppColors.textSecondary, height: 1.4),
           ),
           const SizedBox(height: 6),
-          const Text(
+          Text(
             'Only connect servers you trust. Servers that need an OAuth sign-in in the browser aren\'t supported yet; use a token.',
             style: TextStyle(color: AppColors.textMuted, fontSize: 13, height: 1.4),
           ),
           const SizedBox(height: 16),
           if (_error != null)
-            Text(_error!, style: const TextStyle(color: AppColors.warning))
+            Text(_error!, style: TextStyle(color: AppColors.warning))
           else if (servers == null)
             const Center(child: Padding(padding: EdgeInsets.all(24), child: CircularProgressIndicator()))
           else if (servers.isEmpty)
-            const Padding(padding: EdgeInsets.symmetric(vertical: 24), child: Center(child: Text('No tools connected yet.', style: TextStyle(color: AppColors.textMuted))))
+            Padding(padding: const EdgeInsets.symmetric(vertical: 24), child: Center(child: Text('No tools connected yet.', style: TextStyle(color: AppColors.textMuted))))
           else
             for (final s in servers)
               Card(
                 color: AppColors.surface,
                 child: ListTile(
-                  leading: const Icon(Icons.extension_outlined, color: AppColors.accentViolet),
+                  leading: Icon(Icons.extension_outlined, color: AppColors.accentText),
                   title: Text(s.name),
                   subtitle: Text('${Uri.tryParse(s.url)?.host ?? s.url}${s.token.isNotEmpty ? '  ·  token saved' : ''}'),
                   onTap: () => _edit(s),
@@ -128,7 +128,7 @@ class _ConnectedToolsScreenState extends ConsumerState<ConnectedToolsScreen> {
                 ),
               ),
           if (servers != null && servers.length >= maxServers)
-            const Padding(padding: EdgeInsets.only(top: 8), child: Text('You can connect up to 3 tools.', style: TextStyle(color: AppColors.textMuted))),
+            Padding(padding: const EdgeInsets.only(top: 8), child: Text('You can connect up to 3 tools.', style: TextStyle(color: AppColors.textMuted))),
         ],
       ),
     );
@@ -193,13 +193,13 @@ class _ServerDialogState extends State<_ServerDialog> {
               TextField(controller: _header, decoration: const InputDecoration(labelText: 'Auth header (optional)')),
               TextField(controller: _token, obscureText: true, decoration: const InputDecoration(labelText: 'Token (optional)', helperText: 'Saved only in your account.')),
               const SizedBox(height: 12),
-              if (_error != null) Text(_error!, style: const TextStyle(color: AppColors.warning)),
+              if (_error != null) Text(_error!, style: TextStyle(color: AppColors.warning)),
               if (tools != null) ...[
                 Text('Connected: ${tools.length} tool${tools.length == 1 ? '' : 's'}', style: const TextStyle(fontWeight: FontWeight.w600)),
                 for (final t in tools.take(16))
                   Padding(
                     padding: const EdgeInsets.only(top: 4),
-                    child: Text('• ${t.name}${t.readOnly ? '  (reads only)' : '  (asks before use)'}', style: const TextStyle(fontSize: 13, color: AppColors.textSecondary)),
+                    child: Text('• ${t.name}${t.readOnly ? '  (reads only)' : '  (asks before use)'}', style: TextStyle(fontSize: 13, color: AppColors.textSecondary)),
                   ),
               ],
             ],

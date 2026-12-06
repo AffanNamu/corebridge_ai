@@ -53,7 +53,7 @@ class _PlanScreenState extends ConsumerState<PlanScreen> {
       body: _error != null
           ? _ErrorView(message: _error!, onRetry: _load)
           : data == null
-              ? const Center(child: CircularProgressIndicator(color: AppColors.accentBlue))
+              ? Center(child: CircularProgressIndicator(color: AppColors.accentText))
               : RefreshIndicator(onRefresh: _load, child: _buildBody(data)),
     );
   }
@@ -77,7 +77,7 @@ class _PlanScreenState extends ConsumerState<PlanScreen> {
                 height: 44,
                 decoration: BoxDecoration(gradient: AppColors.brandGradient, borderRadius: BorderRadius.circular(AppRadii.md)),
                 alignment: Alignment.center,
-                child: const Icon(Icons.workspace_premium_outlined, color: Colors.white),
+                child: Icon(Icons.workspace_premium_outlined, color: AppColors.onAccent),
               ),
               const SizedBox(width: 12),
               Expanded(
@@ -119,7 +119,7 @@ class _PlanScreenState extends ConsumerState<PlanScreen> {
         ],
         const SizedBox(height: 16),
         _card(
-          child: const Text(
+          child: Text(
             'In-app payments are coming soon. To upgrade now, contact the ARO AI team — your plan is applied to your account right away.',
             style: TextStyle(color: AppColors.textSecondary),
           ),
@@ -158,7 +158,7 @@ class _PlanScreenState extends ConsumerState<PlanScreen> {
             Row(
               children: [
                 Expanded(
-                  child: Text(model['name'] as String, style: const TextStyle(color: AppColors.textPrimary, fontWeight: FontWeight.w600)),
+                  child: Text(model['name'] as String, style: TextStyle(color: AppColors.textPrimary, fontWeight: FontWeight.w600)),
                 ),
                 _StatusChip(status: status),
               ],
@@ -175,7 +175,7 @@ class _PlanScreenState extends ConsumerState<PlanScreen> {
                   value: progress.clamp(0, 1).toDouble(),
                   minHeight: 5,
                   backgroundColor: AppColors.border,
-                  color: progress >= 1 ? Colors.orangeAccent : AppColors.accentBlue,
+                  color: progress >= 1 ? AppColors.warning : AppColors.accentText,
                 ),
               ),
             ],
@@ -192,8 +192,8 @@ class _PlanScreenState extends ConsumerState<PlanScreen> {
         scrollDirection: Axis.horizontal,
         child: DataTable(
           columnSpacing: 18,
-          headingTextStyle: const TextStyle(color: AppColors.textPrimary, fontWeight: FontWeight.w600),
-          dataTextStyle: const TextStyle(color: AppColors.textSecondary, fontSize: 13),
+          headingTextStyle: TextStyle(color: AppColors.textPrimary, fontWeight: FontWeight.w600),
+          dataTextStyle: TextStyle(color: AppColors.textSecondary, fontSize: 13),
           columns: [
             const DataColumn(label: Text('Per day')),
             ...plans.map((p) => DataColumn(
@@ -230,12 +230,12 @@ class _PlanScreenState extends ConsumerState<PlanScreen> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(title, style: const TextStyle(color: AppColors.textPrimary, fontWeight: FontWeight.w600)),
+                  Text(title, style: TextStyle(color: AppColors.textPrimary, fontWeight: FontWeight.w600)),
                   Text(subtitle, style: Theme.of(context).textTheme.labelSmall),
                 ],
               ),
             ),
-            Text(_money(item), style: const TextStyle(color: AppColors.textPrimary)),
+            Text(_money(item), style: TextStyle(color: AppColors.textPrimary)),
           ],
         ),
       ),
@@ -274,9 +274,9 @@ class _StatusChip extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final (label, color) = switch (status) {
-      'live' => ('Live', Colors.greenAccent),
-      'preview' => ('Preview', AppColors.accentBlue),
-      'disabled' => ('Off', Colors.redAccent),
+      'live' => ('Live', AppColors.success),
+      'preview' => ('Preview', AppColors.accentText),
+      'disabled' => ('Off', AppColors.error),
       _ => ('Coming soon', AppColors.textMuted),
     };
     return Container(

@@ -84,9 +84,9 @@ class AppShell extends ConsumerWidget {
           child: ListTile(
             dense: true,
             shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(AppRadii.md)),
-            leading: Icon(item.icon, size: 20, color: selected ? Colors.white : AppColors.textSecondary),
+            leading: Icon(item.icon, size: 20, color: selected ? AppColors.onAccent : AppColors.textSecondary),
             title: Text(item.label,
-                style: TextStyle(color: selected ? Colors.white : AppColors.textPrimary, fontWeight: selected ? FontWeight.w600 : FontWeight.w400)),
+                style: TextStyle(color: selected ? AppColors.onAccent : AppColors.textPrimary, fontWeight: selected ? FontWeight.w600 : FontWeight.w400)),
             onTap: () {
               if (inDrawer) Navigator.of(context).pop();
               _go(context, ref, item);
@@ -98,12 +98,12 @@ class AppShell extends ConsumerWidget {
 
     Widget header(String text) => Padding(
           padding: const EdgeInsets.fromLTRB(24, 16, 16, 6),
-          child: Text(text.toUpperCase(), style: const TextStyle(color: AppColors.textMuted, fontSize: 11, fontWeight: FontWeight.w700, letterSpacing: 0.8)),
+          child: Text(text.toUpperCase(), style: TextStyle(color: AppColors.textMuted, fontSize: 11, fontWeight: FontWeight.w700, letterSpacing: 0.8)),
         );
 
     return Container(
-      decoration: const BoxDecoration(
-        gradient: LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter, colors: [Color(0xFF15122E), AppColors.canvas]),
+      decoration: BoxDecoration(
+        gradient: LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter, colors: [AppColors.canvasAlt, AppColors.canvas]),
       ),
       child: SafeArea(
         child: Column(
@@ -115,7 +115,7 @@ class AppShell extends ConsumerWidget {
                   const AroLogo(size: 28),
                   const Spacer(),
                   if (inDrawer)
-                    IconButton(icon: const Icon(Icons.close_rounded, color: AppColors.textMuted), onPressed: () => Navigator.of(context).pop()),
+                    IconButton(icon: Icon(Icons.close_rounded, color: AppColors.textMuted), onPressed: () => Navigator.of(context).pop()),
                 ],
               ),
             ),
@@ -131,8 +131,8 @@ class AppShell extends ConsumerWidget {
                         dense: true,
                         visualDensity: VisualDensity.compact,
                         leading: StudioIcon(studio: s, size: 20),
-                        title: Text(s.name, style: const TextStyle(color: AppColors.textSecondary, fontSize: 13)),
-                        trailing: s.isLive ? null : const Text('Soon', style: TextStyle(color: AppColors.textMuted, fontSize: 11)),
+                        title: Text(s.name, style: TextStyle(color: AppColors.textSecondary, fontSize: 13)),
+                        trailing: s.isLive ? null : Text('Soon', style: TextStyle(color: AppColors.textMuted, fontSize: 11)),
                         onTap: () {
                           if (inDrawer) Navigator.of(context).pop();
                           openStudio(context, ref, s);
@@ -157,9 +157,9 @@ class AppShell extends ConsumerWidget {
                     _Avatar(email: email),
                     const SizedBox(width: 10),
                     Expanded(
-                      child: Text(email, style: const TextStyle(color: AppColors.textPrimary, fontWeight: FontWeight.w600), overflow: TextOverflow.ellipsis),
+                      child: Text(email, style: TextStyle(color: AppColors.textPrimary, fontWeight: FontWeight.w600), overflow: TextOverflow.ellipsis),
                     ),
-                    const Icon(Icons.keyboard_arrow_down_rounded, color: AppColors.textMuted),
+                    Icon(Icons.keyboard_arrow_down_rounded, color: AppColors.textMuted),
                   ],
                 ),
               ),
@@ -181,7 +181,7 @@ class AppShell extends ConsumerWidget {
           children: [
             for (final item in account)
               ListTile(
-                leading: Icon(item.icon, color: AppColors.accentViolet),
+                leading: Icon(item.icon, color: AppColors.accentText),
                 title: Text(item.label),
                 onTap: () {
                   Navigator.pop(sheetContext);
@@ -189,7 +189,7 @@ class AppShell extends ConsumerWidget {
                 },
               ),
             ListTile(
-              leading: const Icon(Icons.logout_rounded, color: Colors.redAccent),
+              leading: Icon(Icons.logout_rounded, color: AppColors.error),
               title: const Text('Sign out'),
               onTap: () {
                 Navigator.pop(sheetContext);
@@ -253,9 +253,9 @@ class _Avatar extends StatelessWidget {
     return Container(
       width: 36,
       height: 36,
-      decoration: const BoxDecoration(gradient: AppColors.brandGradient, shape: BoxShape.circle),
+      decoration: BoxDecoration(gradient: AppColors.brandGradient, shape: BoxShape.circle),
       alignment: Alignment.center,
-      child: Text(email.isNotEmpty ? email[0].toUpperCase() : '?', style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700)),
+      child: Text(email.isNotEmpty ? email[0].toUpperCase() : '?', style: TextStyle(color: AppColors.onAccent, fontWeight: FontWeight.w700)),
     );
   }
 }
@@ -277,7 +277,7 @@ class AroTopBar extends ConsumerWidget {
           children: [
             if (!isWide)
               IconButton(
-                icon: const Icon(Icons.menu_rounded, color: AppColors.textPrimary),
+                icon: Icon(Icons.menu_rounded, color: AppColors.textPrimary),
                 tooltip: 'Menu',
                 onPressed: () => ref.read(scaffoldKeyProvider).currentState?.openDrawer(),
               )

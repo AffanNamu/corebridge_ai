@@ -43,9 +43,9 @@ class ScreenshotStrip extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(children: [
-            const Icon(Icons.photo_library_outlined, size: 16, color: AppColors.accentCyan),
+            Icon(Icons.photo_library_outlined, size: 16, color: AppColors.accentText),
             const SizedBox(width: 8),
-            Expanded(child: Text(item.text, style: const TextStyle(color: AppColors.textSecondary, fontSize: 13))),
+            Expanded(child: Text(item.text, style: TextStyle(color: AppColors.textSecondary, fontSize: 13))),
           ]),
           const SizedBox(height: 6),
           SizedBox(
@@ -77,7 +77,7 @@ class ScreenshotStrip extends StatelessWidget {
                     const SizedBox(height: 3),
                     SizedBox(
                       width: s.view == 'phone' ? 62 : 200,
-                      child: Text(s.label, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: AppColors.textMuted, fontSize: 11)),
+                      child: Text(s.label, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: AppColors.textMuted, fontSize: 11)),
                     ),
                   ]),
                 );
@@ -145,7 +145,7 @@ class _Expired extends StatelessWidget {
           child: Text(
             compact ? 'Expired' : 'This screenshot is no longer available (screenshots are kept for 7 days).',
             textAlign: TextAlign.center,
-            style: const TextStyle(color: AppColors.textMuted, fontSize: 12),
+            style: TextStyle(color: AppColors.textMuted, fontSize: 12),
           ),
         ),
       );

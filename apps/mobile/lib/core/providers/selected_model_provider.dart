@@ -23,7 +23,7 @@ class AiModelOption {
   bool get isAro => provider == 'aro';
 }
 
-final availableModels = const <AiModelOption>[
+const availableModels = <AiModelOption>[
   // ARO, developed by ARO Group. "ARO 1.5 (Auto)" is first, so new users get
   // the central router: it picks the right ARO 1.5 capability for each request.
   AiModelOption(provider: 'aro', label: 'ARO 1.5 (Auto)', aroModel: 'auto', supportsThinking: true, supportsVision: true),

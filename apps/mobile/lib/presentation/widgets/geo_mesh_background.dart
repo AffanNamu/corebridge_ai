@@ -17,14 +17,14 @@ class GeoMeshBackground extends StatelessWidget {
           Positioned(
             top: -80,
             left: -60,
-            child: _glow(220, AppColors.accentBlue.withValues(alpha: 0.10)),
+            child: _glow(220, AppColors.accent.withValues(alpha: AppColors.isDark ? 0.08 : 0.07)),
           ),
           Positioned(
             bottom: -100,
             right: -80,
-            child: _glow(280, AppColors.accentViolet.withValues(alpha: 0.14)),
+            child: _glow(280, AppColors.accentAlt.withValues(alpha: AppColors.isDark ? 0.10 : 0.06)),
           ),
-          CustomPaint(painter: _MeshPainter(), size: Size.infinite),
+          CustomPaint(painter: _MeshPainter(AppColors.accent, AppColors.isDark ? 1 : 0.6), size: Size.infinite),
         ],
       ),
     );
@@ -40,17 +40,20 @@ class GeoMeshBackground extends StatelessWidget {
 }
 
 class _MeshPainter extends CustomPainter {
-  static final _random = Random(42); // fixed seed — consistent look every build
+  final Color color;
+  final double strength;
+  _MeshPainter(this.color, this.strength);
 
   @override
   void paint(Canvas canvas, Size size) {
+    final random = Random(42); // fixed seed — the same mesh every paint
     final paint = Paint()
-      ..color = AppColors.accentBlue.withValues(alpha: 0.08)
+      ..color = color.withValues(alpha: 0.07 * strength)
       ..strokeWidth = 0.8
       ..style = PaintingStyle.stroke;
 
     final points = List.generate(18, (_) {
-      return Offset(_random.nextDouble() * size.width, _random.nextDouble() * size.height);
+      return Offset(random.nextDouble() * size.width, random.nextDouble() * size.height);
     });
 
     for (var i = 0; i < points.length; i++) {
@@ -62,12 +65,12 @@ class _MeshPainter extends CustomPainter {
       }
     }
 
-    final dotPaint = Paint()..color = AppColors.accentViolet.withValues(alpha: 0.25);
+    final dotPaint = Paint()..color = color.withValues(alpha: 0.22 * strength);
     for (final p in points) {
       canvas.drawCircle(p, 1.5, dotPaint);
     }
   }
 
   @override
-  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
+  bool shouldRepaint(covariant _MeshPainter old) => old.color != color || old.strength != strength;
 }

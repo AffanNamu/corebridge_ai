@@ -27,7 +27,7 @@ class FilesScreen extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final ownerId = ref.watch(firebaseServiceProvider).currentUserId;
     if (ownerId == null) {
-      return const Scaffold(
+      return Scaffold(
         backgroundColor: AppColors.canvas,
         body: Center(child: Text('Not signed in.', style: TextStyle(color: AppColors.textPrimary))),
       );
@@ -42,7 +42,7 @@ class FilesScreen extends ConsumerWidget {
         stream: filesStream,
         builder: (context, snapshot) {
           if (!snapshot.hasData) {
-            return const Center(child: CircularProgressIndicator(color: AppColors.accentBlue));
+            return Center(child: CircularProgressIndicator(color: AppColors.accentText));
           }
 
           final allFiles = snapshot.data!;
@@ -104,14 +104,14 @@ class FilesScreen extends ConsumerWidget {
             Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const Text('Files', style: TextStyle(color: Colors.white, fontSize: 28, fontWeight: FontWeight.bold)),
+                Text('Files', style: TextStyle(color: AppColors.textPrimary, fontSize: 28, fontWeight: FontWeight.bold)),
                 const SizedBox(height: 4),
                 Text('Store, organize and access your files in one place.', style: TextStyle(color: AppColors.textMuted, fontSize: 14)),
               ],
             ),
             Container(
               decoration: BoxDecoration(
-                color: AppColors.accentBlue,
+                color: AppColors.accentStrong,
                 borderRadius: BorderRadius.circular(8),
               ),
               child: Material(
@@ -119,15 +119,15 @@ class FilesScreen extends ConsumerWidget {
                 child: InkWell(
                   onTap: () => _pickAndUpload(ref, ownerId),
                   borderRadius: BorderRadius.circular(8),
-                  child: const Padding(
-                    padding: EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
                     child: Row(
                       children: [
-                        Icon(Icons.add_rounded, color: Colors.white, size: 20),
-                        SizedBox(width: 8),
-                        Text('Upload Files', style: TextStyle(color: Colors.white, fontWeight: FontWeight.w600)),
-                        SizedBox(width: 4),
-                        Icon(Icons.keyboard_arrow_down_rounded, color: Colors.white, size: 20),
+                        Icon(Icons.add_rounded, color: AppColors.onAccent, size: 20),
+                        const SizedBox(width: 8),
+                        Text('Upload Files', style: TextStyle(color: AppColors.onAccent, fontWeight: FontWeight.w600)),
+                        const SizedBox(width: 4),
+                        Icon(Icons.keyboard_arrow_down_rounded, color: AppColors.onAccent, size: 20),
                       ],
                     ),
                   ),
@@ -155,10 +155,10 @@ class FilesScreen extends ConsumerWidget {
                   border: Border.all(color: AppColors.border),
                 ),
                 padding: const EdgeInsets.symmetric(horizontal: 16),
-                child: const Row(
+                child: Row(
                   children: [
                     Icon(Icons.search_rounded, color: AppColors.textMuted, size: 20),
-                    SizedBox(width: 12),
+                    const SizedBox(width: 12),
                     Expanded(
                       child: TextField(
                         style: TextStyle(color: AppColors.textPrimary),
@@ -184,7 +184,7 @@ class FilesScreen extends ConsumerWidget {
                 border: Border.all(color: AppColors.border),
               ),
               child: IconButton(
-                icon: const Icon(Icons.filter_alt_outlined, color: AppColors.textSecondary, size: 20),
+                icon: Icon(Icons.filter_alt_outlined, color: AppColors.textSecondary, size: 20),
                 onPressed: () {},
               ),
             ),
@@ -194,14 +194,14 @@ class FilesScreen extends ConsumerWidget {
               child: Row(
                 children: [
                   IconButton(
-                    icon: const Icon(Icons.grid_view_rounded, color: AppColors.accentBlue, size: 18),
+                    icon: Icon(Icons.grid_view_rounded, color: AppColors.accentText, size: 18),
                     onPressed: () {},
                     constraints: const BoxConstraints(minWidth: 40, minHeight: 48),
                     padding: EdgeInsets.zero,
                   ),
                   Container(width: 1, height: 24, color: AppColors.border),
                   IconButton(
-                    icon: const Icon(Icons.format_list_bulleted_rounded, color: AppColors.textMuted, size: 18),
+                    icon: Icon(Icons.format_list_bulleted_rounded, color: AppColors.textMuted, size: 18),
                     onPressed: () {},
                     constraints: const BoxConstraints(minWidth: 40, minHeight: 48),
                     padding: EdgeInsets.zero,
@@ -227,15 +227,15 @@ class FilesScreen extends ConsumerWidget {
         padding: const EdgeInsets.fromLTRB(24, 24, 24, 24),
         child: Row(
           children: [
-            _statCard(icon: Icons.insert_drive_file, iconColor: Colors.blueAccent, value: files.length.toString(), label: 'Total Files', sub: 'Across all folders'),
+            _statCard(icon: Icons.insert_drive_file, iconColor: AppColors.category(0), value: files.length.toString(), label: 'Total Files', sub: 'Across all folders'),
             const SizedBox(width: 16),
-            _statCard(icon: Icons.storage_rounded, iconColor: Colors.greenAccent, value: '${(totalStorageMB / 1024).toStringAsFixed(2)} GB', label: 'Total Storage', sub: 'Used of unlimited'),
+            _statCard(icon: Icons.storage_rounded, iconColor: AppColors.category(1), value: '${(totalStorageMB / 1024).toStringAsFixed(2)} GB', label: 'Total Storage', sub: 'Used of unlimited'),
             const SizedBox(width: 16),
-            _statCard(icon: Icons.image_outlined, iconColor: Colors.purpleAccent, value: imageCount.toString(), label: 'Images', sub: 'JPG, PNG, GIF, SVG'),
+            _statCard(icon: Icons.image_outlined, iconColor: AppColors.category(2), value: imageCount.toString(), label: 'Images', sub: 'JPG, PNG, GIF, SVG'),
             const SizedBox(width: 16),
-            _statCard(icon: Icons.description_outlined, iconColor: Colors.redAccent, value: docCount.toString(), label: 'Documents', sub: 'PDF, DOCX, TXT, etc.'),
+            _statCard(icon: Icons.description_outlined, iconColor: AppColors.category(3), value: docCount.toString(), label: 'Documents', sub: 'PDF, DOCX, TXT, etc.'),
             const SizedBox(width: 16),
-            _statCard(icon: Icons.code_rounded, iconColor: Colors.orangeAccent, value: codeCount.toString(), label: 'Code Files', sub: 'JS, PY, TS, JSON, etc.'),
+            _statCard(icon: Icons.code_rounded, iconColor: AppColors.warning, value: codeCount.toString(), label: 'Code Files', sub: 'JS, PY, TS, JSON, etc.'),
           ],
         ),
       ),
@@ -260,11 +260,11 @@ class FilesScreen extends ConsumerWidget {
             child: Icon(icon, color: iconColor, size: 20),
           ),
           const SizedBox(height: 16),
-          Text(value, style: const TextStyle(color: Colors.white, fontSize: 24, fontWeight: FontWeight.bold)),
+          Text(value, style: TextStyle(color: AppColors.textPrimary, fontSize: 24, fontWeight: FontWeight.bold)),
           const SizedBox(height: 4),
-          Text(label, style: const TextStyle(color: AppColors.textPrimary, fontSize: 13, fontWeight: FontWeight.w500)),
+          Text(label, style: TextStyle(color: AppColors.textPrimary, fontSize: 13, fontWeight: FontWeight.w500)),
           const SizedBox(height: 2),
-          Text(sub, style: const TextStyle(color: AppColors.textMuted, fontSize: 11)),
+          Text(sub, style: TextStyle(color: AppColors.textMuted, fontSize: 11)),
         ],
       ),
     );
@@ -277,9 +277,9 @@ class FilesScreen extends ConsumerWidget {
         Row(
           mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
-            const Text('Folders', style: TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.bold)),
+            Text('Folders', style: TextStyle(color: AppColors.textPrimary, fontSize: 18, fontWeight: FontWeight.bold)),
             IconButton(
-              icon: const Icon(Icons.add_rounded, color: AppColors.textMuted, size: 20),
+              icon: Icon(Icons.add_rounded, color: AppColors.textMuted, size: 20),
               onPressed: () {},
             )
           ],
@@ -299,7 +299,7 @@ class FilesScreen extends ConsumerWidget {
           onPressed: () {},
           icon: const Icon(Icons.add_rounded, size: 18),
           label: const Text('New Folder'),
-          style: TextButton.styleFrom(foregroundColor: AppColors.accentBlue),
+          style: TextButton.styleFrom(foregroundColor: AppColors.accentText),
         )
       ],
     );
@@ -313,19 +313,19 @@ class FilesScreen extends ConsumerWidget {
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
         decoration: BoxDecoration(
-          color: isSelected ? AppColors.accentBlue.withValues(alpha: 0.1) : Colors.transparent,
+          color: isSelected ? AppColors.accent.withValues(alpha: 0.1) : Colors.transparent,
           borderRadius: BorderRadius.circular(8),
-          border: isSelected ? Border.all(color: AppColors.accentBlue.withValues(alpha: 0.3)) : Border.all(color: Colors.transparent),
+          border: isSelected ? Border.all(color: AppColors.accent.withValues(alpha: 0.3)) : Border.all(color: Colors.transparent),
         ),
         child: Row(
           children: [
-            Icon(icon, color: isSelected ? AppColors.accentBlue : AppColors.textSecondary, size: 18),
+            Icon(icon, color: isSelected ? AppColors.accentText : AppColors.textSecondary, size: 18),
             const SizedBox(width: 12),
             Expanded(
               child: Text(
                 label,
                 style: TextStyle(
-                  color: isSelected ? AppColors.accentBlue : AppColors.textPrimary,
+                  color: isSelected ? AppColors.accentText : AppColors.textPrimary,
                   fontWeight: isSelected ? FontWeight.w600 : FontWeight.normal,
                   fontSize: 14,
                 ),
@@ -334,12 +334,12 @@ class FilesScreen extends ConsumerWidget {
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
               decoration: BoxDecoration(
-                color: isSelected ? AppColors.accentBlue.withValues(alpha: 0.2) : AppColors.surfaceRaised,
+                color: isSelected ? AppColors.accent.withValues(alpha: 0.2) : AppColors.surfaceRaised,
                 borderRadius: BorderRadius.circular(12),
               ),
               child: Text(
                 count.toString(),
-                style: TextStyle(color: isSelected ? AppColors.accentBlue : AppColors.textMuted, fontSize: 11, fontWeight: FontWeight.bold),
+                style: TextStyle(color: isSelected ? AppColors.accentText : AppColors.textMuted, fontSize: 11, fontWeight: FontWeight.bold),
               ),
             )
           ],
@@ -363,25 +363,25 @@ class FilesScreen extends ConsumerWidget {
             padding: const EdgeInsets.all(16),
             child: Row(
               children: [
-                Text('$activeFolder (${files.length})', style: const TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.w600)),
+                Text('$activeFolder (${files.length})', style: TextStyle(color: AppColors.textPrimary, fontSize: 16, fontWeight: FontWeight.w600)),
                 const Spacer(),
                 Container(
                   padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
                   decoration: BoxDecoration(color: AppColors.canvas, borderRadius: BorderRadius.circular(6), border: Border.all(color: AppColors.border)),
-                  child: const Row(
+                  child: Row(
                     children: [
                       Text('Sort by: Recent', style: TextStyle(color: AppColors.textSecondary, fontSize: 12)),
-                      SizedBox(width: 4),
+                      const SizedBox(width: 4),
                       Icon(Icons.keyboard_arrow_down_rounded, color: AppColors.textMuted, size: 16),
                     ],
                   ),
                 ),
                 const SizedBox(width: 12),
-                const Icon(Icons.info_outline_rounded, color: AppColors.textMuted, size: 20),
+                Icon(Icons.info_outline_rounded, color: AppColors.textMuted, size: 20),
               ],
             ),
           ),
-          const Divider(height: 1, color: AppColors.border),
+          Divider(height: 1, color: AppColors.border),
           
           // Table Columns
           Padding(
@@ -391,20 +391,20 @@ class FilesScreen extends ConsumerWidget {
                 const SizedBox(width: 8),
                 Container(width: 16, height: 16, decoration: BoxDecoration(border: Border.all(color: AppColors.textMuted), borderRadius: BorderRadius.circular(4))),
                 const SizedBox(width: 24),
-                const Expanded(flex: 4, child: Text('Name', style: TextStyle(color: AppColors.textMuted, fontSize: 13))),
-                const Expanded(flex: 2, child: Text('Type', style: TextStyle(color: AppColors.textMuted, fontSize: 13))),
-                const Expanded(flex: 2, child: Text('Size', style: TextStyle(color: AppColors.textMuted, fontSize: 13))),
-                const Expanded(flex: 3, child: Text('Modified', style: TextStyle(color: AppColors.textMuted, fontSize: 13))),
+                Expanded(flex: 4, child: Text('Name', style: TextStyle(color: AppColors.textMuted, fontSize: 13))),
+                Expanded(flex: 2, child: Text('Type', style: TextStyle(color: AppColors.textMuted, fontSize: 13))),
+                Expanded(flex: 2, child: Text('Size', style: TextStyle(color: AppColors.textMuted, fontSize: 13))),
+                Expanded(flex: 3, child: Text('Modified', style: TextStyle(color: AppColors.textMuted, fontSize: 13))),
                 const SizedBox(width: 24), // For 3 dots
               ],
             ),
           ),
-          const Divider(height: 1, color: AppColors.border),
+          Divider(height: 1, color: AppColors.border),
 
           // Empty state or List
           if (files.isEmpty)
-            const Padding(
-              padding: EdgeInsets.all(40),
+            Padding(
+              padding: const EdgeInsets.all(40),
               child: Center(child: Text('No files found.', style: TextStyle(color: AppColors.textMuted))),
             )
           else
@@ -412,18 +412,18 @@ class FilesScreen extends ConsumerWidget {
               shrinkWrap: true,
               physics: const NeverScrollableScrollPhysics(),
               itemCount: files.length,
-              separatorBuilder: (context, index) => const Divider(height: 1, color: AppColors.border),
+              separatorBuilder: (context, index) => Divider(height: 1, color: AppColors.border),
               itemBuilder: (context, index) => _buildFileRow(files[index]),
             ),
             
           // Pagination Footer (Mocked visually)
           if (files.isNotEmpty) ...[
-            const Divider(height: 1, color: AppColors.border),
+            Divider(height: 1, color: AppColors.border),
             Padding(
               padding: const EdgeInsets.all(16),
               child: Row(
                 children: [
-                  Text('Showing 1 to ${files.length} of ${files.length} files', style: const TextStyle(color: AppColors.textMuted, fontSize: 12)),
+                  Text('Showing 1 to ${files.length} of ${files.length} files', style: TextStyle(color: AppColors.textMuted, fontSize: 12)),
                   const Spacer(),
                   _paginationButton(Icons.chevron_left_rounded, false),
                   const SizedBox(width: 4),
@@ -433,7 +433,7 @@ class FilesScreen extends ConsumerWidget {
                   const SizedBox(width: 4),
                   _paginationNumber('3', false),
                   const SizedBox(width: 4),
-                  const Text('...', style: TextStyle(color: AppColors.textMuted)),
+                  Text('...', style: TextStyle(color: AppColors.textMuted)),
                   const SizedBox(width: 4),
                   _paginationNumber('25', false),
                   const SizedBox(width: 4),
@@ -477,8 +477,8 @@ class FilesScreen extends ConsumerWidget {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text(file.name, style: const TextStyle(color: AppColors.textPrimary, fontSize: 14, fontWeight: FontWeight.w500), maxLines: 1, overflow: TextOverflow.ellipsis),
-                        Text(fileGroup, style: const TextStyle(color: AppColors.textMuted, fontSize: 12)),
+                        Text(file.name, style: TextStyle(color: AppColors.textPrimary, fontSize: 14, fontWeight: FontWeight.w500), maxLines: 1, overflow: TextOverflow.ellipsis),
+                        Text(fileGroup, style: TextStyle(color: AppColors.textMuted, fontSize: 12)),
                       ],
                     ),
                   ),
@@ -502,20 +502,20 @@ class FilesScreen extends ConsumerWidget {
                 file.sizeBytes > 1024 * 1024 
                     ? '${(file.sizeBytes / (1024 * 1024)).toStringAsFixed(1)} MB' 
                     : '${(file.sizeBytes / 1024).toStringAsFixed(1)} KB', 
-                style: const TextStyle(color: AppColors.textSecondary, fontSize: 13)
+                style: TextStyle(color: AppColors.textSecondary, fontSize: 13)
               )
             ),
             Expanded(
               flex: 3, 
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
-                children: const [
+                children: [
                   Text('May 24, 2025', style: TextStyle(color: AppColors.textSecondary, fontSize: 13)),
                   Text('10:30 AM', style: TextStyle(color: AppColors.textMuted, fontSize: 11)),
                 ],
               )
             ),
-            const Icon(Icons.more_vert_rounded, color: AppColors.textMuted, size: 20),
+            Icon(Icons.more_vert_rounded, color: AppColors.textMuted, size: 20),
           ],
         ),
       ),
@@ -527,11 +527,11 @@ class FilesScreen extends ConsumerWidget {
       width: 28,
       height: 28,
       decoration: BoxDecoration(
-        color: active ? AppColors.accentBlue : Colors.transparent,
+        color: active ? AppColors.accentStrong : Colors.transparent,
         borderRadius: BorderRadius.circular(4),
         border: active ? null : Border.all(color: AppColors.border),
       ),
-      child: Icon(icon, color: active ? Colors.white : AppColors.textSecondary, size: 16),
+      child: Icon(icon, color: active ? AppColors.onAccent : AppColors.textSecondary, size: 16),
     );
   }
 
@@ -540,12 +540,12 @@ class FilesScreen extends ConsumerWidget {
       width: 28,
       height: 28,
       decoration: BoxDecoration(
-        color: active ? AppColors.accentBlue : Colors.transparent,
+        color: active ? AppColors.accentStrong : Colors.transparent,
         borderRadius: BorderRadius.circular(4),
         border: active ? null : Border.all(color: AppColors.border),
       ),
       alignment: Alignment.center,
-      child: Text(num, style: TextStyle(color: active ? Colors.white : AppColors.textSecondary, fontSize: 13, fontWeight: active ? FontWeight.bold : FontWeight.normal)),
+      child: Text(num, style: TextStyle(color: active ? AppColors.onAccent : AppColors.textSecondary, fontSize: 13, fontWeight: active ? FontWeight.bold : FontWeight.normal)),
     );
   }
 
@@ -569,14 +569,14 @@ class FilesScreen extends ConsumerWidget {
                   width: 64,
                   height: 64,
                   decoration: BoxDecoration(color: AppColors.canvas, shape: BoxShape.circle, border: Border.all(color: AppColors.border)),
-                  child: const Icon(Icons.cloud_upload_outlined, color: AppColors.accentBlue, size: 28),
+                  child: Icon(Icons.cloud_upload_outlined, color: AppColors.accentText, size: 28),
                 ),
                 const SizedBox(width: 24),
                 Expanded(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      const Text('Drag & drop files here', style: TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.bold)),
+                      Text('Drag & drop files here', style: TextStyle(color: AppColors.textPrimary, fontSize: 18, fontWeight: FontWeight.bold)),
                       const SizedBox(height: 4),
                       Text('or click to browse your files', style: TextStyle(color: AppColors.textMuted, fontSize: 14)),
                     ],
@@ -610,14 +610,14 @@ class FilesScreen extends ConsumerWidget {
 
   Color _getColorForExt(String ext) {
     switch (ext.toLowerCase()) {
-      case 'pdf': return Colors.redAccent;
-      case 'doc': case 'docx': return Colors.blueAccent;
-      case 'xls': case 'xlsx': case 'csv': return Colors.greenAccent;
-      case 'py': return Colors.indigoAccent;
-      case 'js': case 'jsx': case 'json': return Colors.orangeAccent;
-      case 'png': case 'jpg': case 'svg': return Colors.purpleAccent;
-      case 'fig': return Colors.pinkAccent;
-      default: return Colors.grey;
+      case 'pdf': return AppColors.category(3);
+      case 'doc': case 'docx': return AppColors.category(1);
+      case 'xls': case 'xlsx': case 'csv': return AppColors.category(4);
+      case 'py': return AppColors.category(0);
+      case 'js': case 'jsx': case 'json': return AppColors.category(2);
+      case 'png': case 'jpg': case 'svg': return AppColors.category(2);
+      case 'fig': return AppColors.category(3);
+      default: return AppColors.textMuted;
     }
   }
 }

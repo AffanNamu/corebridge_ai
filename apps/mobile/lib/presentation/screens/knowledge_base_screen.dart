@@ -153,34 +153,34 @@ class _KnowledgeBaseScreenState extends ConsumerState<KnowledgeBaseScreen> {
         child: ListView(
           padding: const EdgeInsets.fromLTRB(16, 12, 16, 96),
           children: [
-            const Text(
+            Text(
               'ARO searches these documents for every chat message and cites what it uses, like [K1]. '
               'Turn on "Docs only" in the chat bar to get answers only from your documents — ARO will say so '
               'instead of guessing when they don\'t cover it. Only you can see them.',
               style: TextStyle(color: AppColors.textSecondary, fontSize: 13, height: 1.4),
             ),
             const SizedBox(height: 4),
-            const Text('PDF (with a text layer), Word .docx, text, Markdown, CSV, JSON and code files, up to 10 MB.',
+            Text('PDF (with a text layer), Word .docx, text, Markdown, CSV, JSON and code files, up to 10 MB.',
                 style: TextStyle(color: AppColors.textMuted, fontSize: 12)),
             const SizedBox(height: 12),
-            if (_busy != null) ...[const LinearProgressIndicator(), const SizedBox(height: 4), Text(_busy!, style: const TextStyle(color: AppColors.textMuted))],
-            if (_error != null) Padding(padding: const EdgeInsets.all(12), child: Text(_error!, style: const TextStyle(color: Colors.redAccent))),
+            if (_busy != null) ...[const LinearProgressIndicator(), const SizedBox(height: 4), Text(_busy!, style: TextStyle(color: AppColors.textMuted))],
+            if (_error != null) Padding(padding: const EdgeInsets.all(12), child: Text(_error!, style: TextStyle(color: AppColors.error))),
             if (docs == null && _error == null) const Padding(padding: EdgeInsets.all(32), child: Center(child: CircularProgressIndicator())),
             if (docs != null && docs.isEmpty)
-              const Padding(
-                padding: EdgeInsets.all(32),
+              Padding(
+                padding: const EdgeInsets.all(32),
                 child: Center(child: Text('No documents yet. Add a file or paste text.', style: TextStyle(color: AppColors.textMuted))),
               ),
             for (final doc in docs ?? const <Map<String, dynamic>>[])
               Card(
                 color: AppColors.surface,
                 child: ListTile(
-                  leading: Icon(_icon(doc['kind'] as String?), color: AppColors.accentBlue),
+                  leading: Icon(_icon(doc['kind'] as String?), color: AppColors.accentText),
                   title: Text('${doc['title']}', maxLines: 1, overflow: TextOverflow.ellipsis),
                   subtitle: Text(
                     '${doc['chunks']} passage${doc['chunks'] == 1 ? '' : 's'} · ${((doc['chars'] as num? ?? 0) / 1000).toStringAsFixed(1)}k characters'
                     '${doc['embedded'] == true ? ' · semantic search' : ''}',
-                    style: const TextStyle(color: AppColors.textMuted, fontSize: 12),
+                    style: TextStyle(color: AppColors.textMuted, fontSize: 12),
                   ),
                   trailing: IconButton(icon: const Icon(Icons.delete_outline_rounded), tooltip: 'Delete', onPressed: () => _delete(doc)),
                 ),

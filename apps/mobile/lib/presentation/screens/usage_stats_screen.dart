@@ -47,7 +47,7 @@ class _UsageStatsScreenState extends ConsumerState<UsageStatsScreen> {
         children: [
           const Positioned.fill(child: GeoMeshBackground()),
           if (_error != null)
-            Center(child: Padding(padding: const EdgeInsets.all(24), child: Text(_error!, textAlign: TextAlign.center, style: const TextStyle(color: AppColors.warning))))
+            Center(child: Padding(padding: const EdgeInsets.all(24), child: Text(_error!, textAlign: TextAlign.center, style: TextStyle(color: AppColors.warning))))
           else if (usage == null)
             const Center(child: CircularProgressIndicator())
           else
@@ -69,11 +69,11 @@ class _UsageStatsScreenState extends ConsumerState<UsageStatsScreen> {
                   _section('By model this month', _byModel(_list(usage['by_model']))),
                   _section('Background jobs this month', Text(
                     '${_int(_map(usage['jobs'])['completed'])} finished · ${_int(_map(usage['jobs'])['credits'])} credits',
-                    style: const TextStyle(color: AppColors.textSecondary),
+                    style: TextStyle(color: AppColors.textSecondary),
                   )),
                   _section('Credits', _credits(usage)),
                   const SizedBox(height: 8),
-                  const Text('Days are counted in UTC, the same days your plan\'s daily limits use.',
+                  Text('Days are counted in UTC, the same days your plan\'s daily limits use.',
                       style: TextStyle(color: AppColors.textMuted, fontSize: 12)),
                 ],
               ),
@@ -86,7 +86,7 @@ class _UsageStatsScreenState extends ConsumerState<UsageStatsScreen> {
   /// The plan's ARO token allowance: the 3-hour window, today and this month (admins: unlimited).
   Widget _allowance(Map<String, dynamic> usage) {
     if (usage['is_admin'] == true) {
-      return _section('ARO tokens', const Text('Unlimited: you are an admin, so no token, request or speed limits apply.',
+      return _section('ARO tokens', Text('Unlimited: you are an admin, so no token, request or speed limits apply.',
           style: TextStyle(color: AppColors.textSecondary)));
     }
     final a = _map(usage['allowance']);
@@ -101,7 +101,7 @@ class _UsageStatsScreenState extends ConsumerState<UsageStatsScreen> {
           padding: const EdgeInsets.only(bottom: 8),
           child: Text(
             'Used up. ${a['resets_at'] != null ? 'Refreshes at ${DateFormat.MMMd().add_jm().format(DateTime.parse('${a['resets_at']}').toLocal())}.' : ''}',
-            style: const TextStyle(color: AppColors.warning, fontWeight: FontWeight.w600),
+            style: TextStyle(color: AppColors.warning, fontWeight: FontWeight.w600),
           ),
         ),
       if (w['total_limit'] != null)
@@ -120,10 +120,10 @@ class _UsageStatsScreenState extends ConsumerState<UsageStatsScreen> {
       if (a['max_concurrent_agents'] != null)
         Padding(
           padding: const EdgeInsets.only(top: 6),
-          child: Text('Up to ${a['max_concurrent_agents']} ARO Code tasks at once.', style: const TextStyle(color: AppColors.textMuted, fontSize: 12)),
+          child: Text('Up to ${a['max_concurrent_agents']} ARO Code tasks at once.', style: TextStyle(color: AppColors.textMuted, fontSize: 12)),
         ),
-      const Padding(
-        padding: EdgeInsets.only(top: 4),
+      Padding(
+        padding: const EdgeInsets.only(top: 4),
         child: Text('Only ARO models count. Chats with your own Claude, ChatGPT, Gemini or Qwen key are free here.',
             style: TextStyle(color: AppColors.textMuted, fontSize: 12)),
       ),
@@ -145,7 +145,7 @@ class _UsageStatsScreenState extends ConsumerState<UsageStatsScreen> {
   }
 
   Widget _byModel(List<Map<String, dynamic>> rows) {
-    if (rows.isEmpty) return const Text('Nothing yet this month.', style: TextStyle(color: AppColors.textMuted));
+    if (rows.isEmpty) return Text('Nothing yet this month.', style: TextStyle(color: AppColors.textMuted));
     return Column(
       children: [
         for (final r in rows)
@@ -154,7 +154,7 @@ class _UsageStatsScreenState extends ConsumerState<UsageStatsScreen> {
             child: Row(children: [
               Expanded(child: Text('${r['name']}')),
               Text('${_int(r['requests'])} requests${_int(r['credits']) > 0 ? ' · ${_int(r['credits'])} credits' : ''}',
-                  style: const TextStyle(color: AppColors.textSecondary)),
+                  style: TextStyle(color: AppColors.textSecondary)),
             ]),
           ),
       ],
@@ -169,7 +169,7 @@ class _UsageStatsScreenState extends ConsumerState<UsageStatsScreen> {
       children: [
         Text('Balance: ${_int(usage['credits'])} credits', style: const TextStyle(fontWeight: FontWeight.w600)),
         const SizedBox(height: 6),
-        if (ledger.isEmpty) const Text('No credit changes yet.', style: TextStyle(color: AppColors.textMuted)),
+        if (ledger.isEmpty) Text('No credit changes yet.', style: TextStyle(color: AppColors.textMuted)),
         for (final l in ledger)
           Padding(
             padding: const EdgeInsets.symmetric(vertical: 3),
@@ -179,9 +179,9 @@ class _UsageStatsScreenState extends ConsumerState<UsageStatsScreen> {
                 child: Text(_int(l['delta']) > 0 ? '+${_int(l['delta'])}' : '${_int(l['delta'])}',
                     style: TextStyle(fontWeight: FontWeight.w600, color: _int(l['delta']) > 0 ? AppColors.success : AppColors.textSecondary)),
               ),
-              Expanded(child: Text(_reason('${l['reason']}', l['model_id'] as String?), style: const TextStyle(color: AppColors.textSecondary))),
+              Expanded(child: Text(_reason('${l['reason']}', l['model_id'] as String?), style: TextStyle(color: AppColors.textSecondary))),
               Text(DateTime.tryParse('${l['at']}') == null ? '' : when.format(DateTime.parse('${l['at']}').toLocal()),
-                  style: const TextStyle(color: AppColors.textMuted, fontSize: 12)),
+                  style: TextStyle(color: AppColors.textMuted, fontSize: 12)),
             ]),
           ),
       ],
@@ -226,10 +226,10 @@ class _Meter extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final share = limit <= 0 ? 0.0 : (used / limit).clamp(0.0, 1.0);
-    final color = share >= 1 ? AppColors.warning : share >= 0.8 ? AppColors.accentViolet : AppColors.accentBlue;
+    final color = share >= 1 ? AppColors.warning : share >= 0.8 ? AppColors.accentText : AppColors.accentText;
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       Row(children: [
-        Expanded(child: Text(label, style: const TextStyle(color: AppColors.textSecondary))),
+        Expanded(child: Text(label, style: TextStyle(color: AppColors.textSecondary))),
         Text('$used of $limit today', style: TextStyle(color: share >= 1 ? AppColors.warning : AppColors.textSecondary, fontSize: 13)),
       ]),
       const SizedBox(height: 4),
@@ -255,16 +255,16 @@ class _TokenMeter extends StatelessWidget {
       padding: const EdgeInsets.only(bottom: 10),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Row(children: [
-          Expanded(child: Text(label, style: const TextStyle(color: AppColors.textSecondary))),
+          Expanded(child: Text(label, style: TextStyle(color: AppColors.textSecondary))),
           Text('${_compact(used)} of ${_compact(limit)}', style: TextStyle(color: share >= 1 ? AppColors.warning : AppColors.textSecondary, fontSize: 13)),
         ]),
         const SizedBox(height: 4),
         ClipRRect(
           borderRadius: BorderRadius.circular(4),
-          child: LinearProgressIndicator(value: share, minHeight: 8, color: share >= 1 ? AppColors.warning : AppColors.accentBlue, backgroundColor: AppColors.surfaceRaised),
+          child: LinearProgressIndicator(value: share, minHeight: 8, color: share >= 1 ? AppColors.warning : AppColors.accentText, backgroundColor: AppColors.surfaceRaised),
         ),
         const SizedBox(height: 2),
-        Text(note, style: const TextStyle(color: AppColors.textMuted, fontSize: 11)),
+        Text(note, style: TextStyle(color: AppColors.textMuted, fontSize: 11)),
       ]),
     );
   }
@@ -280,7 +280,7 @@ class _PeriodCard extends StatelessWidget {
     final areas = _map(data['areas']);
     Widget line(String k, String v) => Padding(
           padding: const EdgeInsets.only(top: 3),
-          child: Row(children: [Expanded(child: Text(k, style: const TextStyle(color: AppColors.textMuted, fontSize: 13))), Text(v, style: const TextStyle(fontSize: 13))]),
+          child: Row(children: [Expanded(child: Text(k, style: TextStyle(color: AppColors.textMuted, fontSize: 13))), Text(v, style: const TextStyle(fontSize: 13))]),
         );
     return Container(
       padding: const EdgeInsets.all(14),
@@ -289,7 +289,7 @@ class _PeriodCard extends StatelessWidget {
         Text(title, style: const TextStyle(fontWeight: FontWeight.w600)),
         const SizedBox(height: 6),
         Text('${_int(data['requests'])}', style: const TextStyle(fontSize: 26, fontWeight: FontWeight.w700)),
-        const Text('requests', style: TextStyle(color: AppColors.textMuted, fontSize: 12)),
+        Text('requests', style: TextStyle(color: AppColors.textMuted, fontSize: 12)),
         const SizedBox(height: 6),
         line('Credits used', '${_int(data['credits'])}'),
         line('Tokens', _compact(_int(data['tokens']))),
@@ -308,7 +308,7 @@ class _DailyChart extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    if (days.isEmpty) return const Text('No data yet.', style: TextStyle(color: AppColors.textMuted));
+    if (days.isEmpty) return Text('No data yet.', style: TextStyle(color: AppColors.textMuted));
     final peak = days.map((d) => _int(d['requests'])).fold<int>(0, (a, b) => b > a ? b : a);
     final fmt = DateFormat.MMMd();
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -326,7 +326,7 @@ class _DailyChart extends StatelessWidget {
                     margin: const EdgeInsets.symmetric(horizontal: 1),
                     height: peak == 0 ? 2 : 2 + 86 * _int(d['requests']) / peak,
                     decoration: BoxDecoration(
-                      color: _int(d['requests']) == 0 ? AppColors.surfaceRaised : AppColors.accentBlue,
+                      color: _int(d['requests']) == 0 ? AppColors.surfaceRaised : AppColors.accent,
                       borderRadius: BorderRadius.circular(2),
                     ),
                   ),
@@ -336,7 +336,7 @@ class _DailyChart extends StatelessWidget {
         ),
       ),
       const SizedBox(height: 4),
-      Text('Busiest day: $peak requests', style: const TextStyle(color: AppColors.textMuted, fontSize: 12)),
+      Text('Busiest day: $peak requests', style: TextStyle(color: AppColors.textMuted, fontSize: 12)),
     ]);
   }
 }

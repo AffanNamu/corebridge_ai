@@ -53,7 +53,7 @@ class ProjectsScreen extends ConsumerWidget {
                 ),
               ),
               data: (list) => list.isEmpty
-                  ? const Center(child: Text('No projects yet. Tap New to create one.', style: TextStyle(color: AppColors.textMuted)))
+                  ? Center(child: Text('No projects yet. Tap New to create one.', style: TextStyle(color: AppColors.textMuted)))
                   : RefreshIndicator(
                       onRefresh: () async => ref.invalidate(projectsProvider),
                       child: ListView.separated(
@@ -89,14 +89,14 @@ class ProjectCard extends StatelessWidget {
             width: 48,
             height: 48,
             decoration: BoxDecoration(gradient: AppColors.brandGradient, borderRadius: BorderRadius.circular(AppRadii.md)),
-            child: const Icon(Icons.folder_rounded, color: Colors.white),
+            child: Icon(Icons.folder_rounded, color: AppColors.onAccent),
           ),
           const SizedBox(width: 14),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(project.name, style: const TextStyle(color: AppColors.textPrimary, fontSize: 16, fontWeight: FontWeight.w600)),
+                Text(project.name, style: TextStyle(color: AppColors.textPrimary, fontSize: 16, fontWeight: FontWeight.w600)),
                 const SizedBox(height: 2),
                 Text(
                   [
@@ -105,12 +105,12 @@ class ProjectCard extends StatelessWidget {
                   ].join(' · '),
                   maxLines: 2,
                   overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(color: AppColors.textMuted),
+                  style: TextStyle(color: AppColors.textMuted),
                 ),
               ],
             ),
           ),
-          const Icon(Icons.chevron_right_rounded, color: AppColors.textMuted),
+          Icon(Icons.chevron_right_rounded, color: AppColors.textMuted),
         ],
       ),
     );
@@ -135,7 +135,7 @@ Future<AroProject?> showProjectDialog(BuildContext context, WidgetRef ref, {AroP
               TextField(controller: nameController, autofocus: true, decoration: const InputDecoration(labelText: 'Name')),
               const SizedBox(height: 10),
               TextField(controller: descController, maxLines: 3, minLines: 1, decoration: const InputDecoration(labelText: 'Description (optional)')),
-              if (error != null) Padding(padding: const EdgeInsets.only(top: 10), child: Text(error!, style: const TextStyle(color: Colors.redAccent))),
+              if (error != null) Padding(padding: const EdgeInsets.only(top: 10), child: Text(error!, style: TextStyle(color: AppColors.error))),
             ],
           ),
           actions: [

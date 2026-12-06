@@ -53,7 +53,7 @@ class _ApiProvidersScreenState extends ConsumerState<ApiProvidersScreen> {
 
   String _providerName(String key) {
     if (key == 'aro') return 'ARO';
-    return _providers.firstWhere((p) => p.key == key, orElse: () => _ProviderMeta(key, key, AppColors.accentBlue, Icons.hub_rounded)).name;
+    return _providers.firstWhere((p) => p.key == key, orElse: () => _ProviderMeta(key, key, AppColors.accentText, Icons.hub_rounded)).name;
   }
 
   /// ARO 1.5 is built in: no key, always listed first.
@@ -65,7 +65,7 @@ class _ApiProvidersScreenState extends ConsumerState<ApiProvidersScreen> {
       decoration: BoxDecoration(
         color: AppColors.surface,
         borderRadius: BorderRadius.circular(AppRadii.lg),
-        border: Border.all(color: AppColors.accentBlue.withValues(alpha: 0.5)),
+        border: Border.all(color: AppColors.accent.withValues(alpha: 0.5)),
       ),
       child: Row(
         children: [
@@ -74,20 +74,20 @@ class _ApiProvidersScreenState extends ConsumerState<ApiProvidersScreen> {
             height: 40,
             decoration: BoxDecoration(gradient: AppColors.brandGradient, borderRadius: BorderRadius.circular(AppRadii.sm)),
             alignment: Alignment.center,
-            child: const Icon(Icons.auto_awesome_rounded, color: Colors.white, size: 20),
+            child: Icon(Icons.auto_awesome_rounded, color: AppColors.onAccent, size: 20),
           ),
           const SizedBox(width: 12),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const Text('ARO models', style: TextStyle(color: AppColors.textPrimary, fontWeight: FontWeight.w600)),
-                const Text("ARO AI's own models — built in, no key needed. Your plan decides which ones you can use.", style: TextStyle(color: AppColors.textMuted, fontSize: 12)),
+                Text('ARO models', style: TextStyle(color: AppColors.textPrimary, fontWeight: FontWeight.w600)),
+                Text("ARO AI's own models — built in, no key needed. Your plan decides which ones you can use.", style: TextStyle(color: AppColors.textMuted, fontSize: 12)),
               ],
             ),
           ),
           if (isDefault)
-            const Text('Default', style: TextStyle(color: AppColors.accentBlue, fontSize: 12, fontWeight: FontWeight.w600))
+            Text('Default', style: TextStyle(color: AppColors.accentText, fontSize: 12, fontWeight: FontWeight.w600))
           else
             TextButton(onPressed: () => _setDefault('aro'), child: const Text('Set default')),
         ],
@@ -172,7 +172,7 @@ class _ApiProvidersScreenState extends ConsumerState<ApiProvidersScreen> {
           controller: controller,
           obscureText: true,
           autofocus: true,
-          style: const TextStyle(color: AppColors.textPrimary),
+          style: TextStyle(color: AppColors.textPrimary),
           decoration: const InputDecoration(hintText: 'Paste your API key'),
         ),
         actions: [
@@ -214,13 +214,13 @@ class _ApiProvidersScreenState extends ConsumerState<ApiProvidersScreen> {
           children: [
             Text(
               'Enter the exact model string your API key works with. Leave blank to use auto-detection / the current default ($currentDefault).',
-              style: const TextStyle(color: AppColors.textMuted, fontSize: 13),
+              style: TextStyle(color: AppColors.textMuted, fontSize: 13),
             ),
             const SizedBox(height: 12),
             TextField(
               controller: controller,
               autofocus: true,
-              style: const TextStyle(color: AppColors.textPrimary),
+              style: TextStyle(color: AppColors.textPrimary),
               decoration: InputDecoration(hintText: currentDefault),
             ),
           ],
@@ -252,7 +252,7 @@ class _ApiProvidersScreenState extends ConsumerState<ApiProvidersScreen> {
           TextButton(onPressed: () => Navigator.pop(dialogContext, false), child: const Text('Cancel')),
           TextButton(
             onPressed: () => Navigator.pop(dialogContext, true),
-            child: const Text('Remove', style: TextStyle(color: Colors.redAccent)),
+            child: Text('Remove', style: TextStyle(color: AppColors.error)),
           ),
         ],
       ),
@@ -311,7 +311,7 @@ class _ApiProvidersScreenState extends ConsumerState<ApiProvidersScreen> {
     return Scaffold(
       appBar: AppBar(title: const Text('API Providers')),
       body: _isLoading
-          ? const Center(child: CircularProgressIndicator(color: AppColors.accentBlue))
+          ? Center(child: CircularProgressIndicator(color: AppColors.accentText))
           : ListView(
               padding: const EdgeInsets.all(20),
               children: [
@@ -358,7 +358,7 @@ class _ApiProvidersScreenState extends ConsumerState<ApiProvidersScreen> {
                   ),
                   child: Row(
                     children: [
-                      const Icon(Icons.shield_outlined, color: AppColors.accentBlue, size: 20),
+                      Icon(Icons.shield_outlined, color: AppColors.accentText, size: 20),
                       const SizedBox(width: 12),
                       Expanded(
                         child: Column(
@@ -409,44 +409,44 @@ class _ApiProvidersScreenState extends ConsumerState<ApiProvidersScreen> {
               children: [
                 Row(
                   children: [
-                    Text(provider.name, style: const TextStyle(color: AppColors.textPrimary, fontWeight: FontWeight.w600)),
+                    Text(provider.name, style: TextStyle(color: AppColors.textPrimary, fontWeight: FontWeight.w600)),
                     if (isDefault) ...[
                       const SizedBox(width: 6),
                       Container(
                         padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                        decoration: BoxDecoration(color: AppColors.accentBlue.withValues(alpha: 0.15), borderRadius: BorderRadius.circular(6)),
-                        child: const Text('Default', style: TextStyle(color: AppColors.accentBlue, fontSize: 11, fontWeight: FontWeight.w600)),
+                        decoration: BoxDecoration(color: AppColors.accent.withValues(alpha: 0.15), borderRadius: BorderRadius.circular(6)),
+                        child: Text('Default', style: TextStyle(color: AppColors.accentText, fontSize: 11, fontWeight: FontWeight.w600)),
                       ),
                     ],
                   ],
                 ),
                 if (isDetecting)
-                  const Text('Detecting your model…', style: TextStyle(color: AppColors.textMuted, fontSize: 12))
+                  Text('Detecting your model…', style: TextStyle(color: AppColors.textMuted, fontSize: 12))
                 else
-                  Text('Model: $resolvedModel', style: const TextStyle(color: AppColors.textMuted, fontSize: 12)),
+                  Text('Model: $resolvedModel', style: TextStyle(color: AppColors.textMuted, fontSize: 12)),
               ],
             ),
           ),
           if (isDetecting)
-            const Padding(
-              padding: EdgeInsets.symmetric(horizontal: 8),
-              child: SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2, color: AppColors.accentBlue)),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 8),
+              child: SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2, color: AppColors.accentText)),
             )
           else
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-              decoration: BoxDecoration(color: Colors.greenAccent.withValues(alpha: 0.12), borderRadius: BorderRadius.circular(8)),
-              child: const Row(
+              decoration: BoxDecoration(color: AppColors.success.withValues(alpha: 0.12), borderRadius: BorderRadius.circular(8)),
+              child: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  Icon(Icons.circle, size: 6, color: Colors.greenAccent),
-                  SizedBox(width: 4),
-                  Text('Connected', style: TextStyle(color: Colors.greenAccent, fontSize: 11, fontWeight: FontWeight.w600)),
+                  Icon(Icons.circle, size: 6, color: AppColors.success),
+                  const SizedBox(width: 4),
+                  Text('Connected', style: TextStyle(color: AppColors.success, fontSize: 11, fontWeight: FontWeight.w600)),
                 ],
               ),
             ),
           PopupMenuButton<String>(
-            icon: const Icon(Icons.more_vert_rounded, color: AppColors.textMuted, size: 18),
+            icon: Icon(Icons.more_vert_rounded, color: AppColors.textMuted, size: 18),
             color: AppColors.surfaceRaised,
             onSelected: (value) {
               if (value == 'edit') _showKeyDialog(provider, isEdit: true);
@@ -488,7 +488,7 @@ class _ApiProvidersScreenState extends ConsumerState<ApiProvidersScreen> {
           ),
           const SizedBox(width: 12),
           Expanded(
-            child: Text(provider.name, style: const TextStyle(color: AppColors.textPrimary, fontWeight: FontWeight.w600)),
+            child: Text(provider.name, style: TextStyle(color: AppColors.textPrimary, fontWeight: FontWeight.w600)),
           ),
           TextButton(
             onPressed: () => _showKeyDialog(provider),
