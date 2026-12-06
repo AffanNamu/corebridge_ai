@@ -165,7 +165,7 @@ Full text and the terms users must accept: [`docs/legal/ARO_3D_TERMS.md`](legal/
 |---|---|
 | Not offered in the EU, UK or South Korea | `_shared/territory.ts`. It reads a CDN country header, else the country the app or browser reports. Refused with HTTP 451 on `job_submit` and `plan_approve`; in chat, ARO says why and stores nothing. |
 | Provider's legal name; "Tencent is not affiliated" | Shown in the 3D Studio (app and web) as **Nassara CoreTech Ventures**, confirmed by the owner (`aro3dProvider` / `ARO3D_PROVIDER`). |
-| Use restrictions and Tencent's Acceptable Use Policy in the terms | `docs/legal/ARO_3D_TERMS.md`. It **must be published** where users accept the terms before ARO 3D leaves preview. |
+| Use restrictions and Tencent's Acceptable Use Policy in the terms | `docs/legal/ARO_3D_TERMS.md`, **published** (2026-12-06): every user accepts it before their first 3D model, in the app and on the web (a 3D job or plan answers 428 `terms_required` until then), and it is readable by anyone at `/legal/aro-3d` with the Tencent licence. A new version date asks everyone again. See "Terms" below. |
 | Outputs never improve other AI models | Assets carry `training_allowed: false`; the training export never reads Library files and skips plan cards (`training/aro_training/export.py`, tested). |
 | Machine-generated label | "Made with ARO 3D" in the viewer, the Library sheet and the asset meta. |
 | Above 1 million monthly active users | A licence from Tencent first (hunyuan3d@tencent.com). |
@@ -173,6 +173,17 @@ Full text and the terms users must accept: [`docs/legal/ARO_3D_TERMS.md`](legal/
 The territory check depends on where the request seems to come from. Supabase Edge Functions get no country header today, so the
 app's device region (`deviceCountry()`) and the browser language region (`browserCountry()`) are what is checked. A CDN with a
 country header in front of the functions would make this stronger.
+
+## Terms
+
+* Source: `docs/legal/ARO_3D_TERMS.md`, between the `published` markers. After a change, set a new `Version:` date and run
+  `deno run -A scripts/build_legal_texts.ts`; it writes `supabase/functions/_shared/legal_texts.ts` (a test fails when the two
+  differ). Then deploy `aro-jobs`. Everyone is asked to accept the new version before their next 3D model.
+* Server: `aro-jobs` actions `terms_get` (no sign-in needed) and `terms_accept`; `_shared/terms.ts` (`ENGINE_TERMS` says which
+  engines need which document); table `aro_terms_acceptances` (migration `20261211000000_aro_terms.sql`).
+* App: `widgets/terms_sheet.dart` (`runWithTerms` around the 3D Studio's submit and the plan card's Approve; links in the 3D
+  Studio and Settings). Web: `components/TermsDialog.tsx` (`useTermsGate`), `lib/terms.ts`, page `/legal/aro-3d`.
+* Tests: `supabase/functions/tests/terms_test.ts` (4), `apps/mobile/test/terms_sheet_test.dart` (3).
 
 ## Where things are
 

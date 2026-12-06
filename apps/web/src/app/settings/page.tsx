@@ -95,6 +95,14 @@ export default function SettingsPage() {
             <div className="mt-4"><ThemePicker /></div>
           </section>
 
+          <section className="card mt-6 p-5" aria-labelledby="legal">
+            <h2 id="legal" className="text-lg font-semibold text-text-primary">Terms</h2>
+            <p className="mt-1 text-sm text-text-secondary">
+              <a className="text-accent-text hover:underline" href="/legal/aro-3d" target="_blank" rel="noreferrer">ARO 3D terms of use</a>: the
+              terms for 3D models, including what the open models they are built on allow.
+            </p>
+          </section>
+
           <section className="card mt-6 p-5" aria-labelledby="providers">
             <h2 id="providers" className="text-lg font-semibold text-text-primary">AI providers</h2>
             <p className="mt-1 text-sm text-text-secondary">

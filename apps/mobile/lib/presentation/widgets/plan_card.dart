@@ -7,6 +7,7 @@ import '../../core/di/providers.dart';
 import '../../core/theme/app_theme.dart';
 import '../../domain/entities/aro_job.dart';
 import 'asset_widgets.dart';
+import 'terms_sheet.dart';
 
 /// A plan ARO proposed in chat (an ```aro-plan block): approve it, watch it run, open the result.
 class PlanCard extends ConsumerStatefulWidget {
@@ -103,7 +104,7 @@ class _PlanCardState extends ConsumerState<PlanCard> {
     return PlanCardView(
       plan: plan,
       busy: _busy,
-      onApprove: () => _act(() => jobs.approvePlan(plan.id)),
+      onApprove: () => _act(() => runWithTerms(context, ref, () => jobs.approvePlan(plan.id))),
       onCancel: () => _act(() => jobs.cancelPlan(plan.id)),
       onAnswerInChat: widget.onAnswerInChat == null
           ? null

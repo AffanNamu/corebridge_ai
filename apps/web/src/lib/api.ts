@@ -25,8 +25,23 @@ export async function callFn<T = any>(fn: 'aro-assets' | 'aro-jobs' | 'aro-knowl
     body: JSON.stringify({ action, ...payload }),
   });
   const body = await res.json().catch(() => ({}));
+  if (res.status === 428 && body.code === 'terms_required') throw new TermsRequiredError(body);
   if (!res.ok) throw new Error(body.error ?? `Request failed (${res.status})`);
   return body as T;
+}
+
+/** The server refused a job until the user accepts `doc` (ARO 3D's terms): show them, then try again (lib/terms.ts). */
+export class TermsRequiredError extends Error {
+  readonly doc: string;
+  readonly version: string;
+  readonly title: string;
+  constructor(body: { error?: string; doc?: string; version?: string; title?: string }) {
+    super(body.error ?? 'Please accept the terms first.');
+    this.name = 'TermsRequiredError';
+    this.doc = body.doc ?? 'aro-3d';
+    this.version = body.version ?? '';
+    this.title = body.title ?? 'terms';
+  }
 }
 
 export type ChatEvent =

@@ -1,9 +1,16 @@
 # ARO 3D: additional terms of use
 
-> **Status: draft for the owner and a lawyer.** These terms must be published where users accept ARO AI's terms of service,
-> before ARO 3D leaves preview. The provider's registered legal name, confirmed by the owner, is "Nassara CoreTech Ventures".
+> **For the team.** The part between the `published` markers below is what users read and accept, in the app and on the web,
+> before their first 3D model (`supabase/functions/_shared/legal_texts.ts` is generated from it: run
+> `deno run -A scripts/build_legal_texts.ts` after any change). **Change the version date whenever the published text
+> changes**: everyone is then asked to accept again. A lawyer's review is still recommended. The provider's registered legal
+> name, confirmed by the owner, is "Nassara CoreTech Ventures".
 
-These terms apply to ARO 3D 1.0 (the 3D Studio, and 3D models made from chat). They add to ARO AI's terms of service.
+<!-- published:start -->
+Version: 2026-12-06
+
+These terms apply when you use ARO 3D 1.0 (the 3D Studio, and 3D models made from chat), in addition to any other ARO AI
+terms you have agreed to.
 
 ## 1. Who provides the service
 
@@ -15,7 +22,7 @@ ARO 3D 1.0 is built on open models. ARO's game-ready pipeline runs **TripoSG** (
 
 **Tencent is not affiliated with, and does not sponsor or endorse, ARO AI, ARO Group or this service.**
 
-A copy of the FlashVDM licence is in [`licenses/TENCENT_HUNYUAN_FLASHVDM_COMMUNITY_LICENSE.txt`](licenses/TENCENT_HUNYUAN_FLASHVDM_COMMUNITY_LICENSE.txt).
+The full text of the FlashVDM licence is published with these terms ("Tencent licence").
 Notice: "Tencent Hunyuan FlashVDM is licensed under the Tencent Hunyuan FlashVDM Community License Agreement, Copyright © 2025 Tencent.
 All Rights Reserved. The trademark rights of "Tencent Hunyuan" are owned by Tencent or its affiliate."
 
@@ -69,7 +76,13 @@ You own what you make with ARO 3D, as far as the law allows; Tencent claims no r
 photos you upload (you need the right to use them) and for how you use the models. Models are provided "as is": check them before
 you rely on them.
 
-## 6. What ARO does to keep these terms (for the team)
+## 6. Changes to these terms
+
+If these terms change, ARO shows you the new version and asks you to accept it before your next 3D model.
+
+<!-- published:end -->
+
+## 7. What ARO does to keep these terms (for the team)
 
 | Duty | Where |
 |---|---|
@@ -77,5 +90,7 @@ you rely on them.
 | Provider name and "Tencent is not affiliated" | 3D Studio (app and web), `aro3dDisclosure` / `ARO3D_DISCLOSURE` |
 | No training of other models on outputs | asset meta `training_allowed: false`; `training/aro_training/export.py` skips plan cards; training never reads Library files |
 | Machine-generated label | "Made with ARO 3D" in the viewer, the Library and the asset meta |
-| Copy of the licence to recipients | this file and `licenses/` |
+| Users accept these terms before their first 3D model | `aro-jobs` answers 428 `terms_required` on `job_submit` and `plan_approve` until the current version is accepted (`_shared/terms.ts`); the app and the web show the terms and an "I agree" button, then retry. Acceptances are kept in `aro_terms_acceptances` (user, version, time, country). |
+| Terms published | web `/legal/aro-3d` (no sign-in needed), app 3D Studio and Settings, web 3D Studio and Settings |
+| Copy of the licence to recipients | published with the terms (`/legal/aro-3d#licence`, "Read the Tencent licence" in the app); this file and `licenses/` |
 | Above 1 million monthly active users: a licence from Tencent (hunyuan3d@tencent.com) | owner, before that scale |

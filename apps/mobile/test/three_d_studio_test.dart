@@ -57,6 +57,7 @@ void main() {
     expect(find.textContaining('80 credits per model'), findsOneWidget);
     expect(find.textContaining('your credits come back'), findsOneWidget);
     expect(find.text(aro3dDisclosure), findsOneWidget);
+    expect(find.byKey(const ValueKey('aro3d-terms')), findsOneWidget);
     expect(find.textContaining('No 3D models yet'), findsOneWidget);
     await tester.tap(find.byKey(const ValueKey('build3d')));
     await tester.pump();

@@ -5,6 +5,7 @@ import { ACTIVE, callFn, type Job, type Plan, TERMINAL } from '@/lib/api';
 import { browserCountry } from '@/lib/model3d';
 import { JobStateGlyph } from './Icons';
 import { Lock, Sparkles } from 'lucide-react';
+import { useTermsGate } from './TermsDialog';
 
 
 /** A plan ARO proposed (an ```aro-plan block): approve it, watch it run, open the result. */
@@ -32,10 +33,11 @@ export function PlanCard({ planId, onOpenAsset, onAnswerInChat }: { planId: stri
     return () => clearTimeout(t);
   }, [running, plan, load]);
 
+  const { gate, dialog } = useTermsGate();
   const act = async (action: 'plan_approve' | 'plan_cancel') => {
     setBusy(true);
     try {
-      setPlan((await callFn<{ plan: Plan }>('aro-jobs', action, { plan_id: planId, ...(browserCountry() ? { country: browserCountry() } : {}) })).plan);
+      setPlan((await gate(() => callFn<{ plan: Plan }>('aro-jobs', action, { plan_id: planId, ...(browserCountry() ? { country: browserCountry() } : {}) }))).plan);
     } catch (e) {
       alert(e instanceof Error ? e.message : String(e));
     } finally {
@@ -55,6 +57,7 @@ export function PlanCard({ planId, onOpenAsset, onAnswerInChat }: { planId: stri
 
   return (
     <div className="my-2 rounded-card border border-accent/40 bg-gradient-to-r from-accent/10 to-surface p-4">
+      {dialog}
       <div className="flex items-center gap-2 text-xs font-semibold text-text-secondary">
         <Sparkles size={14} aria-hidden className="text-accent-text" /><span className="flex-1">{headline}</span>
         <span className="text-text-muted">{plan.total_credits === 0 ? 'Free' : `${plan.total_credits} credits`}</span>

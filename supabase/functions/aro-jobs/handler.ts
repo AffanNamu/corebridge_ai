@@ -12,6 +12,11 @@
 //   kit_submit    { kit: "release", input: { idea, style?, languages? } }  → { plan, project }  (started at once)
 //   refresh_derived { asset_id }               → { plan }     (re-make what was made from an asset, with its current version)
 //   video_remake  { asset_id, aspect }         → { plan }     (the same ARO video in another shape: 16:9, 9:16 or 1:1)
+//   terms_get     { doc }                      → { doc: { id, title, version, format, body, accepted? } }  (no sign-in needed)
+//   terms_accept  { doc, version }             → { accepted: { doc, version, accepted_at } }
+//
+// Engines with terms (ARO 3D) answer 428 { error, code: "terms_required", doc, version, title } on job_submit and
+// plan_approve until the user has accepted the current version (_shared/terms.ts).
 //
 // POST { action: "tick" } with header x-aro-tick-token (the scheduler, every minute):
 //   fails jobs past their deadline, then runs what is waiting  → { expired, ran }
@@ -31,6 +36,7 @@ import { runJobs } from './runner.ts';
 import { remakeJob } from './video_engine.ts';
 import { model3dFromEnv } from './model3d_engine.ts';
 import { requestCountry, territoryProblem } from '../_shared/territory.ts';
+import { ACCEPTABLE, legalDoc, termsNeeded } from '../_shared/terms.ts';
 import { sandboxConfigured } from '../_shared/sandbox.ts';
 import { storageFromEnv } from '../_shared/storage.ts';
 import { releaseKit, validateReleaseKit } from '../_shared/kits.ts';
@@ -133,6 +139,17 @@ export async function handleRequest(req: Request, deps: JobsDeps): Promise<Respo
     return jsonResponse({ expired, ran });
   }
 
+  // ------------------------------------------------------- terms (readable without signing in: the web page links to them)
+  if (body?.action === 'terms_get') {
+    const doc = legalDoc(body.doc);
+    if (!doc) return errorResponse('No such document.', 404);
+    const reader = req.headers.get('authorization') ? await deps.verify(req).catch(() => null) : null;
+    const accepted = reader && ACCEPTABLE.has(doc.id)
+      ? await db.rpc<boolean>('aro_terms_accepted', { p_user: reader.uid, p_doc: doc.id, p_version: doc.version })
+      : undefined;
+    return jsonResponse({ doc: { ...doc, ...(accepted === undefined ? {} : { accepted: accepted === true }) } });
+  }
+
   const user = await deps.verify(req);
   if (!user) return errorResponse('Unauthorized', 401);
   const uid = user.uid;
@@ -155,10 +172,13 @@ export async function handleRequest(req: Request, deps: JobsDeps): Promise<Respo
       case 'plan_approve': {
         const planId = uuid(body.plan_id, 'plan id');
         const country = requestCountry(req, body.country);
-        if (country) {
-          const plan = await db.rpc<any>('aro_job_plan_get', { p_user: uid, p_plan: planId });
-          const where = (plan?.jobs ?? []).map((j: any) => territoryProblem(String(j.engine), country)).find(Boolean);
-          if (where) return errorResponse(where, 451);
+        const pending = await db.rpc<any>('aro_job_plan_get', { p_user: uid, p_plan: planId });
+        const planEngines: string[] = (pending?.jobs ?? []).map((j: any) => String(j.engine));
+        const where = planEngines.map((e) => territoryProblem(e, country)).find(Boolean);
+        if (where) return errorResponse(where, 451);
+        if (pending?.state === 'proposed') {
+          const terms = await termsNeeded(db, uid, planEngines);
+          if (terms) return jsonResponse(terms, 428);
         }
         const limits = await gate(db, uid, true, isAdmin(uid, env));
         if (!limits.allowed) {
@@ -182,6 +202,8 @@ export async function handleRequest(req: Request, deps: JobsDeps): Promise<Respo
         if (problem) throw new BadRequest(problem);
         const where = territoryProblem(engine.id, requestCountry(req, body.country));
         if (where) return errorResponse(where, 451);
+        const terms = await termsNeeded(db, uid, [engine.id]);
+        if (terms) return jsonResponse(terms, 428);
         if (body.project_id) uuid(body.project_id, 'project id');
         const limits = await gate(db, uid, true, isAdmin(uid, env));
         if (!limits.allowed) return errorResponse('Too many requests right now. Try again in a minute.', 429);
@@ -248,6 +270,17 @@ export async function handleRequest(req: Request, deps: JobsDeps): Promise<Respo
         });
         if (out?.plan) kick(out.plan.jobs ?? []);
         return result(out);
+      }
+      case 'terms_accept': {
+        const doc = legalDoc(body.doc);
+        if (!doc || !ACCEPTABLE.has(doc.id)) throw new BadRequest('No such document.');
+        if (body.version !== doc.version) {
+          return jsonResponse({ error: 'These terms have changed. Read the new version.', code: 'terms_changed', doc: doc.id, version: doc.version }, 409);
+        }
+        const accepted = await db.rpc('aro_terms_accept', {
+          p_user: uid, p_doc: doc.id, p_version: doc.version, p_country: requestCountry(req, body.country) ?? null,
+        });
+        return jsonResponse({ accepted });
       }
       case 'job_list': {
         const filter: Record<string, unknown> = {};

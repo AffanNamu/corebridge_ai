@@ -11,6 +11,7 @@ import '../../domain/entities/aro_asset.dart';
 import '../widgets/aro_ui.dart';
 import '../widgets/asset_widgets.dart';
 import '../widgets/plan_card.dart';
+import '../widgets/terms_sheet.dart';
 import 'model3d_viewer_screen.dart' show aro3dLabel;
 
 /// The company that provides ARO 3D (the Tencent licence asks for the provider's legal name).
@@ -107,7 +108,8 @@ class _ThreeDStudioScreenState extends ConsumerState<ThreeDStudioScreen> {
     try {
       final path = await ref.read(assetsClientProvider).uploadForJob(fileName: _photoName, bytes: _photo!);
       final title = _title.text.trim();
-      final plan = await ref.read(jobsClientProvider).submit(
+      if (!mounted) return;
+      final plan = await runWithTerms(context, ref, () => ref.read(jobsClientProvider).submit(
         engine: '3d.from_image',
         title: title.isEmpty ? 'Build the 3D model' : title,
         input: {
@@ -117,7 +119,7 @@ class _ThreeDStudioScreenState extends ConsumerState<ThreeDStudioScreen> {
           for (final e in sizes.entries) if (e.value != null) e.key: e.value,
           if (title.isNotEmpty) 'title': title,
         },
-      );
+      ));
       if (mounted) setState(() => _planId = plan.id);
     } catch (e) {
       if (mounted) _snack(e.toString().replaceFirst(RegExp(r'^\w+Exception: '), ''));
@@ -232,6 +234,15 @@ class _ThreeDStudioScreenState extends ConsumerState<ThreeDStudioScreen> {
           ),
           const SizedBox(height: 6),
           Text(aro3dDisclosure, style: TextStyle(color: AppColors.textMuted, fontSize: 12, height: 1.35)),
+          Align(
+            alignment: Alignment.centerLeft,
+            child: TextButton(
+              key: const ValueKey('aro3d-terms'),
+              style: TextButton.styleFrom(padding: EdgeInsets.zero, visualDensity: VisualDensity.compact),
+              onPressed: () => showTermsSheet(context, ref, 'aro-3d', readOnly: true),
+              child: const Text('ARO 3D terms of use'),
+            ),
+          ),
           const SizedBox(height: 6),
           Text(aro3dLabel, style: TextStyle(color: AppColors.textMuted, fontSize: 12)),
           const SizedBox(height: 16),

@@ -33,6 +33,7 @@ class JobsClient {
       } catch (_) {
         decoded = {};
       }
+      if (response.statusCode == 428 && decoded['code'] == 'terms_required') throw TermsRequiredException.fromMap(decoded);
       if (response.statusCode != 200) {
         throw HttpException(decoded['error'] as String? ?? 'Request failed (${response.statusCode})');
       }
@@ -41,6 +42,13 @@ class JobsClient {
       client.close(force: true);
     }
   }
+
+  /// A legal document from docs/legal/ (e.g. 'aro-3d'): {id, title, version, format: markdown|text, body, accepted?}.
+  Future<LegalDoc> getTerms(String doc) async => LegalDoc.fromMap(Map<String, dynamic>.from((await call('terms_get', {'doc': doc}))['doc'] as Map));
+
+  /// Records that the user accepted [version] of [doc]. Throws when the terms changed in the meantime.
+  Future<void> acceptTerms(String doc, String version) async =>
+      call('terms_accept', {'doc': doc, 'version': version, if (deviceCountry() != null) 'country': deviceCountry()});
 
   static AroPlan _plan(Map<String, dynamic> out) => AroPlan.fromMap(Map<String, dynamic>.from(out['plan'] as Map));
 
@@ -90,4 +98,43 @@ class JobsClient {
 String? deviceCountry() {
   final code = PlatformDispatcher.instance.locale.countryCode?.toUpperCase();
   return code != null && RegExp(r'^[A-Z]{2}$').hasMatch(code) ? code : null;
+}
+
+/// The server refused a job until the user accepts [doc] (version [version]): show it, then try again.
+class TermsRequiredException implements Exception {
+  final String doc;
+  final String version;
+  final String title;
+  final String message;
+  const TermsRequiredException({required this.doc, required this.version, required this.title, required this.message});
+
+  factory TermsRequiredException.fromMap(Map<String, dynamic> m) => TermsRequiredException(
+        doc: m['doc'] as String? ?? 'aro-3d',
+        version: m['version'] as String? ?? '',
+        title: m['title'] as String? ?? 'terms',
+        message: m['error'] as String? ?? 'Please accept the terms first.',
+      );
+
+  @override
+  String toString() => message;
+}
+
+/// A published legal text (supabase/functions/_shared/legal_texts.ts).
+class LegalDoc {
+  final String id;
+  final String title;
+  final String version;
+  final bool isMarkdown;
+  final String body;
+  final bool? accepted;
+  const LegalDoc({required this.id, required this.title, required this.version, required this.isMarkdown, required this.body, this.accepted});
+
+  factory LegalDoc.fromMap(Map<String, dynamic> m) => LegalDoc(
+        id: m['id'] as String? ?? '',
+        title: m['title'] as String? ?? '',
+        version: m['version'] as String? ?? '',
+        isMarkdown: m['format'] == 'markdown',
+        body: m['body'] as String? ?? '',
+        accepted: m['accepted'] as bool?,
+      );
 }

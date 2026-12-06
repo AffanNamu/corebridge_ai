@@ -256,6 +256,9 @@ Deno.test({ name: 'aro-jobs: job_submit refuses 3D from a blocked country (451) 
   assertEquals(blocked.status, 451);
   assertStringIncludes(blocked.error, 'United Kingdom');
   assertEquals((await call({}, { ...body, country: 'KR' })).status, 451);
+  assertEquals((await call({ 'cf-ipcountry': 'NG' }, body)).status, 428, 'the ARO 3D terms come first (terms_test.ts)');
+  const { LEGAL_TEXTS } = await import('../_shared/legal_texts.ts');
+  await db.rpc('aro_terms_accept', { p_user: 'u1', p_doc: 'aro-3d', p_version: LEGAL_TEXTS['aro-3d'].version });
   const ok = await call({ 'cf-ipcountry': 'NG' }, body);
   assertEquals(ok.status, 200);
   assertEquals(ok.plan.total_credits, 80);

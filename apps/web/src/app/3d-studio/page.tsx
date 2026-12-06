@@ -6,6 +6,7 @@ import { PlanCard } from '@/components/PlanCard';
 import { Shell } from '@/components/Shell';
 import { type Asset, callFn, type Plan } from '@/lib/api';
 import { RequireAuth } from '@/lib/auth';
+import { useTermsGate } from '@/components/TermsDialog';
 import { ARO3D_DISCLOSURE, ARO3D_LABEL, ARO3D_PHOTO_PREP, browserCountry, MODEL3D_CATEGORIES, uploadForJob } from '@/lib/model3d';
 import { Box, WandSparkles } from 'lucide-react';
 import { StudioGlyph } from '@/components/Icons';
@@ -46,6 +47,8 @@ export default function ThreeDStudioPage() {
     setPreview(URL.createObjectURL(file));
   };
 
+  const { gate, dialog } = useTermsGate();
+
   const start = async () => {
     if (!photo) return alert('Pick a photo of the object first.');
     const metres: Record<string, number> = {};
@@ -59,10 +62,10 @@ export default function ThreeDStudioPage() {
     try {
       const path = await uploadForJob(photo);
       const name = title.trim();
-      const r = await callFn<{ plan: Plan }>('aro-jobs', 'job_submit', {
+      const r = await gate(() => callFn<{ plan: Plan }>('aro-jobs', 'job_submit', {
         engine: '3d.from_image', title: name || 'Build the 3D model', ...(browserCountry() ? { country: browserCountry() } : {}),
         input: { image_storage_path: path, category, preset, ...metres, ...(name ? { title: name } : {}) },
-      });
+      }));
       setPlanId(r.plan.id);
     } catch (e) {
       alert(e instanceof Error ? e.message : String(e));
@@ -74,6 +77,7 @@ export default function ThreeDStudioPage() {
   return (
     <RequireAuth>
       <Shell>
+        {dialog}
         <div className="mx-auto max-w-3xl p-6">
           <h1 className="flex items-center gap-3 text-3xl font-bold"><StudioGlyph id="3d" size={30} />3D Studio</h1>
           <p className="mt-1 text-text-secondary">One photo becomes a game-ready 3D model: a GLB with detail levels and collision, checked by ARO and saved to your Library.</p>
@@ -108,7 +112,7 @@ export default function ThreeDStudioPage() {
             {planId && <PlanCard key={planId} planId={planId} onOpenAsset={(id) => { setOpen(id); load(); }} />}
           </div>
           <p className="mt-3 text-xs text-text-muted">Good to know: the texture comes from one photo, so sides it does not show are filled in; wheels are part of the body for now.</p>
-          <p className="mt-2 text-xs text-text-muted">{ARO3D_DISCLOSURE}</p>
+          <p className="mt-2 text-xs text-text-muted">{ARO3D_DISCLOSURE} <a className="text-accent-text hover:underline" href="/legal/aro-3d" target="_blank" rel="noreferrer">ARO 3D terms of use</a></p>
           <p className="mt-2 text-xs text-text-muted">{ARO3D_LABEL}</p>
           <h2 className="mb-3 mt-8 text-xl font-semibold">Your 3D models</h2>
           {models.length === 0 ? <p className="text-text-muted">No 3D models yet. Build one above.</p>

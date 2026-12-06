@@ -7,6 +7,7 @@ import '../../core/providers/app_preferences_provider.dart';
 import '../../core/providers/selected_model_provider.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/theme/theme_controller.dart';
+import '../widgets/terms_sheet.dart';
 
 class SettingsScreen extends ConsumerStatefulWidget {
   const SettingsScreen({super.key});
@@ -302,6 +303,13 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                   activeThumbColor: AppColors.accentText,
                   onChanged: _isLoadingProfile ? null : _setTrainingConsent,
                 ),
+              ),
+              _row(
+                icon: Icons.gavel_rounded,
+                label: 'ARO 3D terms of use',
+                subtitle: 'The terms for 3D models, including what the open models they are built on allow.',
+                trailing: Icon(Icons.chevron_right_rounded, color: AppColors.textMuted),
+                onTap: () => showTermsSheet(context, ref, 'aro-3d', readOnly: true),
               ),
               _row(
                 icon: Icons.delete_outline_rounded,
