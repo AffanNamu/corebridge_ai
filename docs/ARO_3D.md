@@ -22,8 +22,8 @@ aro-jobs: 3d.from_image  (aro-jobs/model3d_engine.ts)
    send    POST /run to the aro-worker endpoint (inline mode); the run id is saved before anything else
    poll    IN_QUEUE: "Waiting for a GPU" (cold start about 5 min) · IN_PROGRESS: "Building the 3D model" (about 3 min)
    save    fetch the result again; check every file; the vision model compares the render with the photo
-           (score 0–10): a poor model is made once more with a new seed; then store model.glb, thumbnail.png and
-           report.json under <user>/3d/<job>/
+           (score 0–10): a poor model is made once more with a new seed; a separate ground disc is removed
+           (model3d_glb.ts); then store model.glb, thumbnail.png and report.json under <user>/3d/<job>/
    ▼
 asset  kind model3d, mime model/gltf-binary, sha256,
        meta { engine, extents_m, checks, needs_human, thumbnail_path, photo_check, review, runs, prep_cost_usd, … }
@@ -53,8 +53,24 @@ with the same RunPod key:
   15-minute signed link.
 * The clean-up asks for the object to float with no ground, floor or shadow: the 3D engine turns a ground shadow into a
   floor slab under the model.
+* Live end-to-end runs on the keke photo (6 December 2026): check → clean → check of the clean copy → GPU → review →
+  saved, in about 5½ minutes on a warm GPU. Review score 6/10 ("good"). Its notes (simplified roof, softened headlights and
+  decals) are the limits of a single photo, and the ground disc is now removed.
 * Live check on the keke photo (6 December 2026): found the keke and the people, removed all of them and the street,
   kept the yellow body and its markings, and the clean copy passed its check.
+
+## The ground disc
+
+TripoSG often adds a flat disc under the object, even when the photo has no floor or shadow (seen in both live keke runs). When
+the disc is a separate piece, it floats under the wheels. `removeGroundPieces` (`aro-jobs/model3d_glb.ts`) finds pieces that
+are thin (≤ 8% of the height), at the very bottom, wide (≥ 20% of the footprint) and not the main piece, and removes their
+triangles from every detail level. Only the index lists change. The vertex data, textures, node layout and collision hull stay
+as the worker made them, and `meta.ground_removed_triangles` records the count. When the full-detail mesh has no separate disc
+(for example, one joined to the wheels), nothing is changed, so the detail levels always match.
+
+Still open, in the worker (`AffanNamu/ARO-3D-STUDIO`, not changed from here): a disc joined to the wheels needs a plane cut
+there, the collision hull is built with the disc included, and the Library thumbnail is the worker's render, which still
+shows a disc that ARO removed afterwards.
 
 ## What the viewer shows
 
@@ -163,6 +179,7 @@ country header in front of the functions would make this stronger.
 |---|---|
 | Engine | `supabase/functions/aro-jobs/model3d_engine.ts`, registered in `engines.ts` (`LIVE_ENGINES`) |
 | Photo preparation | `supabase/functions/aro-jobs/model3d_photo.ts`: prompts, the vision and editing calls, and the decisions (pure functions, tested) |
+| GLB edits | `supabase/functions/aro-jobs/model3d_glb.ts`: removes a separate ground disc from every detail level |
 | Territory | `supabase/functions/_shared/territory.ts`; checks in `aro-jobs/handler.ts` and `ai-router/handler.ts` |
 | Chat | `_shared/orchestrator.ts` `propose3d`. "Turn this photo into a 3D model" with a photo becomes a plan card with the price, which the user approves. It runs before model routing, which would otherwise send a photo to Vision. Without a photo, ARO asks for one. |
 | Storage | `StorageApi.download` (`_shared/storage.ts`) reads the photo with the service key |
@@ -170,7 +187,7 @@ country header in front of the functions would make this stronger.
 | Catalogue | `models/catalog.json` → `aro-creative` → component `ARO 3D 1.0` (not a new model id, so the family's identity rules and plans are unchanged) |
 | App | `three_d_studio_screen.dart`, `model3d_viewer_screen.dart` (webview + `<model-viewer>` 3.5.0), `asset_widgets.dart` (thumbnail, "Open in 3D"), routes `/3d-studio` and `/model-viewer` |
 | Web | `apps/web/src/app/3d-studio/page.tsx`, `components/Model3dView.tsx`, `lib/model3d.ts`; Library thumbnails; the asset dialog shows the model |
-| Tests | `supabase/functions/tests/model3d_test.ts` (11), `model3d_photo_test.ts` (12), `apps/mobile/test/three_d_studio_test.dart` (5), `training/tests/test_models.py` |
+| Tests | `supabase/functions/tests/model3d_test.ts` (11), `model3d_photo_test.ts` (12), `model3d_glb_test.ts` (4), `apps/mobile/test/three_d_studio_test.dart` (5), `training/tests/test_models.py` |
 
 ## Settings (Supabase secrets)
 
@@ -190,6 +207,9 @@ Without `ARO_3D_ENDPOINT_ID` the engine fails at once with "ARO 3D isn't set up 
 * The texture comes from one photo (about a tenth of the surface is seen), so hidden sides are filled in.
 * Wheels are fused to the body, so automatic rigging refuses these models. Driving films need separate wheels; a turntable works
   for any model.
+* Polling runs inside a Supabase Edge Function. Once in the live test, the function was stopped for using too much compute
+  (`WORKER_RESOURCE_LIMIT`) while it waited. The job runner recovers: the lease runs out, and the next attempt carries on
+  polling the same GPU run, which is never sent twice.
 * Cancelling a job in ARO does not stop the GPU run already started (it finishes and is not saved). A cancel call to RunPod's
   `/cancel` is a later improvement.
 * No characters or people (the category is refused, and the photo check refuses photos of people).

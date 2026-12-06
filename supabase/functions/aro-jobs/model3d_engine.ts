@@ -18,6 +18,7 @@ import {
   checkCleaned, checkPhoto, cleanPrompt, dataUrl, decide, decideClean, editSizeFor, editStatus, fetchImage, imageSize, type ModelReview,
   type PhotoAiDeps, photoAiFromEnv, type PhotoReport, reviewModel, type ReviewVerdict, startEdit,
 } from './model3d_photo.ts';
+import { removeGroundPieces } from './model3d_glb.ts';
 
 export const MODEL3D_ENGINE_NAME = 'ARO 3D 1.0';
 export const MODEL3D_BUILT_ON = 'TripoSG (VAST-AI), an open model, plus ARO\'s game-ready pipeline';
@@ -430,8 +431,13 @@ async function save(job: { id: string; userId: string; attempt: number; input: R
     }
     files[role] = bytes;
   }
-  const glb = files.glb;
-  if (!glb || String.fromCharCode(...glb.subarray(0, 4)) !== 'glTF') return { kind: 'fail', message: 'The 3D engine did not return a valid GLB model.' };
+  if (!files.glb || String.fromCharCode(...files.glb.subarray(0, 4)) !== 'glTF') return { kind: 'fail', message: 'The 3D engine did not return a valid GLB model.' };
+  // A separate ground disc under the object is removed from every detail level (model3d_glb.ts); nothing else changes.
+  let ground: Record<string, number> = {};
+  let glb = files.glb;
+  try {
+    ({ glb, removed: ground } = removeGroundPieces(files.glb));
+  } catch { /* an unexpected layout: the worker's file is saved as it is */ }
   const thumb = files.thumbnail && files.thumbnail[0] === 0x89 && files.thumbnail[1] === 0x50 ? files.thumbnail : undefined;
   let report: any = {};
   try {
@@ -480,6 +486,7 @@ async function save(job: { id: string; userId: string; attempt: number; input: R
       ? { subject: s.report.subject, people_removed: s.cleaned ? Number(s.report.people_count) : 0, background_removed: s.cleaned === true, clean_photo_path: s.cleaned ? s.photo.path : null }
       : null,
     review: review ? { score: review.score, verdict: review.verdict, problems: review.problems } : null,
+    ground_removed_triangles: Object.values(ground).reduce((a, b) => a + b, 0),
     runs: Number(s.runs ?? 1), prep_cost_usd: Math.round(Number(s.prep_cost ?? 0) * 10000) / 10000,
     // Tencent community licence: outputs may not be used to improve other AI models.
     training_allowed: false, label: 'Made with ARO 3D',
