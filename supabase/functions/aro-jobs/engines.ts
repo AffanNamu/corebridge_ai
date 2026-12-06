@@ -6,9 +6,12 @@
 import { completeText } from '../_shared/llm/complete.ts';
 import { chatWithTools, type ToolDefinition } from '../_shared/llm/tool_chat.ts';
 import type { Endpoint } from '../_shared/llm/types.ts';
+import type { SandboxDeps } from '../_shared/sandbox.ts';
+import type { StorageApi } from '../_shared/storage.ts';
 import { type JsonSchema, validate } from '../_shared/schema.ts';
 import { verificationMarkdown, verifyAnswer } from '../_shared/verify.ts';
 import { readPage, type WebDeps, webSearch } from '../_shared/web.ts';
+import { videoMotion } from './video_engine.ts';
 
 export type JobState = 'planning' | 'running' | 'processing' | 'reviewing';
 
@@ -37,6 +40,10 @@ export interface JobContext {
   endpoints: Endpoint[];
   web: WebDeps;
   fetchImpl?: typeof fetch;
+  /** The code sandbox (renders videos); absent when it is not set up. */
+  sandbox?: SandboxDeps;
+  /** Private file storage (rendered files); absent when it is not set up. */
+  storage?: StorageApi;
   /** Milliseconds this invocation may still spend. */
   timeLeft(): number;
   /** Records a model call's usage. */
@@ -46,7 +53,16 @@ export interface JobContext {
 export interface AssetOut {
   kind: string;
   title: string;
-  version: { text: string; mime: string; meta?: Record<string, unknown> };
+  /** Text inline, or a file already uploaded to storage (path under the user's folder). */
+  version: {
+    text?: string;
+    mime: string;
+    meta?: Record<string, unknown>;
+    storage_bucket?: 'aro-assets';
+    storage_path?: string;
+    bytes?: number;
+    prompt?: string;
+  };
 }
 
 export type StepResult =
@@ -327,4 +343,5 @@ export const testEcho: JobEngine = {
 export const LIVE_ENGINES: Record<string, JobEngine> = {
   [researchReport.id]: researchReport,
   [textDocument.id]: textDocument,
+  [videoMotion.id]: videoMotion,
 };

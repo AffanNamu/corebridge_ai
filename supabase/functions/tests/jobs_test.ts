@@ -180,14 +180,14 @@ Deno.test({ name: 'jobs: plans are validated', ...pg, fn: async () => {
 
 // ------------------------------------------------------------ the function
 
-function call(db: TestDb, uid: string | null, body: Record<string, unknown>, extra: { headers?: Record<string, string>; pending?: Promise<unknown>[]; engines?: Record<string, JobEngine> } = {}) {
+function call(db: TestDb, uid: string | null, body: Record<string, unknown>, extra: { headers?: Record<string, string>; pending?: Promise<unknown>[]; engines?: Record<string, JobEngine>; bootedAt?: number } = {}) {
   const req = new Request('http://localhost/aro-jobs', {
     method: 'POST', headers: { 'content-type': 'application/json', Authorization: 'Bearer t', ...extra.headers }, body: JSON.stringify(body),
   });
   return handleRequest(req, {
     verify: () => Promise.resolve(uid ? { uid } : null), db, env: () => undefined,
     engines: extra.engines ?? ENGINES, endpointsFor: () => [ARO],
-    background: extra.pending ? (p) => extra.pending!.push(p) : undefined,
+    background: extra.pending ? (p) => extra.pending!.push(p) : undefined, bootedAt: extra.bootedAt,
   }).then(async (r) => ({ status: r.status, ...(await r.json()) }));
 }
 
@@ -344,4 +344,15 @@ Deno.test({ name: 'research.report idea mode: competitors searched, a verdict gi
   assertEquals(asset.meta.report_kind, 'idea');
   assertEquals(researchReport.validate({ question: 'hi', mode: 'idea' }), 'Describe your idea in a few words.');
   assertEquals(researchReport.validate({ question: 'a long enough question', mode: 'poem' }), 'Unknown report mode.');
+} });
+
+Deno.test({ name: 'aro-jobs: a worker near the end of its life does not start a job (the runtime would stop it mid-step)', ...pg, fn: async () => {
+  const db = await freshDb();
+  const p = (await plan(db, 'u1', [{ engine: 'test.echo', input: { text: 'x' } }], true)).plan;
+  const token = (await db.sql<{ tick_token: string }>('select tick_token from aro_job_settings'))[0].tick_token;
+  const old = await call(db, null, { action: 'tick' }, { headers: { 'x-aro-tick-token': token }, bootedAt: Date.now() - 130_000 });
+  assertEquals(old.ran[p.jobs[0].id], 'none');
+  assertEquals((await db.rpc<any>('aro_job_get', { p_user: 'u1', p_job: p.jobs[0].id })).attempt, 0);
+  const fresh = await call(db, null, { action: 'tick' }, { headers: { 'x-aro-tick-token': token }, bootedAt: Date.now() });
+  assertEquals(fresh.ran[p.jobs[0].id], 'completed');
 } });

@@ -18,6 +18,11 @@ and each of `paths` (up to 5) is opened in headless Chromium (Playwright) at des
 The result reports HTTP status, page errors, console errors, failed requests, broken images, sideways
 overflow on phones, headings and visible text; exit code 1 when a problem was found.
 
+Videos (mode "video", ARO Video 1.0): `html` is a HyperFrames composition made by ARO's composer (never user
+code); it is rendered to MP4 with HyperFrames (Apache-2.0; headless Chromium + ffmpeg, telemetry off) as the
+unprivileged user, then PUT to `upload_url` (a one-time Supabase signed upload link) and, when given, a poster
+JPEG to `poster_upload_url`. Returns the file's size, length and frame size.
+
 Isolation: the command runs as an unprivileged user with a minimal environment
 (no RunPod or other credentials), in a fresh directory, with a time limit and
 output cap; the worker is refreshed after every job.
@@ -49,6 +54,12 @@ FLUTTER_URL = f"https://storage.googleapis.com/flutter_infra_release/releases/st
 FLUTTER_SHA256 = "4ad17fc8462fbcef2ba19ff4a78c0a16b7147fde1add8578e267ea62cdb92678"
 PLAYWRIGHT_VERSION = "1.49.1"
 BROWSERS = "/opt/pw-browsers"
+HYPERFRAMES_VERSION = "0.9.64"
+HYPERFRAMES_DIR = "/opt/hyperframes"
+MAX_HTML_BYTES = 400_000
+MAX_VIDEO_BYTES = 50 * 1024 * 1024
+NO_TELEMETRY = {"HYPERFRAMES_NO_TELEMETRY": "1", "HYPERFRAMES_NO_UPDATE_CHECK": "1", "DO_NOT_TRACK": "1",
+                "PUPPETEER_SKIP_DOWNLOAD": "1", "NPM_CONFIG_UPDATE_NOTIFIER": "false", "NPM_CONFIG_FUND": "false"}
 
 
 def _clip(text: str) -> str:
@@ -132,6 +143,19 @@ def _install(toolchains: list) -> str:
         subprocess.run(["chmod", "-R", "a+rX", BROWSERS], check=True)
         open(f"{BROWSERS}/.ready", "w").close()
         notes.append("chromium")
+    if "ffmpeg" in toolchains and not shutil.which("ffmpeg"):
+        apt = {**os.environ, "DEBIAN_FRONTEND": "noninteractive"}
+        subprocess.run(["apt-get", "update", "-qq"], check=True, env=apt, stdout=subprocess.DEVNULL)
+        subprocess.run(["apt-get", "install", "-y", "-qq", "--no-install-recommends", "ffmpeg", "fonts-noto-core", "fonts-noto-color-emoji"],
+                       check=True, env=apt, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        notes.append("ffmpeg")
+    if "hyperframes" in toolchains and not os.path.exists(f"{HYPERFRAMES_DIR}/node_modules/.bin/hyperframes"):
+        os.makedirs(HYPERFRAMES_DIR, exist_ok=True)
+        npm_env = {**os.environ, **NO_TELEMETRY, "PATH": f"/opt/node/bin:{os.environ.get('PATH', '/usr/bin:/bin')}"}
+        subprocess.run(["/opt/node/bin/npm", "install", "--prefix", HYPERFRAMES_DIR, "--no-audit", "--omit=dev", f"hyperframes@{HYPERFRAMES_VERSION}"],
+                       check=True, env=npm_env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        subprocess.run(["chmod", "-R", "a+rX", HYPERFRAMES_DIR], check=True)
+        notes.append(f"hyperframes {HYPERFRAMES_VERSION}")
     shutil.rmtree(tmp, ignore_errors=True)
     return ", ".join(notes)
 
@@ -484,9 +508,76 @@ def browser_check(inp: dict, repo: str, work: str, deadline: float) -> dict:
         log.close()
 
 
+def _headless_shell() -> str:
+    import glob
+    for pattern in ("chromium_headless_shell-*/chrome-linux/headless_shell",
+                    "chromium_headless_shell-*/chrome-headless-shell-linux64/chrome-headless-shell",
+                    "chromium-*/chrome-linux/chrome"):
+        found = sorted(glob.glob(f"{BROWSERS}/{pattern}"))
+        if found:
+            return found[-1]
+    raise FileNotFoundError("no headless Chromium was installed")
+
+
+def _put(url: str, path: str, content_type: str) -> None:
+    if not url.startswith("https://"):
+        raise ValueError("upload links must be https")
+    with open(path, "rb") as f:
+        body = f.read()
+    req = urllib.request.Request(url, data=body, method="PUT", headers={"content-type": content_type, "x-upsert": "true"})
+    with urllib.request.urlopen(req, timeout=120) as res:  # noqa: S310 - https only, checked above
+        if res.status >= 300:
+            raise ValueError(f"the upload was refused ({res.status})")
+
+
+def _probe(path: str) -> dict:
+    out = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height:format=duration",
+                          "-of", "json", path], capture_output=True, text=True, timeout=30)
+    data = json.loads(out.stdout or "{}")
+    stream = (data.get("streams") or [{}])[0]
+    return {"seconds": round(float((data.get("format") or {}).get("duration") or 0), 2),
+            "width": int(stream.get("width") or 0), "height": int(stream.get("height") or 0)}
+
+
+def render_video(inp: dict, work: str, timeout: int) -> dict:
+    html = str(inp.get("html") or "")
+    if not html.strip() or len(html.encode("utf-8")) > MAX_HTML_BYTES:
+        return {"error": "The video composition is missing or too large."}
+    if not str(inp.get("upload_url") or "").startswith("https://"):
+        return {"error": "No upload link for the video."}
+    quality = inp.get("quality") if inp.get("quality") in ("draft", "standard", "high") else "standard"
+    fps = inp.get("fps") if inp.get("fps") in (24, 25, 30, 60) else 30
+    project = f"{work}/video"
+    os.makedirs(project)
+    with open(f"{project}/index.html", "w", encoding="utf-8") as f:
+        f.write(html)
+    subprocess.run(["chown", "-R", f"{USER}:{USER}", work], check=True)
+    env = {**NO_TELEMETRY, "HYPERFRAMES_BROWSER_PATH": _headless_shell(), "HYPERFRAMES_FFMPEG_PATH": shutil.which("ffmpeg") or "ffmpeg"}
+    r = _run([f"{HYPERFRAMES_DIR}/node_modules/.bin/hyperframes", "render", "--output", "out.mp4", "--quality", quality,
+              "--fps", str(fps), "--quiet"], project, timeout, env)
+    out = f"{project}/out.mp4"
+    if r["exit_code"] != 0 or not os.path.isfile(out):
+        return {**r, "exit_code": r["exit_code"] or 1, "output": f"The video did not render.\n{r['output']}"}
+    size = os.path.getsize(out)
+    if size > MAX_VIDEO_BYTES:
+        return {**r, "exit_code": 1, "output": "The rendered video is larger than 50 MB."}
+    facts = _probe(out)
+    _put(inp["upload_url"], out, "video/mp4")
+    poster = False
+    if str(inp.get("poster_upload_url") or "").startswith("https://"):
+        at = min(max(0.5, facts["seconds"] * 0.15), max(0.0, facts["seconds"] - 0.1))
+        jpg = f"{project}/poster.jpg"
+        p = subprocess.run(["ffmpeg", "-v", "error", "-y", "-ss", str(at), "-i", out, "-frames:v", "1", "-q:v", "3", jpg], timeout=60)
+        if p.returncode == 0 and os.path.isfile(jpg):
+            _put(inp["poster_upload_url"], jpg, "image/jpeg")
+            poster = True
+    return {**r, "output": f"Rendered and uploaded {facts['seconds']}s at {facts['width']}x{facts['height']} ({size} bytes).",
+            "video": {**facts, "bytes": size, "fps": fps, "poster": poster}}
+
+
 def run_job(inp: dict) -> dict:
     mode = inp.get("mode", "repo")
-    timeout = max(10, min(int(inp.get("timeout_seconds") or 120), 540 if mode == "browser" else 300))
+    timeout = max(10, min(int(inp.get("timeout_seconds") or 120), 540 if mode in ("browser", "video") else 300))
     work = tempfile.mkdtemp(prefix="job-")
     try:
         setup = []
@@ -495,6 +586,11 @@ def run_job(inp: dict) -> dict:
             toolchains.append("browser")
         if toolchains:
             setup.append(_install(toolchains))
+        if mode == "video":
+            started = time.time()
+            setup.append(_install(["node", "browser", "ffmpeg", "hyperframes"]))
+            left = max(30, int(timeout - (time.time() - started)))
+            return {**render_video(inp, work, left), "setup": ", ".join(s for s in setup if s)}
         if mode == "python":
             code = str(inp.get("code") or "")
             if not code.strip():

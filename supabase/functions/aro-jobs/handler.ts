@@ -27,6 +27,8 @@ import type { VerifiedUser } from '../_shared/firebase-auth.ts';
 import { CORS_HEADERS, errorResponse, jsonResponse } from '../_shared/http.ts';
 import { type JobContext, type JobEngine, LIVE_ENGINES } from './engines.ts';
 import { runJobs } from './runner.ts';
+import { sandboxConfigured } from '../_shared/sandbox.ts';
+import { storageFromEnv } from '../_shared/storage.ts';
 import { releaseKit, validateReleaseKit } from '../_shared/kits.ts';
 
 export interface JobsDeps {
@@ -39,12 +41,18 @@ export interface JobsDeps {
   engines?: Record<string, JobEngine>;
   /** Override the model endpoints (tests). */
   endpointsFor?: (engine: JobEngine) => ReturnType<typeof aroEndpoints>;
+  /** File storage (tests pass a fake; null = none). */
+  storage?: import('../_shared/storage.ts').StorageApi | null;
   now?: () => number;
+  /** When this worker started: the runtime stops a worker this long after it boots, whatever request it is serving. */
+  bootedAt?: number;
 }
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 /** How long one invocation may run jobs (the free plan stops functions at 150 s). */
 const DEFAULT_BUDGET_MS = 140_000;
+/** The runtime stops a worker this long after it boots (Supabase free plan: 150 s). */
+const DEFAULT_WORKER_WALL_MS = 150_000;
 const ACTIVE = new Set(['queued', 'planning', 'running', 'processing', 'reviewing']);
 
 class BadRequest extends Error {}
@@ -69,18 +77,23 @@ export async function handleRequest(req: Request, deps: JobsDeps): Promise<Respo
   const engines = deps.engines ?? LIVE_ENGINES;
   const now = deps.now ?? Date.now;
   const budget = Number(env('ARO_JOBS_BUDGET_MS')) || DEFAULT_BUDGET_MS;
+  const workerWall = Number(env('ARO_JOBS_WORKER_WALL_MS')) || DEFAULT_WORKER_WALL_MS;
+  // Never plan past the moment the runtime stops this worker (it may have booted for an earlier request).
+  const deadlineFrom = (started: number) => Math.min(started + budget, deps.bootedAt !== undefined ? deps.bootedAt + workerWall - 5_000 : Infinity);
 
   const runnerFor = (started: number) => ({
     db,
     engines,
     now,
-    deadline: started + budget,
+    deadline: deadlineFrom(started),
     context: (job: { id: string; userId: string; engine: string }, timeLeft: () => number): JobContext => {
       const engine = engines[job.engine];
       return {
         endpoints: deps.endpointsFor ? deps.endpointsFor(engine) : aroEndpoints('text', engine?.aroModel ?? 'aro-1.5', env),
         web: { env, fetchImpl: deps.fetchImpl },
         fetchImpl: deps.fetchImpl,
+        sandbox: env('SANDBOX_URL')?.trim() && sandboxConfigured(env) ? { env, fetchImpl: deps.fetchImpl } : undefined,
+        storage: deps.storage !== undefined ? deps.storage ?? undefined : storageFromEnv(env, deps.fetchImpl) ?? undefined,
         timeLeft,
         onUsage: (u) => {
           logUsage(db, {

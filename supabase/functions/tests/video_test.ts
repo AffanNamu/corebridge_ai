@@ -1,0 +1,282 @@
+// ARO Video 1.0: storyboard rules, the composer, the video.motion engine and chat routing.
+
+import { assert, assertEquals, assertMatch, assertStringIncludes } from 'jsr:@std/assert@1';
+import { aspectFromBrief, secondsFromBrief, videoMotion, videoOptions } from '../aro-jobs/video_engine.ts';
+import { runJob, type RunnerDeps } from '../aro-jobs/runner.ts';
+import { composeVideo, SIZES } from '../_shared/video/compose.ts';
+import { fallbackStoryboard, fixStoryboard, parseStoryboard, readSeconds, totalSeconds } from '../_shared/video/storyboard.ts';
+import { proposePlan } from '../_shared/orchestrator.ts';
+import type { Endpoint } from '../_shared/llm/types.ts';
+import type { StorageApi } from '../_shared/storage.ts';
+import { testDb } from './pg.ts';
+
+const pg = { sanitizeResources: false, sanitizeOps: false };
+const ARO: Endpoint = { provider: 'aro', kind: 'openai', baseUrl: 'https://aro.example/v1', apiKey: 'k', model: 'aro-1.5', servedBy: 'aro' };
+
+Deno.test('video storyboard: taste and timing rules make any answer safe to render', () => {
+  const { storyboard, notes } = fixStoryboard({
+    title: 'Clean water 💧', look: 'neon', type: 'grotesk', aspect: '9:16',
+    beats: [
+      { kind: 'statement', text: 'Every morning millions of families walk for hours to find water that is safe enough to drink at home', seconds: 1 },
+      { kind: 'number', text: 'many', sub: 'people', seconds: 2 },
+      { kind: 'list', text: 'Why it matters', items: ['Health'], seconds: 2 },
+      { kind: 'bogus' as any, text: 'A new kind of beat', seconds: 2 },
+      { kind: 'quote', text: '   ', seconds: 2 },
+    ],
+  }, { seconds: 20 });
+  assertEquals(storyboard.beats[0].kind, 'title');
+  assertEquals(storyboard.beats.at(-1)!.kind, 'end');
+  assertEquals(storyboard.title, 'Clean water');
+  assertEquals(storyboard.aspect, '9:16');
+  assertEquals(storyboard.look, 'tide'); // unknown look → picked from the subject (water)
+  assertEquals(storyboard.type, 'grotesk');
+  assert(storyboard.beats.every((b) => b.kind !== 'number' || /\d/.test(b.text)), 'a number beat needs a figure');
+  assert(storyboard.beats.every((b) => b.kind !== 'list' || (b.items ?? []).length >= 2), 'a list needs two items');
+  assert(storyboard.beats.every((b) => b.text.split(' ').length <= 10));
+  assert(storyboard.beats.every((b) => b.seconds >= readSeconds({ ...b, seconds: 0 }) - 0.05), 'every beat can be read');
+  assert(totalSeconds(storyboard) >= 19.5);
+  assertStringIncludes(notes.join(' '), 'Split a long line');
+});
+
+Deno.test('video storyboard: parses JSON in prose or fences; falls back to the request itself', () => {
+  assertEquals(parseStoryboard('<think>hmm {"x":1}</think>Here:\n```json\n{"title":"A","beats":[{"kind":"title","text":"A"}]}\n```')?.title, 'A');
+  assertEquals(parseStoryboard('no json here'), null);
+  assertEquals(parseStoryboard('{"title":"no beats"}'), null);
+  const { storyboard, notes } = fallbackStoryboard('Make a video about Kano markets. Spices, cloth and noise. Come early.', { seconds: 12 });
+  assertEquals(storyboard.beats[0], { ...storyboard.beats[0], kind: 'title', text: 'Kano markets' });
+  assertEquals(storyboard.beats.at(-1)!.kind, 'end');
+  assertStringIncludes(notes[0], 'Built from your words');
+});
+
+Deno.test('video composer: a valid HyperFrames composition, timed beat by beat, text escaped', () => {
+  const { storyboard } = fixStoryboard({
+    title: 'Test <script>', look: 'paper', type: 'condensed',
+    beats: [
+      { kind: 'title', text: 'Hello <b>world</b>', seconds: 2 },
+      { kind: 'number', text: '42%', sub: 'of "people"', seconds: 2 },
+      { kind: 'list', text: 'Three things', items: ['One', 'Two & three'], seconds: 3 },
+      { kind: 'quote', text: 'A short quote', sub: 'Someone', seconds: 3 },
+      { kind: 'end', text: 'Bye', seconds: 2 },
+    ],
+  }, { seconds: 12, aspect: '1:1' });
+  const html = composeVideo(storyboard);
+  assertStringIncludes(html, `data-composition-id="root" data-no-timeline data-start="0" data-duration="${totalSeconds(storyboard)}"`);
+  assertStringIncludes(html, `<meta name="viewport" content="width=${SIZES['1:1'].w}, height=${SIZES['1:1'].h}">`);
+  assert(!/<script|<b>/i.test(html.replace(/&lt;script&gt;/g, '')), 'no markup from the storyboard');
+  assertStringIncludes(html, '&lt;b&gt;world&lt;/b&gt;');
+  assertStringIncludes(html, 'Two &amp; three');
+  assertStringIncludes(html, "font-family: 'Barlow Condensed'");
+  const starts = [...html.matchAll(/class="clip beat k-\w+" data-start="([\d.]+)" data-duration="([\d.]+)"/g)].map((m) => [Number(m[1]), Number(m[2])]);
+  assertEquals(starts.length, storyboard.beats.length);
+  for (let i = 1; i < starts.length; i++) assertEquals(Math.round((starts[i - 1][0] + starts[i - 1][1]) * 100) / 100, starts[i][0]);
+  assertMatch(html, /05 \/ 05/);
+  assertEquals(composeVideo(storyboard), html, 'deterministic');
+});
+
+Deno.test('video options: shape and length from the request, then defaults', () => {
+  assertEquals(aspectFromBrief('a TikTok video about rice'), '9:16');
+  assertEquals(aspectFromBrief('square promo for Instagram'), '1:1');
+  assertEquals(aspectFromBrief('a video about rice'), undefined);
+  assertEquals(secondsFromBrief('a 30-second video'), 30);
+  assertEquals(secondsFromBrief('one minute explainer'), 60);
+  assertEquals(videoOptions({ brief: 'a 90 second vertical reel' }), { brief: 'a 90 second vertical reel', aspect: '9:16', seconds: 60 });
+  assertEquals(videoOptions({ brief: 'video', aspect: '1:1', seconds: 8 }).seconds, 8);
+  assertEquals(videoMotion.validate({ brief: 'hi' }), 'Say what the video should be about.');
+  assertEquals(videoMotion.validate({ brief: 'a video about rice', aspect: '4:3' }), 'The shape must be 16:9, 9:16 or 1:1.');
+  assertEquals(videoMotion.validate({ brief: 'a video about rice', seconds: 300 }), 'The length must be between 6 and 60 seconds.');
+  assertEquals(videoMotion.validate({ brief: 'a video about rice' }), null);
+});
+
+// ----------------------------------------------------------- the engine
+
+const STORYBOARD = {
+  title: 'Rice from Kebbi', aspect: '16:9', look: 'forest', type: 'editorial',
+  beats: [
+    { kind: 'title', text: 'Rice from Kebbi', seconds: 2.5 },
+    { kind: 'statement', text: 'Grown by the river, milled the same week.', seconds: 2.5 },
+    { kind: 'end', text: 'Taste the difference.', seconds: 2 },
+  ],
+};
+
+function fakeStorage(log: string[]): StorageApi {
+  return {
+    signedUploadUrl: (bucket, path) => (log.push(`sign ${bucket}/${path}`), Promise.resolve(`https://store.example/upload/${path}?token=t`)),
+    signedDownloadUrl: () => Promise.resolve('https://store.example/dl'),
+    remove: () => Promise.resolve(),
+    upload: () => Promise.resolve(),
+    list: () => Promise.resolve([]),
+  };
+}
+
+/** The model answers with a storyboard; the sandbox answers each render with `renders[i]` (statuses in turn). */
+function world(log: string[], renders: string[][]) {
+  let job = 0;
+  const polls: Record<string, number> = {};
+  return (async (input: string | URL | Request, init?: RequestInit) => {
+    const url = String(input);
+    if (url.startsWith('https://aro.example')) {
+      const body = JSON.parse(String(init?.body));
+      log.push(`model ${body.messages[0].content.slice(0, 30)}`);
+      return Response.json({ choices: [{ message: { role: 'assistant', content: `Sure:\n${JSON.stringify(STORYBOARD)}` } }], usage: { prompt_tokens: 50, completion_tokens: 80 } });
+    }
+    if (url.endsWith('/run')) {
+      const body = JSON.parse(String(init?.body));
+      log.push(`run ${body.input.mode} ${body.input.html.includes('Rice from Kebbi')} ${body.input.upload_url.includes('/videos/')}`);
+      return Response.json({ id: `render-job-${++job}` });
+    }
+    const id = url.split('/status/')[1];
+    const n = Number(id.split('-').at(-1)) - 1;
+    const i = polls[id] = (polls[id] ?? -1) + 1;
+    const status = renders[n][Math.min(i, renders[n].length - 1)];
+    log.push(`status ${id} ${status}`);
+    if (status === 'COMPLETED') {
+      return Response.json({ status, output: { exit_code: 0, timed_out: false, output: 'ok', duration_ms: 60_000,
+        video: { seconds: 7, width: 1920, height: 1080, bytes: 1_234_567, fps: 30, poster: true } } });
+    }
+    if (status === 'BROKEN') return Response.json({ status: 'COMPLETED', output: { exit_code: 1, timed_out: false, output: 'The video did not render.', duration_ms: 1 } });
+    return Response.json({ status });
+  }) as typeof fetch;
+}
+
+function deps(db: Awaited<ReturnType<typeof testDb>>, fetchImpl: typeof fetch, log: string[], opts: { sandbox?: boolean } = {}): RunnerDeps {
+  let t = 1_000_000;
+  return {
+    db, engines: { 'video.motion': videoMotion }, deadline: t + 600_000, now: () => (t += 1_000),
+    context: (_job, timeLeft) => ({
+      endpoints: [ARO], web: { env: () => undefined }, fetchImpl, timeLeft,
+      sandbox: opts.sandbox === false ? undefined : {
+        env: (n: string) => ({ SANDBOX_URL: 'https://sandbox.example/v2/sb1', SANDBOX_API_KEY: 'k' } as Record<string, string>)[n],
+        fetchImpl, now: () => (t += 1_000), sleep: () => Promise.resolve(),
+      },
+      storage: fakeStorage(log),
+    }),
+  };
+}
+
+const submit = (db: Awaited<ReturnType<typeof testDb>>, input: Record<string, unknown>) =>
+  db.rpc<any>('aro_job_plan_create', { p_user: 'u1', p_plan: { title: 'Video', jobs: [{ engine: 'video.motion', input }] }, p_approve: true });
+
+Deno.test({ name: 'video.motion: directs, renders in the sandbox, waits, saves the MP4 as a video asset', ...pg, fn: async () => {
+  const db = await testDb();
+  const log: string[] = [];
+  const job = (await submit(db, { brief: 'Make a video about rice from Kebbi' })).plan.jobs[0];
+  assertEquals(await runJob(deps(db, world(log, [['IN_QUEUE', 'IN_PROGRESS', 'COMPLETED']]), log)), 'completed');
+  assertEquals(log.filter((l) => l.startsWith('run')), ['run video true true']);
+  assertStringIncludes(log.join('\n'), `sign aro-assets/u1/videos/${job.id}.mp4`);
+  assertStringIncludes(log.join('\n'), `sign aro-assets/u1/videos/${job.id}.jpg`);
+  const done = await db.rpc<any>('aro_job_get', { p_user: 'u1', p_job: job.id });
+  assertEquals(done.state, 'completed');
+  assertEquals(done.output.seconds, 7);
+  assertEquals(done.output.engine, 'ARO Video 1.0');
+  const asset = await db.rpc<any>('aro_asset_get', { p_user: 'u1', p_id: done.asset_id });
+  assertEquals(asset.kind, 'video');
+  assertEquals(asset.title, 'Rice from Kebbi');
+  const [row] = await db.sql<any>(`select storage_bucket, storage_path, mime, bytes, meta from aro_asset_versions where asset_id = '${done.asset_id}'`);
+  assertEquals([row.storage_bucket, row.storage_path, row.mime, Number(row.bytes)], ['aro-assets', `u1/videos/${job.id}.mp4`, 'video/mp4', 1_234_567]);
+  assertEquals(row.meta.aspect, '16:9');
+  assertEquals(row.meta.poster_path, `u1/videos/${job.id}.jpg`);
+  assertEquals(row.meta.storyboard.beats.length, 3);
+} });
+
+Deno.test({ name: 'video.motion: a broken render is tried again, then fails clearly; no sandbox fails at once', ...pg, fn: async () => {
+  const db = await testDb();
+  const log: string[] = [];
+  await submit(db, { brief: 'Make a video about rice from Kebbi' });
+  assertEquals(await runJob(deps(db, world(log, [['BROKEN'], ['FAILED'], ['COMPLETED']]), log)), 'completed');
+  assertEquals(log.filter((l) => l.startsWith('run')).length, 3);
+
+  const log2: string[] = [];
+  const job2 = (await submit(db, { brief: 'Another video about rice' })).plan.jobs[0];
+  assertEquals(await runJob(deps(db, world(log2, [['BROKEN'], ['BROKEN'], ['BROKEN'], ['BROKEN']]), log2), job2.id), 'failed');
+  assertEquals(log2.filter((l) => l.startsWith('run')).length, 3);
+  assertStringIncludes((await db.rpc<any>('aro_job_get', { p_user: 'u1', p_job: job2.id })).error_message, 'could not be rendered');
+
+  const job3 = (await submit(db, { brief: 'A third video about rice' })).plan.jobs[0];
+  assertEquals(await runJob(deps(db, world([], [['COMPLETED']]), [], { sandbox: false }), job3.id), 'failed');
+  assertStringIncludes((await db.rpc<any>('aro_job_get', { p_user: 'u1', p_job: job3.id })).error_message, "isn't set up");
+} });
+
+Deno.test({ name: 'video.motion: a storyboard given in the input skips the director', ...pg, fn: async () => {
+  const db = await testDb();
+  const log: string[] = [];
+  await submit(db, { brief: 'Rice video', storyboard: { ...STORYBOARD, title: 'Given board' } });
+  assertEquals(await runJob(deps(db, world(log, [['COMPLETED']]), log)), 'completed');
+  assert(!log.some((l) => l.startsWith('model')), 'no model call');
+} });
+
+Deno.test('orchestrator: "make a video" renders a video at once; script requests stay scripts', () => {
+  const video = proposePlan('Generate a video about clean water in Kano for TikTok');
+  assertEquals(video?.jobs[0].engine, 'video.motion');
+  assertEquals(video?.autoStart, true);
+  assertEquals(video?.notes, []);
+  const film = proposePlan('Create a 30-second cinematic video of a futuristic African city');
+  assertEquals(film?.jobs[0].engine, 'video.motion');
+  assertStringIncludes(film!.notes[0], 'Real footage');
+  const script = proposePlan('Write and create a script for a video about my bakery');
+  assertEquals(script?.jobs[0].engine, 'text.document');
+  assertEquals(script?.autoStart, undefined);
+  assertEquals(proposePlan('How do I make a video for YouTube?'), null);
+});
+
+Deno.test({ name: 'video.motion: a cold ARO is asked again on the next run before falling back', ...pg, fn: async () => {
+  const db = await testDb();
+  const log: string[] = [];
+  const base = world(log, [['COMPLETED']]);
+  let modelCalls = 0;
+  const flaky = ((input: string | URL | Request, init?: RequestInit) => {
+    if (String(input).startsWith('https://aro.example') && ++modelCalls <= 2) return Promise.resolve(new Response('starting', { status: 503 }));
+    return base(input, init);
+  }) as typeof fetch;
+  const job = (await submit(db, { brief: 'Make a video about rice from Kebbi' })).plan.jobs[0];
+  assertEquals(await runJob(deps(db, flaky, log)), 'completed');
+  assertEquals(modelCalls, 3);
+  const done = await db.rpc<any>('aro_job_get', { p_user: 'u1', p_job: job.id });
+  assertEquals((await db.rpc<any>('aro_asset_get', { p_user: 'u1', p_id: done.asset_id })).title, 'Rice from Kebbi', 'the director answered on the third try');
+
+  // Never answers: the storyboard is built from the request after the last try.
+  let calls = 0;
+  const dead = ((input: string | URL | Request, init?: RequestInit) =>
+    String(input).startsWith('https://aro.example') ? (calls++, Promise.reject(new TypeError('connection refused'))) : world([], [['COMPLETED']])(input, init)) as typeof fetch;
+  const job2 = (await submit(db, { brief: 'Make a video about Kano markets. Spices and cloth.' })).plan.jobs[0];
+  assertEquals(await runJob(deps(db, dead, []), job2.id), 'completed');
+  assertEquals(calls, 5);
+  const done2 = await db.rpc<any>('aro_job_get', { p_user: 'u1', p_job: job2.id });
+  assertEquals((await db.rpc<any>('aro_asset_get', { p_user: 'u1', p_id: done2.asset_id })).title, 'Kano markets');
+} });
+
+Deno.test('video fallback: the request becomes clean beats, without the asking', async () => {
+  const { requestSubject } = await import('../_shared/video/storyboard.ts');
+  assertEquals(requestSubject('Make a 15-second vertical video about why Kano groundnut oil is the best'), 'Kano groundnut oil is the best');
+  assertEquals(requestSubject('Please generate a short promo video for my bakery'), 'my bakery');
+  assertEquals(requestSubject('I want you to generate a video of a sunrise over Zuma Rock'), 'a sunrise over Zuma Rock');
+  assertEquals(requestSubject('Sunrise over Zuma Rock'), 'Sunrise over Zuma Rock');
+  const { storyboard } = fallbackStoryboard(
+    'Make a 15-second vertical video about why Kano groundnut oil is the best: cold pressed, made fresh every week, sold at Kurmi market.', { seconds: 15 });
+  assertEquals(storyboard.beats.map((b) => b.text), ['Kano groundnut oil is the best', 'Cold pressed', 'Made fresh every week', 'Sold at Kurmi market', 'Kano groundnut oil is the best']);
+  assertEquals(storyboard.title, 'Kano groundnut oil is the best');
+});
+
+Deno.test('video storyboard: figures and quotes must come from the request (invented ones are not shown as facts)', () => {
+  const brief = 'Solar for shops in Kaduna: installed in one day, pay monthly, 30% cheaper than diesel. Customers say "we never close early now".';
+  const { storyboard, notes } = fixStoryboard({
+    title: 'Solar for shops',
+    beats: [
+      { kind: 'title', text: 'Solar for shops', seconds: 2 },
+      { kind: 'number', text: '1 day', sub: 'to install', seconds: 2 },
+      { kind: 'number', text: '30%', sub: 'cheaper than diesel', seconds: 2 },
+      { kind: 'number', text: '5,000', sub: 'happy shops', seconds: 2 },
+      { kind: 'quote', text: 'No more darkness for my bakery.', sub: 'Shop Owner', seconds: 3 },
+      { kind: 'quote', text: 'We never close early now', sub: 'A customer', seconds: 3 },
+      { kind: 'end', text: 'Keep the lights on', seconds: 2 },
+    ],
+  }, { seconds: 20, brief });
+  const kinds = storyboard.beats.map((b) => `${b.kind}:${b.text}`);
+  assert(kinds.includes('number:1 day'), 'one ↔ 1');
+  assert(kinds.includes('number:30%'));
+  assert(!kinds.some((k) => k.includes('5,000')), 'an invented figure is left out');
+  assert(kinds.includes('statement:happy shops'));
+  assert(kinds.includes('statement:No more darkness for my bakery.'), 'an invented quote becomes a plain line');
+  assert(kinds.includes('quote:We never close early now'), "the user's own quote stays a quote");
+  assertStringIncludes(notes.join(' '), 'Turned a quote');
+  assertStringIncludes(notes.join(' '), 'Left out a figure');
+});

@@ -342,7 +342,7 @@ export async function handleRequest(req: Request, deps: RouterDeps): Promise<Res
         title: proposal.title, summary: proposal.summary, notes: proposal.notes, jobs: proposal.jobs,
         conversation_id: typeof body.conversationId === 'string' ? body.conversationId.slice(0, 128) : null,
       },
-      p_approve: false,
+      p_approve: proposal.autoStart === true,
     }).catch((e) => (console.warn('plan creation failed', e), null));
     if (created?.plan) {
       // No model ran: the request is given back.

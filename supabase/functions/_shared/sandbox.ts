@@ -8,7 +8,7 @@
 // Without SANDBOX_URL the agent's sandbox tools are not offered.
 
 export interface SandboxInput {
-  mode: 'repo' | 'python' | 'browser';
+  mode: 'repo' | 'python' | 'browser' | 'video';
   repo_url?: string;
   files?: Record<string, string | null>;
   command?: string;
@@ -25,6 +25,12 @@ export interface SandboxInput {
   steps?: Record<string, unknown>[];
   /** Serve index.html for unknown paths (single-page apps; Flutter web builds always). */
   spa?: boolean;
+  /** Videos (ARO Video 1.0): the HyperFrames composition, and one-time signed upload links for the MP4 and its poster. */
+  html?: string;
+  upload_url?: string;
+  poster_upload_url?: string;
+  quality?: 'draft' | 'standard' | 'high';
+  fps?: 24 | 25 | 30 | 60;
 }
 
 export interface SandboxResult {
@@ -35,6 +41,8 @@ export interface SandboxResult {
   setup?: string;
   /** Browser checks: page screenshots (JPEG, base64); stored by aro-agent, never shown to the model. */
   screenshots?: { path: string; view: string; jpeg: string }[];
+  /** Videos: what was rendered and uploaded. */
+  video?: { seconds: number; width: number; height: number; bytes: number; fps: number; poster: boolean };
 }
 
 export type SandboxOutcome =

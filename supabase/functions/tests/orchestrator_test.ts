@@ -16,8 +16,8 @@ Deno.test('orchestrator: recognises background work, leaves questions and quick 
   assertStringIncludes(song!.notes[0], 'Music Studio engine is coming soon');
   assertEquals(song?.jobs.length, 3);
   const video = proposePlan('Create a 30-second cinematic video of a futuristic African city');
-  assertEquals(video?.jobs[0].input.kind, 'script');
-  assertStringIncludes(video!.intro, "can't make the video itself yet");
+  assertEquals(video?.jobs[0].engine, 'video.motion');
+  assertStringIncludes(video!.intro, 'rendering your video');
   const idea = proposePlan('Should I build a food delivery app for Jalingo?');
   assertEquals(idea?.jobs[0].input, { question: 'Should I build a food delivery app for Jalingo?', mode: 'idea' });
   assertEquals(proposePlan('Is there a market for solar-powered phone chargers in Kenya?')?.jobs[0].engine, 'research.report');

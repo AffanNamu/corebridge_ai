@@ -1,0 +1,223 @@
+// ARO Video 1.0: the storyboard. ARO 1.5 directs (story, beats, look); code checks taste and timing.
+//
+// The model never writes HTML: it fills a small, strict storyboard, and compose.ts turns that into a
+// HyperFrames composition with ARO's own motion kit. The method (a story first, one idea per beat,
+// a new beat every couple of seconds, ending on the payoff) follows ideas from cinetic (MIT), and the
+// taste rules follow unslop (CC BY 4.0), Impeccable (Apache-2.0) and Hallmark (MIT); the wording and
+// code are ARO's own. See THIRD_PARTY_NOTICES.md.
+
+export type Aspect = '16:9' | '9:16' | '1:1';
+export type BeatKind = 'title' | 'statement' | 'number' | 'list' | 'quote' | 'end';
+
+export interface Beat {
+  kind: BeatKind;
+  /** The words on screen (number: the figure, e.g. "42%"). */
+  text: string;
+  /** A short second line (subtitle, label, attribution). */
+  sub?: string;
+  /** list: up to 4 short items. */
+  items?: string[];
+  seconds: number;
+}
+
+export interface Storyboard {
+  title: string;
+  aspect: Aspect;
+  /** Palette id from compose.ts. */
+  look: string;
+  /** Type pairing id from compose.ts. */
+  type: string;
+  beats: Beat[];
+}
+
+export const LOOKS = ['ink', 'paper', 'forest', 'clay', 'tide', 'sun', 'mono', 'night'] as const;
+export const TYPES = ['editorial', 'grotesk', 'classic', 'condensed', 'technical'] as const;
+const KINDS: BeatKind[] = ['title', 'statement', 'number', 'list', 'quote', 'end'];
+
+export const MIN_SECONDS = 6;
+export const MAX_SECONDS = 60;
+const MAX_BEATS = 14;
+const WORDS: Record<BeatKind, number> = { title: 7, statement: 10, number: 3, list: 5, quote: 18, end: 6 };
+
+export const DIRECTOR_SYSTEM = [
+  'You are the director of ARO Video. You turn a request into a short motion-design film: kinetic type, numbers and simple scenes.',
+  'Method: find the story first (who it is for, what they want, the turn, the payoff). Then cut it into beats: one idea per beat,',
+  'a new beat every 1.5 to 3.5 seconds, concrete words, no filler, no clichés ("unlock", "elevate", "revolutionize", "seamless").',
+  'Open with a title beat, end with an end beat that lands the payoff or the call to action.',
+  'Never invent facts, statistics, prices, dates, names or quotes: use a number beat only for figures the user gave you.',
+  'Pick a look and a type pairing that fit the subject. Write in the language of the request.',
+  'Answer with JSON only, exactly this shape:',
+  '{"title": "...", "aspect": "16:9|9:16|1:1", "look": "' + LOOKS.join('|') + '", "type": "' + TYPES.join('|') + '",',
+  ' "beats": [{"kind": "title|statement|number|list|quote|end", "text": "...", "sub": "optional", "items": ["only for list"], "seconds": 2.5}]}',
+].join('\n');
+
+export function directorPrompt(brief: string, opts: { seconds?: number; aspect?: Aspect } = {}): string {
+  return [
+    `Request: ${brief.trim().slice(0, 2_000)}`,
+    `Length: about ${opts.seconds ?? 20} seconds in total.`,
+    opts.aspect ? `Aspect: ${opts.aspect}.` : 'Aspect: choose (9:16 for phone/social, 16:9 otherwise).',
+    'Return the storyboard JSON now.',
+  ].join('\n');
+}
+
+const EMOJI = /[\p{Extended_Pictographic}\u{FE0F}\u{200D}]/gu;
+const clean = (s: unknown, max = 160) =>
+  String(s ?? '').replace(EMOJI, '').replace(/\s+/g, ' ').replace(/^["'“]+|["'”]+$/g, '').trim().slice(0, max);
+const words = (s: string) => s.split(/\s+/).filter(Boolean);
+
+/** Reading time: about 3 words a second, plus time for the motion to land. */
+export const readSeconds = (b: Beat) => {
+  const n = words(b.text).length + words(b.sub ?? '').length * 0.6 + (b.items ?? []).reduce((s, i) => s + words(i).length, 0);
+  return Math.max(b.kind === 'number' ? 1.8 : 1.5, Math.round((n / 3 + 0.9) * 10) / 10);
+};
+
+/** The storyboard from the model's answer (JSON, possibly wrapped in prose or a code fence), or null. */
+export function parseStoryboard(text: string): Partial<Storyboard> | null {
+  const raw = text.replace(/<think>[\s\S]*?<\/think>/g, '');
+  const start = raw.indexOf('{');
+  const end = raw.lastIndexOf('}');
+  if (start < 0 || end <= start) return null;
+  try {
+    const data = JSON.parse(raw.slice(start, end + 1));
+    return data && typeof data === 'object' && Array.isArray(data.beats) ? data : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Splits text that is too long for one beat into beats of at most `max` words. */
+function splitWords(text: string, max: number): string[] {
+  const w = words(text);
+  if (w.length <= max) return [text];
+  const parts = Math.ceil(w.length / max);
+  const size = Math.ceil(w.length / parts);
+  return Array.from({ length: parts }, (_, i) => w.slice(i * size, (i + 1) * size).join(' '));
+}
+
+/**
+ * Applies ARO's taste and timing rules and returns a storyboard that is safe to render, with notes on
+ * what was changed. Never throws: anything unusable is dropped or replaced.
+ */
+const NUMBER_WORDS: Record<string, string> = { '1': 'one', '2': 'two', '3': 'three', '4': 'four', '5': 'five', '6': 'six', '7': 'seven', '8': 'eight', '9': 'nine', '10': 'ten', '12': 'twelve', '100': 'hundred' };
+const norm = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}\s]/gu, ' ').replace(/\s+/g, ' ').trim();
+
+/** Every figure in `text` is in the user's request (as digits, or as a word: "1" ↔ "one"). */
+export function figuresFromBrief(text: string, brief: string): boolean {
+  const b = ` ${norm(brief)} `;
+  const figures = text.match(/\d+(?:[.,]\d+)?/g) ?? [];
+  return figures.length > 0 && figures.every((f) => b.includes(f) || b.includes(f.replace(',', '')) || (NUMBER_WORDS[f] && b.includes(` ${NUMBER_WORDS[f]} `)));
+}
+
+/** A quote is the user's own words: it appears in the request. */
+export const quoteFromBrief = (text: string, brief: string) => norm(brief).includes(norm(text));
+
+export function fixStoryboard(input: Partial<Storyboard>, opts: { seconds?: number; aspect?: Aspect; brief?: string } = {}): { storyboard: Storyboard; notes: string[] } {
+  const notes: string[] = [];
+  const beats: Beat[] = [];
+  // Facts guard: with the request known, figures and quotes must come from it (the model is told so; code makes sure).
+  const facts = (opts.brief ?? '').trim();
+  for (const b of (Array.isArray(input.beats) ? input.beats : []).slice(0, MAX_BEATS * 2)) {
+    const kind = KINDS.includes((b as Beat)?.kind) ? (b as Beat).kind : 'statement';
+    let text = clean((b as Beat)?.text);
+    if (!text) continue;
+    const sub = clean((b as Beat)?.sub, 80) || undefined;
+    if (kind === 'list') {
+      const items = (Array.isArray((b as Beat).items) ? (b as Beat).items! : []).map((i) => clean(i, 60)).filter(Boolean)
+        .map((i) => words(i).slice(0, WORDS.list).join(' ')).slice(0, 4);
+      if (items.length < 2) {
+        beats.push({ kind: 'statement', text, sub, seconds: 0 });
+        continue;
+      }
+      beats.push({ kind, text: words(text).slice(0, 6).join(' '), items, seconds: 0 });
+      continue;
+    }
+    if (kind === 'number' && (!/\d/.test(text) || (facts && !figuresFromBrief(text, facts)))) {
+      if (/\d/.test(text)) notes.push('Left out a figure that was not in your request.');
+      if (!/\d/.test(text) || sub) beats.push({ kind: 'statement', text: sub && /\d/.test(text) ? sub : text, seconds: 0 });
+      continue;
+    }
+    if (kind === 'quote' && facts && !quoteFromBrief(text, facts)) {
+      // An invented quote (or attribution) is never shown as someone's words.
+      notes.push('Turned a quote that was not in your request into a plain line.');
+      for (const part of splitWords(text, WORDS.statement)) beats.push({ kind: 'statement', text: part, seconds: 0 });
+      continue;
+    }
+    const limit = WORDS[kind];
+    if (words(text).length > limit) {
+      if (kind === 'statement') {
+        for (const part of splitWords(text, limit)) beats.push({ kind, text: part, seconds: 0 });
+        notes.push('Split a long line into shorter beats.');
+        continue;
+      }
+      text = words(text).slice(0, limit).join(' ');
+      notes.push(`Shortened a ${kind} beat.`);
+    }
+    beats.push({ kind, text, sub, seconds: Number((b as Beat).seconds) || 0 });
+  }
+  const brief = clean(opts.brief ?? input.title ?? '', 400);
+  if (!beats.length) return fallbackStoryboard(brief || 'Your video', opts);
+
+  if (beats[0].kind !== 'title') beats.unshift({ kind: 'title', text: words(clean(input.title) || beats[0].text).slice(0, WORDS.title).join(' '), seconds: 0 });
+  if (beats.at(-1)!.kind !== 'end') beats.push({ kind: 'end', text: words(clean(input.title) || beats[0].text).slice(0, WORDS.end).join(' '), seconds: 0 });
+  while (beats.length > MAX_BEATS) beats.splice(beats.length - 2, 1);
+
+  // Timing: never shorter than it takes to read; scaled toward the requested length.
+  const target = Math.min(MAX_SECONDS, Math.max(MIN_SECONDS, opts.seconds ?? 20));
+  for (const b of beats) b.seconds = Math.min(6, Math.max(readSeconds(b), b.seconds || 0));
+  const total = beats.reduce((s, b) => s + b.seconds, 0);
+  if (total < target) {
+    const extra = (target - total) / beats.length;
+    for (const b of beats) b.seconds = Math.min(6, b.seconds + extra);
+  }
+  for (const b of beats) b.seconds = Math.round(b.seconds * 10) / 10;
+
+  const aspect: Aspect = opts.aspect ?? (['16:9', '9:16', '1:1'].includes(input.aspect as string) ? input.aspect as Aspect : '16:9');
+  const look = (LOOKS as readonly string[]).includes(input.look as string) ? input.look as string : pickLook(brief);
+  const type = (TYPES as readonly string[]).includes(input.type as string) ? input.type as string : 'editorial';
+  return { storyboard: { title: clean(input.title, 80) || beats[0].text, aspect, look, type, beats }, notes: [...new Set(notes)] };
+}
+
+/** A plain but well-made storyboard when the model's answer can't be used: the request itself, beat by beat. */
+export function fallbackStoryboard(brief: string, opts: { seconds?: number; aspect?: Aspect } = {}): { storyboard: Storyboard; notes: string[] } {
+  const text = requestSubject(clean(brief, 600));
+  const sentences = text.split(/(?<=[.!?])\s+|[,;:]\s+|\s+[–—-]\s+/).map((s) => s.replace(/[.!?]+$/, '').trim()).filter(Boolean)
+    .map((s) => s.charAt(0).toUpperCase() + s.slice(1));
+  const title = words(sentences[0] ?? text).slice(0, WORDS.title).join(' ') || 'Your video';
+  const rest = sentences.slice(1).flatMap((s) => splitWords(s, WORDS.statement)).slice(0, 8);
+  const draft: Partial<Storyboard> = {
+    title,
+    beats: [{ kind: 'title', text: title, seconds: 0 }, ...rest.map((s) => ({ kind: 'statement' as const, text: s, seconds: 0 })), { kind: 'end', text: title, seconds: 0 }],
+  };
+  const out = fixStoryboard(draft, { ...opts, brief: text });
+  return { storyboard: out.storyboard, notes: ['Built from your words directly (the storyboard step did not return a usable plan).'] };
+}
+
+/**
+ * What a request is about, without the asking: "Make a 15-second vertical video about why Kano oil is best" →
+ * "Kano oil is best". Keeps the request unchanged when it doesn't start like a video request.
+ */
+export function requestSubject(text: string): string {
+  const out = text
+    .replace(/^(hey\s+aro[,\s]+)?(please\s+|can you\s+|could you\s+|i want you to\s+|i want\s+|i need\s+)*/i, '')
+    .replace(/^(make|create|generate|produce|render|animate|build|do)\s+(me\s+|us\s+)?(a|an|the)?\s*/i, '')
+    .replace(/^((\d+|one|a)[\s-]*(seconds?|secs?|s|minutes?|mins?)\b[\s-]*|short\s+|quick\s+|vertical\s+|square\s+|portrait\s+|landscape\s+|cinematic\s+|animated\s+|motion\s+|promo(tional)?\s+|explainer\s+|tik\s?tok\s+|instagram\s+|youtube\s+)*/i, '')
+    .replace(/^(video|film|clip|animation|reel|short|promo|explainer|ad|commercial)s?\b\s*/i, '')
+    .replace(/^(of|about|for|on|showing|explaining|that shows|to show)\s+/i, '')
+    .replace(/^(why|how|that)\s+/i, '')
+    .trim();
+  return out.length >= 3 ? out : text;
+}
+
+/** A look that suits the subject (simple keyword hints; the director usually picks one itself). */
+export function pickLook(brief: string): string {
+  const t = brief.toLowerCase();
+  if (/\b(nature|farm|garden|green|eco|plant|forest|health)\b/.test(t)) return 'forest';
+  if (/\b(ocean|sea|water|travel|beach|blue)\b/.test(t)) return 'tide';
+  if (/\b(food|coffee|craft|clay|pottery|home|warm)\b/.test(t)) return 'clay';
+  if (/\b(kids?|fun|summer|party|sale|launch)\b/.test(t)) return 'sun';
+  if (/\b(book|essay|history|news|story|poem)\b/.test(t)) return 'paper';
+  if (/\b(code|developer|api|data|security|tech)\b/.test(t)) return 'night';
+  return 'ink';
+}
+
+export const totalSeconds = (s: Storyboard) => Math.round(s.beats.reduce((n, b) => n + b.seconds, 0) * 10) / 10;

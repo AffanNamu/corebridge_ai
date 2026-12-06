@@ -186,6 +186,14 @@ How the cost is estimated:
 
 **Langfuse, Helicone and OpenTelemetry are deferred.** `aro_usage_events` already holds what those tools would show for cost: tokens, latency and cost per trace and per user. It lives in our own database, with no prompt contents leaving it. A hosted tracer would receive prompts and answers too, which needs a privacy review and a data processing agreement first. If you want one later, export `aro_usage_events` (or add an OpenTelemetry exporter in `logUsage`), keyed by the same `trace_id`.
 
+## 5. Videos (ARO Video 1.0)
+
+Videos render in the same CPU sandbox as code checks (RunPod Serverless, idle = $0). One video is about 3–5 minutes of
+CPU time on a cold worker: installing Chromium, ffmpeg and HyperFrames, plus about 1 minute per 20 s of 1080p. That is about
+**$0.01–0.02 per video**, plus one ARO 1.5 call for the storyboard. The engine is free for users (`aro_engines.credits_per_job = 0`).
+If videos become popular, set a credit price there, or bake the installs into a custom image so each render skips them (which saves 2–3 minutes per video).
+See docs/VIDEO_PIPELINE.md.
+
 ## What you set once
 
 - Supabase secrets:

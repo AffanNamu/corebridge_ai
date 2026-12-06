@@ -262,7 +262,12 @@ class _AssetSheetState extends ConsumerState<_AssetSheet> {
                 spacing: 8,
                 runSpacing: 8,
                 children: [
-                  if (a.hasFile) FilledButton.icon(onPressed: _busy ? null : _openFile, icon: const Icon(Icons.open_in_new_rounded, size: 18), label: const Text('Open')),
+                  if (a.hasFile)
+                    FilledButton.icon(
+                      onPressed: _busy ? null : _openFile,
+                      icon: Icon(a.kind == AssetKind.video ? Icons.play_arrow_rounded : Icons.open_in_new_rounded, size: 18),
+                      label: Text(a.kind == AssetKind.video ? 'Play video' : 'Open'),
+                    ),
                   if (full?.text != null)
                     OutlinedButton.icon(
                       onPressed: () {

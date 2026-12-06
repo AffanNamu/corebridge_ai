@@ -1,0 +1,198 @@
+// video.motion — ARO Video 1.0: "make a video about …" becomes a finished MP4 in the Library.
+//
+//   direct  ARO 1.5 writes a storyboard (story, beats, look); code checks taste and timing (storyboard.ts).
+//   render  ARO's motion kit turns it into a HyperFrames composition (compose.ts); the sandbox renders it
+//           to MP4 and uploads it to the user's private storage through one-time signed links.
+//   wait    collects the render (it can outlast one invocation; the job resumes here after a restart).
+//
+// No AI footage or voice yet: motion design (kinetic type, numbers, lists, quotes) that is rendered
+// deterministically, so the same storyboard always gives the same video.
+
+import { completeText } from '../_shared/llm/complete.ts';
+import { isJobId, runSandbox, type SandboxOutcome, sandboxResult } from '../_shared/sandbox.ts';
+import { composeVideo } from '../_shared/video/compose.ts';
+import {
+  type Aspect,
+  directorPrompt,
+  DIRECTOR_SYSTEM,
+  fallbackStoryboard,
+  fixStoryboard,
+  MAX_SECONDS,
+  MIN_SECONDS,
+  parseStoryboard,
+  type Storyboard,
+  totalSeconds,
+} from '../_shared/video/storyboard.ts';
+import type { JobContext, JobEngine, StepResult } from './engines.ts';
+
+export const VIDEO_ENGINE_NAME = 'ARO Video 1.0';
+const BUCKET = 'aro-assets';
+const MAX_RENDERS = 3;
+/** The sandbox may take this long for one render (installs on a cold worker + rendering). */
+const RENDER_TIMEOUT_S = 480;
+
+const ASPECTS: Aspect[] = ['16:9', '9:16', '1:1'];
+
+/** The aspect the request asks for, if it says (vertical/TikTok/Reels/Shorts/Status → 9:16, square → 1:1). */
+export function aspectFromBrief(brief: string): Aspect | undefined {
+  const t = brief.toLowerCase();
+  if (/\b9\s*:\s*16\b|\bvertical\b|\bportrait\b|\btik\s?tok\b|\breels?\b|\bshorts\b|\bstatus\b|\bstor(y|ies) (video|post)\b/.test(t)) return '9:16';
+  if (/\b1\s*:\s*1\b|\bsquare\b/.test(t)) return '1:1';
+  if (/\b16\s*:\s*9\b|\blandscape\b|\bwidescreen\b|\byoutube\b/.test(t)) return '16:9';
+  return undefined;
+}
+
+/** The length the request asks for, in seconds, if it says ("30-second", "1 minute", "45s"). */
+export function secondsFromBrief(brief: string): number | undefined {
+  const t = brief.toLowerCase();
+  const min = t.match(/\b(\d+(?:\.\d+)?|one|a)\s*-?\s*(minute|min)\b/);
+  if (min) return Math.round((min[1] === 'one' || min[1] === 'a' ? 1 : Number(min[1])) * 60);
+  const sec = t.match(/\b(\d{1,3})\s*-?\s*(seconds?|secs?|s)\b/);
+  return sec ? Number(sec[1]) : undefined;
+}
+
+const clampSeconds = (n: unknown) => {
+  const v = Number(n);
+  return Number.isFinite(v) && v > 0 ? Math.min(MAX_SECONDS, Math.max(MIN_SECONDS, Math.round(v))) : undefined;
+};
+
+/** The inputs the engine works from: what the user asked for, then what the request says, then defaults. */
+export function videoOptions(input: Record<string, any>) {
+  const brief = String(input.brief ?? '').trim();
+  const aspect: Aspect | undefined = ASPECTS.includes(input.aspect) ? input.aspect : aspectFromBrief(brief);
+  const seconds = clampSeconds(input.seconds) ?? clampSeconds(secondsFromBrief(brief)) ?? 20;
+  return { brief, aspect, seconds };
+}
+
+/** How many times the director is asked before the storyboard is built from the request itself. */
+const DIRECT_TRIES = 5;
+
+/** The storyboard, or 'wait' when ARO did not answer in time (a cold GPU wakes up in a minute or two; try again). */
+async function direct(brief: string, opts: { seconds: number; aspect?: Aspect }, ctx: JobContext, lastTry: boolean): Promise<{ storyboard: Storyboard; notes: string[] } | 'wait'> {
+  try {
+    const out = await completeText(ctx.endpoints, DIRECTOR_SYSTEM, directorPrompt(brief, opts), {
+      maxTokens: 1_200,
+      fetchImpl: ctx.fetchImpl,
+      // A cold ARO GPU takes about two minutes to answer its first request: give it as long as this run allows.
+      timeoutMs: Math.max(5_000, Math.min(120_000, ctx.timeLeft() - 8_000)),
+    });
+    ctx.onUsage?.({ model: out.endpoint.model, servedBy: out.endpoint.servedBy, input: out.usage?.input, output: out.usage?.output, latencyMs: out.latencyMs });
+    const parsed = parseStoryboard(out.text);
+    if (parsed) return fixStoryboard(parsed, { ...opts, brief });
+    console.warn(`video.motion: the storyboard was not JSON (${out.text.length} chars): ${out.text.slice(0, 160).replace(/\s+/g, ' ')}`);
+  } catch (err) {
+    // ARO may be starting up: ask again on the next run, then build the storyboard from the request itself.
+    console.warn(`video.motion: the director did not answer: ${(err instanceof Error ? err.message : String(err)).slice(0, 200)}`);
+    if (!lastTry) return 'wait';
+  }
+  return fallbackStoryboard(brief, opts);
+}
+
+function pathsFor(job: { id: string; userId: string }) {
+  return { video: `${job.userId}/videos/${job.id}.mp4`, poster: `${job.userId}/videos/${job.id}.jpg` };
+}
+
+export const videoMotion: JobEngine = {
+  id: 'video.motion',
+  firstStep: 'direct',
+  validate(input) {
+    const brief = typeof input.brief === 'string' ? input.brief.trim() : '';
+    if (brief.length < 5) return 'Say what the video should be about.';
+    if (brief.length > 2000) return 'Keep the request under 2,000 characters.';
+    if (input.aspect !== undefined && !ASPECTS.includes(input.aspect)) return 'The shape must be 16:9, 9:16 or 1:1.';
+    if (input.seconds !== undefined && !(Number(input.seconds) >= MIN_SECONDS && Number(input.seconds) <= MAX_SECONDS)) {
+      return `The length must be between ${MIN_SECONDS} and ${MAX_SECONDS} seconds.`;
+    }
+    return null;
+  },
+  async step(job, ctx): Promise<StepResult> {
+    const { brief, aspect, seconds } = videoOptions(job.input);
+    const s = job.stepState;
+    switch (job.step || 'direct') {
+      case 'direct': {
+        const given = job.input.storyboard && typeof job.input.storyboard === 'object' ? job.input.storyboard : null;
+        const tries = Number(s.direct_tries ?? 0) + 1;
+        const made = given ? fixStoryboard(given, { seconds, aspect, brief }) : await direct(brief, { seconds, aspect }, ctx, tries >= DIRECT_TRIES);
+        if (made === 'wait') {
+          return { kind: 'continue', step: 'direct', stepState: { direct_tries: tries }, state: 'planning', stage: 'Waking up ARO to write the storyboard', progress: 0.05 };
+        }
+        const { storyboard, notes } = made;
+        return {
+          kind: 'continue', step: 'render', stepState: { storyboard, notes, renders: 0 }, state: 'processing',
+          stage: `Rendering ${storyboard.beats.length} scenes (${totalSeconds(storyboard)}s, ${storyboard.aspect})`, progress: 0.2,
+        };
+      }
+      case 'render': {
+        if (!ctx.sandbox || !ctx.storage) return { kind: 'fail', message: "Video rendering isn't set up on this server yet." };
+        const storyboard = s.storyboard as Storyboard;
+        const renders = Number(s.renders ?? 0) + 1;
+        if (renders > MAX_RENDERS) return { kind: 'fail', message: 'The video could not be rendered. Try again later.' };
+        const paths = pathsFor(job);
+        const [uploadUrl, posterUrl] = await Promise.all([
+          ctx.storage.signedUploadUrl(BUCKET, paths.video),
+          ctx.storage.signedUploadUrl(BUCKET, paths.poster),
+        ]);
+        let outcome: SandboxOutcome;
+        try {
+          outcome = await runSandbox({
+            mode: 'video', html: composeVideo(storyboard), upload_url: uploadUrl, poster_upload_url: posterUrl,
+            quality: 'standard', fps: 30, timeout_seconds: RENDER_TIMEOUT_S,
+          }, ctx.sandbox, Math.max(0, Math.min(20_000, ctx.timeLeft() - 10_000)));
+        } catch (err) {
+          return renderAgain({ ...s, renders }, err instanceof Error ? err.message : String(err));
+        }
+        return finishOrWait(outcome, { ...s, renders }, job, brief);
+      }
+      case 'wait': {
+        if (!ctx.sandbox) return { kind: 'fail', message: "Video rendering isn't set up on this server yet." };
+        if (!isJobId(s.render_job)) return { kind: 'continue', step: 'render', stepState: s, stage: 'Starting the render again', progress: 0.3 };
+        let outcome: SandboxOutcome;
+        try {
+          outcome = await sandboxResult(s.render_job, ctx.sandbox, Math.max(2_000, Math.min(100_000, ctx.timeLeft() - 10_000)));
+        } catch (err) {
+          return renderAgain(s, err instanceof Error ? err.message : String(err));
+        }
+        return finishOrWait(outcome, s, job, brief);
+      }
+      default:
+        return { kind: 'fail', message: `Unknown step "${job.step}".` };
+    }
+  },
+};
+
+function renderAgain(s: Record<string, any>, why: string): StepResult {
+  if (Number(s.renders ?? 0) >= MAX_RENDERS) return { kind: 'fail', message: `The video could not be rendered: ${why.slice(0, 200)}` };
+  const { render_job: _, ...rest } = s;
+  return { kind: 'continue', step: 'render', stepState: rest, stage: 'The render stopped; trying again', progress: 0.3 };
+}
+
+function finishOrWait(outcome: SandboxOutcome, s: Record<string, any>, job: { id: string; userId: string }, brief: string): StepResult {
+  const storyboard = s.storyboard as Storyboard;
+  if (outcome.state === 'running') {
+    const waits = Number(s.waits ?? 0) + 1;
+    return {
+      kind: 'continue', step: 'wait', stepState: { ...s, render_job: outcome.jobId, waits }, state: 'processing',
+      stage: 'Rendering the video', progress: Math.min(0.9, 0.35 + waits * 0.1),
+    };
+  }
+  const r = outcome.result;
+  if (r.exit_code !== 0 || !r.video) return renderAgain(s, r.output || 'no video came back');
+  const paths = pathsFor(job);
+  const meta = {
+    engine: VIDEO_ENGINE_NAME, seconds: r.video.seconds, width: r.video.width, height: r.video.height, fps: r.video.fps,
+    aspect: storyboard.aspect, look: storyboard.look, type: storyboard.type, beats: storyboard.beats.length,
+    poster_path: r.video.poster ? paths.poster : null, storyboard, notes: s.notes ?? [],
+  };
+  return {
+    kind: 'done',
+    output: {
+      summary: `${storyboard.title}: a ${r.video.seconds}-second ${storyboard.aspect} video in ${storyboard.beats.length} scenes.`,
+      seconds: r.video.seconds, aspect: storyboard.aspect, storage_path: paths.video, poster_path: meta.poster_path, engine: VIDEO_ENGINE_NAME,
+    },
+    asset: {
+      kind: 'video',
+      title: storyboard.title.slice(0, 120) || 'Video',
+      version: { storage_bucket: BUCKET, storage_path: paths.video, mime: 'video/mp4', bytes: r.video.bytes, meta, prompt: brief.slice(0, 8000) },
+    },
+  };
+}

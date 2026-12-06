@@ -74,3 +74,30 @@ Agent Skills specification (https://agentskills.io/specification, https://github
 
 The Video Studio editor (`apps/mobile/assets/video_studio/`, `apps/web/public/video-editor/`) is a copy of LYRICS Studio;
 its fonts (SIL OFL), vocal model (Apache-2.0, derived from YAMNet) and mediabunny (MPL-2.0) keep their own licence files there.
+
+## ARO Video 1.0 (docs/VIDEO_PIPELINE.md)
+
+**HyperFrames** (https://github.com/heygen-com/hyperframes), Apache-2.0, © HeyGen. This is the renderer. The sandbox installs the
+unmodified npm package `hyperframes@0.9.64` at render time; its code is not included in this repository.
+Licence: https://www.apache.org/licenses/LICENSE-2.0
+
+**FFmpeg** (https://ffmpeg.org), LGPL-2.1+/GPL. It is used as a separate program (installed from Debian in the sandbox) and is not linked into ARO.
+
+**cinetic** (https://github.com/Leonxlnx/cinetic), MIT, Copyright (c) 2026 Leonxlnx. The storyboard method in
+`supabase/functions/_shared/video/storyboard.ts` follows ideas from cinetic: story first, one idea per beat, a new beat every few
+seconds, ending on the payoff. The wording and code are ARO's own.
+
+**Hallmark** (https://github.com/Nutlope/hallmark), MIT, Copyright (c) 2026 Hallmark contributors. The curated themes and
+quality-floor ideas inform ARO's motion kit (`supabase/functions/_shared/video/compose.ts`).
+
+The MIT licence text for cinetic and Hallmark is the same as the one reproduced above for obra/superpowers, with the copyright lines given here.
+
+**unslop** (https://github.com/heydamir/unslop) by Damir Sokolovsky (@heydamir), licensed under Creative Commons Attribution 4.0
+International (https://creativecommons.org/licenses/by/4.0/). ARO's motion-kit rules adapt ideas from unslop's catalogue of
+"AI-looking" design patterns (purple gradients, glows, emoji labels). No text was copied verbatim, and ARO's code is ARO's own.
+
+**Impeccable** (https://github.com/pbakaus/impeccable), Apache-2.0, © Paul Bakaus. Its design vocabulary and anti-slop rules inform
+ARO's taste rules for video. No code is included.
+
+Fonts used in videos (Fraunces, Inter Tight, Space Grotesk, EB Garamond, Barlow, Barlow Condensed, IBM Plex Sans and Mono) are fetched from
+Google Fonts at render time under the SIL Open Font License 1.1.

@@ -21,6 +21,8 @@ export interface PlanProposal {
   jobs: ProposedJob[];
   /** What ARO says in chat above the plan card. */
   intro: string;
+  /** Start at once, without asking (free, quick work the user clearly asked for, like a video). */
+  autoStart?: boolean;
 }
 
 import { releaseKit } from './kits.ts';
@@ -49,7 +51,11 @@ const RESEARCH = new RegExp(
 );
 const IDEA = /\b(should i (build|make|start|launch|create)|is (this|it|my idea) a good (idea|business)|validate my (\w+ )?idea|is there a market for|worth building|good business idea|check my idea)\b/i;
 const SONG = /\b(make|create|compose|produce|generate|record)\b[^.?!\n]{0,40}\b(song|track|beat|nasheed|anthem|jingle)\b/i;
-const VIDEO = /\b(make|create|produce|generate|shoot|edit)\b[^.?!\n]{0,40}\b(video|film|movie|animation|commercial|music video|short)\b/i;
+const VIDEO = /\b(make|create|produce|generate|shoot|edit|render|animate)\b[^.?!\n]{0,40}\b(video|film|movie|animation|commercial|music video|short|explainer|promo|reel)\b/i;
+/** Only the script was asked for: write it, don't render. */
+const SCRIPT_ONLY = /\b(script|screenplay|storyboard|shot list)\b/i;
+/** Real footage, actors or narration: not part of ARO Video 1.0 yet (said on the plan). */
+const FOOTAGE = /\b(footage|actors?|live[- ]action|realistic|photoreal\w*|cinematic|voice ?over|narrat\w+|music video|movie|film)\b/i;
 
 /** The plan for a request, or null when chat should simply answer it. */
 export function proposePlan(text: string): PlanProposal | null {
@@ -68,13 +74,25 @@ export function proposePlan(text: string): PlanProposal | null {
   }
   if (HOW_TO.test(t)) return null;
 
+  if (VIDEO.test(t) && SCRIPT_ONLY.test(t) && !/\b(and|then)\s+(make|render|generate|animate)\b/i.test(t)) {
+    return {
+      title: `Video script: ${topic(t)}`,
+      summary: 'ARO writes the script and shot list in the background.',
+      notes: [],
+      jobs: [{ engine: 'text.document', title: 'Write the video script', input: { brief: t, kind: 'script' } }],
+      intro: "I'll write the script and shot list in the background. Here's the plan:",
+    };
+  }
   if (VIDEO.test(t)) {
     return {
       title: `Video: ${topic(t)}`,
-      summary: 'ARO writes the script and shot list now. Turning it into a finished video needs the Video Studio, which is not available yet.',
-      notes: ['Generating and editing the video itself: the Video Studio is coming soon.'],
-      jobs: [{ engine: 'text.document', title: 'Write the video script', input: { brief: t, kind: 'script' } }],
-      intro: "I can't make the video itself yet, but I can write the script and shot list for it now, in the background. Here's the plan:",
+      summary: 'ARO Video 1.0 directs a storyboard (story, scenes, look), animates it with its motion kit and renders an MP4 to your Library.',
+      notes: FOOTAGE.test(t)
+        ? ['Real footage, actors and voice-over are not in ARO Video 1.0 yet: this video tells the story with animated type, numbers and scenes.']
+        : [],
+      jobs: [{ engine: 'video.motion', title: 'Direct and render the video', input: { brief: t } }],
+      intro: "On it: I'm directing and rendering your video now. It takes a few minutes; you can keep chatting or leave the app, and it will be in your Library.",
+      autoStart: true,
     };
   }
   if (SONG.test(t)) return releaseKit({ idea: t });
