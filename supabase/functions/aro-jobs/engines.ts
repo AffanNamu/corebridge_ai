@@ -12,6 +12,7 @@ import { type JsonSchema, validate } from '../_shared/schema.ts';
 import { verificationMarkdown, verifyAnswer } from '../_shared/verify.ts';
 import { readPage, type WebDeps, webSearch } from '../_shared/web.ts';
 import { videoMotion } from './video_engine.ts';
+import { type Model3dDeps, model3dFromImage } from './model3d_engine.ts';
 
 export type JobState = 'planning' | 'running' | 'processing' | 'reviewing';
 
@@ -44,6 +45,8 @@ export interface JobContext {
   sandbox?: SandboxDeps;
   /** Private file storage (rendered files); absent when it is not set up. */
   storage?: StorageApi;
+  /** The ARO 3D worker (RunPod); absent when it is not set up. */
+  model3d?: Model3dDeps;
   /** Milliseconds this invocation may still spend. */
   timeLeft(): number;
   /** Records a model call's usage. */
@@ -61,6 +64,7 @@ export interface AssetOut {
     storage_bucket?: 'aro-assets';
     storage_path?: string;
     bytes?: number;
+    sha256?: string;
     prompt?: string;
   };
 }
@@ -344,4 +348,5 @@ export const LIVE_ENGINES: Record<string, JobEngine> = {
   [researchReport.id]: researchReport,
   [textDocument.id]: textDocument,
   [videoMotion.id]: videoMotion,
+  [model3dFromImage.id]: model3dFromImage,
 };

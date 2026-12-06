@@ -14,6 +14,7 @@ class FakeStorage implements StorageApi {
   signedDownloadUrl(bucket: string, path: string) { return Promise.resolve(`https://s.example/get/${bucket}/${path}?token=t`); }
   remove(_bucket: string, paths: string[]) { this.removed.push(...paths); return Promise.resolve(); }
   upload() { return Promise.resolve(); }
+  download() { return Promise.resolve({ body: new Uint8Array(), contentType: 'application/octet-stream' }); }
   list() { return Promise.resolve([]); }
 }
 

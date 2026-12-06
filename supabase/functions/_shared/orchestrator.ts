@@ -23,9 +23,17 @@ export interface PlanProposal {
   intro: string;
   /** Start at once, without asking (free, quick work the user clearly asked for, like a video). */
   autoStart?: boolean;
+  /** The first job needs the photo attached to the message (ai-router stores it and sets image_storage_path). */
+  needsPhoto?: boolean;
+}
+
+/** A chat answer without a plan (e.g. "send me a photo first"). */
+export interface OrchestratorReply {
+  reply: string;
 }
 
 import { releaseKit } from './kits.ts';
+import { lengthFromText } from '../aro-jobs/model3d_engine.ts';
 
 /** The chat block the app shows as a plan card. */
 export const PLAN_BLOCK = /```aro-plan\s*\n[\s\S]*?```/g;
@@ -56,6 +64,67 @@ const VIDEO = /\b(make|create|produce|generate|shoot|edit|render|animate)\b[^.?!
 const SCRIPT_ONLY = /\b(script|screenplay|storyboard|shot list)\b/i;
 /** Real footage, actors or narration: not part of ARO Video 1.0 yet (said on the plan). */
 const FOOTAGE = /\b(footage|actors?|live[- ]action|realistic|photoreal\w*|cinematic|voice ?over|narrat\w+|music video|movie|film)\b/i;
+
+/** "Make a 3D model of this", "turn my truck photo into 3D", "I need a GLB of it". */
+const MODEL3D = new RegExp(
+  [
+    String.raw`\b(3d|3-d|three[- ]d)\s+(model|object|asset|version|mesh|file)\b`,
+    String.raw`\b(make|turn|convert|create|build|generate|change)\b[^.?!\n]{0,50}\b(into|in|to|as)\s+(a\s+)?(3d|3-d|three[- ]d)\b`,
+    String.raw`\b(glb|gltf)\b`,
+  ].join('|'),
+  'i',
+);
+
+/** What the photo shows, from the request's words (ARO 3D's categories); "other" when it does not say. */
+export function categoryFromText(text: string): string {
+  const t = text.toLowerCase();
+  const rules: [RegExp, string][] = [
+    [/\b(ambulance|fire ?truck|fire engine|police car)\b/, 'emergency_vehicle'],
+    [/\b(lorry|trailer|tipper|tanker|semi|heavy truck|18-wheeler|articulated)\b/, 'heavy_truck'],
+    [/\b(pick-?up)\b/, 'pickup'],
+    [/\b(bus|minibus|coach|danfo)\b/, 'bus'],
+    [/\b(suv|jeep|4x4|land cruiser)\b/, 'suv'],
+    [/\b(van|truck)\b/, 'medium_truck'],
+    [/\b(car|sedan|saloon|hatchback|coupe|taxi)\b/, 'car'],
+    [/\b(tractor|excavator|bulldozer|forklift|crane|keke|tricycle|motorbike|motorcycle|okada)\b/, 'special_vehicle'],
+    [/\b(house|building|shop|church|mosque|school|tower|hut)\b/, 'building'],
+    [/\b(bridge)\b/, 'bridge'],
+    [/\b(sign|billboard|signpost)\b/, 'sign'],
+    [/\b(bench|street ?light|lamp ?post|bin|bollard|bus stop)\b/, 'street_furniture'],
+    [/\b(chair|table|sofa|couch|bed|desk|shelf|cabinet|wardrobe|stool)\b/, 'furniture'],
+    [/\b(cup|mug|bottle|pot|kettle|vase|bowl|plate|lamp|clock|bag|shoe)\b/, 'household_object'],
+    [/\b(generator|machine|tool|drill|engine|pump|computer|laptop|phone|camera|speaker)\b/, 'equipment'],
+  ];
+  for (const [re, category] of rules) if (re.test(t)) return category;
+  return 'other';
+}
+
+/** A request for a 3D model: a plan when a photo is attached, else ask for one. Null when it is not about 3D. */
+export function propose3d(text: string, hasPhoto: boolean): PlanProposal | OrchestratorReply | null {
+  const t = text.trim();
+  if (t.length < 6 || t.length > 4_000 || !MODEL3D.test(t) || VIDEO.test(t) || HOW_TO.test(t)) return null;
+  if (!hasPhoto) {
+    return {
+      reply: 'I can turn a photo into a game-ready 3D model with ARO 3D 1.0. Send one clear photo of the object (the whole object in view, ' +
+        'plain background if you can), say what it is, and its real length if you know it, for example "this truck is 6.9 m long". ' +
+        'You can also use the 3D Studio for more settings.',
+    };
+  }
+  const category = categoryFromText(t);
+  const length = lengthFromText(t);
+  return {
+    title: `3D model: ${topic(t)}`,
+    summary: 'ARO 3D 1.0 (built on open models: TripoSG plus ARO\'s game-ready pipeline) turns the photo into a GLB with detail levels ' +
+      'and collision, checks it and saves it to your Library. About 3 minutes; the first run after a quiet spell can take up to about 8.',
+    notes: [
+      ...(length ? [] : ['Proportions are best when ARO knows the real size: tell me the length (for example "it is 4.5 m long") and I will make a new plan.']),
+      'The texture comes from one photo, so sides the photo does not show are filled in. Wheels are part of the body (no separate wheels yet).',
+    ],
+    jobs: [{ engine: '3d.from_image', title: 'Build the 3D model', input: { category, ...(length ? { length_m: length } : {}), prompt: t.slice(0, 2000) } }],
+    intro: `I can build that as a 3D model (${category.replace(/_/g, ' ')}). It uses credits, shown on the plan; approve it to start:`,
+    needsPhoto: true,
+  };
+}
 
 /** The plan for a request, or null when chat should simply answer it. */
 export function proposePlan(text: string): PlanProposal | null {

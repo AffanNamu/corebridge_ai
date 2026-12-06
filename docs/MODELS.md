@@ -46,13 +46,14 @@ ARO 1.5's general, coding, research and translation capabilities are **one base 
 - **Base model:** `Qwen/Qwen3-4B`, Apache-2.0. A free Colab T4 can fine-tune it. The upgrade path is `Qwen/Qwen3-8B` (also Apache-2.0) once production has a 24 GB GPU.
 - **Capabilities without a published adapter:** the server answers with ARO 1.5's general weights under the capability's instructions. The answer is recorded under the general capability, so training data goes to the weights that actually produced it.
 
-The planned Vision, Voice and Creative capabilities need different architectures. These are the candidate components; they aren't deployed:
+The planned Vision, Voice and Creative capabilities need different architectures. These are the candidate components; apart from ARO 3D 1.0 they aren't deployed:
 
 | Capability | Component | Candidate model | License |
 |---|---|---|---|
 | Vision (planned) | vision-language | `Qwen/Qwen3-VL-4B-Instruct` (later `Qwen3-VL-8B`) | Apache-2.0 |
 | Voice (planned) | speech-to-text | `openai/whisper-large-v3-turbo` | MIT |
 | Voice (planned) | text-to-speech | `hexgrad/Kokoro-82M` | Apache-2.0 |
+| Creative: **ARO 3D 1.0 (preview, deployed)** | photo → 3D model | `VAST-AI/TripoSG` on the `aro-worker` endpoint, run as the `3d.from_image` job engine (see [ARO_3D.md](ARO_3D.md)) | MIT repository with Tencent community-licensed parts: not offered in the EU, UK or South Korea ([terms](legal/ARO_3D_TERMS.md)) |
 | Creative (planned) | images | `black-forest-labs/FLUX.1-schnell` (gated: accept terms) | Apache-2.0 |
 | Creative (planned) | video | `Wan-AI/Wan2.1-T2V-1.3B` | Apache-2.0 |
 | Creative (planned) | music | `ACE-Step/ACE-Step-v1-3.5B` | Apache-2.0 |

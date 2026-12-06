@@ -109,6 +109,18 @@ def test_feedback_goes_to_the_model_that_answered():
     assert code.skipped_other_model == 1
 
 
+def test_orchestrator_plan_cards_and_3d_are_never_training_data():
+    # ARO 3D runs TripoSG (Tencent licence: outputs may not improve other AI models); plan cards are not model answers.
+    convo = Conversation(id="c", owner_id="u", messages=[
+        {"role": "user", "content": "turn this photo into a 3D model"},
+        {"role": "assistant", "content": "I can build that.\n\n```aro-plan\n{}\n```", "servedBy": "aro", "model": "orchestrator", "rating": 1},
+        {"role": "user", "content": "make a 3D model"},
+        {"role": "assistant", "content": "Send a photo.", "servedBy": "aro", "model": "orchestrator", "rating": 1},
+    ])
+    out = build_examples([convo], spec("aro-1.5").system_prompt)
+    assert out.sft == [] and out.preferences == [] and out.skipped_orchestrator == 2
+
+
 def test_prepare_model_end_to_end_offline(tmp_path, monkeypatch):
     model = spec("aro-translate")
     leaked_prompt = load_eval_set(model.eval_set)[1]["prompt"]

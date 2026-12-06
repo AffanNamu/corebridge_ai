@@ -98,10 +98,16 @@ const studios = <Studio>[
     tagline: 'Generate and edit 3D models.',
     icon: Icons.view_in_ar_rounded,
     colors: [Color(0xFF0EA5E9), Color(0xFF2563EB)],
-    status: StudioStatus.comingSoon,
-    capabilities: ['A 3D model from one photo', 'Repair, textures, detail levels and collision', 'Export GLB, glTF, OBJ or a Unity package'],
-    engineNote: 'Powered by the ARO 3D Studio pipeline (TripoSG), which has already made a real model on a GPU. It costs GPU '
-        'time per model, so it comes with the paid engines.',
+    status: StudioStatus.preview,
+    capabilities: [
+      'A game-ready 3D model from one photo: GLB with detail levels and collision',
+      'Real sizes fix the proportions; ARO checks every model and says what to look at',
+      'Turn and zoom it in the app, download the GLB, keep it in your Library',
+      'Coming later: separate wheels, better textures, more export formats',
+    ],
+    engineNote: "ARO 3D 1.0: built on open models (TripoSG) plus ARO's game-ready pipeline. It runs on a GPU, so each model costs "
+        'credits, shown before you start. Not available in the EU, the UK or South Korea.',
+    route: '/3d-studio',
   ),
   Studio(
     id: 'image',

@@ -16,6 +16,8 @@ import '../screens/library_screen.dart';
 import '../screens/onboarding_screen.dart';
 import '../screens/music_studio_screen.dart';
 import '../screens/research_studio_screen.dart';
+import '../screens/three_d_studio_screen.dart';
+import '../screens/model3d_viewer_screen.dart';
 import '../screens/studios_screen.dart';
 import '../screens/video_studio_screen.dart';
 import '../../data/local/local_cache.dart';
@@ -99,6 +101,11 @@ final routerProvider = Provider<GoRouter>((ref) {
           ),
           GoRoute(path: '/music-studio', builder: (context, state) => const MusicStudioScreen()),
           GoRoute(path: '/research-studio', builder: (context, state) => const ResearchStudioScreen()),
+          GoRoute(path: '/3d-studio', builder: (context, state) => const ThreeDStudioScreen()),
+          GoRoute(
+            path: '/model-viewer',
+            builder: (context, state) => state.extra is AroAsset ? Model3dViewerScreen(asset: state.extra as AroAsset) : const LibraryScreen(),
+          ),
           GoRoute(path: '/projects', builder: (context, state) => const ProjectsScreen()),
           GoRoute(
             path: '/projects/:id',

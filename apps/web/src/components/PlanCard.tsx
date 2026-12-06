@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ACTIVE, callFn, type Job, type Plan, TERMINAL } from '@/lib/api';
+import { browserCountry } from '@/lib/model3d';
 
 const ICON: Record<string, string> = { completed: '✅', failed: '⛔', cancelled: '⊘' };
 
@@ -33,7 +34,7 @@ export function PlanCard({ planId, onOpenAsset, onAnswerInChat }: { planId: stri
   const act = async (action: 'plan_approve' | 'plan_cancel') => {
     setBusy(true);
     try {
-      setPlan((await callFn<{ plan: Plan }>('aro-jobs', action, { plan_id: planId })).plan);
+      setPlan((await callFn<{ plan: Plan }>('aro-jobs', action, { plan_id: planId, ...(browserCountry() ? { country: browserCountry() } : {}) })).plan);
     } catch (e) {
       alert(e instanceof Error ? e.message : String(e));
     } finally {

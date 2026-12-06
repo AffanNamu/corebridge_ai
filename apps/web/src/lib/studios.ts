@@ -30,8 +30,9 @@ export const STUDIOS: Studio[] = [
   },
   {
     id: '3d', name: '3D Studio', short: '3D', tagline: 'Generate and edit 3D models.', emoji: '🧊', colors: ['#0EA5E9', '#2563EB'],
-    status: 'coming_soon', capabilities: ['A 3D model from one photo', 'Repair, textures, detail levels', 'GLB, glTF, OBJ, Unity'],
-    note: 'Powered by the ARO 3D Studio pipeline (TripoSG); it costs GPU time per model, so it comes with the paid engines.',
+    status: 'preview', href: '/3d-studio/',
+    capabilities: ['A game-ready 3D model from one photo: GLB with detail levels and collision', 'Real sizes fix the proportions; ARO checks every model', 'Turn it in your browser, download the GLB, keep it in your Library', 'Coming later: separate wheels, better textures, more formats'],
+    note: "ARO 3D 1.0: built on open models (TripoSG) plus ARO's game-ready pipeline. It runs on a GPU, so each model costs credits, shown before you start. Not available in the EU, the UK or South Korea.",
   },
   {
     id: 'image', name: 'Image Studio', short: 'Image', tagline: 'Create and edit images.', emoji: '🖼️', colors: ['#8B5CF6', '#3B82F6'],

@@ -29,6 +29,8 @@ import { CORS_HEADERS, errorResponse, jsonResponse } from '../_shared/http.ts';
 import { type JobContext, type JobEngine, LIVE_ENGINES } from './engines.ts';
 import { runJobs } from './runner.ts';
 import { remakeJob } from './video_engine.ts';
+import { model3dFromEnv } from './model3d_engine.ts';
+import { requestCountry, territoryProblem } from '../_shared/territory.ts';
 import { sandboxConfigured } from '../_shared/sandbox.ts';
 import { storageFromEnv } from '../_shared/storage.ts';
 import { releaseKit, validateReleaseKit } from '../_shared/kits.ts';
@@ -43,6 +45,8 @@ export interface JobsDeps {
   engines?: Record<string, JobEngine>;
   /** Override the model endpoints (tests). */
   endpointsFor?: (engine: JobEngine) => ReturnType<typeof aroEndpoints>;
+  /** The ARO 3D worker (tests pass a fake RunPod; null = none). */
+  model3d?: import('./model3d_engine.ts').Model3dDeps | null;
   /** File storage (tests pass a fake; null = none). */
   storage?: import('../_shared/storage.ts').StorageApi | null;
   now?: () => number;
@@ -96,6 +100,7 @@ export async function handleRequest(req: Request, deps: JobsDeps): Promise<Respo
         fetchImpl: deps.fetchImpl,
         sandbox: env('SANDBOX_URL')?.trim() && sandboxConfigured(env) ? { env, fetchImpl: deps.fetchImpl } : undefined,
         storage: deps.storage !== undefined ? deps.storage ?? undefined : storageFromEnv(env, deps.fetchImpl) ?? undefined,
+        model3d: deps.model3d !== undefined ? deps.model3d ?? undefined : model3dFromEnv(env, deps.fetchImpl),
         timeLeft,
         onUsage: (u) => {
           logUsage(db, {
@@ -149,6 +154,12 @@ export async function handleRequest(req: Request, deps: JobsDeps): Promise<Respo
       }
       case 'plan_approve': {
         const planId = uuid(body.plan_id, 'plan id');
+        const country = requestCountry(req, body.country);
+        if (country) {
+          const plan = await db.rpc<any>('aro_job_plan_get', { p_user: uid, p_plan: planId });
+          const where = (plan?.jobs ?? []).map((j: any) => territoryProblem(String(j.engine), country)).find(Boolean);
+          if (where) return errorResponse(where, 451);
+        }
         const limits = await gate(db, uid, true, isAdmin(uid, env));
         if (!limits.allowed) {
           return errorResponse(limits.reason === 'budget_exceeded'
@@ -169,6 +180,8 @@ export async function handleRequest(req: Request, deps: JobsDeps): Promise<Respo
         if (JSON.stringify(input).length > 20_000) throw new BadRequest('The request is too long.');
         const problem = engine.validate(input);
         if (problem) throw new BadRequest(problem);
+        const where = territoryProblem(engine.id, requestCountry(req, body.country));
+        if (where) return errorResponse(where, 451);
         if (body.project_id) uuid(body.project_id, 'project id');
         const limits = await gate(db, uid, true, isAdmin(uid, env));
         if (!limits.allowed) return errorResponse('Too many requests right now. Try again in a minute.', 429);

@@ -105,6 +105,7 @@ function fakeStorage(log: string[]): StorageApi {
     signedDownloadUrl: () => Promise.resolve('https://store.example/dl'),
     remove: () => Promise.resolve(),
     upload: () => Promise.resolve(),
+    download: () => Promise.resolve({ body: new Uint8Array(), contentType: 'application/octet-stream' }),
     list: () => Promise.resolve([]),
   };
 }

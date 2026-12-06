@@ -45,7 +45,10 @@ import { extractMemories, hasMemoryCue, kindOf, memoryBlock, MEMORY_OFF_NOTE, pa
 import { condenseConversation } from '../_shared/summary.ts';
 import { helpBlock, matchHelp, type Overview } from '../_shared/aro_help.ts';
 import { verificationMarkdown, verifyAnswer, worthVerifying } from '../_shared/verify.ts';
-import { planBlock, proposePlan, stripPlanBlocks } from '../_shared/orchestrator.ts';
+import { planBlock, propose3d, proposePlan, stripPlanBlocks } from '../_shared/orchestrator.ts';
+import { requestCountry, territoryProblem } from '../_shared/territory.ts';
+import { type StorageApi, storageFromEnv } from '../_shared/storage.ts';
+import { MAX_PHOTO_BYTES, sniffImage } from '../aro-jobs/model3d_engine.ts';
 import { type Db, dbFromEnv } from '../_shared/db.ts';
 import {
   LANGUAGE_RULES,
@@ -81,6 +84,33 @@ export interface RouterDeps {
   fetchImpl?: typeof fetch;
   /** Entitlements database. Undefined = from env; null = not configured. */
   db?: Db | null;
+  /** File storage for photos sent to ARO 3D (tests pass a fake). Undefined = from env; null = none. */
+  storage?: StorageApi | null;
+}
+
+/** A short orchestrator answer as the chat stream the app expects (optionally with a plan card). */
+function orchestratorStream(text: string, meta: Record<string, unknown>, plan?: { id: string }): Response {
+  const stream = new ReadableStream<Uint8Array>({
+    start(controller) {
+      controller.enqueue(sseFrame({ meta: { servedBy: 'aro', model: 'orchestrator', ...meta } }));
+      if (plan) controller.enqueue(sseFrame({ plan }));
+      controller.enqueue(sseFrame({ delta: plan ? text + planBlock(plan.id) : text }));
+      controller.enqueue(SSE_DONE);
+      controller.close();
+    },
+  });
+  return new Response(stream, { headers: SSE_HEADERS });
+}
+
+function decodeBase64(data: string): Uint8Array | null {
+  try {
+    const bin = atob(data.replace(/^data:[^,]*,/, ''));
+    const out = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+    return out;
+  } catch {
+    return null;
+  }
 }
 
 const MAX_MESSAGES = 200;
@@ -177,6 +207,44 @@ export async function handleRequest(req: Request, deps: RouterDeps): Promise<Res
     limits = await gate(db, user.uid, provider === 'aro', isAdmin(user.uid, env));
   } catch (err) {
     return providerErrorResponse(err);
+  }
+
+  // ARO 3D: "turn this photo into a 3D model" becomes a plan to approve. This runs before model routing,
+  // which would otherwise send a photo to the Vision capability.
+  if (provider === 'aro' && db && body.orchestrate !== false) {
+    const last = [...messages].reverse().find((m) => m.role === 'user');
+    const photo = last && Array.isArray(last.content) ? last.content.find((p) => p.type === 'image') : undefined;
+    const proposal = last ? propose3d(textOf(last.content), !!photo) : null;
+    if (proposal) {
+      const meta = { traceId: crypto.randomUUID(), routed: 'aro-3d' };
+      if ('reply' in proposal) return orchestratorStream(proposal.reply, meta);
+      const where = territoryProblem('3d.from_image', requestCountry(req, body.country));
+      if (where) return orchestratorStream(where, meta);
+      const storage = deps.storage !== undefined ? deps.storage : storageFromEnv(env, deps.fetchImpl);
+      const bytes = photo && photo.type === 'image' ? decodeBase64(photo.data) : null;
+      const type = bytes ? sniffImage(bytes) : null;
+      if (!storage) return orchestratorStream("ARO 3D isn't set up on this server yet.", meta);
+      if (!bytes || !type) return orchestratorStream('I could not read that photo. Send it as a PNG, JPEG or WebP image.', meta);
+      if (bytes.length > MAX_PHOTO_BYTES) return orchestratorStream('That photo is larger than 6 MB. Send a smaller copy (a phone photo at normal quality is fine).', meta);
+      const path = `${user.uid}/3d/photos/${crypto.randomUUID()}.${type.split('/')[1].replace('jpeg', 'jpg')}`;
+      try {
+        await storage.upload('aro-assets', path, bytes, type);
+      } catch (err) {
+        console.error('ai-router: storing the 3D photo failed', err instanceof Error ? err.message : err);
+        return orchestratorStream('I could not store the photo just now. Try again in a moment.', meta);
+      }
+      const jobs = proposal.jobs.map((j) => ({ ...j, input: { ...j.input, image_storage_path: path } }));
+      const created = await db.rpc<{ plan?: { id: string }; error?: string }>('aro_job_plan_create', {
+        p_user: user.uid,
+        p_plan: {
+          title: proposal.title, summary: proposal.summary, notes: proposal.notes, jobs,
+          conversation_id: typeof body.conversationId === 'string' ? body.conversationId.slice(0, 128) : null,
+        },
+        p_approve: false,
+      }).catch((e) => (console.warn('plan creation failed', e), null));
+      if (!created?.plan) return orchestratorStream(created?.error ?? 'I could not prepare the 3D plan just now. Try again in a moment.', meta);
+      return orchestratorStream(proposal.intro, { ...meta, plan: created.plan.id }, created.plan);
+    }
   }
 
   let endpoints: Endpoint[];

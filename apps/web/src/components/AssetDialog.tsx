@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import { Model3dView } from './Model3dView';
 import { type Asset, callFn, formatBytes, lyricsForVideo, type Plan, type Project } from '@/lib/api';
 import { PlanCard } from './PlanCard';
 import { Markdown } from './Markdown';
@@ -110,6 +111,7 @@ export function AssetDialog({ assetId, onClose, onChanged }: { assetId: string; 
             )}
             {asset.kind === 'image' && asset.has_file && <AssetImage id={asset.id} />}
             {asset.kind === 'video' && asset.has_file && <AssetVideo id={asset.id} aspect={String(asset.meta?.aspect ?? '16:9')} />}
+            {asset.kind === 'model3d' && asset.has_file && <Model3dView id={asset.id} title={asset.title} />}
             {asset.kind === 'video' && asset.meta?.storyboard && (
               <div className="mt-4">
                 <div className="font-semibold">Make it in another shape</div>

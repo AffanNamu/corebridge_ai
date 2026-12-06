@@ -337,10 +337,12 @@
           "image",
           "video",
           "audio",
-          "text"
+          "text",
+          "model3d"
         ]
       },
       "capabilities": [
+        "photo to game-ready 3D model (ARO 3D 1.0, preview: jobs engine 3d.from_image)",
         "text-to-image",
         "image editing & image-to-image",
         "text-to-video & image-to-video",
@@ -352,6 +354,17 @@
         "strategy": "specialist",
         "endpoint": "creative",
         "components": [
+          {
+            "role": "3d",
+            "product": "ARO 3D 1.0",
+            "status": "preview",
+            "engine": "3d.from_image",
+            "billing": "credits per job (aro_engines.credits_per_job)",
+            "model": "VAST-AI/TripoSG",
+            "license": "MIT repository; parts adapted from Tencent HunyuanDiT and FlashVDM (Tencent community licences: not valid in the EU, UK or South Korea; above 1M monthly users needs Tencent's licence; outputs may not improve other AI models)",
+            "license_checked": "2026-11-13 (ARO-3D-STUDIO docs/cto/05-models-and-licensing.md)",
+            "note": "built on open models: ARO's game-ready pipeline running TripoSG, not a model trained from scratch; served by the aro-worker RunPod endpoint; geo-blocked in the EU, UK and South Korea (supabase/functions/_shared/territory.ts)"
+          },
           {
             "role": "image",
             "model": "black-forest-labs/FLUX.1-schnell",

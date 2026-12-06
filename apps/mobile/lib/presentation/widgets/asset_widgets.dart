@@ -12,6 +12,7 @@ import '../../domain/entities/aro_asset.dart';
 import 'aro_ui.dart';
 import 'plan_card.dart';
 import 'video_widgets.dart';
+import '../screens/model3d_viewer_screen.dart' show aro3dLabel;
 
 IconData assetIcon(AssetKind kind) => switch (kind) {
       AssetKind.text => Icons.notes_rounded,
@@ -277,6 +278,19 @@ class _AssetSheetState extends ConsumerState<_AssetSheet> {
               const SizedBox(height: 4),
               Text(assetSubtitle(full ?? a), style: const TextStyle(color: AppColors.textMuted)),
               const SizedBox(height: 16),
+              if (a.kind == AssetKind.model3d && a.hasFile) ...[
+                FilledButton.icon(
+                  onPressed: () {
+                    Navigator.pop(context);
+                    GoRouter.of(context).push('/model-viewer', extra: full ?? a);
+                  },
+                  icon: const Icon(Icons.view_in_ar_rounded, size: 18),
+                  label: const Text('Open in 3D'),
+                ),
+                const SizedBox(height: 6),
+                const Text(aro3dLabel, style: TextStyle(color: AppColors.textMuted, fontSize: 12)),
+                const SizedBox(height: 12),
+              ],
               if (a.kind == AssetKind.video && a.hasFile) ...[
                 AroVideoPlayer(assetId: a.id, aspect: (full ?? a).meta['aspect']),
                 const SizedBox(height: 12),
@@ -421,6 +435,10 @@ class _AssetSheetState extends ConsumerState<_AssetSheet> {
   }
 }
 
+/// Videos with a poster and ARO 3D models with a render have a picture thumbnail (signed by aro-assets).
+bool hasThumbnail(AroAsset a) =>
+    (a.kind == AssetKind.video && a.meta['poster_path'] != null) || (a.kind == AssetKind.model3d && a.meta['thumbnail_path'] != null);
+
 /// A list of assets with loading, error and empty states.
 class AssetList extends ConsumerWidget {
   final AsyncValue<List<AroAsset>> assets;
@@ -431,7 +449,7 @@ class AssetList extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final videoIds = [for (final a in assets.valueOrNull ?? const <AroAsset>[]) if (a.kind == AssetKind.video && a.meta['poster_path'] != null) a.id];
+    final videoIds = [for (final a in assets.valueOrNull ?? const <AroAsset>[]) if (hasThumbnail(a)) a.id];
     final posters = videoIds.isEmpty ? const <String, String>{} : ref.watch(posterUrlsProvider(videoIds.join(','))).valueOrNull ?? const <String, String>{};
     return assets.when(
       loading: () => const Center(child: CircularProgressIndicator()),

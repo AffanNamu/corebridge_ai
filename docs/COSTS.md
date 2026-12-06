@@ -202,6 +202,16 @@ elsewhere (for example on Hugging Face). On a prepaid account, RunPod can remove
 
 See docs/VIDEO_PIPELINE.md.
 
+## 6. 3D models (ARO 3D 1.0)
+
+Each model runs on a RunPod Serverless GPU (`aro-worker`, idle = $0). The cost is about **$0.065 on a warm worker**, and up to
+**about $0.18** when the worker has to start cold (the 20 GB image loads first). Failed jobs return the user's credits, so their
+GPU time is unpaid; with a 15% failure rate the worst case is about $0.20 a model.
+
+The price is **80 credits** (`aro_engines.credits_per_job`). After payment fees that brings in ₦614–788, against a worst-case cost
+of about ₦340 at ₦1,700/$. That is a 45% margin in the worst case and 82% warm. Never price it below 50 credits. The full
+calculation is in docs/ARO_3D.md, "Price and profit".
+
 ## What you set once
 
 - Supabase secrets:

@@ -55,6 +55,7 @@ void main() {
     expect(studioById('video')!.route, '/video-studio');
     expect(studioById('code')!.route, '/code');
     expect(studioById('music')!.route, '/music-studio');
+    expect(studioById('3d')!.route, '/3d-studio');
     expect(studioById('image')!.route, isNull);
   });
 }

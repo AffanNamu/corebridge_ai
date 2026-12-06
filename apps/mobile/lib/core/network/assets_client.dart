@@ -117,6 +117,26 @@ class AssetsClient {
     return AroAsset.fromMap(Map<String, dynamic>.from(saved['asset'] as Map));
   }
 
+  /// Uploads a photo for a job (ARO 3D) to the user's private storage, without adding it to the Library.
+  /// Returns its storage path (inside the user's own folder).
+  Future<String> uploadForJob({required String fileName, required List<int> bytes}) async {
+    final mime = mimeForFileName(fileName);
+    final link = await call('upload_url', {'filename': fileName, 'mime': mime, 'bytes': bytes.length});
+    final client = HttpClient();
+    try {
+      final put = await client.putUrl(Uri.parse(link['upload_url'] as String));
+      put.headers.set('content-type', mime);
+      put.headers.set('x-upsert', 'false');
+      put.add(bytes);
+      final res = await put.close();
+      await res.drain<void>();
+      if (res.statusCode >= 300) throw HttpException('Upload failed (${res.statusCode}).');
+    } finally {
+      client.close(force: true);
+    }
+    return link['path'] as String;
+  }
+
   /// Mirrors existing records (artifacts, uploads) into the Library; returns how many were saved.
   Future<int> importAssets(List<Map<String, dynamic>> assets) async {
     var saved = 0;

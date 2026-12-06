@@ -11,7 +11,10 @@ What is used (and nothing else):
     correction, plus a preference pair (chosen = correction, rejected =
     ARO's answer) for later preference training;
   * unrated replies are skipped — training a model on its own unchecked
-    answers makes it worse over time.
+    answers makes it worse over time;
+  * orchestrator plan cards (background jobs, ARO 3D) are never used: they
+    are not model answers, and ARO 3D's outputs come from TripoSG, whose
+    Tencent licence forbids using them to improve other AI models.
 
 User ids are never written out; examples carry a one-way hash instead.
 """
@@ -45,6 +48,7 @@ class ExportResult:
     skipped_unrated: int = 0
     skipped_not_aro: int = 0
     skipped_other_model: int = 0
+    skipped_orchestrator: int = 0
 
 
 def _hash(*parts: str) -> str:
@@ -81,6 +85,9 @@ def build_examples(
                 continue
             if message.get("servedBy") != "aro":
                 result.skipped_not_aro += 1
+                continue
+            if message.get("model") == "orchestrator" or "```aro-plan" in str(message.get("content", "")):
+                result.skipped_orchestrator += 1
                 continue
             served_model = message.get("model") or "aro-1.5"
             if model_id and served_model != model_id:

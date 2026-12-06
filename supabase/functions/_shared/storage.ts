@@ -10,6 +10,8 @@ export interface StorageApi {
   remove(bucket: string, paths: string[]): Promise<void>;
   /** Stores bytes at `bucket/path` (server side, overwriting). */
   upload(bucket: string, path: string, body: Uint8Array, contentType: string): Promise<void>;
+  /** Reads `bucket/path` (server side). Refuses files larger than `maxBytes`. */
+  download(bucket: string, path: string, maxBytes?: number): Promise<{ body: Uint8Array; contentType: string }>;
   /** Files directly inside `prefix/` (not recursive), newest name first. */
   list(bucket: string, prefix: string, limit?: number): Promise<{ name: string }[]>;
 }
@@ -60,6 +62,21 @@ export class SupabaseStorage implements StorageApi {
       body: body as BodyInit,
     });
     if (!res.ok) throw new Error(`Storage error (${res.status}): ${(await res.text()).slice(0, 200)}`);
+  }
+
+  async download(bucket: string, path: string, maxBytes = 50_000_000): Promise<{ body: Uint8Array; contentType: string }> {
+    const res = await this.fetchImpl(`${this.base}/object/${bucket}/${SupabaseStorage.encode(path)}`, {
+      headers: { apikey: this.serviceKey, Authorization: `Bearer ${this.serviceKey}` },
+    });
+    if (!res.ok) throw new Error(res.status === 400 || res.status === 404 ? 'The file was not found.' : `Storage error (${res.status}).`);
+    const declared = Number(res.headers.get('content-length'));
+    if (Number.isFinite(declared) && declared > maxBytes) {
+      await res.body?.cancel();
+      throw new Error(`The file is larger than ${Math.round(maxBytes / 1_000_000)} MB.`);
+    }
+    const body = new Uint8Array(await res.arrayBuffer());
+    if (body.length > maxBytes) throw new Error(`The file is larger than ${Math.round(maxBytes / 1_000_000)} MB.`);
+    return { body, contentType: res.headers.get('content-type') ?? 'application/octet-stream' };
   }
 
   async list(bucket: string, prefix: string, limit = 100): Promise<{ name: string }[]> {

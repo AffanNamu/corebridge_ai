@@ -113,6 +113,7 @@ class MemoryStorage implements StorageApi {
   }
   remove(_b: string, paths: string[]) { for (const p of paths) this.files.delete(p); return Promise.resolve(); }
   upload(_b: string, path: string, body: Uint8Array) { this.files.set(path, body); return Promise.resolve(); }
+  download(_b: string, path: string) { return Promise.resolve({ body: this.files.get(path) ?? new Uint8Array(), contentType: 'application/octet-stream' }); }
   list(_b: string, prefix: string) {
     return Promise.resolve([...this.files.keys()].filter((k) => k.startsWith(`${prefix}/`)).map((k) => ({ name: k.slice(prefix.length + 1) })));
   }
