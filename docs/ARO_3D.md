@@ -90,7 +90,7 @@ Full text and the terms users must accept: [`docs/legal/ARO_3D_TERMS.md`](legal/
 | Duty | How ARO meets it |
 |---|---|
 | Not offered in the EU, UK or South Korea | `_shared/territory.ts`. It reads a CDN country header, else the country the app or browser reports. Refused with HTTP 451 on `job_submit` and `plan_approve`; in chat, ARO says why and stores nothing. |
-| Provider's legal name; "Tencent is not affiliated" | Shown in the 3D Studio (app and web). Confirm the legal name (`aro3dProvider` / `ARO3D_PROVIDER`). |
+| Provider's legal name; "Tencent is not affiliated" | Shown in the 3D Studio (app and web) as **Nassara CoreTech Ventures**, confirmed by the owner (`aro3dProvider` / `ARO3D_PROVIDER`). |
 | Use restrictions and Tencent's Acceptable Use Policy in the terms | `docs/legal/ARO_3D_TERMS.md`. It **must be published** where users accept the terms before ARO 3D leaves preview. |
 | Outputs never improve other AI models | Assets carry `training_allowed: false`; the training export never reads Library files and skips plan cards (`training/aro_training/export.py`, tested). |
 | Machine-generated label | "Made with ARO 3D" in the viewer, the Library sheet and the asset meta. |

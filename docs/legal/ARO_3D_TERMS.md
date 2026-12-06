@@ -1,13 +1,13 @@
 # ARO 3D: additional terms of use
 
 > **Status: draft for the owner and a lawyer.** These terms must be published where users accept ARO AI's terms of service,
-> before ARO 3D leaves preview. Confirm the provider's exact registered legal name (written below as "Nasara Cortex Ventures").
+> before ARO 3D leaves preview. The provider's registered legal name, confirmed by the owner, is "Nassara CoreTech Ventures".
 
 These terms apply to ARO 3D 1.0 (the 3D Studio, and 3D models made from chat). They add to ARO AI's terms of service.
 
 ## 1. Who provides the service
 
-ARO 3D is provided by **Nasara Cortex Ventures** (ARO Group).
+ARO 3D is provided by **Nassara CoreTech Ventures** (ARO Group).
 
 ARO 3D 1.0 is built on open models. ARO's game-ready pipeline runs **TripoSG** (by VAST-AI). Parts of TripoSG are adapted from:
 * Tencent Hunyuan FlashVDM, under the Tencent Hunyuan FlashVDM Community License Agreement;

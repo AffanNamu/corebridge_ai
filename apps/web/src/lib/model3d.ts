@@ -3,7 +3,7 @@
 import { callFn } from './api';
 
 /** The company that provides ARO 3D (the Tencent licence asks for the provider's legal name). */
-export const ARO3D_PROVIDER = 'Nasara Cortex Ventures';
+export const ARO3D_PROVIDER = 'Nassara CoreTech Ventures';
 
 export const ARO3D_DISCLOSURE = `ARO 3D 1.0 is provided by ${ARO3D_PROVIDER}. It is built on open models: ARO's game-ready pipeline runs TripoSG ` +
   '(by VAST-AI), parts of which are under Tencent community licences. Tencent is not affiliated with, and does not sponsor or ' +

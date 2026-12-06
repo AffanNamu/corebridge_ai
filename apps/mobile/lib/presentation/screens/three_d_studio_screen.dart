@@ -14,7 +14,7 @@ import '../widgets/plan_card.dart';
 import 'model3d_viewer_screen.dart' show aro3dLabel;
 
 /// The company that provides ARO 3D (the Tencent licence asks for the provider's legal name).
-const aro3dProvider = 'Nasara Cortex Ventures';
+const aro3dProvider = 'Nassara CoreTech Ventures';
 
 /// The disclosure ARO 3D shows before every model (docs/ARO_3D.md, licence duties).
 const aro3dDisclosure = 'ARO 3D 1.0 is provided by $aro3dProvider. It is built on open models: ARO\'s game-ready pipeline runs TripoSG '
