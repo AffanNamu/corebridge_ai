@@ -23,7 +23,7 @@ function MermaidBlock({ code }: { code: string }) {
     mermaid.render(id, code).then(({ svg }) => {
       if (!cancelled && ref.current) ref.current.innerHTML = svg;
     }).catch(() => {
-      if (!cancelled && ref.current) ref.current.innerHTML = '<p class="text-red-500">Diagram render error</p>';
+      if (!cancelled && ref.current) ref.current.innerHTML = '<p class="text-error">Diagram render error</p>';
     });
 
     return () => {

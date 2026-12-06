@@ -1,27 +1,38 @@
 import type { Config } from 'tailwindcss';
 
-// The same tokens as the app (apps/mobile/lib/core/theme/app_theme.dart), from the ARO AI mockups.
+// ARO AI design tokens. The values live in src/app/globals.css as CSS variables (from design/tokens.json), so every class
+// follows the active theme (dark or light) with no rebuild and no reload.
+const v = (name: string) => `rgb(var(--aro-${name}) / <alpha-value>)`;
+
 const config: Config = {
   content: ['./src/**/*.{ts,tsx}'],
   theme: {
     extend: {
       colors: {
-        canvas: '#090818',
-        background: '#090818',
-        surface: '#14122B',
-        raised: '#1C1A3A',
-        border: '#2E2B55',
-        accent: { blue: '#5B7CFF', violet: '#A855F7', purple: '#8B5CF6', cyan: '#22D3EE' },
-        success: '#22C55E',
-        warning: '#F59E0B',
-        'text-primary': '#F5F3FF',
-        'text-secondary': '#B4B0D6',
-        'text-muted': '#77739C',
+        canvas: v('canvas'),
+        'canvas-alt': v('canvas-alt'),
+        background: v('canvas'),
+        surface: v('surface'),
+        raised: v('surface-raised'),
+        soft: v('surface-soft'),
+        border: v('border'),
+        accent: { DEFAULT: v('accent'), alt: v('accent-alt'), strong: v('accent-strong'), text: v('accent-text') },
+        'on-accent': v('on-accent'),
+        success: v('success'),
+        warning: v('warning'),
+        error: v('error'),
+        'text-primary': v('text-primary'),
+        'text-secondary': v('text-secondary'),
+        'text-muted': v('text-muted'),
+        cat: { 0: v('cat-0'), 1: v('cat-1'), 2: v('cat-2'), 3: v('cat-3'), 4: v('cat-4') },
       },
       backgroundImage: {
-        brand: 'linear-gradient(135deg, #A855F7, #5B7CFF)',
-        button: 'linear-gradient(90deg, #9D4EDD, #5B7CFF)',
-        logo: 'linear-gradient(45deg, #EC4899, #A855F7, #5B7CFF, #22D3EE)',
+        brand: 'linear-gradient(135deg, rgb(var(--aro-accent)), rgb(var(--aro-accent-alt)))',
+        button: 'linear-gradient(90deg, rgb(var(--aro-button-from)), rgb(var(--aro-button-to)))',
+      },
+      boxShadow: {
+        glow: 'var(--aro-glow)',
+        card: 'var(--aro-card-shadow)',
       },
       borderRadius: { card: '18px' },
     },

@@ -1,19 +1,34 @@
 import type { Metadata, Viewport } from 'next';
 import { AuthProvider } from '@/lib/auth';
+import { THEME_BOOT_SCRIPT, ThemeProvider } from '@/lib/theme';
 import './globals.css';
 
 export const metadata: Metadata = {
   title: 'ARO AI',
   description: 'One intelligence. Multiple Studios. Chat with ARO and create in the right Studio.',
+  icons: { icon: '/brand/aro-icon.png', apple: '/brand/aro-icon.png' },
 };
 
-export const viewport: Viewport = { width: 'device-width', initialScale: 1, themeColor: '#090818' };
+export const viewport: Viewport = {
+  width: 'device-width',
+  initialScale: 1,
+  themeColor: [
+    { media: '(prefers-color-scheme: dark)', color: '#050905' },
+    { media: '(prefers-color-scheme: light)', color: '#F5F9F5' },
+  ],
+};
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="en">
+    <html lang="en" data-theme="dark" suppressHydrationWarning>
+      <head>
+        {/* Sets the theme before the first paint, so there is no flash of the wrong one. */}
+        <script dangerouslySetInnerHTML={{ __html: THEME_BOOT_SCRIPT }} />
+      </head>
       <body className="font-sans antialiased text-text-primary">
-        <AuthProvider>{children}</AuthProvider>
+        <AuthProvider>
+          <ThemeProvider>{children}</ThemeProvider>
+        </AuthProvider>
       </body>
     </html>
   );

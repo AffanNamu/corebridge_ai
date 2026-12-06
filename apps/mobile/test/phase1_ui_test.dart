@@ -89,7 +89,7 @@ void main() {
     Studio? picked;
     var more = false;
     await tester.pumpWidget(_app(Scaffold(body: ChatHomeView(name: 'Affan', onStudio: (s) => picked = s, onMore: () => more = true))));
-    expect(find.text('Hi Affan 👋'), findsOneWidget);
+    expect(find.text('Hi Affan'), findsOneWidget);
     expect(find.text('What would you like to create today?'), findsOneWidget);
     for (final label in ['Video', 'Music', '3D', 'Image', 'Code', 'Voice', 'Research', 'More']) {
       expect(find.text(label), findsOneWidget);

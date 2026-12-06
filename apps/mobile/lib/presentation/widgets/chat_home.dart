@@ -9,7 +9,7 @@ import '../../core/providers/library_providers.dart';
 import '../../domain/entities/aro_asset.dart';
 import 'aro_ui.dart';
 
-/// The new-chat screen: "Hi <name> 👋 — What would you like to create today?",
+/// The new-chat screen: "Hi <name> — What would you like to create today?",
 /// one tile per Studio and the latest projects.
 class ChatHomeView extends StatelessWidget {
   final String name;
@@ -29,7 +29,7 @@ class ChatHomeView extends StatelessWidget {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Text('Hi $name 👋', textAlign: TextAlign.center, style: Theme.of(context).textTheme.headlineMedium),
+              Text('Hi $name', textAlign: TextAlign.center, style: Theme.of(context).textTheme.headlineMedium),
               const SizedBox(height: 6),
               Text('What would you like to create today?', textAlign: TextAlign.center, style: Theme.of(context).textTheme.bodyLarge?.copyWith(color: AppColors.textSecondary)),
               const SizedBox(height: 20),

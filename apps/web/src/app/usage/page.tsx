@@ -68,7 +68,7 @@ export default function UsagePage() {
             <h1 className="text-4xl font-bold">Usage</h1>
             <button type="button" onClick={load} className="rounded-full border border-border px-3 py-1 text-sm">Refresh</button>
           </div>
-          {error && <p className="text-amber-400">{error}</p>}
+          {error && <p className="text-warning">{error}</p>}
           {!usage && !error && <p className="text-text-muted">Loading…</p>}
           {usage && (
             <div className="space-y-4">
@@ -78,7 +78,7 @@ export default function UsagePage() {
                 return (
                   <div key={m.id}>
                     <div className="flex justify-between text-sm"><span className="text-text-secondary">{m.name}</span><span>{m.used_today} of {m.daily_limit} today</span></div>
-                    <div className="mt-1 h-2 rounded bg-raised"><div className={`h-2 rounded ${share >= 1 ? 'bg-amber-400' : 'bg-accent-violet'}`} style={{ width: `${share * 100}%` }} /></div>
+                    <div className="mt-1 h-2 rounded bg-raised"><div className={`h-2 rounded ${share >= 1 ? 'bg-warning' : 'bg-accent'}`} style={{ width: `${share * 100}%` }} /></div>
                   </div>
                 );
               })}
@@ -91,7 +91,7 @@ export default function UsagePage() {
                 <div className="flex h-24 items-end gap-px">
                   {usage.daily.map((d) => (
                     <div key={d.day} title={`${d.day}: ${d.requests} requests, ${d.credits} credits, ${compact(d.tokens)} tokens`}
-                      className={`flex-1 rounded-sm ${d.requests ? 'bg-accent-violet' : 'bg-raised'}`}
+                      className={`flex-1 rounded-sm ${d.requests ? 'bg-accent' : 'bg-raised'}`}
                       style={{ height: `${peak ? 2 + (94 * d.requests) / peak : 2}%` }} />
                   ))}
                 </div>
@@ -112,7 +112,7 @@ export default function UsagePage() {
                 {usage.ledger.length === 0 && <p className="text-text-muted">No credit changes yet.</p>}
                 {usage.ledger.map((l, i) => (
                   <div key={i} className="flex justify-between py-1 text-sm">
-                    <span className={l.delta > 0 ? 'text-green-400' : 'text-text-secondary'}>{l.delta > 0 ? `+${l.delta}` : l.delta}</span>
+                    <span className={l.delta > 0 ? 'text-success' : 'text-text-secondary'}>{l.delta > 0 ? `+${l.delta}` : l.delta}</span>
                     <span className="flex-1 px-3 text-text-secondary">{l.reason}{l.model_id ? ` · ${l.model_id}` : ''}</span>
                     <span className="text-xs text-text-muted">{new Date(l.at).toLocaleString()}</span>
                   </div>

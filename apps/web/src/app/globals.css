@@ -2,36 +2,147 @@
 @tailwind components;
 @tailwind utilities;
 
-:root {
+/*
+ * ARO AI design tokens (generated from design/tokens.json; design/test_tokens.py checks they match).
+ * Colours are "R G B" so Tailwind can add opacity: bg-accent/15.
+ * <html data-theme="dark|light"> picks the theme; src/lib/theme.tsx sets it (System default, Dark or Light).
+ */
+:root,
+:root[data-theme='dark'] {
   color-scheme: dark;
+  /* theme:dark */
+  --aro-canvas: 5 9 5;
+  --aro-canvas-alt: 11 18 12;
+  --aro-surface: 16 26 18;
+  --aro-surface-raised: 20 32 23;
+  --aro-surface-soft: 15 38 21;
+  --aro-border: 38 56 41;
+  --aro-text-primary: 245 255 245;
+  --aro-text-secondary: 165 181 165;
+  --aro-text-muted: 125 143 128;
+  --aro-accent: 57 255 20;
+  --aro-accent-alt: 0 200 83;
+  --aro-accent-strong: 57 255 20;
+  --aro-accent-text: 57 255 20;
+  --aro-on-accent: 2 26 5;
+  --aro-button-from: 57 255 20;
+  --aro-button-to: 0 200 83;
+  --aro-success: 46 230 107;
+  --aro-warning: 255 194 51;
+  --aro-error: 255 92 92;
+  --aro-cat-0: 57 255 20;
+  --aro-cat-1: 0 200 83;
+  --aro-cat-2: 182 255 0;
+  --aro-cat-3: 185 246 202;
+  --aro-cat-4: 127 217 154;
+  /* end:dark */
+  --aro-glow: 0 4px 18px rgb(57 255 20 / 0.28);
+  --aro-card-shadow: none;
+  --aro-scrim: 0 0 0 / 0.6;
+}
+
+:root[data-theme='light'] {
+  color-scheme: light;
+  /* theme:light */
+  --aro-canvas: 245 249 245;
+  --aro-canvas-alt: 255 255 255;
+  --aro-surface: 255 255 255;
+  --aro-surface-raised: 241 246 242;
+  --aro-surface-soft: 234 246 236;
+  --aro-border: 220 232 222;
+  --aro-text-primary: 16 36 20;
+  --aro-text-secondary: 82 100 86;
+  --aro-text-muted: 91 109 95;
+  --aro-accent: 0 168 59;
+  --aro-accent-alt: 0 141 50;
+  --aro-accent-strong: 0 122 43;
+  --aro-accent-text: 0 107 36;
+  --aro-on-accent: 255 255 255;
+  --aro-button-from: 0 136 48;
+  --aro-button-to: 0 107 36;
+  --aro-success: 0 122 51;
+  --aro-warning: 154 86 0;
+  --aro-error: 198 40 40;
+  --aro-cat-0: 0 168 59;
+  --aro-cat-1: 0 107 36;
+  --aro-cat-2: 94 140 0;
+  --aro-cat-3: 46 125 82;
+  --aro-cat-4: 76 122 90;
+  /* end:light */
+  --aro-glow: 0 6px 16px rgb(0 141 50 / 0.18);
+  --aro-card-shadow: 0 6px 18px rgb(11 61 26 / 0.06);
+  --aro-scrim: 16 36 20 / 0.35;
 }
 
 body {
   background:
-    radial-gradient(600px 400px at 0% 0%, rgba(91, 124, 255, 0.10), transparent),
-    radial-gradient(700px 500px at 100% 100%, rgba(168, 85, 247, 0.14), transparent),
-    #090818;
+    radial-gradient(600px 400px at 0% 0%, rgb(var(--aro-accent) / 0.06), transparent),
+    radial-gradient(700px 500px at 100% 100%, rgb(var(--aro-accent-alt) / 0.07), transparent),
+    rgb(var(--aro-canvas));
+  color: rgb(var(--aro-text-primary));
   min-height: 100vh;
 }
 
+/* A clear ring for keyboard users on every control. */
+:focus-visible {
+  outline: 2px solid rgb(var(--aro-accent-text));
+  outline-offset: 2px;
+}
+
+/* Native checkboxes, radios, sliders and progress bars take the brand green. */
+input[type='checkbox'],
+input[type='radio'],
+input[type='range'],
+progress {
+  accent-color: rgb(var(--aro-accent-strong));
+}
+
+::selection {
+  background: rgb(var(--aro-accent) / 0.3);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
 .card {
-  @apply rounded-card border border-border bg-surface/90;
+  @apply rounded-card border border-border bg-surface shadow-card;
 }
 
 .btn {
-  @apply inline-flex items-center justify-center gap-2 rounded-full px-4 py-2 text-sm font-semibold transition disabled:opacity-50;
+  @apply inline-flex items-center justify-center gap-2 rounded-full px-4 py-2 text-sm font-semibold transition disabled:cursor-not-allowed disabled:opacity-50;
 }
 
 .btn-primary {
-  @apply btn bg-button text-white shadow-lg shadow-accent-purple/30 hover:brightness-110;
+  @apply btn bg-button text-on-accent shadow-glow hover:brightness-105 active:brightness-95 disabled:shadow-none;
 }
 
 .btn-ghost {
-  @apply btn border border-border text-text-primary hover:bg-raised;
+  @apply btn border border-border text-text-primary hover:border-accent-text/60 hover:bg-raised active:bg-soft;
 }
 
 .input {
-  @apply w-full rounded-2xl border border-border bg-surface px-4 py-3 text-text-primary placeholder:text-text-muted focus:border-accent-violet focus:outline-none;
+  @apply w-full rounded-2xl border border-border bg-surface px-4 py-3 text-text-primary placeholder:text-text-muted focus:border-accent-text focus:outline-none focus:ring-2 focus:ring-accent-text/30 disabled:opacity-60;
+}
+
+/* Selectable pills (filters, styles, modes). */
+.chip {
+  @apply rounded-full border border-border px-3 py-1 text-sm text-text-secondary transition hover:border-accent/60;
+}
+.chip-on {
+  @apply rounded-full border border-accent bg-accent/15 px-3 py-1 text-sm font-medium text-text-primary;
+}
+
+/* A Studio's tinted panel: a restrained wash of its green. */
+.studio-panel {
+  @apply rounded-card border border-accent/40 bg-gradient-to-br from-accent/10 to-surface p-5 shadow-card;
 }
 
 .prose-aro h1 { @apply mb-3 mt-2 text-2xl font-bold; }
@@ -40,8 +151,8 @@ body {
 .prose-aro p { @apply my-2 leading-relaxed; }
 .prose-aro ul { @apply my-2 list-disc pl-6; }
 .prose-aro ol { @apply my-2 list-decimal pl-6; }
-.prose-aro a { @apply text-accent-violet underline; }
+.prose-aro a { @apply text-accent-text underline; }
 .prose-aro code { @apply rounded bg-raised px-1 py-0.5 text-sm; }
-.prose-aro pre { @apply my-3 overflow-x-auto rounded-xl bg-canvas p-3; }
+.prose-aro pre { @apply my-3 overflow-x-auto rounded-xl border border-border bg-canvas-alt p-3; }
 .prose-aro pre code { @apply bg-transparent p-0; }
 .prose-aro hr { @apply my-4 border-border; }

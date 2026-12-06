@@ -2,7 +2,10 @@
 
 import { useEffect, useState } from 'react';
 import { onAuthStateChanged } from 'firebase/auth';
+import { Shell } from '@/components/Shell';
+import { RequireAuth } from '@/lib/auth';
 import { firebase } from '@/lib/firebase';
+import { ThemePicker } from '@/lib/theme';
 import {
   getUserApiKeys,
   saveUserApiKeys,
@@ -79,52 +82,59 @@ export default function SettingsPage() {
   };
 
   return (
-    <div className="mx-auto max-w-2xl p-8">
-      <h1 className="text-2xl font-semibold text-text-primary">AI Providers</h1>
-      <p className="mt-1 text-sm text-text-secondary">
-        Add your own API keys for each provider you want to use. Keys are
-        stored privately on your account and sent only to that provider when
-        you chat.
-      </p>
-      <div className="mt-6 space-y-5">
-        {PROVIDER_FIELDS.map((field) => (
-          <div key={field.key}>
-            <label className="mb-1 flex items-center justify-between text-sm font-medium text-text-primary">
-              {field.label}
-              <a
-                href={field.helpUrl}
-                target="_blank"
-                rel="noreferrer"
-                className="text-xs font-normal text-accent hover:text-accent-hover"
-              >
-                Get a key
-              </a>
-            </label>
-            <input
-              type="password"
-              value={apiKeys[field.key] ?? ''}
-              onChange={(e) => {
-                const value = e.target.value;
-                setApiKeys((prev) => ({ ...prev, [field.key]: value }));
-              }}
-              placeholder={field.placeholder}
-              className="w-full rounded-md border border-border bg-surface px-3 py-2 text-sm text-text-primary outline-none focus:border-accent"
-              autoComplete="off"
-              spellCheck={false}
-            />
-          </div>
-        ))}
-      </div>
-      <div className="mt-6 flex items-center gap-3">
-        <button
-          onClick={handleSave}
-          disabled={isSaving || !uid}
-          className="rounded-md bg-accent px-4 py-2 text-sm font-medium text-white hover:bg-accent-hover disabled:opacity-50"
-        >
-          {isSaving ? 'Saving' : 'Save keys'}
-        </button>
-        {savedMessage && <span className="text-sm text-text-secondary">Saved.</span>}
-      </div>
-    </div>
+    <RequireAuth>
+      <Shell>
+        <div className="mx-auto max-w-2xl p-6 sm:p-8">
+          <h1 className="text-3xl font-bold text-text-primary">Settings</h1>
+
+          <section className="card mt-6 p-5" aria-labelledby="appearance">
+            <h2 id="appearance" className="text-lg font-semibold text-text-primary">Appearance</h2>
+            <p className="mt-1 text-sm text-text-secondary">
+              System default follows your device. Your choice is saved and follows your account to the app and your other devices.
+            </p>
+            <div className="mt-4"><ThemePicker /></div>
+          </section>
+
+          <section className="card mt-6 p-5" aria-labelledby="providers">
+            <h2 id="providers" className="text-lg font-semibold text-text-primary">AI providers</h2>
+            <p className="mt-1 text-sm text-text-secondary">
+              Add your own API keys for each provider you want to use. Keys are stored privately on your account and sent only to
+              that provider when you chat.
+            </p>
+            <div className="mt-5 space-y-5">
+              {PROVIDER_FIELDS.map((field) => (
+                <div key={field.key}>
+                  <label htmlFor={`key-${field.key}`} className="mb-1 flex items-center justify-between text-sm font-medium text-text-primary">
+                    {field.label}
+                    <a href={field.helpUrl} target="_blank" rel="noreferrer" className="text-xs font-normal text-accent-text hover:underline">
+                      Get a key
+                    </a>
+                  </label>
+                  <input
+                    id={`key-${field.key}`}
+                    type="password"
+                    value={apiKeys[field.key] ?? ''}
+                    onChange={(e) => {
+                      const value = e.target.value;
+                      setApiKeys((prev) => ({ ...prev, [field.key]: value }));
+                    }}
+                    placeholder={field.placeholder}
+                    className="input"
+                    autoComplete="off"
+                    spellCheck={false}
+                  />
+                </div>
+              ))}
+            </div>
+            <div className="mt-6 flex items-center gap-3">
+              <button onClick={handleSave} disabled={isSaving || !uid} className="btn-primary">
+                {isSaving ? 'Saving…' : 'Save keys'}
+              </button>
+              {savedMessage && <span role="status" className="text-sm text-success">Saved.</span>}
+            </div>
+          </section>
+        </div>
+      </Shell>
+    </RequireAuth>
   );
 }

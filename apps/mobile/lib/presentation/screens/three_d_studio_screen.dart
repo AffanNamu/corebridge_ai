@@ -183,6 +183,7 @@ class _ThreeDStudioScreenState extends ConsumerState<ThreeDStudioScreen> {
                 Row(children: [_size(_length, 'Length'), const SizedBox(width: 8), _size(_width, 'Width'), const SizedBox(width: 8), _size(_height, 'Height')]),
                 const SizedBox(height: 12),
                 SegmentedButton<String>(
+                  showSelectedIcon: false,
                   segments: const [
                     ButtonSegment(value: 'DRAFT', label: Text('Draft')),
                     ButtonSegment(value: 'STANDARD', label: Text('Standard')),

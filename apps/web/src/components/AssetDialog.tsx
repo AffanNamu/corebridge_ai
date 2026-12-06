@@ -5,6 +5,7 @@ import { Model3dView } from './Model3dView';
 import { type Asset, callFn, formatBytes, lyricsForVideo, type Plan, type Project } from '@/lib/api';
 import { PlanCard } from './PlanCard';
 import { Markdown } from './Markdown';
+import { KindGlyph } from './Icons';
 
 /** One Library item: its text, or its file through a short-lived link; rename, move, delete. */
 export function AssetDialog({ assetId, onClose, onChanged }: { assetId: string; onClose: () => void; onChanged?: () => void }) {
@@ -36,9 +37,9 @@ export function AssetDialog({ assetId, onClose, onChanged }: { assetId: string; 
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/60 sm:items-center" onClick={onClose}>
+    <div className="fixed inset-0 z-50 flex items-end justify-center bg-[rgb(var(--aro-scrim))] sm:items-center" onClick={onClose}>
       <div className="card max-h-[90vh] w-full max-w-3xl overflow-y-auto p-5" onClick={(e) => e.stopPropagation()}>
-        {error && <p className="text-red-400">{error}</p>}
+        {error && <p className="text-error">{error}</p>}
         {!asset && !error && <p className="text-text-muted">Loading…</p>}
         {asset && (
           <>
@@ -70,7 +71,7 @@ export function AssetDialog({ assetId, onClose, onChanged }: { assetId: string; 
                 <option value="">No project</option>
                 {projects.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
               </select>
-              <button className="btn border border-red-500/50 text-red-400" disabled={busy} onClick={() => {
+              <button className="btn border border-error/50 text-error" disabled={busy} onClick={() => {
                 if (confirm(`Delete "${asset.title}" and all its versions?`)) run(() => callFn('aro-assets', 'asset_delete', { id: asset.id }), true);
               }}>Delete</button>
             </div>
@@ -161,18 +162,15 @@ function AssetVideo({ id, aspect }: { id: string; aspect: string }) {
   );
 }
 
-export const KIND_ICON: Record<string, string> = {
-  text: '📝', code: '💻', image: '🖼️', audio: '🎵', video: '🎬', model3d: '🧊', document: '📄', dataset: '📊', other: '📦',
-};
 
 export function AssetRow({ asset, onClick, posterUrl }: { asset: Asset; onClick: () => void; posterUrl?: string }) {
   return (
-    <button onClick={onClick} className="card flex w-full items-center gap-4 p-3 text-left hover:border-accent-violet/60">
+    <button onClick={onClick} className="card flex w-full items-center gap-4 p-3 text-left hover:border-accent/60">
       {posterUrl ? (
         // eslint-disable-next-line @next/next/no-img-element
         <img src={posterUrl} alt="" className="h-12 w-12 shrink-0 rounded-xl bg-black object-cover" />
       ) : (
-        <span className="flex h-12 w-12 items-center justify-center rounded-xl bg-brand text-xl">{KIND_ICON[asset.kind] ?? '📦'}</span>
+        <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-accent/15"><KindGlyph kind={asset.kind} size={22} /></span>
       )}
       <span className="min-w-0 flex-1">
         <span className="block truncate font-semibold">{asset.title}</span>

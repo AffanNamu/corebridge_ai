@@ -17,12 +17,12 @@ export function Model3dView({ id, title }: { id: string; title: string }) {
     loadModelViewer();
     const el = document.createElement('model-viewer');
     for (const [k, v] of Object.entries({ src: url, alt: title, 'camera-controls': '', 'auto-rotate': '', 'shadow-intensity': '1', exposure: '1.05' })) el.setAttribute(k, v);
-    el.setAttribute('style', 'width:100%;height:100%;background:#0d0f17');
+    el.setAttribute('style', 'width:100%;height:100%;background:rgb(var(--aro-surface))');
     box.current.replaceChildren(el);
   }, [url, title]);
   return (
     <div className="mt-3">
-      <div ref={box} className="aspect-square w-full overflow-hidden rounded-card bg-black">
+      <div ref={box} className="aspect-square w-full overflow-hidden rounded-card border border-border bg-surface">
         <div className="flex h-full items-center justify-center text-sm text-text-muted">{error ? `Couldn't open the model: ${error}` : 'Loading the model…'}</div>
       </div>
       {url && <a className="btn-ghost mt-2 inline-block" href={url} download>⬇ Download GLB</a>}

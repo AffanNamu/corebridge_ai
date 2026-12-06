@@ -47,14 +47,14 @@ export function AssetBrowser({ projectId, emptyText }: { projectId?: string; emp
     <div>
       <div className="flex flex-wrap items-center gap-2">
         {KINDS.map(([k, label]) => (
-          <button key={label} onClick={() => setKind(k)} className={`rounded-full border px-3 py-1 text-sm ${kind === k ? 'border-accent-violet bg-accent-violet/20' : 'border-border text-text-secondary'}`}>{label}</button>
+          <button key={label} onClick={() => setKind(k)} className={`rounded-full border px-3 py-1 text-sm ${kind === k ? 'border-accent bg-accent/15 text-text-primary' : 'border-border text-text-secondary'}`}>{label}</button>
         ))}
         <input className="input ml-auto max-w-xs py-2" placeholder="Search…" value={q} onChange={(e) => setQ(e.target.value)} />
-        <button className="btn-primary" disabled={uploading} onClick={() => input.current?.click()}>{uploading ? 'Uploading…' : '⬆ Upload'}</button>
+        <button className="btn-primary" disabled={uploading} onClick={() => input.current?.click()}>{uploading ? 'Uploading…' : 'Upload'}</button>
         <input ref={input} type="file" multiple hidden onChange={(e) => { upload(e.target.files); e.target.value = ''; }} />
       </div>
       <div className="mt-4 space-y-3">
-        {error && <p className="text-red-400">Couldn&apos;t load: {error} <button className="underline" onClick={load}>Try again</button></p>}
+        {error && <p className="text-error">Couldn&apos;t load: {error} <button className="underline" onClick={load}>Try again</button></p>}
         {!assets && !error && <p className="text-text-muted">Loading…</p>}
         {assets?.length === 0 && <p className="py-10 text-center text-text-muted">{kind ? 'Nothing of this kind yet.' : emptyText}</p>}
         {assets?.map((a) => <AssetRow key={a.id} asset={a} posterUrl={posters[a.id]} onClick={() => setOpen(a.id)} />)}

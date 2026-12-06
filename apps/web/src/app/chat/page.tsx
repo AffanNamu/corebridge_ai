@@ -12,7 +12,9 @@ import { Shell } from '@/components/Shell';
 import { CHAT_MODES, type ChatMode, streamChat } from '@/lib/api';
 import { RequireAuth, useAuth } from '@/lib/auth';
 import { firebase } from '@/lib/firebase';
-import { STUDIOS } from '@/lib/studios';
+import { STUDIOS, studioTint } from '@/lib/studios';
+import { LayoutGrid } from 'lucide-react';
+import { StudioGlyph } from '@/components/Icons';
 
 // Same Firestore layout as the app: conversations/{id} and conversations/{id}/items/{id}.
 interface Conversation { id: string; title: string; updatedAt: number }
@@ -131,27 +133,27 @@ function Chat() {
           <div className="mx-auto max-w-3xl space-y-5">
             {shown.length === 0 && (
               <div className="py-10 text-center">
-                <h1 className="text-3xl font-bold">Hi {name} 👋</h1>
+                <h1 className="text-3xl font-bold">Hi {name}</h1>
                 <p className="mt-2 text-text-secondary">What would you like to create today?</p>
                 <div className="mx-auto mt-6 grid max-w-lg grid-cols-4 gap-3">
                   {STUDIOS.map((s) => (
-                    <Link key={s.id} href={s.href ?? `/studio/?id=${s.id}`} className="rounded-2xl border p-3 text-sm" style={{ borderColor: `${s.colors[0]}88`, background: `linear-gradient(135deg, ${s.colors[0]}44, ${s.colors[1]}14)` }}>
-                      <div className="text-2xl">{s.emoji}</div>{s.short}
+                    <Link key={s.id} href={s.href ?? `/studio/?id=${s.id}`} className="rounded-2xl border p-3 text-sm" style={studioTint(s)}>
+                      <div className="mb-1 flex justify-center"><StudioGlyph id={s.id} size={24} /></div>{s.short}
                     </Link>
                   ))}
-                  <Link href="/studios/" className="rounded-2xl border border-border p-3 text-sm"><div className="text-2xl">▦</div>More</Link>
+                  <Link href="/studios/" className="rounded-2xl border border-border p-3 text-sm"><div className="mb-1 flex justify-center"><LayoutGrid size={24} className="text-accent-text" aria-hidden strokeWidth={1.75} /></div>More</Link>
                 </div>
               </div>
             )}
             {shown.map((m, i) => (
               m.role === 'user' ? (
                 <div key={m.id} className="flex justify-end">
-                  <div className="max-w-[85%] whitespace-pre-wrap rounded-2xl bg-gradient-to-br from-accent-purple to-accent-blue/80 px-4 py-3 text-white">{m.content}</div>
+                  <div className="max-w-[85%] whitespace-pre-wrap rounded-2xl bg-button px-4 py-3 text-on-accent">{m.content}</div>
                 </div>
               ) : (
                 <div key={m.id} className="flex gap-3">
                   <span className="mt-1 shrink-0">✨</span>
-                  <div className={`min-w-0 flex-1 ${m.error ? 'text-red-400' : ''}`}>
+                  <div className={`min-w-0 flex-1 ${m.error ? 'text-error' : ''}`}>
                     <div className="mb-1 text-xs text-text-muted">ARO AI</div>
                     {m.content ? <Markdown text={m.content} onOpenAsset={setOpenAsset} onAnswerInChat={() => answerInChat(i)} /> : <span className="text-text-muted">{status ?? 'Thinking…'}</span>}
                   </div>
@@ -170,14 +172,14 @@ function Chat() {
             <button className="btn-primary h-11 w-11 p-0" disabled={sending || !draft.trim()} aria-label="Send">➤</button>
           </div>
           <div className="mx-auto mt-2 flex max-w-3xl gap-2 text-xs">
-            <button type="button" onClick={() => setWeb(!web)} className={`rounded-full border px-3 py-1 ${web ? 'border-accent-violet text-text-primary' : 'border-border text-text-muted'}`}>🌐 Web</button>
-            <button type="button" onClick={() => setVerify(!verify)} className={`rounded-full border px-3 py-1 ${verify ? 'border-accent-violet text-text-primary' : 'border-border text-text-muted'}`}>✓ Verify</button>
+            <button type="button" onClick={() => setWeb(!web)} className={`rounded-full border px-3 py-1 ${web ? 'border-accent bg-accent/10 text-text-primary' : 'border-border text-text-muted'}`}>🌐 Web</button>
+            <button type="button" onClick={() => setVerify(!verify)} className={`rounded-full border px-3 py-1 ${verify ? 'border-accent bg-accent/10 text-text-primary' : 'border-border text-text-muted'}`}>✓ Verify</button>
             <select
               aria-label="How ARO answers"
               value={mode}
               onChange={(e) => setMode(e.target.value as ChatMode | '')}
               title={CHAT_MODES.find((m) => m.id === mode)?.hint ?? 'ARO decides how much to say'}
-              className={`rounded-full border bg-transparent px-3 py-1 ${mode ? 'border-accent-violet text-text-primary' : 'border-border text-text-muted'}`}
+              className={`rounded-full border bg-transparent px-3 py-1 ${mode ? 'border-accent bg-accent/10 text-text-primary' : 'border-border text-text-muted'}`}
             >
               <option value="">Mode: Normal</option>
               {CHAT_MODES.map((m) => <option key={m.id} value={m.id}>{m.label}</option>)}

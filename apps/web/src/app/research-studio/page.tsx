@@ -50,7 +50,7 @@ export default function ResearchStudioPage() {
         <div className="mx-auto max-w-3xl p-6">
           <h1 className="text-3xl font-bold">📚 Research Studio</h1>
           <p className="mt-1 text-text-secondary">Analyze, research and write.</p>
-          <div className="mt-5 rounded-card border border-accent-purple/50 bg-gradient-to-br from-accent-purple/25 to-surface p-5">
+          <div className="mt-5 studio-panel">
             <h2 className="text-lg font-bold">Deep research report</h2>
             <p className="mt-1 text-sm text-text-secondary">ARO searches the web, reads the best sources, writes a report with citations and checks its key claims. It takes a few minutes and runs in the background. Free.</p>
             <textarea className="input mt-3 min-h-[90px]" maxLength={2000} placeholder="What should the report be about?" value={question} onChange={(e) => setQuestion(e.target.value)} />
@@ -65,8 +65,8 @@ export default function ResearchStudioPage() {
             {ideaPlanId && <PlanCard key={ideaPlanId} planId={ideaPlanId} onOpenAsset={(id) => { setOpen(id); load(); }} />}
           </div>
           <div className="mt-4 grid gap-3 sm:grid-cols-2">
-            <Link href="/chat/" className="card p-4 hover:border-accent-violet/60"><div className="text-xl">🌐</div><div className="font-semibold">Quick answer with sources</div><div className="text-sm text-text-muted">Turn on Web and Verify in chat</div></Link>
-            <Link href="/library/" className="card p-4 hover:border-accent-violet/60"><div className="text-xl">🗂️</div><div className="font-semibold">Your Library</div><div className="text-sm text-text-muted">Every report is saved there too</div></Link>
+            <Link href="/chat/" className="card p-4 hover:border-accent/60"><div className="text-xl">🌐</div><div className="font-semibold">Quick answer with sources</div><div className="text-sm text-text-muted">Turn on Web and Verify in chat</div></Link>
+            <Link href="/library/" className="card p-4 hover:border-accent/60"><div className="text-xl">🗂️</div><div className="font-semibold">Your Library</div><div className="text-sm text-text-muted">Every report is saved there too</div></Link>
           </div>
           <h2 className="mb-3 mt-8 text-xl font-semibold">Your reports and idea checks</h2>
           {reports.length === 0 ? <p className="text-text-muted">No reports yet. Start one above.</p> : <div className="space-y-3">{reports.map((a) => <AssetRow key={a.id} asset={a} onClick={() => setOpen(a.id)} />)}</div>}

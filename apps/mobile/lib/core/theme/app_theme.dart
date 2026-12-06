@@ -101,7 +101,7 @@ class AroPalette {
     accentStrong: Color(0xFF007A2B),
     accentText: Color(0xFF006B24),
     onAccent: Color(0xFFFFFFFF),
-    buttonFrom: Color(0xFF008D32),
+    buttonFrom: Color(0xFF008830),
     buttonTo: Color(0xFF006B24),
     success: Color(0xFF007A33),
     warning: Color(0xFF9A5600),
@@ -184,6 +184,9 @@ class AppRadii {
 class AppTheme {
   AppTheme._();
 
+  /// The UI font. Named on every component style so buttons, chips and titles match the body text.
+  static const _font = 'Inter';
+
   static ThemeData dark() => build(AroPalette.dark);
   static ThemeData light() => build(AroPalette.light);
 
@@ -231,19 +234,19 @@ class AppTheme {
     final disabledText = p.textMuted;
 
     final text = TextTheme(
-      displaySmall: TextStyle(color: p.textPrimary, fontWeight: FontWeight.w700, fontSize: 32, height: 1.15),
-      headlineLarge: TextStyle(color: p.textPrimary, fontWeight: FontWeight.w700, fontSize: 28, height: 1.2),
-      headlineMedium: TextStyle(color: p.textPrimary, fontWeight: FontWeight.w700, fontSize: 22, height: 1.25),
-      headlineSmall: TextStyle(color: p.textPrimary, fontWeight: FontWeight.w700, fontSize: 20),
-      titleLarge: TextStyle(color: p.textPrimary, fontWeight: FontWeight.w600, fontSize: 18),
-      titleMedium: TextStyle(color: p.textPrimary, fontWeight: FontWeight.w600, fontSize: 16),
-      titleSmall: TextStyle(color: p.textPrimary, fontWeight: FontWeight.w600, fontSize: 14),
-      bodyLarge: TextStyle(color: p.textPrimary, fontSize: 16, height: 1.45),
-      bodyMedium: TextStyle(color: p.textSecondary, fontSize: 14, height: 1.45),
-      bodySmall: TextStyle(color: p.textSecondary, fontSize: 12.5, height: 1.4),
-      labelLarge: TextStyle(color: p.textPrimary, fontWeight: FontWeight.w600, fontSize: 14),
-      labelMedium: TextStyle(color: p.textSecondary, fontSize: 12.5),
-      labelSmall: TextStyle(color: p.textMuted, fontSize: 12),
+      displaySmall: TextStyle(fontFamily: _font, color: p.textPrimary, fontWeight: FontWeight.w700, fontSize: 32, height: 1.15),
+      headlineLarge: TextStyle(fontFamily: _font, color: p.textPrimary, fontWeight: FontWeight.w700, fontSize: 28, height: 1.2),
+      headlineMedium: TextStyle(fontFamily: _font, color: p.textPrimary, fontWeight: FontWeight.w700, fontSize: 22, height: 1.25),
+      headlineSmall: TextStyle(fontFamily: _font, color: p.textPrimary, fontWeight: FontWeight.w700, fontSize: 20),
+      titleLarge: TextStyle(fontFamily: _font, color: p.textPrimary, fontWeight: FontWeight.w600, fontSize: 18),
+      titleMedium: TextStyle(fontFamily: _font, color: p.textPrimary, fontWeight: FontWeight.w600, fontSize: 16),
+      titleSmall: TextStyle(fontFamily: _font, color: p.textPrimary, fontWeight: FontWeight.w600, fontSize: 14),
+      bodyLarge: TextStyle(fontFamily: _font, color: p.textPrimary, fontSize: 16, height: 1.45),
+      bodyMedium: TextStyle(fontFamily: _font, color: p.textSecondary, fontSize: 14, height: 1.45),
+      bodySmall: TextStyle(fontFamily: _font, color: p.textSecondary, fontSize: 12.5, height: 1.4),
+      labelLarge: TextStyle(fontFamily: _font, color: p.textPrimary, fontWeight: FontWeight.w600, fontSize: 14),
+      labelMedium: TextStyle(fontFamily: _font, color: p.textSecondary, fontSize: 12.5),
+      labelSmall: TextStyle(fontFamily: _font, color: p.textMuted, fontSize: 12),
     );
 
     return ThemeData(
@@ -283,7 +286,7 @@ class AppTheme {
         elevation: 0,
         scrolledUnderElevation: 0,
         centerTitle: false,
-        titleTextStyle: TextStyle(color: p.textPrimary, fontWeight: FontWeight.w700, fontSize: 20),
+        titleTextStyle: TextStyle(fontFamily: _font, color: p.textPrimary, fontWeight: FontWeight.w700, fontSize: 20),
       ),
       filledButtonTheme: FilledButtonThemeData(
         style: ButtonStyle(
@@ -293,7 +296,7 @@ class AppTheme {
           shape: buttonShape,
           padding: buttonPadding,
           side: focusSide(),
-          textStyle: const WidgetStatePropertyAll(TextStyle(fontWeight: FontWeight.w700, fontSize: 15)),
+          textStyle: const WidgetStatePropertyAll(TextStyle(fontFamily: _font, fontWeight: FontWeight.w700, fontSize: 15)),
         ),
       ),
       elevatedButtonTheme: ElevatedButtonThemeData(
@@ -305,7 +308,7 @@ class AppTheme {
           shape: buttonShape,
           padding: buttonPadding,
           side: focusSide(),
-          textStyle: const WidgetStatePropertyAll(TextStyle(fontWeight: FontWeight.w700, fontSize: 15)),
+          textStyle: const WidgetStatePropertyAll(TextStyle(fontFamily: _font, fontWeight: FontWeight.w700, fontSize: 15)),
         ),
       ),
       outlinedButtonTheme: OutlinedButtonThemeData(
@@ -317,7 +320,7 @@ class AppTheme {
           side: WidgetStateProperty.resolveWith((s) => s.contains(WidgetState.focused)
               ? focusRing
               : BorderSide(color: s.contains(WidgetState.disabled) ? p.border : (s.contains(WidgetState.hovered) ? p.accentText : p.border))),
-          textStyle: const WidgetStatePropertyAll(TextStyle(fontWeight: FontWeight.w600, fontSize: 14)),
+          textStyle: const WidgetStatePropertyAll(TextStyle(fontFamily: _font, fontWeight: FontWeight.w600, fontSize: 14)),
         ),
       ),
       textButtonTheme: TextButtonThemeData(
@@ -326,7 +329,7 @@ class AppTheme {
           overlayColor: WidgetStatePropertyAll(p.accent.withValues(alpha: 0.08)),
           shape: buttonShape,
           side: focusSide(),
-          textStyle: const WidgetStatePropertyAll(TextStyle(fontWeight: FontWeight.w600, fontSize: 14)),
+          textStyle: const WidgetStatePropertyAll(TextStyle(fontFamily: _font, fontWeight: FontWeight.w600, fontSize: 14)),
         ),
       ),
       iconButtonTheme: IconButtonThemeData(
@@ -369,22 +372,22 @@ class AppTheme {
         errorBorder: field(p.error),
         focusedErrorBorder: field(p.error, 2),
         disabledBorder: field(p.border.withValues(alpha: 0.5)),
-        labelStyle: TextStyle(color: p.textSecondary),
-        floatingLabelStyle: WidgetStateTextStyle.resolveWith((s) => TextStyle(color: s.contains(WidgetState.error) ? p.error : (s.contains(WidgetState.focused) ? p.accentText : p.textSecondary))),
-        hintStyle: TextStyle(color: p.textMuted),
-        helperStyle: TextStyle(color: p.textMuted),
-        errorStyle: TextStyle(color: p.error),
+        labelStyle: TextStyle(fontFamily: _font, color: p.textSecondary),
+        floatingLabelStyle: WidgetStateTextStyle.resolveWith((s) => TextStyle(fontFamily: _font, color: s.contains(WidgetState.error) ? p.error : (s.contains(WidgetState.focused) ? p.accentText : p.textSecondary))),
+        hintStyle: TextStyle(fontFamily: _font, color: p.textMuted),
+        helperStyle: TextStyle(fontFamily: _font, color: p.textMuted),
+        errorStyle: TextStyle(fontFamily: _font, color: p.error),
         prefixIconColor: p.textMuted,
         suffixIconColor: p.textMuted,
-        counterStyle: TextStyle(color: p.textMuted, fontSize: 11),
+        counterStyle: TextStyle(fontFamily: _font, color: p.textMuted, fontSize: 11),
       ),
       chipTheme: ChipThemeData(
         backgroundColor: p.surfaceRaised,
         selectedColor: p.accent.withValues(alpha: p.isDark ? 0.18 : 0.14),
         disabledColor: disabledFill,
         side: BorderSide(color: p.border),
-        labelStyle: TextStyle(color: p.textPrimary, fontSize: 13),
-        secondaryLabelStyle: TextStyle(color: p.accentText, fontSize: 13),
+        labelStyle: TextStyle(fontFamily: _font, color: p.textPrimary, fontSize: 13),
+        secondaryLabelStyle: TextStyle(fontFamily: _font, color: p.accentText, fontSize: 13),
         checkmarkColor: p.accentText,
         iconTheme: IconThemeData(color: p.textSecondary, size: 16),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(AppRadii.pill)),
@@ -395,8 +398,8 @@ class AppTheme {
         elevation: p.isDark ? 0 : 8,
         shadowColor: const Color(0xFF0B3D1A).withValues(alpha: 0.2),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(AppRadii.xl), side: BorderSide(color: p.border)),
-        titleTextStyle: TextStyle(color: p.textPrimary, fontSize: 20, fontWeight: FontWeight.w700),
-        contentTextStyle: TextStyle(color: p.textSecondary, fontSize: 14, height: 1.45),
+        titleTextStyle: TextStyle(fontFamily: _font, color: p.textPrimary, fontSize: 20, fontWeight: FontWeight.w700),
+        contentTextStyle: TextStyle(fontFamily: _font, color: p.textSecondary, fontSize: 14, height: 1.45),
       ),
       bottomSheetTheme: BottomSheetThemeData(
         backgroundColor: p.surface,
@@ -411,8 +414,8 @@ class AppTheme {
         surfaceTintColor: Colors.transparent,
         elevation: p.isDark ? 0 : 6,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(AppRadii.md), side: BorderSide(color: p.border)),
-        textStyle: TextStyle(color: p.textPrimary, fontSize: 14),
-        labelTextStyle: WidgetStatePropertyAll(TextStyle(color: p.textPrimary, fontSize: 14)),
+        textStyle: TextStyle(fontFamily: _font, color: p.textPrimary, fontSize: 14),
+        labelTextStyle: WidgetStatePropertyAll(TextStyle(fontFamily: _font, color: p.textPrimary, fontSize: 14)),
       ),
       menuTheme: MenuThemeData(
         style: MenuStyle(
@@ -423,7 +426,7 @@ class AppTheme {
         ),
       ),
       dropdownMenuTheme: DropdownMenuThemeData(
-        textStyle: TextStyle(color: p.textPrimary),
+        textStyle: TextStyle(fontFamily: _font, color: p.textPrimary),
         menuStyle: MenuStyle(
           backgroundColor: WidgetStatePropertyAll(p.surfaceRaised),
           surfaceTintColor: const WidgetStatePropertyAll(Colors.transparent),
@@ -432,23 +435,23 @@ class AppTheme {
       ),
       tooltipTheme: TooltipThemeData(
         decoration: BoxDecoration(color: p.isDark ? p.surfaceRaised : p.textPrimary, borderRadius: BorderRadius.circular(AppRadii.sm), border: p.isDark ? Border.all(color: p.border) : null),
-        textStyle: TextStyle(color: p.isDark ? p.textPrimary : p.canvasAlt, fontSize: 12),
+        textStyle: TextStyle(fontFamily: _font, color: p.isDark ? p.textPrimary : p.canvasAlt, fontSize: 12),
         waitDuration: const Duration(milliseconds: 400),
       ),
       snackBarTheme: SnackBarThemeData(
         backgroundColor: p.isDark ? p.surfaceRaised : p.textPrimary,
-        contentTextStyle: TextStyle(color: p.isDark ? p.textPrimary : p.canvasAlt, fontSize: 14),
+        contentTextStyle: TextStyle(fontFamily: _font, color: p.isDark ? p.textPrimary : p.canvasAlt, fontSize: 14),
         actionTextColor: p.isDark ? p.accentText : AroBrand.softMint,
         behavior: SnackBarBehavior.floating,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(AppRadii.md), side: p.isDark ? BorderSide(color: p.border) : BorderSide.none),
       ),
-      bannerTheme: MaterialBannerThemeData(backgroundColor: p.surfaceSoft, contentTextStyle: TextStyle(color: p.textPrimary)),
+      bannerTheme: MaterialBannerThemeData(backgroundColor: p.surfaceSoft, contentTextStyle: TextStyle(fontFamily: _font, color: p.textPrimary)),
       listTileTheme: ListTileThemeData(
         iconColor: p.textSecondary,
         textColor: p.textPrimary,
         selectedColor: p.accentText,
         selectedTileColor: p.accent.withValues(alpha: p.isDark ? 0.10 : 0.08),
-        subtitleTextStyle: TextStyle(color: p.textSecondary, fontSize: 13),
+        subtitleTextStyle: TextStyle(fontFamily: _font, color: p.textSecondary, fontSize: 13),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(AppRadii.md)),
       ),
       expansionTileTheme: ExpansionTileThemeData(iconColor: p.accentText, collapsedIconColor: p.textMuted, textColor: p.textPrimary, collapsedTextColor: p.textPrimary),
@@ -487,7 +490,7 @@ class AppTheme {
         thumbColor: p.accentStrong,
         overlayColor: p.accent.withValues(alpha: 0.16),
         valueIndicatorColor: p.accentStrong,
-        valueIndicatorTextStyle: TextStyle(color: p.onAccent, fontWeight: FontWeight.w600),
+        valueIndicatorTextStyle: TextStyle(fontFamily: _font, color: p.onAccent, fontWeight: FontWeight.w600),
         disabledActiveTrackColor: p.textMuted.withValues(alpha: 0.4),
         disabledThumbColor: p.textMuted,
       ),
@@ -502,8 +505,8 @@ class AppTheme {
         unselectedLabelColor: p.textMuted,
         indicatorColor: p.accent,
         dividerColor: p.border,
-        labelStyle: const TextStyle(fontWeight: FontWeight.w600, fontSize: 14),
-        unselectedLabelStyle: const TextStyle(fontSize: 14),
+        labelStyle: const TextStyle(fontFamily: _font, fontWeight: FontWeight.w600, fontSize: 14),
+        unselectedLabelStyle: const TextStyle(fontFamily: _font, fontSize: 14),
         overlayColor: WidgetStatePropertyAll(p.accent.withValues(alpha: 0.08)),
       ),
       badgeTheme: BadgeThemeData(backgroundColor: p.accentStrong, textColor: p.onAccent),
@@ -515,7 +518,7 @@ class AppTheme {
         indicatorColor: p.accent.withValues(alpha: p.isDark ? 0.16 : 0.14),
         labelTextStyle: WidgetStateProperty.resolveWith((s) {
           final selected = s.contains(WidgetState.selected);
-          return TextStyle(color: selected ? p.textPrimary : p.textMuted, fontSize: 12, fontWeight: selected ? FontWeight.w600 : FontWeight.w400);
+          return TextStyle(fontFamily: _font, color: selected ? p.textPrimary : p.textMuted, fontSize: 12, fontWeight: selected ? FontWeight.w600 : FontWeight.w400);
         }),
         iconTheme: WidgetStateProperty.resolveWith((s) => IconThemeData(color: s.contains(WidgetState.selected) ? p.accentText : p.textMuted)),
       ),
@@ -523,8 +526,8 @@ class AppTheme {
         backgroundColor: p.canvasAlt,
         selectedIconTheme: IconThemeData(color: p.accentText),
         unselectedIconTheme: IconThemeData(color: p.textMuted),
-        selectedLabelTextStyle: TextStyle(color: p.accentText, fontSize: 12, fontWeight: FontWeight.w600),
-        unselectedLabelTextStyle: TextStyle(color: p.textMuted, fontSize: 12),
+        selectedLabelTextStyle: TextStyle(fontFamily: _font, color: p.accentText, fontSize: 12, fontWeight: FontWeight.w600),
+        unselectedLabelTextStyle: TextStyle(fontFamily: _font, color: p.textMuted, fontSize: 12),
         indicatorColor: p.accent.withValues(alpha: 0.14),
       ),
       drawerTheme: DrawerThemeData(backgroundColor: p.canvasAlt, surfaceTintColor: Colors.transparent, scrimColor: Colors.black.withValues(alpha: p.isDark ? 0.6 : 0.3)),

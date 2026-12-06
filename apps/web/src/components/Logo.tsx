@@ -1,17 +1,20 @@
+/** Where the approved ARO AI icon is served (public/brand/aro-icon.png): the same file as the app's icon. */
+export const ARO_ICON_SRC = '/brand/aro-icon.png';
+
+/**
+ * The approved ARO AI icon (green globe, ribbon A, orbital ring, dark background), shown exactly as supplied.
+ * It is never redrawn or approximated; until the file is added, a plain dark tile holds its place.
+ */
 export function LogoMark({ size = 28 }: { size?: number }) {
+  // A background image, not an <img>: a missing file then leaves the plain tile, with no broken-image mark,
+  // even before the page's scripts have loaded.
   return (
-    <svg width={size} height={size} viewBox="0 0 100 100" aria-hidden>
-      <defs>
-        <linearGradient id="aro-logo" gradientUnits="userSpaceOnUse" x1="0" y1="100" x2="100" y2="0">
-          <stop offset="0" stopColor="#EC4899" />
-          <stop offset="0.35" stopColor="#A855F7" />
-          <stop offset="0.7" stopColor="#5B7CFF" />
-          <stop offset="1" stopColor="#22D3EE" />
-        </linearGradient>
-      </defs>
-      <path d="M12 90 L50 10 L88 90" fill="none" stroke="url(#aro-logo)" strokeWidth="17" strokeLinecap="round" strokeLinejoin="round" />
-      <path d="M36 70 L62 70" fill="none" stroke="url(#aro-logo)" strokeWidth="11" strokeLinecap="round" />
-    </svg>
+    <span
+      role="img"
+      aria-label="ARO AI"
+      className="inline-block shrink-0 border border-border bg-cover bg-center"
+      style={{ width: size, height: size, borderRadius: size * 0.22, backgroundColor: '#050905', backgroundImage: `url(${ARO_ICON_SRC})` }}
+    />
   );
 }
 

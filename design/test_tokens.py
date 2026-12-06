@@ -69,9 +69,9 @@ def test_buttons_and_controls():
     for name, theme in THEMES.items():
         # Labels on solid and gradient buttons.
         assert contrast(theme["onAccent"], theme["accentStrong"]) >= 4.5, name
-        assert contrast(theme["onAccent"], _mix(theme["buttonFrom"], theme["buttonTo"])) >= 4.5, name
-        for end in ("buttonFrom", "buttonTo"):
-            assert contrast(theme["onAccent"], theme[end]) >= 3, (name, end)
+        # A gradient label must read at 4.5:1 wherever it sits, so both ends and the middle are checked.
+        for bg in (theme["buttonFrom"], _mix(theme["buttonFrom"], theme["buttonTo"]), theme["buttonTo"]):
+            assert contrast(theme["onAccent"], bg) >= 4.5, (name, bg)
         # Non-text controls (switches, progress, selected marks) sit on cards: 3:1 there.
         assert contrast(theme["accent"], theme["surface"]) >= 3, name
         # Focus rings use accentText, so they show at 3:1 on every background.
@@ -104,3 +104,22 @@ def test_the_web_palette_matches_the_tokens():
             h = value.lstrip("#")
             rgb = f"{int(h[0:2], 16)} {int(h[2:4], 16)} {int(h[4:6], 16)}"
             assert re.search(rf"--aro-{var}: {rgb};", block.group(1)), f"web {name} --aro-{var} should be {rgb} ({value})"
+
+
+def test_category_greens_match_and_show_on_cards():
+    dart = (ROOT / "apps/mobile/lib/core/theme/app_theme.dart").read_text()
+    css = (ROOT / "apps/web/src/app/globals.css").read_text()
+    for name in ("dark", "light"):
+        cats = TOKENS["categories"][name]
+        assert len(cats) == 5
+        for c in cats:
+            # Category colours tint icons and marks on cards: 3:1 there.
+            assert contrast(c, THEMES[name]["surface"]) >= 3, (name, c)
+        m = re.search(r"categories => isDark\s*\?\s*const \[(.*?)\]\s*:\s*const \[(.*?)\]", dart, re.S)
+        part = m.group(1) if name == "dark" else m.group(2)
+        dart_hexes = ["#" + h.upper() for h in re.findall(r"Color\(0xFF([0-9A-Fa-f]{6})\)", part)]
+        assert dart_hexes == [c.upper() for c in cats], (name, dart_hexes)
+        block = re.search(rf"/\* theme:{name} \*/(.*?)/\* end:{name} \*/", css, re.S).group(1)
+        for i, c in enumerate(cats):
+            h = c.lstrip("#")
+            assert re.search(rf"--aro-cat-{i}: {int(h[0:2], 16)} {int(h[2:4], 16)} {int(h[4:6], 16)};", block), (name, i)

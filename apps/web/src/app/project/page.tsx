@@ -34,7 +34,7 @@ function ProjectView() {
   };
   return (
     <div className="mx-auto max-w-5xl p-6">
-      <div className="flex items-center gap-3"><h1 className="flex-1 text-3xl font-bold">{project.name}</h1><button className="btn border border-red-500/50 text-red-400" onClick={remove}>Delete</button></div>
+      <div className="flex items-center gap-3"><h1 className="flex-1 text-3xl font-bold">{project.name}</h1><button className="btn border border-error/50 text-error" onClick={remove}>Delete</button></div>
       {project.description && <p className="mt-1 text-text-secondary">{project.description}</p>}
       <h2 className="mb-3 mt-6 text-xl font-semibold">Assets</h2>
       <AssetBrowser projectId={project.id} emptyText="No assets in this project yet. Open an item in your Library and move it here." />

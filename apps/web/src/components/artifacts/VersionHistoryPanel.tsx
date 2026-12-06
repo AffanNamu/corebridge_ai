@@ -40,7 +40,7 @@ export function VersionHistoryPanel({ artifactId, versions, onRestore }: Version
             {index !== 0 && (
               <button
                 onClick={() => onRestore(version)}
-                className="mt-1 text-xs text-accent hover:text-accent-hover"
+                className="mt-1 text-xs text-accent-text hover:underline"
               >
                 Restore this version
               </button>

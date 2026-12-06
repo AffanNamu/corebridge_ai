@@ -29,10 +29,10 @@ export default function ProjectsPage() {
           <div className="flex items-center"><h1 className="flex-1 text-4xl font-bold">Projects</h1><button className="btn-primary" onClick={create}>＋ New</button></div>
           <p className="mt-2 text-text-secondary">Group your chats and creations by what you are working on.</p>
           <div className="mt-5 space-y-3">
-            {error && <p className="text-red-400">{error}</p>}
+            {error && <p className="text-error">{error}</p>}
             {projects?.length === 0 && <p className="py-10 text-center text-text-muted">No projects yet.</p>}
             {projects?.map((p) => (
-              <Link key={p.id} href={`/project/?id=${p.id}`} className="card flex items-center gap-4 p-4 hover:border-accent-violet/60">
+              <Link key={p.id} href={`/project/?id=${p.id}`} className="card flex items-center gap-4 p-4 hover:border-accent/60">
                 <span className="flex h-12 w-12 items-center justify-center rounded-xl bg-brand text-xl">📁</span>
                 <span className="min-w-0 flex-1">
                   <span className="block font-semibold">{p.name}</span>

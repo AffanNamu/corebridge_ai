@@ -51,22 +51,22 @@ function Login() {
       <form onSubmit={submit} className="w-full max-w-md text-center">
         <div className="flex justify-center"><LogoMark size={72} /></div>
         <div className="mt-2 text-3xl font-extrabold tracking-wide">ARO AI</div>
-        <h1 className="mt-6 bg-gradient-to-r from-purple-300 to-white bg-clip-text text-3xl font-extrabold text-transparent">
+        <h1 className="mt-6 bg-gradient-to-r from-accent-text to-text-primary bg-clip-text text-3xl font-extrabold text-transparent">
           {signUp ? 'Create your account' : 'Welcome Back'}
         </h1>
         <p className="mt-1 text-text-secondary">{signUp ? 'Start creating with ARO AI' : 'Log in to your ARO AI account'}</p>
         <div className="mt-6 flex rounded-full border border-border bg-surface p-1">
           {[false, true].map((s) => (
             <button key={String(s)} type="button" onClick={() => { setSignUp(s); setError(null); }}
-              className={`flex-1 rounded-full py-3 font-semibold ${signUp === s ? 'bg-button text-white' : 'text-text-secondary'}`}>
+              className={`flex-1 rounded-full py-3 font-semibold ${signUp === s ? 'bg-button text-on-accent' : 'text-text-secondary'}`}>
               {s ? 'Sign Up' : 'Log In'}
             </button>
           ))}
         </div>
         <input className="input mt-5" type="email" placeholder="Email" autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} />
         <input className="input mt-3" type="password" placeholder="Password" autoComplete={signUp ? 'new-password' : 'current-password'} value={password} onChange={(e) => setPassword(e.target.value)} />
-        {!signUp && <div className="mt-2 text-right"><button type="button" onClick={reset} className="text-sm font-semibold text-accent-violet">Forgot password?</button></div>}
-        {error && <p className="mt-3 text-sm text-red-400">{error}</p>}
+        {!signUp && <div className="mt-2 text-right"><button type="button" onClick={reset} className="text-sm font-semibold text-accent-text">Forgot password?</button></div>}
+        {error && <p className="mt-3 text-sm text-error">{error}</p>}
         <button className="btn-primary mt-5 w-full py-4 text-base" disabled={busy}>{busy ? '…' : signUp ? 'Create Account →' : 'Log In →'}</button>
         <p className="mt-6 text-xs text-text-muted">Google, Apple, Microsoft and GitHub sign-in are not available yet. Use email for now.</p>
       </form>

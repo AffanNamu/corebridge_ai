@@ -37,7 +37,7 @@ export default function CodeStudioPage() {
               <div key={t.id} className="card p-4">
                 <div className="font-semibold">{t.title}</div>
                 <div className="text-sm text-text-muted">{t.repo} · {STATUS[t.status] ?? 'Done'} · {t.commits} commit{t.commits === 1 ? '' : 's'} · {t.updatedAt ? new Date(t.updatedAt).toLocaleDateString() : ''}</div>
-                {t.pr && <a href={t.pr} target="_blank" rel="noreferrer" className="mt-1 inline-block text-sm text-accent-violet underline">Pull request</a>}
+                {t.pr && <a href={t.pr} target="_blank" rel="noreferrer" className="mt-1 inline-block text-sm text-accent-text underline">Pull request</a>}
               </div>
             ))}
           </div>

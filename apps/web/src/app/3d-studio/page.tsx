@@ -75,7 +75,7 @@ export default function ThreeDStudioPage() {
         <div className="mx-auto max-w-3xl p-6">
           <h1 className="text-3xl font-bold">🧊 3D Studio</h1>
           <p className="mt-1 text-text-secondary">One photo becomes a game-ready 3D model: a GLB with detail levels and collision, checked by ARO and saved to your Library.</p>
-          <div className="mt-5 rounded-card border border-sky-500/50 bg-gradient-to-br from-sky-500/20 to-surface p-5">
+          <div className="mt-5 studio-panel">
             <h2 className="text-lg font-bold">1. The photo</h2>
             <p className="mt-1 text-sm text-text-secondary">The whole object in view, from the front corner if you can, on a plain background. One object per photo.</p>
             {/* eslint-disable-next-line @next/next/no-img-element */}

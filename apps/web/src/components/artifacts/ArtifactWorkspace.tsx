@@ -139,7 +139,7 @@ export function ArtifactWorkspace({ onSaveVersion, onExport }: ArtifactWorkspace
             >
               <Download size={16} />
             </button>
-            <div className="absolute right-0 top-full z-10 hidden w-32 rounded-md border border-border bg-surface-raised shadow-raised group-hover:block">
+            <div className="absolute right-0 top-full z-10 hidden w-32 rounded-md border border-border bg-raised shadow-card group-hover:block">
               {(['md', 'pdf', 'docx', 'zip'] as const).map((format) => (
                 <button
                   key={format}

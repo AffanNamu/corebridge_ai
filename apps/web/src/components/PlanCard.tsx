@@ -3,8 +3,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ACTIVE, callFn, type Job, type Plan, TERMINAL } from '@/lib/api';
 import { browserCountry } from '@/lib/model3d';
+import { JobStateGlyph } from './Icons';
 
-const ICON: Record<string, string> = { completed: '✅', failed: '⛔', cancelled: '⊘' };
 
 /** A plan ARO proposed (an ```aro-plan block): approve it, watch it run, open the result. */
 export function PlanCard({ planId, onOpenAsset, onAnswerInChat }: { planId: string; onOpenAsset?: (assetId: string) => void; onAnswerInChat?: () => void }) {
@@ -53,7 +53,7 @@ export function PlanCard({ planId, onOpenAsset, onAnswerInChat }: { planId: stri
   const status = (j: Job) => (j.state === 'failed' ? j.error_message ?? 'Failed' : ACTIVE.has(j.state) && j.stage ? j.stage : j.state === 'completed' ? 'Done' : j.stage || j.state);
 
   return (
-    <div className="my-2 rounded-card border border-accent-purple/50 bg-gradient-to-r from-accent-purple/15 to-surface p-4">
+    <div className="my-2 rounded-card border border-accent/40 bg-gradient-to-r from-accent/10 to-surface p-4">
       <div className="flex items-center gap-2 text-xs font-semibold text-text-secondary">
         <span>✨</span><span className="flex-1">{headline}</span>
         <span className="text-text-muted">{plan.total_credits === 0 ? 'Free' : `${plan.total_credits} credits`}</span>
@@ -64,12 +64,12 @@ export function PlanCard({ planId, onOpenAsset, onAnswerInChat }: { planId: stri
       <ul className="mt-2 space-y-2">
         {plan.jobs.map((j) => (
           <li key={j.id} className="flex items-start gap-3 text-sm">
-            <span className="w-5 text-center">{ICON[j.state] ?? (ACTIVE.has(j.state) ? '⏳' : '○')}</span>
+            <span className="flex w-5 justify-center pt-0.5"><JobStateGlyph state={j.state} /></span>
             <div className="flex-1">
               <div className="text-text-primary">{j.title}</div>
-              {j.state !== 'waiting_for_user_approval' && <div className={j.state === 'failed' ? 'text-red-400' : 'text-text-muted'}>{status(j)}</div>}
+              {j.state !== 'waiting_for_user_approval' && <div className={j.state === 'failed' ? 'text-error' : 'text-text-muted'}>{status(j)}</div>}
             </div>
-            {j.state === 'completed' && j.asset_id && onOpenAsset && <button className="text-accent-violet" onClick={() => onOpenAsset(j.asset_id!)}>Open result</button>}
+            {j.state === 'completed' && j.asset_id && onOpenAsset && <button className="text-accent-text" onClick={() => onOpenAsset(j.asset_id!)}>Open result</button>}
           </li>
         ))}
         {plan.notes.map((n) => <li key={n} className="flex gap-3 text-sm italic text-text-muted"><span className="w-5 text-center">🔒</span>{n}</li>)}
