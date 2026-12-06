@@ -186,12 +186,20 @@ How the cost is estimated:
 
 **Langfuse, Helicone and OpenTelemetry are deferred.** `aro_usage_events` already holds what those tools would show for cost: tokens, latency and cost per trace and per user. It lives in our own database, with no prompt contents leaving it. A hosted tracer would receive prompts and answers too, which needs a privacy review and a data processing agreement first. If you want one later, export `aro_usage_events` (or add an OpenTelemetry exporter in `logUsage`), keyed by the same `trace_id`.
 
-## 5. Videos (ARO Video 1.0)
+## 5. Videos (ARO Video 1.1)
 
-Videos render in the same CPU sandbox as code checks (RunPod Serverless, idle = $0). One video is about 3–5 minutes of
-CPU time on a cold worker: installing Chromium, ffmpeg and HyperFrames, plus about 1 minute per 20 s of 1080p. That is about
-**$0.01–0.02 per video**, plus one ARO 1.5 call for the storyboard. The engine is free for users (`aro_engines.credits_per_job = 0`).
-If videos become popular, set a credit price there, or bake the installs into a custom image so each render skips them (which saves 2–3 minutes per video).
+Videos render in the same CPU sandbox as code checks (RunPod Serverless, idle = $0). The sandbox runs a ready-made image
+(`ghcr.io/affannamu/aro-sandbox`, public, pinned by digest) with Chromium, ffmpeg, HyperFrames and the fonts already inside, so
+a render installs nothing. A 20 s 1080p video takes about 1–2 minutes of CPU time, including a cold start. That is
+**under $0.01 per video** (measured 2026-12-06: a 20 s remake cost $0.008), plus one ARO 1.5 call for the storyboard.
+A remake in another shape reuses the storyboard, so it makes no model call at all.
+The engine is free for users (`aro_engines.credits_per_job = 0`). If videos become popular, set a credit price there.
+
+**Storage that costs money while idle.** The network volume `aro-training` (80 GB, EU-RO-1) is billed every day, whether or not
+anything runs: about **$0.19 per day, about $5.60 per month**. It is the largest steady cost on the RunPod account today.
+Keep it while it holds training data or model weights you still need; delete it in the RunPod console once those are saved
+elsewhere (for example on Hugging Face). On a prepaid account, RunPod can remove volumes when the balance reaches zero.
+
 See docs/VIDEO_PIPELINE.md.
 
 ## What you set once
