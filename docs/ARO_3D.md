@@ -174,6 +174,24 @@ The territory check depends on where the request seems to come from. Supabase Ed
 app's device region (`deviceCountry()`) and the browser language region (`browserCountry()`) are what is checked. A CDN with a
 country header in front of the functions would make this stronger.
 
+## When RunPod cannot run a job
+
+RunPod keeps accepting jobs when the account has no money left (or no GPU is free); they wait in its queue and nothing
+starts. Without a check a user would wait the full 45-minute deadline. `_shared/gpu_status.ts` handles it:
+
+* **Before a job** (`job_submit`, approving a plan): if ARO 3D is paused, or the RunPod balance is under
+  `ARO_3D_MIN_BALANCE_USD` (default **$0.30**, read from `GET api.runpod.io/v2/billing/balance` at most every 2 minutes), the
+  request is refused at once with HTTP 503 `service_paused`: "ARO 3D can't get a GPU right now… Nothing was charged. Try
+  again in about N minutes." If the key cannot read the balance (no `billing:read` scope), only the queue check below applies.
+* **While queued**: after 2.5 minutes in `IN_QUEUE` the engine reads the endpoint's `/health`. When no worker has been
+  starting or running for another 2.5 minutes, it cancels the RunPod job, fails the job ("ARO 3D couldn't get a GPU to start…
+  Your credits were returned") and pauses ARO 3D. A cold start shows a worker `initializing`, so it is waited for.
+* **A pause** lasts 15 minutes (`aro_service_status`), then the balance is checked again on the next request. The owner is
+  alerted at most once an hour: the function log always, and `ARO_ALERT_WEBHOOK_URL` (Slack or Discord) when that secret is
+  set. The admin dashboard (Usage tab) shows a paused service with **Resume now** (`aro-admin` `services`,
+  `resumeService`).
+* Tests: `supabase/functions/tests/gpu_status_test.ts`.
+
 ## Terms
 
 * Source: `docs/legal/ARO_3D_TERMS.md`, between the `published` markers. After a change, set a new `Version:` date and run

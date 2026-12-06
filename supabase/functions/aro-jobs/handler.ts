@@ -15,6 +15,8 @@
 //   terms_get     { doc }                      → { doc: { id, title, version, format, body, accepted? } }  (no sign-in needed)
 //   terms_accept  { doc, version }             → { accepted: { doc, version, accepted_at } }
 //
+// A GPU service that cannot run (paused, or the RunPod balance under its floor) answers 503 { error, code: "service_paused",
+// retry_after_s } before anything is charged (_shared/gpu_status.ts).
 // Engines with terms (ARO 3D) answer 428 { error, code: "terms_required", doc, version, title } on job_submit and
 // plan_approve until the user has accepted the current version (_shared/terms.ts).
 //
@@ -37,6 +39,7 @@ import { remakeJob } from './video_engine.ts';
 import { model3dFromEnv } from './model3d_engine.ts';
 import { requestCountry, territoryProblem } from '../_shared/territory.ts';
 import { ACCEPTABLE, legalDoc, termsNeeded } from '../_shared/terms.ts';
+import { pauseService, serviceProblem } from '../_shared/gpu_status.ts';
 import { sandboxConfigured } from '../_shared/sandbox.ts';
 import { storageFromEnv } from '../_shared/storage.ts';
 import { releaseKit, validateReleaseKit } from '../_shared/kits.ts';
@@ -93,6 +96,13 @@ export async function handleRequest(req: Request, deps: JobsDeps): Promise<Respo
   // Never plan past the moment the runtime stops this worker (it may have booted for an earlier request).
   const deadlineFrom = (started: number) => Math.min(started + budget, deps.bootedAt !== undefined ? deps.bootedAt + workerWall - 5_000 : Infinity);
 
+  const model3dDeps = deps.model3d !== undefined ? deps.model3d ?? undefined : model3dFromEnv(env, deps.fetchImpl);
+  /** Null when these engines' GPU services can take a job now, else a 503 to send back (nothing charged). */
+  const gpuProblem = async (engineIds: string[]) => {
+    const p = await serviceProblem(db, engineIds, { env, fetchImpl: deps.fetchImpl, runpodKey: model3dDeps?.key, now });
+    return p ? jsonResponse(p, 503) : null;
+  };
+
   const runnerFor = (started: number) => ({
     db,
     engines,
@@ -106,8 +116,9 @@ export async function handleRequest(req: Request, deps: JobsDeps): Promise<Respo
         fetchImpl: deps.fetchImpl,
         sandbox: env('SANDBOX_URL')?.trim() && sandboxConfigured(env) ? { env, fetchImpl: deps.fetchImpl } : undefined,
         storage: deps.storage !== undefined ? deps.storage ?? undefined : storageFromEnv(env, deps.fetchImpl) ?? undefined,
-        model3d: deps.model3d !== undefined ? deps.model3d ?? undefined : model3dFromEnv(env, deps.fetchImpl),
+        model3d: model3dDeps,
         timeLeft,
+        onOutage: (service, reason, detail) => pauseService(db, env, deps.fetchImpl ?? fetch, service, reason, detail),
         onUsage: (u) => {
           logUsage(db, {
             traceId: job.id, userId: job.userId, surface: 'job', provider: 'aro', model: u.model, servedBy: u.servedBy,
@@ -179,6 +190,8 @@ export async function handleRequest(req: Request, deps: JobsDeps): Promise<Respo
         if (pending?.state === 'proposed') {
           const terms = await termsNeeded(db, uid, planEngines);
           if (terms) return jsonResponse(terms, 428);
+          const busy = await gpuProblem(planEngines);
+          if (busy) return busy;
         }
         const limits = await gate(db, uid, true, isAdmin(uid, env));
         if (!limits.allowed) {
@@ -204,6 +217,8 @@ export async function handleRequest(req: Request, deps: JobsDeps): Promise<Respo
         if (where) return errorResponse(where, 451);
         const terms = await termsNeeded(db, uid, [engine.id]);
         if (terms) return jsonResponse(terms, 428);
+        const busy = await gpuProblem([engine.id]);
+        if (busy) return busy;
         if (body.project_id) uuid(body.project_id, 'project id');
         const limits = await gate(db, uid, true, isAdmin(uid, env));
         if (!limits.allowed) return errorResponse('Too many requests right now. Try again in a minute.', 429);

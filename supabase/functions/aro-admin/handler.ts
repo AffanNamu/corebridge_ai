@@ -21,6 +21,8 @@
 //   updateCostSettings { patch: { daily_budget_usd?, hard_budget_usd?, alert_thresholds?,
 //                                 gpu_usd_per_second?, fallback_usd_per_mtok_in?, fallback_usd_per_mtok_out?,
 //                                 cache_ttl_seconds? } }
+//   services                                       GPU services paused because they could not run (ARO 3D), with why
+//   resumeService   { service }                    lifts a pause now (it also ends by itself)
 
 import { type Db, dbFromEnv } from '../_shared/db.ts';
 import { isAdmin } from '../_shared/entitlements.ts';
@@ -204,6 +206,10 @@ async function run(db: Db, admin: string, body: Record<string, unknown>): Promis
       return db.rpc('aro_admin_costs', { p_days: int(body.days ?? 7, 'days', { min: 1, max: 365 }) });
     case 'updateCostSettings':
       return db.rpc('aro_admin_update_cost_settings', { p_admin: admin, p_patch: costPatch(object(body.patch, 'patch')) });
+    case 'services':
+      return db.rpc('aro_service_list', {});
+    case 'resumeService':
+      return { resumed: (await db.rpc<boolean | null>('aro_service_resume', { p_service: id(body.service, 'service') })) === true };
     default:
       throw new BadRequest('Unknown action');
   }

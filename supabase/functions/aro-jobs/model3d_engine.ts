@@ -19,6 +19,7 @@ import {
   type PhotoAiDeps, photoAiFromEnv, type PhotoReport, reviewModel, type ReviewVerdict, startEdit,
 } from './model3d_photo.ts';
 import { removeGroundPieces } from './model3d_glb.ts';
+import { endpointHealth, liveWorkers, runpodBalance, SERVICE_3D, STUCK_MESSAGE } from '../_shared/gpu_status.ts';
 
 export const MODEL3D_ENGINE_NAME = 'ARO 3D 1.0';
 export const MODEL3D_BUILT_ON = 'TripoSG (VAST-AI), an open model, plus ARO\'s game-ready pipeline';
@@ -29,6 +30,12 @@ export const MAX_PHOTO_BYTES = 6_000_000;
 const MAX_RUNS = 2;
 /** Times a busy endpoint (429) is asked again before giving up. */
 const MAX_BUSY = 3;
+/** A queued job starts asking the endpoint's /health after this long... */
+export const QUEUE_CHECK_MS = 150_000;
+/** ...at most this often... */
+const HEALTH_EVERY_MS = 30_000;
+/** ...and is stopped when no worker has been starting or running for this long (no money left, or no free GPU). */
+export const NO_WORKER_MS = 150_000;
 
 /** ARO 3D's categories (aro_studio/assets/taxonomy.py), all available except characters. */
 export const CATEGORIES: Record<string, string> = {
@@ -337,6 +344,10 @@ export const model3dFromImage: JobEngine = {
             return afterWorkerError(s, data.output?.error ?? data.error ?? `The 3D engine job ${status.toLowerCase().replace('_', ' ')}.`, job.attempt);
           }
           const working = status === 'IN_PROGRESS';
+          if (status === 'IN_QUEUE') {
+            const stuck = await stuckInQueue(deps, ctx, s, now);
+            if (stuck) return stuck;
+          }
           const startedAt = working ? Number(s.started_at ?? now()) : undefined;
           const progress = working ? Math.min(0.85, 0.3 + ((now() - startedAt!) / 200_000) * 0.55) : Math.min(0.28, 0.12 + ((now() - Number(s.sent_at ?? now())) / 360_000) * 0.16);
           if (now() >= until) {
@@ -358,6 +369,32 @@ export const model3dFromImage: JobEngine = {
     }
   },
 };
+
+/**
+ * A job still IN_QUEUE: after QUEUE_CHECK_MS, look at the endpoint's workers. When none has been starting or running for
+ * NO_WORKER_MS (RunPod stops starting workers when the account has no money; or no GPU is free), cancel the job at RunPod,
+ * pause ARO 3D and fail the job (credits back) instead of waiting out the 45-minute deadline. Notes go into `s`.
+ */
+async function stuckInQueue(deps: Model3dDeps, ctx: JobContext, s: Record<string, any>, now: () => number): Promise<StepResult | null> {
+  if (now() - Number(s.sent_at ?? now()) < QUEUE_CHECK_MS || now() - Number(s.health_at ?? 0) < HEALTH_EVERY_MS) return null;
+  s.health_at = now();
+  const h = await endpointHealth(deps.base, deps.key, deps.fetchImpl);
+  if (!h) return null; // can't tell: keep waiting (the deadline still applies)
+  if (liveWorkers(h) > 0) {
+    delete s.no_worker_since;
+    return null;
+  }
+  s.no_worker_since = Number(s.no_worker_since ?? now());
+  if (now() - s.no_worker_since < NO_WORKER_MS) return null;
+  try {
+    await rp(deps, `/cancel/${s.run_id}`, { method: 'POST', timeoutMs: 15_000 });
+  } catch { /* it expires at RunPod anyway (ttl) */ }
+  const balance = await runpodBalance(deps.key, deps.fetchImpl);
+  await ctx.onOutage?.(SERVICE_3D, 'no GPU worker could start for a queued 3D job', {
+    workers: h.workers, queued: h.jobs.inQueue, ...(balance !== null ? { balance_usd: balance } : {}),
+  });
+  return { kind: 'fail', message: STUCK_MESSAGE };
+}
 
 /** Waits for the clean-up, keeps ARO's copy, and checks it is the same object with nobody left in it. */
 async function cleanWait(job: { id: string; userId: string; attempt: number }, ctx: JobContext, deps: Model3dDeps, s: Record<string, any>, path: string): Promise<StepResult> {

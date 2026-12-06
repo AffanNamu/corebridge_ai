@@ -245,18 +245,23 @@ async function sendAlerts(alerts: LogResult['alerts'], env: Env, fetchImpl: type
     const text = `ARO AI spending alert: ${pct}% of today's GPU budget used ` +
       `($${Number(a.spent_usd).toFixed(2)} of $${Number(a.budget_usd).toFixed(2)}).` +
       (pct >= 100 ? ' Free-plan ARO requests are paused until midnight UTC.' : '');
-    console.warn(text);
-    const url = env('ARO_ALERT_WEBHOOK_URL')?.trim();
-    if (!url) continue;
-    try {
-      await fetchImpl(url, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ text, content: text }), // Slack reads `text`, Discord `content`
-      });
-    } catch (err) {
-      console.error('alert webhook failed:', err instanceof Error ? err.message : err);
-    }
+    await sendAlert(text, env, fetchImpl);
+  }
+}
+
+/** Logs `text` and posts it to ARO_ALERT_WEBHOOK_URL (Slack or Discord) when set. Never throws. */
+export async function sendAlert(text: string, env: Env, fetchImpl: typeof fetch = fetch): Promise<void> {
+  console.warn(text);
+  const url = env('ARO_ALERT_WEBHOOK_URL')?.trim();
+  if (!url) return;
+  try {
+    await fetchImpl(url, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ text, content: text }), // Slack reads `text`, Discord `content`
+    });
+  } catch (err) {
+    console.error('alert webhook failed:', err instanceof Error ? err.message : err);
   }
 }
 

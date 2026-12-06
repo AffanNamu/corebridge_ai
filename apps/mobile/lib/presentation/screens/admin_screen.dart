@@ -403,16 +403,28 @@ class _UsageTab extends StatefulWidget {
 class _UsageTabState extends State<_UsageTab> {
   int _days = 7;
   List<Map>? _rows;
+  List<Map> _services = const [];
 
   @override
   void initState() {
     super.initState();
     _load();
+    _loadServices();
   }
 
   Future<void> _load() async {
     final rows = await widget.call('usage', {'days': _days}) as List;
     if (mounted) setState(() => _rows = rows.cast<Map>());
+  }
+
+  /// GPU services paused because RunPod could not run them (out of money, or no free GPU): _shared/gpu_status.ts.
+  Future<void> _loadServices() async {
+    try {
+      final rows = await widget.call('services') as List;
+      if (mounted) setState(() => _services = rows.cast<Map>());
+    } catch (_) {
+      // an older server without the action: nothing to show
+    }
   }
 
   @override
@@ -429,6 +441,22 @@ class _UsageTabState extends State<_UsageTab> {
           },
         ),
         const SizedBox(height: 12),
+        for (final svc in _services.where((x) => x['paused'] == true))
+          Card(
+            key: ValueKey('paused-${svc['service']}'),
+            child: ListTile(
+              leading: Icon(Icons.pause_circle_rounded, color: AppColors.warning),
+              title: Text('ARO ${'${svc['service']}'.toUpperCase()} is paused until ${'${svc['paused_until']}'.replaceFirst('T', ' ').split('.').first} UTC'),
+              subtitle: Text('${svc['reason']}. New requests are refused with nothing charged. Top up RunPod, then resume.'),
+              trailing: TextButton(
+                onPressed: () async {
+                  await widget.call('resumeService', {'service': svc['service']});
+                  await _loadServices();
+                },
+                child: const Text('Resume now'),
+              ),
+            ),
+          ),
         if (_rows == null)
           const Center(child: CircularProgressIndicator())
         else if (_rows!.isEmpty)

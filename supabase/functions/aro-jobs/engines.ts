@@ -49,6 +49,8 @@ export interface JobContext {
   model3d?: Model3dDeps;
   /** Milliseconds this invocation may still spend. */
   timeLeft(): number;
+  /** A GPU service could not run a job (no worker could start): pause it and alert the owner (_shared/gpu_status.ts). */
+  onOutage?(service: string, reason: string, detail: Record<string, unknown>): Promise<void>;
   /** Records a model call's usage. */
   onUsage?(u: { model: string; servedBy: string; input?: number; output?: number; latencyMs: number }): void;
 }
