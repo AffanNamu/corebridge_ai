@@ -51,8 +51,9 @@ with the same RunPod key:
 * If the vision model cannot be reached, the job is retried later (no GPU time used, nothing charged).
 * Images go to the vision model inline (data URLs); a signed link makes RunPod's proxy answer 502. The editing model takes a
   15-minute signed link.
-* The clean-up asks for the object to float with no ground, floor or shadow: the 3D engine turns a ground shadow into a
-  floor slab under the model.
+* The clean-up asks for the object to float with no ground, floor or shadow. The editing model does not always follow this
+  (a faint shadow stayed in the second live run), and TripoSG can add a ground disc anyway, so the disc remover below is
+  what handles it.
 * Live end-to-end runs on the keke photo (6 December 2026): check → clean → check of the clean copy → GPU → review →
   saved, in about 5½ minutes on a warm GPU. Review score 6/10 ("good"). Its notes (simplified roof, softened headlights and
   decals) are the limits of a single photo, and the ground disc is now removed.
