@@ -1378,8 +1378,9 @@ def aro_rigid(obj, kind="active", mass=1.0, bounce=0.3, friction=0.5, shape="CON
     rb.use_margin = True
     return rb
 
-ARO_SOFT = {  # mass, stretch, bending, inner air pressure, internal springs (jelly stays filled)
-    "squishy": (0.4, 15, 2, 6.0, False), "balloon": (0.05, 8, 0.2, 3.0, False), "jelly": (0.8, 4, 0.5, 2.0, True)}
+ARO_SOFT = {  # mass, stretch, bending, inner air pressure, internal springs (jelly stays filled), how much wind moves it
+    "squishy": (0.4, 15, 2, 6.0, False, 0.3), "balloon": (0.05, 8, 0.2, 3.0, False, 2.0),
+    "jelly": (0.8, 4, 0.5, 2.0, True, 0.2)}
 
 def aro_soft(obj, kind="squishy", cuts=0):
     # A soft object that keeps its volume: a closed cloth skin filled with air (Blender's pressure cloth). "squishy" is
@@ -1389,13 +1390,13 @@ def aro_soft(obj, kind="squishy", cuts=0):
         _aro_detail(obj, cuts)
     m = obj.modifiers.new("ARO soft body", "CLOTH")
     st = m.settings
-    mass, stretch, bend, pressure, inner = ARO_SOFT.get(kind, ARO_SOFT["squishy"])
+    mass, stretch, bend, pressure, inner, wind = ARO_SOFT.get(kind, ARO_SOFT["squishy"])
     st.quality, st.mass, st.air_damping = 6, mass, 1.0
     st.tension_stiffness = st.compression_stiffness = st.shear_stiffness = stretch
     st.bending_stiffness = bend
     st.use_pressure, st.uniform_pressure_force = True, pressure
     st.use_internal_springs = inner
-    st.effector_weights.wind = 15.0
+    st.effector_weights.wind = wind  # a balloon drifts in the wind; a rubber ball or a jelly barely moves
     m.collision_settings.use_collision = True
     m.collision_settings.distance_min = 0.008
     for p in getattr(obj.data, "polygons", []):

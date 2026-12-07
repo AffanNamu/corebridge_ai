@@ -97,7 +97,7 @@ Scripts can use real simulation through the look kit, on the same CPU workers, w
 | `aro_cloth(obj, kind, pin, cuts)` | Cloth that falls, drapes and flutters. Kinds: silk, cotton, linen, denim, leather, rubber, flag, canvas. `pin` holds one side ("top" for a curtain or banner, "left" for a flag, "corners" for a hammock). A plain plane is subdivided so it can bend. |
 | `aro_collider(obj)` | Floors, tables and furniture that cloth and soft objects land on. |
 | `aro_rigid(obj, kind, mass, bounce, friction, shape)` | Gravity and collisions: objects fall, bounce, tumble and knock each other over. "passive" for the floor and anything fixed. |
-| `aro_soft(obj, kind)` | A soft object that keeps its volume ("squishy" rubber ball, "balloon", "jelly"). It is a closed cloth skin with air pressure. |
+| `aro_soft(obj, kind)` | A soft object that keeps its volume ("squishy" rubber ball, "balloon", "jelly"). It is a closed cloth skin with air pressure. A balloon drifts in wind; a ball or jelly barely moves. |
 | `aro_wind(strength, direction)` | Gusty wind, strength 1 (breeze) to 10 (storm). Cloth feels it strongly, solid objects only a little. |
 
 **How it renders consistently in chunks.** Blender simulates a frame only right after the frame before it. Rendering
