@@ -61,11 +61,17 @@ RUN set -eux; mkdir -p /tmp/fontsrc; \
 
 # Cloud Blender: headless Blender 4.2 LTS (keep BLENDER_VERSION and BLENDER_SHA256 in step with infra/sandbox/handler.py).
 # Rendering uses Cycles on the CPU; the X/GL libraries are only loaded, no display is used.
+# download.blender.org sometimes answers 403 under load: retry, then try official mirrors (the checksum still decides).
 RUN set -eux; apt-get update; \
     apt-get install -y --no-install-recommends libx11-6 libxi6 libxxf86vm1 libxfixes3 libxrender1 libxkbcommon0 \
       libsm6 libice6 libgl1 libegl1; \
     rm -rf /var/lib/apt/lists/*; cd /tmp; \
-    curl -fsSL -o blender.tar.xz "https://download.blender.org/release/Blender${BLENDER_VERSION%.*}/blender-${BLENDER_VERSION}-linux-x64.tar.xz"; \
-    echo "${BLENDER_SHA256}  blender.tar.xz" | sha256sum -c -; \
+    f="Blender${BLENDER_VERSION%.*}/blender-${BLENDER_VERSION}-linux-x64.tar.xz"; ok=; \
+    for base in https://download.blender.org/release https://mirrors.ocf.berkeley.edu/blender/release \
+                https://ftp.halifax.rwth-aachen.de/blender/release https://mirror.clarkson.edu/blender/release; do \
+      if curl -fsSL --retry 3 --retry-all-errors --retry-delay 5 -o blender.tar.xz "$base/$f" \
+         && echo "${BLENDER_SHA256}  blender.tar.xz" | sha256sum -c -; then ok=1; break; fi; \
+      rm -f blender.tar.xz; \
+    done; test -n "$ok"; \
     mkdir -p /opt/blender; tar -xJf blender.tar.xz -C /opt/blender --strip-components=1; rm -f blender.tar.xz; \
     chmod -R a+rX /opt/blender; /opt/blender/blender -b --factory-startup --version | head -1
