@@ -1,18 +1,51 @@
 'use client';
 
 import { collection, limit, onSnapshot, query, where } from 'firebase/firestore';
-import { useEffect, useState } from 'react';
+import Link from 'next/link';
+import { useRouter, useSearchParams } from 'next/navigation';
+import { Suspense, useEffect, useState } from 'react';
+import { CodeChat } from '@/components/CodeChat';
+import { ComputersCard } from '@/components/ComputersCard';
+import { StudioGlyph } from '@/components/Icons';
 import { Shell } from '@/components/Shell';
 import { RequireAuth, useAuth } from '@/lib/auth';
+import { type Repo, repoName } from '@/lib/code';
 import { firebase } from '@/lib/firebase';
-import { StudioGlyph } from '@/components/Icons';
-import { ComputersCard } from '@/components/ComputersCard';
+import { FolderGit2, MessageSquare, Plus } from 'lucide-react';
 
-interface Task { id: string; title: string; repo: string; status: string; pr: string | null; commits: number; updatedAt: number; workspace: boolean }
+interface Task { id: string; title: string; repo: string; status: string; updatedAt: number }
 
 const STATUS: Record<string, string> = { paused: 'Paused', awaiting_confirmation: 'Waiting for your approval', awaiting_input: 'Waiting for your answer', error: 'Stopped with an error' };
 
-export default function CodeStudioPage() {
+/** ?chat=new&repo=owner/name&branch=main opens a new code chat; ?chat=<id> a saved one; nothing: the Code Studio home. */
+function chatHref(repo: Repo | null): string {
+  return repo ? `/code-studio/?chat=new&repo=${encodeURIComponent(repoName(repo))}&branch=${encodeURIComponent(repo.defaultBranch)}` : '/code-studio/?chat=new';
+}
+
+function CodeStudio() {
+  const params = useSearchParams();
+  const router = useRouter();
+  const chat = params?.get('chat');
+  if (chat) {
+    const [owner, name] = (params?.get('repo') ?? '').split('/');
+    const repo: Repo | null = owner && name ? { owner, name, defaultBranch: params?.get('branch') || 'main', private: false, canPush: true } : null;
+    return (
+      <div className="h-[calc(100vh-57px)] lg:h-screen">
+        <CodeChat
+          key={chat === 'new' ? `new:${params?.get('repo') ?? ''}` : chat}
+          sessionId={chat === 'new' ? null : chat}
+          repo={repo}
+          onRepoChange={(r) => router.push(chatHref(r))}
+          onSaved={(id) => router.replace(`/code-studio/?chat=${id}`)}
+        />
+      </div>
+    );
+  }
+  return <Home />;
+}
+
+/** Code Studio: start a new workspace, or carry on with a recent code chat. */
+function Home() {
   const { user } = useAuth();
   const [tasks, setTasks] = useState<Task[] | null>(null);
   useEffect(() => {
@@ -21,33 +54,38 @@ export default function CodeStudioPage() {
     const q = query(collection(firebase().db, 'agentSessions'), where('ownerId', '==', user.uid), limit(200));
     return onSnapshot(q, (s) => setTasks(s.docs.map((d) => {
       const x = d.data();
-      return { id: d.id, title: x.title || 'Task', repo: x.repoFullName || '', status: x.status || 'idle', pr: x.pullRequestUrl ?? null, commits: x.commitCount ?? 0, updatedAt: x.updatedAt ?? 0, workspace: x.kind === 'workspace' };
+      return { id: d.id, title: x.title || 'Task', repo: x.kind === 'workspace' ? '' : x.repoFullName || '', status: x.status || 'idle', updatedAt: x.updatedAt ?? 0 };
     }).sort((a, b) => b.updatedAt - a.updatedAt)), () => setTasks([]));
   }, [user]);
   return (
-    <RequireAuth>
-      <Shell>
-        <div className="mx-auto max-w-3xl p-6">
-          <h1 className="flex items-center gap-3 text-3xl font-bold"><StudioGlyph id="code" size={30} />Code Studio</h1>
-          <p className="mt-1 text-text-secondary">ARO Code works inside your GitHub repositories (it plans, edits, runs tests and opens pull requests), and creates with your tools, like Blender.</p>
-          <ComputersCard />
-          <div className="card mt-4 p-4 text-sm text-text-secondary">ℹ️ Starting a task works in the ARO AI app for now (Code Studio). Your tasks and what they changed are shown here.</div>
-          <h2 className="mb-3 mt-6 text-xl font-semibold">Your tasks</h2>
-          {!tasks && <p className="text-text-muted">Loading…</p>}
-          {tasks?.length === 0 && <p className="text-text-muted">No tasks yet.</p>}
-          <div className="space-y-3">
-            {tasks?.map((t) => (
-              <div key={t.id} className="card p-4">
-                <div className="font-semibold">{t.title}</div>
-                <div className="text-sm text-text-muted">
-                  {t.workspace ? 'Workspace (create with tools)' : `${t.repo} · ${t.commits} commit${t.commits === 1 ? '' : 's'}`} · {STATUS[t.status] ?? 'Done'} · {t.updatedAt ? new Date(t.updatedAt).toLocaleDateString() : ''}
-                </div>
-                {t.pr && <a href={t.pr} target="_blank" rel="noreferrer" className="mt-1 inline-block text-sm text-accent-text underline">Pull request</a>}
-              </div>
+    <div className="mx-auto max-w-3xl p-6">
+      <h1 className="flex items-center gap-3 text-3xl font-bold"><StudioGlyph id="code" size={30} />Code Studio</h1>
+      <p className="mt-1 text-text-secondary">Tell ARO what to build or fix. Pick a GitHub repository at the top of the chat, or work without one.</p>
+      <Link href={chatHref(null)} className="btn-primary mt-5 inline-flex items-center gap-2"><Plus size={18} aria-hidden />New workspace</Link>
+      {tasks && tasks.length > 0 && (
+        <>
+          <h2 className="mb-2 mt-8 text-xl font-semibold">Recent</h2>
+          <div className="divide-y divide-border">
+            {tasks.slice(0, 30).map((t) => (
+              <Link key={t.id} href={`/code-studio/?chat=${t.id}`} className="flex items-center gap-3 py-3 hover:bg-raised">
+                {t.repo ? <FolderGit2 size={18} aria-hidden className="shrink-0 text-text-muted" /> : <MessageSquare size={18} aria-hidden className="shrink-0 text-text-muted" />}
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate text-text-primary">{t.title}</span>
+                  <span className="block truncate text-xs text-text-muted">{t.repo || 'No repository'} · {STATUS[t.status] ?? 'Done'} · {t.updatedAt ? new Date(t.updatedAt).toLocaleDateString() : ''}</span>
+                </span>
+              </Link>
             ))}
           </div>
-        </div>
-      </Shell>
-    </RequireAuth>
+        </>
+      )}
+      <details className="mt-8">
+        <summary className="cursor-pointer text-sm text-text-secondary">Tools &amp; computers</summary>
+        <ComputersCard />
+      </details>
+    </div>
   );
+}
+
+export default function CodeStudioPage() {
+  return <RequireAuth><Shell><Suspense><CodeStudio /></Suspense></Shell></RequireAuth>;
 }

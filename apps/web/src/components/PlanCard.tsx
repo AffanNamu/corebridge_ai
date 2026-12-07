@@ -3,12 +3,13 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ACTIVE, callFn, type Job, type Plan, TERMINAL } from '@/lib/api';
 import { browserCountry } from '@/lib/model3d';
+import { ChatResult } from './ChatResult';
 import { JobStateGlyph } from './Icons';
 import { Lock, Sparkles } from 'lucide-react';
 import { useTermsGate } from './TermsDialog';
 
 
-/** A plan ARO proposed (an ```aro-plan block): approve it, watch it run, open the result. */
+/** A plan ARO proposed (an ```aro-plan block): approve it, watch it run; finished results show here with Download. */
 export function PlanCard({ planId, onOpenAsset, onAnswerInChat }: { planId: string; onOpenAsset?: (assetId: string) => void; onAnswerInChat?: () => void }) {
   const [plan, setPlan] = useState<Plan | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -73,11 +74,11 @@ export function PlanCard({ planId, onOpenAsset, onAnswerInChat }: { planId: stri
               <div className="text-text-primary">{j.title}</div>
               {j.state !== 'waiting_for_user_approval' && <div className={j.state === 'failed' ? 'text-error' : 'text-text-muted'}>{status(j)}</div>}
             </div>
-            {j.state === 'completed' && j.asset_id && onOpenAsset && <button className="text-accent-text" onClick={() => onOpenAsset(j.asset_id!)}>Open result</button>}
           </li>
         ))}
         {plan.notes.map((n) => <li key={n} className="flex gap-3 text-sm italic text-text-muted"><Lock size={14} aria-hidden className="mt-0.5 w-5 shrink-0" />{n}</li>)}
       </ul>
+      {plan.jobs.filter((j) => j.state === 'completed' && j.asset_id).map((j) => <ChatResult key={j.id} assetId={j.asset_id!} onOpen={onOpenAsset} />)}
       {plan.state === 'proposed' && (
         <div className="mt-3 flex flex-wrap gap-2">
           <button className="btn-primary" disabled={busy} onClick={() => act('plan_approve')}>▶ Approve</button>

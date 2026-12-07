@@ -13,9 +13,7 @@ import { Shell } from '@/components/Shell';
 import { CHAT_MODES, type ChatMode, streamChat } from '@/lib/api';
 import { RequireAuth, useAuth } from '@/lib/auth';
 import { firebase } from '@/lib/firebase';
-import { STUDIOS, studioTint } from '@/lib/studios';
-import { Globe, LayoutGrid, SendHorizontal, ShieldCheck, Sparkles, Zap } from 'lucide-react';
-import { StudioGlyph } from '@/components/Icons';
+import { Globe, SendHorizontal, ShieldCheck, Sparkles, Zap } from 'lucide-react';
 
 // Same Firestore layout as the app: conversations/{id} and conversations/{id}/items/{id}.
 interface Conversation { id: string; title: string; updatedAt: number }
@@ -136,14 +134,6 @@ function Chat() {
               <div className="py-10 text-center">
                 <h1 className="text-3xl font-bold">Hi {name}</h1>
                 <p className="mt-2 text-text-secondary">What would you like to create today?</p>
-                <div className="mx-auto mt-6 grid max-w-lg grid-cols-4 gap-3">
-                  {STUDIOS.map((s) => (
-                    <Link key={s.id} href={s.href ?? `/studio/?id=${s.id}`} className="rounded-2xl border p-3 text-sm" style={studioTint(s)}>
-                      <div className="mb-1 flex justify-center"><StudioGlyph id={s.id} size={24} /></div>{s.short}
-                    </Link>
-                  ))}
-                  <Link href="/studios/" className="rounded-2xl border border-border p-3 text-sm"><div className="mb-1 flex justify-center"><LayoutGrid size={24} className="text-accent-text" aria-hidden strokeWidth={1.75} /></div>More</Link>
-                </div>
               </div>
             )}
             {shown.map((m, i) => (

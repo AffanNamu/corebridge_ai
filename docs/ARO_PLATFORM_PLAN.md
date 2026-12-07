@@ -364,6 +364,11 @@ Chat, Studios (folded until tapped), Projects, Library and the rest. Code Studio
 repository is picked at the top of the code chat like the model (`widgets/repo_picker.dart`), and "No repository" works
 with tools only. GitHub is connected from that picker (`/code/connect`).
 
+The website matches: Studios fold in the side menu, the chat page has no tiles, finished results show in chat with
+**Download** (`components/ChatResult.tsx`), and Code Studio on the web runs real code chats (`components/CodeChat.tsx`,
+`lib/code.ts`) with the same servers and saved chats as the app, so a chat started on one continues on the other. The
+repository is picked at the top (`components/RepoPicker.tsx`), where GitHub is also connected.
+
 ### Phase 2 — Shared data foundation (free)
 
 **Progress:** 2.1–2.4 done and deployed: migration `20261201000000_aro_projects_assets` (live), the `aro-assets` function (live) and the private `aro-assets` bucket.

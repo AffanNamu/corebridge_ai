@@ -9,14 +9,11 @@ import { firebase } from '@/lib/firebase';
 import { STUDIOS } from '@/lib/studios';
 import { ThemePicker } from '@/lib/theme';
 import { Logo } from './Logo';
-import { type LucideIcon, Menu } from 'lucide-react';
+import { ChevronDown, type LucideIcon, Menu } from 'lucide-react';
 import { NAV_ICONS, StudioGlyph } from './Icons';
 import { TermsOfServiceGate } from './TermsDialog';
 
-const MAIN = [
-  { href: '/chat/', label: 'Chat', icon: NAV_ICONS.chat },
-  { href: '/studios/', label: 'Studios', icon: NAV_ICONS.studios },
-];
+const CHAT = { href: '/chat/', label: 'Chat', icon: NAV_ICONS.chat };
 const MORE = [
   { href: '/projects/', label: 'Projects', icon: NAV_ICONS.projects },
   { href: '/library/', label: 'Library', icon: NAV_ICONS.library },
@@ -38,17 +35,33 @@ function NavLink({ href, label, icon: Icon, active, onClick }: { href: string; l
   );
 }
 
-/** The frame of every signed-in page: the sidebar from the ARO AI web mockup (a drawer on phones). */
+/** Pages that belong to a Studio: the Studios list opens by itself there, so people see where they are. */
+const inStudio = (path: string) => path.startsWith('/studio') || STUDIOS.some((s) => s.href && path.startsWith(s.href));
+
+/** The frame of every signed-in page: a sidebar (a drawer on phones). Everything starts in chat; the Studios list in the
+ *  sidebar stays folded until "Studios" is clicked. */
 export function Shell({ children }: { children: ReactNode }) {
   const path = usePathname() ?? '';
   const { user } = useAuth();
   const [open, setOpen] = useState(false);
+  const [studiosOpen, setStudiosOpen] = useState<boolean | null>(null);
+  const showStudios = studiosOpen ?? inStudio(path);
   const close = () => setOpen(false);
   const sidebar = (
-    <nav className="flex h-full flex-col gap-1 bg-gradient-to-b from-canvas-alt to-canvas p-4">
+    <nav className="flex h-full flex-col gap-1 overflow-y-auto bg-gradient-to-b from-canvas-alt to-canvas p-4">
       <div className="mb-4 px-2"><Logo size={28} /></div>
-      {MAIN.map((l) => <NavLink key={l.href} {...l} active={path.startsWith(l.href)} onClick={close} />)}
-      <div className="mb-2 ml-6 flex flex-col">
+      <NavLink {...CHAT} active={path.startsWith(CHAT.href)} onClick={close} />
+      <button
+        type="button"
+        aria-expanded={showStudios}
+        onClick={() => setStudiosOpen(!showStudios)}
+        className="flex items-center gap-3 rounded-xl px-3 py-2 text-left text-sm text-text-primary hover:bg-raised"
+      >
+        <NAV_ICONS.studios size={18} aria-hidden className="text-accent-text" />
+        <span className="flex-1">Studios</span>
+        <ChevronDown size={16} aria-hidden className={`text-text-muted transition-transform ${showStudios ? 'rotate-180' : ''}`} />
+      </button>
+      <div className={`mb-2 ml-6 flex-col ${showStudios ? 'flex' : 'hidden'}`}>
         {STUDIOS.map((s) => (
           <Link key={s.id} href={s.href ?? `/studio/?id=${s.id}`} onClick={close} className="flex items-center gap-2 rounded-lg px-2 py-1.5 text-sm text-text-secondary hover:bg-raised">
             <StudioGlyph id={s.id} size={16} />

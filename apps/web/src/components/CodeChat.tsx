@@ -1,0 +1,313 @@
+'use client';
+
+import { AlertCircle, CheckCircle2, CircleDashed, GitCommitHorizontal, GitPullRequest, SendHorizontal, Sparkles, Square, XCircle } from 'lucide-react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { useAuth } from '@/lib/auth';
+import { type AgentEvent, eventText, getGitHub, loadSession, type Repo, runCode, saveSession, type Session, type Step } from '@/lib/code';
+import { ChatResult } from './ChatResult';
+import { Markdown } from './Markdown';
+import { RepoPicker } from './RepoPicker';
+
+interface Approval { id: string; summary: string; details: string[]; workspace: boolean }
+interface Question { id: string; question: string; options: { label: string; description?: string; recommended: boolean }[] }
+
+/** What ARO is waiting for in a saved task (from its checkpoint), so the buttons come back after a reload. */
+function pendingFrom(s: Session): { approval: Approval | null; question: Question | null } {
+  try {
+    const run = s.stateJson ? JSON.parse(s.stateJson).run : null;
+    if (s.status === 'awaiting_confirmation' && run?.phase === 'awaiting_confirmation') {
+      return { approval: { id: run.callId ?? '', summary: run.summary ?? 'ARO wants to make a change', details: (run.details ?? []).map(String), workspace: !s.repo }, question: null };
+    }
+    if (s.status === 'awaiting_input' && run?.phase === 'awaiting_answer') return { approval: null, question: questionFrom(run, 'callId') };
+  } catch { /* an unreadable checkpoint: nothing pending */ }
+  return { approval: null, question: null };
+}
+
+function questionFrom(d: Record<string, unknown>, idKey = 'id'): Question {
+  const opts = ((d.options as { label?: string; description?: string }[]) ?? []).filter((o) => o?.label);
+  const rec = typeof d.recommended === 'number' ? d.recommended : -1;
+  const list = opts.map((o, i) => ({ label: String(o.label), description: o.description, recommended: i === rec }));
+  list.sort((a, b) => Number(b.recommended) - Number(a.recommended));
+  return { id: String(d[idKey] ?? ''), question: String(d.question ?? ''), options: list };
+}
+
+const toolName = (n: unknown) => String(n ?? 'tool').replace(/^mcp_/, '').replace(/_/g, ' ');
+
+/** One code chat: ARO works in the chosen GitHub repository (or with your tools when there is none). The repository is
+ *  picked at the top, like the model. Saved with the app's tasks, so it continues on either. */
+export function CodeChat({ sessionId, repo, onRepoChange, onSaved }: {
+  sessionId: string | null;
+  repo: Repo | null;
+  onRepoChange: (repo: Repo | null) => void;
+  onSaved: (id: string) => void;
+}) {
+  const { user } = useAuth();
+  const [session, setSession] = useState<Session | null>(null);
+  const [steps, setSteps] = useState<Step[]>([]);
+  const [draft, setDraft] = useState('');
+  const [running, setRunning] = useState(false);
+  const [live, setLive] = useState<string | null>(null);
+  const [approval, setApproval] = useState<Approval | null>(null);
+  const [question, setQuestion] = useState<Question | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const abort = useRef<AbortController | null>(null);
+  const bottom = useRef<HTMLDivElement>(null);
+  const activeRepo = session ? session.repo : repo;
+
+  useEffect(() => {
+    if (!sessionId) { setSession(null); setSteps([]); setApproval(null); setQuestion(null); return; }
+    if (session?.id === sessionId) return;
+    loadSession(sessionId).then((s) => {
+      if (!s) { setError('This task was not found.'); return; }
+      setSession(s);
+      setSteps(s.timeline);
+      const p = pendingFrom(s);
+      setApproval(p.approval);
+      setQuestion(p.question);
+    }).catch((e) => setError(e instanceof Error ? e.message : String(e)));
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sessionId]);
+
+  useEffect(() => { bottom.current?.scrollIntoView({ behavior: 'smooth' }); }, [steps, live, approval, question]);
+  useEffect(() => () => abort.current?.abort(), []);
+
+  const run = useCallback(async (opts: { message?: string; continueRun?: boolean; confirm?: Record<string, unknown>; answer?: Record<string, unknown>; note?: string }) => {
+    if (!user || running) return;
+    setError(null);
+    let github: string | undefined;
+    if (activeRepo) {
+      const gh = await getGitHub(user.uid).catch(() => null);
+      if (!gh) { setError('Connect GitHub first: open the repository picker at the top.'); return; }
+      github = gh.token;
+    }
+    const now = Date.now();
+    let s: Session = session ?? {
+      id: '', title: ((opts.message ?? 'Task').split('\n')[0] ?? 'Task').slice(0, 80), repo: activeRepo, status: 'idle', stateJson: null, timeline: [],
+      workBranch: null, commitCount: 0, pullRequestUrl: null, createdAt: now, updatedAt: now,
+    };
+    const timeline = [...steps];
+    const push = (step: Step) => { timeline.push(step); setSteps([...timeline]); };
+    if (opts.message) push({ kind: 'user', text: opts.message, ok: true, at: now });
+    if (opts.note) push({ kind: 'user', text: opts.note, ok: true, at: now });
+    setApproval(null);
+    setQuestion(null);
+    setRunning(true);
+    setLive('Starting…');
+    const tools = new Map<string, number>();
+    let status = 'idle';
+    let stateJson = s.stateJson;
+    const ctl = new AbortController();
+    abort.current = ctl;
+    try {
+      for await (const e of runCode({
+        uid: user.uid, repo: s.repo, github, message: opts.message, continueRun: opts.continueRun, confirm: opts.confirm, answer: opts.answer,
+        state: stateJson ? JSON.parse(stateJson) : undefined, signal: ctl.signal,
+      })) {
+        handle(e);
+      }
+    } catch (e) {
+      if (!ctl.signal.aborted) { status = 'error'; push({ kind: 'error', text: e instanceof Error ? e.message : String(e), ok: false, at: Date.now() }); }
+      else status = 'paused';
+    } finally {
+      s = { ...s, status, stateJson, timeline, updatedAt: Date.now() };
+      try {
+        const id = await saveSession(user.uid, s);
+        s = { ...s, id };
+        if (!session?.id) onSaved(id);
+      } catch { /* the server keeps its own checkpoint; shown next time */ }
+      setSession(s);
+      setRunning(false);
+      setLive(null);
+      abort.current = null;
+    }
+
+    function handle(e: AgentEvent) {
+      const at = Date.now();
+      switch (e.type) {
+        case 'status': setLive(eventText(e)); break;
+        case 'tools': {
+          const servers = (e.servers as { server: string; ok: boolean }[]) ?? [];
+          setLive(servers.length ? `Tools: ${servers.map((x) => x.server + (x.ok ? '' : ' (not reachable)')).join(', ')}` : 'No tools connected');
+          break;
+        }
+        case 'text': push({ kind: 'text', text: eventText(e), ok: true, at }); break;
+        case 'tool':
+          tools.set(String(e.id ?? ''), timeline.length);
+          push({ kind: 'tool', text: String(e.input ?? toolName(e.name)), detail: String(e.name ?? ''), ok: true, at });
+          break;
+        case 'tool_result': {
+          const i = tools.get(String(e.id ?? ''));
+          if (i !== undefined && timeline[i]) {
+            timeline[i] = { ...timeline[i], ok: e.ok === true, output: typeof e.output === 'string' ? e.output : undefined };
+            setSteps([...timeline]);
+          }
+          break;
+        }
+        case 'commit':
+          push({ kind: 'commit', text: String(e.message ?? ''), detail: `${String(e.sha ?? '').slice(0, 7)} → ${e.branch ?? ''}`, url: e.url as string | undefined, ok: true, at });
+          break;
+        case 'pull_request':
+          s = { ...s, pullRequestUrl: (e.url as string) ?? s.pullRequestUrl };
+          push({ kind: 'pr', text: `Pull request #${e.number}`, url: e.url as string | undefined, ok: true, at });
+          break;
+        case 'image': push({ kind: 'image', text: `Picture from ${e.tool ?? 'a tool'}`, detail: e.label as string | undefined, url: e.url as string | undefined, ok: true, at }); break;
+        case 'model': push({ kind: 'model', text: String(e.title ?? '3D model'), detail: e.asset_id as string | undefined, ok: true, at }); break;
+        case 'job': push({ kind: 'job', text: String(e.title ?? '3D animation'), detail: e.job_id as string | undefined, output: String(e.minutes ?? ''), ok: true, at }); break;
+        case 'review': {
+          const issues = (e.issues as unknown[]) ?? [];
+          const held = e.verdict === 'revise';
+          push({ kind: 'review', text: held ? `Review held the commit back: ${issues.length} problem(s) to fix first` : issues.length ? `Review passed with ${issues.length} note(s)` : 'Review passed', ok: !held, at });
+          break;
+        }
+        case 'verify':
+          if (e.ok == null) setLive(`Running ${e.label ?? 'tests'}…`);
+          else push({ kind: 'review', text: e.ok ? `Tests passed (${e.label ?? 'tests'})` : `Tests failed (${e.label ?? 'tests'}): commit held back`, ok: e.ok === true, at });
+          break;
+        case 'question': {
+          const q = questionFrom(e);
+          setQuestion(q);
+          push({ kind: 'question', text: q.question, ok: true, at });
+          break;
+        }
+        case 'confirm': {
+          const a = { id: String(e.id ?? ''), summary: eventText(e) || 'ARO wants to make a change', details: ((e.details as unknown[]) ?? []).map(String), workspace: !s.repo };
+          setApproval(a);
+          push({ kind: 'confirm', text: a.summary, detail: a.details.join('\n'), ok: true, at });
+          break;
+        }
+        case 'error': status = 'error'; push({ kind: 'error', text: eventText(e), ok: false, at }); break;
+        case 'state': {
+          const st = e.state as Record<string, unknown> | undefined;
+          if (st) {
+            stateJson = JSON.stringify(st);
+            s = { ...s, workBranch: (st.workBranch as string) ?? s.workBranch, commitCount: (st.commits as unknown[])?.length ?? s.commitCount, pullRequestUrl: ((st.pullRequest as { url?: string })?.url) ?? s.pullRequestUrl };
+          }
+          break;
+        }
+        case 'done': {
+          const d = String(e.status ?? '');
+          status = ['paused', 'awaiting_confirmation', 'awaiting_input'].includes(d) ? d : d === 'error' || d === 'failed' ? 'error' : 'idle';
+          break;
+        }
+      }
+    }
+  }, [user, running, activeRepo, session, steps, onSaved]);
+
+  const send = () => {
+    const t = draft.trim();
+    if (!t || running) return;
+    setDraft('');
+    run({ message: t });
+  };
+
+  const empty = steps.length === 0 && !running;
+  return (
+    <div className="flex h-full min-h-0 flex-col">
+      <div className="flex items-center gap-3 border-b border-border px-4 py-2">
+        <RepoPicker repo={activeRepo} disabled={running} onChange={onRepoChange} />
+        {session?.pullRequestUrl && <a className="ml-auto flex items-center gap-1 text-sm text-accent-text" href={session.pullRequestUrl} target="_blank" rel="noreferrer"><GitPullRequest size={16} aria-hidden />Pull request</a>}
+      </div>
+      <div className="min-h-0 flex-1 overflow-y-auto px-4 py-6">
+        <div className="mx-auto max-w-3xl space-y-4">
+          {empty && (
+            <div className="py-10 text-center">
+              <h1 className="text-2xl font-bold">{activeRepo ? 'What should ARO do in this repository?' : 'What should ARO build?'}</h1>
+              <p className="mx-auto mt-2 max-w-md text-text-secondary">
+                {activeRepo
+                  ? 'ARO reads the code, makes the change, checks it and pushes a branch. It asks before anything risky.'
+                  : 'No repository is connected. Pick one at the top to work in your GitHub code, or start here: ARO works with your connected tools.'}
+              </p>
+            </div>
+          )}
+          {steps.map((t, i) => <StepView key={i} step={t} />)}
+          {running && live && <p className="flex items-center gap-2 text-sm text-text-muted"><CircleDashed size={14} aria-hidden className="animate-spin" />{live}</p>}
+          {approval && !running && (
+            <div className="rounded-card border border-accent/50 bg-accent/10 p-4">
+              <div className="font-semibold">ARO is waiting for your approval</div>
+              <p className="mt-1 text-sm text-text-secondary">{approval.summary}</p>
+              {approval.details.length > 0 && <ul className="mt-2 list-disc pl-5 text-sm text-text-muted">{approval.details.map((d) => <li key={d}>{d}</li>)}</ul>}
+              <div className="mt-3 flex flex-wrap gap-2">
+                <button className="btn-primary" onClick={() => run({ continueRun: true, confirm: { id: approval.id, approve: true }, note: `You approved: ${approval.summary}` })}>Approve</button>
+                {approval.workspace && <button className="btn-ghost" onClick={() => run({ continueRun: true, confirm: { id: approval.id, approve: true, always: true }, note: `You approved (always): ${approval.summary}` })}>Always allow</button>}
+                <button className="btn-ghost" onClick={() => run({ continueRun: true, confirm: { id: approval.id, approve: false }, note: `You declined: ${approval.summary}` })}>Decline</button>
+              </div>
+            </div>
+          )}
+          {question && !running && (
+            <div className="rounded-card border border-border bg-surface p-4">
+              <div className="font-semibold">{question.question}</div>
+              <div className="mt-3 flex flex-col gap-2">
+                {question.options.map((o) => (
+                  <button key={o.label} className="rounded-xl border border-border px-3 py-2 text-left hover:bg-raised" onClick={() => run({ continueRun: true, answer: { id: question.id, choice: o.label }, note: o.label })}>
+                    <span className="font-semibold">{o.label}</span>{o.recommended && <span className="ml-2 text-xs text-accent-text">Recommended</span>}
+                    {o.description && <span className="block text-sm text-text-muted">{o.description}</span>}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+          {!running && !approval && !question && session && ['paused', 'awaiting_confirmation'].includes(session.status) && (
+            <button className="btn-ghost" onClick={() => run({ continueRun: true })}>Continue where ARO stopped</button>
+          )}
+          {error && <p className="text-sm text-error">{error}</p>}
+          <div ref={bottom} />
+        </div>
+      </div>
+      <form className="border-t border-border p-3" onSubmit={(e) => { e.preventDefault(); send(); }}>
+        <div className="mx-auto flex max-w-3xl items-end gap-2 rounded-3xl border border-border bg-surface p-2">
+          <textarea className="max-h-48 min-h-[44px] flex-1 resize-none bg-transparent px-3 py-2 outline-none" rows={1} value={draft}
+            placeholder={activeRepo ? 'Describe the change…' : 'Describe what to make…'}
+            onChange={(e) => setDraft(e.target.value)}
+            onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); } }} />
+          {running
+            ? <button type="button" className="btn-ghost h-11 w-11 p-0" aria-label="Stop" onClick={() => abort.current?.abort()}><Square size={16} aria-hidden className="mx-auto" /></button>
+            : <button className="btn-primary h-11 w-11 p-0" disabled={!draft.trim()} aria-label="Send"><SendHorizontal size={18} aria-hidden className="mx-auto" /></button>}
+        </div>
+      </form>
+    </div>
+  );
+}
+
+function StepView({ step: t }: { step: Step }) {
+  switch (t.kind) {
+    case 'user':
+      return <div className="flex justify-end"><div className="max-w-[85%] whitespace-pre-wrap rounded-2xl bg-button px-4 py-3 text-on-accent">{t.text}</div></div>;
+    case 'text':
+      return <div className="flex gap-3"><Sparkles size={18} aria-hidden className="mt-1 shrink-0 text-accent-text" /><div className="min-w-0 flex-1"><Markdown text={t.text} /></div></div>;
+    case 'tool':
+      return (
+        <details className="ml-8 text-sm text-text-muted">
+          <summary className="flex cursor-pointer list-none items-center gap-2">
+            {t.ok ? <CheckCircle2 size={14} aria-hidden className="text-success" /> : <XCircle size={14} aria-hidden className="text-error" />}
+            <span className="truncate">{t.text || toolName(t.detail)}</span>
+          </summary>
+          {t.output && <pre className="mt-1 max-h-64 overflow-auto whitespace-pre-wrap rounded-lg bg-surface p-2 text-xs">{t.output}</pre>}
+        </details>
+      );
+    case 'commit':
+    case 'pr':
+      return (
+        <div className="ml-8 flex items-center gap-2 text-sm">
+          {t.kind === 'pr' ? <GitPullRequest size={16} aria-hidden className="text-accent-text" /> : <GitCommitHorizontal size={16} aria-hidden className="text-accent-text" />}
+          {t.url ? <a href={t.url} target="_blank" rel="noreferrer" className="text-accent-text underline">{t.text}</a> : <span>{t.text}</span>}
+          {t.detail && <span className="text-text-muted">{t.detail}</span>}
+        </div>
+      );
+    case 'image':
+      // eslint-disable-next-line @next/next/no-img-element
+      return t.url ? <div className="ml-8"><img src={t.url} alt={t.detail ?? t.text} className="max-h-80 rounded-xl border border-border" /><p className="mt-1 text-xs text-text-muted">{t.detail ?? t.text}</p></div> : null;
+    case 'model':
+      return <div className="ml-8">{t.detail ? <ChatResult assetId={t.detail} /> : <p className="text-sm">{t.text}</p>}</div>;
+    case 'job':
+      return <p className="ml-8 text-sm text-text-secondary">{t.text}: rendering in the background{t.output ? ` (about ${t.output} min)` : ''}. It will be in your Library.</p>;
+    case 'review':
+      return <p className={`ml-8 flex items-center gap-2 text-sm ${t.ok ? 'text-text-secondary' : 'text-error'}`}>{t.ok ? <CheckCircle2 size={14} aria-hidden className="text-success" /> : <AlertCircle size={14} aria-hidden />}{t.text}</p>;
+    case 'question':
+    case 'confirm':
+      return <p className="ml-8 text-sm italic text-text-muted">{t.text}</p>;
+    case 'error':
+      return <p className="ml-8 flex items-center gap-2 text-sm text-error"><AlertCircle size={14} aria-hidden />{t.text}</p>;
+    default:
+      return t.text ? <p className="ml-8 text-sm text-text-muted">{t.text}</p> : null;
+  }
+}
