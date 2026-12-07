@@ -68,6 +68,11 @@ function Login() {
         {!signUp && <div className="mt-2 text-right"><button type="button" onClick={reset} className="text-sm font-semibold text-accent-text">Forgot password?</button></div>}
         {error && <p className="mt-3 text-sm text-error">{error}</p>}
         <button className="btn-primary mt-5 w-full py-4 text-base" disabled={busy}>{busy ? '…' : signUp ? 'Create Account →' : 'Log In →'}</button>
+        <p className="mt-3 text-center text-xs text-text-muted">
+          {signUp ? 'By creating an account you agree to the' : 'By continuing you agree to the'}{' '}
+          <a className="font-semibold text-accent-text hover:underline" href="/legal/terms" target="_blank" rel="noreferrer">Terms of service</a> and the{' '}
+          <a className="font-semibold text-accent-text hover:underline" href="/legal/privacy" target="_blank" rel="noreferrer">Privacy policy</a>.
+        </p>
         <p className="mt-6 text-xs text-text-muted">Google, Apple, Microsoft and GitHub sign-in are not available yet. Use email for now.</p>
       </form>
     </main>

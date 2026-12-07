@@ -27,6 +27,7 @@ import '../network/assets_client.dart';
 import '../network/aro_keys_client.dart';
 import '../network/mcp_probe_client.dart';
 import '../../data/repositories_impl/mcp_servers_repository.dart';
+import '../network/account_client.dart';
 import '../network/jobs_client.dart';
 import '../network/knowledge_client.dart';
 import '../network/api_client.dart';
@@ -77,6 +78,10 @@ final mcpServersRepositoryProvider = Provider<McpServersStore>((ref) => McpServe
 
 final aroKeysClientProvider = Provider<AroKeysClient>((ref) {
   return AroKeysClient(ref.watch(supabaseFunctionsUrlProvider));
+});
+
+final accountClientProvider = Provider<AccountClient>((ref) {
+  return AccountClient(ref.watch(supabaseFunctionsUrlProvider));
 });
 
 final jobsClientProvider = Provider<JobsClient>((ref) {

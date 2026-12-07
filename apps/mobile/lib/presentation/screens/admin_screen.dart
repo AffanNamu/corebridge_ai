@@ -404,12 +404,24 @@ class _UsageTabState extends State<_UsageTab> {
   int _days = 7;
   List<Map>? _rows;
   List<Map> _services = const [];
+  List<Map> _messages = const [];
 
   @override
   void initState() {
     super.initState();
     _load();
     _loadServices();
+    _loadMessages();
+  }
+
+  /// Open "Contact us" messages (aro-account): privacy requests must be answered within 30 days.
+  Future<void> _loadMessages() async {
+    try {
+      final out = await widget.call('contactList') as Map;
+      if (mounted) setState(() => _messages = (out['messages'] as List? ?? const []).cast<Map>());
+    } catch (_) {
+      // an older server without the action: nothing to show
+    }
   }
 
   Future<void> _load() async {
@@ -457,6 +469,26 @@ class _UsageTabState extends State<_UsageTab> {
               ),
             ),
           ),
+        if (_messages.isNotEmpty) ...[
+          Text('Messages to answer (${_messages.length})', style: TextStyle(color: AppColors.textPrimary, fontWeight: FontWeight.w700)),
+          for (final m in _messages)
+            Card(
+              key: ValueKey('contact-${m['id']}'),
+              child: ListTile(
+                leading: Icon(m['topic'] == 'privacy' ? Icons.privacy_tip_outlined : Icons.mail_outline_rounded, color: AppColors.accentText),
+                title: Text('${m['topic']} · ${m['email'] ?? 'no email'} · ${'${m['created_at']}'.split('T').first}'),
+                subtitle: SelectableText('${m['message']}\nUser: ${m['user_id']}'),
+                trailing: TextButton(
+                  onPressed: () async {
+                    await widget.call('contactAnswered', {'id': m['id']});
+                    await _loadMessages();
+                  },
+                  child: const Text('Answered'),
+                ),
+              ),
+            ),
+          const SizedBox(height: 12),
+        ],
         if (_rows == null)
           const Center(child: CircularProgressIndicator())
         else if (_rows!.isEmpty)

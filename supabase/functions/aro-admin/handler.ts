@@ -23,6 +23,8 @@
 //                                 cache_ttl_seconds? } }
 //   services                                       GPU services paused because they could not run (ARO 3D), with why
 //   resumeService   { service }                    lifts a pause now (it also ends by itself)
+//   contactList     { status? ('open' | 'answered' | null = all) }   "Contact us" messages, newest first
+//   contactAnswered { id }                         marks a message answered
 
 import { type Db, dbFromEnv } from '../_shared/db.ts';
 import { isAdmin } from '../_shared/entitlements.ts';
@@ -210,6 +212,14 @@ async function run(db: Db, admin: string, body: Record<string, unknown>): Promis
       return db.rpc('aro_service_list', {});
     case 'resumeService':
       return { resumed: (await db.rpc<boolean | null>('aro_service_resume', { p_service: id(body.service, 'service') })) === true };
+    case 'contactList': {
+      const status = body.status === null ? null : body.status === 'answered' ? 'answered' : 'open';
+      return { messages: await db.rpc('aro_contact_list', { p_status: status, p_limit: 200 }) };
+    }
+    case 'contactAnswered': {
+      if (typeof body.id !== 'string' || !/^[0-9a-f-]{36}$/i.test(body.id)) throw new BadRequest('Invalid id');
+      return { answered: (await db.rpc<boolean>('aro_contact_answered', { p_id: body.id })) === true };
+    }
     default:
       throw new BadRequest('Unknown action');
   }

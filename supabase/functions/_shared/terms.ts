@@ -12,8 +12,8 @@ export type LegalDocId = keyof typeof LEGAL_TEXTS;
 /** Engines that need terms accepted first, and which document. */
 export const ENGINE_TERMS: Record<string, LegalDocId> = { '3d.from_image': 'aro-3d' };
 
-/** Documents a user can accept (the licence is published with the terms, not accepted on its own). */
-export const ACCEPTABLE = new Set<LegalDocId>(['aro-3d']);
+/** Documents a user can accept. The licence is published with the ARO 3D terms and the privacy policy is only read, not accepted. */
+export const ACCEPTABLE = new Set<LegalDocId>(['aro-3d', 'aro-ai-terms']);
 
 export function legalDoc(id: unknown) {
   return typeof id === 'string' && Object.hasOwn(LEGAL_TEXTS, id) ? { id: id as LegalDocId, ...LEGAL_TEXTS[id as LegalDocId] } : null;

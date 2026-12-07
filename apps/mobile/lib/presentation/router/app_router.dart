@@ -35,6 +35,7 @@ import '../screens/connected_tools_screen.dart';
 import '../screens/settings_screen.dart';
 import '../screens/usage_stats_screen.dart';
 import '../shell/app_shell.dart';
+import '../widgets/account_sheets.dart';
 
 /// Where to send someone: signed out → the welcome screen (first time) or log in;
 /// signed in → never back to the welcome or log-in screens.
@@ -65,7 +66,7 @@ final routerProvider = Provider<GoRouter>((ref) {
         builder: (context, state) => AuthScreen(startWithSignUp: state.uri.queryParameters['mode'] == 'signup'),
       ),
       ShellRoute(
-        builder: (context, state, child) => AppShell(child: child),
+        builder: (context, state, child) => TermsGate(child: AppShell(child: child)),
         routes: [
           // The old home screen became the chat home; keep old links working.
           GoRoute(path: '/home', redirect: (context, state) => '/chat'),

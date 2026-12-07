@@ -20,13 +20,17 @@ Future<T> runWithTerms<T>(BuildContext context, WidgetRef ref, Future<T> Functio
 }
 
 /// Shows a legal document (docs/legal/, served by aro-jobs). With [readOnly] false it ends in "I agree", which records the
-/// acceptance; returns true when the user has accepted the current version.
-Future<bool> showTermsSheet(BuildContext context, WidgetRef ref, String doc, {bool readOnly = false}) async {
+/// acceptance; returns true when the user has accepted the current version. With [required] the sheet can't be swiped
+/// away and its other button is [declineLabel] (the caller decides what declining means, e.g. signing out).
+Future<bool> showTermsSheet(BuildContext context, WidgetRef ref, String doc,
+    {bool readOnly = false, bool required = false, String declineLabel = 'Not now'}) async {
   final jobs = ref.read(jobsClientProvider);
   final result = await showModalBottomSheet<bool>(
     context: context,
     isScrollControlled: true,
     useSafeArea: true,
+    isDismissible: !required,
+    enableDrag: !required,
     backgroundColor: AppColors.surface,
     builder: (sheetContext) => FractionallySizedBox(
       heightFactor: 0.92,
@@ -52,6 +56,8 @@ Future<bool> showTermsSheet(BuildContext context, WidgetRef ref, String doc, {bo
               if (sheetContext.mounted) Navigator.of(sheetContext).pop(true);
             },
             onClose: () => Navigator.of(sheetContext).pop(d.accepted == true),
+            canClose: !required,
+            declineLabel: declineLabel,
           );
         },
       ),
@@ -67,7 +73,18 @@ class TermsSheetView extends StatefulWidget {
   final Future<void> Function() onAccept;
   final VoidCallback onClose;
   final VoidCallback? onOpenLicence;
-  const TermsSheetView({super.key, required this.doc, required this.readOnly, required this.onAccept, required this.onClose, this.onOpenLicence});
+  final bool canClose;
+  final String declineLabel;
+  const TermsSheetView({
+    super.key,
+    required this.doc,
+    required this.readOnly,
+    required this.onAccept,
+    required this.onClose,
+    this.onOpenLicence,
+    this.canClose = true,
+    this.declineLabel = 'Not now',
+  });
 
   @override
   State<TermsSheetView> createState() => _TermsSheetViewState();
@@ -102,7 +119,7 @@ class _TermsSheetViewState extends State<TermsSheetView> {
           padding: const EdgeInsets.fromLTRB(20, 16, 8, 4),
           child: Row(children: [
             Expanded(child: Text(d.title, style: TextStyle(color: AppColors.textPrimary, fontSize: 19, fontWeight: FontWeight.w700))),
-            IconButton(tooltip: 'Close', onPressed: widget.onClose, icon: const Icon(Icons.close_rounded)),
+            if (widget.canClose || widget.readOnly) IconButton(tooltip: 'Close', onPressed: widget.onClose, icon: const Icon(Icons.close_rounded)),
           ]),
         ),
         Padding(
@@ -154,7 +171,7 @@ class _TermsSheetViewState extends State<TermsSheetView> {
           Padding(
             padding: const EdgeInsets.fromLTRB(20, 8, 20, 16),
             child: Row(children: [
-              Expanded(child: OutlinedButton(onPressed: _busy ? null : widget.onClose, child: const Text('Not now'))),
+              Expanded(child: OutlinedButton(onPressed: _busy ? null : widget.onClose, child: Text(widget.declineLabel))),
               const SizedBox(width: 12),
               Expanded(
                 child: FilledButton(

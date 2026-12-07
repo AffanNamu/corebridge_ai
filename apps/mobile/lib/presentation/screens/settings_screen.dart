@@ -7,6 +7,7 @@ import '../../core/providers/app_preferences_provider.dart';
 import '../../core/providers/selected_model_provider.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/theme/theme_controller.dart';
+import '../widgets/account_sheets.dart';
 import '../widgets/terms_sheet.dart';
 
 class SettingsScreen extends ConsumerStatefulWidget {
@@ -305,6 +306,28 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                 ),
               ),
               _row(
+                icon: Icons.description_outlined,
+                label: 'Terms of service',
+                subtitle: 'The rules for using ARO AI.',
+                trailing: Icon(Icons.chevron_right_rounded, color: AppColors.textMuted),
+                onTap: () => showTermsSheet(context, ref, 'aro-ai-terms', readOnly: true),
+              ),
+              _row(
+                key: const ValueKey('settings-privacy'),
+                icon: Icons.privacy_tip_outlined,
+                label: 'Privacy policy',
+                subtitle: 'What ARO AI collects, who it shares it with, and your rights.',
+                trailing: Icon(Icons.chevron_right_rounded, color: AppColors.textMuted),
+                onTap: () => showTermsSheet(context, ref, 'aro-privacy', readOnly: true),
+              ),
+              _row(
+                icon: Icons.mail_outline_rounded,
+                label: 'Contact us',
+                subtitle: 'Questions about your data, your account, plans, or a problem.',
+                trailing: Icon(Icons.chevron_right_rounded, color: AppColors.textMuted),
+                onTap: () => showContactSheet(context, ref),
+              ),
+              _row(
                 icon: Icons.gavel_rounded,
                 label: 'ARO 3D terms of use',
                 subtitle: 'The terms for 3D models, including what the open models they are built on allow.',
@@ -318,6 +341,15 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                 labelColor: AppColors.error,
                 trailing: Icon(Icons.chevron_right_rounded, color: AppColors.error),
                 onTap: _clearHistory,
+              ),
+              _row(
+                key: const ValueKey('settings-delete-account'),
+                icon: Icons.person_remove_outlined,
+                label: 'Delete my account',
+                subtitle: 'Permanently delete your account and all its data.',
+                labelColor: AppColors.error,
+                trailing: Icon(Icons.chevron_right_rounded, color: AppColors.error),
+                onTap: () => confirmAndDeleteAccount(context, ref),
               ),
             ],
           ),
@@ -404,6 +436,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   }
 
   Widget _row({
+    Key? key,
     required IconData icon,
     required String label,
     String? subtitle,
@@ -412,6 +445,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     VoidCallback? onTap,
   }) {
     return InkWell(
+      key: key,
       onTap: onTap,
       borderRadius: BorderRadius.circular(AppRadii.sm),
       child: Padding(

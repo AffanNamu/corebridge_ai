@@ -72,7 +72,18 @@ class ConversationRepositoryImpl implements ConversationRepository {
   @override
   Future<Result<void>> deleteConversation(String conversationId) async {
     try {
-      await _conversations.doc(conversationId).delete();
+      // Messages first: the security rules check the parent conversation, so once it is gone they can't be deleted.
+      final doc = _conversations.doc(conversationId);
+      while (true) {
+        final items = await doc.collection('items').limit(400).get();
+        if (items.docs.isEmpty) break;
+        final batch = doc.firestore.batch();
+        for (final d in items.docs) {
+          batch.delete(d.reference);
+        }
+        await batch.commit();
+      }
+      await doc.delete();
       return Result.success(null);
     } catch (e) {
       return Result.failure(ServerFailure(e.toString()));

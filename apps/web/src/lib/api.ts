@@ -18,7 +18,7 @@ async function token(): Promise<string> {
 }
 
 /** Calls an ARO function ({ action, ...payload }) as the signed-in user. Throws the server's message on failure. */
-export async function callFn<T = any>(fn: 'aro-assets' | 'aro-jobs' | 'aro-knowledge' | 'ai-router', action: string, payload: Record<string, unknown> = {}): Promise<T> {
+export async function callFn<T = any>(fn: 'aro-assets' | 'aro-jobs' | 'aro-knowledge' | 'ai-router' | 'aro-account', action: string, payload: Record<string, unknown> = {}): Promise<T> {
   const res = await fetch(`${functionsUrl()}/${fn}`, {
     method: 'POST',
     headers: { Authorization: `Bearer ${await token()}`, 'content-type': 'application/json' },

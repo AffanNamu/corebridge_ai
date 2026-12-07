@@ -13,8 +13,13 @@ export function LegalText({ doc }: { doc: LegalDoc }) {
     : <pre className="whitespace-pre-wrap break-words font-sans text-sm leading-relaxed text-text-primary">{doc.body}</pre>;
 }
 
-/** The terms in a dialog, ending in "I agree" (records the acceptance) unless already accepted. */
-export function TermsDialog({ doc, onDone }: { doc: string; onDone: (accepted: boolean) => void }) {
+/**
+ * The terms in a dialog, ending in "I agree" (records the acceptance) unless already accepted. `required`: no close button,
+ * and the other choice is `declineLabel` (the caller decides what declining means, e.g. signing out).
+ */
+export function TermsDialog({ doc, onDone, required = false, declineLabel = 'Not now' }: {
+  doc: string; onDone: (accepted: boolean) => void; required?: boolean; declineLabel?: string;
+}) {
   const [d, setD] = useState<LegalDoc | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -42,7 +47,7 @@ export function TermsDialog({ doc, onDone }: { doc: string; onDone: (accepted: b
       <div className="card flex max-h-[90vh] w-full max-w-3xl flex-col p-5">
         <div className="flex items-start gap-3">
           <h2 id="terms-title" className="flex-1 text-xl font-bold">{d?.title ?? 'Terms'}</h2>
-          <button className="text-text-muted hover:text-text-primary" onClick={() => onDone(d?.accepted === true)} aria-label="Close"><X size={18} aria-hidden /></button>
+          {!required && <button className="text-text-muted hover:text-text-primary" onClick={() => onDone(d?.accepted === true)} aria-label="Close"><X size={18} aria-hidden /></button>}
         </div>
         {d && <p className="text-sm text-text-muted">Version {d.version}{d.accepted ? ' · you accepted these terms' : ''}</p>}
         <div className="mt-3 flex-1 overflow-y-auto pr-1">
@@ -53,7 +58,7 @@ export function TermsDialog({ doc, onDone }: { doc: string; onDone: (accepted: b
         {error && <p className="mt-2 text-sm text-error">{error}</p>}
         {d && !d.accepted && (
           <div className="mt-4 flex justify-end gap-2">
-            <button className="btn-ghost" disabled={busy} onClick={() => onDone(false)}>Not now</button>
+            <button className="btn-ghost" disabled={busy} onClick={() => onDone(false)}>{declineLabel}</button>
             <button className="btn-primary" disabled={busy} onClick={agree}>{busy ? 'Saving…' : 'I agree'}</button>
           </div>
         )}
@@ -73,4 +78,20 @@ export function useTermsGate() {
   const gate = useCallback(<T,>(action: () => Promise<T>) => withTerms(action, ask), [ask]);
   const dialog = doc ? <TermsDialog doc={doc} onDone={(ok) => { setDoc(null); resolver.current?.(ok); resolver.current = null; }} /> : null;
   return { gate, dialog };
+}
+
+/** Asks a signed-in user, once per version, to agree to the ARO AI terms of service. Declining signs them out. */
+export function TermsOfServiceGate({ onDecline }: { onDecline: () => void }) {
+  const [show, setShow] = useState(false);
+  useEffect(() => {
+    let live = true;
+    getTerms('aro-ai-terms').then((d) => live && setShow(d.accepted === false), () => {
+      // can't load (offline, older server): carry on and ask next time
+    });
+    return () => {
+      live = false;
+    };
+  }, []);
+  if (!show) return null;
+  return <TermsDialog doc="aro-ai-terms" required declineLabel="Sign out" onDone={(ok) => { setShow(false); if (!ok) onDecline(); }} />;
 }

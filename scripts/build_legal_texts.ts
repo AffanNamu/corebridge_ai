@@ -16,11 +16,28 @@ export function publishedPart(md: string): { version: string; markdown: string }
   return { version: v[1], markdown: m[1].replace(v[0], '').trim() + '\n' };
 }
 
+/** How users reach us, from docs/legal/contact.json: the email once the owner sets one, else the in-app routes. */
+export function contactText(email: string): string {
+  const e = email.trim();
+  if (e && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e)) throw new Error(`docs/legal/contact.json: "${e}" is not an email address`);
+  return e
+    ? `Write to us at **${e}**, including about your data and privacy. To delete your account and data yourself, use ` +
+      '**Settings → Delete my account** in the app or on the website.'
+    : 'To delete your account and data, use **Settings → Delete my account** in the app or on the website. For anything ' +
+      'else, including questions about your data and privacy, write to us from **Settings → Contact us**.';
+}
+
 export function build(): string {
   const read = (p: string) => Deno.readTextFileSync(new URL(p, ROOT)).replace(/\r\n/g, '\n');
+  const contact = contactText(String(JSON.parse(read('docs/legal/contact.json')).email ?? ''));
+  const withContact = (md: string) => md.replaceAll('{{CONTACT}}', contact);
   const terms = publishedPart(read('docs/legal/ARO_3D_TERMS.md'));
+  const aroTerms = publishedPart(read('docs/legal/ARO_AI_TERMS.md'));
+  const privacy = publishedPart(read('docs/legal/ARO_AI_PRIVACY.md'));
   const licence = read('docs/legal/licenses/TENCENT_HUNYUAN_FLASHVDM_COMMUNITY_LICENSE.txt').trim() + '\n';
   const texts = {
+    'aro-ai-terms': { title: 'ARO AI terms of service', version: aroTerms.version, format: 'markdown', body: withContact(aroTerms.markdown) },
+    'aro-privacy': { title: 'ARO AI privacy policy', version: privacy.version, format: 'markdown', body: withContact(privacy.markdown) },
     'aro-3d': { title: 'ARO 3D terms of use', version: terms.version, format: 'markdown', body: terms.markdown },
     'tencent-flashvdm-license': {
       title: 'Tencent Hunyuan FlashVDM Community License Agreement', version: '2025-03-19', format: 'text', body: licence,

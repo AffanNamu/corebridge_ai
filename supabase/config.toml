@@ -17,3 +17,6 @@ verify_jwt = false
 
 [functions.aro-knowledge]
 verify_jwt = false
+
+[functions.aro-account]
+verify_jwt = false

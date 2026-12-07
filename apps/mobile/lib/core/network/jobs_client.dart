@@ -18,12 +18,13 @@ class JobsClient {
       throw StateError('App was built without SUPABASE_FUNCTIONS_URL. Rebuild with the correct --dart-define.');
     }
     final user = FirebaseAuth.instance.currentUser;
-    if (user == null) throw StateError('Sign in first.');
+    // Terms and the privacy policy can be read before signing in (the log-in screen links to them).
+    if (user == null && action != 'terms_get') throw StateError('Sign in first.');
     final client = HttpClient();
     try {
       final request = await client.postUrl(Uri.parse('$supabaseFunctionsBaseUrl/aro-jobs'));
       request.headers.contentType = ContentType('application', 'json', charset: 'utf-8');
-      request.headers.set('Authorization', 'Bearer ${await user.getIdToken()}');
+      if (user != null) request.headers.set('Authorization', 'Bearer ${await user.getIdToken()}');
       request.add(utf8.encode(jsonEncode({'action': action, ...payload})));
       final response = await request.close();
       final body = await response.transform(utf8.decoder).join();
@@ -43,7 +44,7 @@ class JobsClient {
     }
   }
 
-  /// A legal document from docs/legal/ (e.g. 'aro-3d'): {id, title, version, format: markdown|text, body, accepted?}.
+  /// A legal document from docs/legal/ ('aro-3d', 'aro-ai-terms', 'aro-privacy'): {id, title, version, format: markdown|text, body, accepted?}.
   Future<LegalDoc> getTerms(String doc) async => LegalDoc.fromMap(Map<String, dynamic>.from((await call('terms_get', {'doc': doc}))['doc'] as Map));
 
   /// Records that the user accepted [version] of [doc]. Throws when the terms changed in the meantime.

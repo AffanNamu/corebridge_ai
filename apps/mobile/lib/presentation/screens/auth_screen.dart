@@ -4,6 +4,7 @@ import 'package:go_router/go_router.dart';
 import '../../core/di/providers.dart';
 import '../../core/theme/app_theme.dart';
 import '../widgets/aro_ui.dart';
+import '../widgets/terms_sheet.dart';
 import '../widgets/geo_mesh_background.dart';
 
 /// Log in / Sign up (docs/ARO_PLATFORM_PLAN.md step 1.3). Email and password
@@ -184,7 +185,13 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
                         width: double.infinity,
                         child: GradientButton(label: _isRegistering ? 'Create Account' : 'Log In', loading: _isLoading, onPressed: _submit),
                       ),
-                      const SizedBox(height: 26),
+                      const SizedBox(height: 12),
+                      LegalLinks(
+                        lead: _isRegistering ? 'By creating an account you agree to the' : 'By continuing you agree to the',
+                        onTerms: () => showTermsSheet(context, ref, 'aro-ai-terms', readOnly: true),
+                        onPrivacy: () => showTermsSheet(context, ref, 'aro-privacy', readOnly: true),
+                      ),
+                      const SizedBox(height: 18),
                       Row(
                         children: [
                           Expanded(child: Divider(color: AppColors.border)),
@@ -238,6 +245,32 @@ class _SocialButton extends StatelessWidget {
           child: Icon(icon, color: AppColors.textMuted, size: 28),
         ),
       ),
+    );
+  }
+}
+
+/// "By continuing you agree to the Terms of service and acknowledge the Privacy policy", with both as links.
+class LegalLinks extends StatelessWidget {
+  final String lead;
+  final VoidCallback onTerms;
+  final VoidCallback onPrivacy;
+  const LegalLinks({super.key, required this.lead, required this.onTerms, required this.onPrivacy});
+
+  @override
+  Widget build(BuildContext context) {
+    final base = TextStyle(color: AppColors.textMuted, fontSize: 12, height: 1.4);
+    final link = TextStyle(color: AppColors.accentText, fontSize: 12, fontWeight: FontWeight.w600);
+    Widget l(String text, VoidCallback onTap, Key key) => InkWell(key: key, onTap: onTap, child: Text(text, style: link));
+    return Wrap(
+      alignment: WrapAlignment.center,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      spacing: 4,
+      children: [
+        Text(lead, style: base),
+        l('Terms of service', onTerms, const ValueKey('legal-terms')),
+        Text('and the', style: base),
+        l('Privacy policy', onPrivacy, const ValueKey('legal-privacy')),
+      ],
     );
   }
 }

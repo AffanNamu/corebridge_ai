@@ -1,0 +1,4 @@
+{
+  "_comment": "The contact published in the ARO AI terms and privacy policy. Set email, then run deno run -A scripts/build_legal_texts.ts and bump the Version: date in ARO_AI_TERMS.md and ARO_AI_PRIVACY.md.",
+  "email": ""
+}

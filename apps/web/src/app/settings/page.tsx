@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import { ContactCard, DeleteAccountCard } from '@/components/AccountCards';
 import { onAuthStateChanged } from 'firebase/auth';
 import { Shell } from '@/components/Shell';
 import { RequireAuth } from '@/lib/auth';
@@ -96,12 +97,17 @@ export default function SettingsPage() {
           </section>
 
           <section className="card mt-6 p-5" aria-labelledby="legal">
-            <h2 id="legal" className="text-lg font-semibold text-text-primary">Terms</h2>
-            <p className="mt-1 text-sm text-text-secondary">
-              <a className="text-accent-text hover:underline" href="/legal/aro-3d" target="_blank" rel="noreferrer">ARO 3D terms of use</a>: the
-              terms for 3D models, including what the open models they are built on allow.
-            </p>
+            <h2 id="legal" className="text-lg font-semibold text-text-primary">Terms and privacy</h2>
+            <ul className="mt-2 space-y-1 text-sm text-text-secondary">
+              <li><a className="text-accent-text hover:underline" href="/legal/terms" target="_blank" rel="noreferrer">Terms of service</a>: the rules for using ARO AI.</li>
+              <li><a className="text-accent-text hover:underline" href="/legal/privacy" target="_blank" rel="noreferrer">Privacy policy</a>: what ARO AI collects, who it shares it with, and your rights.</li>
+              <li><a className="text-accent-text hover:underline" href="/legal/aro-3d" target="_blank" rel="noreferrer">ARO 3D terms of use</a>: the terms for 3D models, including what the open models they are built on allow.</li>
+            </ul>
           </section>
+
+          <ContactCard />
+
+          <DeleteAccountCard />
 
           <section className="card mt-6 p-5" aria-labelledby="providers">
             <h2 id="providers" className="text-lg font-semibold text-text-primary">AI providers</h2>

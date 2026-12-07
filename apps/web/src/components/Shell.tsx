@@ -11,6 +11,7 @@ import { ThemePicker } from '@/lib/theme';
 import { Logo } from './Logo';
 import { type LucideIcon, Menu } from 'lucide-react';
 import { NAV_ICONS, StudioGlyph } from './Icons';
+import { TermsOfServiceGate } from './TermsDialog';
 
 const MAIN = [
   { href: '/chat/', label: 'Chat', icon: NAV_ICONS.chat },
@@ -78,6 +79,7 @@ export function Shell({ children }: { children: ReactNode }) {
           <Logo size={22} />
         </header>
         <main className="min-w-0 flex-1">{children}</main>
+        {user && <TermsOfServiceGate key={user.uid} onDecline={() => signOut(firebase().auth)} />}
       </div>
     </div>
   );
