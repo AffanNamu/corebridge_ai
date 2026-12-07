@@ -2,14 +2,17 @@
 
 A user describes a 3D animation ("a 3D animation of a lighthouse on a rocky coast at dusk, 10 seconds") and ARO makes
 it: it designs the scene in Blender, checks it, renders every frame with EEVEE and saves the MP4 to the Library.
-There is no sound, and it never makes people or characters (ARO's 3D rule).
+Each video is **realistic** (real photographed lighting and materials) or **cartoon** (cel shading and ink outlines),
+from the request's wording. There is no sound, and it never makes people or characters (ARO's 3D rule).
 
 ## Where users ask
 
 - **Chat:** with Cloud Blender on, a request such as "make a 3D animation of…", "Blender animation of…" or
   "3D flythrough of…" becomes a `video.blender` job that starts right away (`_shared/orchestrator.ts`, `ANIMATION_3D`).
-  Other video requests still go to ARO Video (motion design). The plan notes say there is no sound and no physics, and
-  that people are left out when the request mentions any.
+  So does a video with a look and no people: "a realistic video of a sports car on a coast road", "a cartoon animation
+  of a rocket" (`LOOK_VIDEO`). Other video requests, and realistic videos of people, still go to ARO Video (motion
+  design). The plan notes say which look it gets, that there is no sound and no physics, and that people are left out
+  when the request mentions any.
 - **ARO Code Workspace:** the `cloud_blender_animation` tool (`aro-studio/cloud_blender.ts`). ARO writes the script,
   calls the tool without `render` to see a 2x2 sheet of four frames (start, a third, two thirds, end; models that read
   images see it too), fixes the scene, then calls it with `render: true`. That starts the same background job with
@@ -25,8 +28,35 @@ There is no sound, and it never makes people or characters (ARO's 3D rule).
 | join | The segments are joined without re-encoding (ffmpeg concat), with a poster. The video is saved as a `video` asset, and the script as `<user>/videos/<job>.py`. The segments and preview are deleted. |
 
 Settings: 2 to 20 seconds, 24 or 30 fps, 16:9 / 9:16 / 1:1 at 1080p (1920x1080, 1080x1920, 1080x1080), quality
-standard (8 samples) or high (16). They come from the request ("12 seconds", "vertical", "30 fps", "high quality")
-or from the defaults (8 s, 24 fps, 16:9, standard).
+standard (8 samples) or high (16), look realistic or cartoon. They come from the request ("12 seconds", "vertical",
+"30 fps", "high quality", "cartoon", "cel-shaded", "low poly", "for kids") or from the defaults (8 s, 24 fps, 16:9,
+standard, realistic). The asset's meta records the look (`style`).
+
+## Looks and the look kit
+
+A small model can't hand-write the 200 lines of shader nodes a convincing glass bottle or cel-shaded rocket needs. So
+every Blender script (animations and Cloud Blender models) starts with ARO's look kit already defined (`KIT_SCRIPT` in
+`infra/sandbox/handler.py`), and the writer is told how to use it for the look the user asked for
+(`ANIMATION_KIT` and `ANIMATION_STYLE_GUIDE` in `_shared/animation.ts`):
+
+| Helper | What it does |
+|---|---|
+| `aro_look("realistic" \| "cartoon")` | Realistic: AgX filmic colour, ray-traced reflections, ambient occlusion, soft shadows, motion blur. Cartoon: Standard colour, flat, no motion blur. |
+| `aro_hdri(name, strength, rotation, background)` | Real photographed lighting and reflections: `studio`, `day`, `sunset`, `night`. `background=(r, g, b)` shows a plain colour to the camera while the HDRI still lights the scene (product shots). |
+| `aro_pbr(obj, name, scale, tint, roughness)` | Real materials from photos, box-projected (no UVs needed): `wood`, `marble_black`, `marble_white`, `concrete`, `rock`, `ground`, `brick`, `sand`, `metal_brushed`, `grass`. |
+| `aro_paint`, `aro_metal`, `aro_glass`, `aro_emit` | Paint, plastic and ceramics (with clear coat); polished metal (gold, copper, steel); clear glass that shows what is behind it in EEVEE; glowing parts. |
+| `aro_toon(obj, color, shade)`, `aro_outline(obj, width)`, `aro_sky(...)` | Cel shading with two hard shadow bands; an ink outline (inverted hull, width in scene units); a painted gradient sky with optional stars. |
+| `aro_bevel(obj, width)`, `aro_studio_lights(target, distance)` | Rounded edges that catch highlights; key, rim and fill area lights around a subject. |
+
+The assets are CC0 (public domain) HDRIs and 2k PBR textures from Poly Haven and ambientCG, about 110 MB, baked into
+the sandbox image at `/opt/aro-assets` by `infra/sandbox/image/fetch_assets.py`, which checks every file's SHA-256.
+Credits are in `/opt/aro-assets/CREDITS.txt`. Scripts can list what is installed with `ARO_HDRIS` and `ARO_MATERIALS`.
+The image selftest renders one realistic and one cartoon scene with every helper, offline.
+
+Example scenes rendered with this pipeline in December 2026 (5 s, 1080p, 24 fps): a glass perfume bottle with amber
+liquid and a gold cap on black marble, studio HDRI and area lights, slow push-in with depth of field (realistic); a
+toon rocket that squashes, stretches and launches from a tiny planet with puffs of smoke and a starry gradient sky
+(cartoon).
 
 ## The renderer (`infra/sandbox/handler.py`, mode `blender` with `animation`; mode `join_video`)
 
@@ -53,27 +83,38 @@ Test scene: rocks, a lighthouse, a waving sea, a sky texture, a sun and a camera
 | Cycles 1920x1080, 32 samples + denoise | 35 |
 | Cycles 640x360, 32 samples + denoise | 4.0 |
 
-8 and 16 samples looked the same at 1080p, so standard is 8. Resolution matters less than samples on llvmpipe. A
-10-second 30 fps video (300 frames) takes about 30 worker-minutes, about 15 to 20 minutes of waiting with two workers.
-That is about $0.07 to $0.10 of serverless CPU ($0.036 to $0.05 per vCPU-hour). Peak memory of a
-1080p EEVEE render was 1.7 GB, well under the workers' 8 to 16 GB.
+8 and 16 samples looked the same at 1080p, so standard is 8. Resolution matters less than samples on llvmpipe. Peak
+memory of a 1080p EEVEE render was 1.7 GB, well under the workers' 8 to 16 GB.
+
+The looks cost very different amounts (`STYLE_COST`, times the plain scene above):
+
+| Look (1080p, 8 samples) | Measured | Seconds per frame | 10 s at 24 fps: worker time | Wait (2 workers) | Sandbox cost |
+|---|---|---|---|---|---|
+| Realistic (glass bottle on marble, studio HDRI, 3 area lights, DOF, motion blur) | 34-36 s | ~33 | ~2.2 h | ~70 min | ~$0.32-0.45 |
+| Cartoon (rocket, planet, 80 objects with outlines, toon shading) | (being measured) | ~10 (estimate) | ~40 min | ~22 min | ~$0.10-0.13 |
+
+Costs are 4 vCPUs at $0.036 to $0.05 per vCPU-hour. Realistic is the default because most requests want it; the 20 s
+30 fps maximum takes about 3 hours of rendering, so the job deadline is 4 hours
+(`20261217000000_aro_animation_looks.sql`).
 
 ## Limits and risks
 
 - Scene complexity: heavy scenes (many lights with soft shadows, volumetrics, millions of faces) can take 20 s or
   more a frame. Chunks adapt (each stops in time), but the wait grows. The script rules ask for under about 300,000
   faces and no volumetrics.
-- Script quality depends on the writing model. With ARO 1.5 (4B) alone, expect simple scenes and more fix rounds.
-  With an `ARO_FALLBACK_*` model, or a strong model in the Workspace, scenes are richer. The preview step catches
-  scripts that don't run or don't move.
+- Script quality depends on the writing model. With ARO 1.5 (4B) alone, expect simple scenes and more fix rounds; the
+  look kit gives even short scripts real lighting and materials. With an `ARO_FALLBACK_*` model, or a strong model in
+  the Workspace, scenes are richer. The preview step catches scripts that don't run or don't move.
+- "Realistic" means a photographic 3D render of objects, places, vehicles and nature, like a product commercial or an
+  architectural flythrough. It is not camera footage, and it never shows people: that would need a GPU video model.
 - No physics, particles, sound, people or characters. The longest video is 20 seconds (raise
   `MAX_ANIMATION_SECONDS` together with the job deadline).
 - The sandbox endpoint runs at most two workers, shared with code runs and other renders: renders queue when it is busy.
 
 ## Turning it on
 
-1. Point the sandbox endpoint (aro-sandbox-cpu) at the sandbox image built from this commit (it has Xvfb + Mesa) and
-   its handler.
+1. Point the sandbox endpoint (aro-sandbox-cpu) at the sandbox image built from this commit (it has Xvfb + Mesa and the
+   look kit's assets) and its handler.
 2. Set `ARO_CLOUD_BLENDER=on` in Supabase secrets. This also turns on Cloud Blender models.
 3. `update public.aro_engines set status = 'live' where id = 'video.blender';`
 

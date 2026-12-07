@@ -100,8 +100,9 @@ export function systemPrompt(tools: McpTool[], bridgeNames: string[], cloud = fa
         'Animations: when the user wants a 3D animated video (a product turntable, a flythrough, a logo reveal, a scene with ' +
         'a camera move), use cloud_blender_animation: it renders an MP4 with Blender EEVEE at 1080p, 2 to 20 seconds. Call it ' +
         'first without render to check the four preview frames, fix what is wrong, then call it with render: true and the same ' +
-        'script. The render takes minutes and runs in the background; the video appears in the Library. No sound, no physics ' +
-        'simulations, no people or characters.']
+        'script. The render takes minutes and runs in the background; the video appears in the Library. Make it look the way ' +
+        'the user asks, realistic (the default) or cartoon, with the look kit the tool describes (aro_look, aro_hdri, aro_pbr, ' +
+        'aro_toon, aro_outline, ...). No sound, no physics simulations, no people or characters.']
       : []),
     servers.length
       ? `Connected tools: ${list}.${bridgeNames.length ? ` Tools marked "on <computer>" run on the user's own computer (${bridgeNames.join(', ')}).` : ''}`

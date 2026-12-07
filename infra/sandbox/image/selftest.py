@@ -139,4 +139,47 @@ problems += [
     *([f"joined video {jv.get('video')}"] if (jv.get("video") or {}).get("seconds") != 0.5 or (jv.get("video") or {}).get("width") != 720
       or not (jv.get("video") or {}).get("poster") else []),
 ]
+
+# The look kit: every helper runs in the image and finds its assets (realistic and cartoon), offline.
+REAL = """
+import bpy
+assert len(ARO_HDRIS) == 4 and len(ARO_MATERIALS) == 10, (ARO_HDRIS, ARO_MATERIALS)
+aro_look("realistic")
+aro_hdri("studio", strength=0.9, rotation=30, background=(0.02, 0.02, 0.02))
+bpy.ops.mesh.primitive_plane_add(size=4)
+aro_pbr(bpy.context.object, "marble_black", scale=1.2)
+bpy.ops.mesh.primitive_cube_add(size=0.6, location=(0, 0, 0.3))
+cube = bpy.context.object
+aro_bevel(cube, 0.03)
+aro_pbr(cube, "wood", tint=(1.0, 0.9, 0.8))
+cube.keyframe_insert("location", frame=1)
+cube.location.z = 0.6
+cube.keyframe_insert("location", frame=ARO_FRAMES)
+bpy.ops.mesh.primitive_uv_sphere_add(radius=0.25, location=(0.8, 0, 0.25))
+aro_glass(bpy.context.object)
+bpy.ops.mesh.primitive_uv_sphere_add(radius=0.2, location=(-0.8, 0, 0.2))
+aro_metal(bpy.context.object, (1.0, 0.72, 0.32))
+aro_studio_lights((0, 0, 0.3), 3.0)
+"""
+TOON = """
+import bpy
+aro_look("cartoon")
+aro_sky(stars=0.5)
+bpy.ops.mesh.primitive_uv_sphere_add(radius=0.5, location=(0, 0, 0.5))
+ball = bpy.context.object
+aro_toon(ball, (0.95, 0.2, 0.15))
+aro_outline(ball, 0.03)
+ball.keyframe_insert("location", frame=1)
+ball.location.z = 1.2
+ball.keyframe_insert("location", frame=ARO_FRAMES)
+sun = bpy.data.objects.new("Sun", bpy.data.lights.new("Sun", "SUN"))
+bpy.context.scene.collection.objects.link(sun)
+"""
+for name, code in (("realistic", REAL), ("cartoon", TOON)):
+    r = handler.run_job({"mode": "blender", "code": code, "animation": {**A, "preview": True},
+                         "poster_upload_url": f"https://upload.invalid/anim/kit-{name}", "timeout_seconds": 240})
+    print(name, json.dumps(r.get("animation")))
+    if r.get("exit_code") != 0 or r.get("error") or not os.path.isfile(f"{OUT}/selftest-anim-kit-{name}.png"):
+        problems.append(f"the {name} look kit failed: {str(r.get('error') or r.get('output'))[-800:]}")
+
 sys.exit("SELF-TEST FAILED: " + "; ".join(problems) if problems else 0)

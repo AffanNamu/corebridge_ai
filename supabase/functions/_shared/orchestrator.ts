@@ -69,6 +69,15 @@ const ANIMATION_3D = new RegExp(
   ].join('|'),
   'i',
 );
+/** A video with a realistic or cartoon look ("a realistic video of a car on a coast road", "cartoon animation of a
+ *  rocket"): Blender makes it when no people are asked for (ARO Video 1.0 is motion design and can't look real). */
+const LOOK_VIDEO = new RegExp(
+  [
+    String.raw`\b(make|create|produce|generate|render|animate|build|design|give me|i want|i need)\b[^.?!\n]{0,60}\b(realistic|photo[- ]?realistic|hyper[- ]?realistic|lifelike|life[- ]like|cartoon|cartoony|cartoonish|toon|cel[- ]shaded)\b[^.?!\n]{0,40}\b(animation|animated|video|film|clip|scene|shot)\b`,
+    String.raw`\b(realistic|photo[- ]?realistic|hyper[- ]?realistic|lifelike|cartoon|cel[- ]shaded)\s+(animation|animated video|video|film|clip)\b`,
+  ].join('|'),
+  'i',
+);
 /** People and characters are never modelled by ARO's 3D tools (said on the plan). */
 const PEOPLE = /\b(people|person|man|woman|men|women|boy|girl|child|kids?|human|character|avatar|face|dancer|actor|mascot)\b/i;
 /** Only the script was asked for: write it, don't render. */
@@ -163,12 +172,16 @@ export function proposePlan(text: string, opts: { animation3d?: boolean } = {}):
       intro: "I'll write the script and shot list in the background. Here's the plan:",
     };
   }
-  if (opts.animation3d && ANIMATION_3D.test(t) && !SCRIPT_ONLY.test(t)) {
-    const minutes = estimateMinutes(animationSettings({}, t));
+  if (opts.animation3d && !SCRIPT_ONLY.test(t) && (ANIMATION_3D.test(t) || (LOOK_VIDEO.test(t) && !PEOPLE.test(t)))) {
+    const settings = animationSettings({}, t);
+    const minutes = estimateMinutes(settings);
     return {
       title: `3D animation: ${topic(t)}`,
       summary: 'ARO Animation 1.0 designs the scene in Blender, checks four preview frames, renders every frame with EEVEE and saves the MP4 to your Library.',
       notes: [
+        settings.style === 'cartoon'
+          ? 'Look: cartoon (cel shading, ink outlines, bright colours, bouncy motion).'
+          : 'Look: realistic (real photographed lighting and materials, depth of field). Say "cartoon" for a cartoon look.',
         ...(PEOPLE.test(t) ? ['ARO Animation does not make people or characters: the video shows the places, objects and motion instead.'] : []),
         'No sound yet. Up to 20 seconds; physics simulations (smoke, water splashes, cloth) are not available yet.',
       ],

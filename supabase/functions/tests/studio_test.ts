@@ -365,7 +365,7 @@ Deno.test({ name: 'cloud Blender animation: previews four frames in the chat, th
   const out = await callCloud(db, { message: 'Make a 3D animation of a spinning logo' }, model, c, storage);
   // The preview: one sandbox job, four small frames of an 8 s, 24 fps square video.
   assertEquals(c.jobs.length, 1);
-  assertEquals(c.jobs[0].animation, { frames: 192, fps: 24, width: 1080, height: 1080, samples: 8, preview: true });
+  assertEquals(c.jobs[0].animation, { frames: 192, fps: 24, width: 1080, height: 1080, samples: 8, style: 'realistic', preview: true });
   assertMatch(c.jobs[0].poster_upload_url, /^https:\/\/upload\.example\/u1\/videos\/previews\/blender-[0-9a-f-]{36}\.png$/);
   assert(out.some((e) => e.type === 'image' && e.tool === 'cloud_blender_animation' && /start, a third/.test(e.label)));
   assertStringIncludes(JSON.stringify(model.seen[1].messages), 'render: true');

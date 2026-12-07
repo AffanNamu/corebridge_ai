@@ -17,6 +17,8 @@
 #   * Blender 4.2.23 LTS    /opt/blender (GPL, a separate program run headless), for ARO Code's Cloud Blender (mode "blender"),
 #                           checked against the pinned SHA-256 the handler also uses, plus the X/GL libraries it loads
 #   * Xvfb + Mesa (llvmpipe) a virtual display and software OpenGL, so Blender's EEVEE renders animations without a GPU
+#   * the look kit's assets /opt/aro-assets: 4 HDRIs and 10 PBR materials (CC0, Poly Haven and ambientCG; fetch_assets.py
+#                           checks each file's SHA-256), used by aro_hdri / aro_pbr in Blender scripts (KIT_SCRIPT in handler.py)
 FROM python:3.12-bookworm@sha256:d1f53c761efb83cc3c238a8ee02e85384c7482f2b282fcbc817e5a38e3d55cd7
 
 ARG NODE_VERSION=22.11.0
@@ -82,3 +84,9 @@ RUN set -eux; apt-get update; \
 RUN set -eux; apt-get update; \
     apt-get install -y --no-install-recommends xvfb xauth libgl1-mesa-dri libegl-mesa0 libglx-mesa0; \
     rm -rf /var/lib/apt/lists/*; xvfb-run --help >/dev/null
+
+# ARO Animation's look kit (KIT_SCRIPT in handler.py): real photographed lighting (HDRIs) and materials (PBR textures)
+# for realistic scenes, so a render never downloads anything. All CC0; credits in /opt/aro-assets/CREDITS.txt. ~110 MB.
+COPY fetch_assets.py /opt/aro-assets-build.py
+RUN set -eux; python /opt/aro-assets-build.py /opt/aro-assets; rm -f /opt/aro-assets-build.py; \
+    ls /opt/aro-assets/hdri /opt/aro-assets/textures; du -sh /opt/aro-assets

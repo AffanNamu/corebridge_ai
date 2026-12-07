@@ -78,6 +78,7 @@ export const animationBlender: JobEngine = {
     if (input.fps !== undefined && ![24, 30].includes(Number(input.fps))) return 'The frame rate must be 24 or 30.';
     if (input.aspect !== undefined && !ANIMATION_ASPECTS.includes(input.aspect)) return 'The shape must be 16:9, 9:16 or 1:1.';
     if (input.quality !== undefined && !['standard', 'high'].includes(input.quality)) return 'The quality must be standard or high.';
+    if (input.style !== undefined && !['realistic', 'cartoon'].includes(input.style)) return 'The look must be realistic or cartoon.';
     return null;
   },
   async step(job, ctx): Promise<StepResult> {
@@ -176,7 +177,7 @@ function previewed(outcome: SandboxOutcome, s: Record<string, any>, settings: An
     };
   }
   const spec = animationSpec(settings);
-  const pending = planChunks(spec.frames, secondsPerFrame(spec.width, spec.height, spec.samples)).map(([start, end]) => ({ start, end, tries: 0 }));
+  const pending = planChunks(spec.frames, secondsPerFrame(spec.width, spec.height, spec.samples, spec.style)).map(([start, end]) => ({ start, end, tries: 0 }));
   const chunks: Chunks = { pending, running: [], done: [], started: 0 };
   return {
     kind: 'continue', step: 'render', state: 'processing', progress: 0.15,
@@ -316,7 +317,7 @@ async function join(job: { id: string; userId: string; input: Record<string, any
   const meta = {
     engine: ANIMATION_ENGINE_NAME, renderer: 'Blender 4.2 EEVEE', label: ANIMATION_LABEL,
     seconds: r.video.seconds, width: r.video.width, height: r.video.height, fps: settings.fps, aspect: settings.aspect,
-    quality: settings.quality, samples: spec.samples, frames: spec.frames, chunks: done.length,
+    quality: settings.quality, style: settings.style, samples: spec.samples, frames: spec.frames, chunks: done.length,
     poster_path: r.video.poster ? paths.poster : null, script_path: scriptPath,
     ...(job.input?.workspace_session ? { workspace_session: String(job.input.workspace_session).slice(0, 80) } : {}),
   };

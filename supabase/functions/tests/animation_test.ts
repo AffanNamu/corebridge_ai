@@ -23,12 +23,29 @@ const ARO: Endpoint = { provider: 'aro', kind: 'openai', baseUrl: 'https://aro.e
 const SCRIPT = 'import bpy\nbpy.ops.mesh.primitive_cube_add()\ncube = bpy.context.object\ncube.keyframe_insert("location", frame=1)\n';
 
 Deno.test('animation settings: length, rate, shape and quality from the request, then defaults; 1080p always', () => {
-  assertEquals(animationSettings({}, 'a 3D animation of a rocket'), { seconds: 8, fps: 24, aspect: '16:9', quality: 'standard' });
-  assertEquals(animationSettings({}, 'a 12 second vertical 3D clip at 30 fps, high quality'), { seconds: 12, fps: 30, aspect: '9:16', quality: 'high' });
+  assertEquals(animationSettings({}, 'a 3D animation of a rocket'), { seconds: 8, fps: 24, aspect: '16:9', quality: 'standard', style: 'realistic' });
+  assertEquals(animationSettings({}, 'a 12 second vertical 3D clip at 30 fps, high quality'), { seconds: 12, fps: 30, aspect: '9:16', quality: 'high', style: 'realistic' });
   assertEquals(animationSettings({ seconds: 90, aspect: '1:1' }).seconds, 20);
   assertEquals(animationSettings({ seconds: 1 }).seconds, 2);
-  assertEquals(animationSpec({ seconds: 10, fps: 30, aspect: '9:16', quality: 'standard' }), { frames: 300, fps: 30, width: 1080, height: 1920, samples: 8 });
-  assertEquals(animationSpec({ seconds: 10, fps: 24, aspect: '16:9', quality: 'high' }).samples, 16);
+  assertEquals(animationSpec({ seconds: 10, fps: 30, aspect: '9:16', quality: 'standard', style: 'cartoon' }), { frames: 300, fps: 30, width: 1080, height: 1920, samples: 8, style: 'cartoon' });
+  assertEquals(animationSpec({ seconds: 10, fps: 24, aspect: '16:9', quality: 'high', style: 'realistic' }).samples, 16);
+});
+
+Deno.test('animation looks: realistic by default, cartoon when the request says so; realistic renders slower', () => {
+  for (const t of ['a cartoon rocket launching from a tiny planet', 'cel-shaded 3D clip of a car', 'a cute low poly island', 'a kids 3D animation of a toy train']) {
+    assertEquals(animationSettings({}, t).style, 'cartoon', t);
+  }
+  for (const t of ['a realistic 3D video of a perfume bottle', 'a cinematic flythrough of a modern house', 'a 3D animation of a lighthouse']) {
+    assertEquals(animationSettings({}, t).style, 'realistic', t);
+  }
+  assertEquals(animationSettings({ style: 'cartoon' }, 'photorealistic watch').style, 'cartoon');
+  assertEquals(animationSettings({ style: 'oil painting' }, '').style, 'realistic');
+  // Measured: a glass bottle on marble with the realistic look took 36 s a frame at 1080p.
+  assert(Math.abs(secondsPerFrame(1920, 1080, 8, 'realistic') - 33) < 4);
+  const base = { seconds: 8, fps: 24 as const, aspect: '16:9' as const, quality: 'standard' as const };
+  assert(estimateMinutes({ ...base, style: 'realistic' }) > 2 * estimateMinutes({ ...base, style: 'cartoon' }));
+  // The longest realistic video still fits the 4-hour job deadline with two workers.
+  assert(estimateMinutes({ seconds: 20, fps: 30, aspect: '16:9', quality: 'standard', style: 'realistic' }) < 220);
 });
 
 Deno.test('animation chunks: cover every frame once, sized to fit a sandbox job; estimates match the measurements', () => {
@@ -41,19 +58,22 @@ Deno.test('animation chunks: cover every frame once, sized to fit a sandbox job;
   for (let i = 1; i < chunks.length; i++) assertEquals(chunks[i][0], chunks[i - 1][1] + 1);
   assertEquals(planChunks(30, 0.1), [[1, 30]]);
   assert(planChunks(600, 100).every(([a, b]) => b - a + 1 === 12), 'never fewer than 12 frames a chunk');
-  const ten = estimateMinutes({ seconds: 10, fps: 30, aspect: '16:9', quality: 'standard' });
-  assert(ten >= 15 && ten <= 25, `10 s at 30 fps takes about 15-25 minutes on two workers (got ${ten})`);
+  const ten = estimateMinutes({ seconds: 10, fps: 30, aspect: '16:9', quality: 'standard', style: 'cartoon' });
+  assert(ten >= 20 && ten <= 35, `a 10 s cartoon at 30 fps takes about 20-35 minutes on two workers (got ${ten})`);
 });
 
 Deno.test('animation script: found in the answer; the writer is told the rules and the frame count; fixes carry the error', () => {
   assertEquals(extractScript(`Here it is:\n\`\`\`python\n${SCRIPT}\`\`\`\nEnjoy!`), SCRIPT.trim());
   assertEquals(extractScript(SCRIPT), SCRIPT.trim());
   assertEquals(extractScript('I cannot do that.'), null);
-  for (const rule of ['EMPTY scene', 'ARO_FRAMES', 'TRACK_TO', 'No physics', 'Never model people', 'Do not change the render engine']) {
+  for (const rule of ['EMPTY scene', 'ARO_FRAMES', 'TRACK_TO', 'No physics', 'Never model people', 'Do not change the render engine',
+    'aro_look(', 'aro_hdri(', 'aro_pbr(', 'marble_black', 'aro_toon(', 'aro_outline(', 'aro_glass(']) {
     assertStringIncludes(ANIMATION_SYSTEM, rule);
   }
   const s = animationSettings({ seconds: 4 }, '');
   assertStringIncludes(animationPrompt('a lighthouse', s), 'ARO_FRAMES = 96');
+  assertStringIncludes(animationPrompt('a lighthouse', s), 'aro_look("realistic")');
+  assertStringIncludes(animationPrompt('a cartoon lighthouse', animationSettings({}, 'a cartoon lighthouse')), 'squash');
   const fix = animationPrompt('a lighthouse', s, { script: SCRIPT, problem: 'NameError: name foo is not defined' });
   assertStringIncludes(fix, 'NameError');
   assertStringIncludes(fix, 'primitive_cube_add');
@@ -66,6 +86,7 @@ Deno.test('animation engine: validates the request', () => {
   assertMatch(animationBlender.validate({ brief: 'a lighthouse at dusk', seconds: 45 })!, /between 2 and 20/);
   assertMatch(animationBlender.validate({ brief: 'a lighthouse at dusk', fps: 60 })!, /24 or 30/);
   assertMatch(animationBlender.validate({ brief: 'a lighthouse at dusk', aspect: '4:3' })!, /16:9/);
+  assertMatch(animationBlender.validate({ brief: 'a lighthouse at dusk', style: 'anime' })!, /realistic or cartoon/);
 });
 
 function fakeStorage(log: string[]): StorageApi {
@@ -162,19 +183,20 @@ Deno.test({ name: 'video.blender: shipped off until the new sandbox image is liv
 Deno.test({ name: 'video.blender: writes, previews, renders chunks (re-queuing unfinished frames), joins, saves the MP4', ...pg, fn: async () => {
   const db = await setup();
   const log: string[] = [];
-  // 2 s at 24 fps = 48 frames, one planned chunk; the first chunk only reaches frame 20, so 21-48 is queued again.
-  const job = (await submit(db, { brief: 'A 3D animation of a lighthouse on a rocky coast at dusk', seconds: 2 })).plan.jobs[0];
+  // A 2 s cartoon at 24 fps = 48 frames in chunks of 41 (about 10 s a frame); the first chunk only reaches frame 20, so
+  // 21-41 is queued again.
+  const job = (await submit(db, { brief: 'A cartoon 3D animation of a lighthouse on a rocky coast at dusk', seconds: 2 })).plan.jobs[0];
   const fetchImpl = world(log, { chunk: (start, end, n) => (n === 0 ? start + 19 : end) });
   assertEquals(await runJob(deps(db, fetchImpl, log)), 'completed');
   const steps = log.filter((l) => /^(write|preview|chunk|join)/.test(l));
-  assertEquals(steps, ['write', 'preview 48', 'chunk 1-48 1920x1080 s8', 'chunk 21-48 1920x1080 s8', 'join 2']);
+  assertEquals(steps, ['write', 'preview 48', 'chunk 1-41 1920x1080 s8', 'chunk 42-48 1920x1080 s8', 'chunk 21-41 1920x1080 s8', 'join 3']);
   const paths = animationPaths({ id: job.id, userId: 'u1' });
   assertStringIncludes(log.join('\n'), `sign aro-assets/${paths.video}`);
   assertStringIncludes(log.join('\n'), `sign aro-assets/${paths.poster}`);
   assertStringIncludes(log.join('\n'), `upload ${paths.script} text/x-python`);
   const removed = log.find((l) => l.startsWith('remove'))!;
   assertStringIncludes(removed, `${paths.preview}`);
-  assertEquals(removed.split(',').filter((p) => p.includes('/seg-')).length, 2);
+  assertEquals(removed.split(',').filter((p) => p.includes('/seg-')).length, 3);
 
   const done = await db.rpc<any>('aro_job_get', { p_user: 'u1', p_job: job.id });
   assertEquals(done.output.engine, 'ARO Animation 1.0');
@@ -182,7 +204,7 @@ Deno.test({ name: 'video.blender: writes, previews, renders chunks (re-queuing u
   assertEquals(asset.kind, 'video');
   const [row] = await db.sql<any>(`select storage_path, mime, meta from aro_asset_versions where asset_id = '${done.asset_id}'`);
   assertEquals([row.storage_path, row.mime], [paths.video, 'video/mp4']);
-  assertEquals([row.meta.renderer, row.meta.frames, row.meta.fps, row.meta.chunks], ['Blender 4.2 EEVEE', 48, 24, 2]);
+  assertEquals([row.meta.renderer, row.meta.frames, row.meta.fps, row.meta.chunks, row.meta.style], ['Blender 4.2 EEVEE', 48, 24, 3, 'cartoon']);
   assertEquals(row.meta.poster_path, paths.poster);
   assertEquals(row.meta.script_path, paths.script);
   assertEquals(row.meta.label, 'Made with ARO Animation (Blender EEVEE)');
@@ -218,28 +240,34 @@ Deno.test({ name: 'video.blender: a still scene is sent back once to add motion;
 Deno.test({ name: 'video.blender: a lost chunk is tried again, then the job fails naming the frames', ...pg, fn: async () => {
   const db = await setup();
   const log: string[] = [];
-  await submit(db, { script: SCRIPT, brief: 'Spinning cube', seconds: 2 });
+  await submit(db, { script: SCRIPT, brief: 'Spinning cube', seconds: 2, style: 'cartoon' });
   assertEquals(await runJob(deps(db, world(log, { chunk: (_s, e, n) => (n === 0 ? 'fail' : e) }), log)), 'completed');
-  assertEquals(log.filter((l) => l.startsWith('chunk')), ['chunk 1-48 1920x1080 s8', 'chunk 1-48 1920x1080 s8']);
+  assertEquals(log.filter((l) => l.startsWith('chunk')), ['chunk 1-41 1920x1080 s8', 'chunk 42-48 1920x1080 s8', 'chunk 1-41 1920x1080 s8']);
 
   const log2: string[] = [];
-  const job2 = (await submit(db, { script: SCRIPT, brief: 'Spinning cube', seconds: 2 })).plan.jobs[0];
+  const job2 = (await submit(db, { script: SCRIPT, brief: 'Spinning cube', seconds: 2, style: 'cartoon' })).plan.jobs[0];
   assertEquals(await runJob(deps(db, world(log2, { chunk: () => 'fail' }), log2), job2.id), 'failed');
-  assertEquals(log2.filter((l) => l.startsWith('chunk')).length, 3);
-  assertStringIncludes((await db.rpc<any>('aro_job_get', { p_user: 'u1', p_job: job2.id })).error_message, 'Frames 1-48');
+  const tries = log2.filter((l) => l.startsWith('chunk')).length;
+  assert(tries >= 3 && tries <= 6, `each chunk is tried at most 3 times (got ${tries})`);
+  assertMatch((await db.rpc<any>('aro_job_get', { p_user: 'u1', p_job: job2.id })).error_message, /Frames (1-41|42-48) could not be rendered/);
 } });
 
 Deno.test({ name: 'video.blender: two chunks render at once; segments are joined in frame order', ...pg, fn: async () => {
   const db = await setup();
   const log: string[] = [];
-  // 20 s at 30 fps high quality: 600 frames of ~10 s, 39-frame chunks.
-  await submit(db, { script: SCRIPT, brief: 'Spinning cube', seconds: 20, fps: 30, quality: 'high' });
+  // A 20 s cartoon at 30 fps, high quality: 600 frames of ~16 s, 24-frame chunks.
+  await submit(db, { script: SCRIPT, brief: 'Spinning cube', seconds: 20, fps: 30, quality: 'high', style: 'cartoon' });
   assertEquals(await runJob(deps(db, world(log), log)), 'completed');
   const chunks = log.filter((l) => l.startsWith('chunk'));
-  assertEquals(chunks.length, 16);
-  assertEquals(chunks.slice(0, 2), ['chunk 1-39 1920x1080 s16', 'chunk 40-78 1920x1080 s16']);
-  assertEquals(chunks.at(-1), 'chunk 586-600 1920x1080 s16');
-  assertEquals(log.find((l) => l.startsWith('join')), 'join 16');
+  assertEquals(chunks.length, 25);
+  assertEquals(chunks.slice(0, 2), ['chunk 1-24 1920x1080 s16', 'chunk 25-48 1920x1080 s16']);
+  assertEquals(chunks.at(-1), 'chunk 577-600 1920x1080 s16');
+  assertEquals(log.find((l) => l.startsWith('join')), 'join 25');
+  // The realistic look renders about 3 times slower, so its chunks are smaller (12 frames, the minimum).
+  const log3: string[] = [];
+  await submit(db, { script: SCRIPT, brief: 'Spinning cube', seconds: 2 });
+  assertEquals(await runJob(deps(db, world(log3), log3)), 'completed');
+  assertEquals(log3.filter((l) => l.startsWith('chunk')).slice(0, 2), ['chunk 1-12 1920x1080 s8', 'chunk 13-24 1920x1080 s8']);
 } });
 
 Deno.test('orchestrator: a 3D animation request becomes an ARO Animation job when Cloud Blender is on', () => {
@@ -251,4 +279,15 @@ Deno.test('orchestrator: a 3D animation request becomes an ARO Animation job whe
   assertEquals(proposePlan('Make a video about our new coffee shop opening', { animation3d: true })!.jobs[0].engine, 'video.motion');
   assertEquals(proposePlan('How do I make a 3D animation in Blender?', { animation3d: true }), null);
   assertStringIncludes(proposePlan('Make a 3D animation of a man dancing on a stage', { animation3d: true })!.notes.join(' '), 'people');
+  // A realistic or cartoon look without the word 3D goes to Blender too; the plan says which look it will get.
+  const real = proposePlan('Create a highly realistic video of a sports car driving along a coast road', { animation3d: true })!;
+  assertEquals(real.jobs[0].engine, 'video.blender');
+  assertStringIncludes(real.notes.join(' '), 'Look: realistic');
+  const toon = proposePlan('Make a cartoon animation of a rocket launching from a tiny planet', { animation3d: true })!;
+  assertEquals(toon.jobs[0].engine, 'video.blender');
+  assertStringIncludes(toon.notes.join(' '), 'Look: cartoon');
+  assert(real.intro.length > 0 && toon.intro !== real.intro, 'the realistic render takes longer');
+  // People can't be made in Blender: a realistic video of people stays with ARO Video.
+  assertEquals(proposePlan('Make a realistic video of a woman dancing in the rain', { animation3d: true })!.jobs[0].engine, 'video.motion');
+  assertEquals(proposePlan('Create a highly realistic video of a sports car', {})!.jobs[0].engine, 'video.motion');
 });

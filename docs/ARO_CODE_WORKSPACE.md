@@ -109,7 +109,9 @@ with its GLB (the main file: the in-app viewer uses it) and, when asked, more fi
 
 When the user wants a 3D animated video, ARO uses `cloud_blender_animation`. It first previews four frames in the chat,
 fixes the scene, then renders the full MP4 as a background `video.blender` job (Blender EEVEE, 1080p, 2-20 s). The
-video lands in the Library. See `docs/ARO_ANIMATION.md`.
+video lands in the Library. The tool's `style` is realistic (default) or cartoon, and every Blender script can call
+ARO's look kit (`aro_look`, `aro_hdri`, `aro_pbr`, `aro_glass`, `aro_toon`, `aro_outline`, ...: CC0 HDRIs and
+materials baked into the sandbox image). See `docs/ARO_ANIMATION.md`.
 
 ## ARO checks its own work (pictures for models that read images)
 

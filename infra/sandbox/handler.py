@@ -68,6 +68,7 @@ MAX_HTML_BYTES = 400_000
 FONTS_DIR = "/opt/aro-fonts"  # baked into the sandbox image (infra/sandbox/image/fonts.py)
 MAX_VIDEO_BYTES = 50 * 1024 * 1024
 BLENDER_VERSION = "4.2.23"
+ASSETS_DIR = os.environ.get("ARO_ASSETS_DIR", "/opt/aro-assets")  # CC0 HDRIs and materials (image/fetch_assets.py)
 BLENDER_DIR = "/opt/blender"  # baked into the sandbox image; downloaded (checksum-verified) on an older image
 BLENDER_URL = f"https://download.blender.org/release/Blender4.2/blender-{BLENDER_VERSION}-linux-x64.tar.xz"
 BLENDER_SHA256 = "bea0eb3146be13eae6225409a117b215184f41b7f79e799f97cb3abb8f6dc404"
@@ -636,6 +637,278 @@ def render_video(inp: dict, work: str, timeout: int, progress=None) -> dict:
             "video": {**facts, "bytes": size, "fps": fps, "poster": poster, "fonts": fonts}}
 
 
+KIT_SCRIPT = r"""
+# ARO look kit: one-line looks for scene scripts. It runs before the script, in the same globals.
+# Assets are CC0 (Poly Haven, ambientCG), baked into the image at ARO_ASSETS_DIR.
+import bpy, math, os
+from mathutils import Vector
+
+def _aro_names(sub, ext):
+    try:
+        return sorted(n[: -len(ext)] if ext else n for n in os.listdir(os.path.join(ARO_ASSETS_DIR, sub))
+                      if (n.endswith(ext) if ext else os.path.isdir(os.path.join(ARO_ASSETS_DIR, sub, n))))
+    except OSError:
+        return []
+
+ARO_HDRIS = _aro_names("hdri", ".hdr")
+ARO_MATERIALS = _aro_names("textures", "")
+
+def _aro_set(obj, attr, value):
+    try:
+        setattr(obj, attr, value)
+    except (AttributeError, TypeError, ValueError):
+        pass
+
+def _aro_assign(obj, mat):
+    if obj is not None and getattr(obj, "data", None) is not None and hasattr(obj.data, "materials"):
+        if obj.data.materials:
+            obj.data.materials[0] = mat
+        else:
+            obj.data.materials.append(mat)
+    return mat
+
+def aro_look(style="realistic"):
+    # "realistic": filmic colour (AgX), ray-traced reflections, ambient occlusion, soft shadows, motion blur.
+    # "cartoon": flat, bright colours (Standard view), no motion blur. Pair it with aro_toon and aro_outline.
+    sc, ee = bpy.context.scene, bpy.context.scene.eevee
+    if style == "cartoon":
+        sc.view_settings.view_transform = "Standard"
+        _aro_set(sc.view_settings, "look", "None")
+        _aro_set(ee, "use_gtao", False)
+        _aro_set(ee, "use_raytracing", False)
+        sc.render.use_motion_blur = False
+    else:
+        sc.view_settings.view_transform = "AgX"
+        _aro_set(sc.view_settings, "look", "AgX - Medium High Contrast")
+        _aro_set(ee, "use_raytracing", True)
+        _aro_set(ee.ray_tracing_options, "resolution_scale", "2")
+        _aro_set(ee, "use_gtao", True)
+        _aro_set(ee, "use_shadows", True)
+        _aro_set(ee, "shadow_ray_count", 2)
+        sc.render.use_motion_blur = True
+        sc.render.motion_blur_shutter = 0.5
+    return style
+
+def aro_hdri(name="studio", strength=1.0, rotation=0.0, background=None):
+    # Lights and reflects the whole scene with a real photographed sky or studio (see ARO_HDRIS: studio, day, sunset,
+    # night). background=None shows the HDRI behind the scene; an (r, g, b) colour shows that colour to the camera
+    # instead, while the HDRI still lights the scene (good for product shots).
+    path = os.path.join(ARO_ASSETS_DIR, "hdri", f"{name}.hdr")
+    if not os.path.isfile(path):
+        raise ValueError(f"No HDRI named {name!r}. Choose from: {', '.join(ARO_HDRIS) or 'none installed'}.")
+    w = bpy.data.worlds.new(f"ARO {name}")
+    w.use_nodes = True
+    n, l = w.node_tree.nodes, w.node_tree.links
+    env, mp, tc = n.new("ShaderNodeTexEnvironment"), n.new("ShaderNodeMapping"), n.new("ShaderNodeTexCoord")
+    env.image = bpy.data.images.load(path, check_existing=True)
+    mp.inputs["Rotation"].default_value[2] = math.radians(rotation)
+    l.new(tc.outputs["Generated"], mp.inputs["Vector"])
+    l.new(mp.outputs["Vector"], env.inputs["Vector"])
+    bg = n["Background"]
+    bg.inputs["Strength"].default_value = strength
+    l.new(env.outputs["Color"], bg.inputs["Color"])
+    if background is not None:
+        mix, lp, plain = n.new("ShaderNodeMixShader"), n.new("ShaderNodeLightPath"), n.new("ShaderNodeBackground")
+        plain.inputs["Color"].default_value = tuple(background)[:3] + (1.0,)
+        l.new(lp.outputs["Is Camera Ray"], mix.inputs["Fac"])
+        l.new(bg.outputs[0], mix.inputs[1])
+        l.new(plain.outputs[0], mix.inputs[2])
+        l.new(mix.outputs[0], n["World Output"].inputs["Surface"])
+    bpy.context.scene.world = w
+    return w
+
+def aro_pbr(obj, name, scale=1.0, tint=None, roughness=None, bump=0.6):
+    # A real material from photos (see ARO_MATERIALS: wood, marble_black, marble_white, concrete, rock, ground,
+    # brick, sand, metal_brushed, grass). Box-projected in object space, so no UV unwrapping is needed; scale is how
+    # many times the texture repeats per unit. tint multiplies the colour; roughness overrides the roughness map.
+    folder = os.path.join(ARO_ASSETS_DIR, "textures", name)
+    if not os.path.isdir(folder):
+        raise ValueError(f"No material named {name!r}. Choose from: {', '.join(ARO_MATERIALS) or 'none installed'}.")
+    m = bpy.data.materials.new(f"ARO {name}")
+    m.use_nodes = True
+    n, l = m.node_tree.nodes, m.node_tree.links
+    p = n["Principled BSDF"]
+    tc, mp = n.new("ShaderNodeTexCoord"), n.new("ShaderNodeMapping")
+    mp.inputs["Scale"].default_value = (scale, scale, scale)
+    l.new(tc.outputs["Object"], mp.inputs["Vector"])
+    def tex(kind, data):
+        t = n.new("ShaderNodeTexImage")
+        t.image = bpy.data.images.load(os.path.join(folder, f"{kind}.jpg"), check_existing=True)
+        if data:
+            t.image.colorspace_settings.name = "Non-Color"
+        t.projection, t.projection_blend = "BOX", 0.25
+        l.new(mp.outputs["Vector"], t.inputs["Vector"])
+        return t
+    color = tex("color", False).outputs["Color"]
+    if tint is not None:
+        mul = n.new("ShaderNodeMix")
+        mul.data_type, mul.blend_type = "RGBA", "MULTIPLY"
+        mul.inputs["Factor"].default_value = 1.0
+        mul.inputs[7].default_value = tuple(tint)[:3] + (1.0,)
+        l.new(color, mul.inputs[6])
+        color = mul.outputs[2]
+    l.new(color, p.inputs["Base Color"])
+    if roughness is None:
+        l.new(tex("roughness", True).outputs["Color"], p.inputs["Roughness"])
+    else:
+        p.inputs["Roughness"].default_value = roughness
+    nm = n.new("ShaderNodeNormalMap")
+    nm.inputs["Strength"].default_value = bump
+    l.new(tex("normal", True).outputs["Color"], nm.inputs["Color"])
+    l.new(nm.outputs["Normal"], p.inputs["Normal"])
+    if name.startswith("metal"):
+        p.inputs["Metallic"].default_value = 1.0
+    return _aro_assign(obj, m)
+
+def aro_paint(obj=None, color=(0.8, 0.8, 0.8), roughness=0.4, coat=0.0):
+    # Painted or plastic surface; coat > 0 adds a glossy clear coat (car paint, ceramics).
+    m = bpy.data.materials.new("ARO paint")
+    m.use_nodes = True
+    p = m.node_tree.nodes["Principled BSDF"]
+    p.inputs["Base Color"].default_value = tuple(color)[:3] + (1.0,)
+    p.inputs["Roughness"].default_value = roughness
+    p.inputs["Coat Weight"].default_value = coat
+    return _aro_assign(obj, m)
+
+def aro_metal(obj=None, color=(0.91, 0.92, 0.92), roughness=0.25):
+    # Polished or satin metal. Gold (1.0, 0.72, 0.32), copper (0.95, 0.55, 0.4), steel (0.91, 0.92, 0.92).
+    m = aro_paint(None, color, roughness)
+    m.name = "ARO metal"
+    m.node_tree.nodes["Principled BSDF"].inputs["Metallic"].default_value = 1.0
+    return _aro_assign(obj, m)
+
+def aro_glass(obj=None, tint=(0.97, 0.98, 1.0), reflect=0.12, roughness=0.02):
+    # Clear glass that shows what is behind it in EEVEE (bottles, windows, vases). Put coloured contents inside as
+    # a separate, slightly smaller object.
+    m = bpy.data.materials.new("ARO glass")
+    m.use_nodes = True
+    n, l = m.node_tree.nodes, m.node_tree.links
+    n.remove(n["Principled BSDF"])
+    tr, gl, fr, mx = (n.new("ShaderNodeBsdfTransparent"), n.new("ShaderNodeBsdfGlossy"), n.new("ShaderNodeLayerWeight"),
+                      n.new("ShaderNodeMixShader"))
+    tr.inputs["Color"].default_value = tuple(tint)[:3] + (1.0,)
+    gl.inputs["Roughness"].default_value = roughness
+    fr.inputs["Blend"].default_value = reflect
+    l.new(fr.outputs["Fresnel"], mx.inputs["Fac"])
+    l.new(tr.outputs[0], mx.inputs[1])
+    l.new(gl.outputs[0], mx.inputs[2])
+    l.new(mx.outputs[0], n["Material Output"].inputs["Surface"])
+    m.surface_render_method = "BLENDED"
+    m.use_backface_culling = False
+    return _aro_assign(obj, m)
+
+def aro_emit(obj=None, color=(1.0, 0.6, 0.2), strength=4.0):
+    # Something that glows: screens, lamps, neon, flames, lava.
+    m = bpy.data.materials.new("ARO glow")
+    m.use_nodes = True
+    n = m.node_tree.nodes
+    n.remove(n["Principled BSDF"])
+    e = n.new("ShaderNodeEmission")
+    e.inputs["Color"].default_value = tuple(color)[:3] + (1.0,)
+    e.inputs["Strength"].default_value = strength
+    m.node_tree.links.new(e.outputs[0], n["Material Output"].inputs["Surface"])
+    return _aro_assign(obj, m)
+
+def aro_toon(obj=None, color=(1.0, 1.0, 1.0), shade=0.55):
+    # Cartoon (cel) shading: flat colour with two hard shadow bands. Light it with one strong sun.
+    m = bpy.data.materials.new("ARO toon")
+    m.use_nodes = True
+    n, l = m.node_tree.nodes, m.node_tree.links
+    n.remove(n["Principled BSDF"])
+    d, s2r, ramp = n.new("ShaderNodeBsdfDiffuse"), n.new("ShaderNodeShaderToRGB"), n.new("ShaderNodeValToRGB")
+    ramp.color_ramp.interpolation = "CONSTANT"
+    e = ramp.color_ramp.elements
+    e[0].position, e[0].color = 0.0, (shade * 0.75,) * 3 + (1.0,)
+    e[1].position, e[1].color = 0.04, (shade,) * 3 + (1.0,)
+    e.new(0.16).color = (1.0, 1.0, 1.0, 1.0)
+    mul = n.new("ShaderNodeMix")
+    mul.data_type, mul.blend_type = "RGBA", "MULTIPLY"
+    mul.inputs["Factor"].default_value = 1.0
+    mul.inputs[7].default_value = tuple(color)[:3] + (1.0,)
+    em = n.new("ShaderNodeEmission")
+    l.new(d.outputs[0], s2r.inputs[0])
+    l.new(s2r.outputs["Color"], ramp.inputs["Fac"])
+    l.new(ramp.outputs["Color"], mul.inputs[6])
+    l.new(mul.outputs[2], em.inputs["Color"])
+    l.new(em.outputs[0], n["Material Output"].inputs["Surface"])
+    return _aro_assign(obj, m)
+
+def aro_outline(obj, width=0.04, color=(0.02, 0.015, 0.04)):
+    # Cartoon ink outline (an inside-out shell that only shows its back faces). width is in scene units.
+    if obj is None or obj.type != "MESH":
+        return None
+    if not obj.data.materials:
+        obj.data.materials.append(aro_paint(None))
+    ink = bpy.data.materials.get("ARO ink")
+    if ink is None:
+        ink = aro_emit(None, color, 1.0)
+        ink.name = "ARO ink"
+        ink.use_backface_culling = True
+    obj.data.materials.append(ink)
+    s = obj.modifiers.new("ARO outline", "SOLIDIFY")
+    scale = max(1e-3, sum(abs(v) for v in obj.scale) / 3)
+    s.thickness, s.offset, s.use_flip_normals, s.use_rim = width / scale, 1.0, True, False
+    s.material_offset = len(obj.data.materials) - 1
+    return s
+
+def aro_sky(bottom=(1.0, 0.55, 0.45), middle=(0.3, 0.18, 0.55), top=(0.05, 0.04, 0.18), stars=0.0):
+    # A painted gradient sky for cartoon scenes (horizon, middle, overhead); stars 0..1 adds stars overhead.
+    w = bpy.data.worlds.new("ARO sky")
+    w.use_nodes = True
+    n, l = w.node_tree.nodes, w.node_tree.links
+    tc, sep, ramp = n.new("ShaderNodeTexCoord"), n.new("ShaderNodeSeparateXYZ"), n.new("ShaderNodeValToRGB")
+    e = ramp.color_ramp.elements
+    e[0].position, e[0].color = 0.0, tuple(bottom)[:3] + (1.0,)
+    e[1].position, e[1].color = 0.35, tuple(middle)[:3] + (1.0,)
+    e.new(0.8).color = tuple(top)[:3] + (1.0,)
+    l.new(tc.outputs["Generated"], sep.inputs[0])
+    l.new(sep.outputs["Z"], ramp.inputs["Fac"])
+    color = ramp.outputs["Color"]
+    if stars > 0:
+        vor, lt, mask, add = n.new("ShaderNodeTexVoronoi"), n.new("ShaderNodeMath"), n.new("ShaderNodeMath"), n.new("ShaderNodeMix")
+        vor.inputs["Scale"].default_value = 60
+        lt.operation, mask.operation = "LESS_THAN", "MULTIPLY"
+        lt.inputs[1].default_value = 0.035
+        add.data_type, add.blend_type = "RGBA", "ADD"
+        add.inputs[7].default_value = (1.0, 1.0, 0.9, 1.0)
+        l.new(tc.outputs["Generated"], vor.inputs["Vector"])
+        l.new(vor.outputs["Distance"], lt.inputs[0])
+        l.new(lt.outputs[0], mask.inputs[0])
+        l.new(sep.outputs["Z"], mask.inputs[1])
+        mask2 = n.new("ShaderNodeMath")
+        mask2.operation = "MULTIPLY"
+        mask2.inputs[1].default_value = stars
+        l.new(mask.outputs[0], mask2.inputs[0])
+        l.new(mask2.outputs[0], add.inputs["Factor"])
+        l.new(color, add.inputs[6])
+        color = add.outputs[2]
+    l.new(color, n["Background"].inputs["Color"])
+    bpy.context.scene.world = w
+    return w
+
+def aro_bevel(obj, width=0.01, segments=3):
+    # Rounded edges catch highlights: real objects never have perfectly sharp corners.
+    b = obj.modifiers.new("ARO bevel", "BEVEL")
+    b.width, b.segments, b.limit_method = width, segments, "ANGLE"
+    return b
+
+def aro_studio_lights(target=(0.0, 0.0, 0.0), distance=3.0, power=1.0):
+    # Photo-studio lighting around target: a large warm key light, a cool rim light behind and a soft fill.
+    made = []
+    t = Vector(target)
+    for name, off, size, energy, color in (("Key", (-0.55, -0.5, 0.65), 1.4, 260, (1.0, 0.95, 0.88)),
+                                           ("Rim", (0.45, 0.55, 0.5), 0.8, 260, (0.85, 0.9, 1.0)),
+                                           ("Fill", (0.65, -0.45, 0.2), 1.5, 60, (1.0, 1.0, 1.0))):
+        light = bpy.data.lights.new(f"ARO {name}", "AREA")
+        light.size, light.energy, light.color = size * distance / 3, energy * power * (distance / 3) ** 2, color
+        o = bpy.data.objects.new(f"ARO {name}", light)
+        bpy.context.scene.collection.objects.link(o)
+        o.location = t + Vector(off).normalized() * distance
+        o.rotation_euler = (t - o.location).to_track_quat("-Z", "Y").to_euler()
+        made.append(o)
+    return made
+"""
+
 BLENDER_WRAPPER = r"""
 import bpy, json, os, sys, traceback
 from mathutils import Vector
@@ -654,10 +927,14 @@ if a.get("script"):
     import random
     random.seed(0)  # an animation is rendered in chunks, each in its own Blender: every chunk must build the same scene
     anim = a.get("anim") or {}
+    g = {"__name__": "__main__", "bpy": bpy, "ARO_FRAMES": int(anim.get("frames", 250)), "ARO_FPS": int(anim.get("fps", 24)),
+         "ARO_ASSETS_DIR": a.get("assets") or ""}
     try:
+        if a.get("kit"):
+            with open(a["kit"], encoding="utf-8") as f:
+                exec(compile(f.read(), "aro_kit.py", "exec"), g)  # aro_look, aro_hdri, aro_pbr, aro_toon, ...
         with open(a["script"], encoding="utf-8") as f:
-            exec(compile(f.read(), "scene.py", "exec"), {"__name__": "__main__", "bpy": bpy,
-                 "ARO_FRAMES": int(anim.get("frames", 250)), "ARO_FPS": int(anim.get("fps", 24))})
+            exec(compile(f.read(), "scene.py", "exec"), g)
     except SystemExit:
         raise
     except Exception:
@@ -952,6 +1229,8 @@ def render_blender(inp: dict, work: str, timeout: int, progress=None) -> dict:
             f.write(code)
     with open(f"{project}/aro_wrapper.py", "w", encoding="utf-8") as f:
         f.write(BLENDER_WRAPPER)
+    with open(f"{project}/aro_kit.py", "w", encoding="utf-8") as f:
+        f.write(KIT_SCRIPT)
     if source_url.startswith("https://"):
         _stage(progress, "downloading")
         try:
@@ -963,7 +1242,8 @@ def render_blender(inp: dict, work: str, timeout: int, progress=None) -> dict:
             "glb": f"{project}/model.glb" if glb_url.startswith("https://") else "",
             "png": f"{project}/preview.png" if render else "", "facts": f"{project}/facts.json", "samples": 24,
             "views": f"{project}/views.png" if render and str(inp.get("views_upload_url") or "").startswith("https://") else "",
-            "exports": {f: f"{project}/{MODEL_FORMATS[f][0]}" for f in formats}}
+            "exports": {f: f"{project}/{MODEL_FORMATS[f][0]}" for f in formats},
+            "kit": f"{project}/aro_kit.py", "assets": ASSETS_DIR}
     subprocess.run(["chown", "-R", f"{USER}:{USER}", work], check=True)
     _stage(progress, "building" if code.strip() else "converting")
     r = _run([f"{BLENDER_DIR}/blender", "-b", "--factory-startup", "-noaudio", "--python-exit-code", "4",
@@ -1054,6 +1334,8 @@ def render_animation(inp: dict, work: str, timeout: int, progress=None) -> dict:
         f.write(BLENDER_WRAPPER)
     with open(f"{project}/aro_animation.py", "w", encoding="utf-8") as f:
         f.write(ANIMATION_SCRIPT)
+    with open(f"{project}/aro_kit.py", "w", encoding="utf-8") as f:
+        f.write(KIT_SCRIPT)
     first = max(1, int(an.get("start") or 1))
     last = min(frames, int(an.get("end") or frames))
     # Stop rendering early enough to encode and upload what was done.
@@ -1061,7 +1343,8 @@ def render_animation(inp: dict, work: str, timeout: int, progress=None) -> dict:
     anim = {"frames": frames, "fps": fps, "width": width, "height": height, "samples": samples, "preview": preview,
             "start": first, "end": last, "deadline": started + timeout - reserve}
     args = {"script": f"{project}/scene.py", "facts": f"{project}/facts.json", "anim": anim,
-            "png": f"{project}/preview.png", "frames_dir": f"{project}/frames", "anim_script": f"{project}/aro_animation.py"}
+            "png": f"{project}/preview.png", "frames_dir": f"{project}/frames", "anim_script": f"{project}/aro_animation.py",
+            "kit": f"{project}/aro_kit.py", "assets": ASSETS_DIR}
     subprocess.run(["chown", "-R", f"{USER}:{USER}", work], check=True)
     _stage(progress, "building" if preview else "rendering")
     r = _run(_blender_cmd(project, args, True), project, max(30, int(timeout - (time.time() - started) - 10)),

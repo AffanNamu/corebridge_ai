@@ -12,6 +12,7 @@ import type { StorageApi } from '../_shared/storage.ts';
 import { deliveredFiles, formatUploadUrls, MODEL_FORMATS, type ModelFormat, parseFormats, signFiles } from '../_shared/model_files.ts';
 import {
   ANIMATION_SCRIPT_RULES,
+  ANIMATION_STYLE_GUIDE,
   animationSettings,
   type AnimationSettings,
   animationSpec,
@@ -62,6 +63,7 @@ export const CLOUD_ANIMATION_TOOL: ToolDefinition = {
       fps: { type: 'integer', enum: [24, 30], description: 'Frames per second (default 24).' },
       aspect: { type: 'string', enum: ['16:9', '9:16', '1:1'], description: '16:9 (default), 9:16 vertical or 1:1 square. 1080p.' },
       quality: { type: 'string', enum: ['standard', 'high'], description: 'standard (default) or high (about 70% slower).' },
+      style: { type: 'string', enum: ['realistic', 'cartoon'], description: 'The look the script makes: realistic (default; renders about 3 times slower than cartoon) or cartoon.' },
       render: { type: 'boolean', description: 'true: render the full video in the background (after a good preview).' },
     },
     required: ['title', 'script'],
@@ -155,7 +157,7 @@ export async function startAnimation(args: Record<string, unknown>, ctx: CloudCo
   const script = String(args.script ?? '');
   if (!script.trim()) return { content: 'Write the bpy script in "script".' };
   if (script.length > MAX_SCRIPT_CHARS) return { content: 'The script is too long; keep it under 200,000 characters.' };
-  const settings = animationSettings(args);
+  const settings = animationSettings(args, title);
   if (args.render === true) {
     const created = await ctx.db.rpc<{ plan?: { id: string; jobs?: { id: string }[] }; error?: string }>('aro_job_plan_create', {
       p_user: ctx.user,
@@ -208,7 +210,7 @@ async function finishPreview(outcome: SandboxOutcome, build: CloudBuild, ctx: Cl
       (a.moving ? 'Things move between frames. ' : 'Nothing moves between the first and last frame: animate the camera or objects. ') +
       (a.camera ? '' : 'The script made no camera, so ARO adds a slow orbit. ') +
       `When it looks right, call cloud_blender_animation again with render: true and the same script (about ${estimateMinutes(settings)} minutes for ` +
-      `${settings.seconds}s at ${settings.fps} fps, ${settings.aspect}).`,
+      `${settings.seconds}s at ${settings.fps} fps, ${settings.aspect}, ${settings.style}).`,
     ...(images.length ? { images } : {}),
   };
 }

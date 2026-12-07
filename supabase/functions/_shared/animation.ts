@@ -5,10 +5,15 @@
 // Measured on the sandbox's 4 vCPUs (a lighthouse scene: rocks, waves, sky, sun, a moving camera): about 6 s a frame at
 // 1920x1080 with 8 samples, 10 s with 16. One sandbox job may run 9 minutes, so a video is rendered in chunks of
 // frames (two at a time), each encoded to an MP4 segment, then joined without re-encoding (mode "join_video").
+// Scenes look realistic (real photographed lighting and materials, filmic colour) or cartoon (cel shading, ink
+// outlines, bright colours), from the request's wording. The sandbox gives every script ARO's look kit (aro_look,
+// aro_hdri, aro_pbr, aro_toon, aro_outline, ...: KIT_SCRIPT in handler.py) with CC0 HDRIs and materials baked into the
+// image, so even a small model can reach either look with a few calls.
 // Used by the video.blender job engine (aro-jobs/animation_engine.ts) and ARO Code's Workspace (aro-studio).
 
 export type AnimationAspect = '16:9' | '9:16' | '1:1';
 export type AnimationQuality = 'standard' | 'high';
+export type AnimationStyle = 'realistic' | 'cartoon';
 
 export const ANIMATION_ENGINE_NAME = 'ARO Animation 1.0';
 export const ANIMATION_LABEL = 'Made with ARO Animation (Blender EEVEE)';
@@ -16,6 +21,7 @@ export const MIN_ANIMATION_SECONDS = 2;
 export const MAX_ANIMATION_SECONDS = 20;
 export const ANIMATION_ASPECTS: AnimationAspect[] = ['16:9', '9:16', '1:1'];
 export const ANIMATION_FPS = [24, 30] as const;
+export const ANIMATION_STYLES: AnimationStyle[] = ['realistic', 'cartoon'];
 
 export const ANIMATION_SIZES: Record<AnimationAspect, { width: number; height: number }> = {
   '16:9': { width: 1920, height: 1080 },
@@ -37,17 +43,24 @@ export interface AnimationSettings {
   fps: 24 | 30;
   aspect: AnimationAspect;
   quality: AnimationQuality;
+  style: AnimationStyle;
 }
 
 export function animationSpec(s: AnimationSettings) {
   const { width, height } = ANIMATION_SIZES[s.aspect];
-  return { frames: Math.round(s.seconds * s.fps), fps: s.fps, width, height, samples: ANIMATION_SAMPLES[s.quality] };
+  return { frames: Math.round(s.seconds * s.fps), fps: s.fps, width, height, samples: ANIMATION_SAMPLES[s.quality], style: s.style };
 }
 
-/** Expected seconds per frame on the sandbox (fitted to the measurements above; real scenes vary, chunks adapt). */
-export function secondsPerFrame(width: number, height: number, samples: number): number {
+/** How much slower each look renders than the plain measured scene: realistic adds ray-traced reflections, soft
+ *  area-light shadows, depth of field, motion blur and see-through glass (a glass bottle on marble: 36 s a frame at
+ *  1080p); cartoon is flat colour with outlines. */
+export const STYLE_COST: Record<AnimationStyle, number> = { realistic: 5.5, cartoon: 1.6 };
+
+/** Expected seconds per frame on the sandbox (fitted to the measurements above, times the look's cost; real scenes
+ *  vary, chunks adapt). Without a style: the plain measured scene. */
+export function secondsPerFrame(width: number, height: number, samples: number, style?: AnimationStyle): number {
   const megapixels = (width * height) / 1e6;
-  return 1.8 + samples * (0.283 + 0.117 * megapixels);
+  return (1.8 + samples * (0.283 + 0.117 * megapixels)) * (style ? STYLE_COST[style] : 1);
 }
 
 /** The frame ranges to render, in order. Each chunk job stops early if its time runs short; the rest is re-queued. */
@@ -61,13 +74,21 @@ export function planChunks(frames: number, perFrame: number): [number, number][]
 /** About how long the render takes (minutes, rounded up) with two chunks at a time. */
 export function estimateMinutes(s: AnimationSettings): number {
   const spec = animationSpec(s);
-  const perFrame = secondsPerFrame(spec.width, spec.height, spec.samples);
+  const perFrame = secondsPerFrame(spec.width, spec.height, spec.samples, spec.style);
   const chunks = planChunks(spec.frames, perFrame).length;
   const seconds = (spec.frames * perFrame + chunks * 60) / Math.min(CHUNK_CONCURRENCY, chunks) + 90;
   return Math.max(2, Math.ceil(seconds / 60));
 }
 
-/** The settings a request asks for, else the defaults (8 s, 24 fps, 16:9, standard). */
+const CARTOON = /\b(cartoons?|cartoony|cartoonish|toon|cel[- ]?shaded|stylized|stylised|comic|kids?|children'?s|playful|cute|low[- ]?poly|claymation|anime[- ]style)\b/;
+
+/** realistic unless the request asks for a cartoon look. */
+export function animationStyle(input: Record<string, any>, brief = ''): AnimationStyle {
+  if (ANIMATION_STYLES.includes(input.style)) return input.style;
+  return CARTOON.test(brief.toLowerCase()) ? 'cartoon' : 'realistic';
+}
+
+/** The settings a request asks for, else the defaults (8 s, 24 fps, 16:9, standard, realistic). */
 export function animationSettings(input: Record<string, any>, brief = ''): AnimationSettings {
   const t = brief.toLowerCase();
   const asked = Number(input.seconds) || Number(/\b(\d{1,2})\s*-?\s*(?:seconds?|secs?|s)\b/.exec(t)?.[1]);
@@ -81,16 +102,36 @@ export function animationSettings(input: Record<string, any>, brief = ''): Anima
     ? '1:1'
     : '16:9';
   const quality: AnimationQuality = input.quality === 'high' || /\bhigh[- ]quality\b|\bbest quality\b/.test(t) ? 'high' : 'standard';
-  return { seconds, fps, aspect, quality };
+  return { seconds, fps, aspect, quality, style: animationStyle(input, brief) };
 }
+
+/** ARO's look kit, defined in every script (KIT_SCRIPT in infra/sandbox/handler.py). */
+export const ANIMATION_KIT = [
+  'aro_look("realistic" | "cartoon"): the colour and render look. Call it first.',
+  'aro_hdri(name, strength=1.0, rotation=0, background=None): real photographed lighting and reflections; name is studio, day, sunset or night. background=(r, g, b) shows that plain colour to the camera while the HDRI still lights the scene (product shots).',
+  'aro_pbr(obj, name, scale=1.0, tint=None, roughness=None): a real material from photos, no UVs needed; name is wood, marble_black, marble_white, concrete, rock, ground, brick, sand, metal_brushed or grass; scale = repeats per metre.',
+  'aro_paint(obj, color, roughness=0.4, coat=0.0) for paint, plastic and ceramics; aro_metal(obj, color, roughness=0.25) (gold is (1.0, 0.72, 0.32)); aro_glass(obj, tint) for clear glass (put coloured contents inside as a smaller object); aro_emit(obj, color, strength=4.0) for things that glow.',
+  'aro_toon(obj, color, shade=0.55): cartoon cel shading; aro_outline(obj, width=0.04): an ink outline; aro_sky(bottom, middle, top, stars=0.0): a painted gradient sky.',
+  'aro_bevel(obj, width=0.01): rounded edges; aro_studio_lights(target, distance=3.0): key, rim and fill area lights around a subject.',
+  'Each returns what it made (material, world, modifier or lights). obj may be None to only make the material; colours are (r, g, b) from 0 to 1.',
+];
+
+/** How to reach each look with the kit. */
+export const ANIMATION_STYLE_GUIDE: Record<AnimationStyle, string> = {
+  realistic:
+    'Look: REALISTIC, like a photograph or a film shot. Call aro_look("realistic"). Light with aro_hdri (studio for products and objects, day, sunset or night outdoors) plus one sun or aro_studio_lights. Give every surface a real material: aro_pbr for wood, stone, marble, concrete, brick, sand, ground, grass and brushed metal; aro_metal, aro_glass and aro_paint (coat for ceramics and car paint) for the rest. Bevel hard edges with aro_bevel. Real-world sizes in metres. A camera lens of 35 to 85 mm with depth of field focused on the subject (camera.data.dof), and a slow, steady camera move. Add detail where the camera looks: small objects, a textured ground, a background that is not empty.',
+  cartoon:
+    'Look: CARTOON, like an animated film. Call aro_look("cartoon"). Use aro_sky for the background (or a bright world colour). Give every object aro_toon with bright, saturated colours and aro_outline on the main objects. Light with one strong sun from the camera\'s side. Simple, rounded, chunky shapes. Lively motion: anticipation before a big move, squash before a jump and stretch while moving fast (scale keyframes), overshoot and settle, bouncy easing.',
+};
 
 /** What the script must do. Shared by the job engine's writer and ARO Code's Workspace prompt. */
 export const ANIMATION_SCRIPT_RULES = [
   'Write one complete Blender 4.2 Python (bpy) script. It starts from an EMPTY scene: create every object, material, light and the camera.',
   'The video is ARO_FRAMES frames long at ARO_FPS frames per second (both are already defined): animate frames 1 to ARO_FRAMES with keyframe_insert, drivers or modifiers.',
   'Make one continuous, smooth camera move unless the user asks for cuts: add a camera, set scene.camera, aim it with a TRACK_TO constraint at an empty, and keyframe the camera (or the empty). Without a camera ARO adds a slow orbit.',
-  'Light it: a sun or area lights plus a world colour or sky. Use Principled BSDF materials; emission for glowing parts. Avoid volumetrics (very slow without a GPU).',
-  'Do not change the render engine, resolution, frame range, fps or output path: ARO sets them (EEVEE, 1080p).',
+  'Use ARO\'s look kit (already defined, no import): ' + ANIMATION_KIT.join(' '),
+  'Light it: an HDRI or sky plus a sun or area lights. Avoid volumetrics (very slow without a GPU).',
+  'Do not change the render engine, resolution, frame range, fps or output path: ARO sets them (EEVEE, 1080p). aro_look sets the colour look.',
   'No physics or particle simulations (rigid body, cloth, fluid, particles): the video is rendered in chunks and simulations cannot be shared between them. Animate with keyframes, drivers, constraints and modifiers (Wave, Displace with an animated texture, Array).',
   'The same script must always build the same scene: random is seeded by ARO; do not use the time or other changing values.',
   'Use metres with the ground at z = 0. Keep it under about 300,000 faces. Only import bpy, bmesh, math, mathutils and random. Never read or write files or use the network.',
@@ -106,7 +147,7 @@ export const ANIMATION_SYSTEM =
 
 export function animationPrompt(brief: string, s: AnimationSettings, fix?: { script: string; problem: string }): string {
   const spec = animationSpec(s);
-  const head = `Request: ${brief}\n\nVideo: ${s.seconds} seconds at ${s.fps} fps (ARO_FRAMES = ${spec.frames}), ${s.aspect} (${spec.width}x${spec.height}).`;
+  const head = `Request: ${brief}\n\nVideo: ${s.seconds} seconds at ${s.fps} fps (ARO_FRAMES = ${spec.frames}), ${s.aspect} (${spec.width}x${spec.height}).\n\n${ANIMATION_STYLE_GUIDE[s.style]}`;
   if (!fix) return head;
   return `${head}\n\nYour last script did not work:\n${fix.problem.slice(-2_500)}\n\nThe script was:\n\`\`\`python\n${fix.script.slice(0, 60_000)}\n\`\`\`\n\nFix it and answer with the whole corrected script.`;
 }
