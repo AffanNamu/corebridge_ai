@@ -21,6 +21,10 @@ EXT = {"video/mp4": "mp4", "image/jpeg": "jpg", "model/gltf-binary": "glb", "ima
 
 
 def fake_put(url, path, content_type):
+    if url.endswith("/anim/sim"):  # a baked physics scene
+        shutil.copy(path, f"{OUT}/selftest-sim.blend")
+        uploads.append("blend")
+        return
     # Named after the link: .../views gives selftest-views.png
     anim = f"-anim-{url.rsplit('/', 1)[-1]}" if "/anim/" in url or "/voice/" in url else ""
     shutil.copy(path, f"{OUT}/selftest{'-views' if url.endswith('/views') else ''}{'-converted' if '/convert/' in url else ''}{anim}.{EXT.get(content_type, 'bin')}")
@@ -186,6 +190,44 @@ for name, code in (("realistic", REAL), ("cartoon", TOON)):
     print(name, json.dumps(r.get("animation")))
     if r.get("exit_code") != 0 or r.get("error") or not os.path.isfile(f"{OUT}/selftest-anim-kit-{name}.png"):
         problems.append(f"the {name} look kit failed: {str(r.get('error') or r.get('output'))[-800:]}")
+
+# Physics: a cloth falling on a box and a crate tumbling, in wind. The preview bakes the simulation and hands the
+# baked scene on; a chunk starting at frame 9 renders from it without simulating again.
+PHYS = """
+import bpy
+bpy.ops.mesh.primitive_plane_add(size=6)
+floor = bpy.context.object
+aro_collider(floor)
+aro_rigid(floor, kind="passive")
+bpy.ops.mesh.primitive_cube_add(size=0.8, location=(0, 0, 0.4))
+aro_collider(bpy.context.object)
+bpy.ops.mesh.primitive_plane_add(size=1.4, location=(0, 0, 1.3))
+aro_cloth(bpy.context.object, kind="cotton", cuts=12)
+bpy.ops.mesh.primitive_cube_add(size=0.3, location=(1.2, 0, 1.0), rotation=(0.4, 0.3, 0.2))
+aro_rigid(bpy.context.object, mass=1.0, shape="BOX")
+aro_wind(strength=4, location=(-2, 0, 1))
+"""
+pv = handler.run_job({"mode": "blender", "code": PHYS, "animation": {**A, "preview": True},
+                      "poster_upload_url": "https://upload.invalid/anim/phys-preview", "sim_upload_url": "https://upload.invalid/anim/sim",
+                      "timeout_seconds": 240})
+pa = pv.get("animation") or {}
+print("physics preview", json.dumps(pa))
+handler._download = lambda url, dest, limit=0: shutil.copy(f"{OUT}/selftest-sim.blend", dest)
+ch = handler.run_job({"mode": "blender", "code": PHYS, "animation": {**A, "start": 9, "end": 12, "sim_url": "https://download.invalid/sim"},
+                      "upload_url": "https://upload.invalid/anim/phys-seg", "timeout_seconds": 240})
+ca = ch.get("animation") or {}
+print("physics chunk", json.dumps(ca))
+problems += [
+    *([f"physics preview: {pa} {str(pv.get('error') or pv.get('output'))[-800:]}"]
+      if pv.get("exit_code") != 0 or not pa.get("physics") or not pa.get("sim_file") or not os.path.isfile(f"{OUT}/selftest-sim.blend") else []),
+    *([f"physics chunk: {ca} {str(ch.get('error') or ch.get('output'))[-800:]}"]
+      if ch.get("exit_code") != 0 or ca.get("last") != 12 or ca.get("sim_from_preview") is not True else []),
+]
+FLUID = PHYS + "\nbpy.ops.mesh.primitive_cube_add(size=1)\nbpy.context.object.modifiers.new('f', 'FLUID')\n"
+fl = handler.run_job({"mode": "blender", "code": FLUID, "animation": {**A, "preview": True},
+                      "poster_upload_url": "https://upload.invalid/anim/phys-fluid", "timeout_seconds": 120})
+if fl.get("exit_code") != 2 or "fluid, smoke and fire" not in str(fl.get("output")):
+    problems.append(f"a fluid simulation was not refused: {fl.get('exit_code')} {str(fl.get('output'))[-300:]}")
 
 # ARO Voice: speech in three languages, each watermarked and checked; the check itself on a marked and an unmarked
 # file; and a voice-over put on the video rendered above.

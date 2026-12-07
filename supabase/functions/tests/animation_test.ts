@@ -66,7 +66,7 @@ Deno.test('animation script: found in the answer; the writer is told the rules a
   assertEquals(extractScript(`Here it is:\n\`\`\`python\n${SCRIPT}\`\`\`\nEnjoy!`), SCRIPT.trim());
   assertEquals(extractScript(SCRIPT), SCRIPT.trim());
   assertEquals(extractScript('I cannot do that.'), null);
-  for (const rule of ['EMPTY scene', 'ARO_FRAMES', 'TRACK_TO', 'No physics', 'Never model people', 'Do not change the render engine',
+  for (const rule of ['EMPTY scene', 'ARO_FRAMES', 'TRACK_TO', 'aro_cloth(', 'aro_rigid(', 'aro_wind(', 'No fluid, smoke, fire', 'Never model people', 'Do not change the render engine',
     'aro_look(', 'aro_hdri(', 'aro_pbr(', 'marble_black', 'aro_toon(', 'aro_outline(', 'aro_glass(']) {
     assertStringIncludes(ANIMATION_SYSTEM, rule);
   }
@@ -318,4 +318,41 @@ Deno.test({ name: 'video.blender: a request for narration gets a voice-over scri
   assertEquals(joins[0].voiceover, { text: 'Ready for liftoff? Next stop: the stars!', voice: 'af_heart' });
   const asset = (await db.sql<any>(`select v.meta from aro_asset_versions v join aro_assets a on a.id = v.asset_id where a.user_id = 'u1' order by v.created_at desc limit 1`))[0];
   assert(asset, `job ${job.id} saved its video`);
+} });
+
+Deno.test({ name: 'video.blender: a scene with physics is baked once by the preview and every chunk renders that bake', ...pg, fn: async () => {
+  const db = await setup();
+  const log: string[] = [];
+  const inputs: any[] = [];
+  const base = world(log, { previews: [{ physics: true, simulation_seconds: 12.5, sim_file: true, sim_bytes: 3_000_000 }] });
+  const fetchImpl = (async (input: string | URL | Request, init?: RequestInit) => {
+    if (String(input).endsWith('/run')) inputs.push(JSON.parse(String(init?.body)).input);
+    return base(input, init);
+  }) as typeof fetch;
+  const job = (await submit(db, { brief: 'A cartoon 3D animation of a red tablecloth falling onto a table', seconds: 2 })).plan.jobs[0];
+  assertEquals(await runJob(deps(db, fetchImpl, log)), 'completed');
+  const paths = animationPaths({ id: job.id, userId: 'u1' });
+  const preview = inputs.find((i) => i.animation?.preview);
+  assertStringIncludes(preview.sim_upload_url, paths.sim);
+  const chunks = inputs.filter((i) => i.mode === 'blender' && !i.animation?.preview);
+  assert(chunks.length >= 1);
+  for (const c of chunks) assertStringIncludes(c.animation.sim_url, paths.sim);
+  assertStringIncludes(log.find((l) => l.startsWith('remove'))!, paths.sim);
+  const done = await db.rpc<any>('aro_job_get', { p_user: 'u1', p_job: job.id });
+  const [row] = await db.sql<any>(`select meta from aro_asset_versions where asset_id = '${done.asset_id}'`);
+  assertEquals(row.meta.physics, { simulated: true, shared_bake: true, bake_seconds: 12.5 });
+} });
+
+Deno.test({ name: 'video.blender: without physics no baked scene is passed to the chunks', ...pg, fn: async () => {
+  const db = await setup();
+  const log: string[] = [];
+  const inputs: any[] = [];
+  const base = world(log);
+  const fetchImpl = (async (input: string | URL | Request, init?: RequestInit) => {
+    if (String(input).endsWith('/run')) inputs.push(JSON.parse(String(init?.body)).input);
+    return base(input, init);
+  }) as typeof fetch;
+  await submit(db, { brief: 'A cartoon 3D animation of a lighthouse', seconds: 2 });
+  assertEquals(await runJob(deps(db, fetchImpl, log)), 'completed');
+  for (const c of inputs.filter((i) => i.mode === 'blender' && !i.animation?.preview)) assertEquals(c.animation.sim_url, undefined);
 } });

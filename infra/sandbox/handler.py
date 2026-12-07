@@ -1284,6 +1284,137 @@ def aro_studio_lights(target=(0.0, 0.0, 0.0), distance=3.0, power=1.0):
         o.rotation_euler = (t - o.location).to_track_quat("-Z", "Y").to_euler()
         made.append(o)
     return made
+
+# ---- Physics (simulated by Blender on the CPU; ARO steps every frame from 1, so every render chunk agrees) ----
+ARO_CLOTH = {  # mass (kg), stiffness (tension/compression, shear, bending), air damping
+    "silk": (0.15, 5, 2, 0.05, 1.0), "cotton": (0.3, 15, 5, 0.5, 1.0), "linen": (0.4, 20, 8, 1.5, 1.0),
+    "denim": (1.0, 40, 40, 10, 1.0), "leather": (0.4, 80, 80, 150, 1.0), "rubber": (3.0, 15, 15, 25, 1.0),
+    "flag": (0.2, 15, 5, 0.3, 2.0), "canvas": (0.6, 30, 20, 5, 1.0)}
+
+def _aro_detail(obj, cuts):
+    # Cloth needs vertices to bend: a 4-corner plane would stay flat. Subdivides a simple mesh to about cuts x cuts.
+    import bmesh
+    if obj.type != "MESH" or len(obj.data.vertices) >= 200:
+        return
+    bm = bmesh.new()
+    bm.from_mesh(obj.data)
+    bmesh.ops.subdivide_edges(bm, edges=bm.edges[:], cuts=max(1, int(cuts)), use_grid_fill=True)
+    bm.to_mesh(obj.data)
+    bm.free()
+
+def _aro_side_group(obj, side):
+    # A vertex group with the vertices on one side of the object, in its own axes: "top", "bottom", "left", "right"
+    # or "corners". For a plane lying flat, "top" is its far edge (+Y), so a flat banner can hang from it.
+    vs = obj.data.vertices
+    if not vs or side not in ("top", "bottom", "left", "right", "corners"):
+        return None
+    lo = [min(v.co[i] for v in vs) for i in range(3)]
+    hi = [max(v.co[i] for v in vs) for i in range(3)]
+    tol = [max((hi[i] - lo[i]) * 0.01, 1e-5) for i in range(3)]
+    up = 1 if hi[2] - lo[2] < 1e-4 else 2
+    near = lambda c, i, end: c[i] >= hi[i] - tol[i] if end else c[i] <= lo[i] + tol[i]
+    test = {"top": lambda c: near(c, up, True), "bottom": lambda c: near(c, up, False),
+            "left": lambda c: near(c, 0, False), "right": lambda c: near(c, 0, True),
+            "corners": lambda c: (near(c, 0, False) or near(c, 0, True)) and (near(c, 1, False) or near(c, 1, True))}[side]
+    g = obj.vertex_groups.new(name=f"ARO pin {side}")
+    g.add([v.index for v in vs if test(v.co)], 1.0, "REPLACE")
+    return g
+
+def aro_cloth(obj, kind="cotton", pin=None, cuts=24, smooth=True, self_collision=False):
+    # Makes obj a cloth: kind is silk, cotton, linen, denim, leather, rubber, flag or canvas. pin holds one side still
+    # ("top" for a curtain or banner, "left" for a flag on its pole, "corners" for a hammock). It falls, drapes and
+    # flutters by itself; give it something to land on (aro_collider) and wind (aro_wind). Keep it under ~3000 vertices.
+    _aro_detail(obj, cuts)
+    m = obj.modifiers.new("ARO cloth", "CLOTH")
+    st = m.settings
+    mass, stretch, shear, bend, air = ARO_CLOTH.get(kind, ARO_CLOTH["cotton"])
+    st.quality, st.mass, st.air_damping = 6, mass, air
+    st.tension_stiffness = st.compression_stiffness = stretch
+    st.shear_stiffness, st.bending_stiffness = shear, bend
+    m.collision_settings.use_collision = True
+    m.collision_settings.distance_min = 0.006
+    m.collision_settings.use_self_collision = bool(self_collision)
+    st.effector_weights.wind = 40.0  # cloth catches the wind strongly; see aro_wind
+    g = _aro_side_group(obj, pin)
+    if g is not None:
+        st.vertex_group_mass = g.name
+    if smooth:
+        sub = obj.modifiers.new("ARO smooth", "SUBSURF")
+        sub.levels = sub.render_levels = 1
+        for p in obj.data.polygons:
+            p.use_smooth = True
+    return m
+
+def aro_collider(obj, friction=5.0, thickness=0.01):
+    # Cloth and soft bodies bump into obj instead of passing through it (floors, tables, furniture, rocks).
+    m = obj.modifiers.new("ARO collision", "COLLISION")
+    obj.collision.cloth_friction = friction
+    obj.collision.thickness_outer = thickness
+    return m
+
+def _aro_rigid_world():
+    sc = bpy.context.scene
+    if sc.rigidbody_world is None:
+        with bpy.context.temp_override(scene=sc):
+            bpy.ops.rigidbody.world_add()
+    w = sc.rigidbody_world
+    if w.collection is None:
+        w.collection = bpy.data.collections.new("ARO rigid bodies")
+    w.substeps_per_frame, w.solver_iterations = 10, 10
+    w.effector_weights.wind = 0.02  # wind nudges solid objects a little; it is mostly for cloth
+    return w
+
+def aro_rigid(obj, kind="active", mass=1.0, bounce=0.3, friction=0.5, shape="CONVEX_HULL"):
+    # Real gravity and collisions: "active" objects fall, bounce, tumble and knock each other over; "passive" ones
+    # (floor, ramp, table) stay put but are solid. shape: BOX, SPHERE, CYLINDER, CONVEX_HULL, or MESH (exact, slower).
+    # An active object can also be keyframed first (set obj.rigid_body.kinematic = True while it is held).
+    w = _aro_rigid_world()
+    if obj.name not in w.collection.objects:
+        w.collection.objects.link(obj)
+    rb = obj.rigid_body
+    rb.type = "PASSIVE" if kind == "passive" else "ACTIVE"
+    rb.mass, rb.restitution, rb.friction, rb.collision_shape = mass, bounce, friction, shape
+    rb.collision_margin = 0.002
+    rb.use_margin = True
+    return rb
+
+ARO_SOFT = {  # mass, stretch, bending, inner air pressure, internal springs (jelly stays filled)
+    "squishy": (0.4, 15, 2, 6.0, False), "balloon": (0.05, 8, 0.2, 3.0, False), "jelly": (0.8, 4, 0.5, 2.0, True)}
+
+def aro_soft(obj, kind="squishy", cuts=0):
+    # A soft object that keeps its volume: a closed cloth skin filled with air (Blender's pressure cloth). "squishy" is
+    # a rubber ball that lands, squashes and bounces; "balloon" is light and floppy; "jelly" wobbles and sags. obj must
+    # be a closed mesh (a sphere, a cube, a blob), ideally 300 to 2000 vertices. Pair it with aro_collider surfaces.
+    if cuts:
+        _aro_detail(obj, cuts)
+    m = obj.modifiers.new("ARO soft body", "CLOTH")
+    st = m.settings
+    mass, stretch, bend, pressure, inner = ARO_SOFT.get(kind, ARO_SOFT["squishy"])
+    st.quality, st.mass, st.air_damping = 6, mass, 1.0
+    st.tension_stiffness = st.compression_stiffness = st.shear_stiffness = stretch
+    st.bending_stiffness = bend
+    st.use_pressure, st.uniform_pressure_force = True, pressure
+    st.use_internal_springs = inner
+    st.effector_weights.wind = 15.0
+    m.collision_settings.use_collision = True
+    m.collision_settings.distance_min = 0.008
+    for p in getattr(obj.data, "polygons", []):
+        p.use_smooth = True
+    return m
+
+def aro_wind(strength=5.0, direction=(1.0, 0.3, 0.0), noise=0.6, location=(0.0, 0.0, 1.0)):
+    # Wind with gusts along direction, strength 1 (light breeze) to 10 (storm): flags wave, curtains billow, cloth
+    # flutters as it falls. Cloth only feels the part of the wind that hits its face, so for a flag aim the wind along
+    # the flag with a slight angle across it (the default direction does that for a flag in the XZ plane).
+    sc = bpy.context.scene
+    with bpy.context.temp_override(scene=sc, view_layer=bpy.context.view_layer):
+        bpy.ops.object.effector_add(type="WIND", location=location)
+    o = bpy.context.view_layer.objects.active
+    o.name = "ARO wind"
+    o.rotation_euler = Vector(direction).to_track_quat("Z", "Y").to_euler()
+    o.field.strength, o.field.noise, o.field.flow = max(0.0, min(float(strength), 10.0)) * 40.0, noise, 0.0
+    o.field.seed = 7  # Blender seeds the gusts from the clock: a fixed seed makes every render chunk see the same wind
+    return o
 """
 
 BLENDER_WRAPPER = r"""
@@ -1300,7 +1431,16 @@ if a.get("source"):
         traceback.print_exc()
         print("ARO: the model could not be opened.")
         sys.exit(5)
-if a.get("script"):
+if a.get("sim_blend"):
+    # A render chunk of a scene with physics: the preview's baked scene (same objects, the simulation already in it),
+    # so every chunk shows exactly the same motion and nothing is simulated again.
+    try:
+        bpy.ops.wm.open_mainfile(filepath=a["sim_blend"], load_ui=False)
+    except Exception:
+        traceback.print_exc()
+        print("ARO: the baked scene could not be opened.")
+        sys.exit(5)
+elif a.get("script"):
     import random
     random.seed(0)  # an animation is rendered in chunks, each in its own Blender: every chunk must build the same scene
     anim = a.get("anim") or {}
@@ -1478,9 +1618,10 @@ print("ARO: exported", json.dumps(facts))
 # frames at the start, a third, two thirds and the end, as one 2x2 sheet) or a range of frames, stopping before
 # `deadline` so the frames done so far can still be encoded and uploaded; the caller asks for the rest in another job.
 ANIMATION_SCRIPT = r"""
-import time
+import sys, time, traceback
 import numpy as np
 an = a["anim"]
+SIM_BUDGET = float(an.get("sim_budget", 150))  # seconds of simulation allowed for the whole video
 total, fps = max(1, int(an["frames"])), int(an.get("fps", 24))
 scene.render.fps, scene.render.fps_base = fps, 1.0
 scene.frame_start, scene.frame_end = 1, total
@@ -1519,11 +1660,65 @@ if scene.world is None:
     scene.world.use_nodes = True
     scene.world.node_tree.nodes["Background"].inputs[0].default_value = (0.32, 0.34, 0.38, 1.0)
 
+# Physics (cloth, soft bodies, rigid bodies, particles). Blender simulates a frame only right after the one before it,
+# and rendering (motion blur samples in-between moments) would disturb a live simulation. So ARO bakes every simulation
+# into Blender's cache from frame 1 before it renders anything: the preview bakes the whole video, a chunk bakes up to
+# its last frame. Baking is deterministic (same image, same script, same frames), so all chunks agree where they meet.
+SIM_TYPES = ("CLOTH", "SOFT_BODY", "PARTICLE_SYSTEM", "DYNAMIC_PAINT")
+if any(m.type == "FLUID" for o in scene.objects for m in getattr(o, "modifiers", [])):
+    print("ARO: fluid, smoke and fire simulations are not supported (they need hours of baking). Use cloth "
+          "(aro_cloth), rigid bodies (aro_rigid), soft bodies (aro_soft) or wind (aro_wind), or fake the effect "
+          "with animated shapes and materials.")
+    sys.exit(2)
+rbw = scene.rigidbody_world
+rigid = rbw is not None and rbw.enabled and rbw.collection is not None and len(rbw.collection.objects) > 0
+caches = [m.point_cache for o in scene.objects for m in getattr(o, "modifiers", [])
+          if m.type in ("CLOTH", "SOFT_BODY") and getattr(m, "point_cache", None) is not None]
+caches += [p.point_cache for o in scene.objects for p in getattr(o, "particle_systems", [])]
+if rigid:
+    caches.append(rbw.point_cache)
+physics = rigid or any(m.type in SIM_TYPES for o in scene.objects for m in getattr(o, "modifiers", []))
+sim_seconds, sim_saved = 0.0, False
+from_preview = physics and bool(caches) and all(pc.is_baked for pc in caches)  # opened from the preview's sim.blend
+if physics and not from_preview:
+    upto = total if an.get("preview") else min(total, int(an["end"]))
+    if an.get("preview"):
+        # A quick trial on the first second, so a far too heavy scene is sent back with advice instead of timing out.
+        trial = min(total, 12)
+        for pc in caches:
+            pc.frame_start, pc.frame_end = 1, trial
+        t0 = time.time()
+        with bpy.context.temp_override(scene=scene):
+            bpy.ops.ptcache.bake_all(bake=True)
+        per = (time.time() - t0) / trial
+        if per * total > SIM_BUDGET:
+            print(f"ARO: the simulation is too slow: about {per:.2f} s a frame, {per * total:.0f} s for {total} "
+                  f"frames (the limit is {SIM_BUDGET:.0f} s). Use fewer cloth vertices (cuts=16 or less, under about "
+                  "2000 vertices), fewer rigid bodies (under about 60), simple collision shapes (BOX, SPHERE, "
+                  "CONVEX_HULL, not MESH) and no self-collision.")
+            sys.exit(2)
+        with bpy.context.temp_override(scene=scene):
+            bpy.ops.ptcache.free_bake_all()
+    for pc in caches:
+        pc.frame_start, pc.frame_end = 1, upto
+    t0 = time.time()
+    with bpy.context.temp_override(scene=scene):
+        bpy.ops.ptcache.bake_all(bake=True)
+    sim_seconds = time.time() - t0
+    if an.get("preview") and a.get("sim_out"):
+        # The baked scene (simulation kept inside the file) for the render chunks; ARO's camera and light are in it.
+        try:
+            bpy.ops.wm.save_as_mainfile(filepath=a["sim_out"], compress=True, copy=True)
+            sim_saved = True
+        except Exception:
+            traceback.print_exc()
+
 def poses(frame):
     scene.frame_set(frame)
     return [tuple(round(v, 4) for row in o.matrix_world for v in row) for o in scene.objects]
 keyframes = [1, max(1, round(total / 3)), max(1, round(2 * total / 3)), total]
-moving = len({tuple(poses(f)) for f in keyframes}) > 1 or any(
+# With physics, things move by themselves (and jumping to the check frames would undo the simulation in a chunk).
+moving = physics or len({tuple(poses(f)) for f in keyframes}) > 1 or any(
     getattr(d, "animation_data", None) is not None and d.animation_data.action is not None
     for d in [*bpy.data.materials, *bpy.data.lights, *bpy.data.worlds, *bpy.data.shape_keys, *bpy.data.node_groups]) or any(
     m.type in ("WAVE", "OCEAN") for o in scene.objects for m in getattr(o, "modifiers", []))
@@ -1534,7 +1729,9 @@ scene.render.resolution_percentage = 100
 scene.render.image_settings.file_format = "PNG"
 scene.render.image_settings.color_mode = "RGB"
 w, h = int(an["width"]), int(an["height"])
-facts = {"frames": total, "fps": fps, "moving": bool(moving), "camera": not made_camera, "objects": len(solids)}
+facts = {"frames": total, "fps": fps, "moving": bool(moving), "camera": not made_camera, "objects": len(solids),
+         "physics": bool(physics), "simulation_seconds": round(sim_seconds, 1), "sim_saved": sim_saved,
+         "sim_from_preview": bool(from_preview)}
 if an.get("preview"):
     # Four small frames as a 2x2 sheet: start and a third (top row), two thirds and the end (bottom row).
     tw = 480
@@ -1671,6 +1868,7 @@ def render_blender(inp: dict, work: str, timeout: int, progress=None) -> dict:
 
 ANIMATION_SIZES = {(1920, 1080), (1080, 1920), (1080, 1080), (1280, 720), (720, 1280), (720, 720)}
 MAX_ANIMATION_FRAMES = 60 * 30
+MAX_SIM_BYTES = 45 * 1024 * 1024  # a baked physics scene handed from the preview to the chunks (Storage allows 50 MB)
 
 
 def _blender_cmd(project: str, args: dict, display: bool) -> list:
@@ -1719,9 +1917,20 @@ def render_animation(inp: dict, work: str, timeout: int, progress=None) -> dict:
     reserve = 25 + (last - first + 1) * 0.15
     anim = {"frames": frames, "fps": fps, "width": width, "height": height, "samples": samples, "preview": preview,
             "start": first, "end": last, "deadline": started + timeout - reserve}
+    sim_link = str(inp.get("sim_upload_url") or "") if preview else ""
+    sim_url = "" if preview else str(an.get("sim_url") or "")
+    if sim_url.startswith("https://"):
+        try:
+            _download(sim_url, f"{project}/sim.blend", limit=MAX_SIM_BYTES)
+        except Exception as e:  # noqa: BLE001  (the chunk simulates again instead)
+            print(f"ARO: the baked scene could not be downloaded ({type(e).__name__}); simulating again.")
     args = {"script": f"{project}/scene.py", "facts": f"{project}/facts.json", "anim": anim,
             "png": f"{project}/preview.png", "frames_dir": f"{project}/frames", "anim_script": f"{project}/aro_animation.py",
             "kit": f"{project}/aro_kit.py", "assets": ASSETS_DIR}
+    if sim_link.startswith("https://"):
+        args["sim_out"] = f"{project}/sim.blend"
+    elif os.path.isfile(f"{project}/sim.blend"):
+        args["sim_blend"] = f"{project}/sim.blend"
     subprocess.run(["chown", "-R", f"{USER}:{USER}", work], check=True)
     _stage(progress, "building" if preview else "rendering")
     r = _run(_blender_cmd(project, args, True), project, max(30, int(timeout - (time.time() - started) - 10)),
@@ -1737,10 +1946,22 @@ def render_animation(inp: dict, work: str, timeout: int, progress=None) -> dict:
             return {**r, "exit_code": r["exit_code"] or 1, "output": f"{why.get(r['exit_code'], 'Blender did not finish.')}\n{r['output']}"}
         _stage(progress, "uploading")
         _put(link, args["png"], "image/png")
+        sim = args.get("sim_out")
+        if facts.get("sim_saved") and sim and os.path.isfile(sim):
+            if os.path.getsize(sim) <= MAX_SIM_BYTES:
+                try:
+                    _put(sim_link, sim, "application/octet-stream")
+                    facts["sim_file"] = True
+                except Exception as e:  # noqa: BLE001  (the chunks simulate again instead)
+                    facts["sim_file"], facts["sim_error"] = False, type(e).__name__
+                facts["sim_bytes"] = os.path.getsize(sim)
+            else:
+                facts["sim_file"] = False  # too large to store: each chunk simulates again (may not match exactly)
+                facts["sim_bytes"] = os.path.getsize(sim)
         return {**r, "output": _clip(f"Previewed frames {facts.get('preview_frames')}.\n{r['output']}"),
                 "animation": {**facts, "preview": True, "width": width, "height": height, "version": BLENDER_VERSION}}
-    if r["exit_code"] in (2, 3):
-        why = "The script stopped with an error." if r["exit_code"] == 2 else "The script made no objects."
+    if r["exit_code"] in (2, 3, 5):
+        why = {2: "The script stopped with an error.", 3: "The script made no objects.", 5: "The baked scene could not be opened."}[r["exit_code"]]
         return {**r, "output": f"{why}\n{r['output']}"}
     # The frames on disk in order from `first` (Blender may have been stopped by the time limit after some frames).
     done = first - 1
@@ -1766,6 +1987,8 @@ def render_animation(inp: dict, work: str, timeout: int, progress=None) -> dict:
     return {**r, "exit_code": 0, "output": _clip(f"Rendered frames {first}-{done} of {frames} ({size} bytes).\n{r['output']}"),
             "animation": {"first": first, "last": done, "frames": frames, "fps": fps, "width": width, "height": height,
                           "bytes": size, "seconds_per_frame": facts.get("seconds_per_frame"), "moving": facts.get("moving"),
+                          "physics": facts.get("physics"), "simulation_seconds": facts.get("simulation_seconds"),
+                          "sim_from_preview": facts.get("sim_from_preview"),
                           "version": BLENDER_VERSION}}
 
 

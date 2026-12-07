@@ -196,7 +196,7 @@ export function proposePlan(text: string, opts: { animation3d?: boolean; voice?:
           : 'Look: realistic (real photographed lighting and materials, depth of field). Say "cartoon" for a cartoon look.',
         ...(PEOPLE.test(t) ? ['ARO Animation does not make people or characters: the video shows the places, objects and motion instead.'] : []),
         ...voiceNotes(t, opts.voice),
-        `${wantsVoiceover(t) && opts.voice ? 'No music or sound effects yet' : 'No sound yet'}. Up to 20 seconds; physics simulations (smoke, water splashes, cloth) are not available yet.`,
+        `${wantsVoiceover(t) && opts.voice ? 'No music or sound effects yet' : 'No sound yet'}. Up to 20 seconds. Real physics works for cloth, falling and bouncing objects and wind; water, smoke and fire are not available yet.`,
       ],
       jobs: [{ engine: 'video.blender', title: 'Design and render the 3D animation', input: { brief: t } }],
       intro: `On it: I'm building your 3D animation in Blender now. Rendering takes about ${minutes} minutes; you can keep chatting or leave the app, and it will be in your Library.`,

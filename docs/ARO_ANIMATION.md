@@ -12,7 +12,7 @@ watermarked voice-over (docs/ARO_VOICE.md). It never makes people or characters 
   "3D flythrough of…" becomes a `video.blender` job that starts right away (`_shared/orchestrator.ts`, `ANIMATION_3D`).
   So does a video with a look and no people: "a realistic video of a sports car on a coast road", "a cartoon animation
   of a rocket" (`LOOK_VIDEO`). Other video requests, and realistic videos of people, still go to ARO Video (motion
-  design). The plan notes say which look it gets, whether it has a voice-over (no music or sound effects yet), that there is no physics, and that people are left out
+  design). The plan notes say which look it gets, whether it has a voice-over (no music or sound effects yet), what physics it can do, and that people are left out
   when the request mentions any.
 - **ARO Code Workspace:** the `cloud_blender_animation` tool (`aro-studio/cloud_blender.ts`). ARO writes the script,
   calls the tool without `render` to see a 2x2 sheet of four frames (start, a third, two thirds, end; models that read
@@ -82,12 +82,55 @@ toon rocket that squashes, stretches and launches from a tiny planet with puffs 
   look about 40 times slower (96.8 s against 2.3 s a preview frame, same scene, same base image), so realistic videos
   would never finish. Without EGL, Blender 4.2 won't start EEVEE at all; without Xvfb it prints EGL errors.
 - Each chunk is one Blender process: the scene script runs again, with `random.seed(0)`, so every chunk builds the
-  same scene. That is why physics and particle simulations are not allowed: their caches can't be shared between
-  chunks.
+  same scene. A scene with physics is different: see "Physics" below.
 - If the script makes no camera, ARO adds a slow quarter-turn orbit. If it makes no light or world, ARO adds a sun and
   a grey world. ARO never overrides the script's own world.
 - The image selftest renders a spinning cube with no camera: the preview sheet, two segments, and the join to a
   0.5-second MP4 with a poster.
+
+## Physics (cloth, falling objects, soft objects, wind)
+
+Scripts can use real simulation through the look kit, on the same CPU workers, with Blender's own solvers:
+
+| Helper | What it does |
+|---|---|
+| `aro_cloth(obj, kind, pin, cuts)` | Cloth that falls, drapes and flutters. Kinds: silk, cotton, linen, denim, leather, rubber, flag, canvas. `pin` holds one side ("top" for a curtain or banner, "left" for a flag, "corners" for a hammock). A plain plane is subdivided so it can bend. |
+| `aro_collider(obj)` | Floors, tables and furniture that cloth and soft objects land on. |
+| `aro_rigid(obj, kind, mass, bounce, friction, shape)` | Gravity and collisions: objects fall, bounce, tumble and knock each other over. "passive" for the floor and anything fixed. |
+| `aro_soft(obj, kind)` | A soft object that keeps its volume ("squishy" rubber ball, "balloon", "jelly"). It is a closed cloth skin with air pressure. |
+| `aro_wind(strength, direction)` | Gusty wind, strength 1 (breeze) to 10 (storm). Cloth feels it strongly, solid objects only a little. |
+
+**How it renders consistently in chunks.** Blender simulates a frame only right after the frame before it. Rendering
+with motion blur also looks at in-between moments, which would disturb a simulation that is still running. Re-running
+the same simulation in each chunk is not reliable either. Tested on this Blender:
+
+- With a fixed wind seed (ARO sets one; Blender seeds gusts from the clock), cloth and rigid bodies came out
+  bit-identical in separate runs.
+- A falling soft ball differed by 3 cm after 41 frames. Tiny rounding differences grow quickly in collisions.
+- Blender's classic soft-body solver differed even on one thread. That is why `aro_soft` uses pressure cloth instead.
+
+So the preview bakes the whole simulation once (`bpy.ops.ptcache.bake_all`, from frame 1), saves the scene with the
+bake inside it (`<job>-sim.blend`, compressed), and uploads it with the preview. Every chunk downloads that file and
+renders from it, without running the script or simulating again.
+
+- **Measured.** A chunk starting at frame 40 and one starting at frame 36 rendered frame 40 with a mean pixel
+  difference of 0.005 (render noise). Re-simulating in each chunk gave 2.45 with visibly different crate positions.
+- **Size.** The file for a 5-second scene with two cloths, five crates and a soft ball was 5.3 MB.
+- **Fallback.** Files over 45 MB (Storage allows 50 MB) are not stored. Each chunk then simulates on its own, and its
+  motion may not match exactly where chunks meet.
+- **Cleanup.** The file is deleted with the segments once the video is saved.
+
+**Limits.**
+
+- **Simulation budget.** The preview first bakes 12 frames. If the whole video would take more than 150 s to
+  simulate, the script goes back to the writer with advice: fewer cloth vertices, fewer rigid bodies, simpler
+  collision shapes.
+- **What the writer is told.** Cloth should stay under about 2,000 vertices, with under about 60 rigid bodies and no
+  self-collision.
+- **Refused.** Fluid, smoke and fire are refused with a clear message, because they need hours of baking. Particles
+  aren't offered.
+- **Safety.** The baked `.blend` is ARO's own output in the user's job folder. Blender opens it with scripts in files
+  disabled (factory startup).
 
 ## Measurements (December 2026, 4 vCPU Xeon 2.1 GHz like the sandbox's cpu3c/cpu3g workers, Blender 4.2.23)
 
@@ -125,7 +168,8 @@ Costs are 4 vCPUs at $0.036 to $0.05 per vCPU-hour. Realistic is the default bec
   the Workspace, scenes are richer. The preview step catches scripts that don't run or don't move.
 - "Realistic" means a photographic 3D render of objects, places, vehicles and nature, like a product commercial or an
   architectural flythrough. It is not camera footage, and it never shows people: that would need a GPU video model.
-- No physics, particles, music, sound effects, people or characters (a voice-over is possible with ARO Voice). The longest video is 20 seconds (raise
+- No water, smoke, fire, particles, music, sound effects, people or characters (a voice-over is possible with ARO
+  Voice; cloth, rigid bodies, soft objects and wind are possible: see "Physics"). The longest video is 20 seconds (raise
   `MAX_ANIMATION_SECONDS` together with the job deadline).
 - The sandbox endpoint runs at most two workers, shared with code runs and other renders: renders queue when it is busy.
 

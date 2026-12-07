@@ -41,7 +41,12 @@ export interface SandboxInput {
   animation?: {
     frames: number; fps: 24 | 25 | 30; width: number; height: number; samples: number;
     preview?: boolean; start?: number; end?: number;
+    /** A render chunk of a scene with physics: the preview's baked scene (signed download link), so no chunk
+     *  simulates again and every chunk shows the same motion. */
+    sim_url?: string;
   };
+  /** Blender animation preview: one-time upload link for the baked scene (.blend) when the scene has physics. */
+  sim_upload_url?: string;
   /** join_video: MP4 segments (signed download links, in order) joined without re-encoding, then compressed. */
   segment_urls?: string[];
   /** join_video: tunes the compression for the look (cartoon: flat colour and outlines; realistic: film). */
@@ -113,6 +118,9 @@ export interface SandboxResult {
   animation?: {
     frames: number; fps: number; width: number; height: number; moving?: boolean; camera?: boolean; preview?: boolean; objects?: number;
     preview_frames?: number[]; first?: number; last?: number; bytes?: number; seconds_per_frame?: number; version?: string;
+    /** Physics: whether the scene simulates, how long the bake took, and whether the baked scene was stored for the
+     *  chunks (sim_file) or each chunk had to simulate again (sim_from_preview false). */
+    physics?: boolean; simulation_seconds?: number; sim_file?: boolean; sim_bytes?: number; sim_from_preview?: boolean;
   };
   /** Cloud Blender: what was built and uploaded (GLB, and a PNG preview when `poster`). */
   blender?: {

@@ -65,6 +65,7 @@ export function animationPaths(job: { id: string; userId: string }) {
   const base = `${job.userId}/videos/${job.id}`;
   return {
     video: `${base}.mp4`, poster: `${base}.jpg`, preview: `${base}-preview.png`, script: `${base}.py`,
+    sim: `${base}-sim.blend`, // a scene with physics, baked by the preview, rendered by every chunk
     segment: (c: Chunk) => `${base}/seg-${String(c.start).padStart(5, '0')}-${c.tries}.mp4`,
   };
 }
@@ -119,6 +120,8 @@ export const animationBlender: JobEngine = {
               mode: 'blender', code: s.script, timeout_seconds: 300,
               animation: { ...animationSpec(settings), preview: true },
               poster_upload_url: await ctx.storage.signedUploadUrl(BUCKET, animationPaths(job).preview),
+              // Used only when the scene has physics: the baked simulation, shared by every render chunk.
+              sim_upload_url: await ctx.storage.signedUploadUrl(BUCKET, animationPaths(job).sim),
             }, ctx.sandbox, wait(ctx, 90_000));
           }
         } catch (err) {
@@ -197,7 +200,11 @@ function previewed(outcome: SandboxOutcome, s: Record<string, any>, settings: An
   const chunks: Chunks = { pending, running: [], done: [], started: 0 };
   return {
     kind: 'continue', step: 'render', state: 'processing', progress: 0.15,
-    stepState: { ...rest, chunks, preview: { moving: r.animation.moving, camera: r.animation.camera } },
+    stepState: {
+      ...rest, chunks,
+      preview: { moving: r.animation.moving, camera: r.animation.camera },
+      ...(r.animation.physics ? { physics: { sim: r.animation.sim_file === true, seconds: r.animation.simulation_seconds ?? 0 } } : {}),
+    },
     stage: `Rendering ${spec.frames} frames (about ${estimateMinutes(settings)} minutes)`,
   };
 }
@@ -253,7 +260,10 @@ async function render(job: { id: string; userId: string }, settings: AnimationSe
     try {
       const outcome = await runSandbox({
         mode: 'blender', code: s.script, timeout_seconds: CHUNK_TIMEOUT_S,
-        animation: { ...spec, start: next.start, end: next.end },
+        animation: {
+          ...spec, start: next.start, end: next.end,
+          ...(s.physics?.sim ? { sim_url: await ctx.storage.signedDownloadUrl(BUCKET, paths.sim, 3600) } : {}),
+        },
         upload_url: await ctx.storage.signedUploadUrl(BUCKET, path),
       }, ctx.sandbox, 0);
       c.running.push({ ...next, job: outcome.jobId, path });
@@ -331,7 +341,7 @@ async function join(job: { id: string; userId: string; input: Record<string, any
   } catch (err) {
     console.warn('video.blender: the script was not kept', err instanceof Error ? err.message : err);
   }
-  await ctx.storage.remove(BUCKET, [...done.map((d) => d.path), paths.preview]).catch((e) => console.warn('video.blender: tidy-up failed', e));
+  await ctx.storage.remove(BUCKET, [...done.map((d) => d.path), paths.preview, ...(s.physics?.sim ? [paths.sim] : [])]).catch((e) => console.warn('video.blender: tidy-up failed', e));
 
   const title = String(job.input?.title ?? '').trim().slice(0, 120) || topic(brief) || '3D animation';
   const spoken = s.voice && r.video.voiceover && !r.video.voiceover.error;
@@ -342,6 +352,7 @@ async function join(job: { id: string; userId: string; input: Record<string, any
     quality: settings.quality, style: settings.style, samples: spec.samples, frames: spec.frames, chunks: done.length,
     poster_path: r.video.poster ? paths.poster : null, script_path: scriptPath,
     ...(r.video.compression ? { compression: r.video.compression } : {}),
+    ...(s.physics ? { physics: { simulated: true, shared_bake: s.physics.sim, bake_seconds: s.physics.seconds } } : {}),
     ...(spoken ? { voiceover: { ...r.video.voiceover, voice: s.voice.voice, language: LANGUAGE_NAMES[voiceLang(s.voice.voice)], text: s.voice.text } } : {}),
     ...(notes.length ? { notes } : {}),
     ...(job.input?.workspace_session ? { workspace_session: String(job.input.workspace_session).slice(0, 80) } : {}),

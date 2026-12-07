@@ -102,7 +102,8 @@ export function systemPrompt(tools: McpTool[], bridgeNames: string[], cloud = fa
         'first without render to check the four preview frames, fix what is wrong, then call it with render: true and the same ' +
         'script. The render takes minutes and runs in the background; the video appears in the Library. Make it look the way ' +
         'the user asks, realistic (the default) or cartoon, with the look kit the tool describes (aro_look, aro_hdri, aro_pbr, ' +
-        'aro_toon, aro_outline, ...). No sound, no physics simulations, no people or characters.']
+        'aro_toon, aro_outline, ...). Real physics (cloth, falling and bouncing objects, soft objects, wind) goes through the ' +
+        'kit\'s aro_cloth, aro_rigid, aro_soft, aro_collider and aro_wind. No water, smoke or fire, no sound, no people or characters.']
       : []),
     servers.length
       ? `Connected tools: ${list}.${bridgeNames.length ? ` Tools marked "on <computer>" run on the user's own computer (${bridgeNames.join(', ')}).` : ''}`
