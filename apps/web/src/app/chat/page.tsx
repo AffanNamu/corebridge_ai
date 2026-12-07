@@ -8,6 +8,7 @@ import { useRouter, useSearchParams } from 'next/navigation';
 import { Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { AssetDialog } from '@/components/AssetDialog';
 import { Markdown } from '@/components/Markdown';
+import { ReadAloud } from '@/components/ReadAloud';
 import { Shell } from '@/components/Shell';
 import { CHAT_MODES, type ChatMode, streamChat } from '@/lib/api';
 import { RequireAuth, useAuth } from '@/lib/auth';
@@ -156,6 +157,7 @@ function Chat() {
                   <div className={`min-w-0 flex-1 ${m.error ? 'text-error' : ''}`}>
                     <div className="mb-1 text-xs text-text-muted">ARO AI</div>
                     {m.content ? <Markdown text={m.content} onOpenAsset={setOpenAsset} onAnswerInChat={() => answerInChat(i)} /> : <span className="text-text-muted">{status ?? 'Thinking…'}</span>}
+                    {m.content && !m.streaming && !m.error && <div className="mt-1"><ReadAloud text={m.content} /></div>}
                   </div>
                 </div>
               )

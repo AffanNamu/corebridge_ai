@@ -31,6 +31,7 @@ import '../network/account_client.dart';
 import '../network/studio_client.dart';
 import '../../data/repositories_impl/workspace_session_repository.dart';
 import '../network/jobs_client.dart';
+import '../network/voice_client.dart';
 import '../network/knowledge_client.dart';
 import '../network/api_client.dart';
 
@@ -93,6 +94,15 @@ final workspaceSessionRepositoryProvider = Provider<WorkspaceSessionRepository>(
 
 final jobsClientProvider = Provider<JobsClient>((ref) {
   return JobsClient(ref.watch(supabaseFunctionsUrlProvider));
+});
+/// ARO Voice: read aloud (aro-voice). [voiceEnabledProvider] is false when the feature is off or unreachable.
+final voiceClientProvider = Provider<VoiceClient>((ref) => VoiceClient(ref.watch(supabaseFunctionsUrlProvider)));
+final voiceEnabledProvider = FutureProvider<bool>((ref) async {
+  try {
+    return await ref.watch(voiceClientProvider).enabled();
+  } catch (_) {
+    return false;
+  }
 });
 final assetsClientProvider = Provider<AssetsClient>((ref) {
   return AssetsClient(ref.watch(supabaseFunctionsUrlProvider));

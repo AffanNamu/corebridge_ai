@@ -89,8 +89,11 @@ across runs before building the storyboard from the request itself. Jobs run in 
 
 **Limits today:**
 
-- No AI footage, actors, voice-over or music. When a request asks for these, the plan says so and the video tells the story
+- No AI footage, actors or music. When a request asks for these, the plan says so and the video tells the story
   with animated type instead.
+- Voice-over: with ARO Voice on (`ARO_VOICE=on`), a request for narration gets a script fitted to the video's length,
+  spoken by a watermarked ARO voice and mixed into the MP4 (docs/ARO_VOICE.md). Without it, the plan says there is no
+  voice-over.
 - Videos are up to 60 s and 50 MB.
 
 ## The 16 repositories: what each is and where ARO uses it

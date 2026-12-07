@@ -3,7 +3,8 @@
 A user describes a 3D animation ("a 3D animation of a lighthouse on a rocky coast at dusk, 10 seconds") and ARO makes
 it: it designs the scene in Blender, checks it, renders every frame with EEVEE and saves the MP4 to the Library.
 Each video is **realistic** (real photographed lighting and materials) or **cartoon** (cel shading and ink outlines),
-from the request's wording. There is no sound, and it never makes people or characters (ARO's 3D rule).
+from the request's wording. There is no music or sound effects; with ARO Voice on, a request for narration gets a
+watermarked voice-over (docs/ARO_VOICE.md). It never makes people or characters (ARO's 3D rule).
 
 ## Where users ask
 
@@ -11,7 +12,7 @@ from the request's wording. There is no sound, and it never makes people or char
   "3D flythrough of…" becomes a `video.blender` job that starts right away (`_shared/orchestrator.ts`, `ANIMATION_3D`).
   So does a video with a look and no people: "a realistic video of a sports car on a coast road", "a cartoon animation
   of a rocket" (`LOOK_VIDEO`). Other video requests, and realistic videos of people, still go to ARO Video (motion
-  design). The plan notes say which look it gets, that there is no sound and no physics, and that people are left out
+  design). The plan notes say which look it gets, whether it has a voice-over (no music or sound effects yet), that there is no physics, and that people are left out
   when the request mentions any.
 - **ARO Code Workspace:** the `cloud_blender_animation` tool (`aro-studio/cloud_blender.ts`). ARO writes the script,
   calls the tool without `render` to see a 2x2 sheet of four frames (start, a third, two thirds, end; models that read
@@ -108,7 +109,7 @@ The looks cost very different amounts (`STYLE_COST`, times the plain scene above
 | Look (1080p, 8 samples) | Measured | Seconds per frame | 10 s at 24 fps: worker time | Wait (2 workers) | Sandbox cost |
 |---|---|---|---|---|---|
 | Realistic (glass bottle on marble, studio HDRI, 3 area lights, DOF, motion blur) | 34-36 s | ~33 | ~2.2 h | ~70 min | ~$0.32-0.45 |
-| Cartoon (rocket, planet, 80 objects with outlines, toon shading) | (being measured) | ~10 (estimate) | ~40 min | ~22 min | ~$0.10-0.13 |
+| Cartoon (rocket, planet, 80 objects with outlines, toon shading) | 6.85 and 4.59 s | ~5.7 | ~23 min | ~12 min | ~$0.06-0.08 |
 
 Costs are 4 vCPUs at $0.036 to $0.05 per vCPU-hour. Realistic is the default because most requests want it; the 20 s
 30 fps maximum takes about 3 hours of rendering, so the job deadline is 4 hours
@@ -124,7 +125,7 @@ Costs are 4 vCPUs at $0.036 to $0.05 per vCPU-hour. Realistic is the default bec
   the Workspace, scenes are richer. The preview step catches scripts that don't run or don't move.
 - "Realistic" means a photographic 3D render of objects, places, vehicles and nature, like a product commercial or an
   architectural flythrough. It is not camera footage, and it never shows people: that would need a GPU video model.
-- No physics, particles, sound, people or characters. The longest video is 20 seconds (raise
+- No physics, particles, music, sound effects, people or characters (a voice-over is possible with ARO Voice). The longest video is 20 seconds (raise
   `MAX_ANIMATION_SECONDS` together with the job deadline).
 - The sandbox endpoint runs at most two workers, shared with code runs and other renders: renders queue when it is busy.
 

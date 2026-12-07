@@ -7,6 +7,7 @@ import '../../core/theme/app_theme.dart';
 import '../../domain/entities/message_entity.dart';
 import 'artifact_viewer_sheet.dart';
 import 'plan_card.dart';
+import 'read_aloud.dart';
 
 /// The plan id in an ```aro-plan block, or null.
 String? planIdFrom(String code) {
@@ -409,6 +410,7 @@ class _ChatMessageBubbleState extends State<ChatMessageBubble> {
                       ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Copied to clipboard'), duration: Duration(seconds: 1)));
                     },
                   ),
+                  ReadAloudButton(text: content),
                   if (widget.onRewrite != null) _MiniIconButton(icon: Icons.refresh_rounded, onTap: widget.onRewrite!),
                   if (widget.onRate != null) ...[
                     _MiniIconButton(

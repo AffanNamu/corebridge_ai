@@ -11,6 +11,7 @@ import '../../core/theme/app_theme.dart';
 import '../../domain/entities/aro_asset.dart';
 import 'aro_ui.dart';
 import 'plan_card.dart';
+import 'read_aloud.dart';
 import 'video_widgets.dart';
 import '../screens/model3d_viewer_screen.dart' show modelLabel;
 
@@ -294,6 +295,14 @@ class _AssetSheetState extends ConsumerState<_AssetSheet> {
               if (a.kind == AssetKind.video && a.hasFile) ...[
                 AroVideoPlayer(assetId: a.id, aspect: (full ?? a).meta['aspect']),
                 const SizedBox(height: 12),
+                if (voiceoverLabel((full ?? a).meta) case final vo?) ...[
+                  Row(children: [
+                    Icon(Icons.record_voice_over_outlined, size: 16, color: AppColors.textMuted),
+                    const SizedBox(width: 6),
+                    Expanded(child: Text(vo, style: TextStyle(color: AppColors.textMuted, fontSize: 12))),
+                  ]),
+                  const SizedBox(height: 12),
+                ],
               ],
               Wrap(
                 spacing: 8,
@@ -317,6 +326,7 @@ class _AssetSheetState extends ConsumerState<_AssetSheet> {
                       label: const Text('Copy'),
                     ),
                   if (full?.text != null && (a.kind == AssetKind.document || a.kind == AssetKind.text)) ...[
+                    ReadAloudButton(text: full?.text ?? '', compact: false),
                     OutlinedButton.icon(onPressed: _busy ? null : () => _export(full!, 'pdf'), icon: const Icon(Icons.picture_as_pdf_rounded, size: 18), label: const Text('PDF')),
                     OutlinedButton.icon(onPressed: _busy ? null : () => _export(full!, 'docx'), icon: const Icon(Icons.description_rounded, size: 18), label: const Text('Word')),
                   ],
@@ -483,4 +493,16 @@ class AssetList extends ConsumerWidget {
             ),
     );
   }
+}
+
+/// "Voice-over: Heart, English (US) · watermarked as AI-made" for a video with an ARO Voice voice-over, else null.
+String? voiceoverLabel(Map<String, dynamic> meta) {
+  final vo = meta['voiceover'];
+  if (vo is! Map || vo['error'] != null) return null;
+  final id = vo['voice'] as String?;
+  if (id == null) return null;
+  final name = id.contains('_') ? id.split('_').last : id;
+  final pretty = name.isEmpty ? id : name[0].toUpperCase() + name.substring(1);
+  final lang = vo['language'] as String?;
+  return 'Voice-over: $pretty${lang != null ? ', $lang' : ''} · watermarked as AI-made';
 }

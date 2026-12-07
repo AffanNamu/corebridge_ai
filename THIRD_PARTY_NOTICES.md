@@ -104,3 +104,22 @@ Serif and Sans Mono as fallbacks for letters the others lack) are under the SIL 
 (`infra/sandbox/image`) bakes them in from the pinned Fontsource packages (`@fontsource/*` 5.3.0, MIT packaging); the OFL text ships
 inside each package. The image also installs Debian's ffmpeg (LGPL/GPL, run as a separate program), Noto fonts (OFL), Node.js (MIT),
 Playwright's Chromium headless shell (Apache-2.0 / BSD) and HyperFrames (Apache-2.0).
+
+## ARO Voice 1.0 (docs/ARO_VOICE.md)
+
+ARO Voice runs only on ARO's servers (the sandbox image in `infra/sandbox/image`); nothing below ships in the app or website.
+
+**Kokoro-82M** (https://huggingface.co/hexgrad/Kokoro-82M), Apache-2.0, © hexgrad. The ONNX export and voice files come from
+onnx-community/Kokoro-82M-v1.0-ONNX (Apache-2.0) at a pinned revision, checked by sha256 (`image/fetch_voice.py`).
+
+**misaki** (https://github.com/hexgrad/misaki), Apache-2.0, © hexgrad: the text-to-phoneme front end.
+
+**AudioSeal** (https://github.com/facebookresearch/audioseal), MIT, © Meta Platforms, Inc. and affiliates. Code and weights. ARO
+exports the generator and detector to ONNX at image build time (`image/export_watermark.py`) and marks every ARO Voice clip with them.
+
+**spaCy** and **en_core_web_sm** (MIT, © ExplosionAI GmbH), **onnxruntime** (MIT, © Microsoft), **jieba** (MIT), **pypinyin**
+(MIT), **cn2an** (MIT), **ordered-set** (MIT) and **num2words** (LGPL-2.1, used unmodified as a library).
+
+**eSpeak NG** (https://github.com/espeak-ng/espeak-ng), with **espeakng-loader** and **phonemizer-fork**, GPL-3.0-or-later. They run
+only inside ARO's server-side sandbox and are not distributed to users. If the sandbox image is ever distributed, its
+corresponding source must be offered with it.

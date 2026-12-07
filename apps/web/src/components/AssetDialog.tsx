@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import { Model3dView } from './Model3dView';
+import { ReadAloud, voiceoverLabel } from '@/components/ReadAloud';
 import { type Asset, callFn, formatBytes, lyricsForVideo, type Plan, type Project } from '@/lib/api';
 import { PlanCard } from './PlanCard';
 import { Markdown } from './Markdown';
@@ -57,6 +58,7 @@ export function AssetDialog({ assetId, onClose, onChanged }: { assetId: string; 
                 })}>{asset.kind === 'video' ? 'Open in a new tab' : 'Open file'}</button>
               )}
               {asset.text && <button className="btn-ghost" onClick={() => navigator.clipboard.writeText(asset.text ?? '')}>Copy</button>}
+              {asset.text && (asset.kind === 'document' || asset.kind === 'text') && <ReadAloud text={asset.text} label />}
               {asset.text != null && !asset.has_file && <button className="btn-ghost" disabled={busy} onClick={() => setEditing(asset.text ?? '')}>Edit</button>}
               {asset.meta?.document_kind === 'lyrics' && asset.text && (
                 <button className="btn-ghost" onClick={async () => { await navigator.clipboard.writeText(lyricsForVideo(asset.text ?? '')); window.location.href = '/video-studio/?lyrics=1'; }}>
@@ -113,6 +115,7 @@ export function AssetDialog({ assetId, onClose, onChanged }: { assetId: string; 
             )}
             {asset.kind === 'image' && asset.has_file && <AssetImage id={asset.id} />}
             {asset.kind === 'video' && asset.has_file && <AssetVideo id={asset.id} aspect={String(asset.meta?.aspect ?? '16:9')} />}
+            {asset.kind === 'video' && voiceoverLabel(asset.meta) && <p className="mt-2 text-sm text-text-muted">{voiceoverLabel(asset.meta)}</p>}
             {asset.kind === 'model3d' && asset.has_file && <Model3dView id={asset.id} title={asset.title} meta={asset.meta} />}
             {asset.kind === 'video' && asset.meta?.storyboard && (
               <div className="mt-4">

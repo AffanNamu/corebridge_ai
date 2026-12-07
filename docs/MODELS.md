@@ -52,7 +52,7 @@ The planned Vision, Voice and Creative capabilities need different architectures
 |---|---|---|---|
 | Vision (planned) | vision-language | `Qwen/Qwen3-VL-4B-Instruct` (later `Qwen3-VL-8B`) | Apache-2.0 |
 | Voice (planned) | speech-to-text | `openai/whisper-large-v3-turbo` | MIT |
-| Voice (planned) | text-to-speech | `hexgrad/Kokoro-82M` | Apache-2.0 |
+| Voice (ARO Voice 1.0, docs/ARO_VOICE.md) | text-to-speech | `hexgrad/Kokoro-82M` (ONNX) + AudioSeal watermark | Apache-2.0 + MIT |
 | Creative: **ARO 3D 1.0 (preview, deployed)** | photo → 3D model | `VAST-AI/TripoSG` on the `aro-worker` endpoint, run as the `3d.from_image` job engine (see [ARO_3D.md](ARO_3D.md)) | MIT repository with Tencent community-licensed parts: not offered in the EU, UK or South Korea ([terms](legal/ARO_3D_TERMS.md)) |
 | Creative (planned) | images | `black-forest-labs/FLUX.1-schnell` (gated: accept terms) | Apache-2.0 |
 | Creative (planned) | video | `Wan-AI/Wan2.1-T2V-1.3B` | Apache-2.0 |
