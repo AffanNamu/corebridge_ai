@@ -867,9 +867,11 @@ def _add_voiceover(inp: dict, project: str, name: str, deadline: float) -> dict:
         speed = min(1.3, max(0.7, float(vo.get("speed") or 1.0)))
         facts = speak(str(vo["text"])[:MAX_SPEECH_CHARS], str(vo.get("voice") or "af_heart"), project, "voiceover",
                       speed=speed, fit_seconds=max(1.0, seconds - VOICE_LEAD - 0.3))
+        # The sound is padded and cut to exactly the video's length (-shortest with apad overshoots by ~0.3 s).
         r = _run(["ffmpeg", "-v", "error", "-y", "-i", name, "-i", "voiceover.wav", "-filter_complex",
-                  f"[1:a]adelay={int(VOICE_LEAD * 1000)}:all=1,apad[a]", "-map", "0:v:0", "-map", "[a]", "-c:v", "copy",
-                  "-c:a", "aac", "-b:a", "128k", "-shortest", "-movflags", "+faststart", "with-voice.mp4"],
+                  f"[1:a]adelay={int(VOICE_LEAD * 1000)}:all=1,apad=whole_dur={seconds},atrim=0:{seconds}[a]",
+                  "-map", "0:v:0", "-map", "[a]", "-c:v", "copy", "-c:a", "aac", "-b:a", "128k", "-t", str(seconds),
+                  "-movflags", "+faststart", "with-voice.mp4"],
                  project, max(20, int(deadline - time.time() - 20)))
         if r["exit_code"] != 0 or not os.path.isfile(f"{project}/with-voice.mp4"):
             return {"error": f"The voice-over could not be added: {r['output'][-300:]}"}
