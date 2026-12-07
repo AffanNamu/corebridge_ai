@@ -32,6 +32,7 @@ export interface OrchestratorReply {
   reply: string;
 }
 
+import { LANGUAGE_NAMES, pickVoice, SUPPORTED_LANGUAGES_TEXT, VOICES, voiceHints, wantsVoiceover } from './voice.ts';
 import { releaseKit } from './kits.ts';
 import { lengthFromText } from '../aro-jobs/model3d_engine.ts';
 import { animationSettings, estimateMinutes } from './animation.ts';
@@ -82,8 +83,8 @@ const LOOK_VIDEO = new RegExp(
 const PEOPLE = /\b(people|person|man|woman|men|women|boy|girl|child|kids?|human|character|avatar|face|dancer|actor|mascot)\b/i;
 /** Only the script was asked for: write it, don't render. */
 const SCRIPT_ONLY = /\b(script|screenplay|storyboard|shot list)\b/i;
-/** Real footage, actors or narration: not part of ARO Video 1.0 yet (said on the plan). */
-const FOOTAGE = /\b(footage|actors?|live[- ]action|realistic|photoreal\w*|cinematic|voice ?over|narrat\w+|music video|movie|film)\b/i;
+/** Real footage or actors: not part of ARO Video 1.0 (said on the plan). */
+const FOOTAGE = /\b(footage|actors?|live[- ]action|realistic|photoreal\w*|cinematic|music video|movie|film)\b/i;
 
 /** "Make a 3D model of this", "turn my truck photo into 3D", "I need a GLB of it". */
 const MODEL3D = new RegExp(
@@ -146,8 +147,19 @@ export function propose3d(text: string, hasPhoto: boolean): PlanProposal | Orche
   };
 }
 
+/** What the plan says about a requested voice-over: which voice and language, or why there is none. */
+export function voiceNotes(text: string, voiceOn = false): string[] {
+  if (!wantsVoiceover(text)) return [];
+  if (!voiceOn) return ['Voice-over is not available yet, so the video has no sound.'];
+  const hints = voiceHints(text);
+  const voice = pickVoice(text, { gender: hints.gender, lang: hints.lang });
+  if (!voice) return [`ARO has no voice for this language yet (it speaks ${SUPPORTED_LANGUAGES_TEXT}), so the video has no voice-over.`];
+  const info = VOICES.find((v) => v.id === voice)!;
+  return [`With a voice-over: ${info.name}, a ${info.gender} ${LANGUAGE_NAMES[info.lang]} voice by ARO Voice (watermarked as AI-made).`];
+}
+
 /** The plan for a request, or null when chat should simply answer it. */
-export function proposePlan(text: string, opts: { animation3d?: boolean } = {}): PlanProposal | null {
+export function proposePlan(text: string, opts: { animation3d?: boolean; voice?: boolean } = {}): PlanProposal | null {
   const t = text.trim();
   if (t.length < 12 || t.length > 4_000) return null;
   // "Should I build…?" is a question, but one worth a researched answer.
@@ -183,7 +195,8 @@ export function proposePlan(text: string, opts: { animation3d?: boolean } = {}):
           ? 'Look: cartoon (cel shading, ink outlines, bright colours, bouncy motion).'
           : 'Look: realistic (real photographed lighting and materials, depth of field). Say "cartoon" for a cartoon look.',
         ...(PEOPLE.test(t) ? ['ARO Animation does not make people or characters: the video shows the places, objects and motion instead.'] : []),
-        'No sound yet. Up to 20 seconds; physics simulations (smoke, water splashes, cloth) are not available yet.',
+        ...voiceNotes(t, opts.voice),
+        `${wantsVoiceover(t) && opts.voice ? 'No music or sound effects yet' : 'No sound yet'}. Up to 20 seconds; physics simulations (smoke, water splashes, cloth) are not available yet.`,
       ],
       jobs: [{ engine: 'video.blender', title: 'Design and render the 3D animation', input: { brief: t } }],
       intro: `On it: I'm building your 3D animation in Blender now. Rendering takes about ${minutes} minutes; you can keep chatting or leave the app, and it will be in your Library.`,
@@ -194,9 +207,12 @@ export function proposePlan(text: string, opts: { animation3d?: boolean } = {}):
     return {
       title: `Video: ${topic(t)}`,
       summary: 'ARO Video 1.0 directs a storyboard (story, scenes, look), animates it with its motion kit and renders an MP4 to your Library.',
-      notes: FOOTAGE.test(t)
-        ? ['Real footage, actors and voice-over are not in ARO Video 1.0 yet: this video tells the story with animated type, numbers and scenes.']
-        : [],
+      notes: [
+        ...(FOOTAGE.test(t)
+          ? ['Real footage and actors are not in ARO Video 1.0 yet: this video tells the story with animated type, numbers and scenes.']
+          : []),
+        ...voiceNotes(t, opts.voice),
+      ],
       jobs: [{ engine: 'video.motion', title: 'Direct and render the video', input: { brief: t } }],
       intro: "On it: I'm directing and rendering your video now. It takes a few minutes; you can keep chatting or leave the app, and it will be in your Library.",
       autoStart: true,

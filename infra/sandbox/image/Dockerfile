@@ -20,7 +20,7 @@
 #                           (Mesa 25 from bookworm-backports: 22.3 is ~40x slower on the realistic look)
 #   * the look kit's assets /opt/aro-assets: 4 HDRIs and 10 PBR materials (CC0, Poly Haven and ambientCG; fetch_assets.py
 #                           checks each file's SHA-256), used by aro_hdri / aro_pbr in Blender scripts (KIT_SCRIPT in handler.py)
-#   * ARO Voice             /opt/aro-voice: Kokoro-82M v1.0 (Apache-2.0) as ONNX with 48 voices in 8 languages
+#   * ARO Voice             /opt/aro-voice: Kokoro-82M v1.0 (Apache-2.0) as ONNX with 49 voices in 8 languages
 #                           (fetch_voice.py, SHA-256 checked), run by onnxruntime (MIT) on the CPU; the misaki text
 #                           front-end (Apache-2.0) with spaCy's small English model (MIT), eSpeak NG through
 #                           phonemizer-fork / espeakng-loader (GPL-3, run only on ARO's servers) and jieba / pypinyin

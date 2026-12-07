@@ -24,6 +24,7 @@
 //   data: {"error": "..."}
 //   data: [DONE]
 
+import { voiceEnabled } from '../_shared/voice.ts';
 import { aroEndpoints, type AroResolution, canTryNext, resolveAro } from '../_shared/aro.ts';
 import {
   aroContextTokens,
@@ -403,7 +404,7 @@ export async function handleRequest(req: Request, deps: RouterDeps): Promise<Res
   };
 
   // Orchestrator: requests that need background work get a plan to approve instead of an answer.
-  const proposal = aro && db && !strict && body.orchestrate !== false ? proposePlan(lastUserText, { animation3d: cloudBlenderEnabled(env) }) : null;
+  const proposal = aro && db && !strict && body.orchestrate !== false ? proposePlan(lastUserText, { animation3d: cloudBlenderEnabled(env), voice: voiceEnabled(env) }) : null;
   if (proposal) {
     const created = await db!.rpc<{ plan?: { id: string }; error?: string }>('aro_job_plan_create', {
       p_user: user.uid,

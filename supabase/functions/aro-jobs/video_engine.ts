@@ -5,8 +5,10 @@
 //           to MP4 and uploads it to the user's private storage through one-time signed links.
 //   wait    collects the render (it can outlast one invocation; the job resumes here after a restart).
 //
-// No AI footage or voice yet: motion design (kinetic type, numbers, lists, quotes) that is rendered
-// deterministically, so the same storyboard always gives the same video.
+// No AI footage: motion design (kinetic type, numbers, lists, quotes) that is rendered deterministically, so the
+// same storyboard always gives the same video. With ARO Voice on, a request for a voice-over or narration gets one:
+// the director writes the script with the storyboard, code fits it to the length and removes invented figures, and
+// the sandbox speaks it (Kokoro, watermarked) and adds it as the video's sound (_shared/voice.ts).
 
 import { completeText } from '../_shared/llm/complete.ts';
 import { isJobId, runSandbox, type SandboxOutcome, sandboxResult } from '../_shared/sandbox.ts';
@@ -23,6 +25,16 @@ import {
   type Storyboard,
   totalSeconds,
 } from '../_shared/video/storyboard.ts';
+import {
+  dropInventedFigures,
+  fitScript,
+  isVoice,
+  LANGUAGE_NAMES,
+  type VoiceLang,
+  voiceLang,
+  voiceoverRules,
+  voicePlan,
+} from '../_shared/voice.ts';
 import type { JobContext, JobEngine, StepResult } from './engines.ts';
 
 export const VIDEO_ENGINE_NAME = 'ARO Video 1.1';
@@ -64,11 +76,25 @@ export function videoOptions(input: Record<string, any>) {
   return { brief, aspect, seconds };
 }
 
+/** The words spoken over the video: the user's own script, else the director's (without invented figures), else the
+ *  storyboard's on-screen words; always fitted to the video's length. */
+export function voiceScript(storyboard: Storyboard, input: Record<string, any>, brief: string, lang: VoiceLang): string {
+  const own = typeof input.voiceover === 'string' ? input.voiceover.trim() : '';
+  let script = own || dropInventedFigures(storyboard.voiceover ?? '', brief);
+  if (!script) {
+    script = storyboard.beats.filter((b) => b.kind !== 'chart').map((b) => {
+      const line = b.kind === 'list' ? (b.items ?? []).join(', ') : [b.text, b.sub].filter(Boolean).join(', ');
+      return /[.!?。！？]$/.test(line) ? line : `${line}.`;
+    }).join(' ');
+  }
+  return fitScript(script.slice(0, 4_000), totalSeconds(storyboard), lang);
+}
+
 /** How many times the director is asked before the storyboard is built from the request itself. */
 const DIRECT_TRIES = 5;
 
 /** The storyboard, or 'wait' when ARO did not answer in time (a cold GPU wakes up in a minute or two; try again). */
-async function direct(brief: string, opts: { seconds: number; aspect?: Aspect }, ctx: JobContext, lastTry: boolean): Promise<{ storyboard: Storyboard; notes: string[] } | 'wait'> {
+async function direct(brief: string, opts: { seconds: number; aspect?: Aspect; voiceover?: string }, ctx: JobContext, lastTry: boolean): Promise<{ storyboard: Storyboard; notes: string[] } | 'wait'> {
   try {
     const out = await completeText(ctx.endpoints, DIRECTOR_SYSTEM, directorPrompt(brief, opts), {
       maxTokens: 1_200,
@@ -78,14 +104,14 @@ async function direct(brief: string, opts: { seconds: number; aspect?: Aspect },
     });
     ctx.onUsage?.({ model: out.endpoint.model, servedBy: out.endpoint.servedBy, input: out.usage?.input, output: out.usage?.output, latencyMs: out.latencyMs });
     const parsed = parseStoryboard(out.text);
-    if (parsed) return fixStoryboard(parsed, { ...opts, brief });
+    if (parsed) return fixStoryboard(parsed, { seconds: opts.seconds, aspect: opts.aspect, brief });
     console.warn(`video.motion: the storyboard was not JSON (${out.text.length} chars): ${out.text.slice(0, 160).replace(/\s+/g, ' ')}`);
   } catch (err) {
     // ARO may be starting up: ask again on the next run, then build the storyboard from the request itself.
     console.warn(`video.motion: the director did not answer: ${(err instanceof Error ? err.message : String(err)).slice(0, 200)}`);
     if (!lastTry) return 'wait';
   }
-  return fallbackStoryboard(brief, opts);
+  return fallbackStoryboard(brief, { seconds: opts.seconds, aspect: opts.aspect });
 }
 
 const SHAPE_NAMES: Record<Aspect, string> = { '16:9': 'wide', '9:16': 'vertical', '1:1': 'square' };
@@ -109,6 +135,7 @@ export function remakeJob(asset: Record<string, any>, aspect: string): { title: 
     input: {
       brief: (prompt.length >= 5 ? prompt : `A video: ${title}`).slice(0, 2000),
       aspect,
+      ...(asset.meta.voiceover?.voice ? { voiceover: true, voice: asset.meta.voiceover.voice } : { voiceover: false }),
       seconds: clampSeconds(totalSeconds(storyboard)) ?? 20,
       storyboard,
       from_assets: [asset.id],
@@ -120,6 +147,7 @@ export function remakeJob(asset: Record<string, any>, aspect: string): { title: 
 function renderStage(outcome: { queued?: boolean; stage?: string }, waits: number): { stage: string; progress: number } {
   if (outcome.stage === 'uploading') return { stage: 'Saving the video to your Library', progress: 0.95 };
   if (outcome.stage === 'compressing') return { stage: 'Compressing the video', progress: 0.92 };
+  if (outcome.stage === 'voice-over') return { stage: 'Recording the voice-over', progress: 0.9 };
   if (outcome.stage === 'rendering') return { stage: 'Rendering the video', progress: Math.min(0.9, 0.45 + waits * 0.08) };
   if (outcome.stage === 'setting up') return { stage: 'Getting the renderer ready', progress: 0.38 };
   if (outcome.queued) return { stage: 'Waiting for a free renderer', progress: 0.3 };
@@ -138,6 +166,9 @@ export const videoMotion: JobEngine = {
     if (brief.length < 5) return 'Say what the video should be about.';
     if (brief.length > 2000) return 'Keep the request under 2,000 characters.';
     if (input.aspect !== undefined && !ASPECTS.includes(input.aspect)) return 'The shape must be 16:9, 9:16 or 1:1.';
+    if (input.voiceover !== undefined && typeof input.voiceover !== 'boolean' && typeof input.voiceover !== 'string') return 'voiceover must be true, false or the script.';
+    if (typeof input.voiceover === 'string' && input.voiceover.length > 4000) return 'Keep the voice-over script under 4,000 characters.';
+    if (input.voice !== undefined && !isVoice(input.voice)) return 'Unknown voice.';
     if (input.seconds !== undefined && !(Number(input.seconds) >= MIN_SECONDS && Number(input.seconds) <= MAX_SECONDS)) {
       return `The length must be between ${MIN_SECONDS} and ${MAX_SECONDS} seconds.`;
     }
@@ -150,14 +181,24 @@ export const videoMotion: JobEngine = {
       case 'direct': {
         const given = job.input.storyboard && typeof job.input.storyboard === 'object' ? job.input.storyboard : null;
         const tries = Number(s.direct_tries ?? 0) + 1;
-        const made = given ? fixStoryboard(given, { seconds, aspect, brief }) : await direct(brief, { seconds, aspect }, ctx, tries >= DIRECT_TRIES);
+        const plan = voicePlan(job.input, brief, ctx.sandbox?.env);
+        const rules = plan && 'voice' in plan && typeof job.input.voiceover !== 'string' ? voiceoverRules(seconds, plan.lang) : undefined;
+        const made = given ? fixStoryboard(given, { seconds, aspect, brief }) : await direct(brief, { seconds, aspect, voiceover: rules }, ctx, tries >= DIRECT_TRIES);
         if (made === 'wait') {
           return { kind: 'continue', step: 'direct', stepState: { direct_tries: tries }, state: 'planning', stage: 'Waking up ARO to write the storyboard', progress: 0.05 };
         }
-        const { storyboard, notes } = made;
+        const { storyboard } = made;
+        const notes = [...made.notes];
+        let voice: { voice: string; text: string } | undefined;
+        if (plan && 'none' in plan) notes.push(plan.none);
+        if (plan && 'voice' in plan) {
+          const text = voiceScript(storyboard, job.input, brief, plan.lang);
+          if (text) voice = { voice: plan.voice, text };
+          else notes.push('The voice-over script came out empty, so this video has no voice-over.');
+        }
         return {
-          kind: 'continue', step: 'render', stepState: { storyboard, notes, renders: 0 }, state: 'processing',
-          stage: `Rendering ${storyboard.beats.length} scenes (${totalSeconds(storyboard)}s, ${storyboard.aspect})`, progress: 0.2,
+          kind: 'continue', step: 'render', stepState: { storyboard, notes, renders: 0, ...(voice ? { voice } : {}) }, state: 'processing',
+          stage: `Rendering ${storyboard.beats.length} scenes (${totalSeconds(storyboard)}s, ${storyboard.aspect})${voice ? ' with a voice-over' : ''}`, progress: 0.2,
         };
       }
       case 'render': {
@@ -175,6 +216,7 @@ export const videoMotion: JobEngine = {
           outcome = await runSandbox({
             mode: 'video', html: composeVideo(storyboard), upload_url: uploadUrl, poster_upload_url: posterUrl,
             quality: 'standard', fps: 30, timeout_seconds: RENDER_TIMEOUT_S,
+            ...(s.voice ? { voiceover: { text: s.voice.text, voice: s.voice.voice } } : {}),
           }, ctx.sandbox, Math.max(0, Math.min(20_000, ctx.timeLeft() - 10_000)));
         } catch (err) {
           return renderAgain({ ...s, renders }, err instanceof Error ? err.message : String(err));
@@ -213,17 +255,20 @@ function finishOrWait(outcome: SandboxOutcome, s: Record<string, any>, job: { id
   const r = outcome.result;
   if (r.exit_code !== 0 || !r.video) return renderAgain(s, r.output || 'no video came back');
   const paths = pathsFor(job);
+  const spoken = s.voice && r.video.voiceover && !r.video.voiceover.error;
+  const notes = [...(s.notes ?? []), ...(r.video.voiceover?.error ? [`No voice-over: ${r.video.voiceover.error}`] : [])];
   const meta = {
     engine: VIDEO_ENGINE_NAME, seconds: r.video.seconds, width: r.video.width, height: r.video.height, fps: r.video.fps,
     aspect: storyboard.aspect, look: storyboard.look, type: storyboard.type, beats: storyboard.beats.length,
-    poster_path: r.video.poster ? paths.poster : null, storyboard, notes: s.notes ?? [],
+    poster_path: r.video.poster ? paths.poster : null, storyboard, notes,
     ...(r.video.compression ? { compression: r.video.compression } : {}),
+    ...(spoken ? { voiceover: { ...r.video.voiceover, voice: s.voice.voice, language: LANGUAGE_NAMES[voiceLang(s.voice.voice)], text: s.voice.text } } : {}),
     ...(Array.isArray(job.input?.from_assets) && job.input.storyboard ? { remade_from: job.input.from_assets[0] } : {}),
   };
   return {
     kind: 'done',
     output: {
-      summary: `${storyboard.title}: a ${r.video.seconds}-second ${storyboard.aspect} video in ${storyboard.beats.length} scenes.`,
+      summary: `${storyboard.title}: a ${r.video.seconds}-second ${storyboard.aspect} video in ${storyboard.beats.length} scenes${spoken ? ', with a voice-over' : ''}.`,
       seconds: r.video.seconds, aspect: storyboard.aspect, storage_path: paths.video, poster_path: meta.poster_path, engine: VIDEO_ENGINE_NAME,
     },
     asset: {

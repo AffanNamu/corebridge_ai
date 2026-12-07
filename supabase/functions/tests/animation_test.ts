@@ -151,14 +151,14 @@ function world(log: string[], sc: Scenario = {}) {
   }) as typeof fetch;
 }
 
-function deps(db: Awaited<ReturnType<typeof testDb>>, fetchImpl: typeof fetch, log: string[]): RunnerDeps {
+function deps(db: Awaited<ReturnType<typeof testDb>>, fetchImpl: typeof fetch, log: string[], env: Record<string, string> = {}): RunnerDeps {
   let t = 1_000_000;
   return {
     db, engines: { 'video.blender': animationBlender }, deadline: t + 3_600_000, now: () => (t += 1_000),
     context: (_job, timeLeft) => ({
       endpoints: [ARO], web: { env: () => undefined }, fetchImpl, timeLeft,
       sandbox: {
-        env: (n: string) => ({ SANDBOX_URL: 'https://sandbox.example/v2/sb1', SANDBOX_API_KEY: 'k' } as Record<string, string>)[n],
+        env: (n: string) => ({ SANDBOX_URL: 'https://sandbox.example/v2/sb1', SANDBOX_API_KEY: 'k', ...env } as Record<string, string>)[n],
         fetchImpl, now: () => (t += 1_000), sleep: () => Promise.resolve(),
       },
       storage: fakeStorage(log),
@@ -291,3 +291,31 @@ Deno.test('orchestrator: a 3D animation request becomes an ARO Animation job whe
   assertEquals(proposePlan('Make a realistic video of a woman dancing in the rain', { animation3d: true })!.jobs[0].engine, 'video.motion');
   assertEquals(proposePlan('Create a highly realistic video of a sports car', {})!.jobs[0].engine, 'video.motion');
 });
+
+Deno.test({ name: 'video.blender: a request for narration gets a voice-over script, fitted and spoken at the join', ...pg, fn: async () => {
+  const db = await setup();
+  const log: string[] = [];
+  const joins: any[] = [];
+  const base = world(log);
+  const fetchImpl = (async (input: string | URL | Request, init?: RequestInit) => {
+    const url = String(input);
+    if (url.startsWith('https://aro.example') && String(init?.body).includes('Write the voice-over now')) {
+      log.push('voice script');
+      return Response.json({ choices: [{ message: { role: 'assistant', content: 'Voice-over: "Ready for liftoff? Over 9000 rockets flew. Next stop: the stars!"' } }],
+        usage: { prompt_tokens: 40, completion_tokens: 20 } });
+    }
+    if (url.endsWith('/run')) {
+      const inp = JSON.parse(String(init?.body)).input;
+      if (inp.mode === 'join_video') joins.push(inp);
+    }
+    return base(input, init);
+  }) as typeof fetch;
+  const job = (await submit(db, { brief: 'A cartoon 3D animation of a rocket launch, narrated', seconds: 4 })).plan.jobs[0];
+  assertEquals(await runJob(deps(db, fetchImpl, log, { ARO_VOICE: 'on' })), 'completed');
+  assert(log.includes('voice script'));
+  assertEquals(joins.length, 1);
+  // The invented figure ("9000") is removed; the rest fits 4 seconds.
+  assertEquals(joins[0].voiceover, { text: 'Ready for liftoff? Next stop: the stars!', voice: 'af_heart' });
+  const asset = (await db.sql<any>(`select v.meta from aro_asset_versions v join aro_assets a on a.id = v.asset_id where a.user_id = 'u1' order by v.created_at desc limit 1`))[0];
+  assert(asset, `job ${job.id} saved its video`);
+} });

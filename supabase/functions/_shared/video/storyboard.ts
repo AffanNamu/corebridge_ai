@@ -37,6 +37,8 @@ export interface Storyboard {
   /** Type pairing id from compose.ts. */
   type: string;
   beats: Beat[];
+  /** ARO Voice: what a narrator says over the video (only when the request asks for a voice-over). */
+  voiceover?: string;
 }
 
 export const LOOKS = ['ink', 'paper', 'forest', 'clay', 'tide', 'sun', 'mono', 'night', 'dusk', 'linen', 'ember', 'slate'] as const;
@@ -64,11 +66,13 @@ export const DIRECTOR_SYSTEM = [
   '   "bars": [{"label": "only for chart", "value": "42%"}], "seconds": 2.5}]}',
 ].join('\n');
 
-export function directorPrompt(brief: string, opts: { seconds?: number; aspect?: Aspect } = {}): string {
+export function directorPrompt(brief: string, opts: { seconds?: number; aspect?: Aspect; voiceover?: string } = {}): string {
   return [
     `Request: ${brief.trim().slice(0, 2_000)}`,
     `Length: about ${opts.seconds ?? 20} seconds in total.`,
     opts.aspect ? `Aspect: ${opts.aspect}.` : 'Aspect: choose (9:16 for phone/social, 16:9 otherwise).',
+    // opts.voiceover holds the voice-over rules (_shared/voice.ts voiceoverRules) when the request asks for one.
+    ...(opts.voiceover ? [opts.voiceover, 'Add it to the JSON as "voiceover": "..." (one string).'] : []),
     'Return the storyboard JSON now.',
   ].join('\n');
 }
@@ -216,7 +220,11 @@ export function fixStoryboard(input: Partial<Storyboard>, opts: { seconds?: numb
   const aspect: Aspect = opts.aspect ?? (['16:9', '9:16', '1:1'].includes(input.aspect as string) ? input.aspect as Aspect : '16:9');
   const look = (LOOKS as readonly string[]).includes(input.look as string) ? input.look as string : pickLook(brief);
   const type = (TYPES as readonly string[]).includes(input.type as string) ? input.type as string : 'editorial';
-  return { storyboard: { title: clean(input.title, 80) || beats[0].text, aspect, look, type, beats }, notes: [...new Set(notes)] };
+  const voiceover = clean(input.voiceover, 2_000);
+  return {
+    storyboard: { title: clean(input.title, 80) || beats[0].text, aspect, look, type, beats, ...(voiceover ? { voiceover } : {}) },
+    notes: [...new Set(notes)],
+  };
 }
 
 /** A plain but well-made storyboard when the model's answer can't be used: the request itself, beat by beat. */

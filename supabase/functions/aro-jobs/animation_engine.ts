@@ -7,7 +7,9 @@
 //            runs, something moves, and there is a picture of it.
 //   render   frames are rendered in chunks, two at a time; each chunk renders until its time runs short and is encoded
 //            to an MP4 segment; frames a chunk did not reach are queued again.
-//   join     the segments are joined without re-encoding, with a poster, and saved as a video in the Library.
+//   join     the segments are joined without re-encoding, with a poster, and saved as a video in the Library. A request
+//            for a voice-over or narration (ARO Voice on) gets a script written here, fitted to the length, spoken in the
+//            sandbox (Kokoro, watermarked) and added as the video's sound before it is compressed.
 //
 // Every step keeps what it needs in stepState, so the job resumes where it stopped after a restart.
 
@@ -31,6 +33,17 @@ import {
   planChunks,
   secondsPerFrame,
 } from '../_shared/animation.ts';
+import {
+  cleanScript,
+  dropInventedFigures,
+  fitScript,
+  isVoice,
+  LANGUAGE_NAMES,
+  voiceLang,
+  voiceoverRules,
+  VOICEOVER_SYSTEM,
+  voicePlan,
+} from '../_shared/voice.ts';
 import type { JobContext, JobEngine, StepResult } from './engines.ts';
 
 const BUCKET = 'aro-assets';
@@ -79,6 +92,9 @@ export const animationBlender: JobEngine = {
     if (input.aspect !== undefined && !ANIMATION_ASPECTS.includes(input.aspect)) return 'The shape must be 16:9, 9:16 or 1:1.';
     if (input.quality !== undefined && !['standard', 'high'].includes(input.quality)) return 'The quality must be standard or high.';
     if (input.style !== undefined && !['realistic', 'cartoon'].includes(input.style)) return 'The look must be realistic or cartoon.';
+    if (input.voiceover !== undefined && typeof input.voiceover !== 'boolean' && typeof input.voiceover !== 'string') return 'voiceover must be true, false or the script.';
+    if (typeof input.voiceover === 'string' && input.voiceover.length > 4000) return 'Keep the voice-over script under 4,000 characters.';
+    if (input.voice !== undefined && !isVoice(input.voice)) return 'Unknown voice.';
     return null;
   },
   async step(job, ctx): Promise<StepResult> {
@@ -280,12 +296,14 @@ async function join(job: { id: string; userId: string; input: Record<string, any
     } else {
       const joins = Number(s.joins ?? 0) + 1;
       if (joins > MAX_JOINS) return { kind: 'fail', message: 'The video could not be put together. Try again later.' };
+      if (s.voice === undefined) s = await settleVoice(job.input, brief, settings.seconds, s, ctx);
       s = { ...s, joins };
       const segment_urls = await Promise.all(done.map((d) => ctx.storage!.signedDownloadUrl(BUCKET, d.path, 3600)));
       outcome = await runSandbox({
         // The sandbox joins the near-lossless segments, then compresses the video (smallest file that still looks
         // the same, checked with SSIM) before it is uploaded: the Library only ever holds the compressed file.
         mode: 'join_video', segment_urls, fps: settings.fps, style: settings.style, timeout_seconds: CHUNK_TIMEOUT_S,
+        ...(s.voice ? { voiceover: { text: s.voice.text, voice: s.voice.voice } } : {}),
         upload_url: await ctx.storage.signedUploadUrl(BUCKET, paths.video),
         poster_upload_url: await ctx.storage.signedUploadUrl(BUCKET, paths.poster),
       }, ctx.sandbox, wait(ctx, 90_000));
@@ -296,7 +314,7 @@ async function join(job: { id: string; userId: string; input: Record<string, any
     return { kind: 'continue', step: 'join', stepState: rest, state: 'processing', stage: 'Joining the video again', progress: 0.93 };
   }
   if (outcome.state === 'running') {
-    return { kind: 'continue', step: 'join_wait', stepState: { ...s, join_job: outcome.jobId }, state: 'processing', stage: 'Joining and compressing the video', progress: 0.95 };
+    return { kind: 'continue', step: 'join_wait', stepState: { ...s, join_job: outcome.jobId }, state: 'processing', stage: s.voice ? 'Adding the voice-over and compressing the video' : 'Joining and compressing the video', progress: 0.95 };
   }
   const r = outcome.result;
   if (r.exit_code !== 0 || !r.video) {
@@ -316,18 +334,22 @@ async function join(job: { id: string; userId: string; input: Record<string, any
   await ctx.storage.remove(BUCKET, [...done.map((d) => d.path), paths.preview]).catch((e) => console.warn('video.blender: tidy-up failed', e));
 
   const title = String(job.input?.title ?? '').trim().slice(0, 120) || topic(brief) || '3D animation';
+  const spoken = s.voice && r.video.voiceover && !r.video.voiceover.error;
+  const notes = [...(s.voice_note ? [s.voice_note] : []), ...(r.video.voiceover?.error ? [`No voice-over: ${r.video.voiceover.error}`] : [])];
   const meta = {
     engine: ANIMATION_ENGINE_NAME, renderer: 'Blender 4.2 EEVEE', label: ANIMATION_LABEL,
     seconds: r.video.seconds, width: r.video.width, height: r.video.height, fps: settings.fps, aspect: settings.aspect,
     quality: settings.quality, style: settings.style, samples: spec.samples, frames: spec.frames, chunks: done.length,
     poster_path: r.video.poster ? paths.poster : null, script_path: scriptPath,
     ...(r.video.compression ? { compression: r.video.compression } : {}),
+    ...(spoken ? { voiceover: { ...r.video.voiceover, voice: s.voice.voice, language: LANGUAGE_NAMES[voiceLang(s.voice.voice)], text: s.voice.text } } : {}),
+    ...(notes.length ? { notes } : {}),
     ...(job.input?.workspace_session ? { workspace_session: String(job.input.workspace_session).slice(0, 80) } : {}),
   };
   return {
     kind: 'done',
     output: {
-      summary: `${title}: a ${r.video.seconds}-second ${settings.aspect} 3D animation (${spec.frames} frames, Blender EEVEE).`,
+      summary: `${title}: a ${r.video.seconds}-second ${settings.aspect} 3D animation (${spec.frames} frames, Blender EEVEE)${spoken ? ', with a voice-over' : ''}.`,
       seconds: r.video.seconds, aspect: settings.aspect, storage_path: paths.video, poster_path: meta.poster_path, engine: ANIMATION_ENGINE_NAME,
     },
     asset: {
@@ -336,4 +358,28 @@ async function join(job: { id: string; userId: string; input: Record<string, any
       version: { storage_bucket: BUCKET, storage_path: paths.video, mime: 'video/mp4', bytes: r.video.bytes, meta, prompt: (brief || title).slice(0, 8000) },
     },
   };
+}
+
+/** Decides the voice-over once, before the first join: the user's script or one ARO writes now (fitted to the length,
+ *  without invented figures), or a note saying why there is none. Never blocks the video: it is saved either way. */
+async function settleVoice(input: Record<string, any>, brief: string, seconds: number, s: Record<string, any>, ctx: JobContext): Promise<Record<string, any>> {
+  const plan = voicePlan(input, brief, ctx.sandbox?.env);
+  if (!plan) return { ...s, voice: null };
+  if ('none' in plan) return { ...s, voice: null, voice_note: plan.none };
+  let text = typeof input.voiceover === 'string' ? input.voiceover.trim() : '';
+  if (!text) {
+    try {
+      const out = await completeText(ctx.endpoints, VOICEOVER_SYSTEM,
+        `${voiceoverRules(seconds, plan.lang)}\nThe video (a 3D animation, no people): ${brief.slice(0, 1_500)}\nWrite the voice-over now.`,
+        { maxTokens: 400, fetchImpl: ctx.fetchImpl, timeoutMs: Math.max(5_000, Math.min(60_000, ctx.timeLeft() - 40_000)) });
+      ctx.onUsage?.({ model: out.endpoint.model, servedBy: out.endpoint.servedBy, input: out.usage?.input, output: out.usage?.output, latencyMs: out.latencyMs });
+      text = dropInventedFigures(cleanScript(out.text), brief);
+    } catch (err) {
+      console.warn('video.blender: the voice-over was not written', err instanceof Error ? err.message : err);
+    }
+  }
+  text = text ? fitScript(text, seconds, plan.lang) : '';
+  return text
+    ? { ...s, voice: { voice: plan.voice, text } }
+    : { ...s, voice: null, voice_note: 'ARO could not write the voice-over in time, so this video has no voice-over.' };
 }

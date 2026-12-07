@@ -8,7 +8,7 @@
 // Without SANDBOX_URL the agent's sandbox tools are not offered.
 
 export interface SandboxInput {
-  mode: 'repo' | 'python' | 'browser' | 'video' | 'blender' | 'join_video';
+  mode: 'repo' | 'python' | 'browser' | 'video' | 'blender' | 'join_video' | 'speech' | 'detect_voice';
   repo_url?: string;
   files?: Record<string, string | null>;
   command?: string;
@@ -48,6 +48,34 @@ export interface SandboxInput {
   style?: 'realistic' | 'cartoon';
   quality?: 'draft' | 'standard' | 'high';
   fps?: 24 | 25 | 30 | 60;
+  /** video / join_video (ARO Voice): spoken over the video, fitted to its length, watermarked. */
+  voiceover?: { text: string; voice: string; speed?: number };
+  /** speech (ARO Voice): the words, a Kokoro voice id and the pace (0.7..1.3); the .m4a goes to upload_url. */
+  text?: string;
+  voice?: string;
+  speed?: number;
+}
+
+/** ARO Voice's watermark check: the detector's confidence (0..1) and how many of the 16 bits read back as ARO's. */
+export interface WatermarkCheck {
+  score: number;
+  bits_matched?: number;
+  aro: boolean;
+  seconds: number;
+}
+
+/** What was spoken (speech, and a voice-over on a video). `error` instead when a voice-over could not be added. */
+export interface SpeechFacts {
+  voice?: string;
+  seconds?: number;
+  speed?: number;
+  sentences?: number;
+  /** Sentences left out because the speech was longer than the video, even read faster. */
+  dropped_sentences?: number;
+  cut?: boolean;
+  synth_seconds?: number;
+  watermarked?: boolean;
+  error?: string;
 }
 
 /** Every finished video (modes video and join_video) is compressed before upload: re-encoded with x264 (slow preset)
@@ -73,7 +101,14 @@ export interface SandboxResult {
   /** Browser checks: page screenshots (JPEG, base64); stored by aro-agent, never shown to the model. */
   screenshots?: { path: string; view: string; jpeg: string }[];
   /** Videos: what was rendered and uploaded. */
-  video?: { seconds: number; width: number; height: number; bytes: number; fps: number; poster: boolean; fonts?: string[]; compression?: VideoCompression };
+  video?: {
+    seconds: number; width: number; height: number; bytes: number; fps: number; poster: boolean; fonts?: string[];
+    compression?: VideoCompression; voiceover?: SpeechFacts;
+  };
+  /** speech: the audio made (always watermarked; the check ran on the finished file). */
+  speech?: SpeechFacts & { bytes: number; watermark: WatermarkCheck };
+  /** detect_voice: whether ARO's watermark is in the file. */
+  watermark?: WatermarkCheck;
   /** Blender animation: a preview's facts, or the frames a segment holds (`first`..`last`). */
   animation?: {
     frames: number; fps: number; width: number; height: number; moving?: boolean; camera?: boolean; preview?: boolean; objects?: number;
