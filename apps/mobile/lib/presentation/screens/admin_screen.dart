@@ -405,6 +405,7 @@ class _UsageTabState extends State<_UsageTab> {
   List<Map>? _rows;
   List<Map> _services = const [];
   List<Map> _messages = const [];
+  Map? _balance;
 
   @override
   void initState() {
@@ -412,6 +413,17 @@ class _UsageTabState extends State<_UsageTab> {
     _load();
     _loadServices();
     _loadMessages();
+    _loadBalance();
+  }
+
+  /// The RunPod balance ARO 3D sees (aro-admin gpuBalance): below the floor, ARO 3D pauses itself.
+  Future<void> _loadBalance() async {
+    try {
+      final out = await widget.call('gpuBalance') as Map;
+      if (mounted) setState(() => _balance = out);
+    } catch (_) {
+      // an older server without the action
+    }
   }
 
   /// Open "Contact us" messages (aro-account): privacy requests must be answered within 30 days.
@@ -469,6 +481,7 @@ class _UsageTabState extends State<_UsageTab> {
               ),
             ),
           ),
+        if (_balance != null) GpuBalanceCard(balance: _balance!),
         if (_messages.isNotEmpty) ...[
           Text('Messages to answer (${_messages.length})', style: TextStyle(color: AppColors.textPrimary, fontWeight: FontWeight.w700)),
           for (final m in _messages)
@@ -569,6 +582,45 @@ class _EvaluationsTabState extends State<_EvaluationsTab> {
             ]);
           }).toList(),
         ),
+      ),
+    );
+  }
+}
+
+/// RunPod balance for ARO 3D, the pause floor, and whether owner alerts are set up.
+class GpuBalanceCard extends StatelessWidget {
+  final Map balance;
+  const GpuBalanceCard({super.key, required this.balance});
+
+  @override
+  Widget build(BuildContext context) {
+    final usd = balance['usd'] as num?;
+    final floor = (balance['floor_usd'] as num?) ?? 0.3;
+    final low = usd != null && usd < floor;
+    final String title;
+    final String detail;
+    if (balance['has_key'] != true) {
+      title = 'RunPod: no key set';
+      detail = 'ARO 3D has no RunPod key in Supabase secrets.';
+    } else if (usd == null) {
+      title = "RunPod balance: can't read it";
+      detail = 'The key has no billing:read permission (or the account is post-paid). ARO 3D still stops jobs that never start, '
+          'but it cannot pause before the money runs out. Give the key billing read access in RunPod to fix this.';
+    } else {
+      title = 'RunPod balance: \$${usd.toStringAsFixed(2)}';
+      detail = low
+          ? 'Below \$${floor.toStringAsFixed(2)}: ARO 3D is refusing new models with nothing charged. Top up RunPod.'
+          : 'ARO 3D pauses itself below \$${floor.toStringAsFixed(2)}.';
+    }
+    final alerts = balance['alerts_set_up'] == true
+        ? 'Owner alerts: on.'
+        : 'Owner alerts: off. Set ARO_ALERT_WEBHOOK_URL in Supabase secrets (a Discord or Slack webhook) to be told when ARO 3D pauses.';
+    return Card(
+      key: const ValueKey('gpu-balance'),
+      child: ListTile(
+        leading: Icon(Icons.account_balance_wallet_outlined, color: low || usd == null ? AppColors.warning : AppColors.accentText),
+        title: Text(title),
+        subtitle: Text('$detail\n$alerts'),
       ),
     );
   }

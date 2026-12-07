@@ -23,11 +23,13 @@
 //                                 cache_ttl_seconds? } }
 //   services                                       GPU services paused because they could not run (ARO 3D), with why
 //   resumeService   { service }                    lifts a pause now (it also ends by itself)
+//   gpuBalance                                     the RunPod balance ARO 3D sees, the pause floor, and whether alerts are set up
 //   contactList     { status? ('open' | 'answered' | null = all) }   "Contact us" messages, newest first
 //   contactAnswered { id }                         marks a message answered
 
 import { type Db, dbFromEnv } from '../_shared/db.ts';
 import { isAdmin } from '../_shared/entitlements.ts';
+import { minBalance, runpodBalance } from '../_shared/gpu_status.ts';
 import type { VerifiedUser } from '../_shared/firebase-auth.ts';
 import { CORS_HEADERS, errorResponse, jsonResponse } from '../_shared/http.ts';
 
@@ -35,6 +37,19 @@ export interface AdminDeps {
   verify: (req: Request) => Promise<VerifiedUser | null>;
   env?: (name: string) => string | undefined;
   db?: Db | null;
+  fetchImpl?: typeof fetch;
+}
+
+/**
+ * The RunPod balance as ARO 3D sees it (the same key order as model3dFromEnv). `readable: false` means the key can't read
+ * billing (it needs the billing:read scope) or the account is post-paid: then only a stuck job pauses ARO 3D, not the floor.
+ */
+export async function gpuBalance(env: (n: string) => string | undefined, fetchImpl: typeof fetch = fetch) {
+  const key = env('ARO_3D_RUNPOD_API_KEY')?.trim() || env('SANDBOX_API_KEY')?.trim() || env('ARO_MODEL_API_KEY')?.trim() || '';
+  const usd = key ? await runpodBalance(key, fetchImpl) : null;
+  return {
+    has_key: key !== '', readable: usd !== null, usd, floor_usd: minBalance(env), alerts_set_up: !!env('ARO_ALERT_WEBHOOK_URL')?.trim(),
+  };
 }
 
 class BadRequest extends Error {}
@@ -245,6 +260,7 @@ export async function handleRequest(req: Request, deps: AdminDeps): Promise<Resp
   }
 
   try {
+    if (body.action === 'gpuBalance') return jsonResponse(await gpuBalance(env, deps.fetchImpl));
     return jsonResponse(await run(db, user.uid, body) ?? { ok: true });
   } catch (err) {
     if (err instanceof BadRequest) return errorResponse(err.message, 400);

@@ -1,6 +1,7 @@
 import 'package:corebridge_mobile/core/network/account_client.dart';
 import 'package:corebridge_mobile/core/network/jobs_client.dart';
 import 'package:corebridge_mobile/core/theme/app_theme.dart';
+import 'package:corebridge_mobile/presentation/screens/admin_screen.dart';
 import 'package:corebridge_mobile/presentation/screens/auth_screen.dart';
 import 'package:corebridge_mobile/presentation/widgets/account_sheets.dart';
 import 'package:corebridge_mobile/presentation/widgets/terms_sheet.dart';
@@ -99,4 +100,14 @@ void main() {
     expect(ownedCollections['conversations'], ['items']);
     expect(ownedCollections['artifacts'], ['versions']);
   });
+
+  testWidgets('admin: the RunPod balance card says when the key cannot read billing, and when alerts are off', (tester) async {
+    await tester.pumpWidget(_host(const GpuBalanceCard(balance: {'has_key': true, 'usd': null, 'floor_usd': 0.3, 'alerts_set_up': false})));
+    expect(find.textContaining("can't read it"), findsOneWidget);
+    expect(find.textContaining('ARO_ALERT_WEBHOOK_URL'), findsOneWidget);
+    await tester.pumpWidget(_host(const GpuBalanceCard(balance: {'has_key': true, 'usd': 0.12, 'floor_usd': 0.3, 'alerts_set_up': true})));
+    expect(find.text(r'RunPod balance: $0.12'), findsOneWidget);
+    expect(find.textContaining('Top up RunPod'), findsOneWidget);
+  });
 }
+

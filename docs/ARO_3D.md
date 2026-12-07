@@ -189,7 +189,8 @@ starts. Without a check a user would wait the full 45-minute deadline. `_shared/
 * **A pause** lasts 15 minutes (`aro_service_status`), then the balance is checked again on the next request. The owner is
   alerted at most once an hour: the function log always, and `ARO_ALERT_WEBHOOK_URL` (Slack or Discord) when that secret is
   set. The admin dashboard (Usage tab) shows a paused service with **Resume now** (`aro-admin` `services`,
-  `resumeService`).
+  `resumeService`), and a **RunPod balance** card (`aro-admin` `gpuBalance`): the balance ARO 3D sees and its floor, or
+  "can't read it" when the key lacks `billing:read`, and whether owner alerts are set up.
 * Tests: `supabase/functions/tests/gpu_status_test.ts`.
 
 ## Terms

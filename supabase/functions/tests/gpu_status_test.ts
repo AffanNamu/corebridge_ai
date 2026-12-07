@@ -177,3 +177,13 @@ Deno.test('balance reading and the floor setting', async () => {
   assertEquals(minBalance(() => 'lots'), 0.3);
   assertEquals(minBalance(() => ''), 0.3);
 });
+
+Deno.test('admin: the RunPod balance ARO 3D sees, or why it cannot read it', async () => {
+  const { gpuBalance } = await import('../aro-admin/handler.ts');
+  const f = (body: unknown, status = 200) => (() => Promise.resolve(Response.json(body, { status }))) as unknown as typeof fetch;
+  const env = (vars: Record<string, string>) => (n: string) => vars[n];
+  assertEquals(await gpuBalance(env({}), f({})), { has_key: false, readable: false, usd: null, floor_usd: 0.3, alerts_set_up: false });
+  assertEquals(await gpuBalance(env({ ARO_MODEL_API_KEY: 'k', ARO_ALERT_WEBHOOK_URL: WEBHOOK }), f({ balanceAmount: 0.52, billingMode: 'PREPAID' })),
+    { has_key: true, readable: true, usd: 0.52, floor_usd: 0.3, alerts_set_up: true });
+  assertEquals((await gpuBalance(env({ ARO_MODEL_API_KEY: 'k' }), f({ error: 'scope' }, 403))).readable, false);
+});
