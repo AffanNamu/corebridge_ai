@@ -199,4 +199,53 @@ class AssetsClient {
   }
 
   Future<void> deleteMirrored(String source, String sourceRef) => call('asset_delete', {'source': source, 'source_ref': sourceRef});
+
+  /// A 3D model's other formats (FBX, OBJ zip, STL) with download links, and whether ARO can convert it now.
+  Future<ModelFiles> modelFiles(String id) async => ModelFiles.fromMap(await call('model_files', {'id': id}));
+
+  /// Makes those formats with Blender in ARO's cloud. Without [formats] it checks a conversion already running.
+  Future<ModelConversion> convertModel(String id, {List<String>? formats}) async =>
+      ModelConversion.fromMap(await call('model_convert', {'id': id, if (formats != null) 'formats': formats}));
+}
+
+/// One file of a 3D model in another format (aro-assets model_files).
+class ModelFile {
+  final String format;
+  final String label;
+  final String use;
+  final int bytes;
+  final String url;
+  const ModelFile({required this.format, required this.label, required this.use, required this.bytes, required this.url});
+
+  factory ModelFile.fromMap(Map<String, dynamic> m) => ModelFile(
+        format: '${m['format']}',
+        label: '${m['label'] ?? m['format']}',
+        use: '${m['use'] ?? ''}',
+        bytes: (m['bytes'] as num?)?.toInt() ?? 0,
+        url: '${m['url']}',
+      );
+
+  static List<ModelFile> listFrom(Object? raw) =>
+      (raw is List ? raw : const []).whereType<Map>().map((m) => ModelFile.fromMap(Map<String, dynamic>.from(m))).toList();
+}
+
+class ModelFiles {
+  final List<ModelFile> files;
+  final bool converting;
+  final bool canConvert;
+  const ModelFiles({this.files = const [], this.converting = false, this.canConvert = false});
+
+  factory ModelFiles.fromMap(Map<String, dynamic> m) =>
+      ModelFiles(files: ModelFile.listFrom(m['files']), converting: m['converting'] == true, canConvert: m['can_convert'] == true);
+}
+
+/// The answer to a conversion: done (with the files), still converting, or failed (with why).
+class ModelConversion {
+  final String status;
+  final List<ModelFile> files;
+  final String? error;
+  const ModelConversion({required this.status, this.files = const [], this.error});
+
+  factory ModelConversion.fromMap(Map<String, dynamic> m) =>
+      ModelConversion(status: '${m['status'] ?? 'failed'}', files: ModelFile.listFrom(m['files']), error: m['error'] as String?);
 }

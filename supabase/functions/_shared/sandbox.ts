@@ -31,6 +31,11 @@ export interface SandboxInput {
   poster_upload_url?: string;
   /** Cloud Blender: one-time upload link for the 2x2 sheet (front, right, back, left). */
   views_upload_url?: string;
+  /** Blender: extra formats (fbx, obj, stl) and a one-time upload link for each. */
+  formats?: string[];
+  format_upload_urls?: Record<string, string>;
+  /** Blender: convert this GLB (a signed download link) instead of running a script. */
+  source_url?: string;
   quality?: 'draft' | 'standard' | 'high';
   fps?: 24 | 25 | 30 | 60;
 }
@@ -46,7 +51,11 @@ export interface SandboxResult {
   /** Videos: what was rendered and uploaded. */
   video?: { seconds: number; width: number; height: number; bytes: number; fps: number; poster: boolean; fonts?: string[] };
   /** Cloud Blender: what was built and uploaded (GLB, and a PNG preview when `poster`). */
-  blender?: { objects: number; vertices: number; faces: number; size_m?: number[]; bytes: number; poster: boolean; views?: boolean; version: string };
+  blender?: {
+    objects: number; vertices: number; faces: number; size_m?: number[]; bytes: number; poster: boolean; views?: boolean; version: string;
+    /** Bytes of each extra format delivered (fbx, obj, stl). */
+    files?: Record<string, number>;
+  };
 }
 
 export type SandboxOutcome =

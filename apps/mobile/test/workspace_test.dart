@@ -97,6 +97,8 @@ void main() {
     await tester.pumpWidget(_host(WorkspaceTimelineTile(item: AgentTimelineItem(kind: 'model', text: 'Wooden table', at: DateTime(2026)))));
     expect(find.text('Wooden table'), findsOneWidget);
     expect(find.text('Saved to your Library (GLB)'), findsOneWidget);
+    await tester.pumpWidget(_host(WorkspaceTimelineTile(item: AgentTimelineItem(kind: 'model', text: 'Stall', output: 'GLB, FBX', at: DateTime(2026)))));
+    expect(find.text('Saved to your Library (GLB, FBX)'), findsOneWidget);
     expect(find.text('Open Library'), findsOneWidget);
   });
 

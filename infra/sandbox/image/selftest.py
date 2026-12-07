@@ -15,12 +15,13 @@ OUT = "/out" if os.path.isdir("/out") else "/tmp"
 uploads, stages = [], []
 
 
-EXT = {"video/mp4": "mp4", "image/jpeg": "jpg", "model/gltf-binary": "glb", "image/png": "png"}
+EXT = {"video/mp4": "mp4", "image/jpeg": "jpg", "model/gltf-binary": "glb", "image/png": "png",
+       "application/octet-stream": "fbx", "application/zip": "zip", "model/stl": "stl"}
 
 
 def fake_put(url, path, content_type):
     # Named after the link: .../views gives selftest-views.png
-    shutil.copy(path, f"{OUT}/selftest{'-views' if url.endswith('/views') else ''}.{EXT.get(content_type, 'bin')}")
+    shutil.copy(path, f"{OUT}/selftest{'-views' if url.endswith('/views') else ''}{'-converted' if '/convert/' in url else ''}.{EXT.get(content_type, 'bin')}")
     uploads.append(content_type)
 
 
@@ -60,7 +61,8 @@ for o in [box("Top", (0, 0, 0.75), (1.2, 0.7, 0.05))] + [box(f"Leg{i}", (x * 0.5
 uploads.clear(); stages.clear()
 started = time.time()
 b = handler.run_job({"mode": "blender", "code": TABLE, "upload_url": "https://upload.invalid/m", "poster_upload_url": "https://upload.invalid/t",
-                     "views_upload_url": "https://upload.invalid/views", "timeout_seconds": 240}, stages.append)
+                     "views_upload_url": "https://upload.invalid/views", "formats": ["fbx", "obj", "stl"],
+                     "format_upload_urls": {f: f"https://upload.invalid/{f}" for f in ("fbx", "obj", "stl")}, "timeout_seconds": 240}, stages.append)
 report = {k: v for k, v in b.items() if k != "output"}
 report.update(output=str(b.get("output", ""))[-1500:], wall_seconds=round(time.time() - started, 1), uploads=uploads, stages=stages)
 print(json.dumps(report, indent=1, ensure_ascii=False))
@@ -77,7 +79,23 @@ problems += [
     *(["no PNG preview"] if png != b"\x89PNG\r\n\x1a\n" or not model.get("poster") else []),
     # The four views: a 640x640 PNG sheet (width and height are bytes 16-23 of the PNG header).
     *(["no 640x640 views sheet"] if views[:8] != b"\x89PNG\r\n\x1a\n" or views[16:24] != (640).to_bytes(4, "big") * 2 or not model.get("views") else []),
-    *([f"Blender uploads {uploads}"] if uploads != ["model/gltf-binary", "image/png", "image/png"] else []),
+    *([f"Blender uploads {uploads}"] if uploads != ["model/gltf-binary", "application/octet-stream", "application/zip", "model/stl", "image/png", "image/png"] else []),
+    *(["the FBX is not binary FBX"] if open(f"{OUT}/selftest.fbx", "rb").read(18) != b"Kaydara FBX Binary" else []),
+    *(["the OBJ zip lacks model.obj/model.mtl"] if not {"model.obj", "model.mtl"} <= set(__import__("zipfile").ZipFile(f"{OUT}/selftest.zip").namelist()) else []),
+    *([f"no STL file: {model}"] if not model.get("files", {}).get("stl") else []),
     *([f"Blender stages {stages}"] if [s.get("stage") for s in stages] != ["setting up", "building", "uploading"] else []),
+]
+
+# Converting an existing GLB (as for an ARO 3D model) to FBX, offline: the "download" is the GLB built above.
+handler._download = lambda url, dest, limit=0: shutil.copy(f"{OUT}/selftest.glb", dest)
+uploads.clear(); stages.clear()
+c = handler.run_job({"mode": "blender", "code": "", "source_url": "https://download.invalid/model.glb", "formats": ["fbx"],
+                     "format_upload_urls": {"fbx": "https://upload.invalid/convert/fbx"}, "timeout_seconds": 240}, stages.append)
+print(json.dumps({k: v for k, v in c.items() if k != "output"}, indent=1))
+problems += [
+    *([f"the conversion failed: {str(c.get('output'))[-500:]}"] if c.get("exit_code") != 0 or c.get("error") else []),
+    *([f"conversion uploads {uploads}"] if uploads != ["application/octet-stream"] else []),
+    *(["the converted FBX is not binary FBX"] if uploads and open(f"{OUT}/selftest-converted.fbx", "rb").read(18) != b"Kaydara FBX Binary" else []),
+    *([f"conversion stages {stages}"] if [s.get("stage") for s in stages] != ["setting up", "downloading", "converting", "uploading"] else []),
 ]
 sys.exit("SELF-TEST FAILED: " + "; ".join(problems) if problems else 0)

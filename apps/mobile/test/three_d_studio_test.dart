@@ -1,3 +1,4 @@
+import 'package:corebridge_mobile/core/network/assets_client.dart';
 import 'package:corebridge_mobile/core/studios/studio_catalog.dart';
 import 'package:corebridge_mobile/core/theme/app_theme.dart';
 import 'package:corebridge_mobile/domain/entities/aro_asset.dart';
@@ -62,5 +63,42 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('build3d')));
     await tester.pump();
     expect(find.text('Pick a photo of the object first.'), findsOneWidget);
+  });
+
+  group('game and print formats', () {
+    Widget host(Widget w) => MaterialApp(theme: AppTheme.dark(), home: Scaffold(body: SingleChildScrollView(child: w)));
+    const fbx = ModelFile(format: 'fbx', label: 'FBX', use: 'Unity, Unreal and most game engines', bytes: 4000, url: 'https://f.invalid/model.fbx');
+
+    testWidgets('downloads for every format, and buttons that make the missing ones', (tester) async {
+      final made = <String>[];
+      final opened = <String>[];
+      await tester.pumpWidget(host(ModelDownloads(
+          glbUrl: 'https://f.invalid/model.glb', files: const [fbx], canConvert: true, making: null, error: null, onConvert: made.add, onOpen: opened.add)));
+      expect(find.text('Download GLB'), findsOneWidget);
+      expect(find.text('Download FBX'), findsOneWidget);
+      expect(find.text('FBX: Unity, Unreal and most game engines'), findsOneWidget);
+      expect(find.text('OBJ · other 3D apps'), findsOneWidget);
+      expect(find.text('STL · 3D printing'), findsOneWidget);
+      expect(find.textContaining('FBX ·'), findsNothing, reason: 'FBX is already there');
+      await tester.tap(find.text('Download FBX'));
+      await tester.tap(find.text('STL · 3D printing'));
+      expect(opened, ['https://f.invalid/model.fbx']);
+      expect(made, ['stl']);
+    });
+
+    testWidgets('while making one: progress, no buttons; switched off: no buttons; errors are shown', (tester) async {
+      await tester.pumpWidget(host(ModelDownloads(glbUrl: 'u', files: const [], canConvert: true, making: 'fbx', error: null, onConvert: (_) {}, onOpen: (_) {})));
+      expect(find.text('Making FBX… this takes a few seconds.'), findsOneWidget);
+      expect(find.byType(ActionChip), findsNothing);
+      await tester.pumpWidget(host(ModelDownloads(
+          glbUrl: 'u', files: const [], canConvert: false, making: null, error: "Converting 3D models isn't switched on yet.", onConvert: (_) {}, onOpen: (_) {})));
+      expect(find.byType(ActionChip), findsNothing);
+      expect(find.text("Converting 3D models isn't switched on yet."), findsOneWidget);
+    });
+
+    test('the label says who made the model', () {
+      expect(modelLabel({'engine': 'cloud-blender', 'label': 'Made with ARO Code (Blender)'}), 'Made with ARO Code (Blender)');
+      expect(modelLabel({'category': 'vehicle'}), aro3dLabel);
+    });
   });
 }

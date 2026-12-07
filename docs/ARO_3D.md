@@ -81,6 +81,11 @@ every one of them, so the white hull covers the model. The app and the website t
 full-detail mesh in the scene list (nothing else in the file changes) and show that from memory: `viewableGlbJs` in
 `model3d_viewer_screen.dart`, `viewableGlb` in `apps/web/src/lib/model3d.ts`. **Download GLB** always gives the full file.
 
+**Other formats:** the viewer also offers **Get it as FBX** (Unity, Unreal and games), **OBJ** and **STL** (3D
+printing). The file is made in a few seconds by Blender in ARO's sandbox and saved next to the GLB; the FBX keeps the
+four detail levels and leaves out the collision hull, OBJ and STL get only the full-detail mesh. See "Game and print
+formats" in `docs/ARO_CODE_WORKSPACE.md`.
+
 ## The checks before a model is saved
 
 From the worker's handoff (`docs/integration/corebridge.md` §3.4 in the 3D repository):

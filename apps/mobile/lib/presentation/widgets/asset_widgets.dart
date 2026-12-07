@@ -12,7 +12,7 @@ import '../../domain/entities/aro_asset.dart';
 import 'aro_ui.dart';
 import 'plan_card.dart';
 import 'video_widgets.dart';
-import '../screens/model3d_viewer_screen.dart' show aro3dLabel;
+import '../screens/model3d_viewer_screen.dart' show modelLabel;
 
 IconData assetIcon(AssetKind kind) => switch (kind) {
       AssetKind.text => Icons.notes_rounded,
@@ -285,10 +285,10 @@ class _AssetSheetState extends ConsumerState<_AssetSheet> {
                     GoRouter.of(context).push('/model-viewer', extra: full ?? a);
                   },
                   icon: const Icon(Icons.view_in_ar_rounded, size: 18),
-                  label: const Text('Open in 3D'),
+                  label: const Text('Open in 3D · downloads'),
                 ),
                 const SizedBox(height: 6),
-                Text(aro3dLabel, style: TextStyle(color: AppColors.textMuted, fontSize: 12)),
+                Text(modelLabel((full ?? a).meta), style: TextStyle(color: AppColors.textMuted, fontSize: 12)),
                 const SizedBox(height: 12),
               ],
               if (a.kind == AssetKind.video && a.hasFile) ...[

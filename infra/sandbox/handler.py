@@ -27,7 +27,9 @@ JPEG to `poster_upload_url`. Returns the file's size, length and frame size.
 runs in headless Blender 4.2 LTS (GPL; a separate program, baked into the image) on an empty scene, as the unprivileged
 user. Every object it made is exported as one GLB and PUT to `upload_url`; a Cycles (CPU) preview render goes to
 `poster_upload_url` as PNG, plus (when `views_upload_url` is given) a 2x2 PNG sheet of the front, right, back and
-left. Returns the object, vertex and face counts and the model's size.
+left. `formats` (fbx, obj, stl) with `format_upload_urls` adds those files (FBX for Unity/Unreal, OBJ zipped with its
+materials, STL in millimetres). With `source_url` (a GLB) and no code it converts that model instead. Returns the
+object, vertex and face counts, the model's size and the size of each file.
 
 Isolation: the command runs as an unprivileged user with a minimal environment
 (no RunPod or other credentials), in a fresh directory, with a time limit and
@@ -635,31 +637,110 @@ def render_video(inp: dict, work: str, timeout: int, progress=None) -> dict:
 
 
 BLENDER_WRAPPER = r"""
-import bpy, json, sys, traceback
+import bpy, json, os, sys, traceback
 from mathutils import Vector
 
 a = json.loads(sys.argv[sys.argv.index("--") + 1])
 bpy.ops.wm.read_factory_settings(use_empty=True)
-try:
-    with open(a["script"], encoding="utf-8") as f:
-        exec(compile(f.read(), "scene.py", "exec"), {"__name__": "__main__", "bpy": bpy})
-except SystemExit:
-    raise
-except Exception:
-    traceback.print_exc()
-    sys.exit(2)
+if a.get("source"):
+    # Converting an existing model (e.g. an ARO 3D GLB) to other formats.
+    try:
+        bpy.ops.import_scene.gltf(filepath=a["source"])
+    except Exception:
+        traceback.print_exc()
+        print("ARO: the model could not be opened.")
+        sys.exit(5)
+if a.get("script"):
+    try:
+        with open(a["script"], encoding="utf-8") as f:
+            exec(compile(f.read(), "scene.py", "exec"), {"__name__": "__main__", "bpy": bpy})
+    except SystemExit:
+        raise
+    except Exception:
+        traceback.print_exc()
+        sys.exit(2)
 
 scene = bpy.context.scene
 solids = [o for o in scene.objects if o.type in ("MESH", "CURVE", "SURFACE", "META", "FONT") and not o.hide_render]
 if not solids:
     print("ARO: the script made no objects to export.")
     sys.exit(3)
-bpy.ops.export_scene.gltf(filepath=a["glb"], export_format="GLB", export_apply=True)
+if a.get("glb"):
+    bpy.ops.export_scene.gltf(filepath=a["glb"], export_format="GLB", export_apply=True)
+
+# Other formats, before ARO's own camera and light are added. Units: metres (FBX, OBJ), millimetres (STL, for printers).
+# ARO 3D's GLBs also hold lower detail levels (extras aro_lod.level > 0) and a collision hull (aro_collider /
+# aro_collision_group) that would sit on top of the model. FBX keeps the detail levels (named *_LOD0.._LOD3, so Unity
+# makes an LOD Group) but not the hull; OBJ and STL get only the full-detail model.
+def _marked(o, test):
+    while o is not None:
+        if test(o):
+            return True
+        o = o.parent
+    return False
+
+def _is_hull(o):
+    return bool(o.get("aro_collider") or o.get("aro_collision_group"))
+
+def _is_lower_lod(o):
+    lod = o.get("aro_lod")
+    try:
+        return int(lod.get("level", 0)) > 0
+    except Exception:
+        return False
+
+def _select(keep):
+    for o in scene.objects:
+        o.select_set(bool(keep(o)))
+
+exported = []
+for fmt, path in (a.get("exports") or {}).items():
+    try:
+        if fmt == "fbx":
+            # Unity / Unreal: Y up, -Z forward, scale applied, textures embedded.
+            _select(lambda o: not _marked(o, _is_hull))
+            bpy.ops.export_scene.fbx(filepath=path, use_selection=True, object_types={"MESH", "ARMATURE", "EMPTY", "OTHER"},
+                                     apply_scale_options="FBX_SCALE_ALL", axis_forward="-Z", axis_up="Y", bake_space_transform=True,
+                                     mesh_smooth_type="FACE", add_leaf_bones=False, path_mode="COPY", embed_textures=True)
+        elif fmt == "obj":
+            folder = os.path.dirname(path)
+            for img in bpy.data.images:  # textures packed inside a GLB are written next to the OBJ
+                if img.packed_file is not None and img.source == "FILE":
+                    name = "".join(ch if ch.isalnum() or ch in "-_" else "_" for ch in img.name)[:60] or "texture"
+                    ext = ".jpg" if img.file_format == "JPEG" else ".png"
+                    img.filepath_raw = os.path.join(folder, name + ext)
+                    img.save()
+            _select(lambda o: not _marked(o, _is_hull) and not _marked(o, _is_lower_lod))
+            bpy.ops.wm.obj_export(filepath=path, export_selected_objects=True, apply_modifiers=True, export_materials=True,
+                                  forward_axis="NEGATIVE_Z", up_axis="Y", path_mode="COPY")
+        elif fmt == "stl":
+            _select(lambda o: not _marked(o, _is_hull) and not _marked(o, _is_lower_lod))
+            bpy.ops.wm.stl_export(filepath=path, export_selected_objects=True, apply_modifiers=True, global_scale=1000.0)
+        else:
+            continue
+        if os.path.isfile(path):
+            exported.append(fmt)
+    except Exception:
+        traceback.print_exc()
+        print(f"ARO: the {fmt} export failed.")
 
 pts = [o.matrix_world @ Vector(c) for o in solids for c in o.bound_box]
 lo = Vector((min(p.x for p in pts), min(p.y for p in pts), min(p.z for p in pts)))
 hi = Vector((max(p.x for p in pts), max(p.y for p in pts), max(p.z for p in pts)))
 center, size = (lo + hi) / 2, max((hi - lo).length, 0.01)
+meshes = [o for o in solids if o.type == "MESH"]
+facts = {
+    "objects": len(solids),
+    "vertices": sum(len(o.data.vertices) for o in meshes),
+    "faces": sum(len(o.data.polygons) for o in meshes),
+    "size_m": [round(v, 3) for v in (hi - lo)],
+    "formats": exported,
+}
+if not a.get("png"):  # a conversion: no pictures
+    with open(a["facts"], "w") as f:
+        json.dump(facts, f)
+    print("ARO: exported", json.dumps(facts))
+    sys.exit(0)
 if scene.camera is None:
     cam = bpy.data.objects.new("ARO camera", bpy.data.cameras.new("ARO camera"))
     scene.collection.objects.link(cam)
@@ -724,63 +805,100 @@ if a.get("views"):
         scene.camera = hero
     except Exception:
         traceback.print_exc()
-meshes = [o for o in solids if o.type == "MESH"]
-facts = {
-    "objects": len(solids),
-    "vertices": sum(len(o.data.vertices) for o in meshes),
-    "faces": sum(len(o.data.polygons) for o in meshes),
-    "size_m": [round(v, 3) for v in (hi - lo)],
-    "views": views,
-}
+facts["views"] = views
 with open(a["facts"], "w") as f:
     json.dump(facts, f)
 print("ARO: exported", json.dumps(facts))
 """
 
 
+# Extra formats a Blender job can deliver: file in the job folder → (what is uploaded, content type).
+MODEL_FORMATS = {
+    "fbx": ("out/model.fbx", "application/octet-stream"),  # Unity, Unreal, most game engines
+    "obj": ("out/obj/model.obj", "application/zip"),        # uploaded as a zip with its .mtl and textures
+    "stl": ("out/model.stl", "model/stl"),                  # 3D printing, millimetres
+}
+
+
 def render_blender(inp: dict, work: str, timeout: int, progress=None) -> dict:
+    """Builds a model from a bpy script (or opens `source_url`, a GLB, to convert it), exports a GLB and the requested
+    `formats`, renders the preview and views when asked, and uploads everything to its one-time link."""
     code = str(inp.get("code") or "")
-    if not code.strip() or len(code.encode("utf-8")) > MAX_SCRIPT_BYTES:
-        return {"error": "The Blender script is missing or too large."}
-    if not str(inp.get("upload_url") or "").startswith("https://"):
+    source_url = str(inp.get("source_url") or "")
+    if len(code.encode("utf-8")) > MAX_SCRIPT_BYTES:
+        return {"error": "The Blender script is too large."}
+    if not code.strip() and not source_url.startswith("https://"):
+        return {"error": "The Blender script is missing."}
+    uploads = inp.get("format_upload_urls") if isinstance(inp.get("format_upload_urls"), dict) else {}
+    formats = [f for f in (inp.get("formats") or []) if f in MODEL_FORMATS and str(uploads.get(f) or "").startswith("https://")]
+    glb_url = str(inp.get("upload_url") or "")
+    if not glb_url.startswith("https://") and not formats:
         return {"error": "No upload link for the model."}
     project = f"{work}/blender"
-    os.makedirs(project)
-    with open(f"{project}/scene.py", "w", encoding="utf-8") as f:
-        f.write(code)
+    os.makedirs(f"{project}/out/obj")
+    if code.strip():
+        with open(f"{project}/scene.py", "w", encoding="utf-8") as f:
+            f.write(code)
     with open(f"{project}/aro_wrapper.py", "w", encoding="utf-8") as f:
         f.write(BLENDER_WRAPPER)
-    args = {"script": f"{project}/scene.py", "glb": f"{project}/model.glb", "png": f"{project}/preview.png",
-            "facts": f"{project}/facts.json", "samples": 24,
-            "views": f"{project}/views.png" if str(inp.get("views_upload_url") or "").startswith("https://") else ""}
+    if source_url.startswith("https://"):
+        _stage(progress, "downloading")
+        try:
+            _download(source_url, f"{project}/source.glb", limit=MAX_GLB_BYTES)
+        except Exception as e:  # noqa: BLE001
+            return {"error": f"The model could not be downloaded ({type(e).__name__})."}
+    render = str(inp.get("poster_upload_url") or "").startswith("https://")
+    args = {"script": f"{project}/scene.py" if code.strip() else "", "source": f"{project}/source.glb" if source_url else "",
+            "glb": f"{project}/model.glb" if glb_url.startswith("https://") else "",
+            "png": f"{project}/preview.png" if render else "", "facts": f"{project}/facts.json", "samples": 24,
+            "views": f"{project}/views.png" if render and str(inp.get("views_upload_url") or "").startswith("https://") else "",
+            "exports": {f: f"{project}/{MODEL_FORMATS[f][0]}" for f in formats}}
     subprocess.run(["chown", "-R", f"{USER}:{USER}", work], check=True)
-    _stage(progress, "building")
+    _stage(progress, "building" if code.strip() else "converting")
     r = _run([f"{BLENDER_DIR}/blender", "-b", "--factory-startup", "-noaudio", "--python-exit-code", "4",
               "--python", f"{project}/aro_wrapper.py", "--", json.dumps(args)], project, timeout,
              {"BLENDER_USER_CONFIG": f"{project}/.config", "BLENDER_USER_SCRIPTS": f"{project}/.scripts"})
     glb = args["glb"]
-    if r["exit_code"] != 0 or not os.path.isfile(glb):
-        why = {2: "The script stopped with an error.", 3: "The script made no objects.", 124: "Blender took too long."}.get(r["exit_code"], "Blender did not finish.")
+    if r["exit_code"] != 0 or (glb and not os.path.isfile(glb)):
+        why = {2: "The script stopped with an error.", 3: "The script made no objects.", 5: "The model could not be opened.",
+               124: "Blender took too long."}.get(r["exit_code"], "Blender did not finish.")
         return {**r, "exit_code": r["exit_code"] or 1, "output": f"{why}\n{r['output']}"}
-    size = os.path.getsize(glb)
-    if size > MAX_GLB_BYTES:
-        return {**r, "exit_code": 1, "output": "The model is larger than 50 MB."}
     try:
         with open(args["facts"], encoding="utf-8") as f:
             facts = json.load(f)
     except (OSError, ValueError):
         facts = {}
+    # The files to upload: [(format, local file, link, content type)]
+    files = []
+    if glb:
+        files.append(("glb", glb, glb_url, "model/gltf-binary"))
+    for fmt in formats:
+        if fmt not in (facts.get("formats") or []):
+            continue
+        local = args["exports"][fmt]
+        if fmt == "obj":  # the .obj, its .mtl and textures, in one zip
+            local = shutil.make_archive(f"{project}/out/model-obj", "zip", f"{project}/out/obj")
+        files.append((fmt, local, uploads[fmt], MODEL_FORMATS[fmt][1]))
+    for fmt, local, _, _ in files:
+        if os.path.getsize(local) > MAX_GLB_BYTES:
+            return {**r, "exit_code": 1, "output": f"The {fmt.upper()} file is larger than 50 MB."}
     _stage(progress, "uploading")
-    _put(inp["upload_url"], glb, "model/gltf-binary")
+    for _, local, url, mime in files:
+        _put(url, local, mime)
     poster = False
-    if str(inp.get("poster_upload_url") or "").startswith("https://") and os.path.isfile(args["png"]):
+    if render and os.path.isfile(args["png"]):
         _put(inp["poster_upload_url"], args["png"], "image/png")
         poster = True
     views = bool(args["views"]) and facts.get("views") is True and os.path.isfile(args["views"])
     if views:
         _put(inp["views_upload_url"], args["views"], "image/png")
-    return {**r, "output": _clip(f"Built and uploaded the model ({size} bytes).\n{r['output']}"),
-            "blender": {**facts, "bytes": size, "poster": poster, "views": views, "version": BLENDER_VERSION}}
+    sizes = {fmt: os.path.getsize(local) for fmt, local, _, _ in files}
+    missing = [f for f in formats if f not in sizes]
+    note = f"\nNot exported: {', '.join(missing)} (see the output)." if missing else ""
+    return {**r, "output": _clip(f"Built and uploaded {', '.join(sizes) or 'nothing'}.{note}\n{r['output']}"),
+            "blender": {**{k: v for k, v in facts.items() if k != "formats"}, "bytes": sizes.get("glb", 0),
+                        "files": {f: n for f, n in sizes.items() if f != "glb"}, "poster": poster, "views": views,
+                        "version": BLENDER_VERSION}}
 
 
 def _stage(progress, stage: str) -> None:

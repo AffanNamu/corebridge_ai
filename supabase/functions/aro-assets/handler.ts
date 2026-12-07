@@ -16,6 +16,10 @@
 //   poster_urls     { ids }                            → { posters: { id: url }, expires_in }  (video thumbnails, ≤ 50)
 //   asset_update    { id, title?, project_id? }        → { asset }
 //   asset_delete    { id } | { source, source_ref }    → { deleted }
+//   model_files     { id }                             → { files: [{ format, label, use, bytes, url }], converting }
+//                     (a 3D model's other formats: FBX, OBJ zip, STL; _shared/model_files.ts)
+//   model_convert   { id, formats? }                   → { status: 'done', files } | { status: 'converting' } | { status: 'failed', error }
+//                     (makes those formats in the sandbox's Blender; call again without formats to check on it)
 //
 // Everything is scoped to the signed-in user; the database functions are service_role only.
 
@@ -24,6 +28,10 @@ import { dbFromEnv } from '../_shared/db.ts';
 import type { VerifiedUser } from '../_shared/firebase-auth.ts';
 import { CORS_HEADERS, errorResponse, jsonResponse } from '../_shared/http.ts';
 import { type StorageApi, storageFromEnv } from '../_shared/storage.ts';
+import { gate, gateMessage } from '../_shared/cost.ts';
+import { isAdmin } from '../_shared/entitlements.ts';
+import { convertModel, MODEL_FORMATS, parseFormats, signFiles } from '../_shared/model_files.ts';
+import { cloudBlenderEnabled } from '../aro-studio/cloud_blender.ts';
 
 export interface AssetsDeps {
   verify: (req: Request) => Promise<VerifiedUser | null>;
@@ -31,12 +39,14 @@ export interface AssetsDeps {
   fetchImpl?: typeof fetch;
   db?: Db | null;
   storage?: StorageApi | null;
+  now?: () => number;
+  sleep?: (ms: number) => Promise<void>;
 }
 
 export const ASSET_KINDS = ['text', 'code', 'image', 'audio', 'video', 'model3d', 'document', 'dataset', 'other'] as const;
 const SOURCES = ['chat', 'studio', 'upload', 'agent', 'artifact', 'job'];
 const MAX_FILE_BYTES = 50 * 1024 * 1024;
-const MODEL3D_SIDE_FILES = ['thumbnail.png', 'views.png', 'report.json', 'photo_clean.png'];
+const MODEL3D_SIDE_FILES = ['thumbnail.png', 'views.png', 'report.json', 'photo_clean.png', ...Object.values(MODEL_FORMATS).map((f) => f.file)];
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 /** File types the Library accepts (by prefix or exact type). */
 const MIME_OK = [/^image\//, /^audio\//, /^video\//, /^text\//, /^model\/gltf/, /^application\/(pdf|json|zip|octet-stream)$/,
@@ -220,6 +230,29 @@ export async function handleRequest(req: Request, deps: AssetsDeps): Promise<Res
           }
         }));
         return jsonResponse({ posters, expires_in: 3600 });
+      }
+      case 'model_files': {
+        const model = await db.rpc<{ meta: Record<string, any> } | null>('aro_asset_model', { p_user: uid, p_id: id() });
+        if (!model) return errorResponse('Model not found.', 404);
+        return jsonResponse({
+          files: await signFiles(storage(), uid, model.meta?.files), converting: !!model.meta?.converting,
+          can_convert: cloudBlenderEnabled(env),
+        });
+      }
+      case 'model_convert': {
+        if (!cloudBlenderEnabled(env)) return errorResponse("Converting 3D models isn't switched on yet.", 503);
+        const formats = parseFormats(body.formats);
+        if (body.formats !== undefined && !formats.length) throw new BadRequest('Choose FBX, OBJ or STL.');
+        if (formats.length) {
+          // Each new conversion uses the sandbox, so it counts against the user's request limits.
+          const g = await gate(db, uid, false, isAdmin(uid, env));
+          if (!g.allowed) return errorResponse(gateMessage(g), 429);
+        }
+        const out = await convertModel(uid, id(), formats, {
+          db, storage: storage(), now: deps.now ?? Date.now,
+          sandbox: { env, fetchImpl: deps.fetchImpl, now: deps.now, sleep: deps.sleep },
+        });
+        return out.status === 'failed' && out.error === 'Model not found.' ? errorResponse(out.error, 404) : jsonResponse(out);
       }
       case 'asset_update': {
         const patch: Record<string, unknown> = {};

@@ -528,7 +528,9 @@ class _WorkspaceScreenState extends ConsumerState<WorkspaceScreen> {
                   kind: 'image', text: 'Picture from ${e.data['tool'] ?? 'a tool'}', detail: e.data['label'] as String?, url: e.data['url'] as String?, at: at));
             case 'model':
               // Cloud Blender saved a GLB to the Library.
-              _timeline.add(AgentTimelineItem(kind: 'model', text: e.data['title'] as String? ?? '3D model', detail: e.data['asset_id'] as String?, at: at));
+              final formats = ['GLB', for (final f in (e.data['files'] as List? ?? const [])) if (f is Map) '${f['label'] ?? f['format']}'];
+              _timeline.add(AgentTimelineItem(
+                  kind: 'model', text: e.data['title'] as String? ?? '3D model', detail: e.data['asset_id'] as String?, output: formats.join(', '), at: at));
             case 'confirm':
               _confirm = e.data;
             case 'error':
@@ -726,7 +728,7 @@ class WorkspaceTimelineTile extends StatelessWidget {
             child: ListTile(
               leading: Icon(Icons.view_in_ar_rounded, color: AppColors.accent),
               title: Text(item.text),
-              subtitle: Text('Saved to your Library (GLB)', style: TextStyle(color: AppColors.textSecondary, fontSize: 12)),
+              subtitle: Text('Saved to your Library (${item.output ?? 'GLB'})', style: TextStyle(color: AppColors.textSecondary, fontSize: 12)),
               trailing: TextButton(onPressed: () => context.push('/library'), child: const Text('Open Library')),
             ),
           ),

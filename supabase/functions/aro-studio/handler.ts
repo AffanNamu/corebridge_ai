@@ -80,7 +80,12 @@ export function systemPrompt(tools: McpTool[], bridgeNames: string[], cloud = fa
     ...(cloud
       ? ["Cloud Blender: cloud_blender builds a 3D model from a bpy script in ARO's cloud and saves it to the user's Library " +
         '(GLB) with a preview. Use it when Blender is not connected on the user\'s computer, or when they want a file. Each script ' +
-        'starts from an empty scene and must build the whole model.']
+        'starts from an empty scene and must build the whole model.',
+        'Files: every cloud build is a GLB (the app shows it in 3D). When the user wants a file for a game engine (Unity, ' +
+        'Unreal, Godot) or "FBX", add formats ["fbx"]; for other 3D apps "obj"; for 3D printing "stl" (millimetres). ' +
+        'ARO cannot make .blend, .max, .ma/.mb, USDZ or rigged or animated characters yet: say so plainly and offer FBX or ' +
+        'GLB. Models already in the Library (for example from ARO 3D photos) can be turned into FBX, OBJ or STL with ' +
+        'Convert on the model in the Library.']
       : []),
     servers.length
       ? `Connected tools: ${list}.${bridgeNames.length ? ` Tools marked "on <computer>" run on the user's own computer (${bridgeNames.join(', ')}).` : ''}`
@@ -98,7 +103,10 @@ export function systemPrompt(tools: McpTool[], bridgeNames: string[], cloud = fa
     ...(blenderTools.length
       ? [`6. Blender: ${blenderTools.join(' and ')} run${blenderTools.length > 1 ? '' : 's'} Python (bpy). Keep each script short and safe to run twice, ` +
         'give objects clear names, add materials and lighting, never delete or overwrite things the user made unless they asked, ' +
-        'and never touch files outside Blender. Say what you built.']
+        'and never touch files outside Blender. Say what you built.' +
+        (localBlender ? ' With Blender on the user\'s computer you can also save files there (for example ' +
+          'bpy.ops.export_scene.fbx for Unity, with axis_up="Y", axis_forward="-Z", apply_scale_options="FBX_SCALE_ALL"): ' +
+          'ask which folder first.' : '')]
       : []),
     ...(blenderTools.length || servers.length
       ? [vision

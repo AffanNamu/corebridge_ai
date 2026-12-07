@@ -199,7 +199,7 @@ function cloudSetup(opts: { slow?: () => boolean; fail?: boolean } = {}) {
       status: 'COMPLETED',
       output: opts.fail
         ? { exit_code: 2, timed_out: false, output: 'The script stopped with an error.\nNameError: name x is not defined', duration_ms: 500 }
-        : { exit_code: 0, timed_out: false, output: 'ok', duration_ms: 3_400, blender: { objects: 5, vertices: 264, faces: 142, size_m: [1.2, 0.7, 0.775], bytes: 30_500, poster: true, views: true, version: '4.2.23' } },
+        : { exit_code: 0, timed_out: false, output: 'ok', duration_ms: 3_400, blender: { objects: 5, vertices: 264, faces: 142, size_m: [1.2, 0.7, 0.775], bytes: 30_500, poster: true, views: true, version: '4.2.23', files: Object.fromEntries((jobs.at(-1)?.formats ?? []).map((f: string) => [f, 41_000])) } },
     });
   };
   const cloudEnv = (n: string) => ({
@@ -325,5 +325,26 @@ Deno.test({ name: 'cloud Blender: a model that reads images checks the preview a
   await callCloud(db, { message: 'A stool', provider: 'qwen', model: 'qwen-plus', apiKey: 'sk-q' }, model, cloudSetup(), storage);
   assert(!JSON.stringify(model.seen[1]).includes(PNG));
   assertStringIncludes(model.seen[0].messages[0].content, 'You cannot see pictures in this session');
+} });
+
+Deno.test({ name: 'cloud Blender: "for Unity" gets an FBX next to the GLB, listed on the model and in the Library', ...pg, fn: async () => {
+  const db = await testDb();
+  const c = cloudSetup();
+  const { storage } = cloudStorage();
+  const model = scriptedModel([
+    { calls: [{ name: 'cloud_blender', args: { title: 'Market stall', script: TABLE, formats: ['fbx', 'blend'] } }] },
+    { text: 'Here is your FBX for Unity.' },
+  ]);
+  const out = await callCloud(db, { message: 'Design a market stall and give me the FBX for Unity' }, model, c, storage);
+  assertEquals(c.jobs[0].formats, ['fbx']);
+  assertMatch(c.jobs[0].format_upload_urls.fbx, /^https:\/\/upload\.example\/u1\/3d\/blender-[0-9a-f-]{36}\/model\.fbx$/);
+  const saved = out.find((e) => e.type === 'model');
+  assertEquals(saved.files.map((f: any) => [f.format, f.label, f.bytes]), [['fbx', 'FBX', 41_000]]);
+  assertStringIncludes(out.find((e) => e.type === 'tool_result').output, 'Saved to the user\'s Library as GLB, FBX');
+  assertStringIncludes(model.seen[0].messages[0].content, 'game engine (Unity');
+  assertStringIncludes(JSON.stringify(model.seen[0].tools), 'fbx (Unity, Unreal, game engines)');
+  const [asset] = await db.rpc<any[]>('aro_asset_list', { p_user: 'u1', p_filter: {} });
+  const files = await db.rpc<any>('aro_asset_model', { p_user: 'u1', p_id: asset.id });
+  assertEquals(files.meta.files.map((f: any) => f.format), ['fbx']);
 } });
 

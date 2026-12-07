@@ -9,6 +9,7 @@ import type { Db } from '../_shared/db.ts';
 import type { ToolDefinition, ToolResult } from '../_shared/llm/tool_chat.ts';
 import { runSandbox, type SandboxDeps, sandboxConfigured, SandboxError, type SandboxOutcome, sandboxResult } from '../_shared/sandbox.ts';
 import type { StorageApi } from '../_shared/storage.ts';
+import { deliveredFiles, formatUploadUrls, MODEL_FORMATS, type ModelFormat, parseFormats, signFiles } from '../_shared/model_files.ts';
 
 export const CLOUD_BLENDER_TOOL: ToolDefinition = {
   name: 'cloud_blender',
@@ -17,12 +18,19 @@ export const CLOUD_BLENDER_TOOL: ToolDefinition = {
     'Python (bpy) script: it starts from an EMPTY scene, so create every object, material and modifier it needs. Every ' +
     'visible object is exported together as one GLB and saved to the user\'s Library. A preview render and a sheet of ' +
     'four views (front, right / back, left) are shown to the user. ' +
-    'Use metres, put the model on the ground (z = 0) and centre it. Never model people or characters.',
+    'Use metres, put the model on the ground (z = 0) and centre it. A GLB is always made (the app\'s 3D viewer uses ' +
+    'it); add `formats` when the user wants other files: "fbx" for Unity, Unreal or other game engines, "obj" for other ' +
+    '3D apps, "stl" for 3D printing. Do not export files in the script yourself: they would be lost. Never model people ' +
+    'or characters.',
   parameters: {
     type: 'object',
     properties: {
       title: { type: 'string', description: 'A short name for the model, e.g. "Wooden table".' },
       script: { type: 'string', description: 'The bpy script.' },
+      formats: {
+        type: 'array', items: { type: 'string', enum: ['fbx', 'obj', 'stl'] }, maxItems: 3,
+        description: 'Extra file formats besides the GLB: fbx (Unity, Unreal, game engines), obj (other 3D apps), stl (3D printing).',
+      },
     },
     required: ['title', 'script'],
     additionalProperties: false,
@@ -48,6 +56,8 @@ export interface CloudBuild {
   jobId: string;
   id: string;
   title: string;
+  /** Extra formats asked for (fbx, obj, stl). */
+  formats?: ModelFormat[];
 }
 
 export interface CloudContext {
@@ -85,13 +95,15 @@ export async function startBuild(args: Record<string, unknown>, ctx: CloudContex
   if (script.length > MAX_SCRIPT_CHARS) return { content: 'The script is too long; keep it under 200,000 characters.' };
   const id = `blender-${crypto.randomUUID()}`;
   const paths = buildPaths(ctx.user, id);
+  const formats = parseFormats(args.formats);
   const outcome = await runSandbox({
     mode: 'blender', code: script, timeout_seconds: BUILD_SECONDS,
     upload_url: await ctx.storage.signedUploadUrl('aro-assets', paths.glb),
     poster_upload_url: await ctx.storage.signedUploadUrl('aro-assets', paths.thumbnail),
     views_upload_url: await ctx.storage.signedUploadUrl('aro-assets', paths.views),
+    ...(formats.length ? { formats, format_upload_urls: await formatUploadUrls(ctx.storage, paths.dir, formats) } : {}),
   }, ctx.sandbox, waitMs(ctx));
-  return await finish(outcome, { jobId: outcome.jobId, id, title }, ctx, pending);
+  return await finish(outcome, { jobId: outcome.jobId, id, title, ...(formats.length ? { formats } : {}) }, ctx, pending);
 }
 
 export async function collectBuild(args: Record<string, unknown>, ctx: CloudContext, pending: CloudBuild[]): Promise<BuildOutput> {
@@ -116,6 +128,8 @@ async function finish(outcome: SandboxOutcome, build: CloudBuild, ctx: CloudCont
   }
   const b = r.blender;
   const paths = buildPaths(ctx.user, build.id);
+  const asked = build.formats ?? [];
+  const files = deliveredFiles(paths.dir, b.files, asked);
   const saved = await ctx.db.rpc<{ asset_id?: string; id?: string; error?: string }>('aro_asset_save', {
     p_user: ctx.user,
     p: {
@@ -125,6 +139,7 @@ async function finish(outcome: SandboxOutcome, build: CloudBuild, ctx: CloudCont
         meta: {
           engine: 'cloud-blender', blender_version: b.version, objects: b.objects, vertices: b.vertices, faces: b.faces,
           extents_m: b.size_m ?? null, thumbnail_path: b.poster ? paths.thumbnail : null, views_path: b.views ? paths.views : null,
+          ...(files.length ? { files } : {}),
           workspace_session: ctx.sessionId, label: 'Made with ARO Code (Blender)',
         },
       },
@@ -139,15 +154,21 @@ async function finish(outcome: SandboxOutcome, build: CloudBuild, ctx: CloudCont
   for (const p of pictures) {
     ctx.send({ type: 'image', tool: 'cloud_blender', label: p.label, url: await ctx.storage.signedDownloadUrl('aro-assets', p.path, 7 * 24 * 3600) });
   }
-  ctx.send({ type: 'model', title: build.title, asset_id: assetId, url: await ctx.storage.signedDownloadUrl('aro-assets', paths.glb, 3600) });
+  ctx.send({
+    type: 'model', title: build.title, asset_id: assetId, url: await ctx.storage.signedDownloadUrl('aro-assets', paths.glb, 3600),
+    files: await signFiles(ctx.storage, ctx.user, files),
+  });
   const images = ctx.vision ? await readPictures(ctx, pictures.map((p) => p.path)) : [];
   const size = Array.isArray(b.size_m) ? ` Size ${b.size_m.map((n) => n.toFixed(2)).join(' × ')} m (x × y × z).` : '';
   const shown = !pictures.length ? '' : b.views
     ? '; a preview and a sheet of four views (top row: front, right; bottom row: back, left) were shown to the user'
     : '; a preview render was shown to the user';
+  const made = ['GLB', ...files.map((f) => MODEL_FORMATS[f.format].label)];
+  const missing = asked.filter((f) => !files.some((x) => x.format === f)).map((f) => MODEL_FORMATS[f].label);
   return {
     content: `Built "${build.title}": ${b.objects} object(s), ${b.vertices} vertices, ${b.faces} faces.${size} ` +
-      `Saved to the user's Library as a GLB${shown}.`,
+      `Saved to the user's Library as ${made.join(', ')}${shown}.` +
+      (missing.length ? ` ${missing.join(' and ')} could not be exported; tell the user (the GLB is there).` : ''),
     ...(images.length ? { images } : {}),
   };
 }

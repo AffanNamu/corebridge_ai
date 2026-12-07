@@ -209,6 +209,102 @@ Deno.test({ name: 'files: deleting a 3D model also removes its thumbnail, views,
   assertEquals(saved.status, 200);
   assertEquals((await call(db, 'u1', { action: 'asset_delete', id: saved.asset.id }, storage)).deleted, true);
   assertEquals(storage.removed.sort(), [
-    `${dir}/model.glb`, `${dir}/photo_clean.png`, `${dir}/report.json`, `${dir}/thumbnail.png`, `${dir}/views.png`,
+    `${dir}/model-obj.zip`, `${dir}/model.fbx`, `${dir}/model.glb`, `${dir}/model.stl`, `${dir}/photo_clean.png`, `${dir}/report.json`,
+    `${dir}/thumbnail.png`, `${dir}/views.png`,
   ]);
 } });
+
+// ── 3D models in game and print formats (model_files, model_convert; _shared/model_files.ts) ───────────────────────
+
+function convertCall(db: TestDb, uid: string, body: Record<string, unknown>, sandbox: { slow?: () => boolean; fail?: boolean; jobs: any[] }, opts: { on?: boolean; storage?: FakeStorage } = {}) {
+  let clock = 1_800_000_000_000;
+  const req = new Request('http://localhost/aro-assets', { method: 'POST', body: JSON.stringify(body) });
+  return handleRequest(req, {
+    verify: () => Promise.resolve({ uid }), db, storage: opts.storage ?? new FakeStorage(),
+    env: (n) => ({ SANDBOX_URL: 'https://sandbox.example/v2/x', SANDBOX_API_KEY: 'k', ...(opts.on === false ? {} : { ARO_CLOUD_BLENDER: 'on' }) } as Record<string, string>)[n],
+    now: () => clock, sleep: (ms) => { clock += ms; return Promise.resolve(); },
+    fetchImpl: (async (u: string, init: RequestInit = {}) => {
+      if (String(u).endsWith('/run')) {
+        sandbox.jobs.push(JSON.parse(String(init.body)).input);
+        return Response.json({ id: `conv-${String(sandbox.jobs.length).padStart(8, '0')}` });
+      }
+      if (sandbox.slow?.()) return Response.json({ status: 'IN_PROGRESS', output: { stage: 'converting' } });
+      const asked: string[] = sandbox.jobs.at(-1)?.formats ?? [];
+      return Response.json({
+        status: 'COMPLETED',
+        output: sandbox.fail
+          ? { exit_code: 5, output: 'The model could not be opened.\n...', duration_ms: 100 }
+          : { exit_code: 0, output: 'ok', duration_ms: 2_000, blender: { objects: 1, vertices: 8, faces: 6, bytes: 0, poster: false, version: '4.2.23', files: Object.fromEntries(asked.map((f) => [f, 4_000])) } },
+      });
+    }) as typeof fetch,
+  }).then(async (r) => ({ status: r.status, ...(await r.json()) }));
+}
+
+async function saveModel(db: TestDb, uid: string, dir = 'job-abc') {
+  const out = await call(db, uid, {
+    action: 'asset_save', kind: 'model3d', title: 'Clay pot', source: 'job',
+    version: { storage_bucket: 'aro-assets', storage_path: `${uid}/3d/${dir}/model.glb`, mime: 'model/gltf-binary', bytes: 9_000, meta: { thumbnail_path: `${uid}/3d/${dir}/thumbnail.png` } },
+  });
+  return out.asset.id as string;
+}
+
+Deno.test({ name: '3D formats: convert a Library model to FBX and STL; the files are listed with download links', ...pg, fn: async () => {
+  const db = await testDb();
+  const id = await saveModel(db, 'u1');
+  const sandbox = { jobs: [] as any[] };
+  assertEquals((await call(db, 'u1', { action: 'model_files', id })).files, []);
+
+  const done = await convertCall(db, 'u1', { action: 'model_convert', id, formats: ['FBX', '.stl', 'max'] }, sandbox);
+  assertEquals(done.status, 'done');
+  assertEquals(sandbox.jobs[0].mode, 'blender');
+  assertEquals(sandbox.jobs[0].code, '');
+  assertMatch(sandbox.jobs[0].source_url, /\/get\/aro-assets\/u1\/3d\/job-abc\/model\.glb/);
+  assertEquals(sandbox.jobs[0].formats, ['fbx', 'stl']);
+  assertMatch(sandbox.jobs[0].format_upload_urls.fbx, /u1\/3d\/job-abc\/model\.fbx/);
+  assertEquals(done.files.map((f: any) => [f.format, f.label, f.bytes]), [['fbx', 'FBX', 4000], ['stl', 'STL', 4000]]);
+  assertStringIncludesAll(done.files[0].use, 'Unity');
+
+  // Later: OBJ is added next to them; the list is the same from model_files.
+  await convertCall(db, 'u1', { action: 'model_convert', id, formats: ['obj'] }, sandbox);
+  const listed = await call(db, 'u1', { action: 'model_files', id });
+  assertEquals(listed.files.map((f: any) => f.format), ['fbx', 'obj', 'stl']);
+  assertMatch(listed.files[1].url, /model-obj\.zip/);
+  assertEquals(listed.converting, false);
+
+  // Deleting the model removes every format with it.
+  const storage = new FakeStorage();
+  await call(db, 'u1', { action: 'asset_delete', id }, storage);
+  for (const f of ['model.glb', 'model.fbx', 'model-obj.zip', 'model.stl', 'thumbnail.png']) assert(storage.removed.includes(`u1/3d/job-abc/${f}`), f);
+} });
+
+Deno.test({ name: '3D formats: a slow conversion is checked later; failures, other users and switched-off are refused', ...pg, fn: async () => {
+  const db = await testDb();
+  const id = await saveModel(db, 'u1');
+  let slow = true;
+  const sandbox = { jobs: [] as any[], slow: () => slow };
+  const first = await convertCall(db, 'u1', { action: 'model_convert', id, formats: ['fbx'] }, sandbox);
+  assertEquals(first.status, 'converting');
+  assertEquals((await call(db, 'u1', { action: 'model_files', id })).converting, true);
+  // Asking again (even for another format) checks the same job; nothing new starts.
+  assertEquals((await convertCall(db, 'u1', { action: 'model_convert', id, formats: ['stl'] }, sandbox)).status, 'converting');
+  slow = false;
+  const done = await convertCall(db, 'u1', { action: 'model_convert', id }, sandbox);
+  assertEquals([done.status, done.files.map((f: any) => f.format)], ['done', ['fbx']]);
+  assertEquals(sandbox.jobs.length, 1);
+
+  const failed = await convertCall(db, 'u1', { action: 'model_convert', id, formats: ['obj'] }, { jobs: [], fail: true });
+  assertEquals(failed.status, 'failed');
+  assertMatch(failed.error, /could not be opened/);
+  assertEquals((await call(db, 'u1', { action: 'model_files', id })).converting, false);
+
+  assertEquals((await convertCall(db, 'u2', { action: 'model_convert', id, formats: ['fbx'] }, { jobs: [] })).status, 404);
+  assertEquals((await convertCall(db, 'u1', { action: 'model_convert', id, formats: ['fbx'] }, { jobs: [] }, { on: false })).status, 503);
+  assertEquals((await convertCall(db, 'u1', { action: 'model_convert', id, formats: ['blend'] }, { jobs: [] })).status, 400);
+  // A model that isn't in the user's 3D folder can't be converted.
+  const odd = (await call(db, 'u1', { action: 'asset_save', kind: 'model3d', title: 'Upload', source: 'upload', version: { storage_bucket: 'aro-assets', storage_path: 'u1/x/model.glb', mime: 'model/gltf-binary', bytes: 10 } })).asset.id;
+  assertMatch((await convertCall(db, 'u1', { action: 'model_convert', id: odd, formats: ['fbx'] }, { jobs: [] })).error, /can't be converted/);
+} });
+
+function assertStringIncludesAll(text: string, ...parts: string[]) {
+  for (const p of parts) assert(text.includes(p), `"${text}" lacks "${p}"`);
+}

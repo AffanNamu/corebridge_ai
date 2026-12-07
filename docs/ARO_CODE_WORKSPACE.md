@@ -76,6 +76,35 @@ pictures with their labels and a "Saved to your Library" card (SSE frame `model`
 - Off by default. To turn it on: publish the new sandbox image, point the sandbox endpoint at it, then set
   `ARO_CLOUD_BLENDER=on` in Supabase secrets. Cost: CPU sandbox time only (a simple model takes a few seconds).
 
+## Game and print formats (FBX for Unity, OBJ, STL)
+
+People ask for "FBX for Unity" (often misspelt FXB or FBLX). Every Cloud Blender model is saved once in the Library
+with its GLB (the main file: the in-app viewer uses it) and, when asked, more files next to it in `<user>/3d/<id>/`:
+
+| Format | File | For | Export settings |
+|---|---|---|---|
+| FBX | `model.fbx` | Unity, Unreal, Godot, most game engines | Y up, -Z forward, scale applied, textures embedded |
+| OBJ | `model-obj.zip` | most 3D apps | `.obj` + `.mtl` + textures in one zip |
+| STL | `model.stl` | 3D printing | millimetres, no colours |
+
+- **Building:** the `cloud_blender` tool takes `formats: ["fbx", "obj", "stl"]`. The prompt tells ARO to add FBX when
+  the user names Unity, Unreal, Godot or a game, STL for printing, OBJ for other 3D apps. The Workspace card lists the
+  formats; the files are listed in the version's `meta.files` (`[{format, path, bytes, mime}]`).
+- **Converting later:** the Library's 3D viewer (app and web) shows **Download GLB / FBX / …** and, for formats the
+  model doesn't have yet, **Get it as FBX · OBJ · STL**. That calls `aro-assets` `model_convert {id, formats}`, which
+  runs the sandbox in conversion mode (`source_url` = the GLB, no script, no render; a few seconds of CPU). The job id
+  is kept server-side in `meta.converting` (never taken from the app); the app calls `model_convert {id}` every 5 s
+  until it is done. `model_files {id}` lists the files with signed links. Works for ARO 3D's photo models too.
+- **ARO 3D models:** their GLB holds four detail levels and a collision hull. The FBX keeps the detail levels
+  (`*_LOD0`–`*_LOD3`, so Unity's importer makes an LOD Group) and leaves out the hull (in Unity, add a Mesh Collider);
+  OBJ and STL get only the full-detail mesh.
+- **Can't make:** `.blend`, `.max`, `.ma`/`.mb`, USDZ, or rigged/animated characters (ARO never models people or
+  characters). ARO says so and offers the closest format. With Blender on the user's computer (bridge), ARO can export
+  any format Blender supports there, after asking for the folder.
+- Database: `aro_asset_model` / `aro_asset_model_meta` (migration `20261215000000_aro_model_files.sql`, service role
+  only). Code: `supabase/functions/_shared/model_files.ts`, the `blender` mode in `infra/sandbox/handler.py`.
+- Off together with Cloud Blender (`ARO_CLOUD_BLENDER`); `model_convert` answers 503 while it is off.
+
 ## ARO checks its own work (pictures for models that read images)
 
 Pictures from tools (a cloud build's preview and four views, a Blender viewport screenshot from the user's computer)

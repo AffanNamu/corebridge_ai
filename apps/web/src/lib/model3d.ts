@@ -31,6 +31,22 @@ export const ARO3D_DISCLOSURE = `ARO 3D 1.0 is provided by ${ARO3D_PROVIDER}. It
 
 export const ARO3D_LABEL = 'Made with ARO 3D · ARO 3D 1.0 is built on open models (TripoSG by VAST-AI)';
 
+/** The label a model carries: ARO 3D's (photo models) or ARO Code's (Cloud Blender builds). */
+export function modelLabel(meta: Record<string, any> | undefined): string {
+  return meta?.engine === 'cloud-blender' ? String(meta.label ?? 'Made with ARO Code (Blender)') : ARO3D_LABEL;
+}
+
+/** A 3D model's other formats (aro-assets model_files / model_convert). */
+export interface ModelFile { format: 'fbx' | 'obj' | 'stl'; label: string; use: string; bytes: number; url: string }
+export interface ModelConversion { status: 'done' | 'converting' | 'failed'; files?: ModelFile[]; error?: string }
+
+/** What each format is for, for the buttons that make one. */
+export const MODEL_FORMAT_USES: [ModelFile['format'], string, string][] = [
+  ['fbx', 'FBX', 'Unity, Unreal and games'],
+  ['obj', 'OBJ', 'other 3D apps'],
+  ['stl', 'STL', '3D printing'],
+];
+
 export const MODEL3D_CATEGORIES: [string, string][] = [
   ['car', 'Car'], ['suv', 'SUV'], ['pickup', 'Pickup'], ['bus', 'Bus'], ['light_truck', 'Light truck'], ['medium_truck', 'Medium truck'],
   ['heavy_truck', 'Heavy truck'], ['special_vehicle', 'Special vehicle (tractor, tricycle…)'], ['emergency_vehicle', 'Emergency vehicle'],

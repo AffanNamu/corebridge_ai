@@ -3,6 +3,7 @@
 
 import type { AgentMessage, ToolCall, ToolResult } from '../_shared/llm/tool_chat.ts';
 import type { CloudBuild } from './cloud_blender.ts';
+import { parseFormats } from '../_shared/model_files.ts';
 
 export interface WorkspaceState {
   version: 1;
@@ -66,7 +67,10 @@ export function parseWorkspace(raw: unknown): WorkspaceState | string {
     ...(run ? { run } : {}),
     cloudBuilds: Array.isArray(s.cloudBuilds)
       ? s.cloudBuilds.filter((b) => typeof b?.jobId === 'string' && /^blender-[0-9a-f-]{36}$/.test(String(b?.id)) && typeof b?.title === 'string')
-        .slice(-10).map((b) => ({ jobId: b.jobId.slice(0, 100), id: b.id, title: b.title.slice(0, 120) }))
+        .slice(-10).map((b) => {
+          const formats = parseFormats(b.formats);
+          return { jobId: b.jobId.slice(0, 100), id: b.id, title: b.title.slice(0, 120), ...(formats.length ? { formats } : {}) };
+        })
       : [],
   };
 }
