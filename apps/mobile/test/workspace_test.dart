@@ -99,4 +99,11 @@ void main() {
     expect(find.text('Saved to your Library (GLB)'), findsOneWidget);
     expect(find.text('Open Library'), findsOneWidget);
   });
+
+  testWidgets('a picture shows its label (the four views of a Cloud Blender build)', (tester) async {
+    await tester.pumpWidget(_host(WorkspaceTimelineTile(
+        item: AgentTimelineItem(kind: 'image', text: 'Picture from cloud_blender', detail: 'Front, right, back and left', url: 'https://files.invalid/v.png', at: DateTime(2026)))));
+    await tester.pump();
+    expect(find.text('Front, right, back and left'), findsOneWidget);
+  });
 }

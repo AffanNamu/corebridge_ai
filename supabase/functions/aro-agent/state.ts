@@ -204,14 +204,16 @@ export function compactTranscript(transcript: AgentMessage[], maxChars = MAX_TRA
     };
   });
 
-  // Still too large: drop the oldest exchanges but keep the first task.
-  let size = JSON.stringify(compacted).length;
+  // Still too large: drop the oldest exchanges but keep the first task. Pictures attached to the newest tool results
+  // (ToolResult.images) are not counted: they are sent as images, not text, and never stored.
+  const textSize = (v: unknown) => JSON.stringify(v, (k, x) => k === 'images' ? undefined : x).length;
+  let size = textSize(compacted);
   while (size > limit && compacted.length > KEEP_FULL + 1) {
     const removed = compacted.splice(1, 1);
-    size -= JSON.stringify(removed).length;
+    size -= textSize(removed);
     // Never leave tool results without the assistant call that produced them.
     while (compacted.length > 1 && compacted[1].role === 'tool') {
-      size -= JSON.stringify(compacted.splice(1, 1)).length;
+      size -= textSize(compacted.splice(1, 1));
     }
   }
 

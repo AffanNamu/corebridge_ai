@@ -120,8 +120,16 @@ Deno.test({ name: 'Blender on the user\'s computer: looks first, asks before cha
   assertEquals(out.at(-1).status, 'completed');
   state = out.find((e) => e.type === 'state').state;
   assertEquals(state.trusted, ['blender']);
-  // The model saw the scene and the run, but not the picture itself.
-  assert(!JSON.stringify(model.seen.at(-1)).includes(PNG));
+  // The model (it reads images) gets the screenshot once, to check its work; the session never stores it.
+  const after = model.seen.at(-1).messages;
+  const pictures = after.at(-1);
+  assertEquals(pictures.role, 'user');
+  assertStringIncludes(pictures.content[0].text, 'Pictures from the tool results above (mcp_blender_get_viewport_screenshot)');
+  assertEquals(pictures.content[1], { type: 'image_url', image_url: { url: `data:image/png;base64,${PNG}` } });
+  assert(!JSON.stringify(state).includes(PNG), 'not in the saved state');
+  const [checkpoint] = await db.sql<any>('select state from aro_agent_checkpoints where session_id = $1', [state.sessionId]);
+  assert(checkpoint && !JSON.stringify(checkpoint.state).includes(PNG), 'not in the checkpoint');
+  assertStringIncludes(model.seen.at(-1).messages[0].content, 'Check your work with your own eyes');
 
   // 3. Next message: Blender is allowed, so no approval is asked.
   out = await call(db, { message: 'Smooth it', state }, model, deps);
@@ -191,7 +199,7 @@ function cloudSetup(opts: { slow?: () => boolean; fail?: boolean } = {}) {
       status: 'COMPLETED',
       output: opts.fail
         ? { exit_code: 2, timed_out: false, output: 'The script stopped with an error.\nNameError: name x is not defined', duration_ms: 500 }
-        : { exit_code: 0, timed_out: false, output: 'ok', duration_ms: 3_400, blender: { objects: 5, vertices: 264, faces: 142, size_m: [1.2, 0.7, 0.775], bytes: 30_500, poster: true, version: '4.2.23' } },
+        : { exit_code: 0, timed_out: false, output: 'ok', duration_ms: 3_400, blender: { objects: 5, vertices: 264, faces: 142, size_m: [1.2, 0.7, 0.775], bytes: 30_500, poster: true, views: true, version: '4.2.23' } },
     });
   };
   const cloudEnv = (n: string) => ({
@@ -216,7 +224,16 @@ function callCloud(db: TestDb, body: Record<string, unknown>, model: ReturnType<
 
 function cloudStorage() {
   const s = fakeStorage();
-  return { ...s, storage: { ...s.storage, signedUploadUrl: (_b: string, path: string) => Promise.resolve(`https://upload.example/${path}`) } as StorageApi };
+  const png = Uint8Array.from(atob(PNG), (c) => c.charCodeAt(0));
+  return {
+    ...s,
+    storage: {
+      ...s.storage,
+      signedUploadUrl: (_b: string, path: string) => Promise.resolve(`https://upload.example/${path}`),
+      // What the sandbox uploaded: the preview and the views sheet.
+      download: (_b: string, path: string) => path.endsWith('.png') ? Promise.resolve({ body: png, contentType: 'image/png' }) : Promise.reject(new Error('no')),
+    } as StorageApi,
+  };
 }
 
 const TABLE = 'import bpy\nbpy.ops.mesh.primitive_cube_add()';
@@ -282,3 +299,31 @@ Deno.test({ name: 'cloud Blender is not offered unless switched on', ...pg, fn: 
   await call(db, { message: 'hi' }, model, { storage: cloudStorage().storage });
   assert(!JSON.stringify(model.seen[0]).includes('cloud_blender'));
 } });
+
+Deno.test({ name: 'cloud Blender: a model that reads images checks the preview and the four views; a text-only model gets numbers', ...pg, fn: async () => {
+  const db = await testDb();
+  const c = cloudSetup();
+  const { storage } = cloudStorage();
+  let model = scriptedModel([
+    { calls: [{ name: 'cloud_blender', args: { title: 'Chair', script: TABLE } }] },
+    { text: 'Checked the four views: the legs touch the seat. Done.' },
+  ]);
+  const out = await callCloud(db, { message: 'A chair' }, model, c, storage);
+  assertMatch(c.jobs[0].views_upload_url, /\/views\.png$/);
+  assertEquals(out.filter((e) => e.type === 'image').map((e) => e.label), ['Preview', 'Front, right, back and left']);
+  const pictures = model.seen[1].messages.at(-1);
+  assertEquals(pictures.role, 'user');
+  assertEquals(pictures.content.filter((p: any) => p.type === 'image_url').length, 2);
+  assertStringIncludes(JSON.stringify(model.seen[1].messages), 'top row: front, right; bottom row: back, left');
+  assertStringIncludes(model.seen[0].messages[0].content, 'Check your work with your own eyes');
+  assert(!JSON.stringify(out.find((e) => e.type === 'state').state).includes(PNG));
+  const [asset] = await db.rpc<any[]>('aro_asset_list', { p_user: 'u1', p_filter: {} });
+  assertStringIncludes(JSON.stringify(asset), '/views.png');
+
+  // Qwen's text models (like ARO 1.5) don't read images: no pictures, and they're told to check the numbers instead.
+  model = scriptedModel([{ calls: [{ name: 'cloud_blender', args: { title: 'Stool', script: TABLE } }] }, { text: 'Done.' }]);
+  await callCloud(db, { message: 'A stool', provider: 'qwen', model: 'qwen-plus', apiKey: 'sk-q' }, model, cloudSetup(), storage);
+  assert(!JSON.stringify(model.seen[1]).includes(PNG));
+  assertStringIncludes(model.seen[0].messages[0].content, 'You cannot see pictures in this session');
+} });
+

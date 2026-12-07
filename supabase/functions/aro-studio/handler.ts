@@ -29,7 +29,9 @@ import { isAdmin, refund } from '../_shared/entitlements.ts';
 import type { VerifiedUser } from '../_shared/firebase-auth.ts';
 import { CORS_HEADERS, errorResponse, SSE_DONE, SSE_HEADERS, sseFrame } from '../_shared/http.ts';
 import { resolveEndpoints } from '../_shared/llm/providers.ts';
-import { type AgentMessage, type AssistantTurn, chatWithTools, type ToolCall, type ToolDefinition, type ToolResult } from '../_shared/llm/tool_chat.ts';
+import {
+  type AgentMessage, type AssistantTurn, chatWithTools, dropImages, seesImages, type ToolCall, type ToolDefinition, type ToolResult, withoutImages,
+} from '../_shared/llm/tool_chat.ts';
 import { type Endpoint, isProviderId, ProviderError } from '../_shared/llm/types.ts';
 import { McpError, McpRegistry, type McpTool, parseMcpServers } from '../_shared/mcp.ts';
 import { type StorageApi, storageFromEnv } from '../_shared/storage.ts';
@@ -67,7 +69,7 @@ export const CHECK_CALL_TOOL: ToolDefinition = {
   parameters: { type: 'object', properties: { call_id: { type: 'string' } }, required: ['call_id'], additionalProperties: false },
 };
 
-export function systemPrompt(tools: McpTool[], bridgeNames: string[], cloud = false): string {
+export function systemPrompt(tools: McpTool[], bridgeNames: string[], cloud = false, vision = false): string {
   const servers = [...new Set(tools.map((t) => t.server))];
   const list = servers.map((s) => `${s} (${tools.filter((t) => t.server === s).map((t) => t.remoteName).join(', ')})`).join('; ');
   const localBlender = servers.some((s) => /blender/i.test(s));
@@ -97,6 +99,17 @@ export function systemPrompt(tools: McpTool[], bridgeNames: string[], cloud = fa
       ? [`6. Blender: ${blenderTools.join(' and ')} run${blenderTools.length > 1 ? '' : 's'} Python (bpy). Keep each script short and safe to run twice, ` +
         'give objects clear names, add materials and lighting, never delete or overwrite things the user made unless they asked, ' +
         'and never touch files outside Blender. Say what you built.']
+      : []),
+    ...(blenderTools.length || servers.length
+      ? [vision
+        ? '7. Check your work with your own eyes: pictures from tools (a cloud build\'s preview and its four views, a viewport ' +
+          'screenshot) are attached to their results. Compare them with what the user asked for: proportions and size, parts ' +
+          'floating or gaps between parts that should touch, parts poking through each other, missing or extra parts, colours ' +
+          'and materials. If something is clearly wrong, fix it and look again (at most two rounds of fixes). Then tell the ' +
+          'user briefly what you checked and what you changed.'
+        : '7. You cannot see pictures in this session (they are shown to the user only). Check your work from the numbers ' +
+          'instead: object counts, and sizes in metres against real-world sizes. Ask the user to look at the pictures, and ' +
+          'never say you looked at them.']
       : []),
     'People rule: ARO never makes 3D models, figures or likenesses of people or characters (humans, humanoid characters, faces, ' +
       "busts, avatars, or anyone's likeness), real or invented. Politely decline those parts and offer objects instead: buildings, " +
@@ -164,7 +177,9 @@ async function callWithFallback(endpoints: Endpoint[], system: string, transcrip
   let lastError: unknown;
   for (const [index, endpoint] of endpoints.entries()) {
     try {
-      return { ...(await chatWithTools(endpoint, system, transcript, tools, { fetchImpl, maxTokens })), endpoint } as AssistantTurn & { endpoint: Endpoint };
+      // Pictures go only to models that read them.
+      const messages = seesImages(endpoint) ? transcript : withoutImages(transcript);
+      return { ...(await chatWithTools(endpoint, system, messages, tools, { fetchImpl, maxTokens })), endpoint } as AssistantTurn & { endpoint: Endpoint };
     } catch (err) {
       lastError = err;
       if (err && typeof err === 'object') (err as { endpoint?: Endpoint }).endpoint = endpoint;
@@ -195,10 +210,33 @@ export interface StudioRun {
   checkpoint?: (state: WorkspaceState, status: string) => Promise<unknown>;
   /** Cloud Blender (cloud_blender.ts), when enabled. */
   cloud?: CloudContext;
+  /** The model reads images, so pictures from tools are attached to their results for it to check its work. */
+  vision?: boolean;
+}
+
+/** Pictures from one tool call that the model gets (base64 characters each); bigger ones are shown to the user only. */
+const MAX_MODEL_PICTURES = 2;
+const MAX_MODEL_PICTURE_CHARS = 2_000_000;
+
+function picturesForModel(images: ToolImage[]): ToolResult['images'] {
+  const out = images.filter((i) => i.data.length <= MAX_MODEL_PICTURE_CHARS).slice(0, MAX_MODEL_PICTURES).map((i) => ({ mimeType: i.mimeType, data: i.data }));
+  return out.length ? out : undefined;
 }
 
 /** Runs the workspace agent until it finishes, needs the user, or runs out of time or steps. */
 export async function runStudio(
+  state: WorkspaceState,
+  run: StudioRun,
+  input: { message?: string; confirm?: { id: string; approve: boolean; always?: boolean } },
+): Promise<StudioStatus> {
+  try {
+    return await runStudioInner(state, run, input);
+  } finally {
+    dropImages(state.transcript); // pictures are never stored with the session
+  }
+}
+
+async function runStudioInner(
   state: WorkspaceState,
   run: StudioRun,
   input: { message?: string; confirm?: { id: string; approve: boolean; always?: boolean } },
@@ -210,11 +248,12 @@ export async function runStudio(
     ...(run.mcp?.definitions() ?? []), ...(run.bridge?.definitions() ?? []), ...(run.bridge?.tools.length ? [CHECK_CALL_TOOL] : []),
     ...(run.cloud ? [CLOUD_BLENDER_TOOL, CLOUD_BLENDER_RESULT_TOOL] : []),
   ];
-  const system = systemPrompt(allTools, run.bridge?.bridges.map((b) => b.name) ?? [], !!run.cloud);
+  const system = systemPrompt(allTools, run.bridge?.bridges.map((b) => b.name) ?? [], !!run.cloud, !!run.vision);
   let cloudBuilds = 0;
   const save = async (status: string) => {
     state.checkpoint++;
-    await run.checkpoint?.(state, status).catch((e) => console.warn('checkpoint failed', e));
+    // The checkpoint never stores pictures; the live transcript keeps them until the model's next turn.
+    await run.checkpoint?.({ ...state, transcript: withoutImages(state.transcript) }, status).catch((e) => console.warn('checkpoint failed', e));
   };
 
   const execute = async (call: ToolCall): Promise<ToolResult> => {
@@ -224,17 +263,19 @@ export async function runStudio(
     try {
       if (run.cloud && (call.name === CLOUD_BLENDER_TOOL.name || call.name === CLOUD_BLENDER_RESULT_TOOL.name)) {
         state.cloudBuilds ??= [];
-        let text: string;
-        if (call.name === CLOUD_BLENDER_RESULT_TOOL.name) text = await collectBuild(call.args, run.cloud, state.cloudBuilds);
-        else if (++cloudBuilds > MAX_CLOUD_BUILDS_PER_REQUEST) text = 'That is enough cloud builds for now. Show the user what you made and ask how to go on.';
-        else text = await startBuild(call.args, run.cloud, state.cloudBuilds);
-        result = { id: call.id, name: call.name, content: text };
+        const out = call.name === CLOUD_BLENDER_RESULT_TOOL.name
+          ? await collectBuild(call.args, run.cloud, state.cloudBuilds)
+          : ++cloudBuilds > MAX_CLOUD_BUILDS_PER_REQUEST
+          ? { content: 'That is enough cloud builds for now. Show the user what you made and ask how to go on.' }
+          : await startBuild(call.args, run.cloud, state.cloudBuilds);
+        result = { id: call.id, name: call.name, content: out.content, ...(out.images?.length ? { images: out.images } : {}) };
       } else if (call.name === CHECK_CALL_TOOL.name) {
         const id = String(call.args.call_id ?? '');
         if (!/^[0-9a-f-]{36}$/.test(id) || !run.bridge) throw new McpError('Give the call_id you were told.');
         const out = await run.bridge.result(id, { deadline: run.deadline - 5_000, sleep: run.sleep, now: run.now, maxMs: 45_000 });
         if (out.images.length && run.saveImages) for (const url of await run.saveImages(out.images)) send({ type: 'image', tool: call.name, url });
-        result = { id: call.id, name: call.name, content: out.text };
+        const images = run.vision ? picturesForModel(out.images) : undefined;
+        result = { id: call.id, name: call.name, content: out.images.length ? `${out.text}\n(${out.images.length} picture(s) shown to the user.)` : out.text, ...(images ? { images } : {}) };
       } else if (!tool) {
         result = { id: call.id, name: call.name, content: `There is no tool called ${call.name}.`, isError: true };
       } else if (run.bridge?.get(call.name)) {
@@ -242,7 +283,8 @@ export async function runStudio(
         if (out.images.length && run.saveImages) {
           for (const url of await run.saveImages(out.images)) send({ type: 'image', tool: call.name, url });
         }
-        result = { id: call.id, name: call.name, content: out.images.length ? `${out.text}\n(${out.images.length} picture(s) shown to the user.)` : out.text };
+        const images = run.vision ? picturesForModel(out.images) : undefined;
+        result = { id: call.id, name: call.name, content: out.images.length ? `${out.text}\n(${out.images.length} picture(s) shown to the user.)` : out.text, ...(images ? { images } : {}) };
       } else {
         result = { id: call.id, name: call.name, content: await run.mcp!.call(call.name, call.args) };
       }
@@ -338,6 +380,7 @@ export async function runStudio(
     run.progress.tokens += used.input + used.output;
     await run.log?.({ model: turn.endpoint.model, servedBy: turn.endpoint.servedBy, usage: turn.usage, latencyMs: run.now() - started });
     if (turn.text.trim()) send({ type: 'text', text: turn.text });
+    dropImages(state.transcript); // the model has seen the pictures; only the newest results ever carry them
     state.transcript.push({ role: 'assistant', text: turn.text, toolCalls: turn.toolCalls, raw: turn.raw, rawKind: turn.rawKind });
     if (!turn.toolCalls.length) {
       await save('completed');
@@ -466,11 +509,12 @@ export async function handleRequest(req: Request, deps: StudioDeps): Promise<Res
         send({ type: 'tools', servers });
         const storage = deps.storage === undefined ? storageFromEnv(env, deps.fetchImpl) : deps.storage;
         const deadline = now() + budgetMs;
+        const vision = seesImages(endpoints[0]);
         const cloud = cloudBlenderEnabled(env) && db && storage
-          ? { user: user.uid, sessionId: state.sessionId, db, storage, sandbox: { env, fetchImpl: deps.fetchImpl, now, sleep: deps.sleep }, now, deadline, send }
+          ? { user: user.uid, sessionId: state.sessionId, db, storage, sandbox: { env, fetchImpl: deps.fetchImpl, now, sleep: deps.sleep }, now, deadline, send, vision }
           : undefined;
         status = await runStudio(state, {
-          endpoints, mcp, bridge, cloud, send, now, sleep: deps.sleep, fetchImpl: deps.fetchImpl,
+          endpoints, mcp, bridge, cloud, vision, send, now, sleep: deps.sleep, fetchImpl: deps.fetchImpl,
           deadline,
           maxSteps: Math.min(MAX_STEPS_PER_REQUEST * 2, limits.agent_max_steps ?? MAX_STEPS_PER_REQUEST),
           maxTokens: limits.agent_max_tokens ?? DEFAULT_MAX_RUN_TOKENS,

@@ -59,10 +59,12 @@ Other programs: `node aro-bridge.mjs add <name> -- <command> [args...]` (any std
 When `ARO_CLOUD_BLENDER=on` (and the sandbox is configured), the Workspace agent also gets `cloud_blender {title, script}`
 and `cloud_blender_result {job_id}`. The script runs in the sandbox (`infra/sandbox/handler.py`, mode `blender`):
 Blender 4.2.23 LTS headless, as the unprivileged `sandbox` user, starting from an empty scene. The handler's wrapper
-exports every object as one GLB and renders one preview (Cycles on CPU, 24 samples, 640 px, automatic camera and light).
-The GLB and preview go straight to storage through signed upload URLs (`aro-assets/<uid>/3d/blender-<uuid>/model.glb`
-and `thumbnail.png`, the same layout as ARO 3D) and are saved as a Library asset (kind `model3d`, source `agent`,
-meta `engine: cloud-blender`). The app shows the preview and a "Saved to your Library" card (SSE frame `model`).
+exports every object as one GLB and renders a preview (Cycles on CPU, 24 samples, 640 px, automatic camera and light)
+plus a 2x2 sheet of four views like ARO 3D's (top row front, right; bottom row back, left; 320 px each, 16 samples,
+under a second more). The files go straight to storage through signed upload URLs
+(`aro-assets/<uid>/3d/blender-<uuid>/model.glb`, `thumbnail.png`, `views.png`, the same layout as ARO 3D) and are saved
+as a Library asset (kind `model3d`, source `agent`, meta `engine: cloud-blender`, `views_path`). The app shows both
+pictures with their labels and a "Saved to your Library" card (SSE frame `model`).
 
 - No approval prompt: a cloud build only makes a new file in the user's Library.
 - At most 6 builds per request, 4 minutes each. A build that outlasts the request's time is kept in the session state
@@ -73,6 +75,21 @@ meta `engine: cloud-blender`). The app shows the preview and a "Saved to your Li
   the GLB magic, the PNG and the stages.
 - Off by default. To turn it on: publish the new sandbox image, point the sandbox endpoint at it, then set
   `ARO_CLOUD_BLENDER=on` in Supabase secrets. Cost: CPU sandbox time only (a simple model takes a few seconds).
+
+## ARO checks its own work (pictures for models that read images)
+
+Pictures from tools (a cloud build's preview and four views, a Blender viewport screenshot from the user's computer)
+are attached to the tool result (`ToolResult.images`) when the model reads images (`seesImages`: Claude, OpenAI's
+GPT-4-class and newer, Gemini, Qwen VL/Omni; not ARO 1.5, whose Vision capability is planned). Anthropic gets them
+inside the tool result; Chat Completions providers get them in one user message after the tool messages. The prompt
+asks ARO to compare them with the request (proportions, gaps, parts poking through, missing parts, colours), fix clear
+problems (at most two rounds) and say what it checked.
+
+- Pictures live only until the model's next turn: they are removed from the transcript after it, never stored in
+  the session state or the server checkpoint, and don't count against the transcript's text budget.
+- At most 2 pictures per tool call (each up to ~1.5 MB). Each costs roughly 500–1,600 input tokens.
+- Text-only models (ARO 1.5) get no pictures and are told to check object counts and sizes instead, and never to
+  claim they looked.
 
 ## API
 

@@ -19,7 +19,8 @@ EXT = {"video/mp4": "mp4", "image/jpeg": "jpg", "model/gltf-binary": "glb", "ima
 
 
 def fake_put(url, path, content_type):
-    shutil.copy(path, f"{OUT}/selftest.{EXT.get(content_type, 'bin')}")
+    # Named after the link: .../views gives selftest-views.png
+    shutil.copy(path, f"{OUT}/selftest{'-views' if url.endswith('/views') else ''}.{EXT.get(content_type, 'bin')}")
     uploads.append(content_type)
 
 
@@ -59,7 +60,7 @@ for o in [box("Top", (0, 0, 0.75), (1.2, 0.7, 0.05))] + [box(f"Leg{i}", (x * 0.5
 uploads.clear(); stages.clear()
 started = time.time()
 b = handler.run_job({"mode": "blender", "code": TABLE, "upload_url": "https://upload.invalid/m", "poster_upload_url": "https://upload.invalid/t",
-                     "timeout_seconds": 240}, stages.append)
+                     "views_upload_url": "https://upload.invalid/views", "timeout_seconds": 240}, stages.append)
 report = {k: v for k, v in b.items() if k != "output"}
 report.update(output=str(b.get("output", ""))[-1500:], wall_seconds=round(time.time() - started, 1), uploads=uploads, stages=stages)
 print(json.dumps(report, indent=1, ensure_ascii=False))
@@ -67,12 +68,16 @@ print(json.dumps(report, indent=1, ensure_ascii=False))
 model = b.get("blender") or {}
 glb = open(f"{OUT}/selftest.glb", "rb").read(4) if "model/gltf-binary" in uploads else b""
 png = open(f"{OUT}/selftest.png", "rb").read(8) if "image/png" in uploads else b""
+views = open(f"{OUT}/selftest-views.png", "rb").read(24) if os.path.isfile(f"{OUT}/selftest-views.png") else b""
 problems += [
     *(["the Blender build failed"] if b.get("exit_code") != 0 or b.get("error") else []),
     *([f"something was installed for Blender: {b.get('setup')}"] if b.get("setup") else []),
     *([f"unexpected model {model}"] if model.get("objects") != 5 or not model.get("faces") else []),
     *(["the GLB is not glTF binary"] if glb != b"glTF" else []),
     *(["no PNG preview"] if png != b"\x89PNG\r\n\x1a\n" or not model.get("poster") else []),
+    # The four views: a 640x640 PNG sheet (width and height are bytes 16-23 of the PNG header).
+    *(["no 640x640 views sheet"] if views[:8] != b"\x89PNG\r\n\x1a\n" or views[16:24] != (640).to_bytes(4, "big") * 2 or not model.get("views") else []),
+    *([f"Blender uploads {uploads}"] if uploads != ["model/gltf-binary", "image/png", "image/png"] else []),
     *([f"Blender stages {stages}"] if [s.get("stage") for s in stages] != ["setting up", "building", "uploading"] else []),
 ]
 sys.exit("SELF-TEST FAILED: " + "; ".join(problems) if problems else 0)

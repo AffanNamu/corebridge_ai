@@ -26,7 +26,8 @@ JPEG to `poster_upload_url`. Returns the file's size, length and frame size.
 3D (mode "blender", ARO Code's Cloud Blender): `code` is a Blender Python (bpy) script written by ARO Code's agent. It
 runs in headless Blender 4.2 LTS (GPL; a separate program, baked into the image) on an empty scene, as the unprivileged
 user. Every object it made is exported as one GLB and PUT to `upload_url`; a Cycles (CPU) preview render goes to
-`poster_upload_url` as PNG. Returns the object, vertex and face counts and the model's size.
+`poster_upload_url` as PNG, plus (when `views_upload_url` is given) a 2x2 PNG sheet of the front, right, back and
+left. Returns the object, vertex and face counts and the model's size.
 
 Isolation: the command runs as an unprivileged user with a minimal environment
 (no RunPod or other credentials), in a fresh directory, with a time limit and
@@ -690,12 +691,46 @@ try:
     bpy.ops.render.render(write_still=True)
 except Exception:
     traceback.print_exc()
+views = False
+if a.get("views"):
+    # A 2x2 sheet like ARO 3D's: front, right (top row), back, left (bottom row), so problems on any side show up.
+    try:
+        import numpy as np
+        hero = scene.camera
+        vc = bpy.data.objects.new("ARO views", bpy.data.cameras.new("ARO views"))
+        scene.collection.objects.link(vc)
+        vc.data.clip_end = size * 20
+        scene.camera = vc
+        scene.cycles.samples = 16
+        scene.cycles.use_denoising = False  # four small renders: denoising costs more than it gives here
+        scene.render.resolution_x = scene.render.resolution_y = 320
+        tiles = {}
+        for name, (dx, dy) in (("front", (0, -1)), ("right", (1, 0)), ("back", (0, 1)), ("left", (-1, 0))):
+            vc.location = center + Vector((dx, dy, 0.45)).normalized() * size * 1.45
+            vc.rotation_euler = (center - vc.location).to_track_quat("-Z", "Y").to_euler()
+            scene.render.filepath = f"{a['views']}.{name}.png"
+            bpy.ops.render.render(write_still=True)
+            img = bpy.data.images.load(scene.render.filepath)
+            px = np.empty(320 * 320 * 4, dtype=np.float32)
+            img.pixels.foreach_get(px)
+            tiles[name] = px.reshape(320, 320, 4)
+        # Blender stores rows bottom-up, so the bottom row of the sheet comes first.
+        sheet = np.vstack([np.hstack([tiles["back"], tiles["left"]]), np.hstack([tiles["front"], tiles["right"]])])
+        out = bpy.data.images.new("ARO views sheet", 640, 640, alpha=True)
+        out.pixels.foreach_set(sheet.ravel())
+        out.filepath_raw, out.file_format = a["views"], "PNG"
+        out.save()
+        views = True
+        scene.camera = hero
+    except Exception:
+        traceback.print_exc()
 meshes = [o for o in solids if o.type == "MESH"]
 facts = {
     "objects": len(solids),
     "vertices": sum(len(o.data.vertices) for o in meshes),
     "faces": sum(len(o.data.polygons) for o in meshes),
     "size_m": [round(v, 3) for v in (hi - lo)],
+    "views": views,
 }
 with open(a["facts"], "w") as f:
     json.dump(facts, f)
@@ -716,7 +751,8 @@ def render_blender(inp: dict, work: str, timeout: int, progress=None) -> dict:
     with open(f"{project}/aro_wrapper.py", "w", encoding="utf-8") as f:
         f.write(BLENDER_WRAPPER)
     args = {"script": f"{project}/scene.py", "glb": f"{project}/model.glb", "png": f"{project}/preview.png",
-            "facts": f"{project}/facts.json", "samples": 24}
+            "facts": f"{project}/facts.json", "samples": 24,
+            "views": f"{project}/views.png" if str(inp.get("views_upload_url") or "").startswith("https://") else ""}
     subprocess.run(["chown", "-R", f"{USER}:{USER}", work], check=True)
     _stage(progress, "building")
     r = _run([f"{BLENDER_DIR}/blender", "-b", "--factory-startup", "-noaudio", "--python-exit-code", "4",
@@ -740,8 +776,11 @@ def render_blender(inp: dict, work: str, timeout: int, progress=None) -> dict:
     if str(inp.get("poster_upload_url") or "").startswith("https://") and os.path.isfile(args["png"]):
         _put(inp["poster_upload_url"], args["png"], "image/png")
         poster = True
+    views = bool(args["views"]) and facts.get("views") is True and os.path.isfile(args["views"])
+    if views:
+        _put(inp["views_upload_url"], args["views"], "image/png")
     return {**r, "output": _clip(f"Built and uploaded the model ({size} bytes).\n{r['output']}"),
-            "blender": {**facts, "bytes": size, "poster": poster, "version": BLENDER_VERSION}}
+            "blender": {**facts, "bytes": size, "poster": poster, "views": views, "version": BLENDER_VERSION}}
 
 
 def _stage(progress, stage: str) -> None:

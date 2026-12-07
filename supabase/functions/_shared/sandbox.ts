@@ -29,6 +29,8 @@ export interface SandboxInput {
   html?: string;
   upload_url?: string;
   poster_upload_url?: string;
+  /** Cloud Blender: one-time upload link for the 2x2 sheet (front, right, back, left). */
+  views_upload_url?: string;
   quality?: 'draft' | 'standard' | 'high';
   fps?: 24 | 25 | 30 | 60;
 }
@@ -44,7 +46,7 @@ export interface SandboxResult {
   /** Videos: what was rendered and uploaded. */
   video?: { seconds: number; width: number; height: number; bytes: number; fps: number; poster: boolean; fonts?: string[] };
   /** Cloud Blender: what was built and uploaded (GLB, and a PNG preview when `poster`). */
-  blender?: { objects: number; vertices: number; faces: number; size_m?: number[]; bytes: number; poster: boolean; version: string };
+  blender?: { objects: number; vertices: number; faces: number; size_m?: number[]; bytes: number; poster: boolean; views?: boolean; version: string };
 }
 
 export type SandboxOutcome =

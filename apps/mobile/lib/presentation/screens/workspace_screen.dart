@@ -523,7 +523,9 @@ class _WorkspaceScreenState extends ConsumerState<WorkspaceScreen> {
                 _timeline[i] = _timeline[i].copyWith(ok: e.data['ok'] == true, output: e.data['output'] as String?);
               }
             case 'image':
-              _timeline.add(AgentTimelineItem(kind: 'image', text: 'Picture from ${e.data['tool'] ?? 'a tool'}', url: e.data['url'] as String?, at: at));
+              // label: e.g. "Preview" or "Front, right, back and left" for a Cloud Blender build.
+              _timeline.add(AgentTimelineItem(
+                  kind: 'image', text: 'Picture from ${e.data['tool'] ?? 'a tool'}', detail: e.data['label'] as String?, url: e.data['url'] as String?, at: at));
             case 'model':
               // Cloud Blender saved a GLB to the Library.
               _timeline.add(AgentTimelineItem(kind: 'model', text: e.data['title'] as String? ?? '3D model', detail: e.data['asset_id'] as String?, at: at));
@@ -700,11 +702,17 @@ class WorkspaceTimelineTile extends StatelessWidget {
       case 'image':
         return Padding(
           padding: const EdgeInsets.only(bottom: 10),
-          child: ClipRRect(
-            borderRadius: BorderRadius.circular(AppRadii.md),
-            child: item.url == null
-                ? const SizedBox.shrink()
-                : Image.network(item.url!, fit: BoxFit.contain, errorBuilder: (_, __, ___) => Text('(The picture link has expired.)', style: TextStyle(color: AppColors.textMuted))),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              ClipRRect(
+                borderRadius: BorderRadius.circular(AppRadii.md),
+                child: item.url == null
+                    ? const SizedBox.shrink()
+                    : Image.network(item.url!, fit: BoxFit.contain, errorBuilder: (_, __, ___) => Text('(The picture link has expired.)', style: TextStyle(color: AppColors.textMuted))),
+              ),
+              if (item.detail != null) Padding(padding: const EdgeInsets.only(top: 4), child: Text(item.detail!, style: TextStyle(color: AppColors.textMuted, fontSize: 12))),
+            ],
           ),
         );
       case 'error':

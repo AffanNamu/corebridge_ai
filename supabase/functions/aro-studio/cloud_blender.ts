@@ -6,7 +6,7 @@
 // Offered only when ARO_CLOUD_BLENDER=on and the sandbox, storage and database are configured.
 
 import type { Db } from '../_shared/db.ts';
-import type { ToolDefinition } from '../_shared/llm/tool_chat.ts';
+import type { ToolDefinition, ToolResult } from '../_shared/llm/tool_chat.ts';
 import { runSandbox, type SandboxDeps, sandboxConfigured, SandboxError, type SandboxOutcome, sandboxResult } from '../_shared/sandbox.ts';
 import type { StorageApi } from '../_shared/storage.ts';
 
@@ -15,7 +15,8 @@ export const CLOUD_BLENDER_TOOL: ToolDefinition = {
   description:
     "Build a 3D model in Blender 4.2 in ARO's cloud (no Blender needed on the user's computer). Write a complete Blender " +
     'Python (bpy) script: it starts from an EMPTY scene, so create every object, material and modifier it needs. Every ' +
-    'visible object is exported together as one GLB and saved to the user\'s Library, with a preview render shown to them. ' +
+    'visible object is exported together as one GLB and saved to the user\'s Library. A preview render and a sheet of ' +
+    'four views (front, right / back, left) are shown to the user. ' +
     'Use metres, put the model on the ground (z = 0) and centre it. Never model people or characters.',
   parameters: {
     type: 'object',
@@ -58,41 +59,54 @@ export interface CloudContext {
   now: () => number;
   deadline: number;
   send: (frame: Record<string, unknown>) => void;
+  /** The model reads images: it gets the preview and the views sheet to check its work. */
+  vision?: boolean;
 }
 
-export const buildPaths = (user: string, id: string) => ({ dir: `${user}/3d/${id}`, glb: `${user}/3d/${id}/model.glb`, thumbnail: `${user}/3d/${id}/thumbnail.png` });
+/** What a build gives the model: text, and the pictures when it can see them. */
+export type BuildOutput = Pick<ToolResult, 'content' | 'images'>;
+
+/** Pictures the model gets per build (base64 of PNGs of about 0.3–0.5 MB each). */
+const MAX_PICTURE_BYTES = 2_000_000;
+
+export const buildPaths = (user: string, id: string) => ({
+  dir: `${user}/3d/${id}`, glb: `${user}/3d/${id}/model.glb`, thumbnail: `${user}/3d/${id}/thumbnail.png`, views: `${user}/3d/${id}/views.png`,
+});
 
 function waitMs(ctx: CloudContext): number {
   return Math.max(0, Math.min(100_000, ctx.deadline - ctx.now() - 12_000));
 }
 
 /** Starts a build and waits for it while the run has time. */
-export async function startBuild(args: Record<string, unknown>, ctx: CloudContext, pending: CloudBuild[]): Promise<string> {
+export async function startBuild(args: Record<string, unknown>, ctx: CloudContext, pending: CloudBuild[]): Promise<BuildOutput> {
   const title = String(args.title ?? '').replace(/\s+/g, ' ').trim().slice(0, 120) || '3D model';
   const script = String(args.script ?? '');
-  if (!script.trim()) return 'Write the bpy script in "script".';
-  if (script.length > MAX_SCRIPT_CHARS) return 'The script is too long; keep it under 200,000 characters.';
+  if (!script.trim()) return { content: 'Write the bpy script in "script".' };
+  if (script.length > MAX_SCRIPT_CHARS) return { content: 'The script is too long; keep it under 200,000 characters.' };
   const id = `blender-${crypto.randomUUID()}`;
   const paths = buildPaths(ctx.user, id);
   const outcome = await runSandbox({
     mode: 'blender', code: script, timeout_seconds: BUILD_SECONDS,
     upload_url: await ctx.storage.signedUploadUrl('aro-assets', paths.glb),
     poster_upload_url: await ctx.storage.signedUploadUrl('aro-assets', paths.thumbnail),
+    views_upload_url: await ctx.storage.signedUploadUrl('aro-assets', paths.views),
   }, ctx.sandbox, waitMs(ctx));
   return await finish(outcome, { jobId: outcome.jobId, id, title }, ctx, pending);
 }
 
-export async function collectBuild(args: Record<string, unknown>, ctx: CloudContext, pending: CloudBuild[]): Promise<string> {
+export async function collectBuild(args: Record<string, unknown>, ctx: CloudContext, pending: CloudBuild[]): Promise<BuildOutput> {
   const build = pending.find((b) => b.jobId === String(args.job_id ?? ''));
-  if (!build) return 'There is no cloud build with that job_id in this session.';
+  if (!build) return { content: 'There is no cloud build with that job_id in this session.' };
   return await finish(await sandboxResult(build.jobId, ctx.sandbox, waitMs(ctx)), build, ctx, pending);
 }
 
-async function finish(outcome: SandboxOutcome, build: CloudBuild, ctx: CloudContext, pending: CloudBuild[]): Promise<string> {
+async function finish(outcome: SandboxOutcome, build: CloudBuild, ctx: CloudContext, pending: CloudBuild[]): Promise<BuildOutput> {
   if (outcome.state === 'running') {
     if (!pending.some((b) => b.jobId === build.jobId)) pending.push(build);
-    return `Still building in the cloud${outcome.queued ? ' (waiting for a free machine)' : ''}. ` +
-      `Call cloud_blender_result with job_id "${build.jobId}" in a moment.`;
+    return {
+      content: `Still building in the cloud${outcome.queued ? ' (waiting for a free machine)' : ''}. ` +
+        `Call cloud_blender_result with job_id "${build.jobId}" in a moment.`,
+    };
   }
   const at = pending.findIndex((b) => b.jobId === build.jobId);
   if (at >= 0) pending.splice(at, 1);
@@ -110,7 +124,7 @@ async function finish(outcome: SandboxOutcome, build: CloudBuild, ctx: CloudCont
         storage_bucket: 'aro-assets', storage_path: paths.glb, mime: 'model/gltf-binary', bytes: b.bytes,
         meta: {
           engine: 'cloud-blender', blender_version: b.version, objects: b.objects, vertices: b.vertices, faces: b.faces,
-          extents_m: b.size_m ?? null, thumbnail_path: b.poster ? paths.thumbnail : null,
+          extents_m: b.size_m ?? null, thumbnail_path: b.poster ? paths.thumbnail : null, views_path: b.views ? paths.views : null,
           workspace_session: ctx.sessionId, label: 'Made with ARO Code (Blender)',
         },
       },
@@ -118,9 +132,43 @@ async function finish(outcome: SandboxOutcome, build: CloudBuild, ctx: CloudCont
   });
   if (saved?.error) throw new SandboxError(`The model was built but not saved: ${saved.error}`);
   const assetId = saved?.asset_id ?? saved?.id ?? null;
-  if (b.poster) ctx.send({ type: 'image', tool: 'cloud_blender', url: await ctx.storage.signedDownloadUrl('aro-assets', paths.thumbnail, 7 * 24 * 3600) });
+  const pictures = [
+    ...(b.poster ? [{ path: paths.thumbnail, label: 'Preview' }] : []),
+    ...(b.views ? [{ path: paths.views, label: 'Front, right, back and left' }] : []),
+  ];
+  for (const p of pictures) {
+    ctx.send({ type: 'image', tool: 'cloud_blender', label: p.label, url: await ctx.storage.signedDownloadUrl('aro-assets', p.path, 7 * 24 * 3600) });
+  }
   ctx.send({ type: 'model', title: build.title, asset_id: assetId, url: await ctx.storage.signedDownloadUrl('aro-assets', paths.glb, 3600) });
-  const size = Array.isArray(b.size_m) ? ` Size ${b.size_m.map((n) => n.toFixed(2)).join(' × ')} m.` : '';
-  return `Built "${build.title}": ${b.objects} object(s), ${b.vertices} vertices, ${b.faces} faces.${size} ` +
-    `Saved to the user's Library as a GLB${b.poster ? '; a preview render was shown to the user' : ''}.`;
+  const images = ctx.vision ? await readPictures(ctx, pictures.map((p) => p.path)) : [];
+  const size = Array.isArray(b.size_m) ? ` Size ${b.size_m.map((n) => n.toFixed(2)).join(' × ')} m (x × y × z).` : '';
+  const shown = !pictures.length ? '' : b.views
+    ? '; a preview and a sheet of four views (top row: front, right; bottom row: back, left) were shown to the user'
+    : '; a preview render was shown to the user';
+  return {
+    content: `Built "${build.title}": ${b.objects} object(s), ${b.vertices} vertices, ${b.faces} faces.${size} ` +
+      `Saved to the user's Library as a GLB${shown}.`,
+    ...(images.length ? { images } : {}),
+  };
+}
+
+function encodeBase64(bytes: Uint8Array): string {
+  let bin = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(bin);
+}
+
+/** The build's pictures for a model that reads images. A picture that can't be read is skipped. */
+async function readPictures(ctx: CloudContext, paths: string[]): Promise<{ mimeType: string; data: string }[]> {
+  const out: { mimeType: string; data: string }[] = [];
+  for (const path of paths) {
+    try {
+      const { body } = await ctx.storage.download('aro-assets', path, MAX_PICTURE_BYTES);
+      if (body.length < 8 || body[0] !== 0x89 || body[1] !== 0x50) continue; // PNG only
+      out.push({ mimeType: 'image/png', data: encodeBase64(body) });
+    } catch (e) {
+      console.warn('cloud blender picture not read', path, e);
+    }
+  }
+  return out;
 }
