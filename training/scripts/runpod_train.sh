@@ -118,15 +118,21 @@ for M in "${MODELS[@]}"; do
   [ -n "$RUN" ] && [ -s "$BASE/data/$M/train.jsonl" ] || continue
   status training "$M ($(wc -l < "$BASE/data/$M/train.jsonl") examples)"
   say "[$M] training"
+  # The live loss curve, readable at <pod>-8000.proxy.runpod.net/$M-loss_curve.jsonl while it trains.
+  ln -sf "$BASE/outputs/$M/$RUN/loss_curve.jsonl" "$PUBLIC/$M-loss_curve.jsonl"
   if "$BASE/train-venv/bin/python" -m aro_training.train --model "$M" \
        --data "$BASE/data/$M/train.jsonl" --out "$BASE/outputs/$M/$RUN"; then
     TRAINED+=("$M")
+    cp "$BASE/outputs/$M/$RUN/loss_curve.svg" "$PUBLIC/$M-loss_curve.svg" 2>/dev/null
     rm -f "$BASE/outputs/$M/in_progress"
     rm -rf "$BASE/outputs/$M/$RUN/checkpoints"     # the adapter is saved; free the volume
   else
     say "[$M] training FAILED (run again to resume from the last checkpoint)"
   fi
 done
+
+# Every run's training and held-out loss so far (outputs/<model>/<run>/adapter/aro_manifest.json), as a table and a chart.
+"$BASE/train-venv/bin/python" -m aro_training.curve --history "$BASE/outputs" --svg "$PUBLIC/loss_trend.svg" | tee "$PUBLIC/loss_trend.md"
 
 # ----------------------------------------------- 2. evaluate (vLLM)
 status installing "serving libraries"

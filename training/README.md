@@ -83,6 +83,19 @@ The app is served by a RunPod **Serverless** endpoint that reads `/workspace/aro
 
 New versions are picked up at the endpoint's next cold start. A model accepted for the first time must also be added to the endpoint's `VLLM_EXTRA_ARGS` (`--lora-modules <id>=/runpod-volume/aro/live/<id>`).
 
+### Loss curves
+
+Every run holds back a few of its examples (3%, at most 200, always the same ones for the same data) and scores the model on them about eight times while it trains. Next to each adapter it writes `loss_curve.jsonl` (training loss every 10 steps, held-out loss at each check) and `loss_curve.svg` (both as a chart). The manifest's `curve` field sums it up: first and last loss, best held-out loss, and `overfitting: true` when the held-out loss has climbed 5% above its best. The training loss alone can't show that.
+
+On the pod, while it runs: `https://<POD_ID>-8000.proxy.runpod.net/<model>-loss_curve.jsonl`. After training, `<model>-loss_curve.svg` and `loss_trend.svg`/`.md` (every run so far) are in the same place. Anywhere with the outputs folder:
+
+```bash
+python -m aro_training.curve outputs/aro-1.5/run-20261207-0900      # redraw one run's chart
+python -m aro_training.curve --history outputs --svg trend.svg      # every run's losses, table + chart
+```
+
+`ARO_EVAL_SHARE=0` turns the held-out set off; `ARO_EVAL_MAX` changes its cap. Runs from before December 2026 have only the average training loss.
+
 Cheaper runs: create the pod as **interruptible (spot)** in the volume's data center. If it's interrupted, start it and run the same command; each model resumes from its last checkpoint. `ARO_AUTOSTOP=0` keeps the pod running afterwards; `ARO_SERVE_AFTER=1` serves from the pod as before (billed around the clock).
 
 

@@ -12,10 +12,12 @@ import argparse
 import inspect
 import json
 import os
+import shutil
 import time
 from pathlib import Path
 from typing import Any
 
+from . import curve
 from .config import CONFIG, Config
 from .models import spec as model_spec
 
@@ -90,8 +92,14 @@ def train(
             random_state=3407,
         )
 
-    dataset = Dataset.from_list([{"text": to_text(tokenizer, e)} for e in examples])
+    # A few examples are held out (the same ones for the same data) to score the model on text it never trained on.
+    train_examples, held_out = curve.split_holdout(examples)
+    dataset = Dataset.from_list([{"text": to_text(tokenizer, e)} for e in train_examples])
+    eval_dataset = Dataset.from_list([{"text": to_text(tokenizer, e)} for e in held_out]) if held_out else None
+    epochs = cfg.epochs if os.environ.get("ARO_EPOCHS") else aro_model.epochs
+    every = curve.eval_steps(len(train_examples), cfg.batch_size, cfg.grad_accum, epochs)
 
+    curve_path = Path(out_dir) / curve.CURVE_FILE
     args = SFTConfig(**_filter_kwargs(SFTConfig, {
         "output_dir": str(Path(out_dir) / "checkpoints"),
         "dataset_text_field": "text",
@@ -100,12 +108,17 @@ def train(
         "per_device_train_batch_size": cfg.batch_size,
         "gradient_accumulation_steps": cfg.grad_accum,
         # Per-model default (models.py); ARO_EPOCHS overrides it for every model.
-        "num_train_epochs": cfg.epochs if os.environ.get("ARO_EPOCHS") else aro_model.epochs,
+        "num_train_epochs": epochs,
         "learning_rate": cfg.learning_rate,
         "lr_scheduler_type": "cosine",
         "warmup_ratio": 0.03,
         "weight_decay": 0.01,
         "logging_steps": 10,
+        # Held-out loss about 8 times per run (both spellings: TRL/transformers renamed it).
+        "eval_strategy": "steps" if eval_dataset is not None else "no",
+        "evaluation_strategy": "steps" if eval_dataset is not None else "no",
+        "eval_steps": every,
+        "per_device_eval_batch_size": cfg.batch_size * 2,
         # Checkpoints let a run on an interruptible (spot) GPU resume where it
         # stopped instead of starting over. ARO_SAVE_STEPS=0 turns them off.
         "save_strategy": "steps" if _save_steps() else "no",
@@ -120,7 +133,9 @@ def train(
         "tokenizer": tokenizer,
         "processing_class": tokenizer,
         "train_dataset": dataset,
+        "eval_dataset": eval_dataset,
         "args": args,
+        "callbacks": [curve.callback(curve_path)],
     }))
     # Learn only from the assistant's answers, not from the user's prompts.
     trainer = train_on_responses_only(
@@ -133,20 +148,31 @@ def train(
     resume = latest_checkpoint(Path(out_dir) / "checkpoints")
     if resume:
         print(f"Resuming from {resume}")
+    elif curve_path.exists():
+        curve_path.unlink()  # a fresh start: don't mix in the points of an earlier attempt
     stats = trainer.train(resume_from_checkpoint=str(resume) if resume else None)
 
     adapter_dir = Path(out_dir) / "adapter"
     model.save_pretrained(str(adapter_dir))
     tokenizer.save_pretrained(str(adapter_dir))
+    points = curve.load(curve_path)
+    curve_summary = curve.summary(points)
+    svg_path = curve.write_svg(Path(out_dir), aro_model.name)
+    # The curve travels with the adapter (only the adapter folder is copied to live/).
+    if curve_path.exists():
+        shutil.copy(curve_path, adapter_dir / curve.CURVE_FILE)
+    shutil.copy(svg_path, adapter_dir / curve.CURVE_SVG)
     manifest = {
         "model_id": aro_model.id,
         "model_name": aro_model.served_name,
         "base_model": aro_model.base_model,
-        "examples": len(examples),
+        "examples": len(train_examples),
+        "held_out": len(held_out),
         "train_loss": getattr(stats, "training_loss", None),
+        "curve": curve_summary,
         "minutes": round((time.time() - started) / 60, 1),
         "lora_rank": cfg.lora_rank,
-        "epochs": cfg.epochs if os.environ.get("ARO_EPOCHS") else aro_model.epochs,
+        "epochs": epochs,
         "created_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
     }
     (adapter_dir / "aro_manifest.json").write_text(json.dumps(manifest, indent=2))
