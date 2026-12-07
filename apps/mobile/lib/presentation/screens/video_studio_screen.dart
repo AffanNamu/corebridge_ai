@@ -32,7 +32,12 @@ class _VideoStudioScreenState extends ConsumerState<VideoStudioScreen> {
   late bool _showLyricsHint = widget.lyricsTitle != null;
   WebViewController? _web;
   String? _error;
-  int _loading = 0;
+
+  /// The editor shows only once it has drawn, behind ARO's own loading screen, so it never looks like a web page loading.
+  bool _ready = false;
+
+  /// The theme the editor was last given ('dark' / 'light'); it follows the app's theme while open.
+  String? _theme;
   final _exportsDir = Directory('${Directory.systemTemp.path}/aro_video_studio');
 
   @override
@@ -58,14 +63,35 @@ class _VideoStudioScreenState extends ConsumerState<VideoStudioScreen> {
     }
   }
 
+  String get _appTheme => AppColors.canvas.computeLuminance() > 0.5 ? 'light' : 'dark';
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    Theme.of(context); // rebuilt (and told here) when the app switches theme
+    final theme = _appTheme;
+    if (_web != null && _theme != null && theme != _theme) {
+      _theme = theme;
+      _web!.setBackgroundColor(AppColors.canvas);
+      _web!.runJavaScript("window.AroStudio && AroStudio.setTheme('$theme')");
+    }
+  }
+
   Future<void> _start() async {
     try {
-      final url = await _server.start();
+      final base = await _server.start();
+      _theme = _appTheme;
+      final url = base.replace(queryParameters: {'theme': _theme!, 'host': 'app'});
       final controller = WebViewController()
         ..setJavaScriptMode(JavaScriptMode.unrestricted)
         ..setBackgroundColor(AppColors.canvas)
+        ..enableZoom(false)
         ..setNavigationDelegate(NavigationDelegate(
-          onProgress: (p) => mounted ? setState(() => _loading = p) : null,
+          onPageFinished: (_) async {
+            // One frame for the editor to draw its first screen, then fade it in.
+            await Future<void>.delayed(const Duration(milliseconds: 120));
+            if (mounted) setState(() => _ready = true);
+          },
           onNavigationRequest: (request) {
             final uri = Uri.tryParse(request.url);
             if (uri != null && uri.host == '127.0.0.1') return NavigationDecision.navigate;
@@ -197,7 +223,6 @@ class _VideoStudioScreenState extends ConsumerState<VideoStudioScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
-        backgroundColor: AppColors.canvas,
         title: const Text('Video Studio'),
         actions: [
           IconButton(
@@ -217,9 +242,6 @@ class _VideoStudioScreenState extends ConsumerState<VideoStudioScreen> {
             ),
           ),
         ],
-        bottom: _web != null && _loading < 100
-            ? PreferredSize(preferredSize: const Size.fromHeight(2), child: LinearProgressIndicator(value: _loading / 100, minHeight: 2))
-            : null,
       ),
       body: Column(
         children: [
@@ -236,14 +258,33 @@ class _VideoStudioScreenState extends ConsumerState<VideoStudioScreen> {
           Expanded(
             child: _error != null
                 ? Center(child: Padding(padding: const EdgeInsets.all(24), child: Text(_error!, textAlign: TextAlign.center)))
-                : _web == null
-                    ? const Center(child: CircularProgressIndicator())
-                    : WebViewWidget(controller: _web!),
+                : Stack(children: [
+                    if (_web != null)
+                      AnimatedOpacity(opacity: _ready ? 1 : 0, duration: const Duration(milliseconds: 180), child: WebViewWidget(controller: _web!)),
+                    if (!_ready) const Positioned.fill(child: _OpeningStudio()),
+                  ]),
           ),
         ],
       ),
     );
   }
+}
+
+/// ARO's own screen while the editor starts (instead of a web page loading).
+class _OpeningStudio extends StatelessWidget {
+  const _OpeningStudio();
+
+  @override
+  Widget build(BuildContext context) => ColoredBox(
+        color: AppColors.canvas,
+        child: Center(
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            Icon(Icons.movie_creation_outlined, size: 40, color: AppColors.accentText),
+            const SizedBox(height: 14),
+            SizedBox(width: 120, child: LinearProgressIndicator(minHeight: 3, borderRadius: BorderRadius.circular(2))),
+          ]),
+        ),
+      );
 }
 
 /// What to do with an exported video: Library, phone, or both.

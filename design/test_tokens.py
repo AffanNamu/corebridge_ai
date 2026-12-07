@@ -123,3 +123,18 @@ def test_category_greens_match_and_show_on_cards():
         for i, c in enumerate(cats):
             h = c.lstrip("#")
             assert re.search(rf"--aro-cat-{i}: {int(h[0:2], 16)} {int(h[2:4], 16)} {int(h[4:6], 16)};", block), (name, i)
+
+
+def test_video_studio_editor_uses_aro_colours():
+    """The Video Studio editor's ARO theme is generated from these tokens and copied, unchanged, into the app and web."""
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("make_theme", ROOT / "tool" / "video_studio" / "make_theme.py")
+    make_theme = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(make_theme)
+    expected = make_theme.build()
+    assert (ROOT / "tool" / "video_studio" / "aro-theme.css").read_text() == expected, "run python3 tool/video_studio/make_theme.py"
+    for dest in ("apps/mobile/assets/video_studio", "apps/web/public/video-editor"):
+        assert (ROOT / dest / "aro-theme.css").read_text() == expected, f"{dest}: run tool/sync_video_studio.sh"
+        html = (ROOT / dest / "index.html").read_text()
+        assert 'href="aro-theme.css"' in html and 'src="aro-native.js"' in html and "<title>Video Studio</title>" in html

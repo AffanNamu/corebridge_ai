@@ -178,6 +178,8 @@ class Store {
   removeMedia(id) {
     const p = this.project;
     p.clips = p.clips.filter(c => c.mediaId !== id); p.audio = p.audio.filter(a => a.mediaId !== id);
+    for (const l of p.lyrics) { if (l.image === id) delete l.image; if (l.video === id) { delete l.video; delete l.videoStartMs; delete l.videoMs; } }
+    if (p.background?.photos) p.background.photos = p.background.photos.filter(x => x !== id);
     this.media.delete(id); if (this.sel && !this.findSel()) this.sel = null;
     this.commit(); this.emit('media');
   }

@@ -253,7 +253,10 @@ export const NATURE = {
   rain: { name: 'Gentle Rain', sky: ['#22313f', '#3a5269', '#0e161f'], particle: 'rain' },
 };
 const LEAF_COLORS = ['#66bb6a', '#9ccc65', '#2e7d32', '#c5e1a5', '#43a047'], BLOSSOM_COLORS = ['#f8bbd0', '#f48fb1', '#fce4ec'];
-export const slideSegMs = durMs => Math.max(7000, Math.ceil(durMs / 60));
+// 7 s per slide normally; shorter (down to 2.5 s) with many photos so every photo is shown; at most 60 slides.
+// Same rule as the app (mobile/lib/nature.dart slideSegMs).
+export const MAX_PHOTOS = 50;
+export const slideSegMs = (durMs, photos = 1) => Math.max(Math.ceil(durMs / 60), photos > 1 ? Math.min(7000, Math.max(2500, Math.floor(durMs / photos))) : 7000);
 export const SLIDE_FADE_MS = 1000;
 
 function natureSky(ctx, W, H, n) {
@@ -321,7 +324,7 @@ for (const [id, n] of Object.entries(NATURE)) {
 
 /** Photo slideshow: slide k shows photo k % n from k*seg with a 1 s crossfade and a slow, alternating pan. */
 export function drawSlideshow(ctx, { W, H, t, dur }, imgs) {
-  const seg = slideSegMs(Math.max(1, dur * 1000)), tm = t * 1000, k = Math.floor(tm / seg), local = tm - k * seg;
+  const seg = slideSegMs(Math.max(1, dur * 1000), imgs.length), tm = t * 1000, k = Math.floor(tm / seg), local = tm - k * seg;
   const draw = (idx, progress, alpha) => {
     const im = imgs[((idx % imgs.length) + imgs.length) % imgs.length]; if (!im?.img) return;
     const s = Math.max(W / im.w, H / im.h) * 1.1, dx = ((idx % 2 === 0 ? progress : 1 - progress) * 0.1 - 0.05) * W;

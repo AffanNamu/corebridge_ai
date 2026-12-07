@@ -3,6 +3,7 @@ import { clamp, easeInOut, rnd } from './util.js';
 import { clipDur, layout, duration, cuesOf } from './store.js';
 import { drawBackground, paperRect, drawSlideshow, drawNatureParticles, BACKGROUNDS } from './backgrounds.js';
 import { drawLyrics, fontOf } from './lyricfx.js';
+import { lineImageWindows, drawLineImages } from './line-images.js';
 
 export const FILTERS = {
   none: ['Original', ''], vivid: ['Vivid', 'saturate(1.55) contrast(1.08)'], warm: ['Warm', 'sepia(.32) saturate(1.3)'],
@@ -107,6 +108,11 @@ export class Renderer {
       } else ctx.drawImage(cv, 0, 0);
     }
     ctx.restore(); ctx.save();
+
+    // Optional per-line pictures: over the background/clips, under the vignette and lyrics.
+    if (opts.lyrics !== false && project.lyrics.some(l => l.image || l.video)) {
+      drawLineImages(ctx, W, H, t, lineImageWindows(project.lyrics, opts.cues || cuesOf(project).cues, dur * 1000), opts.getPhoto, opts.getLineVideo);
+    }
 
     const ov = project.overlay || {};
     if (ov.vignette > 0) {

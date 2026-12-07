@@ -6,12 +6,13 @@ import { clamp } from './util.js';
 import { store, layout, duration } from './store.js';
 import { Renderer, levelAt } from './render.js';
 import { mediaUrl, audioContext, audioBufferOf } from './media.js';
+import { clipPositionAt } from './line-images.js';
 
 export class Player {
   constructor(canvas) {
     this.canvas = canvas; this.ctx = canvas.getContext('2d'); this.renderer = new Renderer();
     this.time = 0; this.playing = false; this.dirty = true; this.onTime = () => {}; this.onState = () => {};
-    this.videos = new Map(); this.images = new Map(); this.audios = new Map();
+    this.videos = new Map(); this.images = new Map(); this.audios = new Map(); this.lineVideos = new Map(); this.lineVideosUsed = new Set();
     this.last = 0; this.lastFix = 0; this.raf = 0; this.active = false;
     this.bufs = new Map(); this.wa = null;   // decoded soundtrack buffers; active Web Audio schedule
     this._loop = this._loop.bind(this);
@@ -110,6 +111,27 @@ export class Player {
     }
     return im;
   }
+  /** Muted video behind a lyric line, kept at the right moment of its (looping) clip. */
+  getLineVideo = (w, tMs) => {
+    let v = this.lineVideos.get(w.video);
+    if (!v) {
+      const m = store.media.get(w.video); if (!m) return null;
+      v = document.createElement('video'); v.muted = true; v.playsInline = true; v.preload = 'auto'; v.src = mediaUrl(m);
+      const inval = () => this.invalidate();
+      v.addEventListener('seeked', inval); v.addEventListener('loadeddata', inval);
+      this.lineVideos.set(w.video, v);
+    }
+    this.lineVideosUsed.add(w.video);
+    const want = clipPositionAt(w, tMs) / 1000;
+    if (this.playing) {
+      if (Math.abs(v.currentTime - want) > 0.3) v.currentTime = want;
+      if (v.paused) v.play().catch(() => {});
+    } else {
+      if (!v.paused) v.pause();
+      if (Math.abs(v.currentTime - want) > 0.04) v.currentTime = want;
+    }
+    return v.readyState >= 2 && v.videoWidth ? { img: v, w: v.videoWidth, h: v.videoHeight } : null;
+  };
   getPhoto = (id) => { const im = this._image(id); return im?.complete && im.naturalWidth ? { img: im, w: im.naturalWidth, h: im.naturalHeight } : null; };
   getSource = (clip) => {
     if (clip.kind === 'image') { const im = this._image(clip.mediaId); return im?.complete && im.naturalWidth ? { img: im, w: im.naturalWidth, h: im.naturalHeight } : null; }
@@ -180,8 +202,10 @@ export class Player {
   }
   draw() {
     const p = store.project; if (!p) return;
+    this.lineVideosUsed.clear();
     this.renderer.render(this.ctx, this.canvas.width, this.canvas.height, p, this.time, this.getSource,
-      { level: levelAt(p, store.media, this.time), dur: this.duration, getPhoto: this.getPhoto });
+      { level: levelAt(p, store.media, this.time), dur: this.duration, getPhoto: this.getPhoto, getLineVideo: this.getLineVideo });
+    for (const [id, v] of this.lineVideos) if (!this.lineVideosUsed.has(id) && !v.paused) v.pause();
   }
   snapshot(max = 360) {
     const s = max / Math.max(this.canvas.width, this.canvas.height), c = document.createElement('canvas');

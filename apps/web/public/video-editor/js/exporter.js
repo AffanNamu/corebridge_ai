@@ -5,8 +5,18 @@ import { clamp } from './util.js';
 import { layout, duration, cuesOf } from './store.js';
 import { Renderer, levelAt } from './render.js';
 import { audioBufferOf, mediaUrl } from './media.js';
+import { lineImageWindows, clipPositionAt } from './line-images.js';
 
 const even = n => Math.max(2, Math.round(n / 2) * 2);
+// Yield to the page without setTimeout: browsers slow timers in background tabs to 1 per second (later 1 per
+// minute), which nearly stopped renders when the user switched tabs. MessageChannel callbacks are not throttled.
+const yieldToPage = () => new Promise(r => { const c = new MessageChannel(); c.port1.onmessage = () => { c.port1.close(); r(); }; c.port2.postMessage(0); });
+/** Video quality levels for export (the app has the same three: mobile/lib/compress.dart renderQualities). */
+export const EXPORT_QUALITIES = {
+  standard: { name: 'Standard', note: 'Smaller file · WhatsApp, status', bpp: 0.056, maxBps: 3.5e6, audioBps: 128000 },
+  high: { name: 'High', note: 'Recommended · sharp on any screen', bpp: 0.1, maxBps: 8e6, audioBps: 192000 },
+  best: { name: 'Best', note: 'Maximum quality · biggest file', bpp: 0.16, maxBps: 14e6, audioBps: 256000 },
+};
 export const QUALITIES = { 720: 'HD 720p', 1080: 'Full HD 1080p', 480: 'Small 480p' };
 
 /** Which container/codec combinations this device can encode. */
@@ -59,12 +69,13 @@ function sliceBuffer(buf, from, to) {
 
 /** Frame access for one source video during export: fast WebCodecs decode, with <video> seeking as fallback. */
 class FrameSource {
-  constructor(m) { this.m = m; this.iters = new Map(); this.last = null; }
+  /** size {w, h}: decode straight to that size (cover-cropped), so big phone videos stay small in memory. */
+  constructor(m, size = null) { this.m = m; this.size = size; this.iters = new Map(); this.last = null; }
   async init() {
     try {
       this.input = new MB.Input({ source: new MB.BlobSource(this.m.blob), formats: MB.ALL_FORMATS });
       const track = await this.input.getPrimaryVideoTrack();
-      if (track && await track.canDecode()) { this.sink = new MB.CanvasSink(track, { poolSize: 3 }); this.first = await track.getFirstTimestamp(); }
+      if (track && await track.canDecode()) { this.sink = new MB.CanvasSink(track, this.size ? { poolSize: 3, width: this.size.w, height: this.size.h, fit: 'cover' } : { poolSize: 3 }); this.first = await track.getFirstTimestamp(); }
     } catch { this.sink = null; }
     if (!this.sink) {
       const v = this.video = document.createElement('video'); v.muted = true; v.playsInline = true; v.preload = 'auto'; v.src = mediaUrl(this.m);
@@ -92,8 +103,25 @@ class FrameSource {
   }
 }
 
-function loadImage(m) {
-  return new Promise((res, rej) => { const im = new Image(); im.onload = () => res({ img: im, w: im.naturalWidth, h: im.naturalHeight }); im.onerror = () => rej(new Error('Cannot read ' + m.name)); im.src = mediaUrl(m); });
+function loadImage(m, maxSide = 0) {
+  return new Promise((res, rej) => { const im = new Image(); im.onload = () => res({ img: im, w: im.naturalWidth, h: im.naturalHeight }); im.onerror = () => rej(new Error('Cannot read ' + m.name)); im.src = mediaUrl(m); })
+    .then(r => shrink(r, maxSide));
+}
+
+/** Phone photos are often 12+ MP; keep at most [maxSide] px so many photos fit in memory during the export. */
+async function shrink(r, maxSide) {
+  const big = Math.max(r.w, r.h);
+  if (!maxSide || big <= maxSide) return r;
+  try {
+    const k = maxSide / big, w = Math.round(r.w * k), h = Math.round(r.h * k);
+    const c = document.createElement('canvas'); c.width = w; c.height = h;
+    c.getContext('2d').drawImage(r.img, 0, 0, w, h);
+    const blob = await new Promise(ok => c.toBlob(ok, 'image/jpeg', 0.9));
+    if (!blob) return r;
+    const url = URL.createObjectURL(blob);
+    const im = await new Promise((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = no; i.src = url; });
+    return { img: im, w, h };
+  } catch { return r; }
 }
 
 /**
@@ -119,11 +147,11 @@ export async function exportProject(project, media, opts, hooks = {}) {
     const t = i / fps; let e = L.find(x => t >= x.start && t < x.end) || null;
     if (e) { const st = e.clip.in + (t - e.start) * e.clip.speed; sched[i] = { e, st }; if (e.clip.kind === 'video') { if (!plans.has(e.clip.id)) plans.set(e.clip.id, []); plans.get(e.clip.id).push(st); } }
   }
-  const sources = new Map(), images = new Map();
+  const sources = new Map(), images = new Map(), picSide = Math.round(Math.max(W, H) * 1.15);
   step(0, 'Opening media');
   for (const e of L) {
     const m = media.get(e.clip.mediaId); if (!m) continue;
-    if (e.clip.kind === 'image') { if (!images.has(m.id)) images.set(m.id, await loadImage(m)); }
+    if (e.clip.kind === 'image') { if (!images.has(m.id)) images.set(m.id, await loadImage(m, picSide)); }
     else if (plans.has(e.clip.id)) {
       // One decoder per clip keeps sequential access simple even when a source is reused.
       const fs = new FrameSource(m); await fs.init(); fs.plan(e.clip.id, plans.get(e.clip.id)); sources.set(e.clip.id, fs);
@@ -131,27 +159,54 @@ export async function exportProject(project, media, opts, hooks = {}) {
   }
   cancelled();
 
-  for (const id of project.background?.photos || []) {
+  for (const id of [...(project.background?.photos || []), ...project.lyrics.map(l => l.image).filter(Boolean)]) {
     if (images.has(id)) continue;
     const m = media.get(id);
-    if (m) images.set(id, await loadImage(m));
+    if (m) images.set(id, await loadImage(m, picSide));
     else if (String(id).startsWith('assets/')) images.set(id, await new Promise((res, rej) => { const im = new Image(); im.onload = () => res({ img: im, w: im.naturalWidth, h: im.naturalHeight }); im.onerror = () => rej(new Error('Missing template photo ' + id)); im.src = id; }));
   }
   const getPhoto = id => images.get(id) || null;
+  // Line videos: one decoder per line, opened when the line appears and closed when it is gone, so only one or two
+  // are open at a time however many lines have videos. Every frame of the window is pulled in order.
+  const cues = cuesOf(project).cues;   // identical timing to the preview
+  const lineVids = lineImageWindows(project.lyrics, cues, dur * 1000).filter(w => w.video && media.get(w.video));
+  const lvOpen = new Map(), lvFrame = new Map();
+  const getLineVideo = w => lvFrame.get(w.lineId) || null;
+  async function lineVideoFrames(t) {
+    const tMs = t * 1000;
+    for (const w of lineVids) {
+      const on = tMs >= w.startMs && tMs < w.endMs;
+      if (!on) {
+        if (lvOpen.has(w.lineId)) { await lvOpen.get(w.lineId).close(); lvOpen.delete(w.lineId); lvFrame.delete(w.lineId); }
+        continue;
+      }
+      let fs = lvOpen.get(w.lineId);
+      if (!fs) {
+        fs = new FrameSource(media.get(w.video), { w: W, h: H }); await fs.init();
+        const times = [];
+        for (let k = Math.ceil(w.startMs * fps / 1000); k / fps * 1000 < w.endMs && k < total; k++) if (k / fps * 1000 >= w.startMs) times.push(clipPositionAt(w, k / fps * 1000) / 1000);
+        fs.plan(w.lineId, times); lvOpen.set(w.lineId, fs);
+      }
+      lvFrame.set(w.lineId, await fs.frame(w.lineId, clipPositionAt(w, tMs) / 1000));
+    }
+  }
   const canvas = document.createElement('canvas'); canvas.width = W; canvas.height = H;
   const ctx = canvas.getContext('2d', { alpha: false }), renderer = new Renderer();
   const output = new MB.Output({
     format: fmt.id === 'mp4' ? new MB.Mp4OutputFormat({ fastStart: 'in-memory' }) : new MB.WebMOutputFormat(),
     target: new MB.BufferTarget(),
   });
-  const bitrate = opts.bitrate || Math.round(W * H * fps * 0.11);
+  // Smaller files by default: about 5 Mbps at 1080p30, never above 6 Mbps per 30 fps (same ceiling as the app).
+  // Quality chosen in the export dialog (same three levels as the app). Bits per pixel and a ceiling per level.
+  const Q = EXPORT_QUALITIES[opts.quality] || EXPORT_QUALITIES.high;
+  const bitrate = opts.bitrate || Math.round(Math.min(W * H * fps * Q.bpp, Q.maxBps * fps / 30));
   const vsrc = new MB.CanvasSource(canvas, { codec: fmt.video, bitrate, keyFrameInterval: 2 });
   output.addVideoTrack(vsrc, { frameRate: fps });
   let asrc = null;
-  if (mixed) { asrc = new MB.AudioBufferSource({ codec: fmt.audio, bitrate: 160000 }); output.addAudioTrack(asrc); }
-  const cues = cuesOf(project).cues;   // identical timing to the preview
+  if (mixed) { asrc = new MB.AudioBufferSource({ codec: fmt.audio, bitrate: Q.audioBps }); output.addAudioTrack(asrc); }
   let current = null, audioPos = 0; const chunk = mixed ? mixed.sampleRate : 0;
 
+  const baseTitle = typeof document !== 'undefined' ? document.title : '';
   try {
     await output.start();
     for (let i = 0; i < total; i++) {
@@ -161,12 +216,17 @@ export async function exportProject(project, media, opts, hooks = {}) {
         const c = s.e.clip;
         current = c.kind === 'image' ? images.get(c.mediaId) : await sources.get(c.id)?.frame(c.id, s.st);
       }
-      renderer.render(ctx, W, H, project, t, () => current, { level: levelAt(project, media, t), dur, cues, getPhoto });
+      if (lineVids.length) await lineVideoFrames(t);
+      renderer.render(ctx, W, H, project, t, () => current, { level: levelAt(project, media, t), dur, cues, getPhoto, getLineVideo });
       await vsrc.add(t, 1 / fps);
       while (asrc && audioPos < mixed.length && audioPos / mixed.sampleRate <= t + 1) {
         const to = Math.min(mixed.length, audioPos + chunk); await asrc.add(sliceBuffer(mixed, audioPos, to)); audioPos = to;
       }
-      if (i % 3 === 0) { step((i + 1) / total, `Rendering frame ${i + 1} of ${total}`); hooks.onFrame?.(canvas); await new Promise(r => setTimeout(r)); }
+      if (i % 3 === 0) {
+        step((i + 1) / total, `Rendering frame ${i + 1} of ${total}`); hooks.onFrame?.(canvas);
+        if (typeof document !== 'undefined') document.title = `${Math.round((i + 1) / total * 100)}% · Rendering · LYRICS Studio`;
+        await yieldToPage();
+      }
     }
     while (asrc && audioPos < mixed.length) { const to = Math.min(mixed.length, audioPos + chunk); await asrc.add(sliceBuffer(mixed, audioPos, to)); audioPos = to; }
     step(1, 'Finishing file');
@@ -175,7 +235,9 @@ export async function exportProject(project, media, opts, hooks = {}) {
     try { await output.cancel(); } catch { /* ignore */ }
     throw err;
   } finally {
+    if (typeof document !== 'undefined') document.title = baseTitle;
     for (const fs of sources.values()) await fs.close();
+    for (const fs of lvOpen.values()) await fs.close();
   }
   return { blob: new Blob([output.target.buffer], { type: fmt.mime }), width: W, height: H, fps, duration: dur, ext: fmt.ext };
 }
