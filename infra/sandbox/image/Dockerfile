@@ -20,6 +20,20 @@
 #                           (Mesa 25 from bookworm-backports: 22.3 is ~40x slower on the realistic look)
 #   * the look kit's assets /opt/aro-assets: 4 HDRIs and 10 PBR materials (CC0, Poly Haven and ambientCG; fetch_assets.py
 #                           checks each file's SHA-256), used by aro_hdri / aro_pbr in Blender scripts (KIT_SCRIPT in handler.py)
+#   * ARO Voice             /opt/aro-voice: Kokoro-82M v1.0 (Apache-2.0) as ONNX with 48 voices in 8 languages
+#                           (fetch_voice.py, SHA-256 checked), run by onnxruntime (MIT) on the CPU; the misaki text
+#                           front-end (Apache-2.0) with spaCy's small English model (MIT), eSpeak NG through
+#                           phonemizer-fork / espeakng-loader (GPL-3, run only on ARO's servers) and jieba / pypinyin
+#                           for Chinese (MIT); and Meta's AudioSeal watermarker (MIT) exported to ONNX in the stage below,
+#                           so no PyTorch ships in the image.
+
+# Stage 1: export AudioSeal (PyTorch) to ONNX. Only the two .onnx files leave this stage.
+FROM python:3.12-bookworm@sha256:d1f53c761efb83cc3c238a8ee02e85384c7482f2b282fcbc817e5a38e3d55cd7 AS watermark
+RUN pip install --root-user-action=ignore --no-cache-dir torch==2.5.1 --index-url https://download.pytorch.org/whl/cpu \
+ && pip install --root-user-action=ignore --no-cache-dir audioseal==0.1.4 onnx==1.23.2 onnxruntime==1.32.0
+COPY export_watermark.py /export_watermark.py
+RUN mkdir -p /out && python /export_watermark.py /out && ls -la /out
+
 FROM python:3.12-bookworm@sha256:d1f53c761efb83cc3c238a8ee02e85384c7482f2b282fcbc817e5a38e3d55cd7
 
 ARG NODE_VERSION=22.11.0
@@ -96,3 +110,13 @@ RUN set -eux; echo "deb http://deb.debian.org/debian bookworm-backports main" > 
 COPY fetch_assets.py /opt/aro-assets-build.py
 RUN set -eux; python /opt/aro-assets-build.py /opt/aro-assets; rm -f /opt/aro-assets-build.py; \
     ls /opt/aro-assets/hdri /opt/aro-assets/textures; du -sh /opt/aro-assets
+
+# ARO Voice (handler.py, "ARO Voice"): text to speech on the CPU, every voice watermarked. ~420 MB with the model.
+RUN pip install --root-user-action=ignore --no-cache-dir onnxruntime==1.32.0 misaki==0.9.4 spacy==3.8.18 num2words==0.5.14 \
+      phonemizer-fork==3.3.2 espeakng-loader==0.2.4 jieba==0.42.1 pypinyin==0.55.0 cn2an==0.5.24 ordered-set==4.1.0 \
+      "en_core_web_sm @ https://github.com/explosion/spacy-models/releases/download/en_core_web_sm-3.8.0/en_core_web_sm-3.8.0-py3-none-any.whl#sha256=1932429db727d4bff3deed6b34cfc05df17794f4a52eeb26cf8928f7c1a0fb85" \
+ && python -c "import jieba; jieba.initialize()"
+COPY fetch_voice.py /opt/aro-voice-build.py
+COPY --from=watermark /out/aro_wm_gen.onnx /out/aro_wm_det.onnx /opt/aro-voice/
+RUN set -eux; python /opt/aro-voice-build.py /opt/aro-voice; rm -f /opt/aro-voice-build.py; chmod -R a+rX /opt/aro-voice; \
+    ls /opt/aro-voice /opt/aro-voice/voices | head -5; du -sh /opt/aro-voice

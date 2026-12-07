@@ -4,7 +4,8 @@ video job does, and builds a small Cloud Blender model (GLB + preview), with no 
 
   docker run --rm --network none -v "$PWD/infra/sandbox:/t:ro" -v "$OUT:/out" IMAGE python /t/image/selftest.py
 
-Exit code 0 = the image renders videos and builds Blender models with no installs and no downloads (fonts included)."""
+Exit code 0 = the image renders videos, builds Blender models and speaks (watermarked) with no installs and no downloads
+(fonts and voice models included)."""
 import json, os, shutil, sys, time, types
 
 sys.modules["runpod"] = types.ModuleType("runpod")  # the handler needs runpod only for serverless.start
@@ -16,12 +17,12 @@ uploads, stages = [], []
 
 
 EXT = {"video/mp4": "mp4", "image/jpeg": "jpg", "model/gltf-binary": "glb", "image/png": "png",
-       "application/octet-stream": "fbx", "application/zip": "zip", "model/stl": "stl"}
+       "application/octet-stream": "fbx", "application/zip": "zip", "model/stl": "stl", "audio/mp4": "m4a"}
 
 
 def fake_put(url, path, content_type):
     # Named after the link: .../views gives selftest-views.png
-    anim = f"-anim-{url.rsplit('/', 1)[-1]}" if "/anim/" in url else ""
+    anim = f"-anim-{url.rsplit('/', 1)[-1]}" if "/anim/" in url or "/voice/" in url else ""
     shutil.copy(path, f"{OUT}/selftest{'-views' if url.endswith('/views') else ''}{'-converted' if '/convert/' in url else ''}{anim}.{EXT.get(content_type, 'bin')}")
     uploads.append(content_type)
 
@@ -185,5 +186,41 @@ for name, code in (("realistic", REAL), ("cartoon", TOON)):
     print(name, json.dumps(r.get("animation")))
     if r.get("exit_code") != 0 or r.get("error") or not os.path.isfile(f"{OUT}/selftest-anim-kit-{name}.png"):
         problems.append(f"the {name} look kit failed: {str(r.get('error') or r.get('output'))[-800:]}")
+
+# ARO Voice: speech in three languages, each watermarked and checked; the check itself on a marked and an unmarked
+# file; and a voice-over put on the video rendered above.
+for voice, text in (("af_heart", "Welcome to ARO. This voice was made on a CPU, with no internet, and it carries a watermark."),
+                    ("ff_siwis", "Bonjour! Cette voix a été créée par ARO."), ("zf_xiaoxiao", "你好，这是 ARO 的声音。")):
+    started = time.time()
+    r = handler.run_job({"mode": "speech", "text": text, "voice": voice, "upload_url": f"https://upload.invalid/voice/{voice}",
+                         "timeout_seconds": 120})
+    sp = r.get("speech") or {}
+    print(voice, json.dumps(sp), round(time.time() - started, 1), "s")
+    if r.get("error") or r.get("exit_code") != 0 or not os.path.isfile(f"{OUT}/selftest-anim-{voice}.m4a"):
+        problems.append(f"speech {voice} failed: {str(r.get('error') or r.get('output'))[-500:]}")
+    elif not (sp.get("watermark") or {}).get("aro") or not 1 < float(sp.get("seconds") or 0) < 15 or r.get("setup"):
+        problems.append(f"speech {voice}: {json.dumps(sp)} setup={r.get('setup')}")
+
+handler._download = lambda url, dest, limit=0: shutil.copy(url.replace("https://download.invalid", OUT), dest)
+handler._run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "sine=frequency=330:duration=4", "-c:a", "aac", f"{OUT}/tone.m4a"], OUT, 30)
+for name, want in (("selftest-anim-af_heart.m4a", True), ("tone.m4a", False)):
+    r = handler.run_job({"mode": "detect_voice", "source_url": f"https://download.invalid/{name}", "timeout_seconds": 60})
+    print("detect", name, json.dumps(r.get("watermark")), r.get("error") or "")
+    if (r.get("watermark") or {}).get("aro") is not want:
+        problems.append(f"detect_voice on {name}: expected {want}, got {r.get('watermark') or r.get('error')}")
+
+project = "/tmp/vo-test"
+os.makedirs(project, exist_ok=True)
+shutil.copy(f"{OUT}/selftest.mp4", f"{project}/out.mp4")
+shutil.chown(project, handler.USER, handler.USER)
+before = handler._probe(f"{project}/out.mp4")["seconds"]
+vo = handler._add_voiceover({"voiceover": {"text": "Eight seconds of motion design, now with a voice.", "voice": "bm_george"}},
+                            project, "out.mp4", time.time() + 120)
+check = handler.detect_watermark(handler._read_audio(f"{project}/out.mp4", handler.WM_RATE), handler.WM_RATE)
+print("voice-over", json.dumps(vo), json.dumps(check))
+if vo.get("error") or not check["aro"] or abs(handler._probe(f"{project}/out.mp4")["seconds"] - before) > 0.15:
+    problems.append(f"voice-over: {json.dumps(vo)} {json.dumps(check)}")
+else:
+    shutil.copy(f"{project}/out.mp4", f"{OUT}/selftest-voiceover.mp4")
 
 sys.exit("SELF-TEST FAILED: " + "; ".join(problems) if problems else 0)

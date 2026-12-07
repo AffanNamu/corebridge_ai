@@ -54,8 +54,8 @@ jobs:
           docker build \
             --label "org.opencontainers.image.source=https://github.com/${{ github.repository }}" \
             --label "org.opencontainers.image.revision=${GITHUB_SHA}" \
-            --label "org.opencontainers.image.description=ARO sandbox worker (code runs, browser checks, ARO Video renders)" \
-            --label "org.opencontainers.image.licenses=Apache-2.0 AND OFL-1.1 AND LGPL-2.1-or-later" \
+            --label "org.opencontainers.image.description=ARO sandbox worker (code runs, browser checks, ARO Video renders, ARO Voice)" \
+            --label "org.opencontainers.image.licenses=Apache-2.0 AND MIT AND OFL-1.1 AND LGPL-2.1-or-later AND GPL-3.0-or-later" \
             -t "$IMAGE:$TAG" infra/sandbox/image
           docker image ls "$IMAGE"
 

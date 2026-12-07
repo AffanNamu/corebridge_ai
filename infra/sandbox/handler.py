@@ -31,6 +31,12 @@ left. `formats` (fbx, obj, stl) with `format_upload_urls` adds those files (FBX 
 materials, STL in millimetres). With `source_url` (a GLB) and no code it converts that model instead. Returns the
 object, vertex and face counts, the model's size and the size of each file.
 
+Voice (ARO Voice): mode "speech" speaks `text` (up to 6000 characters) with a Kokoro-82M `voice` (`speed` 0.7..1.3),
+adds ARO's AudioSeal watermark, encodes AAC (.m4a), checks the mark is readable in the finished file and PUTs it to
+`upload_url`. Mode "detect_voice" reports whether ARO's mark is in the file at `source_url`. Modes "video" and
+"join_video" take `voiceover` {text, voice, speed}: the speech is fitted to the video's length and added as its sound.
+The voice models run in this (root) process on text ARO wrote or the user typed; no user code runs.
+
 Isolation: the command runs as an unprivileged user with a minimal environment
 (no RunPod or other credentials), in a fresh directory, with a time limit and
 output cap; the worker is refreshed after every job.
@@ -40,6 +46,7 @@ import hashlib
 import json
 import os
 import pwd
+import re
 import socket
 import sys
 import shutil
@@ -620,6 +627,313 @@ def _compress(project: str, name: str, fps: int, tune: str, deadline: float) -> 
     return report
 
 
+# ---- ARO Voice: speech (Kokoro-82M, ONNX) with an AudioSeal watermark ----------------------------------------------
+VOICE_DIR = os.environ.get("ARO_VOICE_DIR", "/opt/aro-voice")  # baked into the sandbox image (image/fetch_voice.py)
+VOICE_RATE = 24000  # Kokoro's sample rate
+WM_RATE, WM_WINDOW = 16000, 48000  # the watermark models work on 3-second windows at 16 kHz
+# Every ARO voice carries this 16-bit mark (AudioSeal's message): "ARO made this". Detection checks the bits too.
+ARO_MARK = [1, 0, 1, 0, 0, 1, 1, 1, 0, 0, 0, 0, 1, 0, 1, 0]
+MAX_SPEECH_CHARS = 6000
+# Kokoro voice names start with the language: a = American English, b = British English, e = Spanish, f = French,
+# h = Hindi, i = Italian, p = Brazilian Portuguese, z = Mandarin Chinese. The second letter is f(emale) or m(ale).
+VOICE_LANGS = {"a": "en-us", "b": "en-gb", "e": "es", "f": "fr-fr", "h": "hi", "i": "it", "p": "pt-br", "z": "zh"}
+_VOICE = {}
+
+
+def voice_names() -> list:
+    d = f"{VOICE_DIR}/voices"
+    return sorted(n[:-4] for n in os.listdir(d) if n.endswith(".bin") and n[0] in VOICE_LANGS) if os.path.isdir(d) else []
+
+
+def _voice_engine():
+    """Loads Kokoro and the watermark models once per process (about 2 s)."""
+    if "tts" not in _VOICE:
+        import onnxruntime as ort
+        so = ort.SessionOptions()
+        so.intra_op_num_threads = max(1, os.cpu_count() or 1)
+        so.log_severity_level = 3
+        load = lambda name: ort.InferenceSession(f"{VOICE_DIR}/{name}", so, providers=["CPUExecutionProvider"])
+        _VOICE.update(tts=load("kokoro.onnx"), wm_gen=load("aro_wm_gen.onnx"), wm_det=load("aro_wm_det.onnx"),
+                      vocab=json.load(open(f"{VOICE_DIR}/tokenizer.json", encoding="utf-8"))["model"]["vocab"])
+    return _VOICE
+
+
+def _g2p(lang: str):
+    """Text to Kokoro phonemes: misaki's lexicon for English (eSpeak NG for unknown words), eSpeak NG for the others."""
+    key = f"g2p-{lang}"
+    if key not in _VOICE:
+        if lang in ("a", "b"):
+            from misaki import en, espeak
+            g = en.G2P(trf=False, british=lang == "b", fallback=espeak.EspeakFallback(british=lang == "b"))
+            _VOICE[key] = lambda text: g(text)[0]
+        elif lang == "z":
+            from misaki import zh
+            g = zh.ZHG2P()
+            _VOICE[key] = lambda text: g(text)[0]
+        else:
+            from misaki import espeak
+            g = espeak.EspeakG2P(language=VOICE_LANGS[lang])
+            _VOICE[key] = lambda text: g(text)[0]
+    return _VOICE[key]
+
+
+def _sentences(text: str) -> list:
+    """Splits text into sentence-sized pieces (Kokoro reads at most 510 phonemes at a time)."""
+    text = re.sub(r"\s+", " ", text).strip()
+    parts = re.split(r"(?<=[.!?。！？;；:])\s+|(?<=[。！？])", text)
+    out = []
+    for p in parts:
+        while len(p) > 300:  # a very long sentence: break at a comma or space
+            cut = max(p.rfind(",", 0, 300), p.rfind("，", 0, 300), p.rfind(" ", 0, 300))
+            cut = cut if cut > 60 else 300
+            out.append(p[:cut + 1].strip())
+            p = p[cut + 1:]
+        if p.strip():
+            out.append(p.strip())
+    return out
+
+
+def _resample(x, rate_in: int, rate_out: int):
+    """Band-limited resampling with an FFT (exact for the 24k/16k/48k ratios used here)."""
+    import numpy as np
+    if rate_in == rate_out or not len(x):
+        return x
+    n_out = int(round(len(x) * rate_out / rate_in))
+    spec = np.fft.rfft(x)
+    keep = min(len(spec), n_out // 2 + 1)
+    out = np.zeros(n_out // 2 + 1, dtype=complex)
+    out[:keep] = spec[:keep]
+    return (np.fft.irfft(out, n_out) * (n_out / len(x))).astype(np.float32)
+
+
+def _windows(x):
+    import numpy as np
+    n = (len(x) + WM_WINDOW - 1) // WM_WINDOW
+    padded = np.zeros(max(1, n) * WM_WINDOW, dtype=np.float32)
+    padded[:len(x)] = x
+    return padded.reshape(-1, 1, 1, WM_WINDOW)
+
+
+def watermark(audio, rate: int):
+    """Adds ARO's AudioSeal mark: computed at 16 kHz in 3-second windows, then brought back to `rate` and added."""
+    import numpy as np
+    eng = _voice_engine()
+    low = _resample(audio, rate, WM_RATE)
+    msg = np.array([ARO_MARK], dtype=np.int64)
+    marks = [eng["wm_gen"].run(None, {"audio": w, "message": msg})[0].reshape(-1) for w in _windows(low)]
+    mark = _resample(np.concatenate(marks)[:len(low)], WM_RATE, rate)
+    n = min(len(audio), len(mark))
+    out = audio.copy()
+    out[:n] += mark[:n]
+    return np.clip(out, -1.0, 1.0)
+
+
+def detect_watermark(audio, rate: int) -> dict:
+    """How sure the detector is that ARO's mark is in this audio (0..1, over the parts that hold sound), and whether
+    the 16 bits read back as ARO's."""
+    import numpy as np
+    eng = _voice_engine()
+    low = _resample(audio, rate, WM_RATE)
+    if len(low) < WM_RATE // 2:
+        return {"score": 0.0, "aro": False, "seconds": round(len(low) / WM_RATE, 2)}
+    loud_at = np.flatnonzero(np.abs(low) > 1e-3)
+    low = low[loud_at[0]:] if len(loud_at) else low  # windows start where the sound does
+    probs, bits, weights = [], [], []
+    for w in _windows(low):
+        frames, message = eng["wm_det"].run(None, {"audio": w})
+        loud = np.abs(w.reshape(-1)) > 1e-3
+        if loud.sum() < WM_RATE // 4:
+            continue
+        probs.append(float(frames[0, 1, loud].mean()))
+        bits.append(message.reshape(-1))
+        weights.append(float(loud.sum()))
+    if not probs:
+        return {"score": 0.0, "aro": False, "seconds": round(len(low) / WM_RATE, 2)}
+    score = float(np.average(probs, weights=weights))
+    read = (np.average(np.stack(bits), axis=0, weights=weights) > 0.5).astype(int).tolist()
+    matched = sum(int(a == b) for a, b in zip(read, ARO_MARK))
+    return {"score": round(score, 4), "bits_matched": matched, "aro": score >= 0.5 and matched >= 13,
+            "seconds": round(len(low) / WM_RATE, 2)}
+
+
+def _trim_silence(x, margin: float = 0.04):
+    """Cuts the quiet start and end Kokoro leaves around each sentence (keeps `margin` seconds)."""
+    import numpy as np
+    loud = np.flatnonzero(np.abs(x) > max(0.01, 0.02 * float(np.abs(x).max() if len(x) else 0)))
+    if not len(loud):
+        return x[:0]
+    m = int(margin * VOICE_RATE)
+    return x[max(0, loud[0] - m):loud[-1] + m]
+
+
+def synthesize(text: str, voice: str, speed: float = 1.0) -> list:
+    """Text to a list of sentences, each 24 kHz mono float32 samples with its silences trimmed (no watermark yet)."""
+    import numpy as np
+    eng = _voice_engine()
+    path = f"{VOICE_DIR}/voices/{voice}.bin"
+    if not re.fullmatch(r"[a-z]{2}_[a-z]{2,20}", voice or "") or voice[0] not in VOICE_LANGS or not os.path.isfile(path):
+        raise ValueError(f"Unknown voice {voice!r}.")
+    styles = np.fromfile(path, dtype=np.float32).reshape(-1, 1, 256)
+    g2p, vocab = _g2p(voice[0]), eng["vocab"]
+    pieces = []
+    for sentence in _sentences(text):
+        ids = [vocab[c] for c in g2p(sentence) if c in vocab][:510]
+        if not ids:
+            continue
+        out = eng["tts"].run(None, {"input_ids": np.array([[0, *ids, 0]], dtype=np.int64),
+                                    "style": styles[min(len(ids), len(styles) - 1)],
+                                    "speed": np.array([speed], dtype=np.float32)})[0]
+        piece = _trim_silence(out.reshape(-1).astype(np.float32))
+        if len(piece):
+            pieces.append(piece)
+    if not pieces:
+        raise ValueError("Nothing to say: the text has no words this voice can read.")
+    return pieces
+
+
+SENTENCE_GAP = 0.3  # seconds of silence between sentences
+
+
+def _join(pieces: list):
+    import numpy as np
+    gap = np.zeros(int(SENTENCE_GAP * VOICE_RATE), dtype=np.float32)
+    out = []
+    for i, p in enumerate(pieces):
+        out += ([gap] if i else []) + [p]
+    return np.concatenate(out)
+
+
+def _write_wav(path: str, audio, rate: int) -> None:
+    import numpy as np
+    import wave
+    with wave.open(path, "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(rate)
+        w.writeframes((np.clip(audio, -1, 1) * 32767).astype("<i2").tobytes())
+
+
+def _read_audio(path: str, rate: int, timeout: int = 120):
+    """Any audio or video file to mono float32 samples at `rate`, through ffmpeg."""
+    import numpy as np
+    p = subprocess.run(["ffmpeg", "-v", "error", "-i", path, "-vn", "-ac", "1", "-ar", str(rate), "-f", "f32le", "-"],
+                       capture_output=True, timeout=timeout)
+    if p.returncode != 0:
+        raise ValueError(f"Could not read the audio: {p.stderr.decode(errors='replace')[-300:]}")
+    return np.frombuffer(p.stdout, dtype=np.float32).copy()
+
+
+def speak(text: str, voice: str, project: str, name: str, speed: float = 1.0, fit_seconds: float = 0.0) -> dict:
+    """Speaks `text`, watermarks it and writes `<name>.wav` in `project`. With `fit_seconds`, speech longer than that is
+    read faster (up to 1.3x); if it is still too long, whole sentences are dropped from the end (the writer is asked to
+    stay within the time, so this is the last resort), and only a single sentence that can't fit is cut with a fade."""
+    import numpy as np
+    started = time.time()
+    pieces = synthesize(text, voice, speed)
+    total = lambda ps: (sum(len(p) for p in ps) + SENTENCE_GAP * VOICE_RATE * (len(ps) - 1)) / VOICE_RATE
+    used, dropped, cut = speed, 0, False
+    if fit_seconds and total(pieces) > fit_seconds:
+        faster = min(1.3, speed * total(pieces) / fit_seconds * 1.03)
+        if faster > speed + 0.01:
+            pieces, used = synthesize(text, voice, faster), round(faster, 2)
+        while len(pieces) > 1 and total(pieces) > fit_seconds:
+            pieces, dropped = pieces[:-1], dropped + 1
+    audio = _join(pieces)
+    if fit_seconds and len(audio) > fit_seconds * VOICE_RATE:
+        keep = int(fit_seconds * VOICE_RATE)
+        fade = min(keep, int(0.25 * VOICE_RATE))
+        audio = audio[:keep].copy()
+        audio[keep - fade:] *= np.linspace(1, 0, fade, dtype=np.float32)
+        cut = True
+    audio = watermark(audio, VOICE_RATE)
+    _write_wav(f"{project}/{name}.wav", audio, VOICE_RATE)
+    return {"voice": voice, "seconds": round(len(audio) / VOICE_RATE, 2), "speed": used, "sentences": len(pieces),
+            "dropped_sentences": dropped, "cut": cut, "synth_seconds": round(time.time() - started, 2)}
+
+VOICE_LEAD = 0.3  # a voice-over starts this many seconds into the video
+
+
+def _add_voiceover(inp: dict, project: str, name: str, deadline: float) -> dict:
+    """Speaks `voiceover.text` with `voiceover.voice` (watermarked), fitted to the video's length, and puts it in
+    `project`/`name` as its sound (AAC). The picture is copied untouched. Never fails the render: a problem is reported
+    as `error` and the video keeps no sound."""
+    vo = inp.get("voiceover")
+    if not isinstance(vo, dict) or not str(vo.get("text") or "").strip():
+        return {}
+    if deadline - time.time() < 40:
+        return {"error": "There was not enough time left for the voice-over."}
+    try:
+        seconds = _probe(f"{project}/{name}")["seconds"]
+        speed = min(1.3, max(0.7, float(vo.get("speed") or 1.0)))
+        facts = speak(str(vo["text"])[:MAX_SPEECH_CHARS], str(vo.get("voice") or "af_heart"), project, "voiceover",
+                      speed=speed, fit_seconds=max(1.0, seconds - VOICE_LEAD - 0.3))
+        r = _run(["ffmpeg", "-v", "error", "-y", "-i", name, "-i", "voiceover.wav", "-filter_complex",
+                  f"[1:a]adelay={int(VOICE_LEAD * 1000)}:all=1,apad[a]", "-map", "0:v:0", "-map", "[a]", "-c:v", "copy",
+                  "-c:a", "aac", "-b:a", "128k", "-shortest", "-movflags", "+faststart", "with-voice.mp4"],
+                 project, max(20, int(deadline - time.time() - 20)))
+        if r["exit_code"] != 0 or not os.path.isfile(f"{project}/with-voice.mp4"):
+            return {"error": f"The voice-over could not be added: {r['output'][-300:]}"}
+        os.replace(f"{project}/with-voice.mp4", f"{project}/{name}")
+        return {**facts, "watermarked": True}
+    except Exception as err:  # noqa: BLE001 - the video is still delivered, without sound
+        return {"error": f"The voice-over failed: {type(err).__name__}: {str(err)[:300]}"}
+
+
+def speech_job(inp: dict, work: str, timeout: int, progress=None) -> dict:
+    """Mode "speech": text to a watermarked AAC file (.m4a, plays on every phone and browser), uploaded to upload_url.
+    The finished file is checked for ARO's watermark before upload: an unmarked voice is never delivered."""
+    started = time.time()
+    text = str(inp.get("text") or "").strip()
+    if not text:
+        return {"error": "No text to speak."}
+    if len(text) > MAX_SPEECH_CHARS:
+        return {"error": f"The text is longer than {MAX_SPEECH_CHARS} characters."}
+    if not str(inp.get("upload_url") or "").startswith("https://"):
+        return {"error": "No upload link for the audio."}
+    project = f"{work}/speech"
+    os.makedirs(project)
+    _stage(progress, "speaking")
+    try:
+        facts = speak(text, str(inp.get("voice") or "af_heart"), project, "speech",
+                      speed=min(1.3, max(0.7, float(inp.get("speed") or 1.0))))
+    except ValueError as err:
+        return {"error": str(err)}
+    subprocess.run(["chown", "-R", f"{USER}:{USER}", work], check=True)
+    r = _run(["ffmpeg", "-v", "error", "-y", "-i", "speech.wav", "-c:a", "aac", "-b:a", "64k", "-ac", "1",
+              "-movflags", "+faststart", "speech.m4a"], project, max(20, int(timeout - (time.time() - started))))
+    out = f"{project}/speech.m4a"
+    if r["exit_code"] != 0 or not os.path.isfile(out):
+        return {**r, "exit_code": r["exit_code"] or 1, "output": f"The audio could not be encoded.\n{r['output']}"}
+    check = detect_watermark(_read_audio(out, WM_RATE), WM_RATE)
+    if not check["aro"]:
+        return {"error": f"The watermark check failed (score {check['score']}), so the audio was not delivered."}
+    _stage(progress, "uploading")
+    _put(inp["upload_url"], out, "audio/mp4")
+    size = os.path.getsize(out)
+    return {"exit_code": 0, "timed_out": False, "duration_ms": int((time.time() - started) * 1000),
+            "output": f"Spoke {facts['seconds']}s with {facts['voice']} ({size} bytes, watermark {check['score']}).",
+            "speech": {**facts, "bytes": size, "watermark": check}}
+
+
+def detect_voice_job(inp: dict, work: str, timeout: int) -> dict:
+    """Mode "detect_voice": is ARO's watermark in this audio or video (`source_url`, a signed download link)? Reads
+    up to the first 10 minutes."""
+    started = time.time()
+    if not str(inp.get("source_url") or "").startswith("https://"):
+        return {"error": "No file to check."}
+    path = f"{work}/check"
+    _download(inp["source_url"], path, limit=200 * 1024 * 1024)
+    p = subprocess.run(["ffmpeg", "-v", "error", "-t", "600", "-i", path, "-vn", "-ac", "1", "-ar", str(WM_RATE), "-f", "f32le", "-"],
+                       capture_output=True, timeout=max(20, timeout - 30))
+    if p.returncode != 0:
+        return {"error": "The file has no sound that can be read."}
+    import numpy as np
+    check = detect_watermark(np.frombuffer(p.stdout, dtype=np.float32).copy(), WM_RATE)
+    verdict = "ARO's watermark is in this audio." if check["aro"] else "No ARO watermark was found."
+    return {"exit_code": 0, "timed_out": False, "duration_ms": int((time.time() - started) * 1000),
+            "output": f"{verdict} (score {check['score']}, {check.get('bits_matched', 0)}/16 bits)", "watermark": check}
+
+
 def _embed_fonts(html: str, project: str) -> tuple:
     """Declare every baked-in font family the composition names, with its files beside the page, so HyperFrames finds
     the faces already declared and never fetches Google Fonts. Returns (html, families embedded). Without the baked
@@ -672,6 +986,10 @@ def render_video(inp: dict, work: str, timeout: int, progress=None) -> dict:
     out = f"{project}/out.mp4"
     if r["exit_code"] != 0 or not os.path.isfile(out):
         return {**r, "exit_code": r["exit_code"] or 1, "output": f"The video did not render.\n{r['output']}"}
+    voiceover = None
+    if inp.get("voiceover"):
+        _stage(progress, "voice-over")
+        voiceover = _add_voiceover(inp, project, "out.mp4", started + timeout - 60)
     # Motion design is flat graphics and type: x264's animation tuning keeps edges crisp at a smaller size.
     _stage(progress, "compressing")
     compression = _compress(project, "out.mp4", fps, "animation", started + timeout - 30)
@@ -690,7 +1008,8 @@ def render_video(inp: dict, work: str, timeout: int, progress=None) -> dict:
             _put(inp["poster_upload_url"], jpg, "image/jpeg")
             poster = True
     return {**r, "output": f"Rendered and uploaded {facts['seconds']}s at {facts['width']}x{facts['height']} ({size} bytes).",
-            "video": {**facts, "bytes": size, "fps": fps, "poster": poster, "fonts": fonts, "compression": compression}}
+            "video": {**facts, "bytes": size, "fps": fps, "poster": poster, "fonts": fonts, "compression": compression,
+                      **({"voiceover": voiceover} if voiceover is not None else {})}}
 
 
 KIT_SCRIPT = r"""
@@ -1475,6 +1794,10 @@ def join_video(inp: dict, work: str, timeout: int, progress=None) -> dict:
               "-movflags", "+faststart", "out.mp4"], project, max(30, timeout - 30))
     if r["exit_code"] != 0 or not os.path.isfile(out):
         return {**r, "exit_code": r["exit_code"] or 1, "output": f"The segments could not be joined.\n{r['output']}"}
+    voiceover = None
+    if inp.get("voiceover"):
+        _stage(progress, "voice-over")
+        voiceover = _add_voiceover(inp, project, "out.mp4", started + timeout - 60)
     _stage(progress, "compressing")
     fps = int(inp.get("fps") or 0) or 24
     compression = _compress(project, "out.mp4", fps, "animation" if inp.get("style") == "cartoon" else "film",
@@ -1493,7 +1816,8 @@ def join_video(inp: dict, work: str, timeout: int, progress=None) -> dict:
             _put(inp["poster_upload_url"], f"{project}/poster.jpg", "image/jpeg")
             poster = True
     return {**r, "output": f"Joined {len(urls)} segments: {facts['seconds']}s at {facts['width']}x{facts['height']} ({size} bytes).",
-            "video": {**facts, "bytes": size, "fps": int(inp.get("fps") or 0) or None, "poster": poster, "compression": compression}}
+            "video": {**facts, "bytes": size, "fps": int(inp.get("fps") or 0) or None, "poster": poster, "compression": compression,
+                      **({"voiceover": voiceover} if voiceover is not None else {})}}
 
 
 def _stage(progress, stage: str) -> None:
@@ -1529,6 +1853,12 @@ def run_job(inp: dict, progress=None) -> dict:
             left = max(30, int(timeout - (time.time() - started)))
             render = render_animation if isinstance(inp.get("animation"), dict) else render_blender
             return {**render(inp, work, left, progress), "setup": ", ".join(s for s in setup if s)}
+        if mode == "speech":
+            setup.append(_install(["ffmpeg"]))
+            return {**speech_job(inp, work, timeout, progress), "setup": ", ".join(s for s in setup if s)}
+        if mode == "detect_voice":
+            setup.append(_install(["ffmpeg"]))
+            return {**detect_voice_job(inp, work, timeout), "setup": ", ".join(s for s in setup if s)}
         if mode == "join_video":
             setup.append(_install(["ffmpeg"]))
             return {**join_video(inp, work, timeout, progress), "setup": ", ".join(s for s in setup if s)}
