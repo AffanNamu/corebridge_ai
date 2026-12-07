@@ -77,7 +77,9 @@ toon rocket that squashes, stretches and launches from a tiny planet with puffs 
 
 - EEVEE needs OpenGL, and the sandbox has no GPU. It renders with Mesa's software renderer (llvmpipe, all CPU cores)
   on a virtual display: Blender runs under `xvfb-run`. The image installs `xvfb xauth libgl1-mesa-dri libegl-mesa0
-  libglx-mesa0`. Without EGL, Blender 4.2 won't start EEVEE at all; without Xvfb it prints EGL errors.
+  libglx-mesa0`, with Mesa from **bookworm-backports (25.x)**: Debian bookworm's own Mesa 22.3 rendered the realistic
+  look about 40 times slower (96.8 s against 2.3 s a preview frame, same scene, same base image), so realistic videos
+  would never finish. Without EGL, Blender 4.2 won't start EEVEE at all; without Xvfb it prints EGL errors.
 - Each chunk is one Blender process: the scene script runs again, with `random.seed(0)`, so every chunk builds the
   same scene. That is why physics and particle simulations are not allowed: their caches can't be shared between
   chunks.

@@ -17,6 +17,7 @@
 #   * Blender 4.2.23 LTS    /opt/blender (GPL, a separate program run headless), for ARO Code's Cloud Blender (mode "blender"),
 #                           checked against the pinned SHA-256 the handler also uses, plus the X/GL libraries it loads
 #   * Xvfb + Mesa (llvmpipe) a virtual display and software OpenGL, so Blender's EEVEE renders animations without a GPU
+#                           (Mesa 25 from bookworm-backports: 22.3 is ~40x slower on the realistic look)
 #   * the look kit's assets /opt/aro-assets: 4 HDRIs and 10 PBR materials (CC0, Poly Haven and ambientCG; fetch_assets.py
 #                           checks each file's SHA-256), used by aro_hdri / aro_pbr in Blender scripts (KIT_SCRIPT in handler.py)
 FROM python:3.12-bookworm@sha256:d1f53c761efb83cc3c238a8ee02e85384c7482f2b282fcbc817e5a38e3d55cd7
@@ -81,9 +82,14 @@ RUN set -eux; apt-get update; \
 
 # 3D animation (ARO Animation): EEVEE needs OpenGL. There is no GPU, so Mesa's software renderer (llvmpipe, all CPU
 # cores) draws into a virtual X display (Xvfb). Measured on 4 vCPUs: about 6 s a frame at 1920x1080 with 8 samples.
-RUN set -eux; apt-get update; \
-    apt-get install -y --no-install-recommends xvfb xauth libgl1-mesa-dri libegl-mesa0 libglx-mesa0; \
-    rm -rf /var/lib/apt/lists/*; xvfb-run --help >/dev/null
+# Mesa comes from bookworm-backports (25.x): bookworm's own Mesa 22.3 renders the realistic look (ray tracing, soft
+# shadows, see-through glass) about 40 times slower on llvmpipe. Measured on the same scene in this base image:
+# 96.8 s a preview frame with 22.3, 2.3 s with 25.0.
+RUN set -eux; echo "deb http://deb.debian.org/debian bookworm-backports main" > /etc/apt/sources.list.d/backports.list; \
+    apt-get update; \
+    apt-get install -y --no-install-recommends xvfb xauth; \
+    apt-get install -y --no-install-recommends -t bookworm-backports libgl1-mesa-dri libegl-mesa0 libglx-mesa0; \
+    rm -rf /var/lib/apt/lists/*; xvfb-run --help >/dev/null; dpkg -l libgl1-mesa-dri | tail -1
 
 # ARO Animation's look kit (KIT_SCRIPT in handler.py): real photographed lighting (HDRIs) and materials (PBR textures)
 # for realistic scenes, so a render never downloads anything. All CC0; credits in /opt/aro-assets/CREDITS.txt. ~110 MB.
