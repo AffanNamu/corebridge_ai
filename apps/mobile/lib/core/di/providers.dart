@@ -28,6 +28,8 @@ import '../network/aro_keys_client.dart';
 import '../network/mcp_probe_client.dart';
 import '../../data/repositories_impl/mcp_servers_repository.dart';
 import '../network/account_client.dart';
+import '../network/studio_client.dart';
+import '../../data/repositories_impl/workspace_session_repository.dart';
 import '../network/jobs_client.dart';
 import '../network/knowledge_client.dart';
 import '../network/api_client.dart';
@@ -83,6 +85,11 @@ final aroKeysClientProvider = Provider<AroKeysClient>((ref) {
 final accountClientProvider = Provider<AccountClient>((ref) {
   return AccountClient(ref.watch(supabaseFunctionsUrlProvider));
 });
+
+/// ARO Bridge (connect your computer) and Workspace mode (aro-studio).
+final studioClientProvider = Provider<StudioClient>((ref) => StudioClient(ref.watch(supabaseFunctionsUrlProvider)));
+
+final workspaceSessionRepositoryProvider = Provider<WorkspaceSessionRepository>((ref) => WorkspaceSessionRepository(ref.watch(firestoreProvider)));
 
 final jobsClientProvider = Provider<JobsClient>((ref) {
   return JobsClient(ref.watch(supabaseFunctionsUrlProvider));

@@ -29,7 +29,9 @@ class AgentSessionRepositoryImpl implements AgentSessionRepository {
     return _sessions
         .where('ownerId', isEqualTo: ownerId)
         .snapshots()
-        .map((snap) => newestFirst(snap.docs.map((d) => AgentSession.fromMap(d.id, d.data())), limit: 200));
+        .map((snap) => newestFirst(
+            snap.docs.where((d) => d.data()['kind'] != 'workspace').map((d) => AgentSession.fromMap(d.id, d.data())),
+            limit: 200));
   }
 
   /// The [limit] most recently updated sessions, newest first.

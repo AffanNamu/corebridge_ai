@@ -1,0 +1,65 @@
+// Workspace session state (ARO Code "Create with tools"). Like the coding agent, the app keeps it (Firestore
+// agentSessions, kind "workspace") and sends it back with each request; the server also saves checkpoints.
+
+import type { AgentMessage, ToolCall, ToolResult } from '../_shared/llm/tool_chat.ts';
+
+export interface WorkspaceState {
+  version: 1;
+  kind: 'workspace';
+  sessionId: string;
+  title: string;
+  transcript: AgentMessage[];
+  /** Tool servers the user allowed for the rest of this session ("Allow for this session"). */
+  trusted: string[];
+  checkpoint: number;
+  /** Set while a tool that changes something waits for the user's approval. */
+  run?: PendingTools;
+}
+
+export interface PendingTools {
+  phase: 'awaiting_confirmation';
+  /** The calls of the model's last turn that haven't run; the first one waits for approval. */
+  calls: ToolCall[];
+  /** Results of that turn's calls that already ran. */
+  done: ToolResult[];
+}
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+export const MAX_TRUSTED = 10;
+
+export function createWorkspace(firstMessage: string): WorkspaceState {
+  const title = firstMessage.replace(/\s+/g, ' ').trim().slice(0, 80) || 'Workspace';
+  return { version: 1, kind: 'workspace', sessionId: crypto.randomUUID(), title, transcript: [], trusted: [], checkpoint: 0 };
+}
+
+function parseCalls(raw: unknown): ToolCall[] | null {
+  if (!Array.isArray(raw) || !raw.length || raw.length > 20) return null;
+  const out: ToolCall[] = [];
+  for (const c of raw) {
+    if (typeof c?.id !== 'string' || typeof c?.name !== 'string' || !c.args || typeof c.args !== 'object') return null;
+    out.push({ id: c.id.slice(0, 200), name: c.name.slice(0, 64), args: c.args });
+  }
+  return out;
+}
+
+export function parseWorkspace(raw: unknown): WorkspaceState | string {
+  const s = raw as WorkspaceState;
+  if (!s || typeof s !== 'object' || s.version !== 1 || s.kind !== 'workspace') return 'Invalid workspace state';
+  if (!Array.isArray(s.transcript)) return 'Invalid workspace state';
+  let run: PendingTools | undefined;
+  if (s.run) {
+    const calls = parseCalls(s.run.calls);
+    if (s.run.phase !== 'awaiting_confirmation' || !calls || !Array.isArray(s.run.done)) return 'Invalid workspace state';
+    run = { phase: 'awaiting_confirmation', calls, done: s.run.done };
+  }
+  return {
+    version: 1,
+    kind: 'workspace',
+    sessionId: typeof s.sessionId === 'string' && UUID.test(s.sessionId) ? s.sessionId : crypto.randomUUID(),
+    title: typeof s.title === 'string' ? s.title.slice(0, 80) : 'Workspace',
+    transcript: s.transcript,
+    trusted: Array.isArray(s.trusted) ? s.trusted.filter((t) => typeof t === 'string').map((t) => t.slice(0, 60)).slice(0, MAX_TRUSTED) : [],
+    checkpoint: Number.isInteger(s.checkpoint) && s.checkpoint >= 0 ? s.checkpoint : 0,
+    ...(run ? { run } : {}),
+  };
+}

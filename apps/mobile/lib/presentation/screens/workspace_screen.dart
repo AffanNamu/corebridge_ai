@@ -1,0 +1,733 @@
+import 'dart:async';
+import 'dart:convert';
+
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_markdown/flutter_markdown.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
+
+import '../../core/di/providers.dart';
+import '../../core/network/studio_client.dart';
+import '../../core/providers/selected_model_provider.dart';
+import '../../core/theme/app_theme.dart';
+import '../../core/utils/cancel_token.dart';
+import '../../domain/entities/agent_session.dart';
+import '../../domain/entities/mcp_server.dart';
+import '../../domain/entities/user_api_keys.dart';
+import '../../domain/entities/workspace_session.dart';
+import '../widgets/model_picker_chip.dart';
+
+/// Ideas to start from, shown as chips.
+const workspaceIdeas = [
+  'Build a low-poly house with a garden and a path',
+  'Make a wooden chair with a soft cushion',
+  'Create a sci-fi crate with worn metal materials',
+  'Set up three-point lighting and show me the viewport',
+];
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Home: "Create with tools"
+
+/// ARO Code without GitHub: create with connected tools (Blender on your computer, other MCP servers).
+class WorkspaceHomeScreen extends ConsumerStatefulWidget {
+  const WorkspaceHomeScreen({super.key});
+
+  @override
+  ConsumerState<WorkspaceHomeScreen> createState() => _WorkspaceHomeScreenState();
+}
+
+class _WorkspaceHomeScreenState extends ConsumerState<WorkspaceHomeScreen> {
+  List<BridgeComputer>? _computers;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    try {
+      final list = await ref.read(studioClientProvider).computers();
+      if (mounted) setState(() => (_computers = list, _error = null));
+    } catch (e) {
+      if (mounted) setState(() => (_computers = const [], _error = e.toString().replaceFirst(RegExp(r'^\w*Exception: '), '')));
+    }
+  }
+
+  Future<void> _remove(BridgeComputer c) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (d) => AlertDialog(
+        title: Text('Remove ${c.name}?'),
+        content: const Text('ARO stops using the tools on this computer. To use it again, connect it with a new code.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(d, false), child: const Text('Cancel')),
+          TextButton(onPressed: () => Navigator.pop(d, true), child: Text('Remove', style: TextStyle(color: AppColors.error))),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    await ref.read(studioClientProvider).removeComputer(c.id);
+    await _load();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final uid = ref.watch(firebaseServiceProvider).currentUserId;
+    final computers = _computers;
+    final hasBlender = computers?.any((c) => c.online && c.hasBlender) ?? false;
+    return Scaffold(
+      appBar: AppBar(title: const Text('Create with tools')),
+      body: RefreshIndicator(
+        onRefresh: _load,
+        child: ListView(
+          padding: const EdgeInsets.fromLTRB(20, 8, 20, 32),
+          children: [
+            Text(
+              'ARO uses your tools to make things: 3D scenes and models in Blender, and anything else your connected tools can do. '
+              'No GitHub needed. ARO asks before any step that changes something.',
+              style: Theme.of(context).textTheme.bodyMedium,
+            ),
+            const SizedBox(height: 16),
+            FilledButton.icon(
+              key: const ValueKey('workspace-new'),
+              icon: const Icon(Icons.auto_awesome_rounded),
+              label: const Text('New workspace'),
+              onPressed: () => context.push('/code/workspace/session'),
+            ),
+            const SizedBox(height: 8),
+            Wrap(spacing: 8, runSpacing: 8, children: [
+              for (final idea in workspaceIdeas)
+                ActionChip(label: Text(idea, style: const TextStyle(fontSize: 12)), onPressed: () => context.push('/code/workspace/session', extra: idea)),
+            ]),
+            const SizedBox(height: 24),
+            const _SectionTitle('Your computers'),
+            if (computers == null)
+              const Padding(padding: EdgeInsets.all(12), child: Center(child: CircularProgressIndicator()))
+            else ...[
+              if (_error != null) Text(_error!, style: TextStyle(color: AppColors.error, fontSize: 13)),
+              if (computers.isEmpty)
+                Text('No computer connected yet.', style: TextStyle(color: AppColors.textMuted, fontSize: 13)),
+              for (final c in computers) ComputerTile(computer: c, onRemove: () => _remove(c)),
+            ],
+            const SizedBox(height: 8),
+            OutlinedButton.icon(
+              key: const ValueKey('connect-computer'),
+              icon: const Icon(Icons.computer_rounded),
+              label: const Text('Connect your computer'),
+              onPressed: () async {
+                await showConnectComputer(context, ref);
+                await _load();
+              },
+            ),
+            const SizedBox(height: 24),
+            const _SectionTitle('Ready-made tools'),
+            BlenderSetupCard(ready: hasBlender),
+            const _ToolCard(
+              icon: Icons.terminal_rounded,
+              title: 'Other programs on your computer',
+              body: 'Any MCP server that runs on your computer works through ARO Bridge. Add it on that computer:\n'
+                  'node aro-bridge.mjs add <name> -- <command> [args...]\n'
+                  'For example, files in one folder: node aro-bridge.mjs add files ~/Documents/aro',
+            ),
+            _ToolCard(
+              icon: Icons.cloud_outlined,
+              title: 'Online tool servers',
+              body: 'MCP servers on the internet (with an https address) are added in Connected tools.',
+              action: TextButton(onPressed: () => context.push('/connected-tools'), child: const Text('Open Connected tools')),
+            ),
+            if (uid != null) ...[
+              const SizedBox(height: 24),
+              const _SectionTitle('Recent workspaces'),
+              StreamBuilder<List<WorkspaceSession>>(
+                stream: ref.watch(workspaceSessionRepositoryProvider).watch(uid),
+                builder: (context, snap) {
+                  final list = snap.data ?? const [];
+                  if (list.isEmpty) return Text('None yet.', style: TextStyle(color: AppColors.textMuted, fontSize: 13));
+                  return Column(children: [
+                    for (final s in list.take(20))
+                      ListTile(
+                        contentPadding: EdgeInsets.zero,
+                        leading: Icon(Icons.view_in_ar_rounded, color: AppColors.accentText),
+                        title: Text(s.title, maxLines: 1, overflow: TextOverflow.ellipsis),
+                        subtitle: Text(_statusLabel(s.status), style: TextStyle(color: AppColors.textMuted, fontSize: 12)),
+                        onTap: () => context.push('/code/workspace/session', extra: s),
+                      ),
+                  ]);
+                },
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+String _statusLabel(String status) => switch (status) {
+      'awaiting_confirmation' => 'Waiting for your approval',
+      'paused' => 'Paused',
+      'failed' || 'error' => 'Stopped',
+      'running' => 'Working…',
+      _ => 'Done',
+    };
+
+class _SectionTitle extends StatelessWidget {
+  final String text;
+  const _SectionTitle(this.text);
+  @override
+  Widget build(BuildContext context) => Padding(
+        padding: const EdgeInsets.only(bottom: 8),
+        child: Text(text, style: TextStyle(color: AppColors.textPrimary, fontSize: 16, fontWeight: FontWeight.w700)),
+      );
+}
+
+class _ToolCard extends StatelessWidget {
+  final IconData icon;
+  final String title;
+  final String body;
+  final Widget? action;
+  const _ToolCard({required this.icon, required this.title, required this.body, this.action});
+
+  @override
+  Widget build(BuildContext context) => Card(
+        margin: const EdgeInsets.only(bottom: 10),
+        child: Padding(
+          padding: const EdgeInsets.all(14),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Row(children: [
+              Icon(icon, color: AppColors.accentText),
+              const SizedBox(width: 10),
+              Expanded(child: Text(title, style: const TextStyle(fontWeight: FontWeight.w600))),
+            ]),
+            const SizedBox(height: 8),
+            SelectableText(body, style: TextStyle(color: AppColors.textSecondary, fontSize: 13)),
+            if (action != null) Align(alignment: Alignment.centerRight, child: action!),
+          ]),
+        ),
+      );
+}
+
+/// One connected computer: online or not, and the tool servers it offers.
+class ComputerTile extends StatelessWidget {
+  final BridgeComputer computer;
+  final VoidCallback? onRemove;
+  const ComputerTile({super.key, required this.computer, this.onRemove});
+
+  @override
+  Widget build(BuildContext context) {
+    final servers = computer.servers.entries.map((e) => '${e.key} (${e.value.length})').join(', ');
+    return ListTile(
+      contentPadding: EdgeInsets.zero,
+      leading: Icon(Icons.circle, size: 12, color: computer.online ? AppColors.success : AppColors.textMuted),
+      title: Text(computer.name),
+      subtitle: Text(
+        computer.online
+            ? (servers.isEmpty ? 'Online · no tools added yet (node aro-bridge.mjs add blender)' : 'Online · $servers')
+            : 'Offline · start aro-bridge on it: node aro-bridge.mjs',
+        style: TextStyle(color: AppColors.textMuted, fontSize: 12),
+      ),
+      trailing: onRemove == null ? null : IconButton(tooltip: 'Remove', icon: const Icon(Icons.delete_outline_rounded), onPressed: onRemove),
+    );
+  }
+}
+
+/// Blender, step by step (blender-mcp by ahujasid, MIT licence, runs on the user's computer).
+class BlenderSetupCard extends StatelessWidget {
+  final bool ready;
+  const BlenderSetupCard({super.key, required this.ready});
+
+  static const steps = [
+    'Install Blender 3.6 or newer (blender.org) and Node.js 18 or newer (nodejs.org).',
+    'Install uv (docs.astral.sh/uv), which runs the Blender tool server.',
+    'In Blender: Edit → Preferences → Add-ons → Install, pick addon.py from github.com/ahujasid/blender-mcp, and turn it on.',
+    'In Blender\'s 3D view, press N, open the BlenderMCP tab and click "Connect to Claude" (it lets ARO Bridge talk to Blender).',
+    'Connect your computer (button above), then on that computer run: node aro-bridge.mjs add blender',
+    'Start the bridge and leave it open while you work: node aro-bridge.mjs',
+  ];
+
+  @override
+  Widget build(BuildContext context) => Card(
+        key: const ValueKey('blender-card'),
+        margin: const EdgeInsets.only(bottom: 10),
+        child: ExpansionTile(
+          leading: Icon(Icons.view_in_ar_rounded, color: AppColors.accentText),
+          title: const Text('Blender (3D)'),
+          subtitle: Text(ready ? 'Ready on your computer' : 'Make 3D scenes and models in Blender on your computer',
+              style: TextStyle(color: ready ? AppColors.success : AppColors.textMuted, fontSize: 12)),
+          childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 14),
+          children: [
+            for (final (i, s) in steps.indexed)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 6),
+                child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text('${i + 1}. ', style: TextStyle(color: AppColors.textSecondary, fontSize: 13)),
+                  Expanded(child: SelectableText(s, style: TextStyle(color: AppColors.textSecondary, fontSize: 13))),
+                ]),
+              ),
+            Text('ARO asks before running anything in Blender. ARO never models people or characters.',
+                style: TextStyle(color: AppColors.textMuted, fontSize: 12)),
+          ],
+        ),
+      );
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Connect your computer
+
+Future<void> showConnectComputer(BuildContext context, WidgetRef ref) => showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      backgroundColor: AppColors.surface,
+      builder: (_) => ConnectComputerSheet(
+        start: () => ref.read(studioClientProvider).pairStart(),
+        computers: () => ref.read(studioClientProvider).computers(),
+      ),
+    );
+
+/// Shows a pairing code and the one command to run, then waits until the computer appears.
+class ConnectComputerSheet extends StatefulWidget {
+  final Future<BridgePairing> Function() start;
+  final Future<List<BridgeComputer>> Function() computers;
+  final Duration every;
+  const ConnectComputerSheet({super.key, required this.start, required this.computers, this.every = const Duration(seconds: 3)});
+
+  @override
+  State<ConnectComputerSheet> createState() => _ConnectComputerSheetState();
+}
+
+class _ConnectComputerSheetState extends State<ConnectComputerSheet> {
+  BridgePairing? _pairing;
+  Set<String> _before = {};
+  BridgeComputer? _connected;
+  String? _error;
+  Timer? _timer;
+  bool _windows = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _begin();
+  }
+
+  Future<void> _begin() async {
+    try {
+      _before = (await widget.computers()).map((c) => c.id).toSet();
+      final p = await widget.start();
+      if (!mounted) return;
+      setState(() => _pairing = p);
+      _timer = Timer.periodic(widget.every, (_) => _check());
+    } catch (e) {
+      if (mounted) setState(() => _error = e.toString().replaceFirst(RegExp(r'^\w*Exception: '), ''));
+    }
+  }
+
+  Future<void> _check() async {
+    try {
+      final now = await widget.computers();
+      final fresh = now.where((c) => !_before.contains(c.id)).toList();
+      if (fresh.isNotEmpty && mounted) {
+        _timer?.cancel();
+        setState(() => _connected = fresh.first);
+      }
+    } catch (_) {/* try again next tick */}
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = _pairing;
+    final command = p == null ? '' : (_windows ? p.windows : p.macLinux);
+    return SingleChildScrollView(
+      padding: const EdgeInsets.fromLTRB(20, 16, 20, 24),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
+        Text('Connect your computer', style: TextStyle(color: AppColors.textPrimary, fontSize: 19, fontWeight: FontWeight.w700)),
+        const SizedBox(height: 6),
+        Text(
+          'ARO Bridge is a small program (one file, no installs) that lets ARO use tools on your computer, like Blender. '
+          'It only connects out to ARO and only runs the tools you add. Needs Node.js 18 or newer.',
+          style: TextStyle(color: AppColors.textSecondary, fontSize: 13),
+        ),
+        const SizedBox(height: 16),
+        if (_error != null) Text(_error!, style: TextStyle(color: AppColors.error)),
+        if (p == null && _error == null) const Center(child: CircularProgressIndicator()),
+        if (p != null && _connected == null) ...[
+          Center(
+            child: SelectableText(p.code, key: const ValueKey('pair-code'),
+                style: TextStyle(fontSize: 30, letterSpacing: 4, fontWeight: FontWeight.w800, color: AppColors.textPrimary)),
+          ),
+          Center(child: Text('Works once, for 10 minutes', style: TextStyle(color: AppColors.textMuted, fontSize: 12))),
+          const SizedBox(height: 16),
+          SegmentedButton<bool>(
+            segments: const [ButtonSegment(value: false, label: Text('Mac or Linux')), ButtonSegment(value: true, label: Text('Windows'))],
+            selected: {_windows},
+            onSelectionChanged: (v) => setState(() => _windows = v.first),
+          ),
+          const SizedBox(height: 10),
+          Text('On that computer, open a terminal${_windows ? ' (PowerShell)' : ''} and run:', style: TextStyle(color: AppColors.textSecondary, fontSize: 13)),
+          const SizedBox(height: 6),
+          Container(
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(color: AppColors.surfaceSoft, borderRadius: BorderRadius.circular(AppRadii.md)),
+            child: SelectableText(command, key: const ValueKey('pair-command'), style: const TextStyle(fontFamily: 'monospace', fontSize: 12)),
+          ),
+          Align(
+            alignment: Alignment.centerRight,
+            child: TextButton.icon(
+              icon: const Icon(Icons.copy_rounded, size: 16),
+              label: const Text('Copy'),
+              onPressed: () {
+                Clipboard.setData(ClipboardData(text: command));
+                ScaffoldMessenger.maybeOf(context)?.showSnackBar(const SnackBar(content: Text('Copied')));
+              },
+            ),
+          ),
+          Row(children: [
+            const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)),
+            const SizedBox(width: 10),
+            Expanded(child: Text('Waiting for your computer…', style: TextStyle(color: AppColors.textMuted, fontSize: 13))),
+          ]),
+        ],
+        if (_connected != null) ...[
+          Icon(Icons.check_circle_rounded, color: AppColors.success, size: 40),
+          const SizedBox(height: 8),
+          Text('${_connected!.name} is connected.', key: const ValueKey('pair-done'), textAlign: TextAlign.center, style: const TextStyle(fontWeight: FontWeight.w600)),
+          const SizedBox(height: 8),
+          Text('Next, on that computer: add Blender with  node aro-bridge.mjs add blender  and start the bridge with  node aro-bridge.mjs',
+              textAlign: TextAlign.center, style: TextStyle(color: AppColors.textSecondary, fontSize: 13)),
+          const SizedBox(height: 12),
+          FilledButton(onPressed: () => Navigator.of(context).pop(), child: const Text('Done')),
+        ],
+      ]),
+    );
+  }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// A workspace session
+
+class WorkspaceScreen extends ConsumerStatefulWidget {
+  final WorkspaceSession? session;
+  final String? starter;
+  const WorkspaceScreen({super.key, this.session, this.starter});
+
+  @override
+  ConsumerState<WorkspaceScreen> createState() => _WorkspaceScreenState();
+}
+
+class _WorkspaceScreenState extends ConsumerState<WorkspaceScreen> {
+  late final _input = TextEditingController(text: widget.starter ?? '');
+  final _scroll = ScrollController();
+  WorkspaceSession? _session;
+  late final List<AgentTimelineItem> _timeline = [...?widget.session?.timeline];
+  Map<String, dynamic>? _confirm;
+  String? _live;
+  bool _running = false;
+  CancelToken? _cancel;
+
+  @override
+  void initState() {
+    super.initState();
+    _session = widget.session;
+    if (_session?.status == 'awaiting_confirmation' && _session?.stateJson != null) {
+      // Ask the server to show the waiting approval again.
+      WidgetsBinding.instance.addPostFrameCallback((_) => _run(continueRun: true));
+    }
+  }
+
+  @override
+  void dispose() {
+    _cancel?.cancel();
+    _input.dispose();
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  void _toEnd() => WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (_scroll.hasClients) _scroll.animateTo(_scroll.position.maxScrollExtent, duration: const Duration(milliseconds: 200), curve: Curves.easeOut);
+      });
+
+  Future<void> _run({String? message, bool continueRun = false, Map<String, dynamic>? confirm}) async {
+    if (_running) return;
+    final uid = ref.read(firebaseServiceProvider).currentUserId;
+    if (uid == null) return;
+    final keys = await ref.read(userSettingsRepositoryProvider).getApiKeys(uid);
+    final option = ref.read(selectedModelProvider);
+    final apiKey = UserApiKeys.requiresKey(option.provider) ? (keys.forProvider(option.provider) ?? '') : '';
+    if (UserApiKeys.requiresKey(option.provider) && apiKey.trim().isEmpty) {
+      _snack('No API key for ${option.label}. Add one in API Providers, or pick ARO.');
+      return;
+    }
+    final mcp = (await ref.read(mcpServersRepositoryProvider).load(uid).catchError((_) => const <McpServer>[]))
+        .where((s) => s.enabled)
+        .take(3)
+        .map((s) => s.toRequest())
+        .toList();
+    final now = DateTime.now();
+    var session = _session ?? WorkspaceSession(id: '', ownerId: uid, title: (message ?? 'Workspace').split('\n').first, createdAt: now, updatedAt: now);
+    if (message != null) {
+      _timeline.add(AgentTimelineItem(kind: 'user', text: message, at: now));
+      _input.clear();
+    }
+    final cancel = CancelToken();
+    setState(() {
+      _running = true;
+      _confirm = null;
+      _live = 'Starting…';
+      _cancel = cancel;
+    });
+    _toEnd();
+    final tools = <String, int>{};
+    var status = 'completed';
+    var stateJson = session.stateJson;
+    try {
+      final stream = ref.read(studioClientProvider).run(
+            provider: option.provider,
+            model: keys.modelFor(option.provider),
+            apiKey: apiKey,
+            message: message,
+            continueRun: continueRun,
+            confirm: confirm,
+            mcp: mcp,
+            state: stateJson == null ? null : jsonDecode(stateJson) as Map<String, dynamic>,
+            cancelToken: cancel,
+          );
+      await for (final e in stream) {
+        if (!mounted) return;
+        final at = DateTime.now();
+        setState(() {
+          switch (e.type) {
+            case 'status':
+              _live = e.text;
+            case 'tools':
+              final servers = (e.data['servers'] as List? ?? const []).whereType<Map>().toList();
+              _live = servers.isEmpty
+                  ? 'No tools connected'
+                  : 'Tools: ${servers.map((s) => '${s['server']}${s['ok'] == true ? '' : ' (not reachable)'}').join(', ')}';
+            case 'text':
+              _timeline.add(AgentTimelineItem(kind: 'text', text: e.text, at: at));
+            case 'tool':
+              tools[e.data['id'] as String? ?? ''] = _timeline.length;
+              _timeline.add(AgentTimelineItem(kind: 'tool', text: _toolLabel(e.data), detail: e.data['name'] as String?, input: e.data['input'] as String?, at: at));
+            case 'tool_result':
+              final i = tools[e.data['id'] as String? ?? ''];
+              if (i != null && i < _timeline.length) {
+                _timeline[i] = _timeline[i].copyWith(ok: e.data['ok'] == true, output: e.data['output'] as String?);
+              }
+            case 'image':
+              _timeline.add(AgentTimelineItem(kind: 'image', text: 'Picture from ${e.data['tool'] ?? 'a tool'}', url: e.data['url'] as String?, at: at));
+            case 'confirm':
+              _confirm = e.data;
+            case 'error':
+              _timeline.add(AgentTimelineItem(kind: 'error', text: e.text, ok: false, at: at));
+            case 'state':
+              stateJson = jsonEncode(e.data['state']);
+            case 'done':
+              status = e.data['status'] as String? ?? 'completed';
+          }
+        });
+        _toEnd();
+      }
+    } catch (e) {
+      status = 'error';
+      if (mounted) setState(() => _timeline.add(AgentTimelineItem(kind: 'error', text: e.toString().replaceFirst(RegExp(r'^\w*Exception: '), ''), ok: false, at: DateTime.now())));
+    } finally {
+      session = session.copyWith(status: status, stateJson: stateJson, timeline: _timeline, updatedAt: DateTime.now());
+      try {
+        session = await ref.read(workspaceSessionRepositoryProvider).save(session);
+      } catch (_) {/* shown next time; the server keeps a checkpoint too */}
+      if (mounted) {
+        setState(() {
+          _session = session;
+          _running = false;
+          _live = null;
+        });
+      }
+    }
+  }
+
+  static String _toolLabel(Map<String, dynamic> d) {
+    final name = (d['name'] as String? ?? '').replaceFirst(RegExp(r'^mcp_'), '');
+    final server = d['server'] as String?;
+    return server == null ? name : '$server · ${name.replaceFirst('${server.toLowerCase()}_', '')}';
+  }
+
+  void _snack(String text) => ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
+
+  @override
+  Widget build(BuildContext context) {
+    final confirm = _confirm;
+    return Scaffold(
+      appBar: AppBar(title: Text(_session?.title ?? 'New workspace', maxLines: 1, overflow: TextOverflow.ellipsis), actions: const [ModelPickerChip(showChatMode: false)]),
+      body: Column(children: [
+        Expanded(
+          child: _timeline.isEmpty
+              ? ListView(padding: const EdgeInsets.all(20), children: [
+                  Text('What should ARO make?', style: Theme.of(context).textTheme.titleLarge),
+                  const SizedBox(height: 8),
+                  Text('ARO works with your connected tools: Blender on your computer, and the servers in Connected tools.',
+                      style: TextStyle(color: AppColors.textSecondary)),
+                  const SizedBox(height: 12),
+                  Wrap(spacing: 8, runSpacing: 8, children: [
+                    for (final idea in workspaceIdeas) ActionChip(label: Text(idea, style: const TextStyle(fontSize: 12)), onPressed: () => _input.text = idea),
+                  ]),
+                ])
+              : ListView.builder(
+                  controller: _scroll,
+                  padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
+                  itemCount: _timeline.length,
+                  itemBuilder: (_, i) => WorkspaceTimelineTile(item: _timeline[i]),
+                ),
+        ),
+        if (_live != null)
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+            child: Row(children: [
+              if (_running) const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2)),
+              const SizedBox(width: 8),
+              Expanded(child: Text(_live!, style: TextStyle(color: AppColors.textMuted, fontSize: 12), maxLines: 2)),
+              if (_running) TextButton(onPressed: () => _cancel?.cancel(), child: const Text('Stop')),
+            ]),
+          ),
+        if (confirm != null && !_running)
+          WorkspaceConfirmCard(
+            confirm: confirm,
+            onAnswer: (approve, always) => _run(continueRun: true, confirm: {'id': confirm['id'], 'approve': approve, 'always': always}),
+          ),
+        SafeArea(
+          top: false,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(12, 6, 12, 10),
+            child: Row(children: [
+              Expanded(
+                child: TextField(
+                  key: const ValueKey('workspace-input'),
+                  controller: _input,
+                  minLines: 1,
+                  maxLines: 5,
+                  enabled: !_running && confirm == null,
+                  decoration: InputDecoration(hintText: confirm != null ? 'Answer the approval first' : 'Describe what to make…'),
+                ),
+              ),
+              const SizedBox(width: 8),
+              IconButton.filled(
+                key: const ValueKey('workspace-send'),
+                icon: const Icon(Icons.arrow_upward_rounded),
+                onPressed: _running || confirm != null
+                    ? null
+                    : () {
+                        final text = _input.text.trim();
+                        if (text.isNotEmpty) _run(message: text);
+                      },
+              ),
+            ]),
+          ),
+        ),
+      ]),
+    );
+  }
+}
+
+/// Asks before a tool that changes something runs: allow once, allow this server for the session, or decline.
+class WorkspaceConfirmCard extends StatelessWidget {
+  final Map<String, dynamic> confirm;
+  final void Function(bool approve, bool always) onAnswer;
+  const WorkspaceConfirmCard({super.key, required this.confirm, required this.onAnswer});
+
+  @override
+  Widget build(BuildContext context) {
+    final server = confirm['server'] as String? ?? 'A tool';
+    final details = (confirm['details'] as List? ?? const []).join('\n');
+    return Container(
+      key: const ValueKey('workspace-confirm'),
+      margin: const EdgeInsets.fromLTRB(12, 4, 12, 4),
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: AppColors.surfaceRaised,
+        borderRadius: BorderRadius.circular(AppRadii.md),
+        border: Border.all(color: AppColors.warning.withValues(alpha: 0.6)),
+      ),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
+        Text('Allow $server to run ${confirm['tool']}?', style: const TextStyle(fontWeight: FontWeight.w700)),
+        if (details.isNotEmpty) ...[
+          const SizedBox(height: 6),
+          ConstrainedBox(
+            constraints: const BoxConstraints(maxHeight: 160),
+            child: SingleChildScrollView(child: SelectableText(details, style: const TextStyle(fontFamily: 'monospace', fontSize: 11))),
+          ),
+        ],
+        const SizedBox(height: 8),
+        Wrap(alignment: WrapAlignment.end, spacing: 8, children: [
+          TextButton(key: const ValueKey('confirm-decline'), onPressed: () => onAnswer(false, false), child: const Text('Decline')),
+          OutlinedButton(key: const ValueKey('confirm-always'), onPressed: () => onAnswer(true, true), child: Text('Allow $server this session')),
+          FilledButton(key: const ValueKey('confirm-once'), onPressed: () => onAnswer(true, false), child: const Text('Allow once')),
+        ]),
+      ]),
+    );
+  }
+}
+
+class WorkspaceTimelineTile extends StatelessWidget {
+  final AgentTimelineItem item;
+  const WorkspaceTimelineTile({super.key, required this.item});
+
+  @override
+  Widget build(BuildContext context) {
+    switch (item.kind) {
+      case 'user':
+        return Align(
+          alignment: Alignment.centerRight,
+          child: Container(
+            margin: const EdgeInsets.only(bottom: 10, left: 40),
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(color: AppColors.accent.withValues(alpha: 0.18), borderRadius: BorderRadius.circular(AppRadii.md)),
+            child: Text(item.text),
+          ),
+        );
+      case 'text':
+        return Padding(padding: const EdgeInsets.only(bottom: 10), child: MarkdownBody(data: item.text, selectable: true));
+      case 'image':
+        return Padding(
+          padding: const EdgeInsets.only(bottom: 10),
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(AppRadii.md),
+            child: item.url == null
+                ? const SizedBox.shrink()
+                : Image.network(item.url!, fit: BoxFit.contain, errorBuilder: (_, __, ___) => Text('(The picture link has expired.)', style: TextStyle(color: AppColors.textMuted))),
+          ),
+        );
+      case 'error':
+        return Padding(padding: const EdgeInsets.only(bottom: 10), child: Text(item.text, style: TextStyle(color: AppColors.error)));
+      case 'tool':
+        return Container(
+          margin: const EdgeInsets.only(bottom: 8),
+          decoration: BoxDecoration(color: AppColors.surface, borderRadius: BorderRadius.circular(AppRadii.md), border: Border.all(color: AppColors.border)),
+          child: ExpansionTile(
+            dense: true,
+            leading: Icon(item.output == null ? Icons.more_horiz_rounded : (item.ok ? Icons.check_circle_rounded : Icons.error_outline_rounded),
+                size: 18, color: item.output == null ? AppColors.textMuted : (item.ok ? AppColors.success : AppColors.error)),
+            title: Text(item.text, style: const TextStyle(fontSize: 13)),
+            childrenPadding: const EdgeInsets.fromLTRB(14, 0, 14, 10),
+            expandedCrossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              if (item.input != null && item.input!.isNotEmpty) SelectableText(item.input!, style: const TextStyle(fontFamily: 'monospace', fontSize: 11)),
+              if (item.output != null) ...[
+                const SizedBox(height: 6),
+                SelectableText(item.output!, style: TextStyle(fontFamily: 'monospace', fontSize: 11, color: AppColors.textSecondary)),
+              ],
+            ],
+          ),
+        );
+      default:
+        return Padding(padding: const EdgeInsets.only(bottom: 8), child: Text(item.text, style: TextStyle(color: AppColors.textMuted, fontSize: 12)));
+    }
+  }
+}

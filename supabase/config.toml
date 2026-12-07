@@ -20,3 +20,10 @@ verify_jwt = false
 
 [functions.aro-account]
 verify_jwt = false
+
+# ARO Bridge: the aro-bridge program signs in with its own token, and the program download (GET) is public.
+[functions.aro-bridge]
+verify_jwt = false
+
+[functions.aro-studio]
+verify_jwt = false

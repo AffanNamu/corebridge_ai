@@ -26,7 +26,7 @@ See [docs/MODELS.md](docs/MODELS.md) for the generations, capabilities, base mod
 | `apps/mobile` | Flutter app (Android): chat, Code tab, Models & Plan, admin dashboard, artifacts, files, settings |
 | `apps/web` | Next.js web app (early) |
 | `models` | The ARO family catalogue (generations and capabilities) and default plans (source of truth) |
-| `supabase/functions` | Edge Functions: `ai-router` (chat and model router), `aro-agent` (GitHub agent), `aro-admin` (dashboard API), `file-process`, `export-artifact` |
+| `supabase/functions` | Edge Functions: `ai-router` (chat and model router), `aro-agent` (GitHub agent), `aro-studio` (ARO Code create-with-tools), `aro-bridge` (connect your computer), `aro-admin` (dashboard API), `file-process`, `export-artifact` |
 | `supabase/migrations` | Postgres: model catalogue, plans, entitlements, usage, credits, admin functions |
 | `firestore` | Security rules, indexes and their emulator tests |
 | `training` | ARO Data Engine (dataset registry and license gate) and the training pipeline for the text models ([training/README.md](training/README.md)) |

@@ -152,7 +152,8 @@ async function anthropicTurn(
       // transcript, so each step re-reads earlier steps at a tenth of the price.
       system: [{ type: 'text', text: system, cache_control: { type: 'ephemeral' } }],
       cache_control: { type: 'ephemeral' },
-      tools: tools.map((t) => ({ name: t.name, description: t.description, input_schema: t.parameters })),
+      // An empty tool list is left out (Workspace mode with nothing connected yet).
+      ...(tools.length ? { tools: tools.map((t) => ({ name: t.name, description: t.description, input_schema: t.parameters })) } : {}),
       messages: toAnthropicMessages(transcript),
     },
     options,
@@ -223,11 +224,15 @@ async function openAITurn(
   const body: Record<string, unknown> = {
     model: endpoint.model,
     messages: toOpenAIMessages(system, transcript),
-    tools: tools.map((t) => ({
-      type: 'function',
-      function: { name: t.name, description: t.description, parameters: t.parameters },
-    })),
-    tool_choice: 'auto',
+    ...(tools.length
+      ? {
+        tools: tools.map((t) => ({
+          type: 'function',
+          function: { name: t.name, description: t.description, parameters: t.parameters },
+        })),
+        tool_choice: 'auto',
+      }
+      : {}),
     ...(options.maxTokens ? { max_tokens: options.maxTokens } : {}),
     // DashScope rejects thinking on non-streaming calls.
     ...(endpoint.provider === 'qwen' ? { enable_thinking: false } : {}),

@@ -120,6 +120,7 @@ class _CodeScreenState extends ConsumerState<CodeScreen> {
       body: Column(
         children: [
           const ModelSelectorBar(),
+          const CreateWithToolsBanner(),
           Expanded(
             child: _loading
                 ? Center(child: CircularProgressIndicator(color: AppColors.accentText))
@@ -363,3 +364,41 @@ class _RecentTasks extends ConsumerWidget {
     );
   }
 }
+
+/// "Create with tools": ARO Code without GitHub (Blender on your computer, other MCP tools). Opens the Workspace home.
+class CreateWithToolsBanner extends StatelessWidget {
+  const CreateWithToolsBanner({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(20, 8, 20, 0),
+      child: Material(
+        color: AppColors.surface,
+        borderRadius: BorderRadius.circular(AppRadii.lg),
+        child: InkWell(
+          key: const ValueKey('create-with-tools'),
+          borderRadius: BorderRadius.circular(AppRadii.lg),
+          onTap: () => context.push('/code/workspace'),
+          child: Container(
+            padding: const EdgeInsets.all(14),
+            decoration: BoxDecoration(borderRadius: BorderRadius.circular(AppRadii.lg), border: Border.all(color: AppColors.border)),
+            child: Row(children: [
+              Icon(Icons.view_in_ar_rounded, color: AppColors.accentText),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text('Create with tools', style: TextStyle(color: AppColors.textPrimary, fontWeight: FontWeight.w700)),
+                  const SizedBox(height: 2),
+                  Text('Make 3D in Blender and more with your tools. No GitHub needed.', style: TextStyle(color: AppColors.textMuted, fontSize: 12)),
+                ]),
+              ),
+              Icon(Icons.chevron_right_rounded, color: AppColors.textMuted),
+            ]),
+          ),
+        ),
+      ),
+    );
+  }
+}
+

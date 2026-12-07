@@ -32,6 +32,8 @@ import '../screens/prompt_library_screen.dart';
 import '../screens/aro_github_screen.dart';
 import '../screens/background_tasks_screen.dart';
 import '../screens/connected_tools_screen.dart';
+import '../screens/workspace_screen.dart';
+import '../../domain/entities/workspace_session.dart';
 import '../screens/settings_screen.dart';
 import '../screens/usage_stats_screen.dart';
 import '../shell/app_shell.dart';
@@ -85,6 +87,16 @@ final routerProvider = Provider<GoRouter>((ref) {
               final repo = state.extra;
               if (repo is AgentSession) return RepoAgentScreen.forSession(repo);
               return repo is GitHubRepo ? RepoAgentScreen(repo: repo) : const CodeScreen();
+            },
+          ),
+          // ARO Code without GitHub: create with connected tools (Blender on the user's computer, MCP servers).
+          GoRoute(path: '/code/workspace', builder: (context, state) => const WorkspaceHomeScreen()),
+          GoRoute(
+            path: '/code/workspace/session',
+            builder: (context, state) {
+              final extra = state.extra;
+              if (extra is WorkspaceSession) return WorkspaceScreen(session: extra);
+              return WorkspaceScreen(starter: extra is String ? extra : null);
             },
           ),
           GoRoute(path: '/studios', builder: (context, state) => const StudiosScreen()),

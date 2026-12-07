@@ -1,5 +1,6 @@
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
+import 'package:go_router/go_router.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/di/providers.dart';
@@ -104,6 +105,17 @@ class _ConnectedToolsScreenState extends ConsumerState<ConnectedToolsScreen> {
           Text(
             'Only connect servers you trust. Servers that need an OAuth sign-in in the browser aren\'t supported yet; use a token.',
             style: TextStyle(color: AppColors.textMuted, fontSize: 13, height: 1.4),
+          ),
+          const SizedBox(height: 12),
+          Card(
+            child: ListTile(
+              key: const ValueKey('your-computer'),
+              leading: Icon(Icons.computer_rounded, color: AppColors.accentText),
+              title: const Text('Tools on your computer'),
+              subtitle: Text('Blender and other programs, through ARO Bridge', style: TextStyle(color: AppColors.textMuted, fontSize: 12)),
+              trailing: Icon(Icons.chevron_right_rounded, color: AppColors.textMuted),
+              onTap: () => context.push('/code/workspace'),
+            ),
           ),
           const SizedBox(height: 16),
           if (_error != null)
