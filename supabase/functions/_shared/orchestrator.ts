@@ -36,6 +36,7 @@ import { LANGUAGE_NAMES, pickVoice, SUPPORTED_LANGUAGES_TEXT, VOICES, voiceHints
 import { releaseKit } from './kits.ts';
 import { lengthFromText } from '../aro-jobs/model3d_engine.ts';
 import { animationSettings, estimateMinutes } from './animation.ts';
+import { estimateShowcaseMinutes, OWN_MODEL, SHOWCASE_LIBRARY, showcaseSettings, VEHICLE_FILM } from './showcase.ts';
 
 /** The chat block the app shows as a plan card. */
 export const PLAN_BLOCK = /```aro-plan\s*\n[\s\S]*?```/g;
@@ -123,7 +124,7 @@ export function categoryFromText(text: string): string {
 /** A request for a 3D model: a plan when a photo is attached, else ask for one. Null when it is not about 3D. */
 export function propose3d(text: string, hasPhoto: boolean): PlanProposal | OrchestratorReply | null {
   const t = text.trim();
-  if (t.length < 6 || t.length > 4_000 || !MODEL3D.test(t) || VIDEO.test(t) || HOW_TO.test(t)) return null;
+  if (t.length < 6 || t.length > 4_000 || !MODEL3D.test(t) || VIDEO.test(t) || FILM_WORDS.test(t) || HOW_TO.test(t)) return null;
   if (!hasPhoto) {
     return {
       reply: 'I can turn a photo into a game-ready 3D model with ARO 3D 1.0. Send one clear photo of the object (the whole object in view, ' +
@@ -158,8 +159,65 @@ export function voiceNotes(text: string, voiceOn = false): string[] {
   return [`With a voice-over: ${info.name}, a ${info.gender} ${LANGUAGE_NAMES[info.lang]} voice by ARO Voice (watermarked as AI-made).`];
 }
 
+/** A 3D model in the user's Library that a showcase film can use (newest first). */
+export interface LibraryModel { id: string; title: string }
+
+/** A car to film, as opposed to a business that has to do with cars ("a promo for my car wash"): that is motion design. */
+const CAR_BUSINESS = /\b(wash|dealer\w*|rental|hire|business|company|shop|store|sales?|discount|insurance|loan|repair|mechanic|spare parts|garage|logistics|delivery|school|launch event)\b/i;
+/** The cars ARO's own library can stand in for: a truck, bus or keke is not one of them. */
+const LIBRARY_CAR = /\b(car|cars|sports ?car|supercar|super car|coupe|sedan|concept car|race car|racing car|vehicle|automobile)\b/i;
+const FILM_WORDS = /\b(video|film|clip|showcase|turntable|advert|commercial|promo|reel)\b/i;
+
+/** The user's model a request means: one whose title the request names, else the newest. */
+export function pickModel(text: string, models: LibraryModel[]): LibraryModel | null {
+  const t = text.toLowerCase();
+  const named = models.find((m) => {
+    const words = m.title.toLowerCase().split(/[^a-z0-9]+/).filter((w) => w.length >= 4 && !['model', 'photo', 'from'].includes(w));
+    return words.length > 0 && words.some((w) => t.includes(w));
+  });
+  return named ?? models[0] ?? null;
+}
+
+/** A showcase film (video.showcase): the user's own 3D model, or ARO's concept car when a car film is asked for.
+ *  ARO picks this over Blender and motion design because a rigged real model filmed under real light is the most
+ *  realistic and the fastest of the three for a vehicle. Null when the request is not that. */
+export function proposeShowcase(text: string, models: LibraryModel[] = []): PlanProposal | null {
+  const t = text.trim();
+  if (SCRIPT_ONLY.test(t) || PEOPLE.test(t) || HOW_TO.test(t) || !(VIDEO.test(t) || FILM_WORDS.test(t))) return null;
+  const own = OWN_MODEL.test(t) && models.length ? pickModel(t, models) : null;
+  const car = !own && VEHICLE_FILM.test(t) && LIBRARY_CAR.test(t) && !CAR_BUSINESS.test(t);
+  if (!own && !car) return null;
+  const settings = showcaseSettings({}, t);
+  const minutes = estimateShowcaseMinutes(settings);
+  const what = own ? `"${clip(own.title, 60)}"` : 'a car';
+  const motion = settings.motion === 'turntable' ? 'turning on a turntable' : settings.motion === 'drive' ? 'driving on a road' : 'driving on a road (or on a turntable if its wheels are part of the body)';
+  const look = { sunset: 'at sunset', day: 'by day', night: 'at night', studio: 'in a studio' }[settings.style];
+  return {
+    title: `Showcase film: ${topic(t)}`,
+    summary: 'ARO Showcase 1.0 finds and rigs the wheels, then films the model like a car advert: real sky light and reflections, ' +
+      'an asphalt road or a studio turntable, motion blur and a smooth camera. The MP4 is saved to your Library.',
+    notes: [
+      `The film: ${what} ${motion} ${look}, ${settings.seconds} seconds, ${settings.aspect}${settings.paint ? ', in the colour you asked for' : ''}.`,
+      ...(own
+        ? ['If the wheels are part of the body (usual for models made from one photo), the model is shown on a turntable instead of driving.']
+        : [`The car is ARO's concept car (${SHOWCASE_LIBRARY.concept_car.credit}), not a particular make. To film your own vehicle, ` +
+          'turn a photo of it into a 3D model in 3D Studio first, then ask for a video of it.']),
+      ...(wantsVoiceover(t) ? ['Voice-over is not available for showcase films yet, so the film has no sound.'] : ['No sound yet.']),
+    ],
+    jobs: [{
+      engine: 'video.showcase', title: own ? 'Rig and film your model' : 'Film the concept car',
+      input: { brief: t.slice(0, 2000), ...(own ? { from_assets: [own.id] } : { library: 'concept_car' }) },
+    }],
+    intro: `On it: I'm filming ${what} now. It takes about ${minutes} minutes; you can keep chatting or leave the app, and it will be in your Library.`,
+    autoStart: true,
+  };
+}
+
 /** The plan for a request, or null when chat should simply answer it. */
-export function proposePlan(text: string, opts: { animation3d?: boolean; voice?: boolean } = {}): PlanProposal | null {
+export function proposePlan(
+  text: string,
+  opts: { animation3d?: boolean; voice?: boolean; showcase?: boolean; models?: LibraryModel[] } = {},
+): PlanProposal | null {
   const t = text.trim();
   if (t.length < 12 || t.length > 4_000) return null;
   // "Should I build…?" is a question, but one worth a researched answer.
@@ -184,6 +242,10 @@ export function proposePlan(text: string, opts: { animation3d?: boolean; voice?:
       intro: "I'll write the script and shot list in the background. Here's the plan:",
     };
   }
+  // Which video pipeline: a vehicle or the user's own 3D model is filmed (fastest and most real), other 3D scenes are
+  // built in Blender, and everything else (stories, explainers, words and numbers) is motion design.
+  const film = opts.showcase ? proposeShowcase(t, opts.models) : null;
+  if (film) return film;
   if (opts.animation3d && !SCRIPT_ONLY.test(t) && (ANIMATION_3D.test(t) || (LOOK_VIDEO.test(t) && !PEOPLE.test(t)))) {
     const settings = animationSettings({}, t);
     const minutes = estimateMinutes(settings);

@@ -8,7 +8,7 @@
 // Without SANDBOX_URL the agent's sandbox tools are not offered.
 
 export interface SandboxInput {
-  mode: 'repo' | 'python' | 'browser' | 'video' | 'blender' | 'join_video' | 'speech' | 'detect_voice';
+  mode: 'repo' | 'python' | 'browser' | 'video' | 'blender' | 'join_video' | 'speech' | 'detect_voice' | 'showcase';
   repo_url?: string;
   files?: Record<string, string | null>;
   command?: string;
@@ -50,11 +50,31 @@ export interface SandboxInput {
   /** join_video: MP4 segments (signed download links, in order) joined without re-encoding, then compressed. */
   segment_urls?: string[];
   /** join_video: tunes the compression for the look (cartoon: flat colour and outlines; realistic: film). */
-  style?: 'realistic' | 'cartoon';
+  style?: 'realistic' | 'cartoon' | 'sunset' | 'day' | 'night' | 'studio';
   quality?: 'draft' | 'standard' | 'high';
   fps?: 24 | 25 | 30 | 60;
   /** video / join_video (ARO Voice): spoken over the video, fitted to its length, watermarked. */
   voiceover?: { text: string; voice: string; speed?: number };
+  /** showcase (ARO showcase films): the GLB (signed link) or one of ARO's own vehicles (`library`), the film's settings,
+   *  frames frame_start..frame_end (a chunk), `probe` to only find the wheels, and links for the rigged GLB and poster. */
+  glb_url?: string;
+  library?: string;
+  probe?: boolean;
+  rig_upload_url?: string;
+  frame_start?: number;
+  frame_end?: number;
+  chunked?: boolean;
+  motion?: 'auto' | 'drive' | 'turntable';
+  camera?: 'track' | 'side' | 'chase';
+  width?: number;
+  height?: number;
+  seconds?: number;
+  motion_blur?: number;
+  paint?: string;
+  speed_mps?: number;
+  title?: string;
+  subtitle?: string;
+  ai_generated?: boolean;
   /** speech (ARO Voice): the words, a Kokoro voice id and the pace (0.7..1.3); the .m4a goes to upload_url. */
   text?: string;
   voice?: string;
@@ -121,6 +141,13 @@ export interface SandboxResult {
     /** Physics: whether the scene simulates, how long the bake took, and whether the baked scene was stored for the
      *  chunks (sim_file) or each chunk had to simulate again (sim_from_preview false). */
     physics?: boolean; simulation_seconds?: number; sim_file?: boolean; sim_bytes?: number; sim_from_preview?: boolean;
+  };
+  /** showcase: the wheels found (the rig), what was assumed, and the frames this chunk holds ([first, end)). */
+  showcase?: {
+    rigged: boolean; motion: 'drive' | 'turntable'; wheels: { name: string; axle: string; side: string; steering: boolean; radius: number; width: number }[];
+    assumptions: string[]; notes: string[]; not_wheels?: { piece: string; reason: string }[]; size_m?: number[]; credit?: string;
+    poster: boolean; rig: boolean; frames?: number | [number, number]; total_frames?: number; bytes?: number;
+    video?: { seconds: number; width: number; height: number }; seconds_taken: number;
   };
   /** Cloud Blender: what was built and uploaded (GLB, and a PNG preview when `poster`). */
   blender?: {

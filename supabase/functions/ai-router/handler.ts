@@ -46,7 +46,8 @@ import { extractMemories, hasMemoryCue, kindOf, memoryBlock, MEMORY_OFF_NOTE, pa
 import { condenseConversation } from '../_shared/summary.ts';
 import { helpBlock, matchHelp, type Overview } from '../_shared/aro_help.ts';
 import { verificationMarkdown, verifyAnswer, worthVerifying } from '../_shared/verify.ts';
-import { planBlock, propose3d, proposePlan, stripPlanBlocks } from '../_shared/orchestrator.ts';
+import { type LibraryModel, planBlock, propose3d, proposePlan, stripPlanBlocks } from '../_shared/orchestrator.ts';
+import { OWN_MODEL, showcaseEnabled } from '../_shared/showcase.ts';
 import { cloudBlenderEnabled } from '../aro-studio/cloud_blender.ts';
 import { requestCountry, territoryProblem } from '../_shared/territory.ts';
 import { type StorageApi, storageFromEnv } from '../_shared/storage.ts';
@@ -126,6 +127,17 @@ const MAX_CACHED_ANSWER_CHARS = 20_000;
 /** Room kept in ARO's context for web results (~12k characters). */
 const WEB_CONTEXT_TOKENS = 4_500;
 const PAGES_TO_READ = 2;
+
+/** The user's 3D models (GLB files in their Library), newest first, for a showcase film. Never blocks a chat. */
+async function libraryModels(db: Db, user: string): Promise<LibraryModel[]> {
+  try {
+    const list = await db.rpc<{ id: string; title: string }[]>('aro_asset_list', { p_user: user, p_filter: { kind: 'model3d', limit: 20 } });
+    return (Array.isArray(list) ? list : []).filter((a: any) => typeof a?.id === 'string' && a.has_file !== false).map((a) => ({ id: a.id, title: String(a.title ?? '') }));
+  } catch (err) {
+    console.warn('ai-router: the 3D models could not be listed', err instanceof Error ? err.message : err);
+    return [];
+  }
+}
 
 function errorResponse(message: string, status: number, retryAfter?: number): Response {
   const response = jsonResponse({ error: message }, status);
@@ -404,7 +416,13 @@ export async function handleRequest(req: Request, deps: RouterDeps): Promise<Res
   };
 
   // Orchestrator: requests that need background work get a plan to approve instead of an answer.
-  const proposal = aro && db && !strict && body.orchestrate !== false ? proposePlan(lastUserText, { animation3d: cloudBlenderEnabled(env), voice: voiceEnabled(env) }) : null;
+  const orchestrate = aro && db && !strict && body.orchestrate !== false;
+  // "a video of my car model": the user's 3D models are looked up only when the request speaks of one
+  const showcase = !!orchestrate && showcaseEnabled(env);
+  const models = showcase && OWN_MODEL.test(lastUserText) ? await libraryModels(db!, user.uid) : [];
+  const proposal = orchestrate
+    ? proposePlan(lastUserText, { animation3d: cloudBlenderEnabled(env), voice: voiceEnabled(env), showcase, models })
+    : null;
   if (proposal) {
     const created = await db!.rpc<{ plan?: { id: string }; error?: string }>('aro_job_plan_create', {
       p_user: user.uid,

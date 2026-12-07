@@ -1,0 +1,609 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>ARO showcase</title>
+<link rel="icon" href="data:," />
+<!--
+  ARO showcase film (mode "showcase" in infra/sandbox/handler.py). Brought in from ARO 3D Studio (aro_studio/video/showcase.html
+  and aro_studio/vehicles/autorig.py) and extended for realism.
+
+  One frame per call of window.aroRenderFrame(t): everything on screen is a pure function of t (seconds), so a render is
+  deterministic and can be split into chunks rendered by different workers. No requestAnimationFrame, no clock, no network: the
+  model, three.js, the HDRIs and the textures are served from one private local folder. The configuration arrives as JSON in
+  #aro-config; text is set with textContent only.
+
+  1. The model is put in the vehicle frame: metres, +Y up, ground at 0, length along Z, front towards +Z (from part names when
+     they say front/rear, otherwise assumed and reported).
+  2. The wheels are found from the geometry, with the same rules as ARO 3D Studio's automatic rigging (names never required):
+     round seen from the side, thinner across than tall, a plausible size, touching the ground, out to the side. Wheels modelled
+     inside a bigger part are split out of it. Rims, hubs and discs inside a tyre turn with it; brake callipers steer but do not
+     spin. Each wheel gets Steer_ and Spin_ pivots, so the car really drives: angle = distance / radius.
+  3. Real photographed light: a CC0 HDRI lights the car and fills its reflections; a sun casts soft shadows; an asphalt road
+     with lane markings and roadside posts moves under the car. Filmic tone mapping (AgX), optional bloom, motion blur by
+     sub-frames (in the Python driver).
+-->
+<script type="importmap">
+  { "imports": { "three": "./three/build/three.module.js", "three/addons/": "./three/examples/jsm/" } }
+</script>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #0b0d10; }
+  canvas { display: block; }
+  .card { position: absolute; left: 6%; color: #f4f1ea; font-family: "Inter", "Noto Sans", "Helvetica Neue", Arial, "DejaVu Sans", sans-serif;
+          will-change: opacity, transform; text-shadow: 0 2px 18px rgba(0,0,0,.35); }
+  #title { bottom: 15%; right: 6%; }
+  #title .name { font-size: 7.2vmin; font-weight: 700; letter-spacing: -0.02em; line-height: 1.02; }
+  #title .sub { margin-top: 1.6vmin; font-size: 2.3vmin; font-weight: 500; letter-spacing: 0.14em; text-transform: uppercase; opacity: .82; }
+  #title .rule { width: 7vmin; height: .45vmin; background: var(--accent, #e8a33d); margin-bottom: 2.2vmin; transform-origin: left center; }
+  #end { inset: 0; left: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center;
+         background: rgba(11, 13, 16, var(--veil, 0)); }
+  #end .mark { font-size: 5.4vmin; font-weight: 700; letter-spacing: 0.06em; padding: 0 6%; }
+  #end .tag { margin-top: 1.4vmin; font-size: 2.1vmin; letter-spacing: 0.2em; text-transform: uppercase; color: var(--accent, #e8a33d); }
+  #label { right: 2.2%; left: auto; bottom: 2.6%; font-size: 1.55vmin; letter-spacing: 0.08em; opacity: .7; text-transform: uppercase; }
+</style>
+</head>
+<body>
+<div id="title" class="card" style="opacity:0"><div class="rule"></div><div class="name"></div><div class="sub"></div></div>
+<div id="end" class="card" style="opacity:0"><div class="mark"></div><div class="tag"></div></div>
+<div id="label" class="card"></div>
+<script id="aro-config" type="application/json">__ARO_CONFIG__</script>
+<script type="module">
+import * as THREE from "three";
+import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
+import { DRACOLoader } from "three/addons/loaders/DRACOLoader.js";
+import { MeshoptDecoder } from "three/addons/libs/meshopt_decoder.module.js";
+import { HDRLoader } from "three/addons/loaders/HDRLoader.js";
+import { GLTFExporter } from "three/addons/exporters/GLTFExporter.js";
+import { EffectComposer } from "three/addons/postprocessing/EffectComposer.js";
+import { RenderPass } from "three/addons/postprocessing/RenderPass.js";
+import { UnrealBloomPass } from "three/addons/postprocessing/UnrealBloomPass.js";
+import { OutputPass } from "three/addons/postprocessing/OutputPass.js";
+import { ShaderPass } from "three/addons/postprocessing/ShaderPass.js";
+import { RectAreaLightUniformsLib } from "three/addons/lights/RectAreaLightUniformsLib.js";
+
+const cfg = JSON.parse(document.getElementById("aro-config").textContent);
+window.aroState = "loading";
+const W = cfg.width, H = cfg.height, T = cfg.seconds, ASPECT = W / H;
+const report = { assumptions: [], notes: [], wheels: [], not_wheels: [] };
+const t0 = performance.now(), log = (m) => { if (cfg.debug) console.log(`${Math.round(performance.now() - t0)} ms ${m}`); };
+window.aroReport = report;
+
+// ------------------------------------------------------------------------------------------------ easing (no dead holds)
+const clamp = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x));
+const smooth = (x) => { x = clamp(x); return x * x * x * (x * (x * 6 - 15) + 10); };
+const expoOut = (x) => (x >= 1 ? 1 : 1 - Math.pow(2, -10 * clamp(x)));
+const span = (t, a, b) => clamp((t - a) / (b - a));
+const lerp = (a, b, k) => a + (b - a) * k;
+
+// ------------------------------------------------------------------------------------------------ looks
+// env: the HDRI that lights the car; sky: shown behind it (drive) or a dark studio backdrop; sun: key light colour/strength;
+// fog: blends the far road into the horizon.
+const LOOKS = {
+  sunset: { env: "sunset", sky: "hdri", envI: 1.0, sun: ["#ffb46b", 3.2], sunPos: [-1, 0.32, -0.8], fog: ["#d08a5c", 70, 420], exposure: 1.0, accent: "#e8a33d", road: "#ffffff" },
+  day:    { env: "day", sky: "hdri", envI: 1.0, sun: ["#fff4e5", 3.6], sunPos: [-0.6, 1.1, -0.5], fog: ["#b9c7d6", 90, 520], exposure: 0.95, accent: "#f2c14e", road: "#ffffff" },
+  night:  { env: "night", sky: "hdri", envI: 1.6, sun: ["#9db4ff", 0.9], sunPos: [-0.8, 0.9, 0.6], fog: ["#0d1422", 40, 260], exposure: 1.25, accent: "#7aa7ff", road: "#c9d3e6" },
+  studio: { env: "studio", sky: "studio", envI: 1.1, sun: ["#ffffff", 2.2], sunPos: [-0.7, 1.3, -0.6], fog: ["#16181c", 30, 140], exposure: 1.0, accent: "#e8a33d", road: "#ffffff" },
+};
+const look = LOOKS[cfg.style] || LOOKS.sunset;
+document.documentElement.style.setProperty("--accent", look.accent);
+
+// ------------------------------------------------------------------------------------------------ renderer
+const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true, powerPreference: "high-performance" });
+renderer.setPixelRatio(1);
+renderer.setSize(W, H);
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+renderer.toneMapping = THREE.NeutralToneMapping;      // Khronos PBR Neutral: true paint colours, highlights roll off
+renderer.toneMappingExposure = look.exposure;
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFShadowMap;
+document.body.prepend(renderer.domElement);
+
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(ASPECT < 1 ? 40 : 30, ASPECT, 0.05, 3000);
+const pmrem = new THREE.PMREMGenerator(renderer);
+
+const hdr = await new HDRLoader().loadAsync(`./assets/hdri/${look.env}.hdr`);
+hdr.mapping = THREE.EquirectangularReflectionMapping;
+scene.environment = pmrem.fromEquirectangular(hdr).texture;
+scene.environmentIntensity = look.envI;
+scene.fog = null;                        // set once the car's size is known (fog must never touch the car)
+const DOME = cfg.style === "studio" ? ["#1c1f24", "#2b2f36", "#0e1013"]   // top, horizon, below
+  : ["#" + new THREE.Color(look.fog[0]).multiplyScalar(0.45).getHexString(), look.fog[0], "#121212"];
+// The backdrop: the HDRI sky behind a driving car; a graded dome behind a turntable (set once the motion is known).
+function setBackdrop(motion) {
+  if (look.sky === "hdri" && motion !== "turntable") {
+    scene.background = hdr;
+    scene.backgroundIntensity = look.envI;
+    scene.backgroundRotation.y = 0.6;
+    scene.environmentRotation.y = 0.6;
+  } else {
+    scene.background = new THREE.Color(DOME[1]);
+    scene.add(skyDome(DOME));
+  }
+}
+
+function skyDome([top, horizon, below]) {
+  const m = new THREE.ShaderMaterial({
+    side: THREE.BackSide, depthWrite: false, fog: false,
+    uniforms: { top: { value: new THREE.Color(top) }, horizon: { value: new THREE.Color(horizon) }, below: { value: new THREE.Color(below) } },
+    vertexShader: "varying vec3 vP; void main(){ vP = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }",
+    fragmentShader: "uniform vec3 top; uniform vec3 horizon; uniform vec3 below; varying vec3 vP;" +
+      "void main(){ float h = vP.y; vec3 c = h > 0.0 ? mix(horizon, top, pow(clamp(h*1.6,0.0,1.0),0.6)) : mix(horizon, below, clamp(-h*6.0,0.0,1.0));" +
+      " gl_FragColor = vec4(c,1.0); }",
+  });
+  return new THREE.Mesh(new THREE.SphereGeometry(1500, 48, 24), m);
+}
+
+// ------------------------------------------------------------------------------------------------ the model
+const gltf = await new GLTFLoader()
+  .setDRACOLoader(new DRACOLoader().setDecoderPath("./three/examples/jsm/libs/draco/gltf/"))
+  .setMeshoptDecoder(MeshoptDecoder)
+  .loadAsync("./model.glb");
+const model = gltf.scene;
+model.traverse((o) => {
+  const n = o.name || "";
+  if (/_LOD[1-9]$/.test(n) || /^COL_/.test(n) || n === "Collision" || o.isCamera || o.isLight) o.visible = false;
+});
+// a paint colour asked for ("a blue sports car"): the body paint materials take it, everything else keeps its own
+const PAINT = /^paint ?1\b|car.?paint|body.?paint|^paint$|^body$|^bodywork/i;
+if (/^#[0-9a-f]{6}$/i.test(cfg.paint || "")) {
+  const seen = new Set();
+  model.traverse((o) => { for (const m of [].concat(o.material || [])) if (m && !seen.has(m) && PAINT.test(m.name || "")) { seen.add(m); m.color.set(cfg.paint); } });
+  report.notes.push(seen.size ? `painted ${cfg.paint}` : "no paint material was found, so the colour was not changed");
+}
+// remove what will not be drawn, so the box, the wheel search and the export see only the visible model
+const hidden = []; model.traverse((o) => { if (!o.visible && o !== model) hidden.push(o); });
+for (const o of hidden) o.parent && o.parent.remove(o);
+
+const vehicle = new THREE.Group();
+vehicle.name = "ARO_Vehicle";
+vehicle.add(model);
+scene.add(vehicle);
+
+function meshes(root) { const out = []; root.traverse((o) => { if (o.isMesh && !o.isSkinnedMesh) out.push(o); }); return out; }
+function worldBox(root) { root.updateMatrixWorld(true); const b = new THREE.Box3(); for (const m of meshes(root)) b.expandByObject(m, true); return b; }
+
+// 1. the vehicle frame: length along Z, metres, centred, on the ground, front at +Z
+let box = worldBox(vehicle), size = box.getSize(new THREE.Vector3());
+if (size.x > size.z * 1.05) { model.rotation.y = Math.PI / 2; report.assumptions.push("the model's length ran along X: turned a quarter turn"); }
+box = worldBox(vehicle); size = box.getSize(new THREE.Vector3());
+const wantLength = Number(cfg.length_m) > 0 ? Number(cfg.length_m) : 0;
+let scale = 1;
+if (wantLength) scale = wantLength / size.z;
+else if (size.z > 40 || size.z < 0.25) { scale = 4.5 / size.z; report.assumptions.push(`the model's units were not metres (${size.z.toFixed(2)} long): scaled to 4.5 m`); }
+model.scale.multiplyScalar(scale);
+const forwardName = (n) => /front|head.?l|hood|bonnet|grill|bumper.?f|windshield|windscreen/i.test(n) && !/rear|back/i.test(n);
+const rearName = (n) => /rear|tail|trunk|boot|exhaust|back|spoiler/i.test(n);
+function frontSign() {
+  if (cfg.forward === "+z") return 1;
+  if (cfg.forward === "-z") return -1;
+  vehicle.updateMatrixWorld(true);
+  let f = [], r = [];
+  for (const m of meshes(vehicle)) {
+    const n = (m.name || "") + " " + ((m.parent && m.parent.name) || "") + " " + ((m.material && m.material.name) || "");
+    const c = new THREE.Box3().setFromObject(m).getCenter(new THREE.Vector3()).z;
+    if (forwardName(n)) f.push(c); else if (rearName(n)) r.push(c);
+  }
+  if (f.length && r.length) {
+    const avg = (a) => a.reduce((s, x) => s + x, 0) / a.length;
+    report.notes.push("the front was worked out from the part names");
+    return avg(f) >= avg(r) ? 1 : -1;
+  }
+  report.assumptions.push("the front of the model is +Z (say 'turn it around' if it drives backwards)");
+  return 1;
+}
+if (frontSign() < 0) model.rotation.y += Math.PI;
+box = worldBox(vehicle);
+const centre = box.getCenter(new THREE.Vector3());
+model.position.x -= centre.x; model.position.z -= centre.z; model.position.y -= box.min.y;
+box = worldBox(vehicle); size = box.getSize(new THREE.Vector3());
+const L = size.z, Hh = size.y, Wd = size.x;
+report.size_m = [+Wd.toFixed(3), +Hh.toFixed(3), +L.toFixed(3)];
+
+// 2. the wheels (ported from ARO 3D Studio, aro_studio/vehicles/autorig.py: same thresholds)
+const ROUND = [0.80, 1.08], SIDE_SQUARENESS = 0.15, WIDTH_TO_D = [0.08, 1.0], D_TO_H = [0.10, 0.92], D_TO_L_MAX = 0.45;
+const GROUND_TOL = 0.04, OUTBOARD_MIN = 0.30, MAX_COMPONENTS = 5000;
+const NO_SPIN = /calip|brake.?pad|pad.?brake|fender|arch|mudguard|mud.?flap|suspension|strut|spring/i;
+if (cfg.debug) { const lows = meshes(vehicle).map((m) => [m.name + "<" + (m.parent && m.parent.name), new THREE.Box3().setFromObject(m)]).sort((a, b) => a[1].min.y - b[1].min.y).slice(0, 5); for (const [n, b] of lows) log(`low: ${n} y ${b.min.y.toFixed(3)}..${b.max.y.toFixed(3)} size ${b.getSize(new THREE.Vector3()).toArray().map((x) => x.toFixed(2))}`); }
+const fr = { ground: box.min.y, height: Hh, length: L, half: Math.max(-box.min.x, box.max.x) };
+
+function positionsOf(mesh) {             // world positions (the vehicle frame) of a mesh's vertices
+  const p = mesh.geometry.attributes.position, out = new Float32Array(p.count * 3), v = new THREE.Vector3();
+  for (let i = 0; i < p.count; i++) { v.fromBufferAttribute(p, i).applyMatrix4(mesh.matrixWorld); out[i * 3] = v.x; out[i * 3 + 1] = v.y; out[i * 3 + 2] = v.z; }
+  return out;
+}
+function triangles(geom) {               // vertex indices, 3 per triangle
+  if (geom.index) return geom.index.array;
+  const n = geom.attributes.position.count, a = new Uint32Array(n); for (let i = 0; i < n; i++) a[i] = i; return a;
+}
+function boundsOf(P, verts) {
+  const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
+  const each = (i) => { for (let k = 0; k < 3; k++) { const x = P[i * 3 + k]; if (x < lo[k]) lo[k] = x; if (x > hi[k]) hi[k] = x; } };
+  if (verts) for (const i of verts) each(i); else for (let i = 0; i < P.length / 3; i++) each(i);
+  return { lo, hi };
+}
+function boxReason(lo, hi) {
+  const ex = [hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]], d = Math.max(ex[1], ex[2]);
+  if (d <= 0) return "no extent";
+  if (Math.abs(ex[1] - ex[2]) / d > SIDE_SQUARENESS) return `not round from the side (${ex[1].toFixed(2)} x ${ex[2].toFixed(2)} m)`;
+  if (ex[0] / d < WIDTH_TO_D[0] || ex[0] / d > WIDTH_TO_D[1]) return `width/diameter ${(ex[0] / d).toFixed(2)} is not a tyre's`;
+  if (d / fr.height < D_TO_H[0] || d / fr.height > D_TO_H[1] || d / fr.length > D_TO_L_MAX) return `diameter ${d.toFixed(2)} m is implausible for this vehicle`;
+  if (lo[1] - fr.ground > GROUND_TOL * fr.height) return `does not reach the ground (${(lo[1] - fr.ground).toFixed(2)} m above it)`;
+  if (Math.abs((lo[0] + hi[0]) / 2) < OUTBOARD_MIN * fr.half) return "too close to the centre line";
+  return null;
+}
+function hullArea(pts) {                 // area of the convex hull of 2-D points (monotone chain)
+  pts.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  const cross = (o, a, b) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
+  const lower = [], upper = [];
+  for (const p of pts) { while (lower.length >= 2 && cross(lower[lower.length - 2], lower[lower.length - 1], p) <= 0) lower.pop(); lower.push(p); }
+  for (let i = pts.length - 1; i >= 0; i--) { const p = pts[i]; while (upper.length >= 2 && cross(upper[upper.length - 2], upper[upper.length - 1], p) <= 0) upper.pop(); upper.push(p); }
+  const h = lower.slice(0, -1).concat(upper.slice(0, -1));
+  let a = 0; for (let i = 0; i < h.length; i++) { const p = h[i], q = h[(i + 1) % h.length]; a += p[0] * q[1] - q[0] * p[1]; }
+  return Math.abs(a) / 2;
+}
+function sampleYZ(P, verts) {
+  const all = verts ? Array.from(verts) : null, n = all ? all.length : P.length / 3, step = Math.max(1, Math.floor(n / 20000));
+  const out = []; for (let j = 0; j < n; j += step) { const i = all ? all[j] : j; out.push([P[i * 3 + 1], P[i * 3 + 2]]); } return out;
+}
+function roundness(piece) {
+  const yz = sampleYZ(piece.P, piece.verts);
+  if (yz.length < 8) return 0;
+  const r = Math.max(piece.hi[1] - piece.lo[1], piece.hi[2] - piece.lo[2]) / 2;
+  return r > 0 ? hullArea(yz) / (Math.PI * r * r) : 0;
+}
+function tyreCheck(piece) {
+  const why = boxReason(piece.lo, piece.hi); if (why) return why;
+  const rnd = roundness(piece);
+  return rnd < ROUND[0] || rnd > ROUND[1] ? `side outline is not a circle (fill ${rnd.toFixed(2)})` : null;
+}
+const centreOf = (p) => [(p.lo[0] + p.hi[0]) / 2, (p.lo[1] + p.hi[1]) / 2, (p.lo[2] + p.hi[2]) / 2];
+function tyreDims(p) { return { c: centreOf(p), r: (p.hi[1] - p.lo[1]) / 2, w: p.hi[0] - p.lo[0] }; }
+function insideWheel(p, t) {
+  const { c, r, w } = tyreDims(t.piece);
+  if (p.lo[0] < c[0] - 0.75 * w || p.hi[0] > c[0] + 0.75 * w) return false;
+  for (const [y, z] of sampleYZ(p.P, p.verts)) if ((y - c[1]) ** 2 + (z - c[2]) ** 2 > (1.06 * r) ** 2) return false;
+  return true;
+}
+function components(mesh, P) {           // triangle groups that touch (by POSITION: UV seams do not cut a surface)
+  const tri = triangles(mesh.geometry), nT = Math.floor(tri.length / 3);
+  if (nT < 2) return [];
+  const key = new Map(), weld = new Int32Array(P.length / 3), q = 1e5 / Math.max(fr.length, 1e-6);
+  for (let i = 0; i < weld.length; i++) {
+    const k = `${Math.round(P[i * 3] * q)},${Math.round(P[i * 3 + 1] * q)},${Math.round(P[i * 3 + 2] * q)}`;
+    let id = key.get(k); if (id === undefined) { id = key.size; key.set(k, id); } weld[i] = id;
+  }
+  const parent = new Int32Array(key.size); for (let i = 0; i < parent.length; i++) parent[i] = i;
+  const find = (x) => { while (parent[x] !== x) { parent[x] = parent[parent[x]]; x = parent[x]; } return x; };
+  for (let t = 0; t < nT; t++) {
+    const a = find(weld[tri[t * 3]]), b = find(weld[tri[t * 3 + 1]]), c = find(weld[tri[t * 3 + 2]]);
+    parent[b] = a; parent[find(c)] = find(a);
+  }
+  const groups = new Map();
+  for (let t = 0; t < nT; t++) { const g = find(weld[tri[t * 3]]); let l = groups.get(g); if (!l) groups.set(g, (l = [])); l.push(t); }
+  if (groups.size <= 1 || groups.size > MAX_COMPONENTS) return [];
+  return [...groups.values()].map((tris) => {
+    const verts = new Set(); for (const t of tris) { verts.add(tri[t * 3]); verts.add(tri[t * 3 + 1]); verts.add(tri[t * 3 + 2]); }
+    return { mesh, P, tris, verts, ...boundsOf(P, verts) };
+  });
+}
+
+function detectWheels() {
+  vehicle.updateMatrixWorld(true);
+  const tyres = [], wholeOthers = [], splitOthers = new Map();
+  for (const mesh of meshes(vehicle)) {
+    log(`mesh ${mesh.name} ${mesh.geometry.attributes.position.count} verts`);
+    const P = positionsOf(mesh), whole = { mesh, P, tris: null, verts: null, ...boundsOf(P) };
+    const why = tyreCheck(whole);
+    if (cfg.debug && /wheel|mesh_9/i.test(mesh.name + (mesh.parent && mesh.parent.name))) log(`  ${mesh.parent && mesh.parent.name}/${mesh.name}: ${why || "TYRE"} lo ${whole.lo.map((x) => x.toFixed(2))} hi ${whole.hi.map((x) => x.toFixed(2))}`);
+    if (!why) { tyres.push({ piece: whole, details: [] }); continue; }
+    const multi = Array.isArray(mesh.material) && mesh.geometry.groups.length > 1;
+    const comps = multi ? [] : components(mesh, P), found = new Set();
+    comps.forEach((p, i) => { if (!boxReason(p.lo, p.hi) && !tyreCheck(p)) { tyres.push({ piece: p, details: [] }); found.add(i); } });
+    if (found.size) splitOthers.set(mesh, comps.filter((_, i) => !found.has(i)));
+    else {
+      wholeOthers.push(whole);
+      if (report.not_wheels.length < 12 && whole.hi[1] - whole.lo[1] < 0.95 * fr.height) report.not_wheels.push({ piece: mesh.name || "(unnamed)", reason: why });
+    }
+  }
+  tyres.sort((a, b) => (b.piece.hi[1] - b.piece.lo[1]) - (a.piece.hi[1] - a.piece.lo[1]));
+  const kept = [];
+  for (const t of tyres) { const host = kept.find((k) => insideWheel(t.piece, k)); if (host) host.details.push(t.piece); else kept.push(t); }
+  for (const p of wholeOthers) { const host = kept.find((k) => insideWheel(p, k)); if (host) host.details.push(p); }
+  for (const [, comps] of splitOthers) for (const k of kept) {
+    const inside = comps.filter((p) => insideWheel(p, k));
+    if (inside.length) k.details.push({ mesh: inside[0].mesh, P: inside[0].P, tris: inside.flatMap((p) => p.tris), verts: null, lo: [0, 0, 0], hi: [0, 0, 0] });
+  }
+  return kept;
+}
+
+// a mesh made of some triangles of another (same material, same place in the hierarchy)
+function cutOut(mesh, tris, name) {
+  const g = mesh.geometry, idx = triangles(g), out = new THREE.BufferGeometry();
+  for (const [an, attr] of Object.entries(g.attributes)) {
+    const s = attr.itemSize, arr = new attr.array.constructor(tris.length * 3 * s);
+    let o = 0; for (const t of tris) for (let k = 0; k < 3; k++) { const v = idx[t * 3 + k]; for (let c = 0; c < s; c++) arr[o++] = attr.getComponent(v, c); }
+    out.setAttribute(an, new THREE.BufferAttribute(arr, s, attr.normalized));
+  }
+  const m = new THREE.Mesh(out, mesh.material);
+  m.name = name; m.castShadow = mesh.castShadow; m.receiveShadow = mesh.receiveShadow;
+  m.position.copy(mesh.position); m.quaternion.copy(mesh.quaternion); m.scale.copy(mesh.scale);
+  mesh.parent.add(m); m.updateMatrixWorld(true);
+  return m;
+}
+function takeFaces(pieces) {             // split every partial piece out of its mesh; returns the mesh object for each piece
+  const byMesh = new Map();
+  for (const p of pieces) if (p.tris) { let l = byMesh.get(p.mesh); if (!l) byMesh.set(p.mesh, (l = [])); l.push(p); }
+  for (const [mesh, ps] of byMesh) {
+    const taken = new Set(); ps.forEach((p, i) => { p.obj = cutOut(mesh, p.tris, `${mesh.name || "part"}_wheel${i}`); p.tris.forEach((t) => taken.add(t)); });
+    const nT = Math.floor(triangles(mesh.geometry).length / 3), rest = [];
+    for (let t = 0; t < nT; t++) if (!taken.has(t)) rest.push(t);
+    if (rest.length) cutOut(mesh, rest, mesh.name || "body");
+    mesh.parent.remove(mesh);
+  }
+  for (const p of pieces) if (!p.tris) p.obj = p.mesh;
+  return pieces.map((p) => p.obj);
+}
+
+// Moves a mesh under a pivot without changing where it is. Its full world transform is baked into its geometry rather than
+// decomposed (Object3D.attach): a node with uneven scale under a rotated parent has a sheared transform that position,
+// rotation and scale cannot express, and a decomposed wheel ends up turned on its side.
+function reparent(o, pivot) {
+  vehicle.updateMatrixWorld(true);
+  const rel = new THREE.Matrix4().copy(pivot.matrixWorld).invert().multiply(o.matrixWorld);
+  o.geometry = o.geometry.clone();
+  o.geometry.applyMatrix4(rel);
+  if (rel.determinant() < 0) o.geometry.index ? o.geometry.index.array.reverse() : null;   // a mirrored part keeps its faces outward
+  o.position.set(0, 0, 0); o.quaternion.identity(); o.scale.set(1, 1, 1);
+  pivot.add(o);
+}
+// angle (radians, about +Y) between a tyre's rolling direction and Z, from the spread of its vertices seen from above
+function rollingYaw(o) {
+  const p = o.geometry.attributes.position, n = p.count, step = Math.max(1, Math.floor(n / 20000));
+  let mx = 0, mz = 0, c = 0;
+  for (let i = 0; i < n; i += step) { mx += p.getX(i); mz += p.getZ(i); c++; }
+  mx /= c; mz /= c;
+  let sxx = 0, szz = 0, sxz = 0;
+  for (let i = 0; i < n; i += step) { const x = p.getX(i) - mx, z = p.getZ(i) - mz; sxx += x * x; szz += z * z; sxz += x * z; }
+  // three.js turns (x, z) by -phi for rotation.y = phi; the widest spread should point along Z (angle pi/2 from X)
+  const theta = 0.5 * Math.atan2(2 * sxz, sxx - szz);
+  let yaw = -(Math.PI / 2 - theta);
+  while (yaw > Math.PI / 2) yaw -= Math.PI;
+  while (yaw <= -Math.PI / 2) yaw += Math.PI;
+  return yaw;
+}
+const spin = [], steer = [];
+let wheelRadius = 0.33;
+log("model ready, finding wheels");
+const found = cfg.rig === false ? [] : detectWheels();
+log(`found ${found.length} tyres`);
+if (found.length >= 2) {
+  const r0 = found.map((t) => tyreDims(t.piece).r).sort((a, b) => a - b)[Math.floor(found.length / 2)];
+  const tol = Math.max(0.35 * r0, 0.08), axles = [];
+  for (const t of [...found].sort((a, b) => tyreDims(b.piece).c[2] - tyreDims(a.piece).c[2])) {
+    const z = tyreDims(t.piece).c[2], last = axles[axles.length - 1];
+    if (last && Math.abs(last.z - z) <= tol) last.tyres.push(t); else axles.push({ z, tyres: [t] });
+  }
+  takeFaces(found.flatMap((t) => [t.piece, ...t.details]));   // every split at once: several wheels may share one body part
+  axles.forEach((ax, ai) => {
+    const key = ai === 0 ? "F" : axles.length === 2 ? "R" : `R${ai}`, steers = ai === 0 && axles.length > 1;
+    for (const t of ax.tyres) {
+      const { c, r } = tyreDims(t.piece), side = c[0] > 0 ? "L" : "R";
+      let { w } = tyreDims(t.piece);
+      const objs = [t.piece, ...t.details].map((p) => p.obj);
+      const pivotSteer = new THREE.Group(), pivotSpin = new THREE.Group();
+      pivotSteer.name = `Steer_${key}_${side}`; pivotSpin.name = `Spin_${key}_${side}`;
+      pivotSteer.position.set(c[0], c[1], c[2]);
+      vehicle.add(pivotSteer); pivotSteer.add(pivotSpin); vehicle.updateMatrixWorld(true);
+      objs.forEach((o, i) => reparent(o, (i > 0 && NO_SPIN.test(o.name || "")) ? pivotSteer : pivotSpin));
+      // Showroom models often have the front wheels turned. The tyre's footprint seen from above is a w x 2r rectangle:
+      // its long side is the rolling direction, which must run along Z, so a turned wheel is turned back straight.
+      const yaw = rollingYaw(objs[0]);
+      if (Math.abs(yaw) > 0.05 && Math.abs(yaw) < 1.2) {
+        const rot = new THREE.Matrix4().makeRotationY(yaw);   // turns (x, z) by -yaw: the rolling direction back onto Z
+        for (const o of objs) o.geometry.applyMatrix4(rot);
+        objs[0].updateMatrixWorld(true);   // the tyre's real width, now that it runs along Z
+        const b = new THREE.Box3().setFromObject(objs[0], true);
+        w = b.max.x - b.min.x;
+        report.notes.push(`wheel ${key}_${side} was turned ${Math.round(THREE.MathUtils.radToDeg(yaw))} degrees in the model: straightened`);
+      }
+      spin.push(pivotSpin); if (steers) steer.push(pivotSteer);
+      report.wheels.push({ name: `Wheel_${key}_${side}`, axle: key, side: side === "L" ? "left" : "right", steering: steers,
+        position: c.map((x) => +x.toFixed(3)), radius: +r.toFixed(3), width: +w.toFixed(3), parts: objs.map((o) => o.name || "") });
+    }
+  });
+  wheelRadius = report.wheels.reduce((s, w) => s + w.radius, 0) / report.wheels.length;
+  report.assumptions.push("the front axle steers");
+} else if (found.length) {
+  report.notes.push("only one wheel was found, so the wheels do not turn");
+} else {
+  report.notes.push("no separate wheels were found (wheels joined to the body, usual for models made from one photo), so the wheels do not turn");
+}
+report.rigged = spin.length >= 2;
+const motion = cfg.motion === "auto" ? (report.rigged ? "drive" : "turntable") : cfg.motion;
+report.motion = motion;
+setBackdrop(motion);
+for (const m of meshes(vehicle)) { m.castShadow = true; m.receiveShadow = true; }
+
+log('ground');
+// ------------------------------------------------------------------------------------------------ the ground
+const texLoader = new THREE.TextureLoader();
+const pending = [];                      // the page is ready only when every texture it asked for has arrived
+function pbr(name, repeat, colorSpace = true) {
+  const maps = {};
+  for (const k of ["color", "roughness", "normal"]) {
+    const t = texLoader.load(`./assets/textures/${name}/${k}.jpg`);
+    pending.push(new Promise((ok) => { const c = () => (t.image && t.image.complete ? ok() : setTimeout(c, 30)); c(); }));
+    t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(repeat[0], repeat[1]); t.anisotropy = 8;
+    if (k === "color" && colorSpace) t.colorSpace = THREE.SRGBColorSpace;
+    maps[k] = t;
+  }
+  return maps;
+}
+const moving = [];                       // textures that slide backwards under a driving car: [texture, metres per repeat]
+let posts = null;
+const sun = new THREE.DirectionalLight(look.sun[0], look.sun[1]);
+sun.castShadow = true; sun.shadow.mapSize.set(2048, 2048);
+sun.position.set(look.sunPos[0] * L * 3, look.sunPos[1] * L * 3, look.sunPos[2] * L * 3);
+const sc = Math.max(L, Wd) * 1.3;
+Object.assign(sun.shadow.camera, { left: -sc, right: sc, top: sc, bottom: -sc, near: 0.1, far: L * 14 });
+sun.shadow.bias = -0.0003; sun.shadow.normalBias = 0.02; sun.shadow.radius = 4;
+scene.add(sun, sun.target);
+
+if (motion === "drive") {
+  const roadW = Math.max(7, Wd * 3.6), tile = 6;                          // one texture repeat every 6 m
+  const a = pbr("asphalt", [roadW / tile, 2000 / tile]);
+  const road = new THREE.Mesh(new THREE.PlaneGeometry(roadW, 2000),
+    new THREE.MeshStandardMaterial({ map: a.color, roughnessMap: a.roughness, normalMap: a.normal, color: "#9a9a9a", roughness: 1, metalness: 0 }));
+  road.rotation.x = -Math.PI / 2; road.receiveShadow = true; scene.add(road);
+  for (const t of Object.values(a)) moving.push([t, tile]);
+  // lane markings: dashed centre line and solid edge lines, drawn once; they move with the road
+  const c = document.createElement("canvas"); c.width = 256; c.height = 512;
+  const x = c.getContext("2d"); x.clearRect(0, 0, 256, 512); x.fillStyle = look.road;
+  x.fillRect(4, 0, 6, 512); x.fillRect(246, 0, 6, 512); x.fillRect(125, 0, 6, 300);
+  const lines = new THREE.CanvasTexture(c); lines.colorSpace = THREE.SRGBColorSpace; lines.wrapT = THREE.RepeatWrapping; lines.repeat.set(1, 2000 / 12);
+  const marks = new THREE.Mesh(new THREE.PlaneGeometry(roadW * 0.94, 2000),
+    new THREE.MeshStandardMaterial({ map: lines, transparent: true, roughness: 0.55, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 }));
+  marks.rotation.x = -Math.PI / 2; marks.position.set(Wd * 0.9, 0.003, 0); marks.receiveShadow = true; scene.add(marks);
+  moving.push([lines, 12]);
+  // the car drives in the right-hand lane: the road is shifted so the centre line passes to the car's left
+  road.position.x = Wd * 0.9;
+  const g = pbr(cfg.style === "night" ? "ground" : "grass", [2000 / 8, 2000 / 8]);
+  const verge = new THREE.Mesh(new THREE.PlaneGeometry(2000, 2000),
+    new THREE.MeshStandardMaterial({ map: g.color, roughnessMap: g.roughness, normalMap: g.normal, color: cfg.style === "sunset" ? "#b58c6a" : "#8f9a7a", roughness: 1 }));
+  verge.rotation.x = -Math.PI / 2; verge.position.y = -0.02; verge.receiveShadow = true; scene.add(verge);
+  for (const t of Object.values(g)) moving.push([t, 8]);
+  // roadside posts every 25 m on both sides: the strongest cue that the car is really moving
+  const postGeo = new THREE.BoxGeometry(0.12, 1.0, 0.12); postGeo.translate(0, 0.5, 0);
+  const n = 24; posts = new THREE.InstancedMesh(postGeo, new THREE.MeshStandardMaterial({ color: "#e9e6df", roughness: 0.5 }), n * 2);
+  posts.castShadow = true; posts.userData = { n, gap: 25, xs: [road.position.x - roadW / 2 - 1.2, road.position.x + roadW / 2 + 1.2] };
+  scene.add(posts);
+} else {
+  const studio = cfg.style === "studio";
+  const floor = new THREE.Mesh(new THREE.PlaneGeometry(400, 400),
+    // a satin floor: it shows the car's reflection softly, but must not mirror the bright studio lights at a low angle
+    new THREE.MeshStandardMaterial({ color: studio ? "#24272c" : "#3b2f2a", roughness: studio ? 0.58 : 0.8, metalness: 0.0, envMapIntensity: 0.35 }));
+  floor.rotation.x = -Math.PI / 2; floor.receiveShadow = true; scene.add(floor);
+  const disc = new THREE.Mesh(new THREE.CylinderGeometry(L * 0.78, L * 0.8, 0.06, 128),
+    new THREE.MeshStandardMaterial({ color: "#16181c", roughness: 0.4, metalness: 0.2, envMapIntensity: 0.6 }));
+  disc.position.y = -0.03; disc.receiveShadow = true; scene.add(disc);
+  vehicle.position.y += 0.0;
+  if (studio) {
+    // softboxes, as in a real car studio: a long one overhead draws the clean light strips along the paint, a tall one
+    // behind gives the rim. Area lights have no hot point, so glass and chrome never flare.
+    RectAreaLightUniformsLib.init();
+    const top = new THREE.RectAreaLight("#ffffff", 3.2, L * 1.1, Wd * 0.9);
+    top.position.set(0, Hh * 3.2, 0); top.lookAt(0, 0, 0); scene.add(top);
+    const rim = new THREE.RectAreaLight("#dfe7ff", 2.2, L * 1.6, Hh * 1.6);
+    rim.position.set(L * 0.3, Hh * 1.4, -L * 1.6); rim.lookAt(0, Hh * 0.5, 0); scene.add(rim);
+  }
+}
+
+// ------------------------------------------------------------------------------------------------ post: bloom on bright parts only
+let composer = null;
+if (cfg.bloom) {
+  const rt = new THREE.WebGLRenderTarget(W, H, { type: THREE.HalfFloatType, samples: 4 });
+  composer = new EffectComposer(renderer, rt);
+  composer.addPass(new RenderPass(scene, camera));
+  // firefly clamp: the sun on near-mirror glass is thousands of times brighter than the paint; capped here, it glints
+  // instead of blooming into a blob over the car
+  composer.addPass(new ShaderPass({
+    uniforms: { tDiffuse: { value: null }, cap: { value: 6.0 } },
+    vertexShader: "varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }",
+    fragmentShader: "uniform sampler2D tDiffuse; uniform float cap; varying vec2 vUv;" +
+      "void main(){ vec4 c = texture2D(tDiffuse, vUv); float m = max(c.r, max(c.g, c.b)); gl_FragColor = vec4(m > cap ? c.rgb * (cap / m) : c.rgb, c.a); }",
+  }));
+  composer.addPass(new UnrealBloomPass(new THREE.Vector2(W, H), 0.22, 0.35, 2.5));   // only lamps and sun glints glow, not the sky
+  composer.addPass(new OutputPass());
+}
+
+// ------------------------------------------------------------------------------------------------ text, set as text only
+const set = (sel, text) => { document.querySelector(sel).textContent = text || ""; };
+set("#title .name", cfg.title); set("#title .sub", cfg.subtitle);
+set("#end .mark", cfg.endMark); set("#end .tag", cfg.endTag); set("#label", cfg.label);
+const titleEl = document.getElementById("title"), ruleEl = titleEl.querySelector(".rule"), endEl = document.getElementById("end");
+
+// ------------------------------------------------------------------------------------------------ camera framing
+// distance at which a box of the car's size fills `fill` of the frame, whichever of width or height is tighter
+function fit(fill) {
+  const vf = THREE.MathUtils.degToRad(camera.fov), hf = 2 * Math.atan(Math.tan(vf / 2) * ASPECT);
+  const diag = Math.hypot(L, Wd) / 2;
+  return Math.max(diag / Math.tan(hf / 2), (Hh * 1.2) / Math.tan(vf / 2)) / fill;
+}
+const R = fit(0.82);
+// On the road the fog is distance haze. On a turntable it is the cyclorama: the floor melts into the backdrop's horizon
+// colour well behind the car (the car is never further than about 1.45 R from the camera), so there is no hard horizon.
+scene.fog = motion === "turntable"
+  ? new THREE.Fog(DOME[1], R * 1.5, R * 3.2)
+  : new THREE.Fog(look.fog[0], Math.max(look.fog[1], R * 6), Math.max(look.fog[2], R * 40));
+
+// ------------------------------------------------------------------------------------------------ one frame
+const speed = cfg.speed;                 // m/s
+const m4 = new THREE.Matrix4();
+window.aroRenderFrame = (t) => {
+  const k = T > 0 ? t / T : 0;
+  if (motion === "drive") {
+    const dist = speed * t;
+    for (const [tex, metres] of moving) tex.offset.y = (dist / metres) % 1;   // the world slides back (-Z) under the car
+    for (const s of spin) s.rotation.x = cfg.debug_nospin ? 0 : dist / wheelRadius;   // rolling without slipping
+    const steerA = 0.09 * Math.sin(Math.PI * smooth(span(t, T * 0.35, T * 0.85)));
+    for (const s of steer) s.rotation.y = steerA;
+    vehicle.position.y = 0.004 * Math.sin(t * 9.1) + 0.003 * Math.sin(t * 13.7);   // a little life from the road
+    if (posts) {
+      const { n, gap, xs } = posts.userData;
+      for (let s = 0; s < 2; s++) for (let i = 0; i < n; i++) {
+        const z = (((i * gap - dist) % (n * gap)) + n * gap) % (n * gap) - gap * 6;
+        posts.setMatrixAt(s * n + i, m4.makeTranslation(xs[s], 0, z));
+      }
+      posts.instanceMatrix.needsUpdate = true;
+    }
+    if (cfg.camera === "side") {
+      camera.position.set(R * 1.15, Hh * 0.7, 0); camera.lookAt(0, Hh * 0.42, 0);
+    } else if (cfg.camera === "chase") {
+      camera.position.set(Wd * 0.35 + 0.2 * Math.sin(t * 0.7), Hh * lerp(1.35, 1.1, smooth(k)), -R * lerp(0.95, 0.8, smooth(k)));
+      camera.lookAt(0, Hh * 0.5, L * 0.6);
+    } else {                              // tracking shot: low front three-quarter, along the side, out to a rear three-quarter
+      const a = lerp(-0.62, 2.35, smooth(k)), r = R * lerp(1.0, 1.18, smooth(k));
+      camera.position.set(Math.sin(a) * r, Hh * lerp(0.42, 0.62, smooth(k)), Math.cos(a) * r);
+      camera.lookAt(0, Hh * 0.42, lerp(L * 0.08, -L * 0.05, k));
+    }
+  } else {
+    const a = -0.7 + Math.PI * 2 * smooth(k) * 0.92, r = R * 1.05;
+    // a showroom three-quarter view from just above the roof line, settling a little lower as it goes round
+    camera.position.set(Math.sin(a) * r, Hh * lerp(1.45, 1.1, smooth(k)), Math.cos(a) * r);
+    camera.lookAt(0, Hh * 0.4, 0);
+  }
+  const tin = expoOut(span(t, 0.25, 1.35)), tout = smooth(span(t, T * 0.42, T * 0.52));
+  titleEl.style.opacity = String(cfg.title ? tin * (1 - tout) : 0);
+  titleEl.style.transform = `translateY(${(1 - tin) * 3}vmin)`;
+  ruleEl.style.transform = `scaleX(${expoOut(span(t, 0.1, 0.9))})`;
+  const e = cfg.endMark ? expoOut(span(t, T - 1.7, T - 0.6)) : 0;
+  endEl.style.opacity = String(e);
+  endEl.style.setProperty("--veil", String(0.62 * e));
+  if (composer) composer.render(); else renderer.render(scene, camera);
+  return true;
+};
+
+// the rigged model as a GLB (Steer_/Spin_ pivots, wheel data in the root's extras), for games and the Library
+window.aroExportGLB = async () => {
+  vehicle.position.y = 0; for (const s of spin) s.rotation.x = 0; for (const s of steer) s.rotation.y = 0;
+  vehicle.userData = { aro_studio: { vehicle: { wheels: report.wheels }, rigged_by: "ARO", frame: "metres, +Y up, front +Z" } };
+  const buf = await new GLTFExporter().parseAsync(vehicle, { binary: true });
+  let s = ""; const b = new Uint8Array(buf); for (let i = 0; i < b.length; i += 0x8000) s += String.fromCharCode.apply(null, b.subarray(i, i + 0x8000));
+  return btoa(s);
+};
+
+log('waiting for textures');
+await new Promise((r) => setTimeout(r, 0));
+// wait for every texture (road, grass, the model's own) before the first frame
+await Promise.all(pending);
+log('compiling');
+renderer.compile(scene, camera);
+log('first frame');
+window.aroRenderFrame(0);
+if (cfg.debug) window.aroDebug = { scene, camera, renderer, THREE };
+window.aroState = "ready";
+log('ready');
+</script>
+</body>
+</html>

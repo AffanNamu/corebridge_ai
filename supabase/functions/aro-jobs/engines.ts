@@ -13,6 +13,7 @@ import { verificationMarkdown, verifyAnswer } from '../_shared/verify.ts';
 import { readPage, type WebDeps, webSearch } from '../_shared/web.ts';
 import { videoMotion } from './video_engine.ts';
 import { animationBlender } from './animation_engine.ts';
+import { showcaseFilm } from './showcase_engine.ts';
 import { type Model3dDeps, model3dFromImage } from './model3d_engine.ts';
 
 export type JobState = 'planning' | 'running' | 'processing' | 'reviewing';
@@ -24,6 +25,9 @@ export interface JobSource {
   title: string;
   kind: string;
   text: string | null;
+  /** The file behind the asset (aro-assets bucket), when it has one. */
+  storage_path?: string | null;
+  mime?: string | null;
 }
 
 export interface JobInput {
@@ -352,5 +356,6 @@ export const LIVE_ENGINES: Record<string, JobEngine> = {
   [textDocument.id]: textDocument,
   [videoMotion.id]: videoMotion,
   [animationBlender.id]: animationBlender,
+  [showcaseFilm.id]: showcaseFilm,
   [model3dFromImage.id]: model3dFromImage,
 };

@@ -1014,6 +1014,228 @@ def render_video(inp: dict, work: str, timeout: int, progress=None) -> dict:
                       **({"voiceover": voiceover} if voiceover is not None else {})}}
 
 
+# ------------------------------------------------------------------------------------------------ ARO showcase films
+# A 3D model (GLB) filmed like a car advert: the wheels are found and rigged in the page, the car drives on an asphalt road
+# under a real HDRI sky, or turns on a studio turntable. Brought in from ARO 3D Studio (aro_studio/video/showcase.py and
+# aro_studio/vehicles/autorig.py). three.js (MIT) draws it in headless Chromium (SwiftShader, CPU), FFmpeg encodes it.
+# Every frame is a pure function of time, so a long film is split into chunks on several workers and joined (join_video).
+SHOWCASE_DIR = os.environ.get("ARO_SHOWCASE_DIR", "/opt/aro-showcase")  # showcase.html (infra/sandbox/showcase/)
+THREE_DIR = os.environ.get("ARO_THREE_DIR", "/opt/three/node_modules/three")
+THREE_PATHS = ("build", "examples/jsm/loaders", "examples/jsm/libs", "examples/jsm/utils", "examples/jsm/exporters",
+               "examples/jsm/postprocessing", "examples/jsm/shaders", "examples/jsm/lights")
+SHOWCASE_STYLES = ("sunset", "day", "night", "studio")
+SHOWCASE_MAX_FRAMES = 60 * 60
+# ARO's own vehicles, baked into the image (image/Dockerfile): a film of "a sports car at sunset" needs no model from the user.
+SHOWCASE_LIBRARY = {
+    "concept_car": {"file": "concept_car.glb", "credit": "Car Concept by Eric Chadwick, (c) Darmstadt Graphics Group GmbH, "
+                    "CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/), from the Khronos glTF Sample Assets"},
+}
+SHOWCASE_LAUNCH = ["--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist", "--use-gl=angle"]
+
+
+def _showcase_config(inp: dict) -> dict:
+    def text(key: str, default: str = "") -> str:
+        return str(inp.get(key) if inp.get(key) is not None else default)[:80]
+    w, h = int(inp.get("width") or 1920), int(inp.get("height") or 1080)
+    if not (320 <= w <= 3840 and 320 <= h <= 3840) or w % 2 or h % 2:
+        raise ValueError("width and height must be even and between 320 and 3840")
+    fps = int(inp.get("fps") or 30)
+    seconds = float(inp.get("seconds") or 8)
+    if fps not in (24, 25, 30, 60) or not 2 <= seconds <= 60 or seconds * fps > SHOWCASE_MAX_FRAMES:
+        raise ValueError("fps must be 24, 25, 30 or 60 and the film 2-60 seconds")
+    return {
+        "width": w, "height": h, "fps": fps, "seconds": seconds,
+        "motion": inp.get("motion") if inp.get("motion") in ("auto", "drive", "turntable") else "auto",
+        "camera": inp.get("camera") if inp.get("camera") in ("track", "side", "chase") else "track",
+        "style": inp.get("style") if inp.get("style") in SHOWCASE_STYLES else "sunset",
+        "forward": inp.get("forward") if inp.get("forward") in ("auto", "+z", "-z") else "auto",
+        "length_m": float(inp.get("length_m") or 0) if 0 <= float(inp.get("length_m") or 0) <= 40 else 0,
+        "speed": min(40.0, max(2.0, float(inp.get("speed_mps") or 11))),
+        "bloom": bool(inp.get("bloom", True)), "rig": inp.get("rig", True) is not False, "debug": bool(inp.get("debug")), "debug_nospin": bool(inp.get("debug_nospin")),
+        "paint": inp.get("paint") if isinstance(inp.get("paint"), str) and re.fullmatch(r"#[0-9a-fA-F]{6}", inp.get("paint")) else "",
+        "title": text("title"), "subtitle": text("subtitle"), "endMark": text("end_mark", "ARO 3D 1.0"),
+        "endTag": text("end_tag", "Made with ARO 3D"), "label": text("label", "Made with ARO 3D"),
+    }
+
+
+def _showcase_stage(project: str, cfg: dict) -> None:
+    """The page, the model, three.js and the HDRI/textures the look needs, in one private folder served on 127.0.0.1."""
+    with open(f"{SHOWCASE_DIR}/showcase.html", encoding="utf-8") as f:
+        page = f.read()
+    # JSON inside <script type="application/json">: escape "<" so no text can close the tag
+    page = page.replace("__ARO_CONFIG__", json.dumps(cfg).replace("<", "\\u003c"))
+    with open(f"{project}/index.html", "w", encoding="utf-8") as f:
+        f.write(page)
+    for rel in THREE_PATHS:
+        shutil.copytree(f"{THREE_DIR}/{rel}", f"{project}/three/{rel}", dirs_exist_ok=True)
+    os.makedirs(f"{project}/assets/hdri")
+    env = {"studio": "studio"}.get(cfg["style"], cfg["style"])
+    shutil.copy(f"{ASSETS_DIR}/hdri/{env}.hdr", f"{project}/assets/hdri/{env}.hdr")
+    for tex in ("asphalt", "grass", "ground"):
+        if os.path.isdir(f"{ASSETS_DIR}/textures/{tex}"):
+            shutil.copytree(f"{ASSETS_DIR}/textures/{tex}", f"{project}/assets/textures/{tex}")
+
+
+def _showcase_frame(page, t: float, fps: int, blur: int, shutter: float = 0.5) -> bytes:
+    """One frame as PNG bytes. With motion blur, several instants inside the shutter interval are drawn and averaged, so
+    spinning wheels, the road and camera moves blur like a real 180-degree shutter."""
+    import io
+    if blur <= 1:
+        page.evaluate("t => window.aroRenderFrame(t)", t)
+        return page.screenshot(type="png")
+    import numpy as np
+    from PIL import Image
+    open_s = shutter / fps
+    acc = None
+    for k in range(blur):
+        page.evaluate("t => window.aroRenderFrame(t)", max(0.0, t - open_s / 2 + open_s * (k + 0.5) / blur))
+        img = np.asarray(Image.open(io.BytesIO(page.screenshot(type="png"))).convert("RGB"), dtype=np.float32)
+        acc = img if acc is None else acc + img
+    buf = io.BytesIO()
+    Image.fromarray(np.clip(acc / blur + 0.5, 0, 255).astype(np.uint8)).save(buf, "PNG", compress_level=1)
+    return buf.getvalue()
+
+
+def showcase_job(inp: dict, work: str, timeout: int, progress=None) -> dict:
+    """Renders frames [frame_start, frame_end) of a showcase film of the GLB at `glb_url` and uploads the MP4 to
+    `upload_url`. Optional: `poster_upload_url` (a JPEG at 40% of the film, or of the chunk), `rig_upload_url` (the rigged
+    GLB with Steer_/Spin_ pivots), `probe` true (only find the wheels and report, no film). Chunks are encoded with the same
+    settings so join_video can join them without re-encoding."""
+    import functools
+    import http.server
+    import threading
+    started = time.time()
+    try:
+        cfg = _showcase_config(inp)
+    except (TypeError, ValueError) as e:
+        return {"error": f"Showcase settings: {e}"}
+    probe = bool(inp.get("probe"))
+    library = SHOWCASE_LIBRARY.get(str(inp.get("library") or ""))
+    if not library and not str(inp.get("glb_url") or "").startswith("https://"):
+        return {"error": "No model to film."}
+    if not probe and not str(inp.get("upload_url") or "").startswith("https://"):
+        return {"error": "No upload link for the video."}
+    total = int(round(cfg["seconds"] * cfg["fps"]))
+    a = max(0, int(inp.get("frame_start") or 0))
+    b = min(total, int(inp.get("frame_end") or total))
+    if not probe and a >= b:
+        return {"error": "No frames to render."}
+    blur = max(1, min(8, int(inp.get("motion_blur") or 3)))
+    project = f"{work}/showcase"
+    os.makedirs(project)
+    _stage(progress, "downloading")
+    try:
+        if library:
+            shutil.copy(f"{SHOWCASE_DIR}/library/{library['file']}", f"{project}/model.glb")
+        else:
+            _download(inp["glb_url"], f"{project}/model.glb", limit=MAX_GLB_BYTES)
+    except Exception as e:  # noqa: BLE001
+        return {"error": f"The model could not be {'found' if library else 'downloaded'} ({type(e).__name__})."}
+    with open(f"{project}/model.glb", "rb") as f:
+        if f.read(4) != b"glTF":
+            return {"error": "The model is not a GLB file."}
+    _showcase_stage(project, cfg)
+    subprocess.run(["chown", "-R", f"{USER}:{USER}", work], check=False)
+
+    class Quiet(http.server.SimpleHTTPRequestHandler):
+        def log_message(self, *args):  # noqa: D401 - silence
+            pass
+    httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), functools.partial(Quiet, directory=project))
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    url = f"http://127.0.0.1:{httpd.server_address[1]}/index.html"
+    out = f"{project}/out.mp4"
+    errors: list = []
+    enc = None
+    report: dict = {}
+    poster = rig = False
+    end = a
+    try:
+        from playwright.sync_api import sync_playwright
+        with sync_playwright() as p:
+            browser = p.chromium.launch(executable_path=_headless_shell(), args=SHOWCASE_LAUNCH)
+            page = browser.new_page(viewport={"width": cfg["width"], "height": cfg["height"]})
+            page.on("pageerror", lambda e: errors.append(f"pageerror: {e}"))
+            page.on("console", lambda m: errors.append(m.text) if m.type == "error" else None)
+            page.on("response", lambda r: errors.append(f"HTTP {r.status} for {r.url.rsplit('/', 1)[-1]}") if r.status >= 400 else None)
+            _stage(progress, "setting the scene")
+            page.goto(url)
+            try:
+                page.wait_for_function("window.aroState === 'ready'", timeout=180_000)
+            except Exception as e:  # noqa: BLE001 - report what the page said
+                return {"error": f"The scene did not load: {errors[:3] or type(e).__name__}"}
+            report = page.evaluate("window.aroReport")
+            if library:
+                report["credit"] = library["credit"]
+            if str(inp.get("rig_upload_url") or "").startswith("https://") and report.get("rigged"):
+                import base64
+                with open(f"{project}/rigged.glb", "wb") as f:
+                    f.write(base64.b64decode(page.evaluate("window.aroExportGLB()")))
+                page.evaluate("t => window.aroRenderFrame(t)", 0)
+                _put(inp["rig_upload_url"], f"{project}/rigged.glb", "model/gltf-binary")
+                rig = True
+            if probe:
+                if str(inp.get("poster_upload_url") or "").startswith("https://"):
+                    jpg = f"{project}/poster.jpg"
+                    page.evaluate("t => window.aroRenderFrame(t)", cfg["seconds"] * 0.3)
+                    page.screenshot(path=jpg, type="jpeg", quality=88)
+                    _put(inp["poster_upload_url"], jpg, "image/jpeg")
+                    poster = True
+                browser.close()
+                return {"exit_code": 0, "output": "Model checked.", "showcase": {**report, "poster": poster, "rig": rig,
+                        "frames": total, "seconds_taken": round(time.time() - started, 1)}}
+            _stage(progress, "rendering")
+            enc = subprocess.Popen(
+                ["ffmpeg", "-y", "-loglevel", "error", "-f", "image2pipe", "-framerate", str(cfg["fps"]), "-i", "-",
+                 "-c:v", "libx264", "-preset", "medium", "-crf", "17", "-pix_fmt", "yuv420p", "-profile:v", "high",
+                 "-g", str(cfg["fps"] * 2), "-movflags", "+faststart",
+                 "-metadata", "comment=ARO showcase film" + ("; the 3D model was AI-generated" if inp.get("ai_generated", True) else ""),
+                 "-metadata", "encoder=ARO 3D", out],
+                stdin=subprocess.PIPE, stderr=subprocess.PIPE)
+            deadline = started + timeout - 40
+            mid = a + (b - a) * 2 // 5
+            end = b
+            for i in range(a, b):
+                if time.time() > deadline:   # keep what is done: the job queues frames i..b again
+                    end = i
+                    break
+                png = _showcase_frame(page, i / cfg["fps"], cfg["fps"], blur)
+                enc.stdin.write(png)
+                if i == mid and str(inp.get("poster_upload_url") or "").startswith("https://"):
+                    from PIL import Image
+                    import io
+                    Image.open(io.BytesIO(png)).convert("RGB").save(f"{project}/poster.jpg", "JPEG", quality=88)
+                if progress and (i - a) % 24 == 0:
+                    _stage(progress, f"rendering {round(100 * (i - a) / (b - a))}%")
+            browser.close()
+    finally:
+        httpd.shutdown()
+        if enc and enc.stdin:
+            enc.stdin.close()
+        code = enc.wait(timeout=300) if enc else 1
+    if end == a:
+        return {"error": "Out of time before the first frame: the scene is too heavy for one chunk."}
+    if code != 0 or not os.path.isfile(out):
+        return {"error": f"FFmpeg failed: {(enc.stderr.read() if enc and enc.stderr else b'').decode()[:300]}"}
+    real = [e for e in errors if "favicon" not in e]
+    if real:
+        return {"error": f"The scene reported errors: {real[:3]}"}
+    if a == 0 and end == total and not inp.get("chunked"):
+        _stage(progress, "compressing")
+        _compress(project, "out.mp4", cfg["fps"], "film", started + timeout - 30)
+    size = os.path.getsize(out)
+    if size > MAX_VIDEO_BYTES:
+        return {"error": "The video is larger than 50 MB."}
+    _stage(progress, "uploading")
+    _put(inp["upload_url"], out, "video/mp4")
+    if os.path.isfile(f"{project}/poster.jpg"):
+        _put(inp["poster_upload_url"], f"{project}/poster.jpg", "image/jpeg")
+        poster = True
+    facts = _probe(out)
+    return {"exit_code": 0, "output": f"Rendered frames {a}-{end} of {total} ({size} bytes).",
+            "showcase": {**report, "poster": poster, "rig": rig, "frames": [a, end], "total_frames": total, "bytes": size,
+                         "video": facts, "seconds_taken": round(time.time() - started, 1)}}
+
+
 KIT_SCRIPT = r"""
 # ARO look kit: one-line looks for scene scripts. It runs before the script, in the same globals.
 # Assets are CC0 (Poly Haven, ambientCG), baked into the image at ARO_ASSETS_DIR.
@@ -2057,7 +2279,7 @@ def _stage(progress, stage: str) -> None:
 
 def run_job(inp: dict, progress=None) -> dict:
     mode = inp.get("mode", "repo")
-    timeout = max(10, min(int(inp.get("timeout_seconds") or 120), 540 if mode in ("browser", "video", "blender", "join_video") else 300))
+    timeout = max(10, min(int(inp.get("timeout_seconds") or 120), 540 if mode in ("browser", "video", "blender", "join_video", "showcase") else 300))
     work = tempfile.mkdtemp(prefix="job-")
     try:
         setup = []
@@ -2079,6 +2301,12 @@ def run_job(inp: dict, progress=None) -> dict:
             left = max(30, int(timeout - (time.time() - started)))
             render = render_animation if isinstance(inp.get("animation"), dict) else render_blender
             return {**render(inp, work, left, progress), "setup": ", ".join(s for s in setup if s)}
+        if mode == "showcase":
+            started = time.time()
+            _stage(progress, "setting up")
+            setup.append(_install(["browser", "ffmpeg"]))
+            left = max(30, int(timeout - (time.time() - started)))
+            return {**showcase_job(inp, work, left, progress), "setup": ", ".join(s for s in setup if s)}
         if mode == "speech":
             setup.append(_install(["ffmpeg"]))
             return {**speech_job(inp, work, timeout, progress), "setup": ", ".join(s for s in setup if s)}

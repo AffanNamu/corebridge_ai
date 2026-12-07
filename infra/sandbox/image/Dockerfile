@@ -20,6 +20,8 @@
 #                           (Mesa 25 from bookworm-backports: 22.3 is ~40x slower on the realistic look)
 #   * the look kit's assets /opt/aro-assets: 4 HDRIs and 10 PBR materials (CC0, Poly Haven and ambientCG; fetch_assets.py
 #                           checks each file's SHA-256), used by aro_hdri / aro_pbr in Blender scripts (KIT_SCRIPT in handler.py)
+#   * ARO showcase films    /opt/aro-showcase/showcase.html (handler mode "showcase"), three.js 0.186.1 (MIT) in /opt/three,
+#                           and ARO's own vehicles in /opt/aro-showcase/library (SHA-256 checked; licences in CREDITS.txt)
 #   * ARO Voice             /opt/aro-voice: Kokoro-82M v1.0 (Apache-2.0) as ONNX with 49 voices in 8 languages
 #                           (fetch_voice.py, SHA-256 checked), run by onnxruntime (MIT) on the CPU; the misaki text
 #                           front-end (Apache-2.0) with spaCy's small English model (MIT), eSpeak NG through
@@ -110,6 +112,21 @@ RUN set -eux; echo "deb http://deb.debian.org/debian bookworm-backports main" > 
 COPY fetch_assets.py /opt/aro-assets-build.py
 RUN set -eux; python /opt/aro-assets-build.py /opt/aro-assets; rm -f /opt/aro-assets-build.py; \
     ls /opt/aro-assets/hdri /opt/aro-assets/textures; du -sh /opt/aro-assets
+
+# ARO showcase films (handler.py mode "showcase"): a 3D model filmed like a car advert in headless Chromium with three.js.
+# The page is baked in with the three.js version it was written for; the vehicle library lets ARO film "a sports car at
+# sunset" without a model from the user. Car Concept is CC BY 4.0: the handler returns its credit with every film.
+ARG THREE_VERSION=0.186.1
+ARG CONCEPT_CAR_SHA256=c272098089d78c5cd9fd9f24ff50ee8acf8d932c55f2d55fc10adb6c8998966b
+COPY showcase.html /opt/aro-showcase/showcase.html
+RUN set -eux; mkdir -p /opt/three /opt/aro-showcase/library; \
+    PATH=/opt/node/bin:$PATH npm install --prefix /opt/three --no-audit --no-fund "three@${THREE_VERSION}"; \
+    curl -fsSL --retry 3 -o /opt/aro-showcase/library/concept_car.glb \
+      https://raw.githubusercontent.com/KhronosGroup/glTF-Sample-Assets/main/Models/CarConcept/glTF-Binary/CarConcept.glb; \
+    echo "${CONCEPT_CAR_SHA256}  /opt/aro-showcase/library/concept_car.glb" | sha256sum -c -; \
+    printf '%s\n' "concept_car.glb: Car Concept by Eric Chadwick, (c) Darmstadt Graphics Group GmbH, CC BY 4.0," \
+      "  https://github.com/KhronosGroup/glTF-Sample-Assets/tree/main/Models/CarConcept" > /opt/aro-showcase/library/CREDITS.txt; \
+    chmod -R a+rX /opt/three /opt/aro-showcase
 
 # ARO Voice (handler.py, "ARO Voice"): text to speech on the CPU, every voice watermarked. ~420 MB with the model.
 RUN pip install --root-user-action=ignore --no-cache-dir onnxruntime==1.32.0 misaki==0.9.4 spacy==3.8.18 num2words==0.5.14 \

@@ -30,6 +30,8 @@ POLYHAVEN_TEXTURES = {  # name: (Poly Haven asset, {map: sha256})
         {"color": "e4d557ff61a0b42712a58e8a2e91c6010738977d4e172b7af47abd7d406ae735", "roughness": "e09258c7f055156a7607f1b21dccf38c7efd847e7d030271d5ffcc4a722df37d", "normal": "aa23fa930c6303490f842f7c016c19d838263e8e4538d42508a9332e3fd76b69"}),
     "brick": ("red_brick_03",
         {"color": "c37ef11bb94a533d1c758c5c7d7199264e90f19b23946766c7c59aa189c11ff6", "roughness": "54cbcc8acdbdfbc0a38407509ef72058ef5847b5713e689fa37ce9cc504c41c1", "normal": "3bcb8714c450369915a9608a9e5318433a5e5df932184519bdbfd993dec16a9f"}),
+    "asphalt": ("asphalt_02",  # the road under ARO's showcase films
+        {"color": "28f5ba8690553f192c0e5e1a5ff40f34765b4b93f4cc7059b1a3e9c795b6c28c", "roughness": "b9a516b61b7040a9245ac206642d5f767ad9589a0169c4a1668221429e8a998c", "normal": "ffe49db71a0fd34c1e259625df66a302a237597d6ef655307987ec4e45bc6f21"}),
     "sand": ("coast_sand_01",
         {"color": "e1c37ea8b4282fda612b0584d864ca4eef2da28c2fa9f3930cad9209414eb979", "roughness": "93caeb7332d1593702d97a59040ce178a27c9d705b30c55413e0d2507e09a762", "normal": "e5b1430c751727c8ab0332adfd8960c48342936146de258aa9b7736630cdbb62"}),
 }
