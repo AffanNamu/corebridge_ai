@@ -216,6 +216,7 @@ function finishOrWait(outcome: SandboxOutcome, s: Record<string, any>, job: { id
     engine: VIDEO_ENGINE_NAME, seconds: r.video.seconds, width: r.video.width, height: r.video.height, fps: r.video.fps,
     aspect: storyboard.aspect, look: storyboard.look, type: storyboard.type, beats: storyboard.beats.length,
     poster_path: r.video.poster ? paths.poster : null, storyboard, notes: s.notes ?? [],
+    ...(r.video.compression ? { compression: r.video.compression } : {}),
     ...(Array.isArray(job.input?.from_assets) && job.input.storyboard ? { remade_from: job.input.from_assets[0] } : {}),
   };
   return {

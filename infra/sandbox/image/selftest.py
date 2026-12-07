@@ -138,6 +138,10 @@ problems += [
     *([f"the join failed: {jv.get('error') or str(jv.get('output'))[-500:]}"] if jv.get("exit_code") != 0 or jv.get("error") else []),
     *([f"joined video {jv.get('video')}"] if (jv.get("video") or {}).get("seconds") != 0.5 or (jv.get("video") or {}).get("width") != 720
       or not (jv.get("video") or {}).get("poster") else []),
+    # The joined video went through compression: smaller and SSIM >= 0.985, or the original kept for a stated reason.
+    *([f"compression {(jv.get('video') or {}).get('compression')}"]
+      if not (((jv.get("video") or {}).get("compression") or {}).get("compressed")
+              or ((jv.get("video") or {}).get("compression") or {}).get("original_bytes")) else []),
 ]
 
 # The look kit: every helper runs in the image and finds its assets (realistic and cartoon), offline.

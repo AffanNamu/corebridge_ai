@@ -24,8 +24,23 @@ from the request's wording. There is no sound, and it never makes people or char
 |---|---|
 | write | ARO writes one bpy script from the request (`ANIMATION_SYSTEM` in `_shared/animation.ts`). The script gets `ARO_FRAMES` and `ARO_FPS`. |
 | preview | The sandbox builds the scene and renders four 480 px frames. A script error goes back to ARO with the error (at most 3 fixes). A scene where nothing moves goes back once. A script given by the Workspace is never rewritten: if it fails, the job fails with the error. |
-| render | Frames are rendered in chunks, two sandbox jobs at a time. Each chunk renders until its time runs short, encodes what it did (H.264, CRF 20, yuv420p) and uploads an MP4 segment. Frames it did not reach are queued again. A lost chunk is tried twice more. |
-| join | The segments are joined without re-encoding (ffmpeg concat), with a poster. The video is saved as a `video` asset, and the script as `<user>/videos/<job>.py`. The segments and preview are deleted. |
+| render | Frames are rendered in chunks, two sandbox jobs at a time. Each chunk renders until its time runs short, encodes what it did as a near-lossless master (H.264, CRF 16, yuv420p) and uploads an MP4 segment. Frames it did not reach are queued again. A lost chunk is tried twice more. |
+| join | The segments are joined without re-encoding (ffmpeg concat), then **compressed** (below), with a poster. Only the compressed file is uploaded, so it is the only one a user can ever download. The video is saved as a `video` asset (meta `compression` records the sizes and quality score), and the script as `<user>/videos/<job>.py`. The segments and preview are deleted. |
+
+## Automatic compression (every ARO video)
+
+Every finished video, from ARO Animation (`join_video`) and from ARO Video (`video`), is compressed in the sandbox
+before it is uploaded (`_compress` in `infra/sandbox/handler.py`):
+
+1. Re-encode with x264, `slow` preset, H.264 High profile (plays on every phone and browser), fast start for
+   streaming, tuned `animation` for cartoons and motion design or `film` for realistic videos. Quality CRF 23 first.
+2. Compare the new file with the original frame by frame (SSIM; 1.0 = identical). It must score at least 0.985,
+   where differences are not visible when watching. If it doesn't, try again at CRF 20.
+3. Keep the first encode that is both smaller and passes; otherwise keep the original. Out of time or an encoder error
+   also keeps the original: compression never fails a render.
+
+Because the chunks are near-lossless masters, quality is lost only once, in this final encode. The result
+(`original_bytes`, `bytes`, `crf`, `ssim`, or why it was skipped) is stored in the video asset's meta.
 
 Settings: 2 to 20 seconds, 24 or 30 fps, 16:9 / 9:16 / 1:1 at 1080p (1920x1080, 1080x1920, 1080x1080), quality
 standard (8 samples) or high (16), look realistic or cartoon. They come from the request ("12 seconds", "vertical",

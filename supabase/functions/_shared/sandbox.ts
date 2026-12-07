@@ -42,10 +42,26 @@ export interface SandboxInput {
     frames: number; fps: 24 | 25 | 30; width: number; height: number; samples: number;
     preview?: boolean; start?: number; end?: number;
   };
-  /** join_video: MP4 segments (signed download links, in order) joined without re-encoding. */
+  /** join_video: MP4 segments (signed download links, in order) joined without re-encoding, then compressed. */
   segment_urls?: string[];
+  /** join_video: tunes the compression for the look (cartoon: flat colour and outlines; realistic: film). */
+  style?: 'realistic' | 'cartoon';
   quality?: 'draft' | 'standard' | 'high';
   fps?: 24 | 25 | 30 | 60;
+}
+
+/** Every finished video (modes video and join_video) is compressed before upload: re-encoded with x264 (slow preset)
+ *  and kept only if it is smaller AND looks the same as the original (SSIM >= 0.985); otherwise the original stays. */
+export interface VideoCompression {
+  original_bytes: number;
+  bytes: number;
+  compressed: boolean;
+  crf?: number;
+  ssim?: number;
+  /** Why the original was kept: not enough time left, or the encoder failed. */
+  skipped?: 'time' | 'encoder';
+  /** The SSIM of a smaller encode that did not look close enough (a better one was tried next). */
+  ssim_rejected?: number;
 }
 
 export interface SandboxResult {
@@ -57,7 +73,7 @@ export interface SandboxResult {
   /** Browser checks: page screenshots (JPEG, base64); stored by aro-agent, never shown to the model. */
   screenshots?: { path: string; view: string; jpeg: string }[];
   /** Videos: what was rendered and uploaded. */
-  video?: { seconds: number; width: number; height: number; bytes: number; fps: number; poster: boolean; fonts?: string[] };
+  video?: { seconds: number; width: number; height: number; bytes: number; fps: number; poster: boolean; fonts?: string[]; compression?: VideoCompression };
   /** Blender animation: a preview's facts, or the frames a segment holds (`first`..`last`). */
   animation?: {
     frames: number; fps: number; width: number; height: number; moving?: boolean; camera?: boolean; preview?: boolean; objects?: number;

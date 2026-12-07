@@ -283,7 +283,9 @@ async function join(job: { id: string; userId: string; input: Record<string, any
       s = { ...s, joins };
       const segment_urls = await Promise.all(done.map((d) => ctx.storage!.signedDownloadUrl(BUCKET, d.path, 3600)));
       outcome = await runSandbox({
-        mode: 'join_video', segment_urls, fps: settings.fps, timeout_seconds: 300,
+        // The sandbox joins the near-lossless segments, then compresses the video (smallest file that still looks
+        // the same, checked with SSIM) before it is uploaded: the Library only ever holds the compressed file.
+        mode: 'join_video', segment_urls, fps: settings.fps, style: settings.style, timeout_seconds: CHUNK_TIMEOUT_S,
         upload_url: await ctx.storage.signedUploadUrl(BUCKET, paths.video),
         poster_upload_url: await ctx.storage.signedUploadUrl(BUCKET, paths.poster),
       }, ctx.sandbox, wait(ctx, 90_000));
@@ -294,7 +296,7 @@ async function join(job: { id: string; userId: string; input: Record<string, any
     return { kind: 'continue', step: 'join', stepState: rest, state: 'processing', stage: 'Joining the video again', progress: 0.93 };
   }
   if (outcome.state === 'running') {
-    return { kind: 'continue', step: 'join_wait', stepState: { ...s, join_job: outcome.jobId }, state: 'processing', stage: 'Joining the video', progress: 0.95 };
+    return { kind: 'continue', step: 'join_wait', stepState: { ...s, join_job: outcome.jobId }, state: 'processing', stage: 'Joining and compressing the video', progress: 0.95 };
   }
   const r = outcome.result;
   if (r.exit_code !== 0 || !r.video) {
@@ -319,6 +321,7 @@ async function join(job: { id: string; userId: string; input: Record<string, any
     seconds: r.video.seconds, width: r.video.width, height: r.video.height, fps: settings.fps, aspect: settings.aspect,
     quality: settings.quality, style: settings.style, samples: spec.samples, frames: spec.frames, chunks: done.length,
     poster_path: r.video.poster ? paths.poster : null, script_path: scriptPath,
+    ...(r.video.compression ? { compression: r.video.compression } : {}),
     ...(job.input?.workspace_session ? { workspace_session: String(job.input.workspace_session).slice(0, 80) } : {}),
   };
   return {

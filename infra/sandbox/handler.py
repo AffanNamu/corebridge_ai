@@ -568,6 +568,58 @@ def _probe(path: str) -> dict:
             "width": int(stream.get("width") or 0), "height": int(stream.get("height") or 0)}
 
 
+COMPRESS_CRFS = (23, 20)  # tried in order: x264 constant quality (lower = better and bigger)
+MIN_SSIM = 0.985  # the compressed video must look the same as the original (SSIM 1.0 = identical)
+
+
+def _ssim(project: str, a: str, b: str, timeout: int):
+    """SSIM between two videos of the same size (0..1), or None when it can't be measured in time."""
+    import re
+    r = _run(["ffmpeg", "-hide_banner", "-nostats", "-i", a, "-i", b, "-lavfi", "[0:v][1:v]ssim", "-f", "null", "-"],
+             project, timeout)
+    m = re.findall(r"All:([0-9.]+)", r["output"])
+    return float(m[-1]) if r["exit_code"] == 0 and m else None
+
+
+def _compress(project: str, name: str, fps: int, tune: str, deadline: float) -> dict:
+    """Makes the finished video in `project`/`name` as small as it can be while it still looks the same: re-encoded with
+    x264 (slow preset, H.264 High so every phone and browser plays it, fast start for streaming), then compared frame by
+    frame with the original (SSIM). The first quality that keeps SSIM >= MIN_SSIM and makes the file smaller replaces
+    the original; otherwise the original stays. Never fails the job: out of time or an error keeps the original."""
+    src = f"{project}/{name}"
+    before = os.path.getsize(src)
+    report = {"original_bytes": before, "bytes": before, "compressed": False}
+    for crf in COMPRESS_CRFS:
+        left = deadline - time.time()
+        if left < 45:
+            report["skipped"] = "time"
+            break
+        out = f"{project}/small-{crf}.mp4"
+        enc = _run(["ffmpeg", "-v", "error", "-y", "-i", name, "-map", "0:v:0", "-map", "0:a?", "-c:v", "libx264",
+                    "-preset", "slow", "-tune", tune, "-crf", str(crf), "-profile:v", "high", "-pix_fmt", "yuv420p",
+                    "-g", str(fps * 2), "-c:a", "copy", "-movflags", "+faststart", os.path.basename(out)],
+                   project, int(left * 0.6))
+        if enc["exit_code"] != 0 or not os.path.isfile(out):
+            report["skipped"] = "encoder"
+            break
+        size = os.path.getsize(out)
+        if size >= before:
+            os.remove(out)
+            continue  # a better quality can only be bigger
+        score = _ssim(project, os.path.basename(out), name, max(20, int(deadline - time.time() - 15)))
+        if score is None:
+            os.remove(out)
+            report["skipped"] = "time"
+            break
+        if score >= MIN_SSIM:
+            os.replace(out, src)
+            report.update({"bytes": size, "compressed": True, "crf": crf, "ssim": round(score, 4)})
+            break
+        os.remove(out)
+        report["ssim_rejected"] = round(score, 4)
+    return report
+
+
 def _embed_fonts(html: str, project: str) -> tuple:
     """Declare every baked-in font family the composition names, with its files beside the page, so HyperFrames finds
     the faces already declared and never fetches Google Fonts. Returns (html, families embedded). Without the baked
@@ -599,6 +651,7 @@ def _embed_fonts(html: str, project: str) -> tuple:
 
 
 def render_video(inp: dict, work: str, timeout: int, progress=None) -> dict:
+    started = time.time()
     html = str(inp.get("html") or "")
     if not html.strip() or len(html.encode("utf-8")) > MAX_HTML_BYTES:
         return {"error": "The video composition is missing or too large."}
@@ -619,6 +672,9 @@ def render_video(inp: dict, work: str, timeout: int, progress=None) -> dict:
     out = f"{project}/out.mp4"
     if r["exit_code"] != 0 or not os.path.isfile(out):
         return {**r, "exit_code": r["exit_code"] or 1, "output": f"The video did not render.\n{r['output']}"}
+    # Motion design is flat graphics and type: x264's animation tuning keeps edges crisp at a smaller size.
+    _stage(progress, "compressing")
+    compression = _compress(project, "out.mp4", fps, "animation", started + timeout - 30)
     size = os.path.getsize(out)
     if size > MAX_VIDEO_BYTES:
         return {**r, "exit_code": 1, "output": "The rendered video is larger than 50 MB."}
@@ -634,7 +690,7 @@ def render_video(inp: dict, work: str, timeout: int, progress=None) -> dict:
             _put(inp["poster_upload_url"], jpg, "image/jpeg")
             poster = True
     return {**r, "output": f"Rendered and uploaded {facts['seconds']}s at {facts['width']}x{facts['height']} ({size} bytes).",
-            "video": {**facts, "bytes": size, "fps": fps, "poster": poster, "fonts": fonts}}
+            "video": {**facts, "bytes": size, "fps": fps, "poster": poster, "fonts": fonts, "compression": compression}}
 
 
 KIT_SCRIPT = r"""
@@ -1372,10 +1428,12 @@ def render_animation(inp: dict, work: str, timeout: int, progress=None) -> dict:
     if done < first:
         return {**r, "exit_code": r["exit_code"] or 1, "output": f"No frames were rendered.\n{r['output']}"}
     _stage(progress, "encoding")
+    # Segments are near-lossless masters (CRF 16): join_video compresses the whole video once at the end, so quality
+    # is lost only once and the encoder sees every frame.
     seg = f"{project}/segment.mp4"
     enc = _run(["ffmpeg", "-v", "error", "-y", "-framerate", str(fps), "-start_number", str(first),
                 "-i", f"{project}/frames/%05d.png", "-frames:v", str(done - first + 1), "-c:v", "libx264", "-preset", "medium",
-                "-crf", "20", "-maxrate", "12M", "-bufsize", "24M", "-pix_fmt", "yuv420p", "-g", str(fps * 2), "-r", str(fps),
+                "-crf", "16", "-maxrate", "40M", "-bufsize", "80M", "-pix_fmt", "yuv420p", "-g", str(fps * 2), "-r", str(fps),
                 "-movflags", "+faststart", seg], project, 120)
     if enc["exit_code"] != 0 or not os.path.isfile(seg):
         return {**enc, "exit_code": enc["exit_code"] or 1, "output": f"The frames could not be encoded.\n{enc['output']}"}
@@ -1391,7 +1449,10 @@ def render_animation(inp: dict, work: str, timeout: int, progress=None) -> dict:
 
 
 def join_video(inp: dict, work: str, timeout: int, progress=None) -> dict:
-    """Joins MP4 segments made with the same settings (no re-encoding) into one video, with a poster."""
+    """Joins MP4 segments made with the same settings (no re-encoding) into one video, compresses it (_compress: as
+    small as it can be while it looks the same), and makes a poster. `style` "cartoon" tunes the encoder for flat
+    colour and outlines, otherwise for film."""
+    started = time.time()
     urls = inp.get("segment_urls") if isinstance(inp.get("segment_urls"), list) else []
     if not urls or len(urls) > 200 or not all(isinstance(u, str) and u.startswith("https://") for u in urls):
         return {"error": "No video segments to join."}
@@ -1414,6 +1475,10 @@ def join_video(inp: dict, work: str, timeout: int, progress=None) -> dict:
               "-movflags", "+faststart", "out.mp4"], project, max(30, timeout - 30))
     if r["exit_code"] != 0 or not os.path.isfile(out):
         return {**r, "exit_code": r["exit_code"] or 1, "output": f"The segments could not be joined.\n{r['output']}"}
+    _stage(progress, "compressing")
+    fps = int(inp.get("fps") or 0) or 24
+    compression = _compress(project, "out.mp4", fps, "animation" if inp.get("style") == "cartoon" else "film",
+                            started + timeout - 30)
     size = os.path.getsize(out)
     if size > MAX_VIDEO_BYTES:
         return {**r, "exit_code": 1, "output": "The video is larger than 50 MB."}
@@ -1428,7 +1493,7 @@ def join_video(inp: dict, work: str, timeout: int, progress=None) -> dict:
             _put(inp["poster_upload_url"], f"{project}/poster.jpg", "image/jpeg")
             poster = True
     return {**r, "output": f"Joined {len(urls)} segments: {facts['seconds']}s at {facts['width']}x{facts['height']} ({size} bytes).",
-            "video": {**facts, "bytes": size, "fps": int(inp.get("fps") or 0) or None, "poster": poster}}
+            "video": {**facts, "bytes": size, "fps": int(inp.get("fps") or 0) or None, "poster": poster, "compression": compression}}
 
 
 def _stage(progress, stage: str) -> None:
