@@ -43,7 +43,7 @@ problems = [
     *([f"unexpected length {video.get('seconds')}"] if not 7.5 <= float(video.get("seconds") or 0) <= 8.5 else []),
     *([f"fonts not embedded: {video.get('fonts')}"] if video.get("fonts") != ["ibm-plex-mono", "ibm-plex-sans", "noto-sans", "noto-sans-mono"] else []),
     *(["no poster"] if not video.get("poster") or uploads != ["video/mp4", "image/jpeg"] else []),
-    *([f"stages {stages}"] if [s.get("stage") for s in stages] != ["setting up", "rendering", "uploading"] else []),
+    *([f"stages {stages}"] if [s.get("stage") for s in stages] != ["setting up", "rendering", "compressing", "uploading"] else []),
 ]
 
 # Cloud Blender: a small table, built from an empty scene, exported as GLB and rendered once for the preview.

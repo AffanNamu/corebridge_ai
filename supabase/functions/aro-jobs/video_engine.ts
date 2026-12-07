@@ -119,6 +119,7 @@ export function remakeJob(asset: Record<string, any>, aspect: string): { title: 
 /** What the render is doing, in words for the app, and how far along it is. */
 function renderStage(outcome: { queued?: boolean; stage?: string }, waits: number): { stage: string; progress: number } {
   if (outcome.stage === 'uploading') return { stage: 'Saving the video to your Library', progress: 0.95 };
+  if (outcome.stage === 'compressing') return { stage: 'Compressing the video', progress: 0.92 };
   if (outcome.stage === 'rendering') return { stage: 'Rendering the video', progress: Math.min(0.9, 0.45 + waits * 0.08) };
   if (outcome.stage === 'setting up') return { stage: 'Getting the renderer ready', progress: 0.38 };
   if (outcome.queued) return { stage: 'Waiting for a free renderer', progress: 0.3 };
