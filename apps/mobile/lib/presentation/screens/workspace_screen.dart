@@ -17,6 +17,7 @@ import '../../domain/entities/mcp_server.dart';
 import '../../domain/entities/user_api_keys.dart';
 import '../../domain/entities/workspace_session.dart';
 import '../widgets/model_picker_chip.dart';
+import '../widgets/repo_picker.dart';
 
 /// Ideas to start from, shown as chips.
 const workspaceIdeas = [
@@ -577,14 +578,15 @@ class _WorkspaceScreenState extends ConsumerState<WorkspaceScreen> {
   Widget build(BuildContext context) {
     final confirm = _confirm;
     return Scaffold(
-      appBar: AppBar(title: Text(_session?.title ?? 'New workspace', maxLines: 1, overflow: TextOverflow.ellipsis), actions: const [ModelPickerChip(showChatMode: false)]),
+      appBar: AppBar(titleSpacing: 0, title: Align(alignment: Alignment.centerLeft, child: RepoPickerChip(enabled: !_running)), actions: const [ModelPickerChip(showChatMode: false)]),
       body: Column(children: [
         Expanded(
           child: _timeline.isEmpty
               ? ListView(padding: const EdgeInsets.all(20), children: [
                   Text('What should ARO make?', style: Theme.of(context).textTheme.titleLarge),
                   const SizedBox(height: 8),
-                  Text('ARO works with your connected tools: Blender on your computer, and the servers in Connected tools.',
+                  Text('No repository is connected. Pick one at the top to work in your GitHub code, or start here: ARO works with '
+                      'your connected tools, such as Blender on your computer and the servers in Connected tools.',
                       style: TextStyle(color: AppColors.textSecondary)),
                   const SizedBox(height: 12),
                   Wrap(spacing: 8, runSpacing: 8, children: [

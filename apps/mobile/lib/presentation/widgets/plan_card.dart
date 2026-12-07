@@ -7,6 +7,7 @@ import '../../core/di/providers.dart';
 import '../../core/theme/app_theme.dart';
 import '../../domain/entities/aro_job.dart';
 import 'asset_widgets.dart';
+import 'chat_result.dart';
 import 'terms_sheet.dart';
 
 /// A plan ARO proposed in chat (an ```aro-plan block): approve it, watch it run, open the result.
@@ -113,6 +114,7 @@ class _PlanCardState extends ConsumerState<PlanCard> {
               widget.onAnswerInChat!();
             },
       onOpenResult: _openResult,
+      resultBuilder: (job) => ChatResultCard(key: ValueKey('result-${job.assetId}'), assetId: job.assetId!),
     );
   }
 }
@@ -143,6 +145,9 @@ class PlanCardView extends StatelessWidget {
   final VoidCallback? onAnswerInChat;
   final void Function(AroJob job) onOpenResult;
 
+  /// Shows a finished job's result inside the chat (preview + Download). Without it, an "Open result" button.
+  final Widget Function(AroJob job)? resultBuilder;
+
   const PlanCardView({
     super.key,
     required this.plan,
@@ -151,6 +156,7 @@ class PlanCardView extends StatelessWidget {
     required this.onCancel,
     this.onAnswerInChat,
     required this.onOpenResult,
+    this.resultBuilder,
   });
 
   Widget _stateIcon(AroJob job) => switch (job.state) {
@@ -220,11 +226,13 @@ class PlanCardView extends StatelessWidget {
                       ],
                     ),
                   ),
-                  if (job.state == JobState.completed && job.assetId != null)
+                  if (job.state == JobState.completed && job.assetId != null && resultBuilder == null)
                     TextButton(onPressed: () => onOpenResult(job), child: const Text('Open result')),
                 ],
               ),
             ),
+          for (final job in plan.jobs)
+            if (job.state == JobState.completed && job.assetId != null && resultBuilder != null) resultBuilder!(job),
           for (final note in plan.notes)
             Padding(
               padding: const EdgeInsets.symmetric(vertical: 5),

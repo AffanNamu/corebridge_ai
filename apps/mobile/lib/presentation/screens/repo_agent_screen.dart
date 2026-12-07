@@ -17,6 +17,7 @@ import '../../domain/entities/github_repo.dart';
 import '../../domain/entities/mcp_server.dart';
 import '../../domain/entities/user_api_keys.dart';
 import '../widgets/model_picker_chip.dart';
+import '../widgets/repo_picker.dart';
 import '../widgets/screenshot_strip.dart';
 
 /// Works inside one GitHub repo with the ARO coding agent: the user
@@ -540,7 +541,7 @@ class _RepoAgentScreenState extends ConsumerState<RepoAgentScreen> {
         title: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(widget.repo.fullName, overflow: TextOverflow.ellipsis),
+            RepoPickerChip(repo: widget.repo, enabled: !_running),
             if (_workBranch != null || _prUrl != null) _BranchChip(branch: _workBranch, prUrl: _prUrl),
           ],
         ),

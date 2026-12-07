@@ -74,6 +74,7 @@ final routerProvider = Provider<GoRouter>((ref) {
           GoRoute(path: '/home', redirect: (context, state) => '/chat'),
           GoRoute(path: '/chat', builder: (context, state) => const ChatScreen()),
           GoRoute(path: '/code', builder: (context, state) => const CodeScreen()),
+          GoRoute(path: '/code/connect', builder: (context, state) => const GitHubConnectScreen()),
           // Background tasks for the repo passed as `extra` (from ARO Code); the repo list otherwise.
           GoRoute(
             path: '/code/background',

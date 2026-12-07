@@ -30,18 +30,16 @@ void main() {
       for (final path in AppShell.allPaths) {
         expect(router.contains("path: '$path'"), isTrue, reason: '$path has no route');
       }
-      for (final old in ['/chat', '/code', '/projects', '/artifacts', '/files', '/knowledge-base', '/prompt-library', '/history',
+      // Code Studio is in the Studios list of the menu.
+      expect(studioById('code')!.route, '/code');
+      for (final old in ['/chat', '/projects', '/artifacts', '/files', '/knowledge-base', '/prompt-library', '/history',
         '/settings', '/memory', '/api-providers', '/usage-stats', '/plan']) {
         expect(AppShell.allPaths, contains(old));
       }
     });
 
-    test('the bottom bar shows on the four main places only', () {
+    test('the menu starts with the four main places (there is no bottom bar)', () {
       expect(AppShell.tabs.map((t) => t.label), ['Chat', 'Studios', 'Projects', 'Library']);
-      expect(AppShell.tabIndexFor('/chat'), 0);
-      expect(AppShell.tabIndexFor('/studios/music'), 1);
-      expect(AppShell.tabIndexFor('/library'), 3);
-      expect(AppShell.tabIndexFor('/settings'), -1);
     });
   });
 
@@ -85,19 +83,13 @@ void main() {
     });
   });
 
-  testWidgets('chat home greets the user and offers every Studio', (tester) async {
-    Studio? picked;
-    var more = false;
-    await tester.pumpWidget(_app(Scaffold(body: ChatHomeView(name: 'Affan', onStudio: (s) => picked = s, onMore: () => more = true))));
+  testWidgets('chat home is just a greeting: no Studio tiles', (tester) async {
+    await tester.pumpWidget(_app(const Scaffold(body: ChatHomeView(name: 'Affan'))));
     expect(find.text('Hi Affan'), findsOneWidget);
     expect(find.text('What would you like to create today?'), findsOneWidget);
-    for (final label in ['Video', 'Music', '3D', 'Image', 'Code', 'Voice', 'Research', 'More']) {
-      expect(find.text(label), findsOneWidget);
+    for (final label in ['Video', 'Music', '3D', 'Image', 'More']) {
+      expect(find.text(label), findsNothing);
     }
-    await tester.tap(find.text('Code'));
-    expect(picked?.id, 'code');
-    await tester.tap(find.text('More'));
-    expect(more, isTrue);
   });
 
   testWidgets('welcome screen offers Get Started and Log in', (tester) async {

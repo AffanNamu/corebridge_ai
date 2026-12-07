@@ -357,6 +357,13 @@ tiers and scale-to-zero endpoints. Phase 5 engines cost per use and need your ap
 | **1.3** | **Onboarding and login** redesigned to the mockups (the auth logic is unchanged). | Auth flow test passes |
 | **1.4** | **Studios hub**: tiles for Code, Research, Image, Voice, Music, Video and 3D. Each tile shows **Available**, **Preview** or **Coming soon** honestly from the engine registry. Code opens the existing repo agent; Research opens chat in Research mode with ARO Verified on. | Each tile opens something real or says why not |
 
+**Clean-up (2026-12-07): chat first.** The app has no bottom bar and no Studio tiles on the chat home: everything
+starts in chat. Ask for a picture, a song, a 3D model, a video or code, and the finished result shows inside the chat
+(preview, **Download**, Open) and is kept in its Studio and the Library (`widgets/chat_result.dart`). The menu keeps
+Chat, Studios (folded until tapped), Projects, Library and the rest. Code Studio is **New workspace** plus recent chats; the
+repository is picked at the top of the code chat like the model (`widgets/repo_picker.dart`), and "No repository" works
+with tools only. GitHub is connected from that picker (`/code/connect`).
+
 ### Phase 2 — Shared data foundation (free)
 
 **Progress:** 2.1–2.4 done and deployed: migration `20261201000000_aro_projects_assets` (live), the `aro-assets` function (live) and the private `aro-assets` bucket.
