@@ -8,7 +8,7 @@
 // Without SANDBOX_URL the agent's sandbox tools are not offered.
 
 export interface SandboxInput {
-  mode: 'repo' | 'python' | 'browser' | 'video' | 'blender';
+  mode: 'repo' | 'python' | 'browser' | 'video' | 'blender' | 'join_video';
   repo_url?: string;
   files?: Record<string, string | null>;
   command?: string;
@@ -36,6 +36,14 @@ export interface SandboxInput {
   format_upload_urls?: Record<string, string>;
   /** Blender: convert this GLB (a signed download link) instead of running a script. */
   source_url?: string;
+  /** Blender animation (ARO Animation): a preview sheet (`preview`, uploaded to poster_upload_url) or frames start..end
+   *  rendered with EEVEE and encoded to an MP4 segment (upload_url). */
+  animation?: {
+    frames: number; fps: 24 | 25 | 30; width: number; height: number; samples: number;
+    preview?: boolean; start?: number; end?: number;
+  };
+  /** join_video: MP4 segments (signed download links, in order) joined without re-encoding. */
+  segment_urls?: string[];
   quality?: 'draft' | 'standard' | 'high';
   fps?: 24 | 25 | 30 | 60;
 }
@@ -50,6 +58,11 @@ export interface SandboxResult {
   screenshots?: { path: string; view: string; jpeg: string }[];
   /** Videos: what was rendered and uploaded. */
   video?: { seconds: number; width: number; height: number; bytes: number; fps: number; poster: boolean; fonts?: string[] };
+  /** Blender animation: a preview's facts, or the frames a segment holds (`first`..`last`). */
+  animation?: {
+    frames: number; fps: number; width: number; height: number; moving?: boolean; camera?: boolean; preview?: boolean; objects?: number;
+    preview_frames?: number[]; first?: number; last?: number; bytes?: number; seconds_per_frame?: number; version?: string;
+  };
   /** Cloud Blender: what was built and uploaded (GLB, and a PNG preview when `poster`). */
   blender?: {
     objects: number; vertices: number; faces: number; size_m?: number[]; bytes: number; poster: boolean; views?: boolean; version: string;

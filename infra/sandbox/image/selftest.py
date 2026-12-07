@@ -21,7 +21,8 @@ EXT = {"video/mp4": "mp4", "image/jpeg": "jpg", "model/gltf-binary": "glb", "ima
 
 def fake_put(url, path, content_type):
     # Named after the link: .../views gives selftest-views.png
-    shutil.copy(path, f"{OUT}/selftest{'-views' if url.endswith('/views') else ''}{'-converted' if '/convert/' in url else ''}.{EXT.get(content_type, 'bin')}")
+    anim = f"-anim-{url.rsplit('/', 1)[-1]}" if "/anim/" in url else ""
+    shutil.copy(path, f"{OUT}/selftest{'-views' if url.endswith('/views') else ''}{'-converted' if '/convert/' in url else ''}{anim}.{EXT.get(content_type, 'bin')}")
     uploads.append(content_type)
 
 
@@ -97,5 +98,45 @@ problems += [
     *([f"conversion uploads {uploads}"] if uploads != ["application/octet-stream"] else []),
     *(["the converted FBX is not binary FBX"] if uploads and open(f"{OUT}/selftest-converted.fbx", "rb").read(18) != b"Kaydara FBX Binary" else []),
     *([f"conversion stages {stages}"] if [s.get("stage") for s in stages] != ["setting up", "downloading", "converting", "uploading"] else []),
+]
+
+# ARO Animation: EEVEE on the CPU (Mesa llvmpipe on Xvfb). A spinning cube without a camera (ARO adds an orbit camera):
+# a preview sheet, frames 1-6 and 7-12 as two segments, then the segments joined into one MP4 with a poster.
+SPIN = """
+import bpy, math
+bpy.ops.mesh.primitive_cube_add(size=1, location=(0, 0, 0.5))
+cube = bpy.context.object
+cube.keyframe_insert("rotation_euler", frame=1)
+cube.rotation_euler = (0, 0, math.radians(90))
+cube.keyframe_insert("rotation_euler", frame=ARO_FRAMES)
+"""
+A = {"frames": 12, "fps": 24, "width": 720, "height": 720, "samples": 2}
+uploads.clear(); stages.clear()
+started = time.time()
+pv = handler.run_job({"mode": "blender", "code": SPIN, "animation": {**A, "preview": True},
+                      "poster_upload_url": "https://upload.invalid/anim/preview", "timeout_seconds": 240}, stages.append)
+s1 = handler.run_job({"mode": "blender", "code": SPIN, "animation": {**A, "start": 1, "end": 6},
+                      "upload_url": "https://upload.invalid/anim/s1", "timeout_seconds": 240})
+s2 = handler.run_job({"mode": "blender", "code": SPIN, "animation": {**A, "start": 7, "end": 12},
+                      "upload_url": "https://upload.invalid/anim/s2", "timeout_seconds": 240})
+handler._download = lambda url, dest, limit=0: shutil.copy(f"{OUT}/selftest-anim-{url.rsplit('/', 1)[-1]}.mp4", dest)
+jv = handler.run_job({"mode": "join_video", "segment_urls": ["https://download.invalid/s1", "https://download.invalid/s2"],
+                      "upload_url": "https://upload.invalid/anim/final", "poster_upload_url": "https://upload.invalid/anim/poster",
+                      "fps": 24, "timeout_seconds": 120})
+print(json.dumps({"preview": pv.get("animation"), "s1": s1.get("animation"), "s2": s2.get("animation"), "join": jv.get("video"),
+                  "seconds": round(time.time() - started, 1)}, indent=1))
+sheet = open(f"{OUT}/selftest-anim-preview.png", "rb").read(24) if os.path.isfile(f"{OUT}/selftest-anim-preview.png") else b""
+pa = pv.get("animation") or {}
+problems += [
+    *([f"the animation preview failed: {str(pv.get('error') or pv.get('output'))[-800:]}"] if pv.get("exit_code") != 0 or pv.get("error") else []),
+    *([f"preview facts {pa}"] if pa.get("moving") is not True or pa.get("camera") is not False or pa.get("preview_frames") != [1, 4, 8, 12] else []),
+    # Four 480x480 frames as one 960x960 sheet.
+    *(["no 960x960 preview sheet"] if sheet[:8] != b"\x89PNG\r\n\x1a\n" or sheet[16:24] != (960).to_bytes(4, "big") * 2 else []),
+    *([f"animation stages {stages}"] if [s.get("stage") for s in stages] != ["setting up", "building", "uploading"] else []),
+    *([f"segment 1 {s1.get('animation')} {str(s1.get('error') or s1.get('output'))[-500:]}"] if (s1.get("animation") or {}).get("last") != 6 else []),
+    *([f"segment 2 {s2.get('animation')} {str(s2.get('error') or s2.get('output'))[-500:]}"] if (s2.get("animation") or {}).get("last") != 12 else []),
+    *([f"the join failed: {jv.get('error') or str(jv.get('output'))[-500:]}"] if jv.get("exit_code") != 0 or jv.get("error") else []),
+    *([f"joined video {jv.get('video')}"] if (jv.get("video") or {}).get("seconds") != 0.5 or (jv.get("video") or {}).get("width") != 720
+      or not (jv.get("video") or {}).get("poster") else []),
 ]
 sys.exit("SELF-TEST FAILED: " + "; ".join(problems) if problems else 0)

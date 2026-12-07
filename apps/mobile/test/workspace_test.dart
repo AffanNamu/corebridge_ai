@@ -102,6 +102,13 @@ void main() {
     expect(find.text('Open Library'), findsOneWidget);
   });
 
+  testWidgets('a 3D animation renders in the background: the card says how long and where it lands', (tester) async {
+    await tester.pumpWidget(_host(WorkspaceTimelineTile(item: AgentTimelineItem(kind: 'job', text: 'Lighthouse at dusk', output: '13', at: DateTime(2026)))));
+    expect(find.text('Lighthouse at dusk'), findsOneWidget);
+    expect(find.textContaining('Rendering in the background (about 13 min)'), findsOneWidget);
+    expect(find.text('Open Library'), findsOneWidget);
+  });
+
   testWidgets('a picture shows its label (the four views of a Cloud Blender build)', (tester) async {
     await tester.pumpWidget(_host(WorkspaceTimelineTile(
         item: AgentTimelineItem(kind: 'image', text: 'Picture from cloud_blender', detail: 'Front, right, back and left', url: 'https://files.invalid/v.png', at: DateTime(2026)))));

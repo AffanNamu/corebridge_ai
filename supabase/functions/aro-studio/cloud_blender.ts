@@ -10,6 +10,15 @@ import type { ToolDefinition, ToolResult } from '../_shared/llm/tool_chat.ts';
 import { runSandbox, type SandboxDeps, sandboxConfigured, SandboxError, type SandboxOutcome, sandboxResult } from '../_shared/sandbox.ts';
 import type { StorageApi } from '../_shared/storage.ts';
 import { deliveredFiles, formatUploadUrls, MODEL_FORMATS, type ModelFormat, parseFormats, signFiles } from '../_shared/model_files.ts';
+import {
+  ANIMATION_SCRIPT_RULES,
+  animationSettings,
+  type AnimationSettings,
+  animationSpec,
+  estimateMinutes,
+  MAX_ANIMATION_SECONDS,
+  MIN_ANIMATION_SECONDS,
+} from '../_shared/animation.ts';
 
 export const CLOUD_BLENDER_TOOL: ToolDefinition = {
   name: 'cloud_blender',
@@ -37,6 +46,29 @@ export const CLOUD_BLENDER_TOOL: ToolDefinition = {
   },
 };
 
+export const CLOUD_ANIMATION_TOOL: ToolDefinition = {
+  name: 'cloud_blender_animation',
+  description:
+    "Make a 3D animated video (MP4) with Blender 4.2 and EEVEE in ARO's cloud. First call it WITHOUT render: the scene is " +
+    'built and four preview frames (start, a third, two thirds, end) are shown as one sheet; check them and fix the script. ' +
+    'Then call it again with render: true and the same script: every frame is rendered in the background (minutes) and ' +
+    'the video is saved to the user\'s Library. Script rules: ' + ANIMATION_SCRIPT_RULES.join(' '),
+  parameters: {
+    type: 'object',
+    properties: {
+      title: { type: 'string', description: 'A short name for the video, e.g. "Lighthouse at dusk".' },
+      script: { type: 'string', description: 'The bpy script that builds and animates the scene (frames 1 to ARO_FRAMES).' },
+      seconds: { type: 'integer', minimum: MIN_ANIMATION_SECONDS, maximum: MAX_ANIMATION_SECONDS, description: 'Length in seconds (default 8).' },
+      fps: { type: 'integer', enum: [24, 30], description: 'Frames per second (default 24).' },
+      aspect: { type: 'string', enum: ['16:9', '9:16', '1:1'], description: '16:9 (default), 9:16 vertical or 1:1 square. 1080p.' },
+      quality: { type: 'string', enum: ['standard', 'high'], description: 'standard (default) or high (about 70% slower).' },
+      render: { type: 'boolean', description: 'true: render the full video in the background (after a good preview).' },
+    },
+    required: ['title', 'script'],
+    additionalProperties: false,
+  },
+};
+
 export const CLOUD_BLENDER_RESULT_TOOL: ToolDefinition = {
   name: 'cloud_blender_result',
   description: 'Get the result of a cloud_blender build that was still running (you were given its job_id).',
@@ -58,6 +90,8 @@ export interface CloudBuild {
   title: string;
   /** Extra formats asked for (fbx, obj, stl). */
   formats?: ModelFormat[];
+  /** An animation preview (cloud_blender_animation), not a model. */
+  animation?: AnimationSettings;
 }
 
 export interface CloudContext {
@@ -109,7 +143,74 @@ export async function startBuild(args: Record<string, unknown>, ctx: CloudContex
 export async function collectBuild(args: Record<string, unknown>, ctx: CloudContext, pending: CloudBuild[]): Promise<BuildOutput> {
   const build = pending.find((b) => b.jobId === String(args.job_id ?? ''));
   if (!build) return { content: 'There is no cloud build with that job_id in this session.' };
-  return await finish(await sandboxResult(build.jobId, ctx.sandbox, waitMs(ctx)), build, ctx, pending);
+  const outcome = await sandboxResult(build.jobId, ctx.sandbox, waitMs(ctx));
+  return build.animation ? await finishPreview(outcome, build, ctx, pending) : await finish(outcome, build, ctx, pending);
+}
+
+const previewPath = (user: string, id: string) => `${user}/videos/previews/${id}.png`;
+
+/** cloud_blender_animation: a preview in this chat, or (render: true) the full video as a background job. */
+export async function startAnimation(args: Record<string, unknown>, ctx: CloudContext, pending: CloudBuild[]): Promise<BuildOutput> {
+  const title = String(args.title ?? '').replace(/\s+/g, ' ').trim().slice(0, 120) || '3D animation';
+  const script = String(args.script ?? '');
+  if (!script.trim()) return { content: 'Write the bpy script in "script".' };
+  if (script.length > MAX_SCRIPT_CHARS) return { content: 'The script is too long; keep it under 200,000 characters.' };
+  const settings = animationSettings(args);
+  if (args.render === true) {
+    const created = await ctx.db.rpc<{ plan?: { id: string; jobs?: { id: string }[] }; error?: string }>('aro_job_plan_create', {
+      p_user: ctx.user,
+      p_plan: {
+        title: `3D animation: ${title}`,
+        jobs: [{ engine: 'video.blender', title: `Render "${title}"`, input: { brief: title, title, script, ...settings, workspace_session: ctx.sessionId } }],
+      },
+      p_approve: true,
+    });
+    if (!created?.plan) return { content: `The render could not start: ${created?.error ?? 'unknown error'}. Tell the user.` };
+    const minutes = estimateMinutes(settings);
+    ctx.send({ type: 'job', engine: 'video.blender', plan_id: created.plan.id, job_id: created.plan.jobs?.[0]?.id ?? null, title, minutes });
+    return {
+      content: `Rendering "${title}" in the background: ${animationSpec(settings).frames} frames, ${settings.seconds}s ${settings.aspect}, ` +
+        `about ${minutes} minutes. The MP4 will be saved to the user's Library (Videos) and the job shows its progress. ` +
+        'Tell the user; they can keep working or leave the app.',
+    };
+  }
+  const id = `blender-${crypto.randomUUID()}`;
+  const outcome = await runSandbox({
+    mode: 'blender', code: script, timeout_seconds: 300,
+    animation: { ...animationSpec(settings), preview: true },
+    poster_upload_url: await ctx.storage.signedUploadUrl('aro-assets', previewPath(ctx.user, id)),
+  }, ctx.sandbox, waitMs(ctx));
+  return await finishPreview(outcome, { jobId: outcome.jobId, id, title, animation: settings }, ctx, pending);
+}
+
+async function finishPreview(outcome: SandboxOutcome, build: CloudBuild, ctx: CloudContext, pending: CloudBuild[]): Promise<BuildOutput> {
+  if (outcome.state === 'running') {
+    if (!pending.some((b) => b.jobId === build.jobId)) pending.push(build);
+    return {
+      content: `Still building the preview in the cloud${outcome.queued ? ' (waiting for a free machine)' : ''}. ` +
+        `Call cloud_blender_result with job_id "${build.jobId}" in a moment.`,
+    };
+  }
+  const at = pending.findIndex((b) => b.jobId === build.jobId);
+  if (at >= 0) pending.splice(at, 1);
+  const r = outcome.result;
+  if (r.exit_code !== 0 || !r.animation) {
+    throw new SandboxError(`The animation preview failed. Fix the script and try again.\n${String(r.output ?? '').slice(-3_000)}`);
+  }
+  const a = r.animation;
+  const path = previewPath(ctx.user, build.id);
+  ctx.send({ type: 'image', tool: 'cloud_blender_animation', label: 'Preview: start, a third, two thirds, end', url: await ctx.storage.signedDownloadUrl('aro-assets', path, 7 * 24 * 3600) });
+  const images = ctx.vision ? await readPictures(ctx, [path]) : [];
+  const settings = build.animation!;
+  return {
+    content: `Preview of "${build.title}": ${a.objects ?? '?'} object(s); frames ${(a.preview_frames ?? []).join(', ')} of ${a.frames} were ` +
+      'shown to the user as a 2x2 sheet (top row: start, a third; bottom row: two thirds, end). ' +
+      (a.moving ? 'Things move between frames. ' : 'Nothing moves between the first and last frame: animate the camera or objects. ') +
+      (a.camera ? '' : 'The script made no camera, so ARO adds a slow orbit. ') +
+      `When it looks right, call cloud_blender_animation again with render: true and the same script (about ${estimateMinutes(settings)} minutes for ` +
+      `${settings.seconds}s at ${settings.fps} fps, ${settings.aspect}).`,
+    ...(images.length ? { images } : {}),
+  };
 }
 
 async function finish(outcome: SandboxOutcome, build: CloudBuild, ctx: CloudContext, pending: CloudBuild[]): Promise<BuildOutput> {

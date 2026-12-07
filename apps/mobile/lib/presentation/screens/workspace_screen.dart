@@ -531,6 +531,10 @@ class _WorkspaceScreenState extends ConsumerState<WorkspaceScreen> {
               final formats = ['GLB', for (final f in (e.data['files'] as List? ?? const [])) if (f is Map) '${f['label'] ?? f['format']}'];
               _timeline.add(AgentTimelineItem(
                   kind: 'model', text: e.data['title'] as String? ?? '3D model', detail: e.data['asset_id'] as String?, output: formats.join(', '), at: at));
+            case 'job':
+              // A 3D animation renders in the background (ARO Animation) and lands in the Library as a video.
+              _timeline.add(AgentTimelineItem(
+                  kind: 'job', text: e.data['title'] as String? ?? '3D animation', detail: e.data['job_id'] as String?, output: '${e.data['minutes'] ?? ''}', at: at));
             case 'confirm':
               _confirm = e.data;
             case 'error':
@@ -729,6 +733,23 @@ class WorkspaceTimelineTile extends StatelessWidget {
               leading: Icon(Icons.view_in_ar_rounded, color: AppColors.accent),
               title: Text(item.text),
               subtitle: Text('Saved to your Library (${item.output ?? 'GLB'})', style: TextStyle(color: AppColors.textSecondary, fontSize: 12)),
+              trailing: TextButton(onPressed: () => context.push('/library'), child: const Text('Open Library')),
+            ),
+          ),
+        );
+      case 'job':
+        final minutes = int.tryParse(item.output ?? '');
+        return Padding(
+          padding: const EdgeInsets.only(bottom: 10),
+          child: Material(
+            color: AppColors.surface,
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(AppRadii.md), side: BorderSide(color: AppColors.border)),
+            child: ListTile(
+              leading: Icon(Icons.movie_creation_outlined, color: AppColors.accent),
+              title: Text(item.text),
+              subtitle: Text(
+                  'Rendering in the background${minutes != null ? ' (about $minutes min)' : ''}. The video will be in your Library; you can leave the app.',
+                  style: TextStyle(color: AppColors.textSecondary, fontSize: 12)),
               trailing: TextButton(onPressed: () => context.push('/library'), child: const Text('Open Library')),
             ),
           ),

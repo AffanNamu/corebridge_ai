@@ -651,9 +651,13 @@ if a.get("source"):
         print("ARO: the model could not be opened.")
         sys.exit(5)
 if a.get("script"):
+    import random
+    random.seed(0)  # an animation is rendered in chunks, each in its own Blender: every chunk must build the same scene
+    anim = a.get("anim") or {}
     try:
         with open(a["script"], encoding="utf-8") as f:
-            exec(compile(f.read(), "scene.py", "exec"), {"__name__": "__main__", "bpy": bpy})
+            exec(compile(f.read(), "scene.py", "exec"), {"__name__": "__main__", "bpy": bpy,
+                 "ARO_FRAMES": int(anim.get("frames", 250)), "ARO_FPS": int(anim.get("fps", 24))})
     except SystemExit:
         raise
     except Exception:
@@ -665,6 +669,10 @@ solids = [o for o in scene.objects if o.type in ("MESH", "CURVE", "SURFACE", "ME
 if not solids:
     print("ARO: the script made no objects to export.")
     sys.exit(3)
+if a.get("anim"):
+    with open(a["anim_script"], encoding="utf-8") as f:
+        exec(compile(f.read(), "aro_animation.py", "exec"))
+    sys.exit(0)
 if a.get("glb"):
     bpy.ops.export_scene.gltf(filepath=a["glb"], export_format="GLB", export_apply=True)
 
@@ -812,6 +820,109 @@ print("ARO: exported", json.dumps(facts))
 """
 
 
+# Animations (ARO Animation): renders with EEVEE (software OpenGL through Xvfb on the CPU worker). Either a preview (four
+# frames at the start, a third, two thirds and the end, as one 2x2 sheet) or a range of frames, stopping before
+# `deadline` so the frames done so far can still be encoded and uploaded; the caller asks for the rest in another job.
+ANIMATION_SCRIPT = r"""
+import time
+import numpy as np
+an = a["anim"]
+total, fps = max(1, int(an["frames"])), int(an.get("fps", 24))
+scene.render.fps, scene.render.fps_base = fps, 1.0
+scene.frame_start, scene.frame_end = 1, total
+pts = [o.matrix_world @ Vector(c) for o in solids for c in o.bound_box]
+lo = Vector((min(p.x for p in pts), min(p.y for p in pts), min(p.z for p in pts)))
+hi = Vector((max(p.x for p in pts), max(p.y for p in pts), max(p.z for p in pts)))
+center, size = (lo + hi) / 2, max((hi - lo).length, 0.01)
+made_camera = scene.camera is None
+if made_camera:
+    # No camera in the script: a slow quarter turn around the scene, so a still scene still makes a video.
+    import math
+    rig = bpy.data.objects.new("ARO orbit", None)
+    scene.collection.objects.link(rig)
+    rig.location = center
+    cam = bpy.data.objects.new("ARO camera", bpy.data.cameras.new("ARO camera"))
+    scene.collection.objects.link(cam)
+    cam.parent = rig
+    cam.location = Vector((1.0, -1.25, 0.6)).normalized() * size * 1.6
+    cam.rotation_euler = (-cam.location).to_track_quat("-Z", "Y").to_euler()
+    cam.data.clip_end = size * 20
+    scene.camera = cam
+    rig.rotation_euler = (0, 0, 0)
+    rig.keyframe_insert("rotation_euler", frame=1)
+    rig.rotation_euler = (0, 0, math.radians(90))
+    rig.keyframe_insert("rotation_euler", frame=total)
+    for fc in rig.animation_data.action.fcurves:
+        for k in fc.keyframe_points:
+            k.interpolation = "BEZIER"
+if not any(o.type == "LIGHT" for o in scene.objects):
+    sun = bpy.data.objects.new("ARO sun", bpy.data.lights.new("ARO sun", "SUN"))
+    sun.data.energy = 3.0
+    sun.rotation_euler = (0.75, 0.15, 0.6)
+    scene.collection.objects.link(sun)
+if scene.world is None:
+    scene.world = bpy.data.worlds.new("World")
+    scene.world.use_nodes = True
+    scene.world.node_tree.nodes["Background"].inputs[0].default_value = (0.32, 0.34, 0.38, 1.0)
+
+def poses(frame):
+    scene.frame_set(frame)
+    return [tuple(round(v, 4) for row in o.matrix_world for v in row) for o in scene.objects]
+keyframes = [1, max(1, round(total / 3)), max(1, round(2 * total / 3)), total]
+moving = len({tuple(poses(f)) for f in keyframes}) > 1 or any(
+    getattr(d, "animation_data", None) is not None and d.animation_data.action is not None
+    for d in [*bpy.data.materials, *bpy.data.lights, *bpy.data.worlds, *bpy.data.shape_keys, *bpy.data.node_groups]) or any(
+    m.type in ("WAVE", "OCEAN") for o in scene.objects for m in getattr(o, "modifiers", []))
+
+scene.render.engine = "BLENDER_EEVEE_NEXT"
+scene.eevee.taa_render_samples = int(an.get("samples", 8))
+scene.render.resolution_percentage = 100
+scene.render.image_settings.file_format = "PNG"
+scene.render.image_settings.color_mode = "RGB"
+w, h = int(an["width"]), int(an["height"])
+facts = {"frames": total, "fps": fps, "moving": bool(moving), "camera": not made_camera, "objects": len(solids)}
+if an.get("preview"):
+    # Four small frames as a 2x2 sheet: start and a third (top row), two thirds and the end (bottom row).
+    tw = 480
+    th = max(2, round(tw * h / w / 2) * 2)
+    scene.render.resolution_x, scene.render.resolution_y = tw, th
+    tiles, times = [], []
+    for f in keyframes:
+        scene.frame_set(f)
+        scene.render.filepath = f"{a['png']}.{f}.png"
+        t = time.time()
+        bpy.ops.render.render(write_still=True)
+        times.append(time.time() - t)
+        img = bpy.data.images.load(scene.render.filepath)
+        px = np.empty(tw * th * 4, dtype=np.float32)
+        img.pixels.foreach_get(px)
+        tiles.append(px.reshape(th, tw, 4))
+    sheet = np.vstack([np.hstack([tiles[2], tiles[3]]), np.hstack([tiles[0], tiles[1]])])  # rows are stored bottom-up
+    out = bpy.data.images.new("ARO preview sheet", tw * 2, th * 2, alpha=True)
+    out.pixels.foreach_set(sheet.ravel())
+    out.filepath_raw, out.file_format = a["png"], "PNG"
+    out.save()
+    facts.update({"preview_frames": keyframes, "seconds_per_small_frame": round(sum(times[1:]) / max(1, len(times) - 1), 2)})
+else:
+    scene.render.resolution_x, scene.render.resolution_y = w, h
+    first, last = max(1, int(an["start"])), min(total, int(an["end"]))
+    deadline, took, done = float(an["deadline"]), 0.0, first - 1
+    for f in range(first, last + 1):
+        if f > first and time.time() + took * 1.15 > deadline:
+            break
+        t = time.time()
+        scene.frame_set(f)
+        scene.render.filepath = os.path.join(a["frames_dir"], f"{f:05d}.png")
+        bpy.ops.render.render(write_still=True)
+        took = time.time() - t
+        done = f
+        print(f"ARO frame {f} {took:.1f}s", flush=True)
+    facts.update({"first": first, "last": done, "seconds_per_frame": round(took, 2)})
+with open(a["facts"], "w") as fh:
+    json.dump(facts, fh)
+print("ARO: animation", json.dumps(facts))
+"""
+
 # Extra formats a Blender job can deliver: file in the job folder → (what is uploaded, content type).
 MODEL_FORMATS = {
     "fbx": ("out/model.fbx", "application/octet-stream"),  # Unity, Unreal, most game engines
@@ -901,6 +1012,142 @@ def render_blender(inp: dict, work: str, timeout: int, progress=None) -> dict:
                         "version": BLENDER_VERSION}}
 
 
+ANIMATION_SIZES = {(1920, 1080), (1080, 1920), (1080, 1080), (1280, 720), (720, 1280), (720, 720)}
+MAX_ANIMATION_FRAMES = 60 * 30
+
+
+def _blender_cmd(project: str, args: dict, display: bool) -> list:
+    cmd = [f"{BLENDER_DIR}/blender", "-b", "--factory-startup", "-noaudio", "--python-exit-code", "4",
+           "--python", f"{project}/aro_wrapper.py", "--", json.dumps(args)]
+    # EEVEE draws with OpenGL: on the CPU worker that is Mesa's llvmpipe on a virtual display.
+    if display and shutil.which("xvfb-run"):
+        return ["xvfb-run", "-a", "-s", "-screen 0 1280x720x24 -nolisten tcp", *cmd]
+    return cmd
+
+
+def render_animation(inp: dict, work: str, timeout: int, progress=None) -> dict:
+    """A bpy scene rendered with EEVEE: `animation.preview` gives a 2x2 sheet of four frames (poster_upload_url);
+    otherwise frames start..end are rendered until the time runs out and encoded to an MP4 segment (upload_url).
+    The result says which frames were done, so the caller can ask for the rest in another job."""
+    started = time.time()
+    code = str(inp.get("code") or "")
+    an = inp.get("animation") if isinstance(inp.get("animation"), dict) else {}
+    if not code.strip() or len(code.encode("utf-8")) > MAX_SCRIPT_BYTES:
+        return {"error": "The Blender script is missing or too large."}
+    try:
+        frames, fps = int(an.get("frames")), int(an.get("fps", 24))
+        width, height, samples = int(an.get("width", 1920)), int(an.get("height", 1080)), int(an.get("samples", 8))
+    except (TypeError, ValueError):
+        return {"error": "The animation settings are not valid."}
+    if not (1 <= frames <= MAX_ANIMATION_FRAMES) or fps not in (24, 25, 30) or (width, height) not in ANIMATION_SIZES \
+            or not (1 <= samples <= 64):
+        return {"error": "The animation settings are not valid."}
+    preview = bool(an.get("preview"))
+    link = str(inp.get("poster_upload_url" if preview else "upload_url") or "")
+    if not link.startswith("https://"):
+        return {"error": "No upload link for the animation."}
+    project = f"{work}/blender"
+    os.makedirs(f"{project}/frames")
+    with open(f"{project}/scene.py", "w", encoding="utf-8") as f:
+        f.write(code)
+    with open(f"{project}/aro_wrapper.py", "w", encoding="utf-8") as f:
+        f.write(BLENDER_WRAPPER)
+    with open(f"{project}/aro_animation.py", "w", encoding="utf-8") as f:
+        f.write(ANIMATION_SCRIPT)
+    first = max(1, int(an.get("start") or 1))
+    last = min(frames, int(an.get("end") or frames))
+    # Stop rendering early enough to encode and upload what was done.
+    reserve = 25 + (last - first + 1) * 0.15
+    anim = {"frames": frames, "fps": fps, "width": width, "height": height, "samples": samples, "preview": preview,
+            "start": first, "end": last, "deadline": started + timeout - reserve}
+    args = {"script": f"{project}/scene.py", "facts": f"{project}/facts.json", "anim": anim,
+            "png": f"{project}/preview.png", "frames_dir": f"{project}/frames", "anim_script": f"{project}/aro_animation.py"}
+    subprocess.run(["chown", "-R", f"{USER}:{USER}", work], check=True)
+    _stage(progress, "building" if preview else "rendering")
+    r = _run(_blender_cmd(project, args, True), project, max(30, int(timeout - (time.time() - started) - 10)),
+             {"BLENDER_USER_CONFIG": f"{project}/.config", "BLENDER_USER_SCRIPTS": f"{project}/.scripts"})
+    try:
+        with open(args["facts"], encoding="utf-8") as f:
+            facts = json.load(f)
+    except (OSError, ValueError):
+        facts = {}
+    if preview:
+        if r["exit_code"] != 0 or not os.path.isfile(args["png"]):
+            why = {2: "The script stopped with an error.", 3: "The script made no objects.", 124: "Blender took too long."}
+            return {**r, "exit_code": r["exit_code"] or 1, "output": f"{why.get(r['exit_code'], 'Blender did not finish.')}\n{r['output']}"}
+        _stage(progress, "uploading")
+        _put(link, args["png"], "image/png")
+        return {**r, "output": _clip(f"Previewed frames {facts.get('preview_frames')}.\n{r['output']}"),
+                "animation": {**facts, "preview": True, "width": width, "height": height, "version": BLENDER_VERSION}}
+    if r["exit_code"] in (2, 3):
+        why = "The script stopped with an error." if r["exit_code"] == 2 else "The script made no objects."
+        return {**r, "output": f"{why}\n{r['output']}"}
+    # The frames on disk in order from `first` (Blender may have been stopped by the time limit after some frames).
+    done = first - 1
+    while os.path.isfile(f"{project}/frames/{done + 1:05d}.png") and done < last:
+        done += 1
+    if done < first:
+        return {**r, "exit_code": r["exit_code"] or 1, "output": f"No frames were rendered.\n{r['output']}"}
+    _stage(progress, "encoding")
+    seg = f"{project}/segment.mp4"
+    enc = _run(["ffmpeg", "-v", "error", "-y", "-framerate", str(fps), "-start_number", str(first),
+                "-i", f"{project}/frames/%05d.png", "-frames:v", str(done - first + 1), "-c:v", "libx264", "-preset", "medium",
+                "-crf", "20", "-maxrate", "12M", "-bufsize", "24M", "-pix_fmt", "yuv420p", "-g", str(fps * 2), "-r", str(fps),
+                "-movflags", "+faststart", seg], project, 120)
+    if enc["exit_code"] != 0 or not os.path.isfile(seg):
+        return {**enc, "exit_code": enc["exit_code"] or 1, "output": f"The frames could not be encoded.\n{enc['output']}"}
+    size = os.path.getsize(seg)
+    if size > MAX_VIDEO_BYTES:
+        return {**r, "exit_code": 1, "output": "The video segment is larger than 50 MB."}
+    _stage(progress, "uploading")
+    _put(link, seg, "video/mp4")
+    return {**r, "exit_code": 0, "output": _clip(f"Rendered frames {first}-{done} of {frames} ({size} bytes).\n{r['output']}"),
+            "animation": {"first": first, "last": done, "frames": frames, "fps": fps, "width": width, "height": height,
+                          "bytes": size, "seconds_per_frame": facts.get("seconds_per_frame"), "moving": facts.get("moving"),
+                          "version": BLENDER_VERSION}}
+
+
+def join_video(inp: dict, work: str, timeout: int, progress=None) -> dict:
+    """Joins MP4 segments made with the same settings (no re-encoding) into one video, with a poster."""
+    urls = inp.get("segment_urls") if isinstance(inp.get("segment_urls"), list) else []
+    if not urls or len(urls) > 200 or not all(isinstance(u, str) and u.startswith("https://") for u in urls):
+        return {"error": "No video segments to join."}
+    if not str(inp.get("upload_url") or "").startswith("https://"):
+        return {"error": "No upload link for the video."}
+    project = f"{work}/join"
+    os.makedirs(project)
+    _stage(progress, "downloading")
+    for i, url in enumerate(urls):
+        try:
+            _download(url, f"{project}/{i:04d}.mp4", limit=MAX_VIDEO_BYTES)
+        except Exception as e:  # noqa: BLE001
+            return {"error": f"Segment {i + 1} could not be downloaded ({type(e).__name__})."}
+    with open(f"{project}/list.txt", "w") as f:
+        f.write("".join(f"file '{i:04d}.mp4'\n" for i in range(len(urls))))
+    subprocess.run(["chown", "-R", f"{USER}:{USER}", work], check=True)
+    _stage(progress, "joining")
+    out = f"{project}/out.mp4"
+    r = _run(["ffmpeg", "-v", "error", "-y", "-f", "concat", "-safe", "0", "-i", "list.txt", "-c", "copy",
+              "-movflags", "+faststart", "out.mp4"], project, max(30, timeout - 30))
+    if r["exit_code"] != 0 or not os.path.isfile(out):
+        return {**r, "exit_code": r["exit_code"] or 1, "output": f"The segments could not be joined.\n{r['output']}"}
+    size = os.path.getsize(out)
+    if size > MAX_VIDEO_BYTES:
+        return {**r, "exit_code": 1, "output": "The video is larger than 50 MB."}
+    facts = _probe(out)
+    _stage(progress, "uploading")
+    _put(inp["upload_url"], out, "video/mp4")
+    poster = False
+    if str(inp.get("poster_upload_url") or "").startswith("https://"):
+        at = min(max(0.5, facts["seconds"] * 0.15), max(0.0, facts["seconds"] - 0.1))
+        p = _run(["ffmpeg", "-v", "error", "-y", "-ss", str(at), "-i", "out.mp4", "-frames:v", "1", "-q:v", "3", "poster.jpg"], project, 60)
+        if p["exit_code"] == 0 and os.path.isfile(f"{project}/poster.jpg"):
+            _put(inp["poster_upload_url"], f"{project}/poster.jpg", "image/jpeg")
+            poster = True
+    return {**r, "output": f"Joined {len(urls)} segments: {facts['seconds']}s at {facts['width']}x{facts['height']} ({size} bytes).",
+            "video": {**facts, "bytes": size, "fps": int(inp.get("fps") or 0) or None, "poster": poster}}
+
+
 def _stage(progress, stage: str) -> None:
     """Tell the caller what the render is doing (shown live in the app). Best effort: never fails the job."""
     if progress:
@@ -912,7 +1159,7 @@ def _stage(progress, stage: str) -> None:
 
 def run_job(inp: dict, progress=None) -> dict:
     mode = inp.get("mode", "repo")
-    timeout = max(10, min(int(inp.get("timeout_seconds") or 120), 540 if mode in ("browser", "video", "blender") else 300))
+    timeout = max(10, min(int(inp.get("timeout_seconds") or 120), 540 if mode in ("browser", "video", "blender", "join_video") else 300))
     work = tempfile.mkdtemp(prefix="job-")
     try:
         setup = []
@@ -930,9 +1177,13 @@ def run_job(inp: dict, progress=None) -> dict:
         if mode == "blender":
             started = time.time()
             _stage(progress, "setting up")
-            setup.append(_install(["blender"]))
+            setup.append(_install(["blender"] + (["ffmpeg"] if inp.get("animation") else [])))
             left = max(30, int(timeout - (time.time() - started)))
-            return {**render_blender(inp, work, left, progress), "setup": ", ".join(s for s in setup if s)}
+            render = render_animation if isinstance(inp.get("animation"), dict) else render_blender
+            return {**render(inp, work, left, progress), "setup": ", ".join(s for s in setup if s)}
+        if mode == "join_video":
+            setup.append(_install(["ffmpeg"]))
+            return {**join_video(inp, work, timeout, progress), "setup": ", ".join(s for s in setup if s)}
         if mode == "python":
             code = str(inp.get("code") or "")
             if not code.strip():

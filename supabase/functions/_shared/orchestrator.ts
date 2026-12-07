@@ -34,6 +34,7 @@ export interface OrchestratorReply {
 
 import { releaseKit } from './kits.ts';
 import { lengthFromText } from '../aro-jobs/model3d_engine.ts';
+import { animationSettings, estimateMinutes } from './animation.ts';
 
 /** The chat block the app shows as a plan card. */
 export const PLAN_BLOCK = /```aro-plan\s*\n[\s\S]*?```/g;
@@ -60,6 +61,16 @@ const RESEARCH = new RegExp(
 const IDEA = /\b(should i (build|make|start|launch|create)|is (this|it|my idea) a good (idea|business)|validate my (\w+ )?idea|is there a market for|worth building|good business idea|check my idea)\b/i;
 const SONG = /\b(make|create|compose|produce|generate|record)\b[^.?!\n]{0,40}\b(song|track|beat|nasheed|anthem|jingle)\b/i;
 const VIDEO = /\b(make|create|produce|generate|shoot|edit|render|animate)\b[^.?!\n]{0,40}\b(video|film|movie|animation|commercial|music video|short|explainer|promo|reel)\b/i;
+/** A 3D animated video ("a 3D animation of a rocket launch", "Blender animation of …", "3D flythrough of a house"). */
+const ANIMATION_3D = new RegExp(
+  [
+    String.raw`\b(make|create|produce|generate|render|animate|build|design|give me|i want|i need)\b[^.?!\n]{0,60}\b(3d|3-d|three[- ]d|blender|eevee|cgi)\b[^.?!\n]{0,40}\b(animation|animated|video|film|clip|scene|fly[- ]?through|turntable|shot)\b`,
+    String.raw`\b(3d|3-d|three[- ]d|blender|eevee|cgi)\s+(animation|animated video|video|film|clip|fly[- ]?through|turntable)\b`,
+  ].join('|'),
+  'i',
+);
+/** People and characters are never modelled by ARO's 3D tools (said on the plan). */
+const PEOPLE = /\b(people|person|man|woman|men|women|boy|girl|child|kids?|human|character|avatar|face|dancer|actor|mascot)\b/i;
 /** Only the script was asked for: write it, don't render. */
 const SCRIPT_ONLY = /\b(script|screenplay|storyboard|shot list)\b/i;
 /** Real footage, actors or narration: not part of ARO Video 1.0 yet (said on the plan). */
@@ -127,7 +138,7 @@ export function propose3d(text: string, hasPhoto: boolean): PlanProposal | Orche
 }
 
 /** The plan for a request, or null when chat should simply answer it. */
-export function proposePlan(text: string): PlanProposal | null {
+export function proposePlan(text: string, opts: { animation3d?: boolean } = {}): PlanProposal | null {
   const t = text.trim();
   if (t.length < 12 || t.length > 4_000) return null;
   // "Should I build…?" is a question, but one worth a researched answer.
@@ -150,6 +161,20 @@ export function proposePlan(text: string): PlanProposal | null {
       notes: [],
       jobs: [{ engine: 'text.document', title: 'Write the video script', input: { brief: t, kind: 'script' } }],
       intro: "I'll write the script and shot list in the background. Here's the plan:",
+    };
+  }
+  if (opts.animation3d && ANIMATION_3D.test(t) && !SCRIPT_ONLY.test(t)) {
+    const minutes = estimateMinutes(animationSettings({}, t));
+    return {
+      title: `3D animation: ${topic(t)}`,
+      summary: 'ARO Animation 1.0 designs the scene in Blender, checks four preview frames, renders every frame with EEVEE and saves the MP4 to your Library.',
+      notes: [
+        ...(PEOPLE.test(t) ? ['ARO Animation does not make people or characters: the video shows the places, objects and motion instead.'] : []),
+        'No sound yet. Up to 20 seconds; physics simulations (smoke, water splashes, cloth) are not available yet.',
+      ],
+      jobs: [{ engine: 'video.blender', title: 'Design and render the 3D animation', input: { brief: t } }],
+      intro: `On it: I'm building your 3D animation in Blender now. Rendering takes about ${minutes} minutes; you can keep chatting or leave the app, and it will be in your Library.`,
+      autoStart: true,
     };
   }
   if (VIDEO.test(t)) {

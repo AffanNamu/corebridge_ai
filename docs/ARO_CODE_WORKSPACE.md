@@ -105,6 +105,12 @@ with its GLB (the main file: the in-app viewer uses it) and, when asked, more fi
   only). Code: `supabase/functions/_shared/model_files.ts`, the `blender` mode in `infra/sandbox/handler.py`.
 - Off together with Cloud Blender (`ARO_CLOUD_BLENDER`); `model_convert` answers 503 while it is off.
 
+## 3D animations (cloud_blender_animation)
+
+When the user wants a 3D animated video, ARO uses `cloud_blender_animation`. It first previews four frames in the chat,
+fixes the scene, then renders the full MP4 as a background `video.blender` job (Blender EEVEE, 1080p, 2-20 s). The
+video lands in the Library. See `docs/ARO_ANIMATION.md`.
+
 ## ARO checks its own work (pictures for models that read images)
 
 Pictures from tools (a cloud build's preview and four views, a Blender viewport screenshot from the user's computer)

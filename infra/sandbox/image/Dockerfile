@@ -16,6 +16,7 @@
 #   * Noto fonts            fallback glyphs for other scripts (Arabic, Devanagari, CJK, ...) and emoji
 #   * Blender 4.2.23 LTS    /opt/blender (GPL, a separate program run headless), for ARO Code's Cloud Blender (mode "blender"),
 #                           checked against the pinned SHA-256 the handler also uses, plus the X/GL libraries it loads
+#   * Xvfb + Mesa (llvmpipe) a virtual display and software OpenGL, so Blender's EEVEE renders animations without a GPU
 FROM python:3.12-bookworm@sha256:d1f53c761efb83cc3c238a8ee02e85384c7482f2b282fcbc817e5a38e3d55cd7
 
 ARG NODE_VERSION=22.11.0
@@ -75,3 +76,9 @@ RUN set -eux; apt-get update; \
     done; test -n "$ok"; \
     mkdir -p /opt/blender; tar -xJf blender.tar.xz -C /opt/blender --strip-components=1; rm -f blender.tar.xz; \
     chmod -R a+rX /opt/blender; /opt/blender/blender -b --factory-startup --version | head -1
+
+# 3D animation (ARO Animation): EEVEE needs OpenGL. There is no GPU, so Mesa's software renderer (llvmpipe, all CPU
+# cores) draws into a virtual X display (Xvfb). Measured on 4 vCPUs: about 6 s a frame at 1920x1080 with 8 samples.
+RUN set -eux; apt-get update; \
+    apt-get install -y --no-install-recommends xvfb xauth libgl1-mesa-dri libegl-mesa0 libglx-mesa0; \
+    rm -rf /var/lib/apt/lists/*; xvfb-run --help >/dev/null

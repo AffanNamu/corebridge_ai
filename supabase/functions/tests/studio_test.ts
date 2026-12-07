@@ -199,6 +199,8 @@ function cloudSetup(opts: { slow?: () => boolean; fail?: boolean } = {}) {
       status: 'COMPLETED',
       output: opts.fail
         ? { exit_code: 2, timed_out: false, output: 'The script stopped with an error.\nNameError: name x is not defined', duration_ms: 500 }
+        : jobs.at(-1)?.animation
+        ? { exit_code: 0, timed_out: false, output: 'ok', duration_ms: 20_000, animation: { ...jobs.at(-1).animation, objects: 13, moving: true, camera: true, preview_frames: [1, 64, 128, 192] } }
         : { exit_code: 0, timed_out: false, output: 'ok', duration_ms: 3_400, blender: { objects: 5, vertices: 264, faces: 142, size_m: [1.2, 0.7, 0.775], bytes: 30_500, poster: true, views: true, version: '4.2.23', files: Object.fromEntries((jobs.at(-1)?.formats ?? []).map((f: string) => [f, 41_000])) } },
     });
   };
@@ -348,3 +350,33 @@ Deno.test({ name: 'cloud Blender: "for Unity" gets an FBX next to the GLB, liste
   assertEquals(files.meta.files.map((f: any) => f.format), ['fbx']);
 } });
 
+
+Deno.test({ name: 'cloud Blender animation: previews four frames in the chat, then renders the video as a background job', ...pg, fn: async () => {
+  const db = await testDb();
+  await db.sql(`update aro_engines set status = 'live' where id = 'video.blender'`);
+  const c = cloudSetup();
+  const { storage } = cloudStorage();
+  const SPIN = 'import bpy\nbpy.ops.mesh.primitive_cube_add()\nbpy.context.object.keyframe_insert("rotation_euler", frame=ARO_FRAMES)';
+  const model = scriptedModel([
+    { calls: [{ name: 'cloud_blender_animation', args: { title: 'Spinning logo', script: SPIN, aspect: '1:1' } }] },
+    { calls: [{ name: 'cloud_blender_animation', args: { title: 'Spinning logo', script: SPIN, aspect: '1:1', render: true } }] },
+    { text: 'Your animation is rendering.' },
+  ]);
+  const out = await callCloud(db, { message: 'Make a 3D animation of a spinning logo' }, model, c, storage);
+  // The preview: one sandbox job, four small frames of an 8 s, 24 fps square video.
+  assertEquals(c.jobs.length, 1);
+  assertEquals(c.jobs[0].animation, { frames: 192, fps: 24, width: 1080, height: 1080, samples: 8, preview: true });
+  assertMatch(c.jobs[0].poster_upload_url, /^https:\/\/upload\.example\/u1\/videos\/previews\/blender-[0-9a-f-]{36}\.png$/);
+  assert(out.some((e) => e.type === 'image' && e.tool === 'cloud_blender_animation' && /start, a third/.test(e.label)));
+  assertStringIncludes(JSON.stringify(model.seen[1].messages), 'render: true');
+  assertEquals(model.seen[1].messages.at(-1).content.filter((p: any) => p.type === 'image_url').length, 1, 'ARO sees the preview sheet');
+  // The render: a background job with the checked script, no more sandbox jobs from the chat.
+  const job = out.find((e) => e.type === 'job');
+  assertEquals([job.engine, job.title], ['video.blender', 'Spinning logo']);
+  assert(job.minutes >= 2);
+  const [row] = await db.sql<any>(`select engine, input from aro_jobs where id = '${job.job_id}'`);
+  assertEquals(row.engine, 'video.blender');
+  assertEquals([row.input.script, row.input.seconds, row.input.aspect], [SPIN, 8, '1:1']);
+  assertEquals(c.jobs.length, 1);
+  assertStringIncludes(model.seen[0].messages[0].content, 'cloud_blender_animation');
+} });

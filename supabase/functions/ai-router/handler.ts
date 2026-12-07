@@ -46,6 +46,7 @@ import { condenseConversation } from '../_shared/summary.ts';
 import { helpBlock, matchHelp, type Overview } from '../_shared/aro_help.ts';
 import { verificationMarkdown, verifyAnswer, worthVerifying } from '../_shared/verify.ts';
 import { planBlock, propose3d, proposePlan, stripPlanBlocks } from '../_shared/orchestrator.ts';
+import { cloudBlenderEnabled } from '../aro-studio/cloud_blender.ts';
 import { requestCountry, territoryProblem } from '../_shared/territory.ts';
 import { type StorageApi, storageFromEnv } from '../_shared/storage.ts';
 import { MAX_PHOTO_BYTES, sniffImage } from '../aro-jobs/model3d_engine.ts';
@@ -402,7 +403,7 @@ export async function handleRequest(req: Request, deps: RouterDeps): Promise<Res
   };
 
   // Orchestrator: requests that need background work get a plan to approve instead of an answer.
-  const proposal = aro && db && !strict && body.orchestrate !== false ? proposePlan(lastUserText) : null;
+  const proposal = aro && db && !strict && body.orchestrate !== false ? proposePlan(lastUserText, { animation3d: cloudBlenderEnabled(env) }) : null;
   if (proposal) {
     const created = await db!.rpc<{ plan?: { id: string }; error?: string }>('aro_job_plan_create', {
       p_user: user.uid,

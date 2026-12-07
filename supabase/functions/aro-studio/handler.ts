@@ -14,6 +14,7 @@
 //   status | text | tool {id, name, server, input} | tool_result {id, name, ok, output} | image {tool, url}
 //   | tools {servers: [{server, where, tools, ok, error?}]} | confirm {id, tool, server, summary, details[]}
 //   | model {title, asset_id, url}  (Cloud Blender saved a GLB to the Library; ARO_CLOUD_BLENDER=on)
+//   | job {engine, plan_id, job_id, title, minutes}  (a 3D animation is rendering in the background)
 //   | error | usage, then `state` (send it back next time) and `done` {status}:
 //   completed | paused | awaiting_confirmation | failed | error.
 //
@@ -36,7 +37,17 @@ import { type Endpoint, isProviderId, ProviderError } from '../_shared/llm/types
 import { McpError, McpRegistry, type McpTool, parseMcpServers } from '../_shared/mcp.ts';
 import { type StorageApi, storageFromEnv } from '../_shared/storage.ts';
 import { compactTranscript } from '../aro-agent/state.ts';
-import { CLOUD_BLENDER_RESULT_TOOL, CLOUD_BLENDER_TOOL, type CloudContext, cloudBlenderEnabled, collectBuild, MAX_CLOUD_BUILDS_PER_REQUEST, startBuild } from './cloud_blender.ts';
+import {
+  CLOUD_ANIMATION_TOOL,
+  CLOUD_BLENDER_RESULT_TOOL,
+  CLOUD_BLENDER_TOOL,
+  type CloudContext,
+  cloudBlenderEnabled,
+  collectBuild,
+  MAX_CLOUD_BUILDS_PER_REQUEST,
+  startAnimation,
+  startBuild,
+} from './cloud_blender.ts';
 import { createWorkspace, MAX_TRUSTED, parseWorkspace, type WorkspaceState } from './state.ts';
 
 export interface StudioDeps {
@@ -85,7 +96,12 @@ export function systemPrompt(tools: McpTool[], bridgeNames: string[], cloud = fa
         'Unreal, Godot) or "FBX", add formats ["fbx"]; for other 3D apps "obj"; for 3D printing "stl" (millimetres). ' +
         'ARO cannot make .blend, .max, .ma/.mb, USDZ or rigged or animated characters yet: say so plainly and offer FBX or ' +
         'GLB. Models already in the Library (for example from ARO 3D photos) can be turned into FBX, OBJ or STL with ' +
-        'Convert on the model in the Library.']
+        'Convert on the model in the Library.',
+        'Animations: when the user wants a 3D animated video (a product turntable, a flythrough, a logo reveal, a scene with ' +
+        'a camera move), use cloud_blender_animation: it renders an MP4 with Blender EEVEE at 1080p, 2 to 20 seconds. Call it ' +
+        'first without render to check the four preview frames, fix what is wrong, then call it with render: true and the same ' +
+        'script. The render takes minutes and runs in the background; the video appears in the Library. No sound, no physics ' +
+        'simulations, no people or characters.']
       : []),
     servers.length
       ? `Connected tools: ${list}.${bridgeNames.length ? ` Tools marked "on <computer>" run on the user's own computer (${bridgeNames.join(', ')}).` : ''}`
@@ -254,7 +270,7 @@ async function runStudioInner(
   const allTools = [...(run.mcp?.tools ?? []), ...(run.bridge?.tools ?? [])];
   const definitions = [
     ...(run.mcp?.definitions() ?? []), ...(run.bridge?.definitions() ?? []), ...(run.bridge?.tools.length ? [CHECK_CALL_TOOL] : []),
-    ...(run.cloud ? [CLOUD_BLENDER_TOOL, CLOUD_BLENDER_RESULT_TOOL] : []),
+    ...(run.cloud ? [CLOUD_BLENDER_TOOL, CLOUD_ANIMATION_TOOL, CLOUD_BLENDER_RESULT_TOOL] : []),
   ];
   const system = systemPrompt(allTools, run.bridge?.bridges.map((b) => b.name) ?? [], !!run.cloud, !!run.vision);
   let cloudBuilds = 0;
@@ -269,12 +285,14 @@ async function runStudioInner(
     send({ type: 'tool', id: call.id, name: call.name, server: tool?.server ?? null, input: clip(argsPreview(call.args, 600).join('\n'), 600) });
     let result: ToolResult;
     try {
-      if (run.cloud && (call.name === CLOUD_BLENDER_TOOL.name || call.name === CLOUD_BLENDER_RESULT_TOOL.name)) {
+      if (run.cloud && [CLOUD_BLENDER_TOOL.name, CLOUD_ANIMATION_TOOL.name, CLOUD_BLENDER_RESULT_TOOL.name].includes(call.name)) {
         state.cloudBuilds ??= [];
         const out = call.name === CLOUD_BLENDER_RESULT_TOOL.name
           ? await collectBuild(call.args, run.cloud, state.cloudBuilds)
           : ++cloudBuilds > MAX_CLOUD_BUILDS_PER_REQUEST
           ? { content: 'That is enough cloud builds for now. Show the user what you made and ask how to go on.' }
+          : call.name === CLOUD_ANIMATION_TOOL.name
+          ? await startAnimation(call.args, run.cloud, state.cloudBuilds)
           : await startBuild(call.args, run.cloud, state.cloudBuilds);
         result = { id: call.id, name: call.name, content: out.content, ...(out.images?.length ? { images: out.images } : {}) };
       } else if (call.name === CHECK_CALL_TOOL.name) {
