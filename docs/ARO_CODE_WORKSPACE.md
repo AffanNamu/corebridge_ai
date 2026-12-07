@@ -54,13 +54,33 @@ Program source: `tools/aro-bridge/aro-bridge.mjs` (Node 18+, no dependencies). T
 Other programs: `node aro-bridge.mjs add <name> -- <command> [args...]` (any stdio MCP server), or the ready-made
 `files <folder>` (the official filesystem server, limited to that folder).
 
+## Cloud Blender (no Blender on the user's computer)
+
+When `ARO_CLOUD_BLENDER=on` (and the sandbox is configured), the Workspace agent also gets `cloud_blender {title, script}`
+and `cloud_blender_result {job_id}`. The script runs in the sandbox (`infra/sandbox/handler.py`, mode `blender`):
+Blender 4.2.23 LTS headless, as the unprivileged `sandbox` user, starting from an empty scene. The handler's wrapper
+exports every object as one GLB and renders one preview (Cycles on CPU, 24 samples, 640 px, automatic camera and light).
+The GLB and preview go straight to storage through signed upload URLs (`aro-assets/<uid>/3d/blender-<uuid>/model.glb`
+and `thumbnail.png`, the same layout as ARO 3D) and are saved as a Library asset (kind `model3d`, source `agent`,
+meta `engine: cloud-blender`). The app shows the preview and a "Saved to your Library" card (SSE frame `model`).
+
+- No approval prompt: a cloud build only makes a new file in the user's Library.
+- At most 6 builds per request, 4 minutes each. A build that outlasts the request's time is kept in the session state
+  (`cloudBuilds`) and collected after "continue" with `cloud_blender_result`.
+- A failing script (exit 2) or an empty scene (exit 3) comes back to the model with the end of Blender's output, so it can fix it.
+- The sandbox image bakes Blender in (`infra/sandbox/image/Dockerfile`, checked against the pinned SHA-256);
+  an older image downloads it once per worker (checksum-verified). `selftest.py` builds a small table offline and checks
+  the GLB magic, the PNG and the stages.
+- Off by default. To turn it on: publish the new sandbox image, point the sandbox endpoint at it, then set
+  `ARO_CLOUD_BLENDER=on` in Supabase secrets. Cost: CPU sandbox time only (a simple model takes a few seconds).
+
 ## API
 
 `aro-bridge` (verify_jwt off): app actions `pair_start`, `list`, `revoke` (Firebase sign-in); program actions `pair`,
 `poll`, `result` (bridge token); `GET ?get=script|version`.
 
 `aro-studio` (verify_jwt off, Firebase sign-in): `{ provider, model?, apiKey?, message?, continue?, state?, mcp?, bridge?,
-confirm?: { id, approve, always? } }` → SSE frames `status | text | tool | tool_result | image | tools | confirm | error |
+confirm?: { id, approve, always? } }` → SSE frames `status | text | tool | tool_result | image | model | tools | confirm | error |
 usage | state | done`. Same plans, rate limits, concurrent-task cap, token caps and usage logging as `aro-agent`.
 Sessions live in Firestore `agentSessions` with `kind: "workspace"`; server checkpoints in `aro_agent_checkpoints`
 with repo `workspace`.

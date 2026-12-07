@@ -524,6 +524,9 @@ class _WorkspaceScreenState extends ConsumerState<WorkspaceScreen> {
               }
             case 'image':
               _timeline.add(AgentTimelineItem(kind: 'image', text: 'Picture from ${e.data['tool'] ?? 'a tool'}', url: e.data['url'] as String?, at: at));
+            case 'model':
+              // Cloud Blender saved a GLB to the Library.
+              _timeline.add(AgentTimelineItem(kind: 'model', text: e.data['title'] as String? ?? '3D model', detail: e.data['asset_id'] as String?, at: at));
             case 'confirm':
               _confirm = e.data;
             case 'error':
@@ -706,6 +709,20 @@ class WorkspaceTimelineTile extends StatelessWidget {
         );
       case 'error':
         return Padding(padding: const EdgeInsets.only(bottom: 10), child: Text(item.text, style: TextStyle(color: AppColors.error)));
+      case 'model':
+        return Padding(
+          padding: const EdgeInsets.only(bottom: 10),
+          child: Material(
+            color: AppColors.surface,
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(AppRadii.md), side: BorderSide(color: AppColors.border)),
+            child: ListTile(
+              leading: Icon(Icons.view_in_ar_rounded, color: AppColors.accent),
+              title: Text(item.text),
+              subtitle: Text('Saved to your Library (GLB)', style: TextStyle(color: AppColors.textSecondary, fontSize: 12)),
+              trailing: TextButton(onPressed: () => context.push('/library'), child: const Text('Open Library')),
+            ),
+          ),
+        );
       case 'tool':
         return Container(
           margin: const EdgeInsets.only(bottom: 8),

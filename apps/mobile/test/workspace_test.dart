@@ -92,4 +92,11 @@ void main() {
     expect(back.timeline.length, 50);
     expect(back.title, 'House');
   });
+
+  testWidgets('a Cloud Blender model: saved to the Library with a way to open it', (tester) async {
+    await tester.pumpWidget(_host(WorkspaceTimelineTile(item: AgentTimelineItem(kind: 'model', text: 'Wooden table', at: DateTime(2026)))));
+    expect(find.text('Wooden table'), findsOneWidget);
+    expect(find.text('Saved to your Library (GLB)'), findsOneWidget);
+    expect(find.text('Open Library'), findsOneWidget);
+  });
 }

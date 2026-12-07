@@ -2,6 +2,7 @@
 // agentSessions, kind "workspace") and sends it back with each request; the server also saves checkpoints.
 
 import type { AgentMessage, ToolCall, ToolResult } from '../_shared/llm/tool_chat.ts';
+import type { CloudBuild } from './cloud_blender.ts';
 
 export interface WorkspaceState {
   version: 1;
@@ -14,6 +15,8 @@ export interface WorkspaceState {
   checkpoint: number;
   /** Set while a tool that changes something waits for the user's approval. */
   run?: PendingTools;
+  /** Cloud Blender builds still running (collected with cloud_blender_result). */
+  cloudBuilds?: CloudBuild[];
 }
 
 export interface PendingTools {
@@ -61,5 +64,9 @@ export function parseWorkspace(raw: unknown): WorkspaceState | string {
     trusted: Array.isArray(s.trusted) ? s.trusted.filter((t) => typeof t === 'string').map((t) => t.slice(0, 60)).slice(0, MAX_TRUSTED) : [],
     checkpoint: Number.isInteger(s.checkpoint) && s.checkpoint >= 0 ? s.checkpoint : 0,
     ...(run ? { run } : {}),
+    cloudBuilds: Array.isArray(s.cloudBuilds)
+      ? s.cloudBuilds.filter((b) => typeof b?.jobId === 'string' && /^blender-[0-9a-f-]{36}$/.test(String(b?.id)) && typeof b?.title === 'string')
+        .slice(-10).map((b) => ({ jobId: b.jobId.slice(0, 100), id: b.id, title: b.title.slice(0, 120) }))
+      : [],
   };
 }

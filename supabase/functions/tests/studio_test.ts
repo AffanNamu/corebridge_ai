@@ -1,7 +1,7 @@
 // ARO Code Workspace mode (aro-studio): create with tools, without GitHub. Tools on the user's computer come through
 // ARO Bridge (here a fake bridge answering from the database), online MCP servers work as in aro-agent.
 
-import { assert, assertEquals, assertStringIncludes } from 'jsr:@std/assert@1';
+import { assert, assertEquals, assertMatch, assertStringIncludes } from 'jsr:@std/assert@1';
 import { handleRequest as bridgeFn } from '../aro-bridge/handler.ts';
 import { handleRequest, systemPrompt } from '../aro-studio/handler.ts';
 import { parseWorkspace } from '../aro-studio/state.ts';
@@ -67,7 +67,9 @@ const blenderAnswer = (c: any) => c.tool === 'get_scene_info'
 Deno.test('the prompt: tools by server, Blender guidance, and the people rule', () => {
   const p = systemPrompt([{ name: 'mcp_blender_x', server: 'blender', remoteName: 'execute_blender_code', description: '', inputSchema: {}, readOnly: false }], ['Studio PC']);
   assertStringIncludes(p, 'blender (execute_blender_code)');
-  assertStringIncludes(p, 'execute_blender_code runs Python');
+  assertStringIncludes(p, 'execute_blender_code (on the user\'s computer) runs Python');
+  assertStringIncludes(systemPrompt([], [], true), 'cloud_blender runs Python');
+  assert(!systemPrompt([], [], true).includes('execute_blender_code'));
   assertStringIncludes(p, 'never makes 3D models, figures or likenesses of people or characters');
   assertStringIncludes(systemPrompt([], []), 'Connect your computer');
 });
@@ -171,3 +173,112 @@ Deno.test('state: bad states are refused; pending calls survive the round trip',
   assertEquals(s.run?.calls[0].id, 'c1');
   assertEquals(s.sessionId.length, 36);
 });
+
+// ── Cloud Blender (ARO_CLOUD_BLENDER=on): builds in the sandbox, saved to the Library ──────────────────────────────
+
+function cloudSetup(opts: { slow?: () => boolean; fail?: boolean } = {}) {
+  const jobs: any[] = [];
+  let polls = 0;
+  const sandbox = (url: URL, body: any): Response | null => {
+    if (url.hostname !== 'sandbox.example') return null;
+    if (url.pathname.endsWith('/run')) {
+      jobs.push(body.input);
+      return Response.json({ id: `job-${String(jobs.length).padStart(8, '0')}` });
+    }
+    polls++;
+    if (opts.slow?.()) return Response.json({ status: 'IN_PROGRESS', output: { stage: 'building' } });
+    return Response.json({
+      status: 'COMPLETED',
+      output: opts.fail
+        ? { exit_code: 2, timed_out: false, output: 'The script stopped with an error.\nNameError: name x is not defined', duration_ms: 500 }
+        : { exit_code: 0, timed_out: false, output: 'ok', duration_ms: 3_400, blender: { objects: 5, vertices: 264, faces: 142, size_m: [1.2, 0.7, 0.775], bytes: 30_500, poster: true, version: '4.2.23' } },
+    });
+  };
+  const cloudEnv = (n: string) => ({
+    SUPABASE_URL: 'https://proj.supabase.co', SANDBOX_URL: 'https://sandbox.example/v2/x', SANDBOX_API_KEY: 'k', ARO_CLOUD_BLENDER: 'on',
+  } as Record<string, string>)[n];
+  return { jobs, sandbox, cloudEnv };
+}
+
+let clock = 1_800_000_000_000;
+
+function callCloud(db: TestDb, body: Record<string, unknown>, model: ReturnType<typeof scriptedModel>, c: ReturnType<typeof cloudSetup>, storage: StorageApi) {
+  return handleRequest(new Request('http://localhost/aro-studio', { method: 'POST', body: JSON.stringify({ ...base, ...body }) }), {
+    verify: () => Promise.resolve({ uid: 'u1' } as any), db, env: c.cloudEnv, storage,
+    // A clock that moves only when someone waits, so a build still running doesn't spin the test for real minutes.
+    now: () => clock, sleep: (ms: number) => { clock += ms; return Promise.resolve(); },
+    fetchImpl: (async (u: string, init: RequestInit = {}) => {
+      const parsed = init.body ? JSON.parse(String(init.body)) : undefined;
+      return c.sandbox(new URL(u), parsed) ?? Response.json(model.handler(parsed));
+    }) as typeof fetch,
+  }).then(events);
+}
+
+function cloudStorage() {
+  const s = fakeStorage();
+  return { ...s, storage: { ...s.storage, signedUploadUrl: (_b: string, path: string) => Promise.resolve(`https://upload.example/${path}`) } as StorageApi };
+}
+
+const TABLE = 'import bpy\nbpy.ops.mesh.primitive_cube_add()';
+
+Deno.test({ name: 'cloud Blender: builds the script in the sandbox, saves a GLB to the Library and shows the preview', ...pg, fn: async () => {
+  const db = await testDb();
+  const c = cloudSetup();
+  const { storage } = cloudStorage();
+  const model = scriptedModel([
+    { calls: [{ name: 'cloud_blender', args: { title: 'Wooden table', script: TABLE } }] },
+    { text: 'Your table is in the Library.' },
+  ]);
+  const out = await callCloud(db, { message: 'Make a wooden table' }, model, c, storage);
+  assertEquals(c.jobs.length, 1);
+  assertEquals(c.jobs[0].mode, 'blender');
+  assertEquals(c.jobs[0].code, TABLE);
+  assertMatch(c.jobs[0].upload_url, /^https:\/\/upload\.example\/u1\/3d\/blender-[0-9a-f-]{36}\/model\.glb$/);
+  assertMatch(c.jobs[0].poster_upload_url, /\/thumbnail\.png$/);
+  assertEquals(out.filter((e) => e.type === 'confirm'), [], 'a cloud build makes a new file only: no approval');
+  const saved = out.find((e) => e.type === 'model');
+  assertEquals(saved.title, 'Wooden table');
+  assert(out.some((e) => e.type === 'image' && e.url.endsWith('/thumbnail.png')));
+  const assets = await db.rpc<any[]>('aro_asset_list', { p_user: 'u1', p_filter: {} });
+  assertEquals(assets.length, 1);
+  assertEquals([assets[0].kind, assets[0].title, assets[0].source], ['model3d', 'Wooden table', 'agent']);
+  assertStringIncludes(JSON.stringify(model.seen[1].messages), 'Saved to the user');
+  assertStringIncludes(model.seen[0].messages[0].content, 'Cloud Blender');
+  assertEquals(out.at(-1).status, 'completed');
+} });
+
+Deno.test({ name: 'cloud Blender: a build still running is collected later; a failing script comes back to ARO to fix', ...pg, fn: async () => {
+  const db = await testDb();
+  let model: ReturnType<typeof scriptedModel>;
+  // Still building until the model's second turn (the first wait ends without a result).
+  let c = cloudSetup({ slow: () => model.seen.length < 2 });
+  const { storage } = cloudStorage();
+  model = scriptedModel([
+    { calls: [{ name: 'cloud_blender', args: { title: 'Crate', script: TABLE } }] },
+    { calls: [{ name: 'cloud_blender_result', args: { job_id: 'job-00000001' } }] },
+    { text: 'Done.' },
+  ]);
+  const first = await callCloud(db, { message: 'A crate' }, model, c, storage);
+  assertStringIncludes(first.find((e) => e.type === 'tool_result').output, 'Still building');
+  assertEquals(first.at(-1).status, 'paused', 'the wait used the run\'s time, so it pauses');
+  const kept = first.find((e) => e.type === 'state').state;
+  assertEquals(kept.cloudBuilds.map((b: any) => [b.jobId, b.title]), [['job-00000001', 'Crate']]);
+  const out = await callCloud(db, { message: 'continue', state: kept }, model, c, storage);
+  assert(out.some((e) => e.type === 'model'), 'collected with cloud_blender_result');
+  assertEquals(out.find((e) => e.type === 'state').state.cloudBuilds, []);
+
+  c = cloudSetup({ fail: true });
+  model = scriptedModel([{ calls: [{ name: 'cloud_blender', args: { title: 'Bad', script: 'x' } }] }, { text: 'I will fix it.' }]);
+  const failed = await callCloud(db, { message: 'Try again' }, model, c, storage);
+  const r = failed.find((e) => e.type === 'tool_result');
+  assertEquals(r.ok, false);
+  assertStringIncludes(r.output, 'NameError');
+  assertEquals((await db.rpc<any[]>('aro_asset_list', { p_user: 'u1', p_filter: {} })).length, 1);
+} });
+
+Deno.test({ name: 'cloud Blender is not offered unless switched on', ...pg, fn: async () => {
+  const db = await testDb();
+  const model = scriptedModel([{ text: 'ok' }]);
+  await call(db, { message: 'hi' }, model, { storage: cloudStorage().storage });
+  assert(!JSON.stringify(model.seen[0]).includes('cloud_blender'));
+} });

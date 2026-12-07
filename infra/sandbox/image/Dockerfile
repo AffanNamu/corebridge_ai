@@ -14,11 +14,15 @@
 #   * the video fonts       /opt/aro-fonts, full families from pinned Fontsource packages (SIL OFL), embedded by the handler
 #                           so a render never fetches a font (works offline, and every subset's glyphs are there)
 #   * Noto fonts            fallback glyphs for other scripts (Arabic, Devanagari, CJK, ...) and emoji
+#   * Blender 4.2.23 LTS    /opt/blender (GPL, a separate program run headless), for ARO Code's Cloud Blender (mode "blender"),
+#                           checked against the pinned SHA-256 the handler also uses, plus the X/GL libraries it loads
 FROM python:3.12-bookworm@sha256:d1f53c761efb83cc3c238a8ee02e85384c7482f2b282fcbc817e5a38e3d55cd7
 
 ARG NODE_VERSION=22.11.0
 ARG PLAYWRIGHT_VERSION=1.49.1
 ARG HYPERFRAMES_VERSION=0.9.64
+ARG BLENDER_VERSION=4.2.23
+ARG BLENDER_SHA256=bea0eb3146be13eae6225409a117b215184f41b7f79e799f97cb3abb8f6dc404
 
 ENV DEBIAN_FRONTEND=noninteractive PIP_NO_CACHE_DIR=1 PYTHONUNBUFFERED=1 \
     PLAYWRIGHT_BROWSERS_PATH=/opt/pw-browsers \
@@ -54,3 +58,14 @@ RUN set -eux; mkdir -p /tmp/fontsrc; \
       @fontsource/noto-sans@5.3.0 @fontsource/noto-serif@5.3.0 @fontsource/noto-sans-mono@5.3.0; \
     python /opt/aro-fonts-build.py /tmp/fontsrc/node_modules/@fontsource /opt/aro-fonts; \
     rm -rf /tmp/fontsrc /opt/aro-fonts-build.py; chmod -R a+rX /opt/aro-fonts; du -sh /opt/aro-fonts
+
+# Cloud Blender: headless Blender 4.2 LTS (keep BLENDER_VERSION and BLENDER_SHA256 in step with infra/sandbox/handler.py).
+# Rendering uses Cycles on the CPU; the X/GL libraries are only loaded, no display is used.
+RUN set -eux; apt-get update; \
+    apt-get install -y --no-install-recommends libx11-6 libxi6 libxxf86vm1 libxfixes3 libxrender1 libxkbcommon0 \
+      libsm6 libice6 libgl1 libegl1; \
+    rm -rf /var/lib/apt/lists/*; cd /tmp; \
+    curl -fsSL -o blender.tar.xz "https://download.blender.org/release/Blender${BLENDER_VERSION%.*}/blender-${BLENDER_VERSION}-linux-x64.tar.xz"; \
+    echo "${BLENDER_SHA256}  blender.tar.xz" | sha256sum -c -; \
+    mkdir -p /opt/blender; tar -xJf blender.tar.xz -C /opt/blender --strip-components=1; rm -f blender.tar.xz; \
+    chmod -R a+rX /opt/blender; /opt/blender/blender -b --factory-startup --version | head -1

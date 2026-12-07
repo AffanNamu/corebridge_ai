@@ -8,7 +8,7 @@
 // Without SANDBOX_URL the agent's sandbox tools are not offered.
 
 export interface SandboxInput {
-  mode: 'repo' | 'python' | 'browser' | 'video';
+  mode: 'repo' | 'python' | 'browser' | 'video' | 'blender';
   repo_url?: string;
   files?: Record<string, string | null>;
   command?: string;
@@ -43,6 +43,8 @@ export interface SandboxResult {
   screenshots?: { path: string; view: string; jpeg: string }[];
   /** Videos: what was rendered and uploaded. */
   video?: { seconds: number; width: number; height: number; bytes: number; fps: number; poster: boolean; fonts?: string[] };
+  /** Cloud Blender: what was built and uploaded (GLB, and a PNG preview when `poster`). */
+  blender?: { objects: number; vertices: number; faces: number; size_m?: number[]; bytes: number; poster: boolean; version: string };
 }
 
 export type SandboxOutcome =

@@ -23,6 +23,11 @@ code); it is rendered to MP4 with HyperFrames (Apache-2.0; headless Chromium + f
 unprivileged user, then PUT to `upload_url` (a one-time Supabase signed upload link) and, when given, a poster
 JPEG to `poster_upload_url`. Returns the file's size, length and frame size.
 
+3D (mode "blender", ARO Code's Cloud Blender): `code` is a Blender Python (bpy) script written by ARO Code's agent. It
+runs in headless Blender 4.2 LTS (GPL; a separate program, baked into the image) on an empty scene, as the unprivileged
+user. Every object it made is exported as one GLB and PUT to `upload_url`; a Cycles (CPU) preview render goes to
+`poster_upload_url` as PNG. Returns the object, vertex and face counts and the model's size.
+
 Isolation: the command runs as an unprivileged user with a minimal environment
 (no RunPod or other credentials), in a fresh directory, with a time limit and
 output cap; the worker is refreshed after every job.
@@ -59,6 +64,12 @@ HYPERFRAMES_DIR = "/opt/hyperframes"
 MAX_HTML_BYTES = 400_000
 FONTS_DIR = "/opt/aro-fonts"  # baked into the sandbox image (infra/sandbox/image/fonts.py)
 MAX_VIDEO_BYTES = 50 * 1024 * 1024
+BLENDER_VERSION = "4.2.23"
+BLENDER_DIR = "/opt/blender"  # baked into the sandbox image; downloaded (checksum-verified) on an older image
+BLENDER_URL = f"https://download.blender.org/release/Blender4.2/blender-{BLENDER_VERSION}-linux-x64.tar.xz"
+BLENDER_SHA256 = "bea0eb3146be13eae6225409a117b215184f41b7f79e799f97cb3abb8f6dc404"
+MAX_SCRIPT_BYTES = 200_000
+MAX_GLB_BYTES = 50 * 1024 * 1024
 NO_TELEMETRY = {"HYPERFRAMES_NO_TELEMETRY": "1", "HYPERFRAMES_NO_UPDATE_CHECK": "1", "DO_NOT_TRACK": "1",
                 "PUPPETEER_SKIP_DOWNLOAD": "1", "NPM_CONFIG_UPDATE_NOTIFIER": "false", "NPM_CONFIG_FUND": "false"}
 
@@ -157,6 +168,19 @@ def _install(toolchains: list) -> str:
                        check=True, env=npm_env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         subprocess.run(["chmod", "-R", "a+rX", HYPERFRAMES_DIR], check=True)
         notes.append(f"hyperframes {HYPERFRAMES_VERSION}")
+    if "blender" in toolchains and not os.path.exists(f"{BLENDER_DIR}/blender"):
+        archive = f"{tmp}/blender.tar.xz"
+        _download(BLENDER_URL, archive, limit=1024 * 1024 * 1024)
+        digest = hashlib.sha256()
+        with open(archive, "rb") as f:
+            while chunk := f.read(1 << 20):
+                digest.update(chunk)
+        if digest.hexdigest() != BLENDER_SHA256:
+            raise ValueError("the Blender download did not match its checksum")
+        os.makedirs(BLENDER_DIR, exist_ok=True)
+        subprocess.run(["tar", "-xJf", archive, "-C", BLENDER_DIR, "--strip-components=1"], check=True)
+        os.remove(archive)
+        notes.append(f"blender {BLENDER_VERSION}")
     shutil.rmtree(tmp, ignore_errors=True)
     return ", ".join(notes)
 
@@ -609,6 +633,117 @@ def render_video(inp: dict, work: str, timeout: int, progress=None) -> dict:
             "video": {**facts, "bytes": size, "fps": fps, "poster": poster, "fonts": fonts}}
 
 
+BLENDER_WRAPPER = r"""
+import bpy, json, sys, traceback
+from mathutils import Vector
+
+a = json.loads(sys.argv[sys.argv.index("--") + 1])
+bpy.ops.wm.read_factory_settings(use_empty=True)
+try:
+    with open(a["script"], encoding="utf-8") as f:
+        exec(compile(f.read(), "scene.py", "exec"), {"__name__": "__main__", "bpy": bpy})
+except SystemExit:
+    raise
+except Exception:
+    traceback.print_exc()
+    sys.exit(2)
+
+scene = bpy.context.scene
+solids = [o for o in scene.objects if o.type in ("MESH", "CURVE", "SURFACE", "META", "FONT") and not o.hide_render]
+if not solids:
+    print("ARO: the script made no objects to export.")
+    sys.exit(3)
+bpy.ops.export_scene.gltf(filepath=a["glb"], export_format="GLB", export_apply=True)
+
+pts = [o.matrix_world @ Vector(c) for o in solids for c in o.bound_box]
+lo = Vector((min(p.x for p in pts), min(p.y for p in pts), min(p.z for p in pts)))
+hi = Vector((max(p.x for p in pts), max(p.y for p in pts), max(p.z for p in pts)))
+center, size = (lo + hi) / 2, max((hi - lo).length, 0.01)
+if scene.camera is None:
+    cam = bpy.data.objects.new("ARO camera", bpy.data.cameras.new("ARO camera"))
+    scene.collection.objects.link(cam)
+    cam.location = center + Vector((1.0, -1.25, 0.8)).normalized() * size * 1.9
+    cam.rotation_euler = (center - cam.location).to_track_quat("-Z", "Y").to_euler()
+    cam.data.clip_end = size * 20
+    scene.camera = cam
+if not any(o.type == "LIGHT" for o in scene.objects):
+    sun = bpy.data.objects.new("ARO sun", bpy.data.lights.new("ARO sun", "SUN"))
+    sun.data.energy = 3.0
+    sun.rotation_euler = (0.75, 0.15, 0.6)
+    scene.collection.objects.link(sun)
+if scene.world is None:
+    scene.world = bpy.data.worlds.new("World")
+scene.world.use_nodes = True
+bg = scene.world.node_tree.nodes.get("Background")
+if bg is not None and not a.get("keep_world"):
+    bg.inputs[0].default_value = (0.32, 0.34, 0.38, 1.0)
+    bg.inputs[1].default_value = 0.8
+scene.render.engine = "CYCLES"
+scene.cycles.device = "CPU"
+scene.cycles.samples = int(a.get("samples", 24))
+scene.cycles.use_denoising = True
+scene.render.resolution_x = scene.render.resolution_y = 640
+scene.render.resolution_percentage = 100
+scene.render.image_settings.file_format = "PNG"
+scene.render.filepath = a["png"]
+try:
+    bpy.ops.render.render(write_still=True)
+except Exception:
+    traceback.print_exc()
+meshes = [o for o in solids if o.type == "MESH"]
+facts = {
+    "objects": len(solids),
+    "vertices": sum(len(o.data.vertices) for o in meshes),
+    "faces": sum(len(o.data.polygons) for o in meshes),
+    "size_m": [round(v, 3) for v in (hi - lo)],
+}
+with open(a["facts"], "w") as f:
+    json.dump(facts, f)
+print("ARO: exported", json.dumps(facts))
+"""
+
+
+def render_blender(inp: dict, work: str, timeout: int, progress=None) -> dict:
+    code = str(inp.get("code") or "")
+    if not code.strip() or len(code.encode("utf-8")) > MAX_SCRIPT_BYTES:
+        return {"error": "The Blender script is missing or too large."}
+    if not str(inp.get("upload_url") or "").startswith("https://"):
+        return {"error": "No upload link for the model."}
+    project = f"{work}/blender"
+    os.makedirs(project)
+    with open(f"{project}/scene.py", "w", encoding="utf-8") as f:
+        f.write(code)
+    with open(f"{project}/aro_wrapper.py", "w", encoding="utf-8") as f:
+        f.write(BLENDER_WRAPPER)
+    args = {"script": f"{project}/scene.py", "glb": f"{project}/model.glb", "png": f"{project}/preview.png",
+            "facts": f"{project}/facts.json", "samples": 24}
+    subprocess.run(["chown", "-R", f"{USER}:{USER}", work], check=True)
+    _stage(progress, "building")
+    r = _run([f"{BLENDER_DIR}/blender", "-b", "--factory-startup", "-noaudio", "--python-exit-code", "4",
+              "--python", f"{project}/aro_wrapper.py", "--", json.dumps(args)], project, timeout,
+             {"BLENDER_USER_CONFIG": f"{project}/.config", "BLENDER_USER_SCRIPTS": f"{project}/.scripts"})
+    glb = args["glb"]
+    if r["exit_code"] != 0 or not os.path.isfile(glb):
+        why = {2: "The script stopped with an error.", 3: "The script made no objects.", 124: "Blender took too long."}.get(r["exit_code"], "Blender did not finish.")
+        return {**r, "exit_code": r["exit_code"] or 1, "output": f"{why}\n{r['output']}"}
+    size = os.path.getsize(glb)
+    if size > MAX_GLB_BYTES:
+        return {**r, "exit_code": 1, "output": "The model is larger than 50 MB."}
+    try:
+        with open(args["facts"], encoding="utf-8") as f:
+            facts = json.load(f)
+    except (OSError, ValueError):
+        facts = {}
+    _stage(progress, "uploading")
+    _put(inp["upload_url"], glb, "model/gltf-binary")
+    poster = False
+    if str(inp.get("poster_upload_url") or "").startswith("https://") and os.path.isfile(args["png"]):
+        _put(inp["poster_upload_url"], args["png"], "image/png")
+        poster = True
+    return {**r, "output": _clip(f"Built and uploaded the model ({size} bytes).\n{r['output']}"),
+            "blender": {**facts, "bytes": size, "poster": poster, "version": BLENDER_VERSION}}
+
+
 def _stage(progress, stage: str) -> None:
     """Tell the caller what the render is doing (shown live in the app). Best effort: never fails the job."""
     if progress:
@@ -620,7 +755,7 @@ def _stage(progress, stage: str) -> None:
 
 def run_job(inp: dict, progress=None) -> dict:
     mode = inp.get("mode", "repo")
-    timeout = max(10, min(int(inp.get("timeout_seconds") or 120), 540 if mode in ("browser", "video") else 300))
+    timeout = max(10, min(int(inp.get("timeout_seconds") or 120), 540 if mode in ("browser", "video", "blender") else 300))
     work = tempfile.mkdtemp(prefix="job-")
     try:
         setup = []
@@ -635,6 +770,12 @@ def run_job(inp: dict, progress=None) -> dict:
             setup.append(_install(["node", "browser", "ffmpeg", "hyperframes"]))
             left = max(30, int(timeout - (time.time() - started)))
             return {**render_video(inp, work, left, progress), "setup": ", ".join(s for s in setup if s)}
+        if mode == "blender":
+            started = time.time()
+            _stage(progress, "setting up")
+            setup.append(_install(["blender"]))
+            left = max(30, int(timeout - (time.time() - started)))
+            return {**render_blender(inp, work, left, progress), "setup": ", ".join(s for s in setup if s)}
         if mode == "python":
             code = str(inp.get("code") or "")
             if not code.strip():

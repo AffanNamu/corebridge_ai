@@ -1,9 +1,10 @@
 """Offline self-test for the ARO sandbox image. Renders a real ARO Video composition through the real handler, as a
-video job does, with no network (run the container with --network none), and checks the result.
+video job does, and builds a small Cloud Blender model (GLB + preview), with no network (run the container with
+--network none), and checks the results.
 
   docker run --rm --network none -v "$PWD/infra/sandbox:/t:ro" -v "$OUT:/out" IMAGE python /t/image/selftest.py
 
-Exit code 0 = the image renders videos with no installs and no downloads (fonts included)."""
+Exit code 0 = the image renders videos and builds Blender models with no installs and no downloads (fonts included)."""
 import json, os, shutil, sys, time, types
 
 sys.modules["runpod"] = types.ModuleType("runpod")  # the handler needs runpod only for serverless.start
@@ -14,8 +15,11 @@ OUT = "/out" if os.path.isdir("/out") else "/tmp"
 uploads, stages = [], []
 
 
+EXT = {"video/mp4": "mp4", "image/jpeg": "jpg", "model/gltf-binary": "glb", "image/png": "png"}
+
+
 def fake_put(url, path, content_type):
-    shutil.copy(path, f"{OUT}/selftest.{'mp4' if content_type == 'video/mp4' else 'jpg'}")
+    shutil.copy(path, f"{OUT}/selftest.{EXT.get(content_type, 'bin')}")
     uploads.append(content_type)
 
 
@@ -37,5 +41,38 @@ problems = [
     *([f"fonts not embedded: {video.get('fonts')}"] if video.get("fonts") != ["ibm-plex-mono", "ibm-plex-sans", "noto-sans", "noto-sans-mono"] else []),
     *(["no poster"] if not video.get("poster") or uploads != ["video/mp4", "image/jpeg"] else []),
     *([f"stages {stages}"] if [s.get("stage") for s in stages] != ["setting up", "rendering", "uploading"] else []),
+]
+
+# Cloud Blender: a small table, built from an empty scene, exported as GLB and rendered once for the preview.
+TABLE = """
+import bpy
+def box(name, loc, size):
+    bpy.ops.mesh.primitive_cube_add(location=loc)
+    o = bpy.context.object
+    o.name, o.scale = name, (size[0] / 2, size[1] / 2, size[2] / 2)
+    return o
+wood = bpy.data.materials.new("Wood"); wood.diffuse_color = (0.45, 0.28, 0.15, 1)
+for o in [box("Top", (0, 0, 0.75), (1.2, 0.7, 0.05))] + [box(f"Leg{i}", (x * 0.55, y * 0.3, 0.36), (0.05, 0.05, 0.72))
+        for i, (x, y) in enumerate([(1, 1), (1, -1), (-1, 1), (-1, -1)])]:
+    o.data.materials.append(wood)
+"""
+uploads.clear(); stages.clear()
+started = time.time()
+b = handler.run_job({"mode": "blender", "code": TABLE, "upload_url": "https://upload.invalid/m", "poster_upload_url": "https://upload.invalid/t",
+                     "timeout_seconds": 240}, stages.append)
+report = {k: v for k, v in b.items() if k != "output"}
+report.update(output=str(b.get("output", ""))[-1500:], wall_seconds=round(time.time() - started, 1), uploads=uploads, stages=stages)
+print(json.dumps(report, indent=1, ensure_ascii=False))
+
+model = b.get("blender") or {}
+glb = open(f"{OUT}/selftest.glb", "rb").read(4) if "model/gltf-binary" in uploads else b""
+png = open(f"{OUT}/selftest.png", "rb").read(8) if "image/png" in uploads else b""
+problems += [
+    *(["the Blender build failed"] if b.get("exit_code") != 0 or b.get("error") else []),
+    *([f"something was installed for Blender: {b.get('setup')}"] if b.get("setup") else []),
+    *([f"unexpected model {model}"] if model.get("objects") != 5 or not model.get("faces") else []),
+    *(["the GLB is not glTF binary"] if glb != b"glTF" else []),
+    *(["no PNG preview"] if png != b"\x89PNG\r\n\x1a\n" or not model.get("poster") else []),
+    *([f"Blender stages {stages}"] if [s.get("stage") for s in stages] != ["setting up", "building", "uploading"] else []),
 ]
 sys.exit("SELF-TEST FAILED: " + "; ".join(problems) if problems else 0)
