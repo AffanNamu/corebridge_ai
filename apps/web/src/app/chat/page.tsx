@@ -8,16 +8,18 @@ import { useRouter, useSearchParams } from 'next/navigation';
 import { Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { AssetDialog } from '@/components/AssetDialog';
 import { Markdown } from '@/components/Markdown';
+import { WorkSteps } from '@/components/WorkSteps';
 import { ReadAloud } from '@/components/ReadAloud';
 import { Shell } from '@/components/Shell';
 import { CHAT_MODES, type ChatMode, streamChat } from '@/lib/api';
 import { RequireAuth, useAuth } from '@/lib/auth';
 import { firebase } from '@/lib/firebase';
+import { parseSteps, settleSteps, stepDuration, THINK_STEP_MIN_MS, upsertStep, type WorkStep } from '@/lib/steps';
 import { Globe, SendHorizontal, ShieldCheck, Sparkles, Zap } from 'lucide-react';
 
 // Same Firestore layout as the app: conversations/{id} and conversations/{id}/items/{id}.
 interface Conversation { id: string; title: string; updatedAt: number }
-interface Message { id: string; role: 'user' | 'assistant'; content: string; createdAt: number; streaming?: boolean; error?: boolean }
+interface Message { id: string; role: 'user' | 'assistant'; content: string; createdAt: number; streaming?: boolean; error?: boolean; steps?: WorkStep[] }
 
 function Chat() {
   const { user } = useAuth();
@@ -49,7 +51,9 @@ function Chat() {
   useEffect(() => {
     if (!conversationId) { setMessages([]); return; }
     const q = query(collection(firebase().db, 'conversations', conversationId, 'items'), orderBy('createdAt', 'asc'), limit(300));
-    return onSnapshot(q, (snap) => setMessages(snap.docs.map((d) => ({ id: d.id, role: d.data().role, content: d.data().content ?? '', createdAt: d.data().createdAt }))));
+    return onSnapshot(q, (snap) => setMessages(snap.docs.map((d) => ({
+      id: d.id, role: d.data().role, content: d.data().content ?? '', createdAt: d.data().createdAt, steps: parseSteps(d.data().steps),
+    }))));
   }, [conversationId]);
 
   useEffect(() => { bottom.current?.scrollIntoView({ behavior: 'smooth' }); }, [messages, live]);
@@ -74,15 +78,30 @@ function Chat() {
       let answer = '';
       let model: string | undefined;
       let servedBy: string | undefined;
-      setLive({ id: 'live', role: 'assistant', content: '', createdAt: Date.now(), streaming: true });
+      let steps: WorkStep[] = [];
+      // "Thought for 8s": from the last step (or the send) to the first word of the answer.
+      let waitingSince = Date.now();
+      setLive({ id: 'live', role: 'assistant', content: '', createdAt: Date.now(), streaming: true, steps });
       for await (const ev of streamChat({ messages: [...history, { role: 'user', content: text }], conversationId: cid, orchestrate: opts.orchestrate, webSearch: web, verify, mode: mode || undefined })) {
-        if (ev.type === 'delta') { answer += ev.text; setLive((l) => (l ? { ...l, content: answer } : l)); }
-        else if (ev.type === 'status') setStatus(ev.text);
+        if (ev.type === 'delta') {
+          if (!answer) {
+            const ms = Date.now() - waitingSince;
+            if (ms >= THINK_STEP_MIN_MS) steps = upsertStep(steps, { id: 'think', kind: 'think', title: `Thought for ${stepDuration(ms)}`, state: 'done', ms });
+          }
+          answer += ev.text;
+          setLive((l) => (l ? { ...l, content: answer, steps } : l));
+        } else if (ev.type === 'step') {
+          steps = upsertStep(steps, ev.step);
+          waitingSince = Date.now();
+          setLive((l) => (l ? { ...l, steps } : l));
+        } else if (ev.type === 'status') setStatus(ev.text);
         else { model = ev.model; servedBy = ev.servedBy; if (ev.notice) setStatus(ev.notice); }
       }
       if (answer) {
+        const saved = settleSteps(steps);
         await addDoc(collection(db, 'conversations', cid, 'items'), {
           role: 'assistant', content: answer, thinking: '', isStreaming: false, createdAt: Date.now(), provider: 'aro', ...(model ? { model } : {}), ...(servedBy ? { servedBy } : {}),
+          ...(saved.length ? { steps: saved } : {}),
         });
       }
       await updateDoc(doc(db, 'conversations', cid), { updatedAt: Date.now() });
@@ -146,13 +165,14 @@ function Chat() {
                   <Sparkles size={18} aria-hidden className="mt-1 shrink-0 text-accent-text" />
                   <div className={`min-w-0 flex-1 ${m.error ? 'text-error' : ''}`}>
                     <div className="mb-1 text-xs text-text-muted">ARO AI</div>
-                    {m.content ? <Markdown text={m.content} onOpenAsset={setOpenAsset} onAnswerInChat={() => answerInChat(i)} /> : <span className="text-text-muted">{status ?? 'Thinking…'}</span>}
+                    {!m.error && <WorkSteps steps={m.steps ?? []} working={!!m.streaming} waiting={!m.content} startedAt={m.createdAt} />}
+                    {m.content ? <Markdown text={m.content} onOpenAsset={setOpenAsset} onAnswerInChat={() => answerInChat(i)} /> : !m.streaming && <span className="text-text-muted">{status ?? 'Thinking…'}</span>}
                     {m.content && !m.streaming && !m.error && <div className="mt-1"><ReadAloud text={m.content} /></div>}
                   </div>
                 </div>
               )
             ))}
-            {status && live?.content && <p className="text-xs text-text-muted">{status}</p>}
+            {status && live?.content && !live.steps?.some((s) => s.state === 'running') && <p className="text-xs text-text-muted">{status}</p>}
             <div ref={bottom} />
           </div>
         </div>

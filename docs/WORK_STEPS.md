@@ -1,0 +1,52 @@
+# Work steps: what ARO is doing
+
+While ARO answers, the app and the website show each thing it does, one line per step with an icon, as it happens:
+
+```
+◎ Searched the web · 5 results                1s
+│ latest Flutter stable version
+◌ Reading 2 pages                     (spinner)
+```
+
+When the answer starts, the steps fold into one line above it ("4 steps · 14s"). Tap it to open them again. A step that
+used pages or documents opens on tap to list them, with links. The steps are saved with the answer (`steps` on the
+Firestore message), so they still show in past conversations.
+
+## Chat
+
+ai-router streams a `step` frame for each step (`supabase/functions/_shared/steps.ts`). A step is sent when it starts
+(`state: "running"`) and again with the same `id` when it ends (`"done"` or `"error"`, with `ms`):
+
+```json
+{ "step": { "id": "s1", "kind": "search", "title": "Searched the web · 5 results", "detail": "latest flutter version",
+            "state": "done", "ms": 1400, "items": [{ "title": "Flutter 4.2 released", "url": "https://…" }] } }
+```
+
+| kind | Step | When |
+| --- | --- | --- |
+| `docs` | Searched your documents · 3 passages from 2 documents | The user has a Knowledge Base |
+| `memory` | Recalled 2 memories, Saved to memory, Removed 1 memory | Memory is on |
+| `help` | Checked ARO help | Questions about ARO or the app |
+| `compute` | Worked out 1 exact value | Arithmetic and dates, done by exact tools |
+| `search` | Searching the web, then Searched the web · 5 results | Web mode, or the user asked to search |
+| `read` | Reading 2 pages, then Read 2 pages | After a web search |
+| `think` | Thought for 8s | Added by the app: the wait before the answer's first word, when it is 3 seconds or more or the model showed its reasoning |
+| `continue` | Kept writing the long answer | A long answer went past the length cap |
+| `verify` | Checked 3 claims · 3 supported · high confidence | Verify is on |
+| `review` | Double-checked the code · no problems found | Answers with 30 or more lines of code |
+| `plan` | Made a plan · 2 steps | The request became background jobs |
+
+A plain question sends no steps. While nothing is written yet the app shows a live "Thinking… 5s" line. Steps still
+running when the answer ends or fails are marked as failed. The older `status` frames are still sent, so older app
+versions keep working.
+
+## ARO Code
+
+The coding agent (aro-agent) and the Workspace agent (aro-studio) already stream `tool` and `tool_result` events. Each
+tool step shows what it did and on what, with its own icon ("Read lib/main.dart", "Edited", "Ran flutter test",
+"Searched the web"), a spinner until its result comes back, and the full input and output on tap. Several steps in a
+row fold into one line ("5 steps · Edited lib/main.dart") that stays open while ARO works on them. The live line under
+the steps shows the elapsed time and what ARO is doing ("1m 2s · Thinking…").
+
+Code: `apps/mobile/lib/presentation/widgets/work_steps.dart`, `repo_agent_screen.dart`, `workspace_screen.dart`;
+`apps/web/src/components/WorkSteps.tsx`, `CodeChat.tsx`.

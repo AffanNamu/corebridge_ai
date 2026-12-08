@@ -6,6 +6,8 @@ import { useAuth } from '@/lib/auth';
 import { type AgentEvent, eventText, getGitHub, loadSession, type Repo, runCode, saveSession, type Session, type Step } from '@/lib/code';
 import { ChatResult } from './ChatResult';
 import { Markdown } from './Markdown';
+import { Spinner, stepIcon } from './WorkSteps';
+import { TOOL_LABELS, toolIconKind } from '@/lib/steps';
 import { RepoPicker } from './RepoPicker';
 
 interface Approval { id: string; summary: string; details: string[]; workspace: boolean }
@@ -219,7 +221,7 @@ export function CodeChat({ sessionId, repo, onRepoChange, onSaved }: {
               </p>
             </div>
           )}
-          {steps.map((t, i) => <StepView key={i} step={t} />)}
+          {steps.map((t, i) => <StepView key={i} step={t} running={running} />)}
           {running && live && <p className="flex items-center gap-2 text-sm text-text-muted"><CircleDashed size={14} aria-hidden className="animate-spin" />{live}</p>}
           {approval && !running && (
             <div className="rounded-card border border-accent/50 bg-accent/10 p-4">
@@ -268,22 +270,28 @@ export function CodeChat({ sessionId, repo, onRepoChange, onSaved }: {
   );
 }
 
-function StepView({ step: t }: { step: Step }) {
+function StepView({ step: t, running }: { step: Step; running: boolean }) {
   switch (t.kind) {
     case 'user':
       return <div className="flex justify-end"><div className="max-w-[85%] whitespace-pre-wrap rounded-2xl bg-button px-4 py-3 text-on-accent">{t.text}</div></div>;
     case 'text':
       return <div className="flex gap-3"><Sparkles size={18} aria-hidden className="mt-1 shrink-0 text-accent-text" /><div className="min-w-0 flex-1"><Markdown text={t.text} /></div></div>;
-    case 'tool':
+    case 'tool': {
+      // An icon for what the step did (read, edit, run, search…); a spinner until its result comes back.
+      const Icon = stepIcon(toolIconKind(t.detail));
+      const label = TOOL_LABELS[t.detail ?? ''];
+      const pending = running && t.output === undefined;
       return (
         <details className="ml-8 text-sm text-text-muted">
           <summary className="flex cursor-pointer list-none items-center gap-2">
-            {t.ok ? <CheckCircle2 size={14} aria-hidden className="text-success" /> : <XCircle size={14} aria-hidden className="text-error" />}
-            <span className="truncate">{t.text || toolName(t.detail)}</span>
+            {pending ? <Spinner /> : t.ok ? <Icon size={14} aria-hidden className="shrink-0" /> : <XCircle size={14} aria-hidden className="shrink-0 text-error" />}
+            {label && <span className="shrink-0 font-medium text-text-secondary">{label}</span>}
+            <span className={`truncate ${label ? 'font-mono text-xs' : ''}`}>{t.text || toolName(t.detail)}</span>
           </summary>
           {t.output && <pre className="mt-1 max-h-64 overflow-auto whitespace-pre-wrap rounded-lg bg-surface p-2 text-xs">{t.output}</pre>}
         </details>
       );
+    }
     case 'commit':
     case 'pr':
       return (

@@ -3,8 +3,12 @@ import '../entities/ai_stream_event.dart';
 import '../entities/chat_attachment.dart';
 import '../entities/message_entity.dart';
 import '../entities/user_api_keys.dart';
+import '../entities/work_step.dart';
 import '../repositories/conversation_repository.dart';
 import '../repositories/user_settings_repository.dart';
+
+/// A wait shorter than this before the answer starts gets no "Thought for…" step (unless the model showed its reasoning).
+const thinkStepMinMs = 3000;
 
 class SendMessageUseCase {
   final ConversationRepository _conversationRepository;
@@ -56,6 +60,10 @@ class SendMessageUseCase {
     final thinkingBuffer = StringBuffer();
     String servedBy = provider;
     String servedModel = model;
+    var steps = <WorkStep>[];
+    // "Thought for 8s": from the last step (or the send) to the first word of the answer.
+    var waitingSince = DateTime.now();
+    var answerStarted = false;
 
     await for (final event in _conversationRepository.streamAssistantReply(
       conversationId: conversationId,
@@ -73,6 +81,15 @@ class SendMessageUseCase {
       orchestrate: orchestrate,
       cancelToken: cancelToken,
     )) {
+      if (event.type == AiStreamEventType.content && !answerStarted) {
+        answerStarted = true;
+        final ms = DateTime.now().difference(waitingSince).inMilliseconds;
+        if (thinkingBuffer.isNotEmpty || ms >= thinkStepMinMs) {
+          final step = WorkStep(id: 'think', kind: 'think', title: 'Thought for ${stepDuration(ms)}', ms: ms);
+          steps = WorkStep.upsert(steps, step);
+          yield AiStreamEvent(type: AiStreamEventType.step, step: step);
+        }
+      }
       switch (event.type) {
         case AiStreamEventType.content:
           contentBuffer.write(event.text);
@@ -81,6 +98,9 @@ class SendMessageUseCase {
         case AiStreamEventType.meta:
           servedBy = event.servedBy ?? servedBy;
           servedModel = event.model ?? servedModel;
+        case AiStreamEventType.step:
+          steps = WorkStep.upsert(steps, event.step!);
+          waitingSince = DateTime.now();
         case AiStreamEventType.saved:
         case AiStreamEventType.memory:
           break;
@@ -97,6 +117,7 @@ class SendMessageUseCase {
         provider: provider,
         model: servedModel,
         servedBy: servedBy,
+        steps: WorkStep.settle(steps),
       );
       final savedId = saved.when(success: (message) => message.id, error: (_) => null);
       if (savedId != null && savedId.isNotEmpty) {

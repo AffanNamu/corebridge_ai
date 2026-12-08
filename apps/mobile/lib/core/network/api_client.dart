@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'package:firebase_auth/firebase_auth.dart';
 import '../../domain/entities/ai_stream_event.dart';
+import '../../domain/entities/work_step.dart';
 import '../utils/cancel_token.dart';
 
 class AiRouterClient {
@@ -113,6 +114,11 @@ class AiRouterClient {
                 if (forgotten.isNotEmpty) 'Removed from memory: ${forgotten.join('; ')}',
               ];
               if (parts.isNotEmpty) yield AiStreamEvent(type: AiStreamEventType.memory, text: parts.join('\n'));
+              continue;
+            }
+            final step = WorkStep.fromMap(decoded['step']);
+            if (step != null) {
+              yield AiStreamEvent(type: AiStreamEventType.step, step: step);
               continue;
             }
             final thinkingDelta = decoded['thinking'] as String?;

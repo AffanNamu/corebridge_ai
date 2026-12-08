@@ -597,7 +597,7 @@ class _WorkspaceScreenState extends ConsumerState<WorkspaceScreen> {
                   controller: _scroll,
                   padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
                   itemCount: _timeline.length,
-                  itemBuilder: (_, i) => WorkspaceTimelineTile(item: _timeline[i]),
+                  itemBuilder: (_, i) => WorkspaceTimelineTile(item: _timeline[i], running: _running),
                 ),
         ),
         if (_live != null)
@@ -688,9 +688,28 @@ class WorkspaceConfirmCard extends StatelessWidget {
   }
 }
 
+/// An icon for a Workspace tool from its name (Blender, files, commands, web, pictures…).
+IconData workspaceToolIcon(String? name) {
+  final n = (name ?? '').toLowerCase();
+  if (n.startsWith('cloud_blender') || n.contains('blender') || n.contains('model') || n.contains('mesh')) return Icons.view_in_ar_rounded;
+  if (n.contains('search') || n.contains('find') || n.contains('grep')) return Icons.search_rounded;
+  if (n.contains('screenshot') || n.contains('render') || n.contains('image') || n.contains('photo')) return Icons.image_outlined;
+  if (n.contains('web') || n.contains('browse') || n.contains('fetch') || n.contains('url') || n.contains('http')) return Icons.public_rounded;
+  if (n.contains('write') || n.contains('edit') || n.contains('create') || n.contains('save') || n.contains('update')) return Icons.edit_outlined;
+  if (n.contains('delete') || n.contains('remove')) return Icons.delete_outline_rounded;
+  if (n.contains('read') || n.contains('get') || n.contains('list') || n.contains('open')) return Icons.description_outlined;
+  if (n.contains('run') || n.contains('exec') || n.contains('shell') || n.contains('command') || n.contains('python') || n.contains('script')) {
+    return Icons.terminal_rounded;
+  }
+  return Icons.extension_outlined;
+}
+
 class WorkspaceTimelineTile extends StatelessWidget {
   final AgentTimelineItem item;
-  const WorkspaceTimelineTile({super.key, required this.item});
+
+  /// The task is running: a tool step without a result yet shows a spinner.
+  final bool running;
+  const WorkspaceTimelineTile({super.key, required this.item, this.running = false});
 
   @override
   Widget build(BuildContext context) {
@@ -762,8 +781,10 @@ class WorkspaceTimelineTile extends StatelessWidget {
           decoration: BoxDecoration(color: AppColors.surface, borderRadius: BorderRadius.circular(AppRadii.md), border: Border.all(color: AppColors.border)),
           child: ExpansionTile(
             dense: true,
-            leading: Icon(item.output == null ? Icons.more_horiz_rounded : (item.ok ? Icons.check_circle_rounded : Icons.error_outline_rounded),
-                size: 18, color: item.output == null ? AppColors.textMuted : (item.ok ? AppColors.success : AppColors.error)),
+            leading: item.output == null && running
+                ? SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 1.8, color: AppColors.accentText))
+                : Icon(item.output != null && !item.ok ? Icons.error_outline_rounded : workspaceToolIcon(item.detail),
+                    size: 18, color: item.output != null && !item.ok ? AppColors.error : AppColors.textMuted),
             title: Text(item.text, style: const TextStyle(fontSize: 13)),
             childrenPadding: const EdgeInsets.fromLTRB(14, 0, 14, 10),
             expandedCrossAxisAlignment: CrossAxisAlignment.start,

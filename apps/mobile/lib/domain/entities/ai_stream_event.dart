@@ -1,3 +1,5 @@
+import 'work_step.dart';
+
 enum AiStreamEventType {
   /// The model's visible reasoning.
   thinking,
@@ -13,7 +15,11 @@ enum AiStreamEventType {
 
   /// Long-term memory changed during this reply ([text] says what, for a notice).
   memory,
+
+  /// A work step started or ended ([step]): searching the web, reading pages, checking sources…
+  step,
 }
+
 
 /// A single event from the AI stream.
 class AiStreamEvent {
@@ -37,6 +43,9 @@ class AiStreamEvent {
   /// For [AiStreamEventType.meta] on ARO: requests left today (null = no cap).
   final int? remaining;
 
+  /// For [AiStreamEventType.step].
+  final WorkStep? step;
+
   const AiStreamEvent({
     required this.type,
     this.text = '',
@@ -46,5 +55,6 @@ class AiStreamEvent {
     this.aroModel,
     this.notice,
     this.remaining,
+    this.step,
   });
 }

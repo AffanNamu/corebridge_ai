@@ -9,6 +9,7 @@ import '../../core/utils/cancel_token.dart';
 import '../../domain/entities/ai_stream_event.dart';
 import '../../domain/entities/chat_attachment.dart';
 import '../../domain/entities/message_entity.dart';
+import '../../domain/entities/work_step.dart';
 import '../widgets/chat_home.dart';
 import '../widgets/geo_mesh_background.dart';
 import '../widgets/chat_composer.dart';
@@ -253,6 +254,10 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
             });
             _showRouterNotice(event);
             continue;
+          case AiStreamEventType.step:
+            setState(() {
+              _messages[index] = _messages[index].copyWith(steps: WorkStep.upsert(_messages[index].steps, event.step!));
+            });
           case AiStreamEventType.memory:
             if (mounted) {
               ScaffoldMessenger.of(context).showSnackBar(SnackBar(
@@ -294,6 +299,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
             isStreaming: false,
             isThinkingStreaming: false,
             wasStopped: cancelToken.isCancelled && !_errorMessageIds.contains(placeholderId),
+            steps: WorkStep.settle(_messages[index].steps),
           );
         });
       }

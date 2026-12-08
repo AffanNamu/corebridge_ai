@@ -8,6 +8,7 @@ import '../../domain/entities/message_entity.dart';
 import 'artifact_viewer_sheet.dart';
 import 'plan_card.dart';
 import 'read_aloud.dart';
+import 'work_steps.dart';
 
 /// The plan id in an ```aro-plan block, or null.
 String? planIdFrom(String code) {
@@ -353,16 +354,17 @@ class _ChatMessageBubbleState extends State<ChatMessageBubble> {
     final hasThinking = widget.message.thinking.isNotEmpty;
     final hasImages = widget.message.attachments.isNotEmpty;
 
+    final steps = widget.message.steps;
+    final workSteps = WorkSteps(
+      steps: steps,
+      working: widget.message.isStreaming,
+      waiting: content.isEmpty,
+      startedAt: widget.message.createdAt,
+    );
+
+    // Nothing written yet: the live steps ("Searching the web", "Thinking… 4s") stand in for the answer.
     if (content.isEmpty && !hasThinking && widget.message.isStreaming) {
-      return Align(
-        alignment: Alignment.centerLeft,
-        child: Container(
-          margin: const EdgeInsets.symmetric(vertical: 6),
-          padding: const EdgeInsets.all(14),
-          decoration: BoxDecoration(color: AppColors.surface, borderRadius: BorderRadius.circular(AppRadii.lg), border: Border.all(color: AppColors.border)),
-          child: SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2, color: AppColors.accentText)),
-        ),
-      );
+      return Align(alignment: Alignment.centerLeft, child: workSteps);
     }
 
     return Align(
@@ -370,6 +372,7 @@ class _ChatMessageBubbleState extends State<ChatMessageBubble> {
       child: Column(
         crossAxisAlignment: isUser ? CrossAxisAlignment.end : CrossAxisAlignment.start,
         children: [
+          if (!isUser && steps.isNotEmpty) workSteps,
           if (!isUser && hasThinking) _buildThinkingSection(),
           if (content.isNotEmpty || isUser || hasImages)
             Container(

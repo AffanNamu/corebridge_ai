@@ -76,6 +76,7 @@ import { isAdmin, overview, refund } from '../_shared/entitlements.ts';
 import type { VerifiedUser } from '../_shared/firebase-auth.ts';
 import { CHAT_MODES, parseChatMode } from '../_shared/chat_modes.ts';
 import { CORS_HEADERS, jsonResponse, SSE_DONE, SSE_HEADERS, sseFrame } from '../_shared/http.ts';
+import { plural, siteOf, StepTracker } from '../_shared/steps.ts';
 import { streamChat } from '../_shared/llm/chat_stream.ts';
 import { Capability, listModels } from '../_shared/llm/list_models.ts';
 import { resolveEndpoints } from '../_shared/llm/providers.ts';
@@ -303,10 +304,12 @@ export async function handleRequest(req: Request, deps: RouterDeps): Promise<Res
   // "strict" = only my documents (no answer without them); "off" skips retrieval.
   const knowledgeMode: 'auto' | 'strict' | 'off' = body.knowledge === 'strict' ? 'strict' : body.knowledge === 'off' ? 'off' : 'auto';
   let kb: Retrieval = { documents: 0, passages: [], searched: false };
+  const kbStarted = Date.now();
   if (db && knowledgeMode !== 'off' && lastUserText.trim()) {
     kb = await retrieve(db, user.uid, lastUserText, { env, fetchImpl: deps.fetchImpl })
       .catch((e) => (console.warn('knowledge retrieval failed', e), kb));
   }
+  const kbMs = Date.now() - kbStarted;
   const passages = kb.passages;
   const strict = knowledgeMode === 'strict';
   if (passages.length) finalMessages = withSystemBlock(finalMessages, knowledgeBlock(passages, strict));
@@ -443,6 +446,10 @@ export async function handleRequest(req: Request, deps: RouterDeps): Promise<Res
       const planStream = new ReadableStream<Uint8Array>({
         start(controller) {
           controller.enqueue(sseFrame({ meta: { servedBy: 'aro', model: 'orchestrator', ...metaExtra } }));
+          new StepTracker((f) => controller.enqueue(f)).record('plan', `Made a plan · ${plural(proposal.jobs.length, 'step')}`, {
+            detail: proposal.title,
+            items: proposal.jobs.map((j) => ({ title: j.title })),
+          });
           controller.enqueue(sseFrame({ plan: created.plan }));
           controller.enqueue(sseFrame({ delta: proposal.intro + planBlock(created.plan!.id) }));
           controller.enqueue(SSE_DONE);
@@ -459,7 +466,20 @@ export async function handleRequest(req: Request, deps: RouterDeps): Promise<Res
       const started = Date.now();
       let served: Endpoint | undefined;
       let usage: Usage | undefined;
+      const steps = new StepTracker((f) => controller.enqueue(f));
       try {
+        // What ARO already did before the answer started: the user's documents, memories, help articles.
+        if (kb.documents > 0 && (kb.searched || passages.length)) {
+          const titles = [...new Set(passages.map((p) => p.title))];
+          steps.record('docs', passages.length
+            ? `Searched your documents · ${plural(passages.length, 'passage')} from ${plural(titles.length, 'document')}`
+            : 'Searched your documents · nothing relevant', { ms: kbMs, items: titles.map((title) => ({ title })) });
+        }
+        if (memoryEvents.forgotten?.length) steps.record('memory', `Removed ${plural(memoryEvents.forgotten.length, 'memory', 'memories')}`);
+        if (command?.type === 'remember' && memoryEvents.saved?.length) steps.record('memory', 'Saved to memory', { items: memoryEvents.saved.map((title) => ({ title })) });
+        if (remembered.length) steps.record('memory', `Recalled ${plural(remembered.length, 'memory', 'memories')}`, { items: remembered.map((title) => ({ title })) });
+        if (help.length) steps.record('help', 'Checked ARO help', { items: help.map((a) => ({ title: a.title })) });
+
         // "Only my documents" and nothing relevant found: say so instead of letting the model guess.
         if (strict && !passages.length) {
           controller.enqueue(sseFrame({ meta: { servedBy: 'knowledge', model: 'knowledge-base', ...metaExtra } }));
@@ -481,7 +501,10 @@ export async function handleRequest(req: Request, deps: RouterDeps): Promise<Res
         // Deterministic offloading: arithmetic and dates are computed by exact tools, not by the model.
         const computed = await computeForChat(finalMessages, endpoints, deps.fetchImpl);
         if (computed.block) {
-          if (computed.results.length) controller.enqueue(sseFrame({ status: `Computed ${computed.results.length} exact value(s)` }));
+          if (computed.results.length) {
+            controller.enqueue(sseFrame({ status: `Computed ${computed.results.length} exact value(s)` }));
+            steps.record('compute', `Worked out ${plural(computed.results.length, 'exact value')}`, { items: computed.results.map((title) => ({ title })) });
+          }
           metaExtra.computed = computed.results;
           finalMessages = withSystemBlock(finalMessages, computed.block);
         }
@@ -489,7 +512,7 @@ export async function handleRequest(req: Request, deps: RouterDeps): Promise<Res
         let sources: SearchResult[] = [];
         if (web) {
           controller.enqueue(sseFrame({ status: 'Searching the web…' }));
-          const found = await webContext(lastUserText, finalMessages, endpoints, env, deps.fetchImpl);
+          const found = await webContext(lastUserText, finalMessages, endpoints, env, deps.fetchImpl, steps);
           sources = found.results;
           controller.enqueue(sseFrame({ status: found.status, web: { query: found.query, sources } }));
           metaExtra.web = { query: found.query, provider: found.provider, sources: sources.map(({ title, url }) => ({ title, url })) };
@@ -507,6 +530,7 @@ export async function handleRequest(req: Request, deps: RouterDeps): Promise<Res
           continueRounds: mode === 'short' ? 0 : limits.admin ? ADMIN_CONTINUE_ROUNDS : CONTINUE_ROUNDS,
           fit: aroInputBudget ? (m) => fitToContext(m, aroInputBudget!).messages : undefined,
           deadline: started + CONTINUE_DEADLINE_MS,
+          onContinue: (round) => steps.record('continue', round === 1 ? 'Kept writing the long answer' : `Kept writing the long answer (part ${round + 1})`),
         });
         served = result.endpoint;
         usage = result.usage;
@@ -524,6 +548,7 @@ export async function handleRequest(req: Request, deps: RouterDeps): Promise<Res
         // ARO Verified: check the answer's key claims against fresh sources (and the documents it used).
         if (verify && worthVerifying(answer)) {
           controller.enqueue(sseFrame({ status: 'Checking the answer against sources…' }));
+          const checking = steps.start('verify', 'Checking the answer against sources');
           const checkers = served.kind === 'openai' || served.kind === 'anthropic'
             ? [served]
             : env('ARO_MODEL_BASE_URL') ? aroEndpoints('text', 'aro-1.5', env).slice(0, 1) : [];
@@ -535,6 +560,17 @@ export async function handleRequest(req: Request, deps: RouterDeps): Promise<Res
             documents: passages.map((p) => ({ title: `${p.title} (part ${p.part})`, url: `kb:${p.docId}#${p.part}`, text: p.content })),
           });
           await logUsage(db, { ...logBase, model: checkers[0]?.model ?? served.model, servedBy: checkers[0]?.servedBy ?? served.servedBy, latencyMs: Date.now() - verifyStarted, status: verification ? 'ok' : 'error' }, env, deps.fetchImpl);
+          if (verification) {
+            const supported = verification.claims.filter((c) => c.verdict === 'supported').length;
+            steps.done(checking, {
+              title: verification.claims.length
+                ? `Checked ${plural(verification.claims.length, 'claim')} · ${supported} supported · ${verification.confidence} confidence`
+                : 'Checked the answer · nothing to check',
+              items: verification.sources,
+            });
+          } else {
+            steps.fail(checking, { title: "Couldn't check the answer this time" });
+          }
           controller.enqueue(sseFrame({ verification }));
           controller.enqueue(sseFrame({ delta: verificationMarkdown(verification) }));
         }
@@ -543,15 +579,26 @@ export async function handleRequest(req: Request, deps: RouterDeps): Promise<Res
         let review: Review | null = null;
         if (body.review !== false && codeLines(answer) >= CODE_REVIEW_MIN_LINES && (served.kind === 'openai' || served.kind === 'anthropic')) {
           controller.enqueue(sseFrame({ status: 'Double-checking the code…' }));
+          const checkingCode = steps.start('review', 'Double-checking the code');
           const reviewStarted = Date.now();
           review = await runReview([served], CODE_ANSWER_REVIEW_SYSTEM, `The question:\n${lastUserText.slice(0, 6_000)}\n\nThe answer to review:\n${answer}`, {
             fetchImpl: deps.fetchImpl,
             maxTokens: 900,
           });
           if (review) {
+            const blockers = review.issues.filter((i) => i.severity === 'blocker').length;
+            steps.done(checkingCode, {
+              title: !review.issues.length
+                ? 'Double-checked the code · no problems found'
+                : blockers
+                ? `Double-checked the code · ${plural(blockers, 'problem')} to fix`
+                : `Double-checked the code · ${plural(review.issues.length, 'note')}`,
+            });
             await logUsage(db, { ...logBase, model: served.model, servedBy: served.servedBy, usage: review.usage, latencyMs: Date.now() - reviewStarted }, env, deps.fetchImpl);
             controller.enqueue(sseFrame({ review: { verdict: review.verdict, issues: review.issues } }));
             if (review.issues.length) controller.enqueue(sseFrame({ delta: reviewMarkdown(review) }));
+          } else {
+            steps.fail(checkingCode, { title: "Couldn't double-check the code this time" });
           }
         }
         // Memory: durable facts/preferences the user just stated about themselves (memory on only).
@@ -563,7 +610,10 @@ export async function handleRequest(req: Request, deps: RouterDeps): Promise<Res
               .catch(() => null);
             if (r?.saved) saved.push(m.content);
           }
-          if (saved.length) memoryEvents.saved = saved;
+          if (saved.length) {
+            memoryEvents.saved = saved;
+            steps.record('memory', 'Saved to memory', { items: saved.map((title) => ({ title })) });
+          }
         }
         if (memoryEvents.saved?.length || memoryEvents.forgotten?.length) controller.enqueue(sseFrame({ memory: memoryEvents }));
 
@@ -572,6 +622,7 @@ export async function handleRequest(req: Request, deps: RouterDeps): Promise<Res
         }
       } catch (err) {
         const message = err instanceof Error ? err.message : 'Unknown streaming error';
+        steps.failOpen();
         controller.enqueue(sseFrame({ error: message }));
         const failed = served ?? (err as { endpoint?: Endpoint }).endpoint ?? endpoints[0];
         await logUsage(db, { ...logBase, model: failed.model, servedBy: failed.servedBy, usage, latencyMs: Date.now() - started, status: 'error' }, env, deps.fetchImpl);
@@ -638,6 +689,8 @@ export interface StreamOptions {
   fit?: (messages: ChatMessage[]) => ChatMessage[];
   /** No new continuation round after this time (epoch ms): the request must end in time. */
   deadline?: number;
+  /** Called when a continuation round starts (1, 2, …). */
+  onContinue?: (round: number) => void;
   now?: () => number;
 }
 
@@ -724,6 +777,7 @@ export async function streamWithFallback(
         }
         round++;
         emit(sseFrame({ status: 'Continuing the answer…' }));
+        options.onContinue?.(round);
         request = [
           ...messages,
           { role: 'assistant', content: answer.slice(-CONTINUE_TAIL_CHARS) },
@@ -771,10 +825,19 @@ export async function webContext(
   endpoints: Endpoint[],
   env: (name: string) => string | undefined,
   fetchImpl?: typeof fetch,
+  steps?: StepTracker,
 ): Promise<WebContext> {
+  const searching = steps?.start('search', 'Searching the web');
   const query = await searchQuery(lastUserText, messages, endpoints, fetchImpl);
   try {
     const { provider, results } = await webSearch(query, { env, fetchImpl }, 5);
+    if (searching) {
+      steps!.done(searching, {
+        title: results.length ? `Searched the web · ${plural(results.length, 'result')}` : 'Searched the web · no results',
+        detail: query,
+        items: results.map((r) => ({ title: r.title || siteOf(r.url), url: r.url })),
+      });
+    }
     if (!results.length) {
       return {
         query, provider, results,
@@ -782,9 +845,16 @@ export async function webContext(
         status: 'No web results found',
       };
     }
+    const toRead = results.slice(0, PAGES_TO_READ);
+    const reading = steps?.start('read', `Reading ${plural(toRead.length, 'page')}`, toRead.map((r) => siteOf(r.url)).join(', '));
     const pages = (await Promise.allSettled(
-      results.slice(0, PAGES_TO_READ).map((r) => readPage(r.url, { env, fetchImpl }, 5_000)),
+      toRead.map((r) => readPage(r.url, { env, fetchImpl }, 5_000)),
     )).flatMap((p) => (p.status === 'fulfilled' ? [p.value] : [])) as Page[];
+    if (reading) {
+      const read = { title: pages.length ? `Read ${plural(pages.length, 'page')}` : "Couldn't open the pages; used the search snippets", items: pages.map((p) => ({ title: p.title || siteOf(p.url), url: p.url })) };
+      if (pages.length) steps!.done(reading, read);
+      else steps!.fail(reading, read);
+    }
     return {
       query, provider, results,
       block: `${WEB_INSTRUCTIONS}\n\nSearch: "${query}"\n\n${formatResults(results, pages)}`,
@@ -792,6 +862,7 @@ export async function webContext(
     };
   } catch (err) {
     console.warn('web search failed:', err instanceof Error ? err.message : err);
+    steps?.failOpen();
     return {
       query, provider: 'none', results: [],
       block: 'The user asked for an answer based on a web search, but the web search failed just now. ' +

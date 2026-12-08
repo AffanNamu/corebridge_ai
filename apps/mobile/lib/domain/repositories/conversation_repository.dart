@@ -4,6 +4,7 @@ import '../entities/ai_stream_event.dart';
 import '../entities/chat_attachment.dart';
 import '../entities/conversation_entity.dart';
 import '../entities/message_entity.dart';
+import '../entities/work_step.dart';
 
 abstract class ConversationRepository {
   Stream<List<ConversationEntity>> watchConversations(String ownerId, {String? projectId});
@@ -22,6 +23,7 @@ abstract class ConversationRepository {
     String? provider,
     String? model,
     String? servedBy,
+    List<WorkStep> steps = const [],
   });
 
   /// Saves the user's 👍 (1) / 👎 (-1) and optional better answer.

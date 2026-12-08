@@ -7,6 +7,7 @@ import '../../domain/entities/ai_stream_event.dart';
 import '../../domain/entities/chat_attachment.dart';
 import '../../domain/entities/conversation_entity.dart';
 import '../../domain/entities/message_entity.dart';
+import '../../domain/entities/work_step.dart';
 import '../../domain/repositories/conversation_repository.dart';
 
 class ConversationRepositoryImpl implements ConversationRepository {
@@ -99,6 +100,7 @@ class ConversationRepositoryImpl implements ConversationRepository {
     String? provider,
     String? model,
     String? servedBy,
+    List<WorkStep> steps = const [],
   }) async {
     try {
       final now = DateTime.now();
@@ -112,6 +114,7 @@ class ConversationRepositoryImpl implements ConversationRepository {
         provider: provider,
         model: model,
         servedBy: servedBy,
+        steps: steps,
       );
       final docRef = await _conversations
           .doc(conversationId)

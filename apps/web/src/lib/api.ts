@@ -1,6 +1,7 @@
 'use client';
 
 import { firebase } from './firebase';
+import { parseStep, type WorkStep } from './steps';
 
 /** The Supabase Edge Functions base URL (…supabase.co/functions/v1). */
 export function functionsUrl(): string {
@@ -47,6 +48,7 @@ export class TermsRequiredError extends Error {
 export type ChatEvent =
   | { type: 'delta'; text: string }
   | { type: 'status'; text: string }
+  | { type: 'step'; step: WorkStep }
   | { type: 'meta'; model?: string; servedBy?: string; notice?: string };
 
 /** Streams an ARO answer through ai-router. */
@@ -105,7 +107,9 @@ export async function* streamChat(params: {
         continue;
       }
       if (event.error) throw new Error(event.error);
-      if (event.meta) yield { type: 'meta', model: event.meta.model, servedBy: event.meta.servedBy, notice: event.meta.notice };
+      const step = event.step ? parseStep(event.step) : null;
+      if (step) yield { type: 'step', step };
+      else if (event.meta) yield { type: 'meta', model: event.meta.model, servedBy: event.meta.servedBy, notice: event.meta.notice };
       else if (typeof event.delta === 'string') yield { type: 'delta', text: event.delta };
       else if (typeof event.status === 'string') yield { type: 'status', text: event.status };
     }

@@ -132,7 +132,7 @@ Deno.test({ name: 'chat answers from live web results and lists its sources', ..
     fetchImpl: world.fetchImpl,
     env: env({ ARO_MODEL_BASE_URL: 'https://aro.example/v1', TAVILY_API_KEY: 'tv' }),
   });
-  const out = await frames(res);
+  const out = (await frames(res)).filter((f) => !f.step);
   assertEquals(out[0].status, 'Searching the web…');
   assertEquals(out[1].web.sources.length, 2);
   const meta = out.find((f) => f.meta).meta;
@@ -157,13 +157,13 @@ Deno.test({ name: 'the Web toggle forces a search; when search fails the model s
     bodies.push(JSON.parse(String(init!.body)));
     return new Response(`data: ${JSON.stringify({ choices: [{ delta: { content: 'ok' } }] })}\n\ndata: [DONE]\n\n`);
   }) as typeof fetch;
-  const out = await frames(await chat(new Request('http://x/ai-router', {
+  const out = (await frames(await chat(new Request('http://x/ai-router', {
     method: 'POST',
     body: JSON.stringify({ provider: 'aro', model: 'aro-1.5', webSearch: true, messages: [{ role: 'user', content: 'Explain recursion' }] }),
   }), {
     verify: () => Promise.resolve({ uid: 'user-1' }), db: await testDb(), fetchImpl,
     env: env({ ARO_MODEL_BASE_URL: 'https://aro.example/v1', TAVILY_API_KEY: 'tv' }),
-  }));
+  }))).filter((f) => !f.step);
   assertEquals(out[1].status, "Couldn't reach the web");
   assert(bodies[0].messages.some((m: any) => m.role === 'system' && m.content.includes('web search failed')));
   assert(!out.some((f) => f.delta?.includes('Sources')));

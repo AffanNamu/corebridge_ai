@@ -1,5 +1,6 @@
 import 'package:equatable/equatable.dart';
 import 'chat_attachment.dart';
+import 'work_step.dart';
 
 enum MessageRole { user, assistant, system }
 
@@ -32,6 +33,9 @@ class MessageEntity extends Equatable {
   /// The user's better answer, given with a 👎.
   final String? correction;
 
+  /// What ARO did while answering (searched the web, read pages, thought for 8s…), shown above the answer.
+  final List<WorkStep> steps;
+
   const MessageEntity({
     required this.id,
     required this.conversationId,
@@ -48,6 +52,7 @@ class MessageEntity extends Equatable {
     this.servedBy,
     this.rating = 0,
     this.correction,
+    this.steps = const [],
   });
 
   factory MessageEntity.fromMap(String id, String conversationId, Map<String, dynamic> map) {
@@ -67,6 +72,7 @@ class MessageEntity extends Equatable {
       servedBy: map['servedBy'] as String?,
       rating: (map['rating'] as num?)?.toInt() ?? 0,
       correction: map['correction'] as String?,
+      steps: WorkStep.listFrom(map['steps']),
     );
   }
 
@@ -82,6 +88,7 @@ class MessageEntity extends Equatable {
       if (servedBy != null) 'servedBy': servedBy,
       if (rating != 0) 'rating': rating,
       if (correction != null) 'correction': correction,
+      if (steps.isNotEmpty) 'steps': steps.map((s) => s.toMap()).toList(),
     };
   }
 
@@ -98,6 +105,7 @@ class MessageEntity extends Equatable {
     String? servedBy,
     int? rating,
     String? correction,
+    List<WorkStep>? steps,
   }) {
     return MessageEntity(
       id: id ?? this.id,
@@ -115,10 +123,11 @@ class MessageEntity extends Equatable {
       servedBy: servedBy ?? this.servedBy,
       rating: rating ?? this.rating,
       correction: correction ?? this.correction,
+      steps: steps ?? this.steps,
     );
   }
 
   @override
   List<Object?> get props =>
-      [id, conversationId, role, content, thinking, isStreaming, isThinkingStreaming, wasStopped, attachments, createdAt, provider, model, servedBy, rating, correction];
+      [id, conversationId, role, content, thinking, isStreaming, isThinkingStreaming, wasStopped, attachments, createdAt, provider, model, servedBy, rating, correction, steps];
 }

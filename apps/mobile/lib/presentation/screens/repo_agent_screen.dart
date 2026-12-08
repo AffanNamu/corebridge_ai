@@ -574,10 +574,11 @@ class _RepoAgentScreenState extends ConsumerState<RepoAgentScreen> {
                         }
                         final row = rows[index];
                         if (row is _ToolRun) {
-                          if (row.items.length == 1) return _ToolTile(item: row.items.first);
+                          if (row.items.length == 1) return _ToolTile(item: row.items.first, running: _running && row.items.first.output == null);
                           final open = _expandedGroups.contains(row.start) || (_running && index == rows.length - 1);
                           return _ToolGroup(
                             run: row,
+                            running: _running,
                             expanded: open,
                             onToggle: () => setState(() => open ? _expandedGroups.remove(row.start) : _expandedGroups.add(row.start)),
                           );
@@ -854,6 +855,8 @@ class _TimelineTile extends StatelessWidget {
     'grep': ('Searched for', Icons.manage_search_rounded),
     'find_files': ('Found files', Icons.folder_open_rounded),
     'git_history': ('Checked history', Icons.history_rounded),
+    'read_skill': ('Read the method', Icons.auto_awesome_outlined),
+    'ask_user': ('Asked', Icons.help_outline_rounded),
   };
 
   Future<void> _open(String? url) async {
@@ -1148,7 +1151,10 @@ class _ToolRun {
 /// One tool step; tap to see its full input and output.
 class _ToolTile extends StatelessWidget {
   final AgentTimelineItem item;
-  const _ToolTile({required this.item});
+
+  /// The step has started and has no result yet: a spinner instead of its icon.
+  final bool running;
+  const _ToolTile({required this.item, this.running = false});
 
   @override
   Widget build(BuildContext context) {
@@ -1162,7 +1168,12 @@ class _ToolTile extends StatelessWidget {
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Icon(icon, size: 15, color: item.ok ? AppColors.textMuted : AppColors.error),
+            running
+                ? Padding(
+                    padding: const EdgeInsets.all(1),
+                    child: SizedBox(width: 13, height: 13, child: CircularProgressIndicator(strokeWidth: 1.8, color: AppColors.accentText)),
+                  )
+                : Icon(icon, size: 15, color: item.ok ? AppColors.textMuted : AppColors.error),
             const SizedBox(width: 8),
             Expanded(
               child: Text.rich(
@@ -1183,17 +1194,21 @@ class _ToolTile extends StatelessWidget {
   }
 }
 
-/// Several tool steps in a row, collapsed to one line ("Ran 3 steps").
+/// Several tool steps in a row, folded into one line ("3 steps · Edited lib/main.dart"); open while ARO works on them.
 class _ToolGroup extends StatelessWidget {
   final _ToolRun run;
   final bool expanded;
   final VoidCallback onToggle;
-  const _ToolGroup({required this.run, required this.expanded, required this.onToggle});
+
+  /// The task is running: the step without a result yet shows a spinner.
+  final bool running;
+  const _ToolGroup({required this.run, required this.expanded, required this.onToggle, this.running = false});
 
   @override
   Widget build(BuildContext context) {
     final failed = run.items.where((i) => !i.ok).length;
-    final (lastLabel, _) = _toolLabel(run.items.last);
+    final (lastLabel, lastIcon) = _toolLabel(run.items.last);
+    final busy = running && run.items.last.output == null;
     return Container(
       margin: const EdgeInsets.symmetric(vertical: 4),
       decoration: BoxDecoration(
@@ -1210,11 +1225,13 @@ class _ToolGroup extends StatelessWidget {
               padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
               child: Row(
                 children: [
-                  Icon(Icons.terminal_rounded, size: 16, color: AppColors.textMuted),
+                  busy
+                      ? SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 1.8, color: AppColors.accentText))
+                      : Icon(lastIcon, size: 16, color: AppColors.textMuted),
                   const SizedBox(width: 8),
                   Expanded(
                     child: Text(
-                      'Ran ${run.items.length} steps · $lastLabel ${run.items.last.text}${failed > 0 ? ' · $failed failed' : ''}',
+                      '${run.items.length} steps · $lastLabel ${run.items.last.text}${failed > 0 ? ' · $failed failed' : ''}',
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(color: failed > 0 ? AppColors.error : AppColors.textSecondary, fontSize: 13),
@@ -1228,7 +1245,7 @@ class _ToolGroup extends StatelessWidget {
           if (expanded)
             Padding(
               padding: const EdgeInsets.fromLTRB(10, 0, 10, 6),
-              child: Column(children: [for (final item in run.items) _ToolTile(item: item)]),
+              child: Column(children: [for (final item in run.items) _ToolTile(item: item, running: running && item.output == null)]),
             ),
         ],
       ),
