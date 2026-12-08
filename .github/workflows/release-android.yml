@@ -119,8 +119,10 @@ jobs:
           STORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
         run: |
-          keytool -list -keystore android/app/release.jks \
-            -alias "$KEY_ALIAS" -storepass "$STORE_PASSWORD" | grep -E "Alias|fingerprint" || true
+          # The SHA-1 and SHA-256 fingerprints are public: add both to the Android app in Firebase (Project settings) so
+          # Google sign-in works in release builds (docs/SIGN_IN.md).
+          keytool -list -v -keystore android/app/release.jks \
+            -alias "$KEY_ALIAS" -storepass "$STORE_PASSWORD" | grep -E "Alias|SHA1:|SHA256:" || true
 
       - name: Debug secrets presence (no values printed)
         env:

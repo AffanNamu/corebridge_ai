@@ -3,12 +3,13 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import '../../core/di/providers.dart';
 import '../../core/theme/app_theme.dart';
+import '../../data/remote/firebase/social_sign_in.dart';
 import '../widgets/aro_ui.dart';
 import '../widgets/terms_sheet.dart';
 import '../widgets/geo_mesh_background.dart';
 
-/// Log in / Sign up (docs/ARO_PLATFORM_PLAN.md step 1.3). Email and password
-/// through Firebase Auth; other sign-in methods are shown as not available yet.
+/// Log in / Sign up (docs/ARO_PLATFORM_PLAN.md step 1.3): email and password, or Google, Apple, Microsoft and GitHub,
+/// all through Firebase Auth (docs/SIGN_IN.md).
 class AuthScreen extends ConsumerStatefulWidget {
   final bool startWithSignUp;
   const AuthScreen({super.key, this.startWithSignUp = false});
@@ -24,6 +25,7 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
   bool _isLoading = false;
   bool _obscurePassword = true;
   String? _errorMessage;
+  SocialProvider? _socialBusy;
 
   @override
   void dispose() {
@@ -53,6 +55,22 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
       setState(() => _errorMessage = e.toString().replaceFirst('Exception: ', ''));
     } finally {
       if (mounted) setState(() => _isLoading = false);
+    }
+  }
+
+  Future<void> _social(SocialProvider provider) async {
+    if (_isLoading || _socialBusy != null) return;
+    setState(() {
+      _socialBusy = provider;
+      _errorMessage = null;
+    });
+    try {
+      await ref.read(firebaseServiceProvider).signInWithSocial(provider);
+    } catch (e) {
+      final message = socialSignInError(e, provider);
+      if (mounted && message != null) setState(() => _errorMessage = message);
+    } finally {
+      if (mounted) setState(() => _socialBusy = null);
     }
   }
 
@@ -203,17 +221,23 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
                         ],
                       ),
                       const SizedBox(height: 16),
-                      const Row(
+                      Row(
                         mainAxisAlignment: MainAxisAlignment.spaceEvenly,
                         children: [
-                          _SocialButton(icon: Icons.g_mobiledata_rounded, name: 'Google'),
-                          _SocialButton(icon: Icons.apple_rounded, name: 'Apple'),
-                          _SocialButton(icon: Icons.window_rounded, name: 'Microsoft'),
-                          _SocialButton(icon: Icons.code_rounded, name: 'GitHub'),
+                          for (final (provider, icon) in const [
+                            (SocialProvider.google, Icons.g_mobiledata_rounded),
+                            (SocialProvider.apple, Icons.apple_rounded),
+                            (SocialProvider.microsoft, Icons.window_rounded),
+                            (SocialProvider.github, Icons.code_rounded),
+                          ])
+                            _SocialButton(
+                              icon: icon,
+                              name: provider.label,
+                              busy: _socialBusy == provider,
+                              onTap: () => _social(provider),
+                            ),
                         ],
                       ),
-                      const SizedBox(height: 10),
-                      Text('These sign-in options are not available yet. Use email for now.', textAlign: TextAlign.center, style: Theme.of(context).textTheme.labelSmall),
                     ],
                   ),
                 ),
@@ -229,20 +253,30 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
 class _SocialButton extends StatelessWidget {
   final IconData icon;
   final String name;
-  const _SocialButton({required this.icon, required this.name});
+  final bool busy;
+  final VoidCallback onTap;
+  const _SocialButton({required this.icon, required this.name, required this.busy, required this.onTap});
 
   @override
   Widget build(BuildContext context) {
-    return Tooltip(
-      message: '$name sign-in: not available yet',
-      child: InkWell(
-        borderRadius: BorderRadius.circular(18),
-        onTap: () => ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$name sign-in is not available yet. Use email for now.'))),
-        child: Container(
-          width: 64,
-          height: 56,
-          decoration: BoxDecoration(color: AppColors.surface, borderRadius: BorderRadius.circular(18), border: Border.all(color: AppColors.border)),
-          child: Icon(icon, color: AppColors.textMuted, size: 28),
+    return Semantics(
+      button: true,
+      label: 'Continue with $name',
+      child: Tooltip(
+        message: 'Continue with $name',
+        child: InkWell(
+          key: ValueKey('social-$name'),
+          borderRadius: BorderRadius.circular(18),
+          onTap: busy ? null : onTap,
+          child: Container(
+            width: 64,
+            height: 56,
+            decoration: BoxDecoration(color: AppColors.surface, borderRadius: BorderRadius.circular(18), border: Border.all(color: AppColors.border)),
+            alignment: Alignment.center,
+            child: busy
+                ? SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2.4, color: AppColors.accentText))
+                : Icon(icon, color: AppColors.textPrimary, size: 28),
+          ),
         ),
       ),
     );

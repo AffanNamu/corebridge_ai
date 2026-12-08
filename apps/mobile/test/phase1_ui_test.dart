@@ -114,6 +114,10 @@ void main() {
     await tester.tap(find.text('Create Account'));
     await tester.pump();
     expect(find.text('Enter your email and password.'), findsOneWidget);
-    expect(find.textContaining('not available yet'), findsOneWidget);
+    expect(find.textContaining('not available yet'), findsNothing);
+    for (final name in ['Google', 'Apple', 'Microsoft', 'GitHub']) {
+      expect(find.byKey(ValueKey('social-$name')), findsOneWidget);
+      expect(find.bySemanticsLabel('Continue with $name'), findsOneWidget);
+    }
   });
 }

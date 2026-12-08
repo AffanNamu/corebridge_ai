@@ -34,7 +34,8 @@ spend macOS minutes or fail.
 1. Go to **Identifiers**, then **+**, then **App IDs**, then **App**.
    - Description: ARO AI.
    - Bundle ID: Explicit, `com.corebridgetechs.coreai`.
-   - No extra capabilities are needed.
+   - Capabilities: tick only **Sign In with Apple**. The app has a Sign in with Apple button (docs/SIGN_IN.md), and
+     the workflow checks the profile allows it.
 2. Go to **Profiles**, then **+**, then **Distribution: App Store Connect**.
    - Pick the `com.corebridgetechs.coreai` App ID.
    - Pick the same **Apple Distribution** certificate EleagueHub3 uses.
@@ -52,6 +53,9 @@ spend macOS minutes or fail.
    It belongs to the team, not to one app.
 
 ### 3. Firebase (console.firebase.google.com, project `corebridge-ai`)
+
+Switch on Google sign-in (Authentication > Sign-in method) first, so the plist includes the IDs Google sign-in needs
+on iPhone (docs/SIGN_IN.md).
 
 1. Go to **Project settings**, then **Add app**, then **iOS**.
    - Bundle ID: `com.corebridgetechs.coreai`.

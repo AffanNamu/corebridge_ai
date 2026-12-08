@@ -114,6 +114,28 @@ jobs:
           [ "$bundle" = "$BUNDLE_ID" ] || { echo "::error::GoogleService-Info.plist is for '$bundle', not $BUNDLE_ID. Register an iOS app with bundle ID $BUNDLE_ID in Firebase and download its plist."; exit 1; }
           echo "Firebase project: $(/usr/libexec/PlistBuddy -c 'Print :PROJECT_ID' ios/Runner/GoogleService-Info.plist)"
 
+          # Google, Microsoft and GitHub sign-in open Firebase's sign-in page in a browser sheet, which returns to the app
+          # through a URL scheme: the app's encoded Firebase app ID, and the reversed client ID when the plist has one
+          # (it does once Google sign-in is switched on in Firebase before the plist is downloaded). docs/SIGN_IN.md.
+          GSI=ios/Runner/GoogleService-Info.plist
+          APP_ID=$(/usr/libexec/PlistBuddy -c 'Print :GOOGLE_APP_ID' "$GSI")
+          ENCODED="app-${APP_ID//:/-}"
+          REVERSED=$(/usr/libexec/PlistBuddy -c 'Print :REVERSED_CLIENT_ID' "$GSI" 2>/dev/null || true)
+          PL=ios/Runner/Info.plist
+          /usr/libexec/PlistBuddy -c "Delete :CFBundleURLTypes" "$PL" 2>/dev/null || true
+          /usr/libexec/PlistBuddy -c "Add :CFBundleURLTypes array" \
+            -c "Add :CFBundleURLTypes:0 dict" \
+            -c "Add :CFBundleURLTypes:0:CFBundleURLName string firebase-auth" \
+            -c "Add :CFBundleURLTypes:0:CFBundleTypeRole string Editor" \
+            -c "Add :CFBundleURLTypes:0:CFBundleURLSchemes array" \
+            -c "Add :CFBundleURLTypes:0:CFBundleURLSchemes:0 string $ENCODED" "$PL"
+          if [ -n "$REVERSED" ]; then
+            /usr/libexec/PlistBuddy -c "Add :CFBundleURLTypes:0:CFBundleURLSchemes:1 string $REVERSED" "$PL"
+          else
+            echo "::warning::GoogleService-Info.plist has no REVERSED_CLIENT_ID: switch on Google sign-in in Firebase, then download the plist again and update GOOGLESERVICE_INFO_PLIST_B64."
+          fi
+          echo "URL schemes for sign-in: $ENCODED ${REVERSED:+and the reversed client ID}"
+
       - name: Check Info.plist and privacy manifest against App Store rules
         run: |
           set -euo pipefail
@@ -162,6 +184,11 @@ jobs:
             *."$BUNDLE_ID") ;;
             *) echo "::error::The provisioning profile is for $APP_ID, not $BUNDLE_ID. Make an App Store profile for $BUNDLE_ID."; exit 1 ;;
           esac
+          # The app asks for Sign in with Apple (ios/Runner/Runner.entitlements), so the profile must allow it.
+          /usr/libexec/PlistBuddy -c 'Print :Entitlements:com.apple.developer.applesignin' "$RUNNER_TEMP/profile.plist" >/dev/null 2>&1 || {
+            echo "::error::The provisioning profile does not include Sign In with Apple. Tick it on the App ID (Identifiers > com.corebridgetechs.coreai), then edit the profile, save, download it again and update IOS_PROVISION_PROFILE_B64."
+            exit 1
+          }
 
       - name: Build signed IPA
         env:
@@ -231,6 +258,9 @@ jobs:
           # Without the Firebase plist in the bundle the app crashes at launch (EleagueHub3's TestFlight crash).
           [ -f "$APP/GoogleService-Info.plist" ] || { echo "::error::GoogleService-Info.plist is not in Runner.app."; fail=1; }
           [ -f "$APP/PrivacyInfo.xcprivacy" ] || { echo "::error::PrivacyInfo.xcprivacy is not in Runner.app."; fail=1; }
+          # The signed app must carry the Sign in with Apple entitlement, or the Apple button fails at once (error 1000).
+          codesign -d --entitlements :- "$(dirname "$IPA")/../archive/Runner.xcarchive/Products/Applications/Runner.app" 2>/dev/null | grep -q "com.apple.developer.applesignin" \
+            || { echo "::error::The signed app has no Sign in with Apple entitlement."; fail=1; }
           echo "Bundle: $(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP/Info.plist") $(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP/Info.plist") ($(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$APP/Info.plist"))"
           [ "$fail" -eq 0 ]
 

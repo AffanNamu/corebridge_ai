@@ -4,6 +4,8 @@ import 'dart:io';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 
+import '../../data/remote/firebase/social_sign_in.dart';
+
 /// Calls the aro-account Edge Function: "Delete my account" (server side) and "Contact us".
 class AccountClient {
   final String supabaseFunctionsBaseUrl;
@@ -91,11 +93,33 @@ Future<int> deleteFirestoreData(FirebaseFirestore fs, String uid) async {
 
 /// The whole "Delete my account": the server's data, then Firestore, then the sign-in itself. Each step can be repeated,
 /// so if the last one asks the user to sign in again, running this again after that finishes the job.
-/// Throws [FirebaseAuthException] with code `requires-recent-login` when Firebase wants a fresh sign-in first.
-Future<void> deleteAccount({required AccountClient server, required FirebaseFirestore fs, required FirebaseAuth auth}) async {
+/// Throws [FirebaseAuthException] with code `requires-recent-login` when Firebase wants a fresh sign-in first and the
+/// account signs in with email and password (a social account is asked to confirm with its provider here instead).
+///
+/// An Apple account also has ARO's access revoked at Apple, as App Store Review Guideline 5.1.1(v) requires: the user
+/// confirms with Apple once more, which gives a fresh authorization code to revoke with.
+Future<void> deleteAccount({
+  required AccountClient server,
+  required FirebaseFirestore fs,
+  required FirebaseAuth auth,
+  Future<UserCredential> Function(User user, SocialProvider provider)? reauthenticate,
+}) async {
   final user = auth.currentUser;
   if (user == null) throw StateError('Sign in first.');
+  final social = SocialProvider.of(user);
+  final confirm = reauthenticate ?? (User u, SocialProvider p) => u.reauthenticateWithProvider(p.authProvider);
   await server.deleteServerData();
   await deleteFirestoreData(fs, user.uid);
-  await user.delete();
+  if (social == SocialProvider.apple) {
+    final fresh = await confirm(user, social!);
+    final code = fresh.additionalUserInfo?.authorizationCode;
+    if (code != null) await auth.revokeTokenWithAuthorizationCode(code);
+  }
+  try {
+    await user.delete();
+  } on FirebaseAuthException catch (e) {
+    if (e.code != 'requires-recent-login' || social == null) rethrow;
+    await confirm(user, social);
+    await user.delete();
+  }
 }
