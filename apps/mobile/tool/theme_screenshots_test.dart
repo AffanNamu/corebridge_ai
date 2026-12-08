@@ -144,7 +144,7 @@ Widget _chat() => Scaffold(
 final _screens = <String, Widget Function()>{
   'onboarding': () => const OnboardingScreen(),
   'login': () => const AuthScreen(),
-  'chat-home': () => Scaffold(body: ChatHomeView(name: 'Affan', onStudio: (_) {}, onMore: () {})),
+  'chat-home': () => Scaffold(body: ChatHomeView(name: 'Affan')),
   'chat': _chat,
   'studios': () => Scaffold(appBar: AppBar(title: const Text('Studios')), body: StudiosGrid(onOpen: (_) {})),
   '3d-studio': () => const ThreeDStudioScreen(),
