@@ -1,0 +1,53 @@
+{
+  "args": "{\"cmd\":[\"set -e; id sandbox \\u003e/dev/null 2\\u003e\\u00261 || useradd -m sandbox; pip install -q --no-cache-dir --root-user-action=ignore runpod==1.12.0; python3 -c \\\"import base64,hashlib,os,sys,zlib; s=zlib.decompress(base64.b64decode(os.environ['SANDBOX_HANDLER'])); h=hashlib.sha256(s).hexdigest(); sys.exit('handler hash mismatch: '+h) if h!=os.environ['SANDBOX_HANDLER_SHA256'] else open('/sandbox.py','wb').write(s)\\\"; exec python3 -u /sandbox.py\"],\"entrypoint\":[\"/bin/bash\",\"-c\"]}",
+  "cmd": [
+    "set -e; id sandbox >/dev/null 2>&1 || useradd -m sandbox; pip install -q --no-cache-dir --root-user-action=ignore runpod==1.12.0; python3 -c \"import base64,hashlib,os,sys,zlib; s=zlib.decompress(base64.b64decode(os.environ['SANDBOX_HANDLER'])); h=hashlib.sha256(s).hexdigest(); sys.exit('handler hash mismatch: '+h) if h!=os.environ['SANDBOX_HANDLER_SHA256'] else open('/sandbox.py','wb').write(s)\"; exec python3 -u /sandbox.py"
+  ],
+  "cpu": [
+    {
+      "id": "cpu3g",
+      "memory": 16,
+      "vcpuCount": 4
+    },
+    {
+      "id": "cpu3c",
+      "memory": 8,
+      "vcpuCount": 4
+    }
+  ],
+  "createdAt": "2026-11-23T22:08:29.269Z",
+  "dataCenterIds": [],
+  "disk": 20,
+  "entrypoint": [
+    "/bin/bash",
+    "-c"
+  ],
+  "env": {
+    "SANDBOX_HANDLER": "<70652 chars: base64(zlib level 9) of infra/sandbox/handler.py at sha256 42aec9bc3e6a6f00c1cada0ecb510d0efc58e2b000c2b0b8245a809260571c34; rebuild with infra/runpod/backup/sandbox_env.py>",
+    "SANDBOX_HANDLER_SHA256": "42aec9bc3e6a6f00c1cada0ecb510d0efc58e2b000c2b0b8245a809260571c34"
+  },
+  "flashboot": "OFF",
+  "id": "d1900mbmdmr09b",
+  "image": "ghcr.io/affannamu/aro-sandbox@sha256:12a264484c18294efb60172a6b07f4db0b9e5e080b32400956eceaf1125a2cba",
+  "mounts": {
+    "external": [],
+    "global": [],
+    "network": []
+  },
+  "name": "aro-sandbox-cpu",
+  "networkVolumes": [],
+  "scaling": {
+    "queueDelay": 4,
+    "type": "QUEUE_DELAY"
+  },
+  "tags": [],
+  "timeout": 600000,
+  "type": "QUEUE",
+  "version": 9,
+  "workers": {
+    "idleTimeout": 5,
+    "initTimeout": null,
+    "max": 2,
+    "min": 0
+  }
+}

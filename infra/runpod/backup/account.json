@@ -1,0 +1,6 @@
+{
+  "backedUpAt": "2026-12-08",
+  "containerRegistries": [],
+  "note": "No custom templates or registry logins on the account. Secrets and balance are not part of this backup.",
+  "templates": []
+}

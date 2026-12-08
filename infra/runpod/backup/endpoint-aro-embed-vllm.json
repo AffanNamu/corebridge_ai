@@ -1,0 +1,58 @@
+{
+  "args": "BAAI/bge-m3 --served-model-name BAAI/bge-m3 --max-model-len 8192 --gpu-memory-utilization 0.80 --port 8000",
+  "cmd": [
+    "BAAI/bge-m3",
+    "--served-model-name",
+    "BAAI/bge-m3",
+    "--max-model-len",
+    "8192",
+    "--gpu-memory-utilization",
+    "0.80",
+    "--port",
+    "8000"
+  ],
+  "createdAt": "2026-11-23T22:10:32.365Z",
+  "dataCenterIds": [],
+  "disk": 30,
+  "env": {
+    "HEALTH_CHECK_PATH": "/health",
+    "PORT": "8000",
+    "PORT_HEALTH": "8000"
+  },
+  "flashboot": "FLASHBOOT",
+  "gpu": {
+    "allowedCudaVersions": [],
+    "count": 1,
+    "minCudaVersion": "13.0",
+    "pools": [
+      "AMPERE_24",
+      "ADA_24"
+    ]
+  },
+  "id": "cyxa5y1dyqg8q8",
+  "image": "vllm/vllm-openai:v0.32.0",
+  "mounts": {
+    "external": [],
+    "global": [],
+    "network": []
+  },
+  "name": "aro-embed-vllm",
+  "networkVolumes": [],
+  "ports": [
+    "8000/http"
+  ],
+  "scaling": {
+    "requestCount": 8,
+    "type": "REQUEST_COUNT"
+  },
+  "tags": [],
+  "timeout": 120000,
+  "type": "LOAD_BALANCER",
+  "version": 1,
+  "workers": {
+    "idleTimeout": 60,
+    "initTimeout": null,
+    "max": 0,
+    "min": 0
+  }
+}

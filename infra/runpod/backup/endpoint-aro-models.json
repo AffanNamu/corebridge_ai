@@ -1,0 +1,91 @@
+{
+  "args": "",
+  "createdAt": "2026-11-23T10:11:03.986Z",
+  "dataCenterIds": [
+    "EU-RO-1"
+  ],
+  "disk": 40,
+  "env": {
+    "BASE_PATH": "/runpod-volume",
+    "BLOCK_SIZE": "16",
+    "DISABLE_CUSTOM_ALL_REDUCE": "false",
+    "DISABLE_LOG_STATS": "false",
+    "DISABLE_SLIDING_WINDOW": "false",
+    "DISTRIBUTED_EXECUTOR_BACKEND": "mp",
+    "DTYPE": "bfloat16",
+    "ENABLE_AUTO_TOOL_CHOICE": "true",
+    "ENABLE_CHUNKED_PREFILL": "true",
+    "ENABLE_EXPERT_PARALLEL": "false",
+    "ENABLE_LOG_REQUESTS": "false",
+    "ENABLE_LORA": "true",
+    "ENABLE_PREFIX_CACHING": "true",
+    "ENFORCE_EAGER": "false",
+    "FULLY_SHARDED_LORAS": "false",
+    "GPU_MEMORY_UTILIZATION": "0.90",
+    "HF_HUB_CACHE": "/runpod-volume/aro/hf-cache/hub",
+    "KV_CACHE_DTYPE": "auto",
+    "LORA_DTYPE": "auto",
+    "MAX_CONCURRENCY": "30",
+    "MAX_LOGPROBS": "20",
+    "MAX_LORAS": "4",
+    "MAX_LORA_RANK": "64",
+    "MAX_MODEL_LEN": "32768",
+    "MAX_NUM_SEQS": "256",
+    "MAX_PARALLEL_LOADING_WORKERS": "1",
+    "MODEL_NAME": "Qwen/Qwen3-4B",
+    "OPENAI_SERVED_MODEL_NAME_OVERRIDE": "aro-1.5",
+    "PIPELINE_PARALLEL_SIZE": "1",
+    "PYTORCH_ALLOC_CONF": "expandable_segments:True",
+    "RAY_WORKERS_USE_NSIGHT": "false",
+    "REASONING_PARSER": "qwen3",
+    "SEED": "0",
+    "SKIP_TOKENIZER_INIT": "[redacted by RunPod]",
+    "TENSOR_PARALLEL_SIZE": "1",
+    "TOKENIZER_MODE": "[redacted by RunPod]",
+    "TOOL_CALL_PARSER": "hermes",
+    "TRUST_REMOTE_CODE": "false",
+    "VLLM_CACHE_ROOT": "/runpod-volume/aro/vllm-cache",
+    "VLLM_EXTRA_ARGS": "--lora-modules aro-research=/runpod-volume/aro/live/aro-research",
+    "VLLM_STARTUP_TIMEOUT": "1800",
+    "VLLM_USE_DEEP_GEMM": "0"
+  },
+  "flashboot": "FLASHBOOT",
+  "gpu": {
+    "allowedCudaVersions": [],
+    "count": 1,
+    "minCudaVersion": "13.0",
+    "pools": [
+      "AMPERE_24",
+      "ADA_24"
+    ]
+  },
+  "id": "21xvi4emhujk1r",
+  "image": "registry.runpod.net/runpod-workers-worker-vllm-main-dockerfile_661828648_hub:0a418bb7b",
+  "mounts": {
+    "external": [],
+    "global": [],
+    "network": [
+      {
+        "volumeId": "hft1uhuh4z"
+      }
+    ]
+  },
+  "name": "aro-models",
+  "networkVolumes": [
+    "hft1uhuh4z"
+  ],
+  "scaling": {
+    "queueDelay": 4,
+    "type": "QUEUE_DELAY"
+  },
+  "tags": [],
+  "timeout": 300000,
+  "type": "QUEUE",
+  "version": 3,
+  "workers": {
+    "idleTimeout": 30,
+    "initTimeout": null,
+    "max": 2,
+    "min": 0
+  }
+}

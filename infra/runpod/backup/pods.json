@@ -1,0 +1,67 @@
+[
+  {
+    "cloud": "SECURE",
+    "cmd": [
+      "mkdir -p /workspace/aro; exec >> /workspace/aro/boot.log 2>&1; date -u; D=/workspace/aro/corebridge_ai; printf '%s%s%s' \"$ARO_CODE_0\" \"$ARO_CODE_1\" \"$ARO_CODE_2\" | base64 -d > /tmp/code.tgz && sha256sum /tmp/code.tgz && tar xzf /tmp/code.tgz -C $D && cp $D/training/scripts/runpod_train.sh /workspace/aro_train.sh && ARO_MODELS=aro-1.5 ARO_REBUILD=1 ARO_SKIP_PULL=1 bash /workspace/aro_train.sh; sleep infinity"
+    ],
+    "containerDiskGb": 50,
+    "costPerHour": 0.89,
+    "createdAt": "2026-11-23T11:35:15.386Z",
+    "dataCenterId": "EU-RO-1",
+    "entrypoint": [
+      "/bin/bash",
+      "-c"
+    ],
+    "env": {
+      "ARO_CODE_0": "<omitted: part 1 of a base64 .tgz of this repo's code>",
+      "ARO_CODE_1": "<omitted: part 2>",
+      "ARO_CODE_2": "<omitted: part 3>"
+    },
+    "gpu": {
+      "count": 1,
+      "id": "NVIDIA GeForce RTX 4090"
+    },
+    "id": "l8vf8zaid252zz",
+    "image": "runpod/pytorch:1.0.2-cu1281-torch280-ubuntu2404",
+    "mounts": {
+      "network": [
+        {
+          "path": "/workspace",
+          "volumeId": "hft1uhuh4z"
+        }
+      ]
+    },
+    "name": "aro-train-1.5",
+    "ports": [
+      "8000/http"
+    ],
+    "status": "EXITED"
+  },
+  {
+    "cloud": "SECURE",
+    "containerDiskGb": 50,
+    "costPerHour": 0.89,
+    "createdAt": "2026-11-23T05:03:54.11Z",
+    "dataCenterId": "EU-RO-1",
+    "env": {},
+    "gpu": {
+      "count": 1,
+      "id": "NVIDIA GeForce RTX 4090"
+    },
+    "id": "231ub2qvq8aayb",
+    "image": "runpod/pytorch:1.0.2-cu1281-torch280-ubuntu2404",
+    "mounts": {
+      "network": [
+        {
+          "path": "/workspace",
+          "volumeId": "hft1uhuh4z"
+        }
+      ]
+    },
+    "name": "aro-training",
+    "ports": [
+      "8000/http"
+    ],
+    "status": "EXITED"
+  }
+]

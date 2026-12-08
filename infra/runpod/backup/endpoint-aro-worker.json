@@ -1,0 +1,74 @@
+{
+  "args": "",
+  "createdAt": "2026-11-23T08:54:53.276Z",
+  "dataCenterIds": [
+    "AP-IN-1",
+    "AP-JP-1",
+    "CA-MTL-1",
+    "CA-MTL-3",
+    "CA-MTL-4",
+    "EUR-IS-1",
+    "EUR-IS-2",
+    "EUR-IS-3",
+    "EUR-IS-4",
+    "EUR-IS-5",
+    "EUR-NO-1",
+    "EUR-NO-2",
+    "OC-AU-1",
+    "US-CA-2",
+    "US-CO-1",
+    "US-GA-2",
+    "US-IL-1",
+    "US-KS-2",
+    "US-MD-1",
+    "US-MO-1",
+    "US-MO-2",
+    "US-NC-1",
+    "US-NC-2",
+    "US-NC-3",
+    "US-NE-1",
+    "US-PA-1",
+    "US-TX-3",
+    "US-TX-4",
+    "US-WA-1",
+    "US-WA-2"
+  ],
+  "disk": 40,
+  "env": {
+    "ARO_VERIFIED_MODEL_LICENSES": "triposg",
+    "ARO_WORKER_ALLOW_INLINE": "1"
+  },
+  "flashboot": "FLASHBOOT",
+  "gpu": {
+    "allowedCudaVersions": [],
+    "count": 1,
+    "minCudaVersion": "12.4",
+    "pools": [
+      "ADA_24",
+      "AMPERE_24"
+    ]
+  },
+  "id": "1qb5fomdnuwz58",
+  "image": "ghcr.io/affannamu/aro-worker@sha256:01e02e0042bacd9aa23658bd447a1160ec627f827e064bbad4deb3c8033ce12e",
+  "mounts": {
+    "external": [],
+    "global": [],
+    "network": []
+  },
+  "name": "aro-worker",
+  "networkVolumes": [],
+  "scaling": {
+    "queueDelay": 4,
+    "type": "QUEUE_DELAY"
+  },
+  "tags": [],
+  "timeout": 900000,
+  "type": "QUEUE",
+  "version": 3,
+  "workers": {
+    "idleTimeout": 5,
+    "initTimeout": 1800,
+    "max": 1,
+    "min": 0
+  }
+}
