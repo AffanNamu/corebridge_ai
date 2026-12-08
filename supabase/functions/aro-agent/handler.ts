@@ -62,6 +62,7 @@ import {
   type PushMode,
 } from './state.ts';
 import { ciDecision, type SandboxRun, toolDefinitions, ToolRunner } from './tools.ts';
+import { PROGRESS_NOTES_RULE, SilenceCounter, withNudge } from '../_shared/progress_notes.ts';
 
 export interface AgentDeps {
   verify: (req: Request) => Promise<VerifiedUser | null>;
@@ -104,9 +105,7 @@ export function systemPrompt(state: AgentState, lessons: string[] = [], sandbox 
     push,
     '',
     'How to work:',
-    '0. Keep the user informed: before each batch of tool calls, write one or two short plain sentences — what you found and ' +
-    'what you will do next and why (e.g. "The crash comes from a null user in auth.ts; I\'m reading the login flow to confirm."). ' +
-    'No filler, no repeating earlier messages.',
+    `0. ${PROGRESS_NOTES_RULE}`,
     '1. Understand the request. Explore before changing anything: grep (every file, exact, with line numbers) and ' +
     'find_files to locate code, read_file to read it, git_history to see recent changes. Use search_code only as a fallback.',
     '1a. Fixing a bug or failure: diagnose first. Name the 2–3 most likely causes, check the evidence for each (grep, read_file, ' +
@@ -529,6 +528,9 @@ export async function runAgent(
   let shownExperts = '';
   let lastInvalid = '';
   let lastCall = '';
+  // Progress notes: several tool-call replies in a row without a note get a reminder in the next results.
+  const silence = new SilenceCounter();
+  let nudge = false;
   let turn: (AssistantTurn & { endpoint: Endpoint }) | undefined;
   let phase: Phase = state.run ? 'resolve_confirmation' : 'model';
   if (!state.run && options.userMessage) addUserMessage(options.userMessage);
@@ -638,6 +640,7 @@ export async function runAgent(
         }
         state.transcript.push({ role: 'assistant', text: turn!.text, toolCalls: turn!.toolCalls, raw: turn!.raw, rawKind: turn!.rawKind });
         if (turn!.text) send({ type: 'text', text: turn!.text });
+        nudge = silence.observe(turn!.text ?? '', turn!.toolCalls.length);
         // How full the model's working memory is (older steps get shortened past this).
         send({ type: 'context', used: JSON.stringify(state.transcript).length, limit: Math.min(caps.transcriptChars ?? MAX_TRANSCRIPT_CHARS, MAX_TRANSCRIPT_CHARS) });
         if (turn!.toolCalls.length === 0) {
@@ -813,7 +816,8 @@ export async function runAgent(
           const notes = [testNote && `\n${testNote}`, reviewNote].filter(Boolean).join('');
           report(notes && !result.isError ? { ...result, content: result.content + notes } : result);
         }
-        state.transcript.push({ role: 'tool', results });
+        state.transcript.push({ role: 'tool', results: nudge ? withNudge(results) : results });
+        nudge = false;
         invalidStreak = allInvalid ? invalidStreak + 1 : 0;
         if (repeats >= MAX_REPEATED_CALLS) {
           send({ type: 'status', text: 'Stopped: the agent was repeating the same step. Tell it what to do differently and continue.' });

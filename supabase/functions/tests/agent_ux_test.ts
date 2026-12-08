@@ -81,7 +81,7 @@ Deno.test('every step carries its full input and output, and the context reading
   const ctx = out.filter((e) => e.type === 'context');
   assertEquals(ctx.length, 3, 'after every model turn');
   assert(ctx[2].used > ctx[0].used && ctx[0].limit === 250_000);
-  assertStringIncludes(model.seen[0].messages[0].content, 'Keep the user informed');
+  assertStringIncludes(model.seen[0].messages[0].content, 'Talk the user through your work');
 });
 
 Deno.test('long output is shortened in the middle, keeping the start and the end', () => {

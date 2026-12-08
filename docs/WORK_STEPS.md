@@ -48,5 +48,24 @@ tool step shows what it did and on what, with its own icon ("Read lib/main.dart"
 row fold into one line ("5 steps · Edited lib/main.dart") that stays open while ARO works on them. The live line under
 the steps shows the elapsed time and what ARO is doing ("1m 2s · Thinking…").
 
+### Notes between the steps
+
+Both agents talk the user through the work in short notes between their step groups, like a colleague thinking aloud:
+
+```
+Let me look at the login flow first, since the crash happens after sign-in.
+  ▸ Read src/auth.ts · Searched for "token" · Read src/session.ts
+Found it: auth.ts line 42 reads the token before login finishes, so user is null. Fixing it now.
+  ▸ Updated plan · Edited src/auth.ts
+Fixed the null check. Now let me run the tests to make sure nothing else breaks.
+  ▸ Ran flutter test
+The test still fails, so it is not only the null check. Let me check the token refresh.
+```
+
+The rule (`supabase/functions/_shared/progress_notes.ts`) asks for one or two plain sentences before starting, when it
+finds something (what, where, what it means), after a change (what it fixed, what it checks next) and when a check
+fails or something blocks it. If the model runs two tool-call replies in a row without a note, the next tool results
+carry a reminder for the model. The user never sees the reminder.
+
 Code: `apps/mobile/lib/presentation/widgets/work_steps.dart`, `repo_agent_screen.dart`, `workspace_screen.dart`;
 `apps/web/src/components/WorkSteps.tsx`, `CodeChat.tsx`.
