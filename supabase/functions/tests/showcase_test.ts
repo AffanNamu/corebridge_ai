@@ -11,7 +11,7 @@ import {
   showcaseSize,
 } from '../_shared/showcase.ts';
 import { pickModel, propose3d, proposePlan, proposeShowcase } from '../_shared/orchestrator.ts';
-import { showcaseFilm, showcaseModel, showcasePaths } from '../aro-jobs/showcase_engine.ts';
+import { clock, showcaseFilm, showcaseModel, showcasePaths, showcaseSong } from '../aro-jobs/showcase_engine.ts';
 import { runJob, type RunnerDeps } from '../aro-jobs/runner.ts';
 import type { StorageApi } from '../_shared/storage.ts';
 import { testDb } from './pg.ts';
@@ -34,11 +34,24 @@ Deno.test('showcase settings: look, motion, camera, length, shape, paint and spe
   assertEquals(showcaseSettings({}, 'a car driving under a blue sky').paint, '');
   assertEquals(showcaseSettings({}, 'my white pickup truck on the road').paint, '#ecece8');
   // limits and the input's own settings win
-  assertEquals(showcaseSettings({}, 'a 2 minute film of a car').seconds, 20);
+  assertEquals(showcaseSettings({}, 'a 2 minute film of a car').seconds, 30);
   assertEquals(showcaseSettings({ seconds: 2 }).seconds, 4);
   assertEquals(showcaseSettings({ style: 'night', motion: 'drive', paint: '#123456', seconds: 6 }, 'sunset turntable red car').style, 'night');
   assertEquals(showcaseSettings({}, 'a car film called "Kano Nights"').title, 'Kano Nights');
   assertEquals(showcaseSize(showcaseSettings({}, 'a 1080p video of a car driving')), { width: 1920, height: 1080 });
+});
+
+Deno.test('showcase settings: a music video cuts between angles in a city at night; streets and towers are the city', () => {
+  const mv = showcaseSettings({}, 'make a music video for my new single with a Lamborghini');
+  assertEquals([mv.musicVideo, mv.camera, mv.scene, mv.style, mv.seconds], [true, 'cuts', 'city', 'night', 15]);
+  assertEquals(showcaseSettings({}, 'a music video for my song with a car, at sunset').style, 'sunset', 'the look asked for wins');
+  assertEquals(showcaseSettings({}, 'a car cruising downtown between skyscrapers').scene, 'city');
+  assertEquals(showcaseSettings({}, 'a luxury car on the streets of Dubai').scene, 'city');
+  assertEquals(showcaseSettings({}, 'a car driving on a coast road').scene, 'road');
+  assertEquals(showcaseSettings({}, 'a car driving, shot from multiple angles').camera, 'cuts');
+  assertEquals(showcaseSettings({}, 'a car driving at sunset').musicVideo, false);
+  assertEquals(clock(107.6), '1:48');
+  assertEquals(clock(59.6), '1:00');
 });
 
 Deno.test('showcase timing: measured on the sandbox, chunks cover every frame once and fit the time limit', () => {
@@ -96,6 +109,47 @@ Deno.test('ARO picks the pipeline: a car film or the user\'s own model is filmed
   assertEquals(proposeShowcase('What car should I drive to work?', MODELS), null);
 });
 
+const SONGS = [{ id: '33333333-3333-4333-8333-333333333333', title: 'Gold Rush (final mix)' }, { id: '44444444-4444-4444-8444-444444444444', title: 'Lagos Nights' }];
+
+Deno.test('ARO directs a music video: the car in the city, cuts, and the user\'s own song under it', () => {
+  const on = { showcase: true, animation3d: true, models: MODELS, songs: SONGS };
+  const mv = proposePlan('Make a music video for my song Lagos Nights with a Lamborghini driving through the city', on)!;
+  assertEquals(mv.jobs[0].engine, 'video.showcase');
+  assertEquals(mv.jobs[0].input.library, 'concept_car');
+  assertEquals(mv.jobs[0].input.from_assets, [SONGS[1].id], 'the song the request names');
+  const notes = mv.notes.join(' ');
+  assertStringIncludes(notes, 'not the make you named', 'a brand is never shown, and ARO says so');
+  assertStringIncludes(notes, 'six camera angles');
+  assertStringIncludes(notes, 'through the city at night');
+  assertStringIncludes(notes, 'not people');
+  assertStringIncludes(notes, 'Soundtrack: your song "Lagos Nights"');
+  assertStringIncludes(mv.title, 'Music video');
+  // no song named: the newest; the user's own model with their song
+  assertEquals(proposePlan('create a music video for my new single with a luxury car among skyscrapers', on)!.jobs[0].input.from_assets, [SONGS[0].id]);
+  assertEquals(proposePlan('make a music video with my keke model', on)!.jobs[0].input.from_assets, [MODELS[1].id, SONGS[0].id]);
+  // no song in the Library: the film is made and ARO says how to add one
+  const silent = proposePlan('make a music video of a car for my song', { ...on, songs: [] })!;
+  assertEquals(silent.jobs[0].input.from_assets, undefined);
+  assertStringIncludes(silent.notes.join(' '), 'Add your song to your Library');
+  // a car in the city without music: no song is looked up
+  const city = proposePlan('make a video of a sports car driving downtown at night', on)!;
+  assertEquals(city.jobs[0].input.from_assets, undefined);
+  assertStringIncludes(city.summary, 'glass towers');
+});
+
+Deno.test('ARO builds buildings and places in Blender; property sales and people stay motion design', () => {
+  const on = { showcase: true, animation3d: true, models: MODELS, songs: SONGS };
+  const villa = proposePlan('Make a video tour of a luxury villa at sunset', on)!;
+  assertEquals(villa.jobs[0].engine, 'video.blender');
+  assertStringIncludes(villa.notes.join(' '), 'not a real address');
+  assertStringIncludes(villa.notes.join(' '), 'Look: realistic');
+  assertEquals(proposePlan('create a video of a modern skyscraper at night', on)!.jobs[0].engine, 'video.blender');
+  assertEquals(proposePlan('make a promo video for my real estate agency with our prices', on)!.jobs[0].engine, 'video.motion');
+  assertEquals(proposePlan('make a video of a woman walking into a hotel lobby', on)!.jobs[0].engine, 'video.motion');
+  // Blender off: motion design, as before
+  assertEquals(proposePlan('Make a video tour of a luxury villa at sunset', { showcase: true })!.jobs[0].engine, 'video.motion');
+});
+
 Deno.test('a turntable or film of "my 3D model" is not a request for a new model', () => {
   assertEquals(propose3d('a turntable of my 3D model', false), null);
   assertEquals(propose3d('showcase film of my 3D model please', true), null);
@@ -115,7 +169,7 @@ Deno.test('video.showcase input checks', () => {
   assertEquals(showcaseFilm.validate({ from_assets: [MODELS[0].id] }), null);
   assertMatch(showcaseFilm.validate({ brief: 'a car' })!, /Choose a 3D model/);
   assertMatch(showcaseFilm.validate({ library: 'lambo' })!, /Unknown vehicle/);
-  assertMatch(showcaseFilm.validate({ library: 'concept_car', seconds: 45 })!, /between 4 and 20/);
+  assertMatch(showcaseFilm.validate({ library: 'concept_car', seconds: 45 })!, /between 4 and 30/);
   assertMatch(showcaseFilm.validate({ library: 'concept_car', style: 'noir' })!, /sunset, day, night or studio/);
   assertMatch(showcaseFilm.validate({ library: 'concept_car', paint: 'red' })!, /#b3120f/);
   assertMatch(showcaseFilm.validate({ library: 'concept_car', title: 'x'.repeat(61) })!, /title/);
@@ -158,6 +212,8 @@ function world(log: string[], sc: Scenario = {}) {
       const id = `job-${++ids}-xyzw`;
       jobs[id] = { input: inp, polls: 0, n: inp.mode === 'showcase' && !inp.probe ? chunks++ : 0 };
       const model = inp.library ? `library ${inp.library}` : inp.glb_url ? `glb ${new URL(inp.glb_url).pathname.split('/dl/')[1]}` : '';
+      if (inp.mode === 'showcase' && !inp.probe) log.push(`film ${inp.scene ?? 'road'} ${inp.camera}`);
+      if (inp.mode === 'join_video' && inp.music_url) log.push(`music ${new URL(inp.music_url).pathname.split('/dl/')[1]} ${inp.music_start}`);
       log.push(inp.mode === 'join_video' ? `join ${inp.segment_urls.length}`
         : inp.probe ? `probe ${model} ${inp.motion}` : `chunk ${inp.frame_start}-${inp.frame_end} ${inp.width}x${inp.height} ${inp.motion} blur${inp.motion_blur}`);
       return Response.json({ id });
@@ -167,7 +223,8 @@ function world(log: string[], sc: Scenario = {}) {
     const ok = { exit_code: 0, timed_out: false, output: 'ok', duration_ms: 1 };
     const inp = job.input;
     if (inp.mode === 'join_video') {
-      return Response.json({ status: 'COMPLETED', output: { ...ok, video: { seconds: 4, width: 1280, height: 720, bytes: 2_000_000, poster: true } } });
+      return Response.json({ status: 'COMPLETED', output: { ...ok, video: { seconds: 4, width: 1280, height: 720, bytes: 2_000_000, poster: true,
+        ...(inp.music_url ? { music: { start: 107.6, seconds: 15 } } : {}) } } });
     }
     if (inp.probe) {
       return Response.json({ status: 'COMPLETED', output: { ...ok, showcase: {
@@ -270,4 +327,26 @@ Deno.test({ name: 'video.showcase: another user\'s model is never filmed', ...pg
   assertEquals(log.filter((l) => l.startsWith('probe')), []);
   const done = await db.rpc<any>('aro_job_get', { p_user: 'u1', p_job: job.id });
   assertMatch(String(done.error ?? done.last_error ?? JSON.stringify(done)), /no 3D model/);
+} });
+
+Deno.test({ name: 'video.showcase: a music video films the city with cuts and lays the user\'s song under it', ...pg, fn: async () => {
+  const db = await setup();
+  const song = await db.rpc<any>('aro_asset_save', { p_user: 'u1', p: {
+    kind: 'audio', title: 'Lagos Nights', source: 'upload',
+    version: { storage_bucket: 'aro-assets', storage_path: 'u1/audio/lagos.mp3', mime: 'audio/mpeg', bytes: 4_000_000 },
+  } });
+  const log: string[] = [];
+  const brief = 'Make a music video for my song Lagos Nights with a car driving through the city, 6 seconds';
+  const job = (await submit(db, { library: 'concept_car', from_assets: [song.asset.id], brief })).plan.jobs[0];
+  assertEquals(await runJob(deps(db, world(log), log)), 'completed');
+  const films = [...new Set(log.filter((l) => l.startsWith('film')))];
+  assertEquals(films, ['film city cuts']);
+  assertEquals(log.filter((l) => l.startsWith('music')), ['music u1/audio/lagos.mp3 auto']);
+  const done = await db.rpc<any>('aro_job_get', { p_user: 'u1', p_job: job.id });
+  const [row] = await db.sql<any>(`select meta from aro_asset_versions where asset_id = '${done.asset_id}'`);
+  assertEquals(row.meta.scene, 'city');
+  assertEquals(row.meta.music, { asset: song.asset.id, title: 'Lagos Nights', start: 107.6 });
+  assert(row.meta.notes.some((n: string) => n.includes('Soundtrack: "Lagos Nights" from 1:48')));
+  // another user's song is never used
+  assertEquals(showcaseSong({ userId: 'u2', sources: [{ asset_id: 'a', version: 1, title: 'T', kind: 'audio', text: null, storage_path: 'u1/audio/lagos.mp3', mime: 'audio/mpeg' }] }), null);
 } });

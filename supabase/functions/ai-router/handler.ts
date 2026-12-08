@@ -47,7 +47,7 @@ import { condenseConversation } from '../_shared/summary.ts';
 import { helpBlock, matchHelp, type Overview } from '../_shared/aro_help.ts';
 import { verificationMarkdown, verifyAnswer, worthVerifying } from '../_shared/verify.ts';
 import { type LibraryModel, planBlock, propose3d, proposePlan, stripPlanBlocks } from '../_shared/orchestrator.ts';
-import { OWN_MODEL, showcaseEnabled } from '../_shared/showcase.ts';
+import { MUSIC_VIDEO, OWN_MODEL, OWN_SONG, showcaseEnabled } from '../_shared/showcase.ts';
 import { cloudBlenderEnabled } from '../aro-studio/cloud_blender.ts';
 import { requestCountry, territoryProblem } from '../_shared/territory.ts';
 import { type StorageApi, storageFromEnv } from '../_shared/storage.ts';
@@ -129,12 +129,12 @@ const WEB_CONTEXT_TOKENS = 4_500;
 const PAGES_TO_READ = 2;
 
 /** The user's 3D models (GLB files in their Library), newest first, for a showcase film. Never blocks a chat. */
-async function libraryModels(db: Db, user: string): Promise<LibraryModel[]> {
+async function libraryAssets(db: Db, user: string, kind: 'model3d' | 'audio'): Promise<LibraryModel[]> {
   try {
-    const list = await db.rpc<{ id: string; title: string }[]>('aro_asset_list', { p_user: user, p_filter: { kind: 'model3d', limit: 20 } });
+    const list = await db.rpc<{ id: string; title: string }[]>('aro_asset_list', { p_user: user, p_filter: { kind, limit: 20 } });
     return (Array.isArray(list) ? list : []).filter((a: any) => typeof a?.id === 'string' && a.has_file !== false).map((a) => ({ id: a.id, title: String(a.title ?? '') }));
   } catch (err) {
-    console.warn('ai-router: the 3D models could not be listed', err instanceof Error ? err.message : err);
+    console.warn(`ai-router: the ${kind} assets could not be listed`, err instanceof Error ? err.message : err);
     return [];
   }
 }
@@ -419,9 +419,13 @@ export async function handleRequest(req: Request, deps: RouterDeps): Promise<Res
   const orchestrate = aro && db && !strict && body.orchestrate !== false;
   // "a video of my car model": the user's 3D models are looked up only when the request speaks of one
   const showcase = !!orchestrate && showcaseEnabled(env);
-  const models = showcase && OWN_MODEL.test(lastUserText) ? await libraryModels(db!, user.uid) : [];
+  // The user's own model and song are looked up only when the request names them (a showcase film or music video).
+  const [models, songs] = await Promise.all([
+    showcase && OWN_MODEL.test(lastUserText) ? libraryAssets(db!, user.uid, 'model3d') : Promise.resolve([]),
+    showcase && (MUSIC_VIDEO.test(lastUserText) || OWN_SONG.test(lastUserText)) ? libraryAssets(db!, user.uid, 'audio') : Promise.resolve([]),
+  ]);
   const proposal = orchestrate
-    ? proposePlan(lastUserText, { animation3d: cloudBlenderEnabled(env), voice: voiceEnabled(env), showcase, models })
+    ? proposePlan(lastUserText, { animation3d: cloudBlenderEnabled(env), voice: voiceEnabled(env), showcase, models, songs })
     : null;
   if (proposal) {
     const created = await db!.rpc<{ plan?: { id: string }; error?: string }>('aro_job_plan_create', {

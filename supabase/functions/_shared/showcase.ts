@@ -12,9 +12,12 @@ export type ShowcaseStyle = (typeof SHOWCASE_STYLES)[number];
 export const SHOWCASE_ASPECTS = ['16:9', '9:16', '1:1'] as const;
 export type ShowcaseAspect = (typeof SHOWCASE_ASPECTS)[number];
 export type ShowcaseMotion = 'auto' | 'drive' | 'turntable';
-export type ShowcaseCamera = 'track' | 'side' | 'chase';
+export type ShowcaseCamera = 'track' | 'side' | 'chase' | 'cuts';
+export const SHOWCASE_CAMERAS = ['track', 'side', 'chase', 'cuts'] as const;
+/** Where the car drives: an open road, or a downtown avenue of glass towers with lit windows and street lamps. */
+export type ShowcaseScene = 'road' | 'city';
 export const MIN_SHOWCASE_SECONDS = 4;
-export const MAX_SHOWCASE_SECONDS = 20;
+export const MAX_SHOWCASE_SECONDS = 30;   // a music-video clip for social media; about 15 minutes to film
 
 /** ARO's own vehicles in the sandbox image (infra/sandbox/image/Dockerfile), used when the user has no model to film. */
 export const SHOWCASE_LIBRARY = {
@@ -29,6 +32,9 @@ export interface ShowcaseSettings {
   style: ShowcaseStyle;
   motion: ShowcaseMotion;
   camera: ShowcaseCamera;
+  scene: ShowcaseScene;
+  /** A music video: cut between shots, a little longer, the user's song underneath. */
+  musicVideo: boolean;
   seconds: number;
   fps: 24 | 30;
   aspect: ShowcaseAspect;
@@ -52,17 +58,20 @@ export const PAINT_COLOURS: Record<string, string> = {
   gray: '#5f646b', yellow: '#f2c014', orange: '#e8631c', green: '#1f7a3a', purple: '#5b2a86', gold: '#c9a13b',
   pink: '#d9467a', brown: '#5a3a22', maroon: '#5c0f14', teal: '#0f6f6f',
 };
-const VEHICLE_WORD = String.raw`(car|cars|vehicle|truck|lorry|van|bus|suv|jeep|pick-?up|sedan|coupe|supercar|sports ?car|racing car|race car|taxi|keke|tricycle|motorbike|motorcycle|model)`;
+/** Car makes people name: ARO never shows a real brand's car (trade marks), it films its own concept car instead. */
+export const CAR_BRANDS = String.raw`(lamborghini|lambo|ferrari|porsche|bugatti|mclaren|bentley|rolls[- ]?royce|maybach|mercedes|benz|amg|g[- ]?wagon|bmw|audi|lexus|toyota|tesla|range rover|land rover|maserati|aston martin|cadillac|escalade|corvette|camaro|mustang|dodge|nissan|honda|hyundai|kia|jaguar)`;
+const VEHICLE_WORD = String.raw`(car|cars|vehicle|truck|lorry|van|bus|suv|jeep|pick-?up|sedan|coupe|supercar|sports ?car|racing car|race car|taxi|keke|tricycle|motorbike|motorcycle|model|${CAR_BRANDS})`;
 
 const words = (t: string) => t.toLowerCase();
 
 export function styleFromText(text: string, motion: ShowcaseMotion): ShowcaseStyle {
   const t = words(text);
-  if (/\b(night|neon|midnight|after dark|dark sky)\b/.test(t)) return 'night';
+  if (/\b(night|neon|midnight|after dark|dark sky|nightlife)\b/.test(t)) return 'night';
   if (/\b(studio|showroom|white background|product shot|black background|on a turntable)\b/.test(t)) return 'studio';
   if (/\b(sunset|dusk|golden hour|evening|sundown)\b/.test(t)) return 'sunset';
   if (/\b(day|daylight|daytime|sunny|morning|afternoon|bright|blue sky|clouds?)\b/.test(t)) return 'day';
-  return motion === 'turntable' ? 'studio' : 'sunset';
+  if (motion === 'turntable') return 'studio';
+  return MUSIC_VIDEO.test(t) || /\b(luxury|luxurious|lavish|nightlife)\b/.test(t) ? 'night' : 'sunset';   // the city lit up
 }
 
 export function motionFromText(text: string): ShowcaseMotion {
@@ -72,8 +81,18 @@ export function motionFromText(text: string): ShowcaseMotion {
   return 'auto';
 }
 
+/** A music video, a visualizer or a video for a song. */
+export const MUSIC_VIDEO = /\b(music video|visuali[sz]er|lyric video|video (for|to) (my|our|the|this|a) (new )?(song|track|single|beat|music)|(song|track|single|beat) video)\b/i;
+/** Buildings, streets and the high life: the car drives through the city. */
+const CITY = /\b(city|cities|downtown|urban|street|streets|buildings?|skyscrapers?|towers?|skyline|luxury|luxurious|rich|lavish|boulevard|avenue|lagos|dubai|new york|nyc|london|metropolis|nightlife)\b/i;
+
+export function sceneFromText(text: string): ShowcaseScene {
+  return CITY.test(text) || MUSIC_VIDEO.test(text) ? 'city' : 'road';
+}
+
 export function cameraFromText(text: string): ShowcaseCamera {
   const t = words(text);
+  if (MUSIC_VIDEO.test(t) || /\b(cuts|many angles|multiple angles|different angles|several shots|cinematic edit)\b/.test(t)) return 'cuts';
   if (/\b(chase|follow\w*|from behind|behind (it|the))\b/.test(t)) return 'chase';
   if (/\b(side view|from the side|side on|side-on|alongside|profile)\b/.test(t)) return 'side';
   return 'track';
@@ -112,8 +131,10 @@ export function titleFromText(text: string): string {
 export function showcaseSettings(input: Record<string, any>, text = ''): ShowcaseSettings {
   const motion: ShowcaseMotion = ['auto', 'drive', 'turntable'].includes(input.motion) ? input.motion : motionFromText(text);
   const style: ShowcaseStyle = SHOWCASE_STYLES.includes(input.style) ? input.style : styleFromText(text, motion);
-  const camera: ShowcaseCamera = ['track', 'side', 'chase'].includes(input.camera) ? input.camera : cameraFromText(text);
-  const asked = Number(input.seconds ?? secondsFromText(text) ?? 8);
+  const camera: ShowcaseCamera = SHOWCASE_CAMERAS.includes(input.camera) ? input.camera : cameraFromText(text);
+  const scene: ShowcaseScene = ['road', 'city'].includes(input.scene) ? input.scene : sceneFromText(text);
+  const musicVideo = input.music_video === true || MUSIC_VIDEO.test(text);
+  const asked = Number(input.seconds ?? secondsFromText(text) ?? (musicVideo ? 15 : 8));
   const seconds = Math.max(MIN_SHOWCASE_SECONDS, Math.min(MAX_SHOWCASE_SECONDS, Number.isFinite(asked) ? asked : 8));
   const fps: 24 | 30 = Number(input.fps) === 30 ? 30 : 24;
   const aspect: ShowcaseAspect = SHOWCASE_ASPECTS.includes(input.aspect) ? input.aspect : aspectFromText(text);
@@ -124,7 +145,7 @@ export function showcaseSettings(input: Record<string, any>, text = ''): Showcas
     : /\b(fast|racing|race|speed\w*|high speed|full speed)\b/.test(t) ? 24 : /\b(slow|slowly|gentle|cruis\w*)\b/.test(t) ? 8 : 13;
   const title = String(input.title ?? titleFromText(text)).trim().slice(0, 60);
   const subtitle = String(input.subtitle ?? '').trim().slice(0, 60);
-  return { style, motion, camera, seconds, fps, aspect, quality, paint, speed, title, subtitle };
+  return { style, motion, camera, scene, musicVideo, seconds, fps, aspect, quality, paint, speed, title, subtitle };
 }
 
 export function showcaseSize(s: Pick<ShowcaseSettings, 'aspect' | 'quality'>): { width: number; height: number } {
@@ -171,12 +192,16 @@ export function estimateShowcaseMinutes(s: ShowcaseSettings): number {
 
 /** A request for a video of a vehicle that ARO can film itself ("a red sports car driving at sunset"). */
 export const VEHICLE_FILM = new RegExp(
-  String.raw`\b${VEHICLE_WORD}\b[^.?!\n]{0,60}\b(driv\w*|cruis\w*|rac(e|ing)|moving|on (a|the) road|road|highway|turntable|showroom|spinning|rotating|advert|commercial|promo)\b` +
-    String.raw`|\b(driv\w*|cruis\w*|racing)\b[^.?!\n]{0,30}\b${VEHICLE_WORD}\b`,
+  String.raw`\b${VEHICLE_WORD}\b[^.?!\n]{0,60}\b(driv\w*|cruis\w*|rac(e|ing)|moving|on (a|the) road|road|highway|street|city|downtown|turntable|showroom|spinning|rotating|advert|commercial|promo)\b` +
+    String.raw`|\b(driv\w*|cruis\w*|racing)\b[^.?!\n]{0,30}\b${VEHICLE_WORD}\b` +
+    String.raw`|\b(music video|visuali[sz]er)\b[^.?!\n]{0,80}\b${VEHICLE_WORD}\b|\b${VEHICLE_WORD}\b[^.?!\n]{0,80}\bmusic video\b`,
   'i',
 );
 /** "my car", "my model", "the truck I made", "my 3D model", "this model": the user's own model in their Library. */
 export const OWN_MODEL = /\b(my|our|this|that|the)\s+(own\s+)?(3d\s+|3-d\s+)?(model|glb|car model|truck model|vehicle model|3d car|3d truck|3d object|asset)\b|\b(my|our)\s+([\w-]+\s+){1,2}(model|glb)\b|\b(model|car|truck|vehicle|bus|keke)\s+(i|we)\s+(made|built|created|generated|uploaded)\b/i;
+
+/** "my song", "our new track", "the beat I made": the user's own music in their Library. */
+export const OWN_SONG = /\b(my|our|this|the)\s+(new\s+|latest\s+)?(song|track|single|beat|music|tune|record|instrumental)\b|\b(song|track|beat)\s+(i|we)\s+(made|recorded|wrote|produced|uploaded)\b/i;
 
 /** Showcase films are on: ARO_SHOWCASE=on and a sandbox to render in (its image must have the showcase page). */
 export function showcaseEnabled(env: (name: string) => string | undefined): boolean {

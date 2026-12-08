@@ -36,7 +36,7 @@ import { LANGUAGE_NAMES, pickVoice, SUPPORTED_LANGUAGES_TEXT, VOICES, voiceHints
 import { releaseKit } from './kits.ts';
 import { lengthFromText } from '../aro-jobs/model3d_engine.ts';
 import { animationSettings, estimateMinutes } from './animation.ts';
-import { estimateShowcaseMinutes, OWN_MODEL, SHOWCASE_LIBRARY, showcaseSettings, VEHICLE_FILM } from './showcase.ts';
+import { CAR_BRANDS, estimateShowcaseMinutes, MUSIC_VIDEO, OWN_MODEL, OWN_SONG, SHOWCASE_LIBRARY, showcaseSettings, VEHICLE_FILM } from './showcase.ts';
 
 /** The chat block the app shows as a plan card. */
 export const PLAN_BLOCK = /```aro-plan\s*\n[\s\S]*?```/g;
@@ -165,50 +165,89 @@ export interface LibraryModel { id: string; title: string }
 /** A car to film, as opposed to a business that has to do with cars ("a promo for my car wash"): that is motion design. */
 const CAR_BUSINESS = /\b(wash|dealer\w*|rental|hire|business|company|shop|store|sales?|discount|insurance|loan|repair|mechanic|spare parts|garage|logistics|delivery|school|launch event)\b/i;
 /** The cars ARO's own library can stand in for: a truck, bus or keke is not one of them. */
-const LIBRARY_CAR = /\b(car|cars|sports ?car|supercar|super car|coupe|sedan|concept car|race car|racing car|vehicle|automobile)\b/i;
+const LIBRARY_CAR = new RegExp(String.raw`\b(car|cars|sports ?car|supercar|super car|coupe|sedan|concept car|race car|racing car|vehicle|automobile|${CAR_BRANDS})\b`, 'i');
+/** A real make or model: ARO films its own concept car instead (trade marks and trade dress), and says so. */
+const BRAND = new RegExp(String.raw`\b${CAR_BRANDS}\b`, 'i');
+/** Buildings and places: a realistic 3D scene in Blender (a villa at dusk, a fly-through of a skyscraper, a hotel lobby). */
+export const ARCHITECTURE = /\b(house|houses|home|villa|mansion|penthouse|building|buildings|skyscraper|skyscrapers|tower|towers|apartment|apartments|flat|duplex|hotel|resort|office|offices|interior|lobby|living room|kitchen|bedroom|real estate|property|estate|architecture|architectural|city ?scape|skyline|bridge|stadium|mosque|church|museum|shopping mall|mall)\b/i;
+/** A business promo about property ("an advert for my real estate agency with our prices"): motion design tells it best. */
+const PROPERTY_BUSINESS = /\b(agency|agent|agents|company|business|firm|brand|discount|prices?|pricing|offer|deal|sale|sales|for sale|hiring|logo|contact|phone number|whatsapp)\b/i;
 const FILM_WORDS = /\b(video|film|clip|showcase|turntable|advert|commercial|promo|reel)\b/i;
+
+function pickByTitle(text: string, items: LibraryModel[], skip: string[]): LibraryModel | null {
+  const t = text.toLowerCase();
+  const named = items.find((m) => {
+    const words = m.title.toLowerCase().split(/[^a-z0-9]+/).filter((w) => w.length >= 4 && !skip.includes(w));
+    return words.length > 0 && words.some((w) => t.includes(w));
+  });
+  return named ?? items[0] ?? null;
+}
 
 /** The user's model a request means: one whose title the request names, else the newest. */
 export function pickModel(text: string, models: LibraryModel[]): LibraryModel | null {
-  const t = text.toLowerCase();
-  const named = models.find((m) => {
-    const words = m.title.toLowerCase().split(/[^a-z0-9]+/).filter((w) => w.length >= 4 && !['model', 'photo', 'from'].includes(w));
-    return words.length > 0 && words.some((w) => t.includes(w));
-  });
-  return named ?? models[0] ?? null;
+  return pickByTitle(text, models, ['model', 'photo', 'from']);
+}
+
+/** The user's song a request means: one whose title the request names, else the newest. */
+export function pickSong(text: string, songs: LibraryModel[]): LibraryModel | null {
+  return pickByTitle(text, songs, ['song', 'track', 'audio', 'music', 'final', 'master', 'mixed', 'version', 'record', 'video']);
 }
 
 /** A showcase film (video.showcase): the user's own 3D model, or ARO's concept car when a car film is asked for.
  *  ARO picks this over Blender and motion design because a rigged real model filmed under real light is the most
  *  realistic and the fastest of the three for a vehicle. Null when the request is not that. */
-export function proposeShowcase(text: string, models: LibraryModel[] = []): PlanProposal | null {
+export function proposeShowcase(text: string, models: LibraryModel[] = [], songs: LibraryModel[] = []): PlanProposal | null {
   const t = text.trim();
-  if (SCRIPT_ONLY.test(t) || PEOPLE.test(t) || HOW_TO.test(t) || !(VIDEO.test(t) || FILM_WORDS.test(t))) return null;
+  if (SCRIPT_ONLY.test(t) || PEOPLE.test(t) || HOW_TO.test(t) || !(VIDEO.test(t) || FILM_WORDS.test(t) || MUSIC_VIDEO.test(t))) return null;
   const own = OWN_MODEL.test(t) && models.length ? pickModel(t, models) : null;
   const car = !own && VEHICLE_FILM.test(t) && LIBRARY_CAR.test(t) && !CAR_BUSINESS.test(t);
   if (!own && !car) return null;
   const settings = showcaseSettings({}, t);
   const minutes = estimateShowcaseMinutes(settings);
+  const wantsSong = settings.musicVideo || OWN_SONG.test(t);
+  const song = wantsSong ? pickSong(t, songs) : null;
+  const city = settings.scene === 'city';
   const what = own ? `"${clip(own.title, 60)}"` : 'a car';
-  const motion = settings.motion === 'turntable' ? 'turning on a turntable' : settings.motion === 'drive' ? 'driving on a road' : 'driving on a road (or on a turntable if its wheels are part of the body)';
+  const motion = settings.motion === 'turntable'
+    ? 'turning on a turntable'
+    : `driving ${city ? 'through the city' : 'on a road'}${own && settings.motion !== 'drive' ? ' (or on a turntable if its wheels are part of the body)' : ''}`;
   const look = { sunset: 'at sunset', day: 'by day', night: 'at night', studio: 'in a studio' }[settings.style];
+  const camera = settings.camera === 'cuts'
+    ? 'cuts between six camera angles (tracking, low, side, crane, chase and orbit) like a music video'
+    : `a ${settings.camera === 'track' ? 'tracking' : settings.camera} camera`;
+  const sound = song
+    ? [`Soundtrack: your song "${clip(song.title, 60)}" from your Library, starting at its most energetic part. Say which song by name to use another one.`]
+    : wantsSong
+    ? ['Add your song to your Library (Music Studio or upload it in chat) and ask again to have it under the film: this one has no sound.']
+    : wantsVoiceover(t)
+    ? ['Voice-over is not available for showcase films yet, so the film has no sound.']
+    : ['No sound. Ask for a music video of your song to put it under the film.'];
   return {
-    title: `Showcase film: ${topic(t)}`,
+    title: `${settings.musicVideo ? 'Music video' : 'Showcase film'}: ${topic(t)}`,
     summary: 'ARO Showcase 1.0 finds and rigs the wheels, then films the model like a car advert: real sky light and reflections, ' +
-      'an asphalt road or a studio turntable, motion blur and a smooth camera. The MP4 is saved to your Library.',
+      `${city ? 'a downtown avenue of glass towers with lit windows and street lamps' : 'an asphalt road or a studio turntable'}, motion blur and a smooth camera. ` +
+      'The MP4 is saved to your Library.',
     notes: [
-      `The film: ${what} ${motion} ${look}, ${settings.seconds} seconds, ${settings.aspect}${settings.paint ? ', in the colour you asked for' : ''}.`,
+      `The film: ${what} ${motion} ${look}, ${settings.seconds} seconds, ${settings.aspect}, with ${camera}${settings.paint ? ', in the colour you asked for' : ''}.`,
       ...(own
         ? ['If the wheels are part of the body (usual for models made from one photo), the model is shown on a turntable instead of driving.']
-        : [`The car is ARO's concept car (${SHOWCASE_LIBRARY.concept_car.credit}), not a particular make. To film your own vehicle, ` +
-          'turn a photo of it into a 3D model in 3D Studio first, then ask for a video of it.']),
-      ...(wantsVoiceover(t) ? ['Voice-over is not available for showcase films yet, so the film has no sound.'] : ['No sound yet.']),
+        : [`The car is ARO's concept car (${SHOWCASE_LIBRARY.concept_car.credit}), ` +
+          (BRAND.test(t) ? 'not the make you named: ARO does not show real car brands (their names and designs are trade marks). ' : 'not a particular make. ') +
+          'To film your own car, turn a photo of it into a 3D model in 3D Studio first, then ask for a video of it.']),
+      ...(city ? ['The city is ARO\'s own: made-up towers, not a real place, so it is safe to publish anywhere.'] : []),
+      ...(settings.musicVideo ? ['ARO films the car and the city only, not people: cut your own performance shots in later if you want them.'] : []),
+      ...sound,
     ],
     jobs: [{
       engine: 'video.showcase', title: own ? 'Rig and film your model' : 'Film the concept car',
-      input: { brief: t.slice(0, 2000), ...(own ? { from_assets: [own.id] } : { library: 'concept_car' }) },
+      input: {
+        brief: t.slice(0, 2000),
+        ...(own ? {} : { library: 'concept_car' }),
+        ...(own || song ? { from_assets: [...(own ? [own.id] : []), ...(song ? [song.id] : [])] } : {}),
+      },
     }],
-    intro: `On it: I'm filming ${what} now. It takes about ${minutes} minutes; you can keep chatting or leave the app, and it will be in your Library.`,
+    intro: `On it: I'm filming ${what} now${song ? ` with "${clip(song.title, 40)}" as the soundtrack` : ''}. It takes about ${minutes} minutes; ` +
+      'you can keep chatting or leave the app, and it will be in your Library.',
     autoStart: true,
   };
 }
@@ -216,7 +255,7 @@ export function proposeShowcase(text: string, models: LibraryModel[] = []): Plan
 /** The plan for a request, or null when chat should simply answer it. */
 export function proposePlan(
   text: string,
-  opts: { animation3d?: boolean; voice?: boolean; showcase?: boolean; models?: LibraryModel[] } = {},
+  opts: { animation3d?: boolean; voice?: boolean; showcase?: boolean; models?: LibraryModel[]; songs?: LibraryModel[] } = {},
 ): PlanProposal | null {
   const t = text.trim();
   if (t.length < 12 || t.length > 4_000) return null;
@@ -244,9 +283,12 @@ export function proposePlan(
   }
   // Which video pipeline: a vehicle or the user's own 3D model is filmed (fastest and most real), other 3D scenes are
   // built in Blender, and everything else (stories, explainers, words and numbers) is motion design.
-  const film = opts.showcase ? proposeShowcase(t, opts.models) : null;
+  const film = opts.showcase ? proposeShowcase(t, opts.models, opts.songs) : null;
   if (film) return film;
-  if (opts.animation3d && !SCRIPT_ONLY.test(t) && (ANIMATION_3D.test(t) || (LOOK_VIDEO.test(t) && !PEOPLE.test(t)))) {
+  // A building or a place with no people and no sales pitch ("a video tour of a luxury villa at sunset") is a realistic
+  // 3D scene: Blender builds it. A property business promo with prices and contacts stays motion design.
+  const place = VIDEO.test(t) && ARCHITECTURE.test(t) && !PEOPLE.test(t) && !PROPERTY_BUSINESS.test(t) && !CAR_BUSINESS.test(t);
+  if (opts.animation3d && !SCRIPT_ONLY.test(t) && (ANIMATION_3D.test(t) || (LOOK_VIDEO.test(t) && !PEOPLE.test(t)) || place)) {
     const settings = animationSettings({}, t);
     const minutes = estimateMinutes(settings);
     return {
@@ -257,6 +299,8 @@ export function proposePlan(
           ? 'Look: cartoon (cel shading, ink outlines, bright colours, bouncy motion).'
           : 'Look: realistic (real photographed lighting and materials, depth of field). Say "cartoon" for a cartoon look.',
         ...(PEOPLE.test(t) ? ['ARO Animation does not make people or characters: the video shows the places, objects and motion instead.'] : []),
+        ...(place ? ['The building is designed by ARO from your description (not a real address), with a slow camera move through or around it.'] : []),
+        ...(MUSIC_VIDEO.test(t) ? ['Your song is not laid under 3D animations yet: ask for a music video with a car to have it as the soundtrack.'] : []),
         ...voiceNotes(t, opts.voice),
         `${wantsVoiceover(t) && opts.voice ? 'No music or sound effects yet' : 'No sound yet'}. Up to 20 seconds. Real physics works for cloth, falling and bouncing objects and wind; water, smoke and fire are not available yet.`,
       ],

@@ -55,6 +55,9 @@ export interface SandboxInput {
   fps?: 24 | 25 | 30 | 60;
   /** video / join_video (ARO Voice): spoken over the video, fitted to its length, watermarked. */
   voiceover?: { text: string; voice: string; speed?: number };
+  /** join_video: a song laid under the video (from music_start seconds, or its most energetic part when "auto"). */
+  music_url?: string;
+  music_start?: number | 'auto';
   /** showcase (ARO showcase films): the GLB (signed link) or one of ARO's own vehicles (`library`), the film's settings,
    *  frames frame_start..frame_end (a chunk), `probe` to only find the wheels, and links for the rigged GLB and poster. */
   glb_url?: string;
@@ -65,7 +68,10 @@ export interface SandboxInput {
   frame_end?: number;
   chunked?: boolean;
   motion?: 'auto' | 'drive' | 'turntable';
-  camera?: 'track' | 'side' | 'chase';
+  camera?: 'track' | 'side' | 'chase' | 'cuts';
+  /** showcase: an open road or a downtown avenue of towers; seconds a shot lasts with camera "cuts". */
+  scene?: 'road' | 'city';
+  shot_seconds?: number;
   width?: number;
   height?: number;
   seconds?: number;
@@ -129,6 +135,7 @@ export interface SandboxResult {
   video?: {
     seconds: number; width: number; height: number; bytes: number; fps: number; poster: boolean; fonts?: string[];
     compression?: VideoCompression; voiceover?: SpeechFacts;
+    music?: { start?: number; seconds?: number; error?: string };
   };
   /** speech: the audio made (always watermarked; the check ran on the finished file). */
   speech?: SpeechFacts & { bytes: number; watermark: WatermarkCheck };

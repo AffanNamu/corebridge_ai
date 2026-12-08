@@ -19,6 +19,7 @@ import {
   planShowcaseChunks,
   secondsPerPass,
   SHOWCASE_ASPECTS,
+  SHOWCASE_CAMERAS,
   SHOWCASE_CHUNK_TIMEOUT_S,
   SHOWCASE_CONCURRENCY,
   SHOWCASE_ENGINE_NAME,
@@ -70,6 +71,21 @@ export function showcaseModel(job: Pick<JobInput, 'userId' | 'input' | 'sources'
   return null;
 }
 
+/** The song under a music video: the first source that is audio in the user's own folder. */
+/** 107.6 → "1:48". */
+export const clock = (seconds: number) => {
+  const s = Math.max(0, Math.round(seconds));
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+};
+
+export function showcaseSong(job: Pick<JobInput, 'userId' | 'sources'>): { path: string; title: string; assetId: string } | null {
+  for (const s of job.sources ?? []) {
+    const path = String(s.storage_path ?? '');
+    if (s.kind === 'audio' && path.startsWith(`${job.userId}/`) && !path.includes('..')) return { path, title: s.title, assetId: s.asset_id };
+  }
+  return null;
+}
+
 export const showcaseFilm: JobEngine = {
   id: 'video.showcase',
   firstStep: 'probe',
@@ -87,7 +103,9 @@ export const showcaseFilm: JobEngine = {
     if (input.quality !== undefined && !['standard', 'high'].includes(input.quality)) return 'The quality must be standard or high.';
     if (input.style !== undefined && !SHOWCASE_STYLES.includes(input.style)) return 'The look must be sunset, day, night or studio.';
     if (input.motion !== undefined && !['auto', 'drive', 'turntable'].includes(input.motion)) return 'The motion must be auto, drive or turntable.';
-    if (input.camera !== undefined && !['track', 'side', 'chase'].includes(input.camera)) return 'The camera must be track, side or chase.';
+    if (input.camera !== undefined && !SHOWCASE_CAMERAS.includes(input.camera)) return 'The camera must be track, side, chase or cuts.';
+    if (input.scene !== undefined && !['road', 'city'].includes(input.scene)) return 'The scene must be road or city.';
+    if (input.music_start !== undefined && input.music_start !== 'auto' && !(Number(input.music_start) >= 0)) return 'music_start must be "auto" or seconds into the song.';
     if (input.paint !== undefined && !(typeof input.paint === 'string' && /^#[0-9a-f]{6}$/i.test(input.paint))) return 'The paint must be a colour like #b3120f.';
     for (const k of ['title', 'subtitle']) {
       if (input[k] !== undefined && (typeof input[k] !== 'string' || input[k].length > 60)) return `Keep the ${k} under 60 characters.`;
@@ -120,7 +138,7 @@ async function filmInput(job: JobInput, settings: ShowcaseSettings, ctx: JobCont
     mode: 'showcase' as const,
     ...('library' in model ? { library: model.library } : { glb_url: await ctx.storage!.signedDownloadUrl(BUCKET, model.path, 3600) }),
     ai_generated: !('library' in model),
-    style: settings.style, motion, camera: settings.camera, width, height, seconds: settings.seconds, fps: settings.fps,
+    style: settings.style, motion, camera: settings.camera, scene: settings.scene, width, height, seconds: settings.seconds, fps: settings.fps,
     motion_blur: blurFor(motion), speed_mps: settings.speed,
     ...(settings.paint ? { paint: settings.paint } : {}),
     ...(settings.title ? { title: settings.title } : {}), ...(settings.subtitle ? { subtitle: settings.subtitle } : {}),
@@ -275,8 +293,10 @@ async function join(job: JobInput, settings: ShowcaseSettings, ctx: JobContext):
       if (joins > MAX_JOINS) return { kind: 'fail', message: 'The film could not be put together. Try again later.' };
       s = { ...s, joins };
       const segment_urls = await Promise.all(done.map((d) => ctx.storage!.signedDownloadUrl(BUCKET, d.path, 3600)));
+      const song = showcaseSong(job);
       outcome = await runSandbox({
         mode: 'join_video', segment_urls, fps: settings.fps, style: 'realistic', timeout_seconds: SHOWCASE_CHUNK_TIMEOUT_S,
+        ...(song ? { music_url: await ctx.storage!.signedDownloadUrl(BUCKET, song.path, 3600), music_start: job.input.music_start === undefined || job.input.music_start === 'auto' ? 'auto' as const : Number(job.input.music_start) } : {}),
         upload_url: await ctx.storage!.signedUploadUrl(BUCKET, paths.video),
         poster_upload_url: await ctx.storage!.signedUploadUrl(BUCKET, paths.poster),
       }, ctx.sandbox!, wait(ctx, 90_000));
@@ -302,12 +322,19 @@ async function join(job: JobInput, settings: ShowcaseSettings, ctx: JobContext):
   const found = s.found ?? {};
   const motion = s.motion ?? settings.motion;
   const title = String(job.input.title ?? '').trim().slice(0, 120) ||
-    `${model?.title || '3D model'} ${motion === 'turntable' ? 'on a turntable' : `driving at ${settings.style === 'day' ? 'midday' : settings.style}`}`;
-  const notes: string[] = [...(found.notes ?? []), ...(found.credit ? [`Vehicle: ${found.credit}. Keep this credit when you share the video.`] : [])];
+    `${model?.title || '3D model'} ${motion === 'turntable' ? 'on a turntable' : `driving ${settings.scene === 'city' ? 'through the city ' : ''}${settings.style === 'day' ? 'by day' : `at ${settings.style}`}`}${settings.musicVideo ? ' (music video)' : ''}`;
+  const song = showcaseSong(job);
+  const music = r.video.music;
+  const notes: string[] = [
+    ...(found.notes ?? []), ...(found.credit ? [`Vehicle: ${found.credit}. Keep this credit when you share the video.`] : []),
+    ...(song && music && !music.error ? [`Soundtrack: "${song.title}" from ${clock(music.start ?? 0)} (its most energetic part, unless you chose the start).`] : []),
+    ...(song && music?.error ? [`No soundtrack: ${music.error}`] : []),
+  ];
   const meta = {
     engine: SHOWCASE_ENGINE_NAME, renderer: 'three.js (WebGL, CPU)', label: SHOWCASE_LABEL,
     seconds: r.video.seconds, width: r.video.width, height: r.video.height, fps: settings.fps, aspect: settings.aspect,
-    quality: settings.quality, style: settings.style, motion, camera: settings.camera, frames, chunks: done.length,
+    quality: settings.quality, style: settings.style, motion, camera: settings.camera, scene: settings.scene, frames, chunks: done.length,
+    ...(song && music && !music.error ? { music: { asset: song.assetId, title: song.title, start: music.start ?? 0 } } : {}),
     poster_path: r.video.poster ? paths.poster : null,
     rig: { rigged: !!found.rigged, wheels: found.wheels ?? 0, ...(found.rig ? { rigged_model_path: paths.rig } : {}) },
     ...(model && 'assetId' in model ? { model_asset: model.assetId } : {}),

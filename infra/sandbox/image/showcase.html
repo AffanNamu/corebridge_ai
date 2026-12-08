@@ -59,6 +59,7 @@ import { RenderPass } from "three/addons/postprocessing/RenderPass.js";
 import { UnrealBloomPass } from "three/addons/postprocessing/UnrealBloomPass.js";
 import { OutputPass } from "three/addons/postprocessing/OutputPass.js";
 import { ShaderPass } from "three/addons/postprocessing/ShaderPass.js";
+import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import { RectAreaLightUniformsLib } from "three/addons/lights/RectAreaLightUniformsLib.js";
 
 const cfg = JSON.parse(document.getElementById("aro-config").textContent);
@@ -442,6 +443,9 @@ function pbr(name, repeat, colorSpace = true) {
 }
 const moving = [];                       // textures that slide backwards under a driving car: [texture, metres per repeat]
 let posts = null;
+const city = cfg.scene === "city";
+let towers = [];                         // city blocks that slide back with the road: [mesh, z at distance 0]
+const CITY_LOOP = 520;                   // metres of city before it repeats (the repeat happens deep in the fog)
 const sun = new THREE.DirectionalLight(look.sun[0], look.sun[1]);
 sun.castShadow = true; sun.shadow.mapSize.set(2048, 2048);
 sun.position.set(look.sunPos[0] * L * 3, look.sunPos[1] * L * 3, look.sunPos[2] * L * 3);
@@ -450,8 +454,89 @@ Object.assign(sun.shadow.camera, { left: -sc, right: sc, top: sc, bottom: -sc, n
 sun.shadow.bias = -0.0003; sun.shadow.normalBias = 0.02; sun.shadow.radius = 4;
 scene.add(sun, sun.target);
 
+// ------------------------------------------------------------------------------------------------ the city (scene "city")
+// Glass towers with lit windows, raised pavements and street lamps on both sides of the road: the downtown street of a
+// music video or a luxury car advert. Everything is made here (no assets but the CC0 concrete), from a fixed seed, so
+// every chunk of a film builds the same city.
+function seeded(seed) { return () => { seed |= 0; seed = (seed + 0x6D2B79F5) | 0; let x = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+  x = (x + Math.imul(x ^ (x >>> 7), 61 | x)) ^ x; return ((x ^ (x >>> 14)) >>> 0) / 4294967296; }; }
+function facades(rand, night) {
+  // one texture of 16 x 16 curtain-wall panels (1.6 m wide, one 3.6 m storey tall): the colour map (dark mullions and
+  // tinted glass) and the light map (offices lit from the ceiling, some with blinds, most dark at night)
+  const N = 16, pw = 64, ph = 144, base = document.createElement("canvas"), glow = document.createElement("canvas");
+  base.width = glow.width = N * pw; base.height = glow.height = N * ph;
+  const b = base.getContext("2d"), g = glow.getContext("2d");
+  b.fillStyle = night ? "#1c1f24" : "#4a5058"; b.fillRect(0, 0, N * pw, N * ph);
+  g.fillStyle = "#000"; g.fillRect(0, 0, N * pw, N * ph);
+  for (let j = 0; j < N; j++) {
+    // whole floors tend to be lit or dark together, as in a real office tower
+    const floorLit = rand() < (night ? 0.38 : 0.5);
+    for (let i = 0; i < N; i++) {
+      const x = i * pw + 3, y = j * ph + 10, w = pw - 6, h = ph - 26, shade = 22 + rand() * 22;
+      const glass = b.createLinearGradient(0, y, 0, y + h);
+      glass.addColorStop(0, `rgb(${shade * 0.85},${shade},${shade * 1.25})`); glass.addColorStop(1, `rgb(${shade * 0.6},${shade * 0.7},${shade * 0.9})`);
+      b.fillStyle = glass; b.fillRect(x, y, w, h);
+      if (floorLit ? rand() < 0.85 : rand() < 0.08) {
+        const warm = rand(), c = warm < 0.65 ? [255, 214, 160] : warm < 0.9 ? [255, 240, 222] : [190, 215, 255], a = 0.35 + rand() * 0.6;
+        const light = g.createLinearGradient(0, y, 0, y + h);   // ceiling lights: bright at the top of the window
+        light.addColorStop(0, `rgba(${c},${a})`); light.addColorStop(1, `rgba(${c},${a * 0.45})`);
+        g.fillStyle = light; g.fillRect(x, y, w, h);
+        if (rand() < 0.25) { g.fillStyle = "rgba(0,0,0,0.55)"; for (let k = y; k < y + h * 0.6; k += 6) g.fillRect(x, k, w, 3); }   // blinds
+      }
+    }
+  }
+  const tex = (c) => { const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = 8; t.colorSpace = THREE.SRGBColorSpace; return t; };
+  return { map: tex(base), glow: tex(glow), bayW: 1.6 * N, bayH: 3.6 * N };
+}
+function boxWithBays(w, h, d, f) {
+  // a box whose UVs are in window bays, so a 30 m tower and a 90 m tower have the same size of window
+  const geo = new THREE.BoxGeometry(w, h, d), uv = geo.attributes.uv;
+  const sizes = [[d, h], [d, h], [w * 0.05, d * 0.05], [w * 0.05, d * 0.05], [w, h], [w, h]];   // +x -x +y -y +z -z
+  for (let face = 0; face < 6; face++) for (let v = 0; v < 4; v++) {
+    const i = face * 4 + v; uv.setXY(i, uv.getX(i) * sizes[face][0] / f.bayW, uv.getY(i) * sizes[face][1] / f.bayH);
+  }
+  geo.translate(0, h / 2, 0);
+  return geo;
+}
+function buildCity(edges) {
+  const rand = seeded(20261207), f = facades(rand, cfg.style === "night"), pave = 6, kerb = 0.14;
+  const lit = { night: 2.2, sunset: 0.7, day: 0, studio: 0.5 }[cfg.style] ?? 0.5;
+  // glass towers in a few tints (blue-grey, bronze, green-grey, silver): the glass mirrors the sky, as real towers do
+  const tints = ["#b9cde0", "#d8c4a8", "#b4c6bc", "#d4d8dc", "#9fb0c4"];
+  const mats = tints.map((c) => new THREE.MeshStandardMaterial({ color: c, map: f.map, emissive: "#ffffff", emissiveMap: f.glow,
+    emissiveIntensity: lit, metalness: 0.75, roughness: 0.12, envMapIntensity: cfg.style === "night" ? 0.6 : 1.2 }));
+  // raised pavements of concrete either side, with a kerb; they slide back with the road
+  const c = pbr("concrete", [400 / 4, 2000 / 4]);
+  for (const t of Object.values(c)) moving.push([t, 4]);
+  for (const s of [0, 1]) {
+    const m = new THREE.Mesh(new THREE.BoxGeometry(400, kerb, 2000), new THREE.MeshStandardMaterial({ map: c.color, roughnessMap: c.roughness, normalMap: c.normal, color: "#9b9b98", roughness: 1 }));
+    m.position.set(s ? edges[1] + 200 : edges[0] - 200, kerb / 2, 0); m.receiveShadow = true; scene.add(m);
+  }
+  // towers along both sides, frontage 12-30 m, 14-95 m tall, a few metres back from the kerb
+  for (const s of [0, 1]) {
+    for (let z = 0; z < CITY_LOOP;) {
+      const w = 12 + rand() * 18, d = 14 + rand() * 16, h = rand() < 0.3 ? 55 + rand() * 40 : 14 + rand() * 40;
+      const mesh = new THREE.Mesh(boxWithBays(d, h, w, f), mats[Math.floor(rand() * mats.length)]);
+      mesh.position.set(s ? edges[1] + pave + d / 2 : edges[0] - pave - d / 2, kerb, 0);
+      scene.add(mesh); towers.push([mesh, z + w / 2]);
+      z += w + 2 + rand() * 5;
+    }
+  }
+  // street lamps every 30 m, the arm reaching over the road; the heads glow (bloom) at night
+  const pole = new THREE.CylinderGeometry(0.07, 0.1, 6.5, 10); pole.translate(0, 3.25, 0);
+  const arm = new THREE.BoxGeometry(1.6, 0.08, 0.08); arm.translate(0.75, 6.45, 0);
+  const head = new THREE.BoxGeometry(0.7, 0.12, 0.3); head.translate(1.4, 6.38, 0);
+  const geo = mergeGeometries([pole, arm, head], true);
+  const metal = new THREE.MeshStandardMaterial({ color: "#3a3d42", metalness: 0.7, roughness: 0.4 });
+  const glow = new THREE.MeshStandardMaterial({ color: "#fff2d8", emissive: "#ffe3b0", emissiveIntensity: cfg.style === "night" ? 6 : cfg.style === "sunset" ? 2 : 0.2 });
+  const n = Math.ceil(CITY_LOOP / 30);
+  posts = new THREE.InstancedMesh(geo, [metal, metal, glow], n * 2);
+  posts.userData = { n, gap: 30, xs: [edges[0] - 0.6, edges[1] + 0.6], rot: [0, Math.PI], back: (n * 30) / 2 };
+  scene.add(posts);
+}
+
 if (motion === "drive") {
-  const roadW = Math.max(7, Wd * 3.6), tile = 6;                          // one texture repeat every 6 m
+  const roadW = city ? Math.max(14, Wd * 6.5) : Math.max(7, Wd * 3.6), tile = 6;   // a city avenue has four lanes                          // one texture repeat every 6 m
   const a = pbr("asphalt", [roadW / tile, 2000 / tile]);
   const road = new THREE.Mesh(new THREE.PlaneGeometry(roadW, 2000),
     new THREE.MeshStandardMaterial({ map: a.color, roughnessMap: a.roughness, normalMap: a.normal, color: "#9a9a9a", roughness: 1, metalness: 0 }));
@@ -468,16 +553,22 @@ if (motion === "drive") {
   moving.push([lines, 12]);
   // the car drives in the right-hand lane: the road is shifted so the centre line passes to the car's left
   road.position.x = Wd * 0.9;
-  const g = pbr(cfg.style === "night" ? "ground" : "grass", [2000 / 8, 2000 / 8]);
-  const verge = new THREE.Mesh(new THREE.PlaneGeometry(2000, 2000),
-    new THREE.MeshStandardMaterial({ map: g.color, roughnessMap: g.roughness, normalMap: g.normal, color: cfg.style === "sunset" ? "#b58c6a" : "#8f9a7a", roughness: 1 }));
-  verge.rotation.x = -Math.PI / 2; verge.position.y = -0.02; verge.receiveShadow = true; scene.add(verge);
-  for (const t of Object.values(g)) moving.push([t, 8]);
-  // roadside posts every 25 m on both sides: the strongest cue that the car is really moving
-  const postGeo = new THREE.BoxGeometry(0.12, 1.0, 0.12); postGeo.translate(0, 0.5, 0);
-  const n = 24; posts = new THREE.InstancedMesh(postGeo, new THREE.MeshStandardMaterial({ color: "#e9e6df", roughness: 0.5 }), n * 2);
-  posts.castShadow = true; posts.userData = { n, gap: 25, xs: [road.position.x - roadW / 2 - 1.2, road.position.x + roadW / 2 + 1.2] };
-  scene.add(posts);
+  const edges = [road.position.x - roadW / 2, road.position.x + roadW / 2];
+  if (!city) {
+    const g = pbr(cfg.style === "night" ? "ground" : "grass", [2000 / 8, 2000 / 8]);
+    const verge = new THREE.Mesh(new THREE.PlaneGeometry(2000, 2000),
+      new THREE.MeshStandardMaterial({ map: g.color, roughnessMap: g.roughness, normalMap: g.normal, color: cfg.style === "sunset" ? "#b58c6a" : "#8f9a7a", roughness: 1 }));
+    verge.rotation.x = -Math.PI / 2; verge.position.y = -0.02; verge.receiveShadow = true; scene.add(verge);
+    for (const t of Object.values(g)) moving.push([t, 8]);
+    // roadside posts every 25 m on both sides: the strongest cue that the car is really moving
+    const postGeo = new THREE.BoxGeometry(0.12, 1.0, 0.12); postGeo.translate(0, 0.5, 0);
+    const n = 24; posts = new THREE.InstancedMesh(postGeo, new THREE.MeshStandardMaterial({ color: "#e9e6df", roughness: 0.5 }), n * 2);
+    posts.castShadow = true; posts.userData = { n, gap: 25, xs: [edges[0] - 1.2, edges[1] + 1.2], rot: [0, 0], back: 25 * 6 };
+    scene.add(posts);
+  } else {
+    buildCity(edges);
+  }
+  if (city && cfg.style === "night") road.material.roughness = 0.62;   // a city street after dark looks freshly wet
 } else {
   const studio = cfg.style === "studio";
   const floor = new THREE.Mesh(new THREE.PlaneGeometry(400, 400),
@@ -535,12 +626,37 @@ const R = fit(0.82);
 // colour well behind the car (the car is never further than about 1.45 R from the camera), so there is no hard horizon.
 scene.fog = motion === "turntable"
   ? new THREE.Fog(DOME[1], R * 1.5, R * 3.2)
-  : new THREE.Fog(look.fog[0], Math.max(look.fog[1], R * 6), Math.max(look.fog[2], R * 40));
+  : city   // the city repeats 260 m ahead and behind: the haze must have swallowed it by then
+    ? new THREE.Fog(look.fog[0], Math.max(40, R * 5), 245)
+    : new THREE.Fog(look.fog[0], Math.max(look.fog[1], R * 6), Math.max(look.fog[2], R * 40));
 
 // ------------------------------------------------------------------------------------------------ one frame
 const speed = cfg.speed;                 // m/s
 const m4 = new THREE.Matrix4();
-window.aroRenderFrame = (t) => {
+function driveCamera(shot, kk, t) {
+  if (shot === "side") {
+    camera.position.set(R * 1.15, Hh * 0.7, lerp(0.6, -0.6, kk)); camera.lookAt(0, Hh * 0.42, 0);
+  } else if (shot === "chase") {
+    camera.position.set(Wd * 0.35 + 0.2 * Math.sin(t * 0.7), Hh * lerp(1.35, 1.1, kk), -R * lerp(0.95, 0.8, kk));
+    camera.lookAt(0, Hh * 0.5, L * 0.6);
+  } else if (shot === "low") {                // low at the front corner: the car comes at the lens
+    camera.position.set(Wd * lerp(0.95, 0.75, kk), 0.32, L * 0.5 + R * lerp(0.62, 0.5, kk)); camera.lookAt(0, Hh * 0.55, -L * 0.1);
+  } else if (shot === "crane") {              // high and falling: the street and the towers, then the car
+    camera.position.set(-R * 0.6, Hh * lerp(4.2, 2.0, kk), R * lerp(0.75, 1.0, kk)); camera.lookAt(0, Hh * 0.35, L * 0.1);
+  } else if (shot === "orbit") {              // a fast half-circle around the car at wheel height
+    const a = lerp(1.9, 0.4, kk), r = R * 0.95;
+    camera.position.set(Math.sin(a) * r, Hh * 0.5, Math.cos(a) * r); camera.lookAt(0, Hh * 0.42, 0);
+  } else {                                    // tracking shot: low front three-quarter, along the side, out to a rear three-quarter
+    const a = lerp(-0.62, 2.35, kk), r = R * lerp(1.0, 1.18, kk);
+    camera.position.set(Math.sin(a) * r, Hh * lerp(0.42, 0.62, kk), Math.cos(a) * r);
+    camera.lookAt(0, Hh * 0.42, L * lerp(0.08, -0.05, kk));
+  }
+}
+// Music-video cuts (camera "cuts"): a new shot every couple of seconds, in a fixed order. The shot is chosen by the
+// frame's own time `frameT`, so motion-blur sub-frames never mix two shots.
+const SHOTS = ["track", "low", "side", "crane", "chase", "orbit"];
+const shotLen = Math.max(1.5, Math.min(4, cfg.shot_seconds || 2.4));
+window.aroRenderFrame = (t, frameT) => {
   const k = T > 0 ? t / T : 0;
   if (motion === "drive") {
     const dist = speed * t;
@@ -550,23 +666,21 @@ window.aroRenderFrame = (t) => {
     for (const s of steer) s.rotation.y = steerA;
     vehicle.position.y = 0.004 * Math.sin(t * 9.1) + 0.003 * Math.sin(t * 13.7);   // a little life from the road
     if (posts) {
-      const { n, gap, xs } = posts.userData;
+      const { n, gap, xs, back } = posts.userData;
       for (let s = 0; s < 2; s++) for (let i = 0; i < n; i++) {
-        const z = (((i * gap - dist) % (n * gap)) + n * gap) % (n * gap) - gap * 6;
-        posts.setMatrixAt(s * n + i, m4.makeTranslation(xs[s], 0, z));
+        const z = (((i * gap - dist) % (n * gap)) + n * gap) % (n * gap) - back;
+        posts.setMatrixAt(s * n + i, m4.makeRotationY(posts.userData.rot[s]).setPosition(xs[s], 0, z));
       }
       posts.instanceMatrix.needsUpdate = true;
     }
-    if (cfg.camera === "side") {
-      camera.position.set(R * 1.15, Hh * 0.7, 0); camera.lookAt(0, Hh * 0.42, 0);
-    } else if (cfg.camera === "chase") {
-      camera.position.set(Wd * 0.35 + 0.2 * Math.sin(t * 0.7), Hh * lerp(1.35, 1.1, smooth(k)), -R * lerp(0.95, 0.8, smooth(k)));
-      camera.lookAt(0, Hh * 0.5, L * 0.6);
-    } else {                              // tracking shot: low front three-quarter, along the side, out to a rear three-quarter
-      const a = lerp(-0.62, 2.35, smooth(k)), r = R * lerp(1.0, 1.18, smooth(k));
-      camera.position.set(Math.sin(a) * r, Hh * lerp(0.42, 0.62, smooth(k)), Math.cos(a) * r);
-      camera.lookAt(0, Hh * 0.42, lerp(L * 0.08, -L * 0.05, k));
+    for (const [mesh, z0] of towers) mesh.position.z = (((z0 - dist) % CITY_LOOP) + CITY_LOOP) % CITY_LOOP - CITY_LOOP / 2;
+    let shot = cfg.camera, kk = smooth(k);
+    if (shot === "cuts") {
+      const ft = frameT ?? t, i = Math.floor(ft / shotLen);
+      shot = SHOTS[i % SHOTS.length];
+      kk = clamp((t - i * shotLen) / shotLen);   // each shot moves through its own path
     }
+    driveCamera(shot, kk, t);
   } else {
     const a = -0.7 + Math.PI * 2 * smooth(k) * 0.92, r = R * 1.05;
     // a showroom three-quarter view from just above the roof line, settling a little lower as it goes round

@@ -74,6 +74,7 @@ HYPERFRAMES_DIR = "/opt/hyperframes"
 MAX_HTML_BYTES = 400_000
 FONTS_DIR = "/opt/aro-fonts"  # baked into the sandbox image (infra/sandbox/image/fonts.py)
 MAX_VIDEO_BYTES = 50 * 1024 * 1024
+MAX_AUDIO_BYTES = 60 * 1024 * 1024    # a song laid under a video (join_video music_url)
 BLENDER_VERSION = "4.2.23"
 ASSETS_DIR = os.environ.get("ARO_ASSETS_DIR", "/opt/aro-assets")  # CC0 HDRIs and materials (image/fetch_assets.py)
 BLENDER_DIR = "/opt/blender"  # baked into the sandbox image; downloaded (checksum-verified) on an older image
@@ -1046,7 +1047,9 @@ def _showcase_config(inp: dict) -> dict:
     return {
         "width": w, "height": h, "fps": fps, "seconds": seconds,
         "motion": inp.get("motion") if inp.get("motion") in ("auto", "drive", "turntable") else "auto",
-        "camera": inp.get("camera") if inp.get("camera") in ("track", "side", "chase") else "track",
+        "camera": inp.get("camera") if inp.get("camera") in ("track", "side", "chase", "cuts") else "track",
+        "scene": inp.get("scene") if inp.get("scene") in ("road", "city") else "road",
+        "shot_seconds": min(4.0, max(1.5, float(inp.get("shot_seconds") or 2.4))),
         "style": inp.get("style") if inp.get("style") in SHOWCASE_STYLES else "sunset",
         "forward": inp.get("forward") if inp.get("forward") in ("auto", "+z", "-z") else "auto",
         "length_m": float(inp.get("length_m") or 0) if 0 <= float(inp.get("length_m") or 0) <= 40 else 0,
@@ -1071,7 +1074,7 @@ def _showcase_stage(project: str, cfg: dict) -> None:
     os.makedirs(f"{project}/assets/hdri")
     env = {"studio": "studio"}.get(cfg["style"], cfg["style"])
     shutil.copy(f"{ASSETS_DIR}/hdri/{env}.hdr", f"{project}/assets/hdri/{env}.hdr")
-    for tex in ("asphalt", "grass", "ground"):
+    for tex in ("asphalt", "grass", "ground", "concrete"):
         if os.path.isdir(f"{ASSETS_DIR}/textures/{tex}"):
             shutil.copytree(f"{ASSETS_DIR}/textures/{tex}", f"{project}/assets/textures/{tex}")
 
@@ -1081,14 +1084,14 @@ def _showcase_frame(page, t: float, fps: int, blur: int, shutter: float = 0.5) -
     spinning wheels, the road and camera moves blur like a real 180-degree shutter."""
     import io
     if blur <= 1:
-        page.evaluate("t => window.aroRenderFrame(t)", t)
+        page.evaluate("([t, f]) => window.aroRenderFrame(t, f)", [t, t])
         return page.screenshot(type="png")
     import numpy as np
     from PIL import Image
     open_s = shutter / fps
     acc = None
     for k in range(blur):
-        page.evaluate("t => window.aroRenderFrame(t)", max(0.0, t - open_s / 2 + open_s * (k + 0.5) / blur))
+        page.evaluate("([t, f]) => window.aroRenderFrame(t, f)", [max(0.0, t - open_s / 2 + open_s * (k + 0.5) / blur), t])
         img = np.asarray(Image.open(io.BytesIO(page.screenshot(type="png"))).convert("RGB"), dtype=np.float32)
         acc = img if acc is None else acc + img
     buf = io.BytesIO()
@@ -2215,6 +2218,50 @@ def render_animation(inp: dict, work: str, timeout: int, progress=None) -> dict:
                           "version": BLENDER_VERSION}}
 
 
+def _loudest_start(path: str, seconds: float, cwd: str) -> float:
+    """Where the most energetic `seconds` of a song begin (usually the chorus or the drop), from the sound's loudness in
+    half-second steps. Starts on a whole half second, skips the first 5% (count-ins and silence)."""
+    import numpy as np
+    r = subprocess.run(["ffmpeg", "-v", "error", "-i", path, "-ac", "1", "-ar", "8000", "-f", "s16le", "-"], cwd=cwd,
+                       capture_output=True, timeout=120)
+    pcm = np.frombuffer(r.stdout, dtype=np.int16).astype(np.float32)
+    step = 4000                                           # half a second at 8 kHz
+    n = len(pcm) // step
+    win = max(1, int(round(seconds * 2)))
+    if n <= win:
+        return 0.0
+    rms = np.sqrt((pcm[: n * step].reshape(n, step) ** 2).mean(axis=1) + 1e-9)
+    sums = np.convolve(rms, np.ones(win), "valid")
+    skip = int(n * 0.05)
+    best = skip + int(np.argmax(sums[skip:])) if len(sums) > skip else int(np.argmax(sums))
+    return best / 2.0
+
+
+def _add_music(inp: dict, project: str, name: str, deadline: float) -> dict:
+    """Lays the user's song (`music_url`) under the video as its sound: from `music_start` seconds, or from its most
+    energetic part when that is "auto", faded in and out, cut to the video's length. The picture is copied untouched.
+    Never fails the render: a problem is reported as `error` and the video keeps no sound."""
+    if deadline - time.time() < 30:
+        return {"error": "There was not enough time left to add the music."}
+    try:
+        _download(inp["music_url"], f"{project}/music.bin", limit=MAX_AUDIO_BYTES)
+        seconds = _probe(f"{project}/{name}")["seconds"]
+        start = inp.get("music_start", "auto")
+        start = _loudest_start("music.bin", seconds, project) if start in (None, "auto") else max(0.0, float(start))
+        fade = min(1.5, seconds / 4)
+        r = _run(["ffmpeg", "-v", "error", "-y", "-i", name, "-ss", f"{start:.2f}", "-i", "music.bin", "-filter_complex",
+                  f"[1:a]atrim=0:{seconds},asetpts=PTS-STARTPTS,afade=t=in:d=0.25,afade=t=out:st={max(0.0, seconds - fade):.2f}:d={fade:.2f},"
+                  f"apad=whole_dur={seconds},atrim=0:{seconds}[a]",
+                  "-map", "0:v:0", "-map", "[a]", "-c:v", "copy", "-c:a", "aac", "-b:a", "192k", "-t", str(seconds),
+                  "-movflags", "+faststart", "with-music.mp4"], project, max(20, int(deadline - time.time() - 20)))
+        if r["exit_code"] != 0 or not os.path.isfile(f"{project}/with-music.mp4"):
+            return {"error": f"The music could not be added: {r['output'][-300:]}"}
+        os.replace(f"{project}/with-music.mp4", f"{project}/{name}")
+        return {"start": round(start, 2), "seconds": seconds}
+    except Exception as err:  # noqa: BLE001 - the video is still delivered, without sound
+        return {"error": f"The music failed: {type(err).__name__}: {str(err)[:300]}"}
+
+
 def join_video(inp: dict, work: str, timeout: int, progress=None) -> dict:
     """Joins MP4 segments made with the same settings (no re-encoding) into one video, compresses it (_compress: as
     small as it can be while it looks the same), and makes a poster. `style` "cartoon" tunes the encoder for flat
@@ -2242,10 +2289,13 @@ def join_video(inp: dict, work: str, timeout: int, progress=None) -> dict:
               "-movflags", "+faststart", "out.mp4"], project, max(30, timeout - 30))
     if r["exit_code"] != 0 or not os.path.isfile(out):
         return {**r, "exit_code": r["exit_code"] or 1, "output": f"The segments could not be joined.\n{r['output']}"}
-    voiceover = None
+    voiceover = music = None
     if inp.get("voiceover"):
         _stage(progress, "voice-over")
         voiceover = _add_voiceover(inp, project, "out.mp4", started + timeout - 60)
+    elif str(inp.get("music_url") or "").startswith("https://"):
+        _stage(progress, "music")
+        music = _add_music(inp, project, "out.mp4", started + timeout - 60)
     _stage(progress, "compressing")
     fps = int(inp.get("fps") or 0) or 24
     compression = _compress(project, "out.mp4", fps, "animation" if inp.get("style") == "cartoon" else "film",
@@ -2265,7 +2315,8 @@ def join_video(inp: dict, work: str, timeout: int, progress=None) -> dict:
             poster = True
     return {**r, "output": f"Joined {len(urls)} segments: {facts['seconds']}s at {facts['width']}x{facts['height']} ({size} bytes).",
             "video": {**facts, "bytes": size, "fps": int(inp.get("fps") or 0) or None, "poster": poster, "compression": compression,
-                      **({"voiceover": voiceover} if voiceover is not None else {})}}
+                      **({"voiceover": voiceover} if voiceover is not None else {}),
+                      **({"music": music} if music is not None else {})}}
 
 
 def _stage(progress, stage: str) -> None:
