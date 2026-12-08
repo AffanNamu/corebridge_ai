@@ -1,0 +1,261 @@
+name: Release iOS (TestFlight)
+
+# Builds the ARO AI app (apps/mobile) as a signed App Store IPA and uploads it to App Store Connect, where it appears in
+# TestFlight. Signing and upload work the way EleagueHub3's ios.yml does (manual signing with an Apple Distribution
+# certificate and an App Store provisioning profile, upload with an App Store Connect API key), but the Xcode project is
+# committed in apps/mobile/ios, so nothing is generated or patched per run except the signing settings.
+# Setup and the secrets it needs: docs/IOS_TESTFLIGHT.md.
+
+on:
+  workflow_dispatch:
+    inputs:
+      version_name:
+        description: "Version shown in TestFlight and the App Store (e.g. 1.0.0). The build number is this run's number."
+        required: true
+        default: "1.0.0"
+      upload:
+        description: "Upload to App Store Connect / TestFlight (off: build the IPA only)"
+        type: boolean
+        default: true
+  push:
+    branches: ["master", "main"]
+    paths:
+      - "apps/mobile/lib/**"
+      - "apps/mobile/ios/**"
+      - "apps/mobile/assets/**"
+      - "apps/mobile/pubspec.yaml"
+      - ".github/workflows/release-ios.yml"
+
+concurrency:
+  group: ios-release-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  BUNDLE_ID: com.corebridgetechs.coreai
+
+jobs:
+  # A cheap Linux check first, so a push before the Apple secrets are added does not spend macOS minutes or fail.
+  secrets-check:
+    runs-on: ubuntu-latest
+    outputs:
+      ready: ${{ steps.check.outputs.ready }}
+    steps:
+      - id: check
+        env:
+          IOS_DIST_CERT_P12_B64: ${{ secrets.IOS_DIST_CERT_P12_B64 }}
+          IOS_DIST_CERT_PASSWORD: ${{ secrets.IOS_DIST_CERT_PASSWORD }}
+          IOS_PROVISION_PROFILE_B64: ${{ secrets.IOS_PROVISION_PROFILE_B64 }}
+          IOS_PROVISION_PROFILE_NAME: ${{ secrets.IOS_PROVISION_PROFILE_NAME }}
+          IOS_EXPORT_TEAM_ID: ${{ secrets.IOS_EXPORT_TEAM_ID }}
+          GOOGLESERVICE_INFO_PLIST_B64: ${{ secrets.GOOGLESERVICE_INFO_PLIST_B64 }}
+        run: |
+          missing=""
+          for v in IOS_DIST_CERT_P12_B64 IOS_DIST_CERT_PASSWORD IOS_PROVISION_PROFILE_B64 IOS_PROVISION_PROFILE_NAME IOS_EXPORT_TEAM_ID GOOGLESERVICE_INFO_PLIST_B64; do
+            [ -n "${!v:-}" ] || missing="$missing $v"
+          done
+          if [ -n "$missing" ]; then
+            echo "::notice::iOS build skipped: these repository secrets are not set yet:$missing (see docs/IOS_TESTFLIGHT.md)."
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          fi
+
+  build:
+    needs: secrets-check
+    if: needs.secrets-check.outputs.ready == 'true'
+    # Apple requires the iOS 26 SDK (Xcode 26) for uploads; macos-26 runners have it. EleagueHub3 run #71 was rejected
+    # for building with Xcode 16 on macos-15.
+    runs-on: macos-26
+    timeout-minutes: 90
+    defaults:
+      run:
+        working-directory: apps/mobile
+    env:
+      ASC_API_KEY_ID: ${{ secrets.ASC_API_KEY_ID }}
+      ASC_API_ISSUER_ID: ${{ secrets.ASC_API_ISSUER_ID }}
+      ASC_API_KEY_P8_B64: ${{ secrets.ASC_API_KEY_P8_B64 }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Flutter (same version as release-android.yml)
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: "3.44.8"
+          channel: "stable"
+          cache: true
+
+      - name: Flutter doctor
+        run: |
+          flutter config --no-analytics
+          # CocoaPods only (pubspec.yaml says the same): the Podfile switches on permission_handler's microphone code.
+          flutter config --no-enable-swift-package-manager
+          flutter doctor -v
+          xcodebuild -version
+
+      - name: Get Flutter packages
+        run: flutter pub get
+
+      - name: Generate launcher icons
+        run: dart run flutter_launcher_icons
+
+      - name: Write GoogleService-Info.plist (Firebase iOS app)
+        env:
+          GOOGLESERVICE_INFO_PLIST_B64: ${{ secrets.GOOGLESERVICE_INFO_PLIST_B64 }}
+        run: |
+          set -euo pipefail
+          printf '%s' "$GOOGLESERVICE_INFO_PLIST_B64" | tr -d '[:space:]' | base64 --decode -o ios/Runner/GoogleService-Info.plist
+          plutil -lint ios/Runner/GoogleService-Info.plist
+          bundle=$(/usr/libexec/PlistBuddy -c "Print :BUNDLE_ID" ios/Runner/GoogleService-Info.plist)
+          [ "$bundle" = "$BUNDLE_ID" ] || { echo "::error::GoogleService-Info.plist is for '$bundle', not $BUNDLE_ID. Register an iOS app with bundle ID $BUNDLE_ID in Firebase and download its plist."; exit 1; }
+          echo "Firebase project: $(/usr/libexec/PlistBuddy -c 'Print :PROJECT_ID' ios/Runner/GoogleService-Info.plist)"
+
+      - name: Check Info.plist and privacy manifest against App Store rules
+        run: |
+          set -euo pipefail
+          PLIST=ios/Runner/Info.plist
+          fail=0
+          for key in NSCameraUsageDescription NSPhotoLibraryUsageDescription NSPhotoLibraryAddUsageDescription NSMicrophoneUsageDescription NSSpeechRecognitionUsageDescription; do
+            [ -n "$(/usr/libexec/PlistBuddy -c "Print :$key" "$PLIST" 2>/dev/null || true)" ] || { echo "::error::$key is missing (Guideline 5.1.1)."; fail=1; }
+          done
+          [ "$(/usr/libexec/PlistBuddy -c 'Print :ITSAppUsesNonExemptEncryption' "$PLIST" 2>/dev/null || true)" = "false" ] || { echo "::error::ITSAppUsesNonExemptEncryption must be false."; fail=1; }
+          plutil -lint ios/Runner/PrivacyInfo.xcprivacy || fail=1
+          [ "$fail" -eq 0 ]
+
+      - name: Install signing certificate and provisioning profile
+        env:
+          IOS_DIST_CERT_P12_B64: ${{ secrets.IOS_DIST_CERT_P12_B64 }}
+          IOS_DIST_CERT_PASSWORD: ${{ secrets.IOS_DIST_CERT_PASSWORD }}
+          IOS_PROVISION_PROFILE_B64: ${{ secrets.IOS_PROVISION_PROFILE_B64 }}
+          KEYCHAIN_PASSWORD: ${{ secrets.KEYCHAIN_PASSWORD }}
+        run: |
+          set -euo pipefail
+          CERT_PATH="$RUNNER_TEMP/dist_cert.p12"
+          PROFILE_PATH="$RUNNER_TEMP/profile.mobileprovision"
+          KEYCHAIN_PATH="$RUNNER_TEMP/ci-signing.keychain-db"
+          KC_PASS="${KEYCHAIN_PASSWORD:-$(uuidgen)}"
+
+          printf '%s' "$IOS_DIST_CERT_P12_B64" | tr -d '[:space:]' | base64 --decode -o "$CERT_PATH"
+          printf '%s' "$IOS_PROVISION_PROFILE_B64" | tr -d '[:space:]' | base64 --decode -o "$PROFILE_PATH"
+
+          security create-keychain -p "$KC_PASS" "$KEYCHAIN_PATH"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
+          security unlock-keychain -p "$KC_PASS" "$KEYCHAIN_PATH"
+          security import "$CERT_PATH" -P "$IOS_DIST_CERT_PASSWORD" -A -t cert -f pkcs12 -k "$KEYCHAIN_PATH"
+          security set-key-partition-list -S apple-tool:,apple: -k "$KC_PASS" "$KEYCHAIN_PATH" >/dev/null
+          security list-keychain -d user -s "$KEYCHAIN_PATH" $(security list-keychain -d user | sed 's/"//g')
+
+          mkdir -p ~/Library/MobileDevice/Provisioning\ Profiles
+          security cms -D -i "$PROFILE_PATH" > "$RUNNER_TEMP/profile.plist"
+          UUID=$(/usr/libexec/PlistBuddy -c 'Print :UUID' "$RUNNER_TEMP/profile.plist")
+          cp "$PROFILE_PATH" ~/Library/MobileDevice/Provisioning\ Profiles/"$UUID".mobileprovision
+
+          # What xcodebuild will see (no secret values): the identity and the profile's app ID must match.
+          security find-identity -v -p codesigning "$KEYCHAIN_PATH"
+          APP_ID=$(/usr/libexec/PlistBuddy -c 'Print :Entitlements:application-identifier' "$RUNNER_TEMP/profile.plist")
+          echo "Profile: $(/usr/libexec/PlistBuddy -c 'Print :Name' "$RUNNER_TEMP/profile.plist") ($UUID), app ID $APP_ID, expires $(/usr/libexec/PlistBuddy -c 'Print :ExpirationDate' "$RUNNER_TEMP/profile.plist")"
+          case "$APP_ID" in
+            *."$BUNDLE_ID") ;;
+            *) echo "::error::The provisioning profile is for $APP_ID, not $BUNDLE_ID. Make an App Store profile for $BUNDLE_ID."; exit 1 ;;
+          esac
+
+      - name: Build signed IPA
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+          SUPABASE_FUNCTIONS_URL: ${{ secrets.SUPABASE_FUNCTIONS_URL }}
+          CLOUDINARY_CLOUD_NAME: ${{ secrets.CLOUDINARY_CLOUD_NAME }}
+          IOS_EXPORT_TEAM_ID: ${{ secrets.IOS_EXPORT_TEAM_ID }}
+          IOS_PROVISION_PROFILE_NAME: ${{ secrets.IOS_PROVISION_PROFILE_NAME }}
+          VERSION_NAME: ${{ github.event.inputs.version_name || vars.IOS_VERSION_NAME || '1.0.0' }}
+        run: |
+          set -euo pipefail
+          TEAM="$(printf '%s' "$IOS_EXPORT_TEAM_ID" | tr -d '[:space:]')"
+
+          cat > ios/ExportOptions.plist <<PLIST
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>method</key>
+            <string>app-store-connect</string>
+            <key>teamID</key>
+            <string>${TEAM}</string>
+            <key>signingStyle</key>
+            <string>manual</string>
+            <key>provisioningProfiles</key>
+            <dict>
+              <key>${BUNDLE_ID}</key>
+              <string>${IOS_PROVISION_PROFILE_NAME}</string>
+            </dict>
+            <key>uploadSymbols</key>
+            <true/>
+          </dict>
+          </plist>
+          PLIST
+
+          # Manual signing with the Apple Distribution identity for every target (EleagueHub3: the generated project's
+          # Release config asks for "iPhone Developer" otherwise). The profile is set on Runner only: pods reject one.
+          export FLUTTER_XCODE_CODE_SIGN_STYLE="Manual"
+          export FLUTTER_XCODE_CODE_SIGN_IDENTITY="Apple Distribution"
+          export FLUTTER_XCODE_DEVELOPMENT_TEAM="$TEAM"
+          perl -pi -e 's/(PRODUCT_BUNDLE_IDENTIFIER = com\.corebridgetechs\.coreai;)/$1\n\t\t\t\tPROVISIONING_PROFILE_SPECIFIER = "'"${IOS_PROVISION_PROFILE_NAME}"'";/' \
+            ios/Runner.xcodeproj/project.pbxproj
+          grep -c "PROVISIONING_PROFILE_SPECIFIER" ios/Runner.xcodeproj/project.pbxproj
+
+          # The build number is this workflow's run number: it only goes up, so App Store Connect never sees one twice.
+          flutter build ipa --release \
+            --build-name="$VERSION_NAME" \
+            --build-number=${{ github.run_number }} \
+            --export-options-plist=ios/ExportOptions.plist \
+            --dart-define=SUPABASE_URL="$SUPABASE_URL" \
+            --dart-define=SUPABASE_ANON_KEY="$SUPABASE_ANON_KEY" \
+            --dart-define=SUPABASE_FUNCTIONS_URL="$SUPABASE_FUNCTIONS_URL" \
+            --dart-define=CLOUDINARY_CLOUD_NAME="$CLOUDINARY_CLOUD_NAME"
+          echo "Built ARO AI $VERSION_NAME (${{ github.run_number }})"
+
+      - name: Check what ships in the IPA
+        run: |
+          set -euo pipefail
+          IPA=$(find build/ios/ipa -name "*.ipa" | head -n 1)
+          [ -n "$IPA" ] || { echo "::error::No IPA was produced."; exit 1; }
+          echo "IPA: $IPA ($(du -h "$IPA" | cut -f1))"
+          D=$(mktemp -d)
+          unzip -q -o "$IPA" 'Payload/Runner.app/Info.plist' 'Payload/Runner.app/PrivacyInfo.xcprivacy' 'Payload/Runner.app/GoogleService-Info.plist' -d "$D" || true
+          APP="$D/Payload/Runner.app"
+          fail=0
+          # Without the Firebase plist in the bundle the app crashes at launch (EleagueHub3's TestFlight crash).
+          [ -f "$APP/GoogleService-Info.plist" ] || { echo "::error::GoogleService-Info.plist is not in Runner.app."; fail=1; }
+          [ -f "$APP/PrivacyInfo.xcprivacy" ] || { echo "::error::PrivacyInfo.xcprivacy is not in Runner.app."; fail=1; }
+          echo "Bundle: $(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP/Info.plist") $(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP/Info.plist") ($(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$APP/Info.plist"))"
+          [ "$fail" -eq 0 ]
+
+      - name: Keep the IPA as a workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: aro-ai-ios-${{ github.run_number }}
+          path: apps/mobile/build/ios/ipa/*.ipa
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Upload to App Store Connect (TestFlight)
+        if: ${{ env.ASC_API_KEY_ID != '' && env.ASC_API_ISSUER_ID != '' && env.ASC_API_KEY_P8_B64 != '' && github.event.inputs.upload != 'false' }}
+        run: |
+          set -euo pipefail
+          KEY_ID="$(printf '%s' "$ASC_API_KEY_ID" | tr -d '[:space:]')"
+          ISSUER="$(printf '%s' "$ASC_API_ISSUER_ID" | tr -d '[:space:]')"
+          mkdir -p ~/private_keys
+          printf '%s' "$ASC_API_KEY_P8_B64" | tr -d '[:space:]' | base64 --decode -o ~/private_keys/AuthKey_${KEY_ID}.p8
+          # Shape checks only, never the values (EleagueHub3 run #69: a pasted newline caused "Failure to authenticate").
+          echo "Key ID length ${#KEY_ID} (expect 10), issuer length ${#ISSUER} (expect 36), key starts: $(head -n1 ~/private_keys/AuthKey_${KEY_ID}.p8)"
+          IPA=$(find build/ios/ipa -name "*.ipa" | head -n 1)
+          xcrun altool --upload-app --type ios --file "$IPA" --apiKey "$KEY_ID" --apiIssuer "$ISSUER"
+          echo "Uploaded. The build appears in App Store Connect > TestFlight after Apple's processing (usually 5-30 minutes)."
+
+      - name: Upload skipped
+        if: ${{ env.ASC_API_KEY_ID == '' || env.ASC_API_ISSUER_ID == '' || env.ASC_API_KEY_P8_B64 == '' }}
+        run: echo "::notice::ASC_API_KEY_ID / ASC_API_ISSUER_ID / ASC_API_KEY_P8_B64 are not all set, so the IPA was kept as an artifact and not sent to TestFlight."

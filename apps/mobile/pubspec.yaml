@@ -50,6 +50,9 @@ dev_dependencies:
   flutter_launcher_icons: ^0.14.3
 flutter:
   uses-material-design: true
+  config:
+    # iOS plugins through CocoaPods: the Podfile switches on permission_handler's microphone and speech code.
+    enable-swift-package-manager: false
   assets:
     - assets/images/
     - assets/icons/
@@ -64,7 +67,9 @@ flutter:
     - assets/video_studio/assets/templates/
 flutter_launcher_icons:
   android: true
-  ios: false
+  ios: true
+  # App Store icons may not have an alpha channel.
+  remove_alpha_ios: true
   image_path: "assets/icon/icon.png"
   min_sdk_android: 23
   # The ARO AI icon on black; the foreground holds the whole icon inside Android's safe area so launchers never crop it.
