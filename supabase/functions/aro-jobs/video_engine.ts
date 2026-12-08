@@ -12,6 +12,7 @@
 
 import { completeText } from '../_shared/llm/complete.ts';
 import { isJobId, runSandbox, type SandboxOutcome, sandboxResult } from '../_shared/sandbox.ts';
+import { AD_DEFAULTS, adDirection, adFacts, adFallback, guardAd, isAdRequest } from '../_shared/video/ad.ts';
 import { composeVideo, musicFor, soundCues } from '../_shared/video/compose.ts';
 import {
   type Aspect,
@@ -50,7 +51,7 @@ export function aspectFromBrief(brief: string): Aspect | undefined {
   const t = brief.toLowerCase();
   if (/\b9\s*:\s*16\b|\bvertical\b|\bportrait\b|\btik\s?tok\b|\breels?\b|\bshorts\b|\bstatus\b|\bstor(y|ies) (video|post)\b/.test(t)) return '9:16';
   if (/\b1\s*:\s*1\b|\bsquare\b/.test(t)) return '1:1';
-  if (/\b16\s*:\s*9\b|\blandscape\b|\bwidescreen\b|\byoutube\b/.test(t)) return '16:9';
+  if (/\b16\s*:\s*9\b|\blandscape\b|\bwide(screen)?\b|\byoutube\b/.test(t)) return '16:9';
   return undefined;
 }
 
@@ -71,9 +72,12 @@ const clampSeconds = (n: unknown) => {
 /** The inputs the engine works from: what the user asked for, then what the request says, then defaults. */
 export function videoOptions(input: Record<string, any>) {
   const brief = String(input.brief ?? '').trim();
-  const aspect: Aspect | undefined = ASPECTS.includes(input.aspect) ? input.aspect : aspectFromBrief(brief);
-  const seconds = clampSeconds(input.seconds) ?? clampSeconds(secondsFromBrief(brief)) ?? 20;
-  return { brief, aspect, seconds };
+  // An ad for the user's business: vertical and 15 seconds unless the request says otherwise (it will mostly be posted
+  // to WhatsApp Status, Instagram and TikTok).
+  const ad = typeof input.ad === 'boolean' ? input.ad : isAdRequest(brief);
+  const aspect: Aspect | undefined = ASPECTS.includes(input.aspect) ? input.aspect : aspectFromBrief(brief) ?? (ad ? AD_DEFAULTS.aspect : undefined);
+  const seconds = clampSeconds(input.seconds) ?? clampSeconds(secondsFromBrief(brief)) ?? (ad ? AD_DEFAULTS.seconds : 20);
+  return { brief, aspect, seconds, ad };
 }
 
 /** The words spoken over the video: the user's own script, else the director's (without invented figures), else the
@@ -113,9 +117,17 @@ const seedOf = (id: string) => [...id].reduce((h, c) => (h * 31 + c.charCodeAt(0
 const DIRECT_TRIES = 5;
 
 /** The storyboard, or 'wait' when ARO did not answer in time (a cold GPU wakes up in a minute or two; try again). */
-async function direct(brief: string, opts: { seconds: number; aspect?: Aspect; voiceover?: string }, ctx: JobContext, lastTry: boolean): Promise<{ storyboard: Storyboard; notes: string[] } | 'wait'> {
+async function direct(brief: string, opts: { seconds: number; aspect?: Aspect; voiceover?: string; ad?: boolean }, ctx: JobContext, lastTry: boolean): Promise<{ storyboard: Storyboard; notes: string[] } | 'wait'> {
+  const made = await directOnce(brief, opts, ctx, lastTry);
+  if (made === 'wait' || !opts.ad) return made;
+  // An ad: contacts and figures exactly as the user gave them, and the contact on the last scene.
+  const guarded = guardAd(made.storyboard, adFacts(brief), brief);
+  return { storyboard: guarded.storyboard, notes: [...made.notes, ...guarded.notes] };
+}
+
+async function directOnce(brief: string, opts: { seconds: number; aspect?: Aspect; voiceover?: string; ad?: boolean }, ctx: JobContext, lastTry: boolean): Promise<{ storyboard: Storyboard; notes: string[] } | 'wait'> {
   try {
-    const out = await completeText(ctx.endpoints, DIRECTOR_SYSTEM, directorPrompt(brief, opts), {
+    const out = await completeText(ctx.endpoints, DIRECTOR_SYSTEM, directorPrompt(brief, { ...opts, ad: opts.ad ? adDirection(adFacts(brief)) : undefined }), {
       maxTokens: 1_200,
       fetchImpl: ctx.fetchImpl,
       // A cold ARO GPU takes about two minutes to answer its first request: give it as long as this run allows.
@@ -130,7 +142,7 @@ async function direct(brief: string, opts: { seconds: number; aspect?: Aspect; v
     console.warn(`video.motion: the director did not answer: ${(err instanceof Error ? err.message : String(err)).slice(0, 200)}`);
     if (!lastTry) return 'wait';
   }
-  return fallbackStoryboard(brief, { seconds: opts.seconds, aspect: opts.aspect });
+  return opts.ad ? adFallback(brief, adFacts(brief), { seconds: opts.seconds, aspect: opts.aspect }) : fallbackStoryboard(brief, { seconds: opts.seconds, aspect: opts.aspect });
 }
 
 const SHAPE_NAMES: Record<Aspect, string> = { '16:9': 'wide', '9:16': 'vertical', '1:1': 'square' };
@@ -190,7 +202,7 @@ export const videoMotion: JobEngine = {
     if (input.voiceover !== undefined && typeof input.voiceover !== 'boolean' && typeof input.voiceover !== 'string') return 'voiceover must be true, false or the script.';
     if (typeof input.voiceover === 'string' && input.voiceover.length > 4000) return 'Keep the voice-over script under 4,000 characters.';
     if (input.voice !== undefined && !isVoice(input.voice)) return 'Unknown voice.';
-    for (const key of ['sound', 'music', 'sfx', 'captions']) {
+    for (const key of ['sound', 'music', 'sfx', 'captions', 'ad']) {
       if (input[key] !== undefined && typeof input[key] !== 'boolean') return `${key} must be true or false.`;
     }
     if (input.seconds !== undefined && !(Number(input.seconds) >= MIN_SECONDS && Number(input.seconds) <= MAX_SECONDS)) {
@@ -199,7 +211,7 @@ export const videoMotion: JobEngine = {
     return null;
   },
   async step(job, ctx): Promise<StepResult> {
-    const { brief, aspect, seconds } = videoOptions(job.input);
+    const { brief, aspect, seconds, ad } = videoOptions(job.input);
     const s = job.stepState;
     switch (job.step || 'direct') {
       case 'direct': {
@@ -207,7 +219,7 @@ export const videoMotion: JobEngine = {
         const tries = Number(s.direct_tries ?? 0) + 1;
         const plan = voicePlan(job.input, brief, ctx.sandbox?.env);
         const rules = plan && 'voice' in plan && typeof job.input.voiceover !== 'string' ? voiceoverRules(seconds, plan.lang) : undefined;
-        const made = given ? fixStoryboard(given, { seconds, aspect, brief }) : await direct(brief, { seconds, aspect, voiceover: rules }, ctx, tries >= DIRECT_TRIES);
+        const made = given ? fixStoryboard(given, { seconds, aspect, brief }) : await direct(brief, { seconds, aspect, voiceover: rules, ad }, ctx, tries >= DIRECT_TRIES);
         if (made === 'wait') {
           return { kind: 'continue', step: 'direct', stepState: { direct_tries: tries }, state: 'planning', stage: 'Waking up ARO to write the storyboard', progress: 0.05 };
         }

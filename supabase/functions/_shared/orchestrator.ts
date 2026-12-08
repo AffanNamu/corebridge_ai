@@ -35,6 +35,8 @@ export interface OrchestratorReply {
 import { LANGUAGE_NAMES, pickVoice, SUPPORTED_LANGUAGES_TEXT, VOICES, voiceHints, wantsVoiceover } from './voice.ts';
 import { releaseKit } from './kits.ts';
 import { lengthFromText } from '../aro-jobs/model3d_engine.ts';
+import { aspectFromBrief, secondsFromBrief } from '../aro-jobs/video_engine.ts';
+import { AD_DEFAULTS, adFacts, adSubject, isAdRequest } from './video/ad.ts';
 import { animationSettings, estimateMinutes } from './animation.ts';
 import { CAR_BRANDS, estimateShowcaseMinutes, MUSIC_VIDEO, OWN_MODEL, OWN_SONG, SHOWCASE_LIBRARY, showcaseSettings, VEHICLE_FILM } from './showcase.ts';
 
@@ -145,6 +147,34 @@ export function propose3d(text: string, hasPhoto: boolean): PlanProposal | Orche
     jobs: [{ engine: '3d.from_image', title: 'Build the 3D model', input: { category, ...(length ? { length_m: length } : {}), prompt: t.slice(0, 2000) } }],
     intro: `I can build that as a 3D model (${category.replace(/_/g, ' ')}). It uses credits, shown on the plan; approve it to start:`,
     needsPhoto: true,
+  };
+}
+
+/**
+ * An ad for the user's business, however the request is written ("pls i need advert for my shop … call 0803…"). The plan
+ * shows what ARO found that will appear exactly as written (the contact, prices and offers), so a wrong number is caught
+ * before the ad is made, and says what is missing.
+ */
+export function proposeAd(t: string, voice = false): PlanProposal {
+  const f = adFacts(t);
+  const shape = aspectFromBrief(t) ?? AD_DEFAULTS.aspect;
+  const seconds = Math.min(60, Math.max(6, secondsFromBrief(t) ?? AD_DEFAULTS.seconds));
+  return {
+    title: `${f.hiring ? 'Job ad' : 'Ad'}: ${adSubject(t, f)}`,
+    summary: `ARO Video turns your request into a ${seconds}-second ${shape} ad: a hook, what you offer, why choose you and a clear call to action, ` +
+      'with music and sound effects, rendered to an MP4 in your Library.',
+    notes: [
+      f.contacts.length
+        ? `On the last scene, exactly as you wrote it: ${f.contacts.join(' · ')}.`
+        : 'Tip: add your phone number, WhatsApp, website or handle and ARO will put it on the last scene. It never makes one up.',
+      ...(f.offers.length ? [`Prices and offers, exactly as you wrote them: ${f.offers.join(', ')}.`] : []),
+      ...(aspectFromBrief(t) ? [] : ['Vertical (9:16) for WhatsApp Status, Instagram and TikTok. Say "wide" for YouTube or a screen.']),
+      ...(FOOTAGE.test(t) ? ['Real footage and actors are not in ARO Video yet: the ad tells it with animated type, numbers and scenes.'] : []),
+      ...voiceNotes(t, voice),
+    ],
+    jobs: [{ engine: 'video.motion', title: 'Direct and render the ad', input: { brief: t, ad: true } }],
+    intro: "On it: I'm making your ad now. It takes a few minutes; you can keep chatting or leave the app, and it will be in your Library.",
+    autoStart: true,
   };
 }
 
@@ -309,6 +339,7 @@ export function proposePlan(
       autoStart: true,
     };
   }
+  if (isAdRequest(t) && !SCRIPT_ONLY.test(t)) return proposeAd(t, opts.voice);
   if (VIDEO.test(t)) {
     return {
       title: `Video: ${topic(t)}`,

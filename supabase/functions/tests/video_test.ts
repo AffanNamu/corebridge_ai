@@ -80,7 +80,7 @@ Deno.test('video options: shape and length from the request, then defaults', () 
   assertEquals(aspectFromBrief('a video about rice'), undefined);
   assertEquals(secondsFromBrief('a 30-second video'), 30);
   assertEquals(secondsFromBrief('one minute explainer'), 60);
-  assertEquals(videoOptions({ brief: 'a 90 second vertical reel' }), { brief: 'a 90 second vertical reel', aspect: '9:16', seconds: 60 });
+  assertEquals(videoOptions({ brief: 'a 90 second vertical reel' }), { brief: 'a 90 second vertical reel', aspect: '9:16', seconds: 60, ad: false });
   assertEquals(videoOptions({ brief: 'video', aspect: '1:1', seconds: 8 }).seconds, 8);
   assertEquals(videoMotion.validate({ brief: 'hi' }), 'Say what the video should be about.');
   assertEquals(videoMotion.validate({ brief: 'a video about rice', aspect: '4:3' }), 'The shape must be 16:9, 9:16 or 1:1.');

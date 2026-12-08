@@ -76,9 +76,11 @@ export const DIRECTOR_SYSTEM = [
   '   "bars": [{"label": "only for chart", "value": "42%"}], "seconds": 2.5}]}',
 ].join('\n');
 
-export function directorPrompt(brief: string, opts: { seconds?: number; aspect?: Aspect; voiceover?: string } = {}): string {
+export function directorPrompt(brief: string, opts: { seconds?: number; aspect?: Aspect; voiceover?: string; ad?: string } = {}): string {
   return [
     `Request: ${brief.trim().slice(0, 2_000)}`,
+    // opts.ad holds the ad rules and the facts it must show exactly (video/ad.ts adDirection) for a business ad.
+    ...(opts.ad ? [opts.ad] : []),
     `Length: about ${opts.seconds ?? 20} seconds in total.`,
     opts.aspect ? `Aspect: ${opts.aspect}.` : 'Aspect: choose (9:16 for phone/social, 16:9 otherwise).',
     // opts.voiceover holds the voice-over rules (_shared/voice.ts voiceoverRules) when the request asks for one.

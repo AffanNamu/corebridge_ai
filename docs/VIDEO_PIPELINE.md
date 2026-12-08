@@ -113,7 +113,8 @@ costs nothing extra. Ideas from kaomei/explainer-video (MIT); the code and sound
              3. frame check in Chromium: every scene at the moment its motion settles, with the widest caption over it
              4. render (HyperFrames), then a blank-scene check on the rendered frames
              5. mix: bed + effects + voice, the bed ducked 9 dB under the voice, mastered to -14 LUFS / -1.5 dBTP
-                (two-pass loudnorm), AAC 48 kHz stereo; the voice watermark is checked in the final mix
+                (two-pass loudnorm), AAC 48 kHz stereo; with a voice-over the whole mix gets ARO's AudioSeal mark
+                (the music before and after the voice too) and the mark is checked in the final mix
 ```
 
 **Music beds** (all generated, seeded per job, so a re-render sounds the same): `calm` (76 bpm, gentle pad and arpeggio),
@@ -149,6 +150,31 @@ a row; the end pays off the hook.
 **Going live.** The engine already sends the sound plan; a sandbox running the older handler ignores it, so nothing
 breaks. The sound, captions and frame check start once the sandbox endpoint gets the new `handler.py` (its
 `SANDBOX_HANDLER` and `SANDBOX_HANDLER_SHA256` env, see docs/AGENT_RELIABILITY.md). No new image is needed: NumPy, ffmpeg and Chromium are already in it.
+
+## Ads for the user's business
+
+Business owners ask for ads the way they talk: "pls i need advert for my shop, we sell shoes and bags cheap price, Kano,
+call 08031234567 make it fine". ARO turns that into a finished ad video without asking anything back.
+
+```
+ chat        isAdRequest(): "advert / ad / promo / commercial for my …", "make an ad video". Questions ("how do I run
+             Facebook ads?") and written ads ("write an ad", poster, flyer, caption, slogan) are answered in chat instead.
+             The plan starts at once: "Ad: Mama Ngozi Kitchen", or "Job ad: hiring" for a vacancy.
+ facts       adFacts(): the contact (phone, WhatsApp, email, website, Instagram/TikTok handle), prices and offers
+             (₦1,500, 20% off, free delivery, buy 2 get 1, 1 year warranty), the business name and place, hiring or not.
+             The plan's notes show them "exactly as you wrote it", or tip the user to add a contact.
+ direct      adDirection() tells the director how a small-business ad is built (hook under 6 words → what they sell →
+             why them, only reasons the request gives → the offer as a number beat → call to action with the contact) and
+             to write clean copy in the request's language, never copying its typos.
+ guard       guardAd(): a phone, email, website or handle that is not the user's is removed; a scene with a figure the
+             user did not give (customer counts, ratings, made-up prices) is dropped; the contact goes on the last scene.
+ fallback    adFallback(): if the director does not answer, the ad is built from the user's own phrases, without the
+             asking ("make it fine"), with the price as its number scene and "Call now" / "Apply today" + the contact.
+```
+
+Ads default to vertical 9:16 and 15 seconds (WhatsApp Status, Instagram, TikTok); "wide", "square" or a length in the
+request wins. They get music, sound effects and, with a voice-over, captions, like every video. Code:
+`supabase/functions/_shared/video/ad.ts`, `proposeAd` in `_shared/orchestrator.ts`; tests in `tests/ad_test.ts`.
 
 ## The 16 repositories: what each is and where ARO uses it
 
