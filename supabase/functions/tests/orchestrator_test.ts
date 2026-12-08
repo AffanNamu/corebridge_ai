@@ -87,3 +87,9 @@ Deno.test({ name: 'orchestrator: other providers and "only my documents" mode ar
   const strict = await ask(db, 'Write a detailed report on solar energy adoption in West Africa', { knowledge: 'strict' });
   assert(!strict.answer.includes('aro-plan'));
 } });
+
+Deno.test('orchestrator: a video request split over lines (a template card) still gets a video plan', () => {
+  const plan = proposePlan('Create a\nReel iphone-spatial-reel\nWarm cyclorama 3D smartphone showcase with live Dynamic Island waveforms and swipeable cards.');
+  assertEquals(plan?.jobs[0].engine, 'video.motion');
+  assertEquals(proposePlan('Create a list of my tasks.\nThe video call is at 3.'), null);
+});

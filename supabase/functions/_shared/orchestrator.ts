@@ -64,7 +64,7 @@ const RESEARCH = new RegExp(
 );
 const IDEA = /\b(should i (build|make|start|launch|create)|is (this|it|my idea) a good (idea|business)|validate my (\w+ )?idea|is there a market for|worth building|good business idea|check my idea)\b/i;
 const SONG = /\b(make|create|compose|produce|generate|record)\b[^.?!\n]{0,40}\b(song|track|beat|nasheed|anthem|jingle)\b/i;
-const VIDEO = /\b(make|create|produce|generate|shoot|edit|render|animate)\b[^.?!\n]{0,40}\b(video|film|movie|animation|commercial|music video|short|explainer|promo|reel)\b/i;
+const VIDEO = /\b(make|create|produce|generate|shoot|edit|render|animate)\b[^.?!]{0,40}\b(video|film|movie|animation|commercial|music video|short|explainer|promo|reel)\b/i;
 /** A 3D animated video ("a 3D animation of a rocket launch", "Blender animation of …", "3D flythrough of a house"). */
 const ANIMATION_3D = new RegExp(
   [
