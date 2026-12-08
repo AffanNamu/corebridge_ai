@@ -12,6 +12,7 @@ on:
     paths:
       - infra/sandbox/**
       - supabase/functions/_shared/video/compose.ts
+      - supabase/functions/_shared/video/storyboard.ts
       - .github/workflows/sandbox-image.yml
   workflow_dispatch:
 
@@ -40,7 +41,7 @@ jobs:
       - name: The self-test composition matches the motion kit
         run: |
           deno run --allow-read --allow-write=infra/sandbox/image infra/sandbox/image/selftest-fixture.ts
-          git diff --exit-code infra/sandbox/image/selftest-video.html \
+          git diff --exit-code infra/sandbox/image/selftest-video.html infra/sandbox/image/selftest-sound.json \
             || { echo "::error::Regenerate it: deno run -A infra/sandbox/image/selftest-fixture.ts"; exit 1; }
 
       - name: Image name
@@ -58,6 +59,9 @@ jobs:
             --label "org.opencontainers.image.licenses=Apache-2.0 AND MIT AND OFL-1.1 AND LGPL-2.1-or-later AND GPL-3.0-or-later" \
             -t "$IMAGE:$TAG" infra/sandbox/image
           docker image ls "$IMAGE"
+
+      - name: Unit tests in the image, offline (ARO Sound, captions, the frame check)
+        run: docker run --rm --network none -v "$PWD/infra/sandbox:/t:ro" "$IMAGE:$TAG" python -B -m unittest discover -s /t/tests -v
 
       - name: Self-test, offline (renders a real ARO Video composition through handler.py)
         run: |

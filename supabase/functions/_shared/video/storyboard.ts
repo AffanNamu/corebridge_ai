@@ -39,7 +39,12 @@ export interface Storyboard {
   beats: Beat[];
   /** ARO Voice: what a narrator says over the video (only when the request asks for a voice-over). */
   voiceover?: string;
+  /** ARO Sound: the music bed's mood (compose.ts MUSIC_BEDS), or 'none'. Unset: one that suits the look. */
+  music?: string;
 }
+
+/** Music moods the director may pick (the sandbox makes each bed; compose.ts MUSIC_BEDS). */
+export const MUSIC = ['calm', 'warm', 'pulse', 'bright', 'drive', 'deep', 'none'] as const;
 
 export const LOOKS = ['ink', 'paper', 'forest', 'clay', 'tide', 'sun', 'mono', 'night', 'dusk', 'linen', 'ember', 'slate'] as const;
 export const TYPES = ['editorial', 'grotesk', 'classic', 'condensed', 'technical'] as const;
@@ -54,14 +59,19 @@ export const DIRECTOR_SYSTEM = [
   'You are the director of ARO Video. You turn a request into a short motion-design film: kinetic type, numbers and simple scenes.',
   'Method: find the story first (who it is for, what they want, the turn, the payoff). Then cut it into beats: one idea per beat,',
   'a new beat every 1.5 to 3.5 seconds, concrete words, no filler, no clichés ("unlock", "elevate", "revolutionize", "seamless").',
-  'Open with a title beat, end with an end beat that lands the payoff or the call to action.',
+  'Open with a title beat that is a hook, readable in under 2 seconds: a question, a surprising concrete fact from the request,',
+  'or the promise of what the viewer gets. Never a bare label. End with an end beat that pays off the hook or gives the call to action.',
+  'Keep the viewer watching: every beat moves toward the payoff, no beat holds longer than 5 seconds, and never put three beats',
+  'of the same kind in a row (vary statements with numbers, lists, words and charts).',
   'Beat kinds: title, statement (one line), number (one figure, with a short label in "sub"), list (2-4 short items),',
   'quote (only the user\'s own words), word (one or two words, huge, for emphasis; use at most once), chart (2-5 bars',
   'comparing figures; "text" is the heading), end.',
   'Never invent facts, statistics, prices, dates, names or quotes: number and chart beats use only figures the user gave you.',
-  'Pick a look and a type pairing that fit the subject. Write in the language of the request.',
+  'Pick a look and a type pairing that fit the subject, and music for the mood: calm (gentle, reflective), warm (friendly,',
+  'human), pulse (steady, informative), bright (upbeat, playful), drive (energetic, bold), deep (serious, cinematic), or none.',
+  'Write in the language of the request.',
   'Answer with JSON only, exactly this shape:',
-  '{"title": "...", "aspect": "16:9|9:16|1:1", "look": "' + LOOKS.join('|') + '", "type": "' + TYPES.join('|') + '",',
+  '{"title": "...", "aspect": "16:9|9:16|1:1", "look": "' + LOOKS.join('|') + '", "type": "' + TYPES.join('|') + '", "music": "' + MUSIC.join('|') + '",',
   ' "beats": [{"kind": "title|statement|number|list|quote|word|chart|end", "text": "...", "sub": "optional", "items": ["only for list"],',
   '   "bars": [{"label": "only for chart", "value": "42%"}], "seconds": 2.5}]}',
 ].join('\n');
@@ -221,8 +231,12 @@ export function fixStoryboard(input: Partial<Storyboard>, opts: { seconds?: numb
   const look = (LOOKS as readonly string[]).includes(input.look as string) ? input.look as string : pickLook(brief);
   const type = (TYPES as readonly string[]).includes(input.type as string) ? input.type as string : 'editorial';
   const voiceover = clean(input.voiceover, 2_000);
+  const music = (MUSIC as readonly string[]).includes(String(input.music ?? '').toLowerCase()) ? String(input.music).toLowerCase() : undefined;
   return {
-    storyboard: { title: clean(input.title, 80) || beats[0].text, aspect, look, type, beats, ...(voiceover ? { voiceover } : {}) },
+    storyboard: {
+      title: clean(input.title, 80) || beats[0].text, aspect, look, type, beats,
+      ...(voiceover ? { voiceover } : {}), ...(music ? { music } : {}),
+    },
     notes: [...new Set(notes)],
   };
 }

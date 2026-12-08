@@ -78,6 +78,19 @@ export const SIZES: Record<Aspect, { w: number; h: number; title: number; big: n
   '1:1': { w: 1080, h: 1080, title: 110, big: 250, body: 44, pad: 96 },
 };
 
+/**
+ * Captions (ARO Sound): where the caption line sits in each shape and how much room the scenes leave for it. On a
+ * vertical video it sits above the bottom fifth, where phone apps put their own buttons and text.
+ */
+export const CAPTIONS: Record<Aspect, { size: number; bottom: number; zone: number; width: number }> = {
+  '16:9': { size: 50, bottom: 70, zone: 190, width: 1500 },
+  '9:16': { size: 52, bottom: 400, zone: 600, width: 920 },
+  '1:1': { size: 42, bottom: 60, zone: 170, width: 920 },
+};
+
+/** Where the sandbox puts the timed caption lines (infra/sandbox/handler.py add_captions). */
+export const CAPTION_MARK = '<!--aro:captions-->';
+
 /** Scripts set one character per em, which may break between any two characters (CJK). */
 const WIDE = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\u3000-\u303f\uff00-\uffef]/u;
 // A CJK character keeps the closing punctuation after it, so no line starts with "，" or "。".
@@ -226,6 +239,7 @@ export function composeVideo(s: Storyboard): string {
   const look = LOOK_STYLES[s.look] ?? LOOK_STYLES.ink;
   const type = TYPE_STYLES[s.type] ?? TYPE_STYLES.editorial;
   const z = SIZES[s.aspect] ?? SIZES['16:9'];
+  const cap = CAPTIONS[s.aspect] ?? CAPTIONS['16:9'];
   const total = totalSeconds(s);
   const frame: Frame = { z, type, width: Math.round(Math.min(z.w * 0.82, z.w - 2 * z.pad) * 0.95), extraLines: s.aspect === '9:16' ? 2 : 0 };
   let t = 0;
@@ -303,13 +317,93 @@ export function composeVideo(s: Storyboard): string {
     font-variant-numeric: tabular-nums; color: ${look.fg}; }
   .slide { animation: slide .7s cubic-bezier(.16,1,.3,1) both; }
   @keyframes slide { from { opacity: 0; transform: translateX(-${Math.round(z.body * 0.8)}px); } to { opacity: 1; transform: none; } }
+  #root.has-cap > section.beat { padding-bottom: ${cap.zone}px; }
+  #root > .cap { position: absolute; left: 0; right: 0; margin: 0 auto; bottom: ${cap.bottom}px; z-index: 6; width: max-content;
+    max-width: ${cap.width}px; box-sizing: border-box; padding: .26em .62em .3em; border-radius: .4em; text-align: center;
+    font-family: ${fontStack(type.body)}; font-weight: 600; font-size: ${cap.size}px; line-height: 1.25; color: ${look.fg};
+    background: color-mix(in srgb, ${look.bg} 84%, transparent); animation: capin .2s ease-out both; }
+  .cap .cw { animation: capw .16s linear both; }
+  @keyframes capin { from { opacity: 0; } to { opacity: 1; } }
+  @keyframes capw { from { color: ${look.muted}; } to { color: ${look.fg}; } }
 </style>
 </head>
 <body>
   <div id="root" data-composition-id="root" data-no-timeline data-start="0" data-duration="${r1(total)}" data-width="${z.w}" data-height="${z.h}">
     ${sections}
+    ${CAPTION_MARK}
   </div>
 </body>
 </html>
 `;
+}
+
+// ---------------------------------------------------------------------------------------------------- ARO Sound
+// The sound effects follow the motion: each cue is timed to the animation it belongs to in beatBody above (keep the
+// delays in step). The sandbox makes the sounds (infra/sandbox/handler.py sound_effect), so this is only a cue sheet.
+
+export type CueKind = 'whoosh' | 'pop' | 'tick' | 'riser' | 'chime' | 'stamp' | 'hit';
+export interface SoundCue {
+  kind: CueKind;
+  /** Seconds into the video (a riser ends here). */
+  at: number;
+  /** 0.1 to 1. */
+  gain: number;
+  /** A riser's length. */
+  seconds?: number;
+}
+
+/** The music beds the sandbox can make, by mood. */
+export const MUSIC_BEDS = ['calm', 'warm', 'pulse', 'bright', 'drive', 'deep'] as const;
+export type MusicBed = (typeof MUSIC_BEDS)[number];
+
+/** A bed that suits each look, when the director did not choose one. */
+const LOOK_BEDS: Record<string, MusicBed> = {
+  ink: 'pulse', paper: 'warm', forest: 'calm', clay: 'warm', tide: 'calm', sun: 'bright',
+  mono: 'pulse', night: 'deep', dusk: 'deep', linen: 'calm', ember: 'drive', slate: 'pulse',
+};
+
+/** The bed for a storyboard: the director's choice ('none' = no music), else one that suits the look. */
+export function musicFor(s: Storyboard): MusicBed | '' {
+  if (s.music === 'none') return '';
+  if ((MUSIC_BEDS as readonly string[]).includes(s.music ?? '')) return s.music as MusicBed;
+  return LOOK_BEDS[s.look] ?? 'pulse';
+}
+
+/** The cue sheet for a storyboard. Under a voice-over the effects are quieter, so the words stay clear. */
+export function soundCues(s: Storyboard, opts: { voice?: boolean } = {}): SoundCue[] {
+  const cues: SoundCue[] = [];
+  const level = opts.voice ? 0.7 : 1;
+  const add = (kind: CueKind, at: number, gain: number, seconds?: number) =>
+    cues.push({ kind, at: r1(Math.max(0, at)), gain: r1(gain * level), ...(seconds ? { seconds: r1(seconds) } : {}) });
+  let t = 0;
+  s.beats.forEach((b, i) => {
+    const start = t;
+    t += b.seconds;
+    // The cut: the old beat leaves in its last 0.3 s, the new one rises; the whoosh peaks on the cut.
+    if (i > 0 && b.kind !== 'end') add('whoosh', start - 0.25, 0.5);
+    switch (b.kind) {
+      case 'title':
+        if (i === 0) add('hit', 0.05, 0.8);
+        break;
+      case 'number':
+        add('pop', start + 0.12, 0.9);
+        break;
+      case 'word':
+        add('stamp', start + 0.06, 0.8);
+        break;
+      case 'list':
+        (b.items ?? []).forEach((_, k) => add('tick', start + 0.38 + k * 0.22, 0.6));
+        break;
+      case 'chart':
+        (b.bars ?? []).forEach((_, k) => add('tick', start + 0.5 + k * 0.25, 0.55));
+        break;
+      case 'end': {
+        const before = s.beats[i - 1]?.seconds ?? 0;
+        if (i > 0 && before >= 1.6) add('riser', start, 0.5, Math.min(1.4, before - 0.3));
+        add('chime', start + 0.15, 0.7);
+        break;
+      }
+    }
+  });
+  return cues.slice(0, 80);
 }

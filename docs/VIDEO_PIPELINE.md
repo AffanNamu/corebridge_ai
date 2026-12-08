@@ -89,12 +89,66 @@ across runs before building the storyboard from the request itself. Jobs run in 
 
 **Limits today:**
 
-- No AI footage, actors or music. When a request asks for these, the plan says so and the video tells the story
-  with animated type instead.
+- No AI footage or actors. When a request asks for these, the plan says so and the video tells the story with animated
+  type instead. Music is ARO's own (made by code, below); a song of the user's own can be laid under ARO Animation and
+  showcase films.
 - Voice-over: with ARO Voice on (`ARO_VOICE=on`), a request for narration gets a script fitted to the video's length,
   spoken by a watermarked ARO voice and mixed into the MP4 (docs/ARO_VOICE.md). Without it, the plan says there is no
   voice-over.
 - Videos are up to 60 s and 50 MB.
+
+## Sound, captions and the frame check
+
+Every video now has sound, unless the request says "silent", "no sound", "no music" or "no sound effects" (or the input
+sets `sound`, `music`, `sfx` or `captions` to false). It all runs on the CPU sandbox, adds a few seconds to a render and
+costs nothing extra. Ideas from kaomei/explainer-video (MIT); the code and sounds are ARO's own (THIRD_PARTY_NOTICES.md).
+
+```
+ direct      the director also picks the music's mood and opens on a hook (rules below)
+ engine      soundPlan(): music bed, cue sheet (soundCues, timed to each beat's motion), captions on/off
+ sandbox     1. voice-over spoken first (Kokoro, watermarked), so the captions can follow it
+             2. captions: each sentence's exact start and end from the voice; words timed inside it by length (a pause
+                after a comma); lines never span two sentences, break at commas, and stay short (7 words on 16:9, 4 on
+                9:16); each word turns from muted to full colour as it is spoken; CJK lines without spaces
+             3. frame check in Chromium: every scene at the moment its motion settles, with the widest caption over it
+             4. render (HyperFrames), then a blank-scene check on the rendered frames
+             5. mix: bed + effects + voice, the bed ducked 9 dB under the voice, mastered to -14 LUFS / -1.5 dBTP
+                (two-pass loudnorm), AAC 48 kHz stereo; the voice watermark is checked in the final mix
+```
+
+**Music beds** (all generated, seeded per job, so a re-render sounds the same): `calm` (76 bpm, gentle pad and arpeggio),
+`warm` (92 bpm, electric-piano chords), `pulse` (108 bpm, steady bass and hats), `bright` (116 bpm, upbeat plucks and claps),
+`drive` (124 bpm, four-on-the-floor), `deep` (70 bpm, dark pad and sub). Each is a seamless four-chord loop with a room
+reverb; the drums come in after two bars. The director chooses the mood (`music` in the storyboard, or `none`); otherwise the
+look decides (ember → drive, forest → calm, night → deep, …).
+
+**Sound effects** follow the motion: a soft boom on the title, a whoosh on each cut, a pop when a big number lands, a stamp on
+a one-word beat, a tick for each list item and chart bar, a riser into the end beat and a chime on the payoff. Under a
+voice-over they are 30% quieter.
+
+**Captions** are on whenever there is a voice-over (sound-off viewing and accessibility), and sit where each shape's
+viewers expect them: low on 16:9 and 1:1, above the bottom fifth on 9:16 (clear of phone apps' own buttons). The scenes
+leave room for them.
+
+**The frame check** measures every text box in every scene before the render. Text outside the frame is shrunk to fit;
+text that overlaps other text or the caption makes the scene's block smaller and lifts it. Up to three passes. What it
+fixed and anything it could not fix is in the video's notes ("Scene 3 may still look crowded…") and in `meta.frames`. After
+the render, a scene whose settled frame shows only background is reported as empty.
+
+**Director rules** (storyboard.ts): the first beat is a hook readable in under 2 seconds (a question, a surprising fact
+from the request, or the promise of the payoff); no beat holds longer than 5 seconds; never three beats of the same kind in
+a row; the end pays off the hook.
+
+| Piece | File |
+|---|---|
+| Sound plan, notes, summary | `supabase/functions/aro-jobs/video_engine.ts` (`soundPlan`, `frameNotes`, `withWhat`) |
+| Cue sheet, beds by look, caption layout | `supabase/functions/_shared/video/compose.ts` (`soundCues`, `musicFor`, `CAPTIONS`) |
+| Synthesis, mix, master, captions, frame check | `infra/sandbox/handler.py` (ARO Sound, `check_frames`) |
+| Tests | `supabase/functions/tests/video_test.ts`, `infra/sandbox/tests/test_sound.py` (run in the image by CI), and the offline self-test's sound render |
+
+**Going live.** The engine already sends the sound plan; a sandbox running the older handler ignores it, so nothing
+breaks. The sound, captions and frame check start once the sandbox endpoint gets the new `handler.py` (its
+`SANDBOX_HANDLER` and `SANDBOX_HANDLER_SHA256` env, see docs/AGENT_RELIABILITY.md). No new image is needed: NumPy, ffmpeg and Chromium are already in it.
 
 ## The 16 repositories: what each is and where ARO uses it
 

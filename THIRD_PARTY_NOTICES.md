@@ -105,6 +105,19 @@ Serif and Sans Mono as fallbacks for letters the others lack) are under the SIL 
 inside each package. The image also installs Debian's ffmpeg (LGPL/GPL, run as a separate program), Noto fonts (OFL), Node.js (MIT),
 Playwright's Chromium headless shell (Apache-2.0 / BSD) and HyperFrames (Apache-2.0).
 
+## ARO Video sound, captions and frame check (docs/VIDEO_PIPELINE.md, "Sound, captions and the frame check")
+
+**explainer-video** (https://github.com/kaomei/explainer-video), MIT, Copyright (c) 2026 Crazy Mei (@CrazyKaomei /
+github.com/kaomei). ARO's sound, captions and frame check in `infra/sandbox/handler.py` (ARO Sound, `check_frames`) and
+`supabase/functions/_shared/video/compose.ts` (`soundCues`), and the retention rules in the director prompt
+(`storyboard.ts`), follow ideas from explainer-video: music beds and sound effects made by code instead of samples, the
+music ducked by about 9 dB under the voice, a -14 LUFS / -1.5 dBTP loudness master, captions timed word by word to the
+narration, a pre-render check of every scene for text off the frame or overlapping (with automatic fixes, up to three
+passes), and a hook in the first seconds. No code, sounds, styles or text were copied: the synthesis, the bed designs, the
+cue sheet, the caption timing (from ARO Voice's own sentence timings) and the check are ARO's own. Its creator- and
+brand-named styles are not used. The MIT licence text is the same as the one reproduced above for obra/superpowers, with
+the copyright line given here.
+
 ## ARO Voice 1.0 (docs/ARO_VOICE.md)
 
 ARO Voice runs only on ARO's servers (the sandbox image in `infra/sandbox/image`); nothing below ships in the app or website.

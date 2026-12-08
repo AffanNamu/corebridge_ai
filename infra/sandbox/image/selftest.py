@@ -48,7 +48,43 @@ problems = [
     *([f"unexpected length {video.get('seconds')}"] if not 7.5 <= float(video.get("seconds") or 0) <= 8.5 else []),
     *([f"fonts not embedded: {video.get('fonts')}"] if video.get("fonts") != ["ibm-plex-mono", "ibm-plex-sans", "noto-sans", "noto-sans-mono"] else []),
     *(["no poster"] if not video.get("poster") or uploads != ["video/mp4", "image/jpeg"] else []),
-    *([f"stages {stages}"] if [s.get("stage") for s in stages] != ["setting up", "rendering", "compressing", "uploading"] else []),
+    *([f"stages {stages}"] if [s.get("stage") for s in stages] != ["setting up", "checking the frames", "rendering", "compressing", "uploading"] else []),
+    *([f"the frame check: {video.get('frames')}"] if (video.get("frames") or {}).get("error") or (video.get("frames") or {}).get("left") else []),
+    *(["the frame check saw an empty scene"] if (video.get("frames") or {}).get("blank") else []),
+]
+
+# ARO Sound: the same composition with a spoken voice-over (Kokoro, watermarked), a music bed, effects timed to the motion
+# and word-timed captions (selftest-sound.json, made by selftest-fixture.ts). The sound must come out as AAC 48 kHz
+# stereo at -14 LUFS with ARO's voice watermark still found in the final mix.
+sound = json.load(open("/t/image/selftest-sound.json", encoding="utf-8"))
+uploads.clear(); stages.clear()
+started = time.time()
+v = handler.run_job({"mode": "video", "html": html, "upload_url": "https://upload.invalid/voice/sound",
+                     "poster_upload_url": "https://upload.invalid/voice/sound-poster", "quality": "draft", "fps": 30, "timeout_seconds": 300,
+                     "voiceover": {"text": "Three clinics in Kaduna stay open all night. The power stays on.", "voice": "af_heart"},
+                     "sound": sound}, stages.append)
+report = {k: val for k, val in v.items() if k != "output"}
+report.update(output=str(v.get("output", ""))[-1500:], wall_seconds=round(time.time() - started, 1), uploads=uploads, stages=stages)
+print(json.dumps(report, indent=1, ensure_ascii=False))
+sv = v.get("video") or {}
+mixed = sv.get("sound") or {}
+audio = {}
+if os.path.isfile(f"{OUT}/selftest-anim-sound.mp4"):
+    import subprocess
+    probe = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "a:0", "-show_entries", "stream=codec_name,sample_rate,channels",
+                            "-of", "json", f"{OUT}/selftest-anim-sound.mp4"], capture_output=True, text=True)
+    audio = (json.loads(probe.stdout or "{}").get("streams") or [{}])[0]
+problems += [
+    *([f"the sound render failed: {str(v.get('output'))[-500:]}"] if v.get("exit_code") != 0 or v.get("error") else []),
+    *([f"sound stages {stages}"] if [x.get("stage") for x in stages] != ["setting up", "voice-over", "checking the frames", "rendering",
+                                                                        "mixing the sound", "compressing", "uploading"] else []),
+    *([f"the voice-over: {sv.get('voiceover')}"] if not (sv.get("voiceover") or {}).get("watermarked") or (sv.get("voiceover") or {}).get("error") else []),
+    *([f"the mix: {mixed}"] if mixed.get("error") or mixed.get("music") != sound["music"] or not mixed.get("voice")
+      or mixed.get("effects") != len(sound["cues"]) or abs(float(mixed.get("lufs") or 0) + 14) > 1 else []),
+    *([f"the voice watermark was lost in the mix: {mixed.get('watermark')}"] if not (mixed.get("watermark") or {}).get("aro") else []),
+    *([f"captions: {sv.get('captions')}"] if int((sv.get("captions") or {}).get("lines") or 0) < 2 else []),
+    *([f"the frame check with captions: {sv.get('frames')}"] if (sv.get("frames") or {}).get("error") or (sv.get("frames") or {}).get("captions", 0) < 2 else []),
+    *([f"the video's sound is not AAC 48 kHz stereo: {audio}"] if (audio.get("codec_name"), audio.get("sample_rate"), audio.get("channels")) != ("aac", "48000", 2) else []),
 ]
 
 # Cloud Blender: a small table, built from an empty scene, exported as GLB and rendered once for the preview.

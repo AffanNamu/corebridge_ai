@@ -1,0 +1,33 @@
+{
+ "music": "bright",
+ "cues": [
+  {
+   "kind": "hit",
+   "at": 0.05,
+   "gain": 0.56
+  },
+  {
+   "kind": "whoosh",
+   "at": 4.05,
+   "gain": 0.35
+  },
+  {
+   "kind": "pop",
+   "at": 4.42,
+   "gain": 0.63
+  },
+  {
+   "kind": "riser",
+   "at": 6.3,
+   "gain": 0.35,
+   "seconds": 1.4
+  },
+  {
+   "kind": "chime",
+   "at": 6.45,
+   "gain": 0.49
+  }
+ ],
+ "captions": true,
+ "seed": 1
+}

@@ -1,10 +1,10 @@
 // ARO Video 1.1: storyboard rules, the composer, the video.motion engine and chat routing.
 
 import { assert, assertEquals, assertMatch, assertStringIncludes } from 'jsr:@std/assert@1';
-import { aspectFromBrief, remakeJob, secondsFromBrief, videoMotion, videoOptions } from '../aro-jobs/video_engine.ts';
+import { aspectFromBrief, frameNotes, remakeJob, secondsFromBrief, soundPlan, videoMotion, videoOptions, withWhat } from '../aro-jobs/video_engine.ts';
 import { sandboxResult } from '../_shared/sandbox.ts';
 import { runJob, type RunnerDeps } from '../aro-jobs/runner.ts';
-import { composeVideo, fitFont, fontStack, LOOK_STYLES, SIZES, TYPE_STYLES } from '../_shared/video/compose.ts';
+import { CAPTION_MARK, CAPTIONS, composeVideo, fitFont, fontStack, LOOK_STYLES, musicFor, SIZES, soundCues, TYPE_STYLES } from '../_shared/video/compose.ts';
 import { DIRECTOR_SYSTEM, fallbackStoryboard, figureValue, fixStoryboard, LOOKS, parseStoryboard, pickLook, readSeconds, totalSeconds } from '../_shared/video/storyboard.ts';
 import { proposePlan } from '../_shared/orchestrator.ts';
 import type { Endpoint } from '../_shared/llm/types.ts';
@@ -111,7 +111,7 @@ function fakeStorage(log: string[]): StorageApi {
 }
 
 /** The model answers with a storyboard; the sandbox answers each render with `renders[i]` (statuses in turn). */
-function world(log: string[], renders: string[][]) {
+function world(log: string[], renders: string[][], video: Record<string, unknown> = {}) {
   let job = 0;
   const polls: Record<string, number> = {};
   return (async (input: string | URL | Request, init?: RequestInit) => {
@@ -125,6 +125,8 @@ function world(log: string[], renders: string[][]) {
       const body = JSON.parse(String(init?.body));
       log.push(`run ${body.input.mode} ${body.input.html.includes('Rice from Kebbi')} ${body.input.upload_url.includes('/videos/')}`);
       log.push(`size ${body.input.html.match(/data-width="(\d+)" data-height="(\d+)"/)?.slice(1).join('x')}`);
+      const sound = body.input.sound;
+      log.push(`sound ${sound ? `${sound.music || '-'} ${sound.cues.length} cues ${sound.captions ? 'captions' : 'no-captions'}` : 'none'}`);
       return Response.json({ id: `render-job-${++job}` });
     }
     const id = url.split('/status/')[1];
@@ -134,7 +136,7 @@ function world(log: string[], renders: string[][]) {
     log.push(`status ${id} ${status}`);
     if (status === 'COMPLETED') {
       return Response.json({ status, output: { exit_code: 0, timed_out: false, output: 'ok', duration_ms: 60_000,
-        video: { seconds: 7, width: 1920, height: 1080, bytes: 1_234_567, fps: 30, poster: true } } });
+        video: { seconds: 7, width: 1920, height: 1080, bytes: 1_234_567, fps: 30, poster: true, ...video } } });
     }
     if (status.startsWith('IN_PROGRESS:')) return Response.json({ status: 'IN_PROGRESS', output: { stage: status.slice(12) } });
     if (status === 'BROKEN') return Response.json({ status: 'COMPLETED', output: { exit_code: 1, timed_out: false, output: 'The video did not render.', duration_ms: 1 } });
@@ -443,3 +445,114 @@ Deno.test('video looks: every look is readable (WCAG contrast) and the director 
   }
   assertEquals([pickLook('A football match promo'), pickLook('Our wedding day'), pickLook('School budget report'), pickLook('Concert tonight')], ['ember', 'linen', 'slate', 'dusk']);
 });
+
+// ---------------------------------------------------------------------------------------------------- ARO Sound
+
+const SOUND_BOARD = fixStoryboard({
+  title: 'Why do 3 clinics never close?', look: 'ember', type: 'grotesk', music: 'calm',
+  beats: [
+    { kind: 'title', text: 'Why do 3 clinics never close?', seconds: 2.5 },
+    { kind: 'number', text: '3', sub: 'clinics open all night', seconds: 2.5 },
+    { kind: 'list', text: 'What changed', items: ['Solar panels', 'Batteries', 'Night shifts'], seconds: 3 },
+    { kind: 'word', text: 'Always', seconds: 2 },
+    { kind: 'end', text: 'Power that stays on', seconds: 2.5 },
+  ],
+}, { seconds: 12, brief: 'Why do 3 clinics never close? Solar panels, batteries, night shifts' }).storyboard;
+
+Deno.test('video sound: the cue sheet follows the motion of each beat', () => {
+  const cues = soundCues(SOUND_BOARD);
+  const starts: number[] = [];
+  SOUND_BOARD.beats.reduce((t, b) => (starts.push(t), t + b.seconds), 0);
+  assertEquals(cues[0], { kind: 'hit', at: 0.05, gain: 0.8 });
+  assertEquals(cues.filter((c) => c.kind === 'whoosh').length, SOUND_BOARD.beats.length - 2, 'a whoosh on every cut but the end');
+  assertEquals(cues.find((c) => c.kind === 'pop')!.at, Math.round((starts[1] + 0.12) * 100) / 100);
+  assertEquals(cues.filter((c) => c.kind === 'tick').length, 3, 'one tick per list item');
+  assertEquals(cues.find((c) => c.kind === 'stamp')!.at, Math.round((starts[3] + 0.06) * 100) / 100);
+  const riser = cues.find((c) => c.kind === 'riser')!;
+  assertEquals(riser.at, Math.round(starts[4] * 100) / 100, 'a riser ends on the payoff');
+  assert(riser.seconds! > 0 && riser.seconds! <= 1.4);
+  assert(cues.some((c) => c.kind === 'chime' && c.at > starts[4]));
+  assert(cues.every((c) => c.at >= 0 && c.gain > 0 && c.gain <= 1));
+  const underVoice = soundCues(SOUND_BOARD, { voice: true });
+  assert(underVoice.every((c, i) => c.gain < cues[i].gain), 'quieter under a voice-over');
+});
+
+Deno.test('video sound: the music is the director\'s choice, else one that suits the look', () => {
+  assertEquals(musicFor(SOUND_BOARD), 'calm');
+  assertEquals(musicFor({ ...SOUND_BOARD, music: 'none' }), '');
+  assertEquals(musicFor({ ...SOUND_BOARD, music: undefined }), 'drive', 'ember is bold');
+  assertEquals(musicFor({ ...SOUND_BOARD, music: 'polka', look: 'paper' }), 'warm');
+  const fixed = fixStoryboard({ ...SOUND_BOARD, music: 'DEEP' }, { seconds: 12 }).storyboard;
+  assertEquals(fixed.music, 'deep');
+  assertEquals(fixStoryboard({ ...SOUND_BOARD, music: 'jazz' }, { seconds: 12 }).storyboard.music, undefined);
+  assertStringIncludes(DIRECTOR_SYSTEM, '"music": "calm|warm|pulse|bright|drive|deep|none"');
+  assertStringIncludes(DIRECTOR_SYSTEM, 'hook');
+  assertStringIncludes(DIRECTOR_SYSTEM, 'never put three beats');
+});
+
+Deno.test('video sound: what the request says about sound wins', () => {
+  const plan = (brief: string, input: Record<string, unknown> = {}, voice = false) => soundPlan(input, brief, SOUND_BOARD, voice, 9);
+  const full = plan('A video about solar clinics', {}, true)!;
+  assertEquals([full.music, full.captions, full.seed], ['calm', true, 9]);
+  assert(full.cues.length > 5);
+  assertEquals(plan('A video about solar clinics')!.captions, false, 'no captions without a voice-over (the words are on screen)');
+  assertEquals(plan('A silent video about solar clinics', {}, true), null);
+  assertEquals(plan('Solar clinics, no sound please'), null);
+  assertEquals(plan('A video, no music')!.music, '');
+  const noFx = plan('A video without sound effects')!;
+  assertEquals([noFx.music, noFx.cues.length], ['calm', 0], '"no sound effects" keeps the music');
+  assertEquals(plan('Solar clinics, no captions', {}, true)!.captions, false);
+  assertEquals(plan('Solar clinics', { captions: false }, true)!.captions, false);
+  assertEquals(plan('Solar clinics', { music: false, sfx: false })!, null, 'nothing left to add');
+  assertEquals(plan('Solar clinics', { sound: false }, true), null);
+});
+
+Deno.test('video sound: the composition leaves room for captions in each shape', () => {
+  for (const aspect of ['16:9', '9:16', '1:1'] as const) {
+    const html = composeVideo({ ...SOUND_BOARD, aspect });
+    assertEquals(html.split(CAPTION_MARK).length, 2, 'one place for the captions');
+    assert(html.indexOf(CAPTION_MARK) > html.lastIndexOf('</section>'), 'after the scenes, inside the root');
+    assertStringIncludes(html, `#root.has-cap > section.beat { padding-bottom: ${CAPTIONS[aspect].zone}px; }`);
+    assertStringIncludes(html, `bottom: ${CAPTIONS[aspect].bottom}px`);
+    assert(CAPTIONS[aspect].zone > CAPTIONS[aspect].bottom + CAPTIONS[aspect].size * 1.3, 'the zone clears the caption');
+    assert(CAPTIONS[aspect].width <= SIZES[aspect].w - 120);
+  }
+  assert(CAPTIONS['9:16'].bottom >= 1920 * 0.2, 'above the phone apps\' own buttons');
+});
+
+Deno.test('video sound: notes and summary say what the video got', () => {
+  assertEquals(withWhat(true, { music: 'calm', effects: 6 }, 7), ', with a voice-over, music, sound effects and captions');
+  assertEquals(withWhat(false, { music: 'calm' }), ', with music');
+  assertEquals(withWhat(false, null), '');
+  assertEquals(frameNotes({ found: 2, fixes: 3, left: [], blank: [] }), ['Fixed the layout before rendering: 2 problems with text that ran off the frame or overlapped.']);
+  assertEquals(frameNotes({ found: 1, fixes: 1, left: [{ beat: 2, kind: 'overlap' }, { beat: 2, kind: 'caption' }], blank: [4] }), [
+    'Fixed the layout before rendering: one scene had text that ran off the frame or overlapped.',
+    'Scene 3 may still look crowded; a shorter line there would help.',
+    'Scene 5 looked empty when checked.',
+  ]);
+  assertEquals(frameNotes({ error: 'x' }), []);
+  assertEquals(frameNotes(undefined), []);
+});
+
+Deno.test({ name: 'video.motion: sends the sound plan and keeps what the sandbox made', ...pg, fn: async () => {
+  const db = await testDb();
+  const log: string[] = [];
+  const extra = {
+    sound: { music: 'pulse', effects: 5, voice: false, lufs: -14, true_peak: -1.5, seconds: 7 },
+    frames: { scenes: 3, captions: 0, found: 1, fixes: 1, passes: 1, left: [], blank: [] },
+  };
+  const job = (await submit(db, { brief: 'Make a video about rice from Kebbi' })).plan.jobs[0];
+  assertEquals(await runJob(deps(db, world(log, [['IN_PROGRESS:checking the frames', 'IN_PROGRESS:mixing the sound', 'COMPLETED']], extra), log)), 'completed');
+  assertEquals(log.filter((l) => l.startsWith('sound')), ['sound calm 4 cues no-captions'], 'forest look → calm bed; title hit, 1 cut, riser, chime');
+  const done = await db.rpc<any>('aro_job_get', { p_user: 'u1', p_job: job.id });
+  assertStringIncludes(done.output.summary, 'with music and sound effects');
+  const [row] = await db.sql<any>(`select meta from aro_asset_versions where asset_id = '${done.asset_id}'`);
+  assertEquals(row.meta.sound.lufs, -14);
+  assertEquals(row.meta.frames.fixes, 1);
+  assertStringIncludes(row.meta.notes.join(' '), 'Fixed the layout before rendering');
+
+  const quiet: string[] = [];
+  await submit(db, { brief: 'A silent video about rice from Kebbi' });
+  assertEquals(await runJob(deps(db, world(quiet, [['COMPLETED']]), quiet)), 'completed');
+  assertEquals(quiet.filter((l) => l.startsWith('sound')), ['sound none']);
+} });

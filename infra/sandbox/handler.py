@@ -21,7 +21,11 @@ overflow on phones, headings and visible text; exit code 1 when a problem was fo
 Videos (mode "video", ARO Video 1.0): `html` is a HyperFrames composition made by ARO's composer (never user
 code); it is rendered to MP4 with HyperFrames (Apache-2.0; headless Chromium + ffmpeg, telemetry off) as the
 unprivileged user, then PUT to `upload_url` (a one-time Supabase signed upload link) and, when given, a poster
-JPEG to `poster_upload_url`. Returns the file's size, length and frame size.
+JPEG to `poster_upload_url`. Returns the file's size, length and frame size. Before the render every scene is
+measured in Chromium at its settled moment, and text that leaves the frame or overlaps is fixed (up to three passes;
+`video.frames` reports it). With `sound` {music, cues, captions, seed} (ARO Sound) the video gets a music bed and sound
+effects made by code, the voice-over is spoken first so `captions` can follow it word by word, the music is ducked
+under the voice and the mix is mastered to -14 LUFS.
 
 3D (mode "blender", ARO Code's Cloud Blender): `code` is a Blender Python (bpy) script written by ARO Code's agent. It
 runs in headless Blender 4.2 LTS (GPL; a separate program, baked into the image) on an empty scene, as the unprivileged
@@ -769,6 +773,11 @@ def _trim_silence(x, margin: float = 0.04):
 
 def synthesize(text: str, voice: str, speed: float = 1.0) -> list:
     """Text to a list of sentences, each 24 kHz mono float32 samples with its silences trimmed (no watermark yet)."""
+    return [piece for _, piece in synthesize_sentences(text, voice, speed)]
+
+
+def synthesize_sentences(text: str, voice: str, speed: float = 1.0) -> list:
+    """Like synthesize, but each spoken piece comes with the sentence it says: [(sentence, samples), ...]."""
     import numpy as np
     eng = _voice_engine()
     path = f"{VOICE_DIR}/voices/{voice}.bin"
@@ -786,7 +795,7 @@ def synthesize(text: str, voice: str, speed: float = 1.0) -> list:
                                     "speed": np.array([speed], dtype=np.float32)})[0]
         piece = _trim_silence(out.reshape(-1).astype(np.float32))
         if len(piece):
-            pieces.append(piece)
+            pieces.append((sentence, piece))
     if not pieces:
         raise ValueError("Nothing to say: the text has no words this voice can read.")
     return pieces
@@ -830,15 +839,21 @@ def speak(text: str, voice: str, project: str, name: str, speed: float = 1.0, fi
     stay within the time, so this is the last resort), and only a single sentence that can't fit is cut with a fade."""
     import numpy as np
     started = time.time()
-    pieces = synthesize(text, voice, speed)
-    total = lambda ps: (sum(len(p) for p in ps) + SENTENCE_GAP * VOICE_RATE * (len(ps) - 1)) / VOICE_RATE
+    said = synthesize_sentences(text, voice, speed)
+    total = lambda ps: (sum(len(p) for _, p in ps) + SENTENCE_GAP * VOICE_RATE * (len(ps) - 1)) / VOICE_RATE
     used, dropped, cut = speed, 0, False
-    if fit_seconds and total(pieces) > fit_seconds:
-        faster = min(1.3, speed * total(pieces) / fit_seconds * 1.03)
+    if fit_seconds and total(said) > fit_seconds:
+        faster = min(1.3, speed * total(said) / fit_seconds * 1.03)
         if faster > speed + 0.01:
-            pieces, used = synthesize(text, voice, faster), round(faster, 2)
-        while len(pieces) > 1 and total(pieces) > fit_seconds:
-            pieces, dropped = pieces[:-1], dropped + 1
+            said, used = synthesize_sentences(text, voice, faster), round(faster, 2)
+        while len(said) > 1 and total(said) > fit_seconds:
+            said, dropped = said[:-1], dropped + 1
+    pieces = [p for _, p in said]
+    # When each sentence is heard (seconds into the file): captions are timed from this.
+    timeline, at = [], 0.0
+    for sentence, p in said:
+        timeline.append({"text": sentence, "start": round(at, 3), "end": round(at + len(p) / VOICE_RATE, 3)})
+        at += len(p) / VOICE_RATE + SENTENCE_GAP
     audio = _join(pieces)
     if fit_seconds and len(audio) > fit_seconds * VOICE_RATE:
         keep = int(fit_seconds * VOICE_RATE)
@@ -846,10 +861,11 @@ def speak(text: str, voice: str, project: str, name: str, speed: float = 1.0, fi
         audio = audio[:keep].copy()
         audio[keep - fade:] *= np.linspace(1, 0, fade, dtype=np.float32)
         cut = True
+        timeline = [{**t, "end": min(t["end"], fit_seconds)} for t in timeline if t["start"] < fit_seconds - 0.2]
     audio = watermark(audio, VOICE_RATE)
     _write_wav(f"{project}/{name}.wav", audio, VOICE_RATE)
     return {"voice": voice, "seconds": round(len(audio) / VOICE_RATE, 2), "speed": used, "sentences": len(pieces),
-            "dropped_sentences": dropped, "cut": cut, "synth_seconds": round(time.time() - started, 2)}
+            "dropped_sentences": dropped, "cut": cut, "synth_seconds": round(time.time() - started, 2), "timeline": timeline}
 
 VOICE_LEAD = 0.3  # a voice-over starts this many seconds into the video
 
@@ -877,6 +893,7 @@ def _add_voiceover(inp: dict, project: str, name: str, deadline: float) -> dict:
         if r["exit_code"] != 0 or not os.path.isfile(f"{project}/with-voice.mp4"):
             return {"error": f"The voice-over could not be added: {r['output'][-300:]}"}
         os.replace(f"{project}/with-voice.mp4", f"{project}/{name}")
+        facts.pop("timeline", None)
         return {**facts, "watermarked": True}
     except Exception as err:  # noqa: BLE001 - the video is still delivered, without sound
         return {"error": f"The voice-over failed: {type(err).__name__}: {str(err)[:300]}"}
@@ -901,6 +918,7 @@ def speech_job(inp: dict, work: str, timeout: int, progress=None) -> dict:
                       speed=min(1.3, max(0.7, float(inp.get("speed") or 1.0))))
     except ValueError as err:
         return {"error": str(err)}
+    facts.pop("timeline", None)
     subprocess.run(["chown", "-R", f"{USER}:{USER}", work], check=True)
     r = _run(["ffmpeg", "-v", "error", "-y", "-i", "speech.wav", "-c:a", "aac", "-b:a", "64k", "-ac", "1",
               "-movflags", "+faststart", "speech.m4a"], project, max(20, int(timeout - (time.time() - started))))
@@ -937,6 +955,661 @@ def detect_voice_job(inp: dict, work: str, timeout: int) -> dict:
             "output": f"{verdict} (score {check['score']}, {check.get('bits_matched', 0)}/16 bits)", "watermark": check}
 
 
+# ------------------------------------------------------------------------------------------------ ARO Sound
+# A video's sound, made on the CPU with no samples and no downloads: music beds and sound effects built by code (NumPy),
+# the voice-over laid on top with the music ducked under it, and the mix mastered to -14 LUFS / -1.5 dBTP (the level
+# social platforms play at). Captions are timed from the voice-over's sentences. The approach (procedural beds and
+# effects, ducking by about 9 dB, a loudness master, word-timed captions) follows kaomei/explainer-video (MIT); the
+# code and the sounds are ARO's own. Everything is deterministic: the same video always gets the same sound.
+SOUND_RATE = 48000
+SOUND_BEDS = ("calm", "warm", "pulse", "bright", "drive", "deep")
+SOUND_CUES = ("whoosh", "pop", "tick", "riser", "chime", "stamp", "hit")
+MAX_CUES = 80
+DUCK_DB = -9.0                      # the music dips this much while the voice speaks
+TARGET_LUFS, TARGET_TP = -14.0, -1.5
+BED_RMS, VOICE_RMS, CUE_PEAK = 0.06, 0.13, 0.35   # levels before the master (linear, full scale = 1)
+
+# name: (beats per minute, four chords as MIDI notes (two bars each), layers and their levels, reverb seconds)
+BED_PLANS = {
+    "calm": (76, [[60, 64, 67, 71], [57, 60, 64, 67], [53, 57, 60, 64], [55, 59, 62, 67]], {"pad": 1.0, "arp": 0.32}, 2.2),
+    "warm": (92, [[62, 66, 69, 73], [59, 62, 66, 69], [55, 59, 62, 66], [57, 61, 64, 69]],
+             {"pad": 0.7, "keys": 0.6, "kick": 0.3, "hat": 0.1}, 1.6),
+    "pulse": (108, [[57, 60, 64], [53, 57, 60], [60, 64, 67], [55, 59, 62]],
+              {"pad": 0.7, "bass": 0.55, "kick": 0.42, "hat": 0.13}, 1.4),
+    "bright": (116, [[53, 57, 60, 64], [60, 64, 67], [50, 53, 57, 60], [58, 62, 65]],
+               {"pad": 0.5, "arp16": 0.4, "kick": 0.48, "clap": 0.22, "hat": 0.12}, 1.2),
+    "drive": (124, [[52, 55, 59], [48, 52, 55], [55, 59, 62], [50, 54, 57]],
+              {"pad": 0.5, "bass": 0.75, "kick": 0.65, "hat": 0.18, "clap": 0.28}, 1.0),
+    "deep": (70, [[50, 53, 57, 64], [46, 50, 53, 60], [48, 52, 55, 62], [45, 48, 52, 59]], {"pad": 1.0, "sub": 0.55}, 2.6),
+}
+
+
+def _midi(n: float) -> float:
+    return 440.0 * 2 ** ((n - 69) / 12)
+
+
+def _ramp(n: int, attack: float, release: float):
+    """A gain envelope: rises over `attack` seconds, falls over the last `release` seconds."""
+    import numpy as np
+    e = np.ones(n, dtype=np.float32)
+    a = min(n, int(attack * SOUND_RATE))
+    r = min(n - a, int(release * SOUND_RATE))
+    if a:
+        e[:a] = np.linspace(0, 1, a, dtype=np.float32)
+    if r:
+        e[n - r:] *= np.linspace(1, 0, r, dtype=np.float32)
+    return e
+
+
+def _decay(n: int, seconds: float):
+    import numpy as np
+    return np.exp(-np.arange(n, dtype=np.float32) / (seconds * SOUND_RATE)).astype(np.float32)
+
+
+def _tone(freq: float, n: int, harmonics: int = 1, tilt: float = 1.0, detune: float = 0.0, phase: float = 0.0):
+    """An additive tone: harmonics 1..H at 1/k^tilt (tilt 1 is saw-like, higher is darker), never above 21 kHz."""
+    import numpy as np
+    t = np.arange(n, dtype=np.float64) / SOUND_RATE
+    f = freq * 2 ** (detune / 1200)
+    out = np.zeros(n, dtype=np.float64)
+    for k in range(1, harmonics + 1):
+        if f * k >= SOUND_RATE * 0.44:
+            break
+        out += np.sin(2 * np.pi * f * k * t + phase * k) / k ** tilt
+    return out.astype(np.float32)
+
+
+def _sweep(f0: float, f1: float, n: int):
+    """A sine gliding from f0 to f1 Hz (exponentially)."""
+    import numpy as np
+    f = f0 * (f1 / f0) ** (np.arange(n, dtype=np.float64) / max(1, n - 1))
+    return np.sin(2 * np.pi * np.cumsum(f) / SOUND_RATE).astype(np.float32)
+
+
+def _band(x, lo: float = 0.0, hi: float = 0.0):
+    """Soft FFT band-pass: lo=0 is a low-pass at hi, hi=0 a high-pass at lo. Circular, so a loop stays seamless."""
+    import numpy as np
+    if not len(x):
+        return x
+    f = np.fft.rfftfreq(len(x), 1 / SOUND_RATE)
+    g = np.ones_like(f)
+    if lo:
+        g /= np.sqrt(1 + (lo / np.maximum(f, 1e-3)) ** 4)
+    if hi:
+        g /= np.sqrt(1 + (f / hi) ** 4)
+    return np.fft.irfft(np.fft.rfft(x) * g, len(x)).astype(np.float32)
+
+
+def _moving_band(noise, lo_hz, hi_hz):
+    """Noise through a band-pass that moves: lo_hz(p) / hi_hz(p) give the band at position p (0..1). Overlap-add."""
+    import numpy as np
+    n, hop = len(noise), 512
+    win = np.hanning(2 * hop).astype(np.float32)
+    out = np.zeros(n + 2 * hop, dtype=np.float32)
+    padded = np.concatenate([noise, np.zeros(2 * hop, dtype=np.float32)])
+    for s in range(0, n, hop):
+        p = s / max(1, n)
+        out[s:s + 2 * hop] += _band(padded[s:s + 2 * hop] * win, lo_hz(p), hi_hz(p))
+    return out[:n]
+
+
+def _peak(x, level: float = 1.0):
+    import numpy as np
+    m = float(np.abs(x).max()) if len(x) else 0.0
+    return (x * (level / m)).astype(np.float32) if m > 0 else x
+
+
+def sound_effect(kind: str, seconds: float = 0.0, seed: int = 0):
+    """One effect as mono samples at SOUND_RATE, peak 1.0. `seconds` sets a riser's length."""
+    import math
+    import numpy as np
+    rng = np.random.default_rng(7919 + seed)
+    noise = lambda s: rng.standard_normal(int(s * SOUND_RATE)).astype(np.float32)
+    if kind == "whoosh":      # air past the camera at a cut: a band of noise that rises and falls
+        x = noise(0.5)
+        out = _moving_band(x, lambda p: 250 + 1800 * math.sin(math.pi * p), lambda p: 700 + 5200 * math.sin(math.pi * p))
+        return _peak(out * np.sin(np.pi * np.linspace(0, 1, len(out), dtype=np.float32)) ** 2)
+    if kind == "pop":         # a figure lands: a short falling blip
+        n = int(0.14 * SOUND_RATE)
+        body = _sweep(950, 320, n) * _decay(n, 0.035)
+        click = _band(noise(0.14), 2000, 9000) * _decay(n, 0.003) * 0.4
+        return _peak(body + click)
+    if kind == "tick":        # an item appears: a soft wooden tick
+        n = int(0.06 * SOUND_RATE)
+        return _peak(_tone(2350, n, 2, 2.0) * _decay(n, 0.01) + _band(noise(0.06), 3000, 10000) * _decay(n, 0.002) * 0.5)
+    if kind == "riser":       # tension before the payoff: noise and a tone climbing together
+        s = max(0.4, min(3.0, seconds or 1.2))
+        x = noise(s)
+        n = len(x)
+        out = _moving_band(x, lambda p: 200 + 3000 * p * p, lambda p: 900 + 9000 * p * p) + _sweep(180, 720, n) * 0.25
+        env = np.linspace(0, 1, n, dtype=np.float32) ** 2.2
+        env[-int(0.02 * SOUND_RATE):] *= np.linspace(1, 0, int(0.02 * SOUND_RATE), dtype=np.float32)
+        return _peak(out * env)
+    if kind == "chime":       # the end: a bell with inharmonic partials
+        n = int(2.0 * SOUND_RATE)
+        out = sum(_tone(784 * r, n) * a * _decay(n, d) for r, a, d in
+                  ((1.0, 1.0, 0.7), (2.0, 0.45, 0.45), (3.01, 0.22, 0.3), (4.2, 0.12, 0.2), (5.43, 0.07, 0.12)))
+        return _peak(out * _ramp(n, 0.003, 0.05))
+    if kind == "stamp":       # one huge word: a low thump with a short burst
+        n = int(0.4 * SOUND_RATE)
+        return _peak(_sweep(150, 48, n) * _decay(n, 0.09) + _band(noise(0.4), 0, 1800) * _decay(n, 0.012) * 0.6)
+    if kind == "hit":         # the title: a deep, soft boom
+        n = int(1.3 * SOUND_RATE)
+        return _peak(_sweep(95, 42, n) * _decay(n, 0.38) + _band(noise(1.3), 120, 1600) * _decay(n, 0.09) * 0.22)
+    raise ValueError(f"Unknown sound effect {kind!r}.")
+
+
+def _drum(kind: str, rng):
+    import numpy as np
+    if kind == "kick":
+        n = int(0.38 * SOUND_RATE)
+        return _sweep(130, 44, n) * _decay(n, 0.11) + _band(rng.standard_normal(n).astype(np.float32), 0, 3000) * _decay(n, 0.004) * 0.3
+    if kind == "hat":
+        n = int(0.09 * SOUND_RATE)
+        return _band(rng.standard_normal(n).astype(np.float32), 7000, 13000) * _decay(n, 0.022) * 0.8
+    n = int(0.3 * SOUND_RATE)     # clap: three quick bursts and a tail
+    x = _band(rng.standard_normal(n).astype(np.float32), 900, 3600)
+    env = np.zeros(n, dtype=np.float32)
+    for k, off in enumerate((0.0, 0.011, 0.022)):
+        s = int(off * SOUND_RATE)
+        env[s:] = np.maximum(env[s:], _decay(n - s, 0.006 if k < 2 else 0.07))
+    return x * env
+
+
+def _place(track, x, at: int) -> None:
+    """Adds `x` into `track` at sample `at`, wrapping round the end (the track is a loop)."""
+    n = len(track)
+    for start in range(0, len(x), n):
+        part = x[start:start + n]
+        a = (at + start) % n
+        first = min(len(part), n - a)
+        track[a:a + first] += part[:first]
+        if first < len(part):
+            track[:len(part) - first] += part[first:]
+
+
+def _bed_loop(name: str, seed: int):
+    """One seamless loop of a bed (four chords, two bars each) as (harmony, drums), each stereo (2, n)."""
+    import numpy as np
+    bpm, chords, layers, _ = BED_PLANS[name]
+    beat = 60.0 / bpm
+    n = int(round(32 * beat * SOUND_RATE))
+    rng = np.random.default_rng(104729 + seed)
+    harm = np.zeros((2, n), dtype=np.float32)
+    drums = np.zeros((2, n), dtype=np.float32)
+    seg = 8 * beat
+    for c, notes in enumerate(chords):
+        at = int(c * seg * SOUND_RATE)
+        if "pad" in layers:       # a soft, slightly detuned string-like pad, held across the two bars
+            m = int((seg + 0.6) * SOUND_RATE)
+            env = _ramp(m, 0.45, 0.6) * layers["pad"]
+            for ch, det in ((0, -6.0), (1, 6.0)):
+                voice = sum(_tone(_midi(x), m, 6, 1.6, det + 3.0 * (i % 2), phase=0.7 * i) for i, x in enumerate(notes))
+                _place(harm[ch], voice * env / len(notes), at)
+        root = min(notes)
+        bass_note = root - 24 if root >= 52 else root - 12
+        for b in range(8):
+            t = int((c * seg + b * beat) * SOUND_RATE)
+            if "keys" in layers and b % 2 == 0:   # a warm electric-piano chord on every other beat
+                m = int(1.6 * SOUND_RATE)
+                hit = sum(_tone(_midi(x + 12), m, 3, 2.2) for x in notes) / len(notes)
+                for ch in (0, 1):
+                    _place(harm[ch], hit * _decay(m, 0.55) * _ramp(m, 0.004, 0.1) * layers["keys"], t)
+            if "bass" in layers:                  # eighth notes on the root
+                m = int(beat / 2 * 0.95 * SOUND_RATE)
+                note = _band(_tone(_midi(bass_note), m, 6, 1.2), 0, 900) * _ramp(m, 0.004, 0.04) * (0.55 + 0.45 * _decay(m, 0.12))
+                for half in (0, 1):
+                    for ch in (0, 1):
+                        _place(harm[ch], note * layers["bass"], t + int(half * beat / 2 * SOUND_RATE))
+            if "sub" in layers and b == 0:        # one long low note a chord
+                m = int(seg * SOUND_RATE)
+                for ch in (0, 1):
+                    _place(harm[ch], _tone(_midi(bass_note), m) * _ramp(m, 1.2, 1.5) * layers["sub"], t)
+            for arp, steps in (("arp", 2), ("arp16", 4)):
+                if arp in layers:                 # broken chords an octave up, eighths or sixteenths
+                    m = int(beat / steps * 1.8 * SOUND_RATE)
+                    for k in range(steps):
+                        x = notes[(b * steps + k) % len(notes)] + 12
+                        pluck = _tone(_midi(x), m, 3, 2.5) * _decay(m, 0.16 if steps == 2 else 0.08) * _ramp(m, 0.003, 0.03)
+                        pan = 0.35 + 0.3 * ((b * steps + k) % 3) / 2
+                        _place(harm[0], pluck * layers[arp] * (1 - pan) * 2, t + int(k * beat / steps * SOUND_RATE))
+                        _place(harm[1], pluck * layers[arp] * pan * 2, t + int(k * beat / steps * SOUND_RATE))
+            four = name in ("pulse", "bright", "drive")
+            if "kick" in layers and (four or b % 4 in (0, 2)) and not (name == "warm" and b % 4 == 2 and c % 2):
+                k = _drum("kick", rng) * layers["kick"]
+                _place(drums[0], k, t)
+                _place(drums[1], k, t)
+            if "hat" in layers:                   # off-beat hats
+                h = _drum("hat", rng) * layers["hat"]
+                off = t + int(beat / 2 * SOUND_RATE)
+                _place(drums[0], h * 0.8, off)
+                _place(drums[1], h * 1.2, off)
+            if "clap" in layers and b % 2 == 1:
+                cl = _drum("clap", rng) * layers["clap"]
+                _place(drums[0], cl, t)
+                _place(drums[1], cl, t)
+    # A room: circular convolution with a decaying, darkened noise tail (seamless across the loop).
+    rt = BED_PLANS[name][3]
+    tail = int(min(n - 1, rt * SOUND_RATE))
+    for ch in (0, 1):
+        ir = np.zeros(n, dtype=np.float32)
+        ir[:tail] = _band(rng.standard_normal(tail).astype(np.float32), 0, 5000) * np.exp(-6.9 * np.arange(tail) / tail)
+        ir = ir / (np.sqrt((ir ** 2).sum()) + 1e-9)
+        wet = np.fft.irfft(np.fft.rfft(harm[ch]) * np.fft.rfft(ir), n).astype(np.float32)
+        harm[ch] = _band(harm[ch] + 0.45 * wet, 40, 9000)
+    return harm, drums
+
+
+def music_bed(name: str, seconds: float, seed: int = 0):
+    """A bed `seconds` long, stereo (2, n) at SOUND_RATE: the loop repeated, drums in after two bars, faded at both
+    ends, at BED_RMS."""
+    import numpy as np
+    if name not in BED_PLANS:
+        raise ValueError(f"Unknown music bed {name!r}.")
+    n = int(seconds * SOUND_RATE)
+    harm, drums = _bed_loop(name, seed)
+    reps = -(-n // harm.shape[1])
+    harm = np.tile(harm, (1, reps))[:, :n]
+    drums = np.tile(drums, (1, reps))[:, :n]
+    bars2 = int(8 * 60.0 / BED_PLANS[name][0] * SOUND_RATE)
+    if seconds > 8 and bars2 < n:            # the drums come in after two bars (on a short video, at once)
+        gate = np.ones(n, dtype=np.float32)
+        gate[:bars2] = 0
+        gate[bars2:bars2 + 2400] = np.linspace(0, 1, min(2400, n - bars2), dtype=np.float32)
+        drums = drums * gate
+    out = harm + drums
+    out *= _ramp(n, min(0.8, seconds / 6), min(2.0, seconds / 4))
+    rms = float(np.sqrt((out ** 2).mean())) or 1.0
+    return (out * (BED_RMS / rms)).astype(np.float32)
+
+
+def _duck_gain(voice, n: int):
+    """The music's gain while the voice speaks: DUCK_DB under speech, 1.0 elsewhere, moving in about 40 ms and out
+    over about 350 ms, and starting to dip 30 ms before each word."""
+    import numpy as np
+    hop = SOUND_RATE // 100
+    frames = -(-n // hop)
+    v = np.zeros(frames * hop, dtype=np.float32)
+    v[:min(len(voice), len(v))] = voice[:len(v)]
+    rms = np.sqrt((v.reshape(frames, hop) ** 2).mean(axis=1))
+    loud = rms[rms > 1e-4]
+    thresh = 0.25 * float(np.sqrt((loud ** 2).mean())) if len(loud) else 1.0
+    target = np.where(rms > thresh, 10 ** (DUCK_DB / 20), 1.0)
+    target = np.concatenate([target[3:], np.ones(3)])           # look ahead 30 ms
+    g = np.empty(frames, dtype=np.float32)
+    cur = 1.0
+    for i, want in enumerate(target):
+        cur += (want - cur) * (0.25 if want < cur else 0.03)       # ~40 ms down, ~350 ms back up
+        g[i] = cur
+    return np.repeat(g, hop)[:n]
+
+
+def _loudnorm(project: str, src: str, dest: str, timeout: int) -> dict:
+    """Two-pass FFmpeg loudness master to TARGET_LUFS / TARGET_TP (linear gain, so the dynamics are kept)."""
+    f = f"loudnorm=I={TARGET_LUFS}:TP={TARGET_TP}:LRA=11:print_format=json"
+    first = subprocess.run(["ffmpeg", "-hide_banner", "-nostats", "-i", src, "-af", f, "-f", "null", "-"], cwd=project,
+                           capture_output=True, text=True, timeout=timeout)
+    m = json.loads(first.stderr[first.stderr.rfind("{"):first.stderr.rfind("}") + 1])
+    second = subprocess.run(["ffmpeg", "-hide_banner", "-nostats", "-y", "-i", src, "-af",
+                             f + f":measured_I={m['input_i']}:measured_TP={m['input_tp']}:measured_LRA={m['input_lra']}"
+                             f":measured_thresh={m['input_thresh']}:offset={m['target_offset']}:linear=true",
+                             "-ar", str(SOUND_RATE), "-c:a", "pcm_s16le", dest], cwd=project, capture_output=True, text=True, timeout=timeout)
+    if second.returncode != 0:
+        raise RuntimeError(second.stderr[-300:])
+    out = json.loads(second.stderr[second.stderr.rfind("{"):second.stderr.rfind("}") + 1])
+    return {"lufs": round(float(out["output_i"]), 1), "true_peak": round(float(out["output_tp"]), 1)}
+
+
+def mix_sound(project: str, seconds: float, voice_wav: str = "", voice_at: float = 0.0, bed: str = "", cues: list = (),
+              seed: int = 0, bed_gain: float = 1.0) -> dict:
+    """Builds the video's sound in `project`/sound.wav: the bed, the effects and the voice (placed at `voice_at`
+    seconds), the bed ducked under the voice, mastered. Returns what is in it."""
+    import numpy as np
+    n = int(round(seconds * SOUND_RATE))
+    mix = np.zeros((2, n), dtype=np.float32)
+    facts: dict = {"seconds": round(seconds, 2)}
+    voice = np.zeros(0, dtype=np.float32)
+    if voice_wav:
+        v = _read_audio(f"{project}/{voice_wav}", SOUND_RATE)
+        rms = float(np.sqrt((v[np.abs(v) > 1e-3] ** 2).mean())) if (np.abs(v) > 1e-3).any() else 1.0
+        start = int(voice_at * SOUND_RATE)
+        voice = np.zeros(n, dtype=np.float32)
+        part = v[:max(0, n - start)] * (VOICE_RMS / rms)
+        voice[start:start + len(part)] = part
+    if bed:
+        music = music_bed(bed, seconds, seed) * bed_gain
+        if len(voice):
+            music = music * _duck_gain(voice, n)
+            facts["ducking_db"] = DUCK_DB
+        mix += music
+        facts["music"] = bed
+    placed = 0
+    for cue in list(cues)[:MAX_CUES]:
+        kind, at = cue.get("kind"), float(cue.get("at", 0))
+        if kind not in SOUND_CUES or not 0 <= at < seconds:
+            continue
+        fx = sound_effect(kind, float(cue.get("seconds") or 0), seed + placed) * CUE_PEAK * min(1.0, max(0.1, float(cue.get("gain", 1))))
+        if kind == "riser":                        # a riser ends on its mark
+            at = max(0.0, at - len(fx) / SOUND_RATE)
+        s = int(at * SOUND_RATE)
+        part = fx[:max(0, n - s)]
+        pan = float(cue.get("pan", 0))
+        mix[0, s:s + len(part)] += part * (1 - max(0.0, pan))
+        mix[1, s:s + len(part)] += part * (1 + min(0.0, pan))
+        placed += 1
+    if placed:
+        facts["effects"] = placed
+    if len(voice):
+        mix += voice
+        facts["voice"] = True
+    peak = float(np.abs(mix).max()) or 1.0
+    if peak > 0.98:                                # headroom before the master; loudnorm sets the final level
+        mix *= 0.98 / peak
+    pcm = (np.clip(mix.T, -1, 1) * 32767).astype("<i2")
+    import wave
+    with wave.open(f"{project}/sound-raw.wav", "wb") as w:
+        w.setnchannels(2)
+        w.setsampwidth(2)
+        w.setframerate(SOUND_RATE)
+        w.writeframes(pcm.tobytes())
+    facts.update(_loudnorm(project, "sound-raw.wav", "sound.wav", 120))
+    return facts
+
+
+# Captions: each sentence's words get times in proportion to their length (letters, plus a pause after a comma), within
+# the sentence's exact start and end from the voice. Then they are grouped into short lines the viewer reads at a glance.
+CAPTION_LIMITS = {"16:9": (7, 42, 24), "9:16": (4, 24, 14), "1:1": (5, 30, 17)}   # words, characters, CJK characters a line
+_CJK = re.compile(r"[぀-ヿ㐀-鿿가-힯豈-﫿]")
+
+
+def _caption_tokens(sentence: str) -> list:
+    """The words of a sentence (CJK text: each character), keeping their punctuation."""
+    out = []
+    for w in sentence.split():
+        if _CJK.search(w):
+            buf = ""
+            for ch in w:
+                if _CJK.match(ch):
+                    if buf:
+                        out.append(buf)
+                    buf = ch
+                else:
+                    buf += ch
+            if buf:
+                out.append(buf)
+        else:
+            out.append(w)
+    return out
+
+
+def word_times(timeline: list, offset: float = 0.0) -> list:
+    """[{w, start, end}] for every word of a voice timeline (sentences with start and end), shifted by `offset`."""
+    words = []
+    for si, s in enumerate(timeline):
+        toks = _caption_tokens(str(s.get("text") or ""))
+        if not toks:
+            continue
+        weights = []
+        for i, tok in enumerate(toks):
+            core = re.sub(r"[^\w]", "", tok)
+            pause = 2.5 if i and re.search(r"[,;:—–，、；：]$", toks[i - 1]) else 0.0
+            weights.append((pause, (3.0 if _CJK.search(tok) else max(1, len(core)) + 1.2)))
+        total = sum(p + w for p, w in weights)
+        span = max(0.05, float(s["end"]) - float(s["start"]))
+        at = float(s["start"])
+        for tok, (pause, w) in zip(toks, weights):
+            at += span * pause / total
+            dur = span * w / total
+            words.append({"w": tok, "start": round(at + offset, 3), "end": round(at + dur + offset, 3), "s": si})
+            at += dur
+    return words
+
+
+def caption_lines(words: list, aspect: str, seconds: float) -> list:
+    """Words grouped into caption lines: [{start, end, words: [{w, at}]}], `at` relative to the line's start. A line
+    never spans two sentences; it breaks at a comma where it can, and a long clause is cut into even lines."""
+    max_words, max_chars, max_cjk = CAPTION_LIMITS.get(aspect, CAPTION_LIMITS["16:9"])
+
+    def fits(ws: list) -> bool:
+        if any(_CJK.search(w["w"]) for w in ws):
+            return len(ws) <= max_cjk and sum(len(w["w"]) for w in ws) <= max_cjk + 2
+        return len(ws) <= max_words and sum(len(w["w"]) + 1 for w in ws) - 1 <= max_chars
+
+    def even(ws: list) -> list:
+        for parts in range(1, len(ws) + 1):
+            size = -(-len(ws) // parts)
+            pieces = [ws[i:i + size] for i in range(0, len(ws), size)]
+            if all(fits(p) for p in pieces):
+                return pieces
+        return [[w] for w in ws]
+
+    sentences: dict = {}
+    for w in words:
+        sentences.setdefault(w.get("s", 0), []).append(w)
+    lines = []
+    for sent in sentences.values():
+        clauses, cur = [], []
+        for w in sent:
+            cur.append(w)
+            if re.search(r"[,;:—–，、；：]$", w["w"]):
+                clauses.append(cur)
+                cur = []
+        if cur:
+            clauses.append(cur)
+        merged: list = []
+        for c in clauses:      # a clause of one or two words joins its neighbour when the line still fits
+            if merged and (len(c) < 3 or len(merged[-1]) < 3) and fits(merged[-1] + c):
+                merged[-1] = merged[-1] + c
+            else:
+                merged.append(c)
+        for c in merged:
+            lines += even(c)
+    out = []
+    for k, line in enumerate(lines):
+        start = max(0.0, line[0]["start"] - 0.06)
+        if out:
+            start = max(start, out[-1]["end"])
+        nxt = lines[k + 1][0]["start"] - 0.06 if k + 1 < len(lines) else seconds
+        end = min(seconds, max(line[-1]["end"] + 0.4, start + 0.6), max(start + 0.3, nxt))
+        if end - start < 0.2:
+            continue
+        out.append({"start": round(start, 2), "end": round(end, 2),
+                    "words": [{"w": w["w"], "at": round(max(0.0, w["start"] - start), 2)} for w in line]})
+    return out
+
+
+CAPTION_MARK = "<!--aro:captions-->"
+
+
+def add_captions(html: str, lines: list) -> tuple:
+    """Puts the caption lines into the composition as timed clips (track 1, above the scenes). Each word turns from
+    muted to full colour as it is spoken. Returns (html, lines added); a composition without the mark is left as is."""
+    import html as htmllib
+    if CAPTION_MARK not in html or not lines:
+        return html, 0
+    clips = []
+    for line in lines:
+        words = ""
+        for i, w in enumerate(line["words"]):
+            # CJK characters sit side by side; other words are spaced.
+            gap = "" if not i or (_CJK.match(w["w"]) and _CJK.search(line["words"][i - 1]["w"])) else " "
+            words += f'{gap}<span class="cw" style="animation-delay:{w["at"]}s">{htmllib.escape(w["w"])}</span>'
+        clips.append(f'<div class="clip cap" data-start="{line["start"]}" data-duration="{round(line["end"] - line["start"], 2)}" '
+                     f'data-track-index="1">{words}</div>')
+    html = html.replace(CAPTION_MARK, "\n    ".join(clips), 1)
+    html = html.replace('<div id="root" ', '<div id="root" class="has-cap" ', 1)
+    return html, len(clips)
+
+
+# Frame check: before the render, each scene is opened in Chromium at the moment its motion has settled (and with the
+# widest caption that plays over it) and measured. Text outside the frame is shrunk to fit; text that overlaps other
+# text or the captions makes the scene's block smaller and moves it up. Up to three passes; what is left is reported.
+FRAME_CHECK_JS = r"""
+(cfg) => {
+  const root = document.getElementById('root');
+  const W = root.offsetWidth, H = root.offsetHeight;
+  const beats = [...root.querySelectorAll(':scope > section.beat')];
+  const caps = [...root.querySelectorAll(':scope > .cap')];
+  const all = [...beats, ...caps];
+  const TEXT = '.display, .sub, .label, .items li, .blabel, .bval, .count';
+  let id = 0;
+  document.querySelectorAll(TEXT + ', .cap').forEach((el) => { if (!el.dataset.qa) el.dataset.qa = String(++id); });
+  const box = (el) => {
+    const r = document.createRange();
+    r.selectNodeContents(el);
+    const b = r.getBoundingClientRect();
+    return b.width > 0 && b.height > 0 ? { l: b.left, t: b.top, r: b.right, b: b.bottom } : null;
+  };
+  const area = (a) => Math.max(0, a.r - a.l) * Math.max(0, a.b - a.t);
+  const inter = (a, b) => Math.max(0, Math.min(a.r, b.r) - Math.max(a.l, b.l)) * Math.max(0, Math.min(a.b, b.b) - Math.max(a.t, b.t));
+  const settle = (el, s) => {
+    root.offsetHeight;
+    for (const a of el.getAnimations({ subtree: true })) { a.pause(); a.currentTime = s * 1000; }
+  };
+  const opacityOf = (el) => { let o = 1; for (let e = el; e && e !== root; e = e.parentElement) o *= Number(getComputedStyle(e).opacity); return o; };
+  const issues = [];
+  beats.forEach((sec, i) => {
+    const start = Number(sec.dataset.start), dur = Number(sec.dataset.duration);
+    const s = Math.max(0.5, Math.min(dur - 0.4, 2.8));
+    let cap = null;
+    for (const c of caps) {
+      const cs = Number(c.dataset.start), ce = cs + Number(c.dataset.duration);
+      if (cs < start + dur && ce > start && (!cap || c.textContent.length > cap.textContent.length)) cap = c;
+    }
+    for (const el of all) el.style.display = (el === sec || el === cap) ? '' : 'none';
+    settle(sec, s);
+    if (cap) settle(cap, 60);
+    const texts = [...sec.querySelectorAll(TEXT)].map((el) => ({ el, b: box(el) })).filter((x) => x.b && opacityOf(x.el) > 0.05);
+    if (!texts.length) issues.push({ beat: i, kind: 'blank' });
+    for (const x of texts) {
+      const over = Math.max(-x.b.l, -x.b.t, x.b.r - W, x.b.b - H);
+      if (over > 2) {
+        const fit = Math.min((W - 2 * cfg.margin) / (x.b.r - x.b.l), (H - 2 * cfg.margin) / (x.b.b - x.b.t), 1);
+        issues.push({ beat: i, kind: 'outside', qa: x.el.dataset.qa, over: Math.round(over), fit });
+      }
+    }
+    for (let a = 0; a < texts.length; a++) for (let b = a + 1; b < texts.length; b++) {
+      const A = texts[a], B = texts[b];
+      if (A.el.contains(B.el) || B.el.contains(A.el)) continue;
+      const ov = inter(A.b, B.b) / Math.max(1, Math.min(area(A.b), area(B.b)));
+      if (ov > 0.32) issues.push({ beat: i, kind: 'overlap', qa: [A.el.dataset.qa, B.el.dataset.qa], ratio: Math.round(ov * 100) / 100 });
+    }
+    const cb = cap && box(cap);
+    if (cb) {
+      let lift = 0;
+      for (const x of texts) if (inter(x.b, cb) > 0) lift = Math.max(lift, x.b.b - cb.t);
+      if (lift > 0) issues.push({ beat: i, kind: 'caption', lift: Math.round(lift) });
+    }
+  });
+  for (const el of all) el.style.display = '';
+  return { issues, beats: beats.length, captions: caps.length, width: W, height: H };
+}
+"""
+
+FRAME_FIX_JS = r"""
+(issues) => {
+  const root = document.getElementById('root');
+  const beats = [...root.querySelectorAll(':scope > section.beat')];
+  let fixed = 0;
+  for (const it of issues) {
+    const sec = beats[it.beat];
+    if (!sec) continue;
+    if (it.kind === 'outside') {
+      const el = sec.querySelector(`[data-qa="${it.qa}"]`);
+      if (!el) continue;
+      const size = parseFloat(getComputedStyle(el).fontSize);
+      const orig = Number(el.dataset.qaOrig || size);
+      el.dataset.qaOrig = String(orig);
+      const next = Math.max(orig * 0.4, Math.floor(size * Math.min(0.92, it.fit * 0.96)));
+      if (next < size) { el.style.fontSize = next + 'px'; fixed++; }
+    } else if (it.kind === 'overlap' || it.kind === 'caption') {
+      const stack = sec.querySelector('.stack');
+      if (!stack) continue;
+      const k = Number(stack.dataset.qaScale || 1);
+      if (k > 0.73) {
+        const nk = Math.round(k * 0.9 * 100) / 100;
+        stack.dataset.qaScale = String(nk);
+        stack.style.transform = `scale(${nk})`;
+        stack.style.transformOrigin = 'center';
+        fixed++;
+      }
+      if (it.kind === 'caption') {
+        const pad = parseFloat(getComputedStyle(sec).paddingBottom) || 0;
+        sec.style.paddingBottom = Math.round(pad + it.lift + 24) + 'px';
+        fixed++;
+      }
+    }
+  }
+  return fixed;
+}
+"""
+
+FRAME_CLEAN_JS = r"""
+() => {
+  document.querySelectorAll('[data-qa], [data-qa-orig], [data-qa-scale]').forEach((el) => {
+    delete el.dataset.qa; delete el.dataset.qaOrig; delete el.dataset.qaScale;
+  });
+  return '<!doctype html>\n' + document.documentElement.outerHTML + '\n';
+}
+"""
+
+FRAME_PASSES = 3
+
+
+def check_frames(project: str, deadline: float) -> dict:
+    """Checks (and where it can, fixes) `project`/index.html before the render. Rewrites the file only when something
+    was fixed. Never fails the render: a problem with the check itself is reported as `error`."""
+    if deadline - time.time() < 30:
+        return {"error": "There was not enough time left for the frame check."}
+    try:
+        from playwright.sync_api import sync_playwright
+        with sync_playwright() as p:
+            browser = p.chromium.launch(executable_path=_headless_shell())
+            with open(f"{project}/index.html", encoding="utf-8") as f:
+                html = f.read()
+            w = int((re.search(r'data-width="(\d+)"', html) or [0, 1920])[1])
+            h = int((re.search(r'data-height="(\d+)"', html) or [0, 1080])[1])
+            page = browser.new_page(viewport={"width": w, "height": h})
+            page.goto(f"file://{project}/index.html")
+            page.evaluate("document.fonts.ready.then(() => true)")
+            cfg = {"margin": round(min(w, h) * 0.02)}
+            found, fixed, passes = [], 0, 0
+            report = page.evaluate(FRAME_CHECK_JS, cfg)
+            while report["issues"] and passes < FRAME_PASSES:
+                if passes == 0:
+                    found = report["issues"]
+                passes += 1
+                done = page.evaluate(FRAME_FIX_JS, report["issues"])
+                if not done:
+                    break
+                fixed += done
+                report = page.evaluate(FRAME_CHECK_JS, cfg)
+            if fixed:
+                with open(f"{project}/index.html", "w", encoding="utf-8") as f:
+                    f.write(page.evaluate(FRAME_CLEAN_JS))
+            browser.close()
+        return {"scenes": report["beats"], "captions": report["captions"], "found": len(found), "fixes": fixed, "passes": passes,
+                "left": [{k: v for k, v in i.items() if k in ("beat", "kind")} for i in report["issues"]][:20]}
+    except Exception as err:  # noqa: BLE001 - the render goes on unchecked
+        return {"error": f"The frame check failed: {type(err).__name__}: {str(err)[:300]}"}
+
+
+def _blank_scenes(project: str, name: str, scenes: list) -> list:
+    """After the render: the scenes whose settled frame shows nothing but the background (no text or shapes)."""
+    import numpy as np
+    blank = []
+    for i, (start, dur) in enumerate(scenes):
+        at = start + max(0.5, min(dur - 0.4, 2.8))
+        p = subprocess.run(["ffmpeg", "-v", "error", "-ss", f"{at:.2f}", "-i", name, "-frames:v", "1", "-vf", "scale=240:-2,format=gray",
+                            "-f", "rawvideo", "-"], cwd=project, capture_output=True, timeout=30)
+        px = np.frombuffer(p.stdout, dtype=np.uint8).astype(np.int16)
+        if not len(px):
+            continue
+        if float((np.abs(px - np.median(px)) > 40).mean()) < 0.002:
+            blank.append(i)
+    return blank
+
+
 def _embed_fonts(html: str, project: str) -> tuple:
     """Declare every baked-in font family the composition names, with its files beside the page, so HyperFrames finds
     the faces already declared and never fetches Google Fonts. Returns (html, families embedded). Without the baked
@@ -967,6 +1640,69 @@ def _embed_fonts(html: str, project: str) -> tuple:
     return html, ids
 
 
+def _speak_for_video(inp: dict, project: str, seconds: float, deadline: float) -> dict:
+    """Speaks the voice-over before the render (so the captions can follow it) into `project`/voiceover.wav."""
+    vo = inp.get("voiceover")
+    if not isinstance(vo, dict) or not str(vo.get("text") or "").strip():
+        return {}
+    if deadline - time.time() < 60:
+        return {"error": "There was not enough time left for the voice-over."}
+    try:
+        speed = min(1.3, max(0.7, float(vo.get("speed") or 1.0)))
+        return {**speak(str(vo["text"])[:MAX_SPEECH_CHARS], str(vo.get("voice") or "af_heart"), project, "voiceover",
+                        speed=speed, fit_seconds=max(1.0, seconds - VOICE_LEAD - 0.3)), "watermarked": True}
+    except Exception as err:  # noqa: BLE001 - the video is still delivered, without the voice
+        return {"error": f"The voice-over failed: {type(err).__name__}: {str(err)[:300]}"}
+
+
+def _add_sound(inp: dict, project: str, name: str, voice: dict, deadline: float) -> dict:
+    """Mixes the bed, the effects and the spoken voice-over (mix_sound) and puts the result in `project`/`name` as its
+    sound (AAC 48 kHz stereo); the picture is copied untouched. The voice's watermark is checked in the final mix: if
+    the music hides it, the music is turned down, and if it is still not found the voice is delivered alone. Never fails
+    the render: a problem is reported as `error`."""
+    sound = inp.get("sound") if isinstance(inp.get("sound"), dict) else {}
+    if deadline - time.time() < 40:
+        return {"error": "There was not enough time left to mix the sound."}
+    try:
+        seconds = _probe(f"{project}/{name}")["seconds"]
+        bed = sound.get("music") if sound.get("music") in SOUND_BEDS else ""
+        cues = [c for c in (sound.get("cues") or []) if isinstance(c, dict)] if isinstance(sound.get("cues"), list) else []
+        seed = int(sound.get("seed") or 0) % 1_000_000
+        spoken = bool(voice) and not voice.get("error") and os.path.isfile(f"{project}/voiceover.wav")
+        if not bed and not cues and not spoken:
+            return {}
+        check = None
+        for gain in (1.0, 0.5, 0.0):
+            facts = mix_sound(project, seconds, "voiceover.wav" if spoken else "", VOICE_LEAD, bed if gain else "",
+                              cues if gain else [], seed, bed_gain=gain or 1.0)
+            if not spoken:
+                break
+            check = detect_watermark(_read_audio(f"{project}/sound.wav", WM_RATE), WM_RATE)
+            if check["aro"] or not (bed or cues):
+                break
+        if check is not None:
+            facts["watermark"] = {"aro": bool(check["aro"]), "score": check["score"]}
+        r = _run(["ffmpeg", "-v", "error", "-y", "-i", name, "-i", "sound.wav", "-map", "0:v:0", "-map", "1:a",
+                  "-c:v", "copy", "-c:a", "aac", "-b:a", "192k", "-ar", str(SOUND_RATE), "-t", str(seconds),
+                  "-movflags", "+faststart", "with-sound.mp4"], project, max(20, int(deadline - time.time() - 20)))
+        if r["exit_code"] != 0 or not os.path.isfile(f"{project}/with-sound.mp4"):
+            return {"error": f"The sound could not be added: {r['output'][-300:]}"}
+        os.replace(f"{project}/with-sound.mp4", f"{project}/{name}")
+        return facts
+    except Exception as err:  # noqa: BLE001 - the video is still delivered, without sound
+        return {"error": f"The sound failed: {type(err).__name__}: {str(err)[:300]}"}
+
+
+def _composition_facts(html: str) -> tuple:
+    """(aspect, seconds, [(start, duration) of each scene]) from an ARO composition."""
+    w = int((re.search(r'data-width="(\d+)"', html) or [0, 1920])[1])
+    h = int((re.search(r'data-height="(\d+)"', html) or [0, 1080])[1])
+    aspect = "9:16" if h > w else "1:1" if h == w else "16:9"
+    root = re.search(r'id="root"[^>]*data-duration="([\d.]+)"', html)
+    scenes = [(float(a), float(b)) for a, b in re.findall(r'<section[^>]*class="clip beat[^"]*" data-start="([\d.]+)" data-duration="([\d.]+)"', html)]
+    return aspect, float(root[1]) if root else sum(d for _, d in scenes), scenes
+
+
 def render_video(inp: dict, work: str, timeout: int, progress=None) -> dict:
     started = time.time()
     html = str(inp.get("html") or "")
@@ -979,8 +1715,21 @@ def render_video(inp: dict, work: str, timeout: int, progress=None) -> dict:
     project = f"{work}/video"
     os.makedirs(project)
     html, fonts = _embed_fonts(html, project)
+    aspect, total, scenes = _composition_facts(html)
+    # ARO Sound (input `sound`): the voice is spoken before the render, so the captions can follow it.
+    sound = inp.get("sound") if isinstance(inp.get("sound"), dict) else None
+    voiceover = captions = None
+    if sound is not None and inp.get("voiceover"):
+        _stage(progress, "voice-over")
+        voiceover = _speak_for_video(inp, project, total, started + timeout - 150)
+        timeline = voiceover.pop("timeline", None) or []
+        if sound.get("captions") and timeline:
+            html, n = add_captions(html, caption_lines(word_times(timeline, VOICE_LEAD), aspect, total))
+            captions = {"lines": n}
     with open(f"{project}/index.html", "w", encoding="utf-8") as f:
         f.write(html)
+    _stage(progress, "checking the frames")
+    frames = check_frames(project, started + timeout - 120)
     subprocess.run(["chown", "-R", f"{USER}:{USER}", work], check=True)
     _stage(progress, "rendering")
     env = {**NO_TELEMETRY, "HYPERFRAMES_BROWSER_PATH": _headless_shell(), "HYPERFRAMES_FFMPEG_PATH": shutil.which("ffmpeg") or "ffmpeg"}
@@ -989,8 +1738,18 @@ def render_video(inp: dict, work: str, timeout: int, progress=None) -> dict:
     out = f"{project}/out.mp4"
     if r["exit_code"] != 0 or not os.path.isfile(out):
         return {**r, "exit_code": r["exit_code"] or 1, "output": f"The video did not render.\n{r['output']}"}
-    voiceover = None
-    if inp.get("voiceover"):
+    if scenes and "error" not in frames:
+        try:
+            frames["blank"] = _blank_scenes(project, "out.mp4", scenes)
+        except Exception:  # noqa: BLE001 - a report, not a gate
+            pass
+    audio = None
+    if sound is not None:
+        _stage(progress, "mixing the sound")
+        audio = _add_sound(inp, project, "out.mp4", voiceover or {}, started + timeout - 60)
+        if voiceover and not voiceover.get("error") and (audio or {}).get("error"):
+            voiceover = {"error": audio["error"]}
+    elif inp.get("voiceover"):
         _stage(progress, "voice-over")
         voiceover = _add_voiceover(inp, project, "out.mp4", started + timeout - 60)
     # Motion design is flat graphics and type: x264's animation tuning keeps edges crisp at a smaller size.
@@ -1011,8 +1770,10 @@ def render_video(inp: dict, work: str, timeout: int, progress=None) -> dict:
             _put(inp["poster_upload_url"], jpg, "image/jpeg")
             poster = True
     return {**r, "output": f"Rendered and uploaded {facts['seconds']}s at {facts['width']}x{facts['height']} ({size} bytes).",
-            "video": {**facts, "bytes": size, "fps": fps, "poster": poster, "fonts": fonts, "compression": compression,
-                      **({"voiceover": voiceover} if voiceover is not None else {})}}
+            "video": {**facts, "bytes": size, "fps": fps, "poster": poster, "fonts": fonts, "compression": compression, "frames": frames,
+                      **({"voiceover": voiceover} if voiceover is not None else {}),
+                      **({"sound": audio} if audio is not None else {}),
+                      **({"captions": captions} if captions is not None else {})}}
 
 
 # ------------------------------------------------------------------------------------------------ ARO showcase films

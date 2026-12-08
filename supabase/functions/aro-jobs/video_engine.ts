@@ -12,7 +12,7 @@
 
 import { completeText } from '../_shared/llm/complete.ts';
 import { isJobId, runSandbox, type SandboxOutcome, sandboxResult } from '../_shared/sandbox.ts';
-import { composeVideo } from '../_shared/video/compose.ts';
+import { composeVideo, musicFor, soundCues } from '../_shared/video/compose.ts';
 import {
   type Aspect,
   directorPrompt,
@@ -90,6 +90,25 @@ export function voiceScript(storyboard: Storyboard, input: Record<string, any>, 
   return fitScript(script.slice(0, 4_000), totalSeconds(storyboard), lang);
 }
 
+/**
+ * ARO Sound for a video: a music bed, sound effects on the motion, and captions under a voice-over, unless the request
+ * or the input says otherwise ("no music", "without sound effects", "no captions", "silent"). Null: no sound at all
+ * (the video keeps only its voice-over, if it has one).
+ */
+export function soundPlan(input: Record<string, any>, brief: string, storyboard: Storyboard, voice: boolean, seed = 0) {
+  const t = brief.toLowerCase();
+  const no = (what: string) => new RegExp(`\\b(no|without|skip|drop|zero)\\s+(the\\s+|any\\s+)?(${what})\\b`).test(t);
+  if (input.sound === false || /\b(silent|mute|muted)\b/.test(t) || no('sounds?(?!\\s+effects)|audio')) return null;
+  const music = input.music === false || no('music|soundtrack|background music') ? '' : musicFor(storyboard);
+  const cues = input.sfx === false || no('sound effects|sfx|effects') ? [] : soundCues(storyboard, { voice });
+  const captions = voice && (typeof input.captions === 'boolean' ? input.captions : !no('captions|subtitles|subs'));
+  if (!music && !cues.length && !captions && !voice) return null;
+  return { music, cues, captions, seed };
+}
+
+/** A stable number from a job id, so a re-render makes the same sound. */
+const seedOf = (id: string) => [...id].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7) % 1_000_000;
+
 /** How many times the director is asked before the storyboard is built from the request itself. */
 const DIRECT_TRIES = 5;
 
@@ -147,7 +166,9 @@ export function remakeJob(asset: Record<string, any>, aspect: string): { title: 
 function renderStage(outcome: { queued?: boolean; stage?: string }, waits: number): { stage: string; progress: number } {
   if (outcome.stage === 'uploading') return { stage: 'Saving the video to your Library', progress: 0.95 };
   if (outcome.stage === 'compressing') return { stage: 'Compressing the video', progress: 0.92 };
-  if (outcome.stage === 'voice-over') return { stage: 'Recording the voice-over', progress: 0.9 };
+  if (outcome.stage === 'mixing the sound') return { stage: 'Mixing the music, sound effects and voice', progress: 0.9 };
+  if (outcome.stage === 'voice-over') return { stage: 'Recording the voice-over', progress: 0.4 };
+  if (outcome.stage === 'checking the frames') return { stage: 'Checking every scene fits the frame', progress: 0.42 };
   if (outcome.stage === 'rendering') return { stage: 'Rendering the video', progress: Math.min(0.9, 0.45 + waits * 0.08) };
   if (outcome.stage === 'setting up') return { stage: 'Getting the renderer ready', progress: 0.38 };
   if (outcome.queued) return { stage: 'Waiting for a free renderer', progress: 0.3 };
@@ -169,6 +190,9 @@ export const videoMotion: JobEngine = {
     if (input.voiceover !== undefined && typeof input.voiceover !== 'boolean' && typeof input.voiceover !== 'string') return 'voiceover must be true, false or the script.';
     if (typeof input.voiceover === 'string' && input.voiceover.length > 4000) return 'Keep the voice-over script under 4,000 characters.';
     if (input.voice !== undefined && !isVoice(input.voice)) return 'Unknown voice.';
+    for (const key of ['sound', 'music', 'sfx', 'captions']) {
+      if (input[key] !== undefined && typeof input[key] !== 'boolean') return `${key} must be true or false.`;
+    }
     if (input.seconds !== undefined && !(Number(input.seconds) >= MIN_SECONDS && Number(input.seconds) <= MAX_SECONDS)) {
       return `The length must be between ${MIN_SECONDS} and ${MAX_SECONDS} seconds.`;
     }
@@ -196,8 +220,10 @@ export const videoMotion: JobEngine = {
           if (text) voice = { voice: plan.voice, text };
           else notes.push('The voice-over script came out empty, so this video has no voice-over.');
         }
+        const sound = soundPlan(job.input, brief, storyboard, !!voice, seedOf(job.id));
         return {
-          kind: 'continue', step: 'render', stepState: { storyboard, notes, renders: 0, ...(voice ? { voice } : {}) }, state: 'processing',
+          kind: 'continue', step: 'render', stepState: { storyboard, notes, renders: 0, ...(voice ? { voice } : {}), ...(sound ? { sound } : {}) },
+          state: 'processing',
           stage: `Rendering ${storyboard.beats.length} scenes (${totalSeconds(storyboard)}s, ${storyboard.aspect})${voice ? ' with a voice-over' : ''}`, progress: 0.2,
         };
       }
@@ -217,6 +243,7 @@ export const videoMotion: JobEngine = {
             mode: 'video', html: composeVideo(storyboard), upload_url: uploadUrl, poster_upload_url: posterUrl,
             quality: 'standard', fps: 30, timeout_seconds: RENDER_TIMEOUT_S,
             ...(s.voice ? { voiceover: { text: s.voice.text, voice: s.voice.voice } } : {}),
+            ...(s.sound ? { sound: s.sound } : {}),
           }, ctx.sandbox, Math.max(0, Math.min(20_000, ctx.timeLeft() - 10_000)));
         } catch (err) {
           return renderAgain({ ...s, renders }, err instanceof Error ? err.message : String(err));
@@ -256,19 +283,28 @@ function finishOrWait(outcome: SandboxOutcome, s: Record<string, any>, job: { id
   if (r.exit_code !== 0 || !r.video) return renderAgain(s, r.output || 'no video came back');
   const paths = pathsFor(job);
   const spoken = s.voice && r.video.voiceover && !r.video.voiceover.error;
-  const notes = [...(s.notes ?? []), ...(r.video.voiceover?.error ? [`No voice-over: ${r.video.voiceover.error}`] : [])];
+  const sound = r.video.sound && !r.video.sound.error ? r.video.sound : null;
+  const notes = [
+    ...(s.notes ?? []),
+    ...(r.video.voiceover?.error ? [`No voice-over: ${r.video.voiceover.error}`] : []),
+    ...(r.video.sound?.error && !r.video.voiceover?.error ? [`No music or sound effects: ${r.video.sound.error}`] : []),
+    ...frameNotes(r.video.frames),
+  ];
   const meta = {
     engine: VIDEO_ENGINE_NAME, seconds: r.video.seconds, width: r.video.width, height: r.video.height, fps: r.video.fps,
     aspect: storyboard.aspect, look: storyboard.look, type: storyboard.type, beats: storyboard.beats.length,
     poster_path: r.video.poster ? paths.poster : null, storyboard, notes,
     ...(r.video.compression ? { compression: r.video.compression } : {}),
     ...(spoken ? { voiceover: { ...r.video.voiceover, voice: s.voice.voice, language: LANGUAGE_NAMES[voiceLang(s.voice.voice)], text: s.voice.text } } : {}),
+    ...(sound ? { sound } : {}),
+    ...(r.video.captions?.lines ? { captions: r.video.captions } : {}),
+    ...(r.video.frames && !r.video.frames.error ? { frames: r.video.frames } : {}),
     ...(Array.isArray(job.input?.from_assets) && job.input.storyboard ? { remade_from: job.input.from_assets[0] } : {}),
   };
   return {
     kind: 'done',
     output: {
-      summary: `${storyboard.title}: a ${r.video.seconds}-second ${storyboard.aspect} video in ${storyboard.beats.length} scenes${spoken ? ', with a voice-over' : ''}.`,
+      summary: `${storyboard.title}: a ${r.video.seconds}-second ${storyboard.aspect} video in ${storyboard.beats.length} scenes${withWhat(!!spoken, sound, r.video.captions?.lines)}.`,
       seconds: r.video.seconds, aspect: storyboard.aspect, storage_path: paths.video, poster_path: meta.poster_path, engine: VIDEO_ENGINE_NAME,
     },
     asset: {
@@ -277,4 +313,30 @@ function finishOrWait(outcome: SandboxOutcome, s: Record<string, any>, job: { id
       version: { storage_bucket: BUCKET, storage_path: paths.video, mime: 'video/mp4', bytes: r.video.bytes, meta, prompt: brief.slice(0, 8000) },
     },
   };
+}
+
+/** ", with a voice-over, music and captions" — what the finished video has. */
+export function withWhat(spoken: boolean, sound: Record<string, any> | null, captions?: number): string {
+  const parts = [
+    ...(spoken ? ['a voice-over'] : []),
+    ...(sound?.music ? ['music'] : []),
+    ...(sound?.effects ? ['sound effects'] : []),
+    ...(captions ? ['captions'] : []),
+  ];
+  if (!parts.length) return '';
+  return `, with ${parts.length === 1 ? parts[0] : `${parts.slice(0, -1).join(', ')} and ${parts.at(-1)}`}`;
+}
+
+/** What the frame check (sandbox) found, in words for the user: what it fixed and what may still look wrong. */
+export function frameNotes(frames: Record<string, any> | undefined): string[] {
+  if (!frames || frames.error) return [];
+  const notes: string[] = [];
+  const left: { beat: number; kind: string }[] = Array.isArray(frames.left) ? frames.left : [];
+  if (frames.found && frames.fixes) notes.push(`Fixed the layout before rendering: ${frames.found === 1 ? 'one scene had text' : `${frames.found} problems with text`} that ran off the frame or overlapped.`);
+  const crowded = [...new Set(left.filter((x) => x.kind !== 'blank').map((x) => x.beat + 1))];
+  if (crowded.length) notes.push(`Scene ${crowded.join(', ')} may still look crowded; a shorter line there would help.`);
+  const blank = [...new Set([...(Array.isArray(frames.blank) ? frames.blank : []), ...left.filter((x) => x.kind === 'blank').map((x) => x.beat)])]
+    .map((i: number) => i + 1).sort((a, b) => a - b);
+  if (blank.length) notes.push(`Scene ${blank.join(', ')} looked empty when checked.`);
+  return notes;
 }

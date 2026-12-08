@@ -123,6 +123,32 @@ export interface VideoCompression {
   ssim_rejected?: number;
 }
 
+/** ARO Sound: what was mixed under a video (music bed, effects, the voice), at what loudness. */
+export interface SoundFacts {
+  seconds?: number;
+  music?: string;
+  effects?: number;
+  voice?: boolean;
+  ducking_db?: number;
+  lufs?: number;
+  true_peak?: number;
+  /** ARO's voice watermark, checked in the final mix. */
+  watermark?: { aro: boolean; score: number };
+  error?: string;
+}
+
+/** The frame check before a video render: problems found, fixes made, what is left; scenes that looked empty after. */
+export interface FrameCheck {
+  scenes?: number;
+  captions?: number;
+  found?: number;
+  fixes?: number;
+  passes?: number;
+  left?: { beat: number; kind: 'outside' | 'overlap' | 'caption' | 'blank' }[];
+  blank?: number[];
+  error?: string;
+}
+
 export interface SandboxResult {
   exit_code: number;
   timed_out: boolean;
@@ -136,6 +162,7 @@ export interface SandboxResult {
     seconds: number; width: number; height: number; bytes: number; fps: number; poster: boolean; fonts?: string[];
     compression?: VideoCompression; voiceover?: SpeechFacts;
     music?: { start?: number; seconds?: number; error?: string };
+    sound?: SoundFacts; captions?: { lines: number }; frames?: FrameCheck;
   };
   /** speech: the audio made (always watermarked; the check ran on the finished file). */
   speech?: SpeechFacts & { bytes: number; watermark: WatermarkCheck };
