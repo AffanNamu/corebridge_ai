@@ -18,7 +18,7 @@
 #                           checked against the pinned SHA-256 the handler also uses, plus the X/GL libraries it loads
 #   * Xvfb + Mesa (llvmpipe) a virtual display and software OpenGL, so Blender's EEVEE renders animations without a GPU
 #                           (Mesa 25 from bookworm-backports: 22.3 is ~40x slower on the realistic look)
-#   * the look kit's assets /opt/aro-assets: 4 HDRIs and 10 PBR materials (CC0, Poly Haven and ambientCG; fetch_assets.py
+#   * the look kit's assets /opt/aro-assets: 4 HDRIs and 11 PBR materials (CC0, Poly Haven and ambientCG; fetch_assets.py
 #                           checks each file's SHA-256), used by aro_hdri / aro_pbr in Blender scripts (KIT_SCRIPT in handler.py)
 #   * ARO showcase films    /opt/aro-showcase/showcase.html (handler mode "showcase"), three.js 0.186.1 (MIT) in /opt/three,
 #                           and ARO's own vehicles in /opt/aro-showcase/library (SHA-256 checked; licences in CREDITS.txt)

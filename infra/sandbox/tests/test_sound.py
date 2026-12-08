@@ -111,6 +111,22 @@ class Mix(unittest.TestCase):
         self.assertAlmostEqual(facts["lufs"], H.TARGET_LUFS, delta=0.6)
 
 
+@unittest.skipUnless(os.path.isfile(f"{H.VOICE_DIR}/aro_wm_det.onnx"), "needs the watermark models (sandbox image)")
+class Mark(unittest.TestCase):
+    def test_the_whole_mix_carries_the_mark(self):
+        d = tempfile.mkdtemp()
+        H.mix_sound(d, 8.0, bed="bright", cues=[{"kind": "hit", "at": 0.05}, {"kind": "chime", "at": 7.0}])
+        path = f"{d}/sound.wav"
+        before = H.detect_watermark(H._read_audio(path, H.WM_RATE), H.WM_RATE)
+        self.assertFalse(before["aro"], before)
+        H._mark_mix(path)
+        after = H.detect_watermark(H._read_audio(path, H.WM_RATE), H.WM_RATE)
+        self.assertTrue(after["aro"], after)
+        x, rate = read_wav(path)
+        self.assertEqual((x.shape[0], rate), (2, R))
+        self.assertAlmostEqual(x.shape[1] / R, 8.0, delta=0.05)
+
+
 class Captions(unittest.TestCase):
     TIMELINE = [{"text": "Why do three clinics never close at night?", "start": 0.0, "end": 2.4},
                 {"text": "Because the sun, stored in batteries, keeps every light on.", "start": 2.7, "end": 6.2},
@@ -177,7 +193,8 @@ class FrameCheck(unittest.TestCase):
         self.assertGreaterEqual(report["found"], 1)
         self.assertGreaterEqual(report["fixes"], 1)
         self.assertEqual(report["left"], [])
-        html = open(f"{d}/index.html").read()
+        with open(f"{d}/index.html") as f:
+            html = f.read()
         self.assertTrue(html.startswith("<!doctype html>"))
         self.assertNotIn("data-qa", html, "the check leaves no marks")
         self.assertRegex(html, r"font-size: ?\d+px")
@@ -190,7 +207,8 @@ class FrameCheck(unittest.TestCase):
             f.write(clean)
         report = H.check_frames(d, __import__("time").time() + 300)
         self.assertEqual((report["found"], report["fixes"], report["left"]), (0, 0, []))
-        self.assertEqual(open(f"{d}/index.html").read(), clean)
+        with open(f"{d}/index.html") as f:
+            self.assertEqual(f.read(), clean)
 
     def test_composition_facts(self):
         self.assertEqual(H._composition_facts(COMPOSITION.replace('class="clip beat"', 'class="clip beat k-title"')),

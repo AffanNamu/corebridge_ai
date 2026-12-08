@@ -188,7 +188,7 @@ problems += [
 # The look kit: every helper runs in the image and finds its assets (realistic and cartoon), offline.
 REAL = """
 import bpy
-assert len(ARO_HDRIS) == 4 and len(ARO_MATERIALS) == 10, (ARO_HDRIS, ARO_MATERIALS)
+assert len(ARO_HDRIS) == 4 and len(ARO_MATERIALS) == 11, (ARO_HDRIS, ARO_MATERIALS)
 aro_look("realistic")
 aro_hdri("studio", strength=0.9, rotation=30, background=(0.02, 0.02, 0.02))
 bpy.ops.mesh.primitive_plane_add(size=4)

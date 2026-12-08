@@ -1655,11 +1655,30 @@ def _speak_for_video(inp: dict, project: str, seconds: float, deadline: float) -
         return {"error": f"The voice-over failed: {type(err).__name__}: {str(err)[:300]}"}
 
 
+def _mark_mix(path: str) -> None:
+    """Puts ARO's AudioSeal mark on a finished stereo mix (16-bit WAV at SOUND_RATE). The voice-over is marked when it is
+    spoken, but the detector listens to the whole track, and the music before and after the voice carries no mark; so
+    the mark is computed on the mono mix and added to both channels, and every part of the soundtrack carries it."""
+    import numpy as np
+    import wave
+    with wave.open(path) as w:
+        ch, rate = w.getnchannels(), w.getframerate()
+        x = np.frombuffer(w.readframes(w.getnframes()), dtype="<i2").astype(np.float32).reshape(-1, ch) / 32767
+    mono = x.mean(axis=1)
+    mark = watermark(mono, rate) - np.clip(mono, -1.0, 1.0)
+    out = np.clip(x + mark[:, None], -1.0, 1.0)
+    with wave.open(path, "wb") as w:
+        w.setnchannels(ch)
+        w.setsampwidth(2)
+        w.setframerate(rate)
+        w.writeframes((out * 32767).astype("<i2").tobytes())
+
+
 def _add_sound(inp: dict, project: str, name: str, voice: dict, deadline: float) -> dict:
     """Mixes the bed, the effects and the spoken voice-over (mix_sound) and puts the result in `project`/`name` as its
-    sound (AAC 48 kHz stereo); the picture is copied untouched. The voice's watermark is checked in the final mix: if
-    the music hides it, the music is turned down, and if it is still not found the voice is delivered alone. Never fails
-    the render: a problem is reported as `error`."""
+    sound (AAC 48 kHz stereo); the picture is copied untouched. With a voice-over, the whole mix is marked (_mark_mix)
+    and the mark is checked in it: if it is not found, the music is turned down, and if it is still not found the voice
+    is delivered alone. Never fails the render: a problem is reported as `error`."""
     sound = inp.get("sound") if isinstance(inp.get("sound"), dict) else {}
     if deadline - time.time() < 40:
         return {"error": "There was not enough time left to mix the sound."}
@@ -1677,6 +1696,8 @@ def _add_sound(inp: dict, project: str, name: str, voice: dict, deadline: float)
                               cues if gain else [], seed, bed_gain=gain or 1.0)
             if not spoken:
                 break
+            if gain and (bed or cues):
+                _mark_mix(f"{project}/sound.wav")
             check = detect_watermark(_read_audio(f"{project}/sound.wav", WM_RATE), WM_RATE)
             if check["aro"] or not (bed or cues):
                 break
