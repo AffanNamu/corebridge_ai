@@ -40,7 +40,7 @@ import { CORS_HEADERS, errorResponse, SSE_DONE, SSE_HEADERS, sseFrame } from '..
 import { resolveEndpoints } from '../_shared/llm/providers.ts';
 import { type AgentMessage, type AssistantTurn, chatWithTools, type ToolCall, type ToolDefinition, type ToolResult } from '../_shared/llm/tool_chat.ts';
 import { type Endpoint, isProviderId, ProviderError } from '../_shared/llm/types.ts';
-import { formatIssues, type Review, REVIEW_RULES, runReview } from '../_shared/review.ts';
+import { CODE_REVIEW_CHECKLIST, formatIssues, type Review, REVIEW_RULES, runReview } from '../_shared/review.ts';
 import { type SandboxDeps, sandboxConfigured } from '../_shared/sandbox.ts';
 import { APPROVE, approvalQuestion, CHANGING_TOOLS, planFromArgs, fallbackPlan, formatPlan, MAX_PLAN_REFUSALS, needsApproval, planScope } from './plan.ts';
 import { screenshotSaver, type ScreenshotSaver } from '../_shared/screenshots.ts';
@@ -939,8 +939,9 @@ async function reviewStaged(
   ].join('\n\n');
   const system = 'You review a coding agent\'s staged changes before they are committed. You see only the request, the plan and the diff: ' +
     'judge whether the diff correctly and safely does what was asked. Answer by calling submit_review.\n' + REVIEW_RULES +
+    `\n\n${CODE_REVIEW_CHECKLIST}` +
     (checkers.length ? `\n\n${reviewBlock(checkers)}` : '');
-  return await runReview(endpoints, system, content, { fetchImpl: options.fetchImpl, maxTokens: caps.turnTokens ? Math.min(caps.turnTokens, 900) : 900 });
+  return await runReview(endpoints, system, content, { fetchImpl: options.fetchImpl, maxTokens: caps.turnTokens ? Math.min(caps.turnTokens, 1_400) : 1_400 });
 }
 
 /** Stable hash of the staged changes (tests are re-run whenever they change). */

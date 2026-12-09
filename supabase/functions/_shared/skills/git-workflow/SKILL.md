@@ -1,0 +1,32 @@
+---
+name: git-workflow
+description: Use for branches, commit messages, merge conflicts, reverts and other git history work.
+license: MIT (adapted from affaan-m/ECC, see THIRD_PARTY_NOTICES.md)
+metadata:
+  title: Git workflow
+  triggers: git, branch, branches, merge, merging, merge conflict, conflict, conflicts, rebase, cherry pick, cherry-pick, revert, commit message, commit messages, squash, history, blame
+---
+# Git workflow
+
+## Commits
+- One logical change per commit; tests and code together. Don't mix formatting-only changes with behaviour changes.
+- Message: a short subject in the imperative, under about 70 characters ("Fix crash when cart is empty"), then a
+  blank line and why the change was needed. Follow the repo's convention if `git_history` shows one (for example
+  Conventional Commits `fix:` / `feat:`).
+- Never commit secrets, `.env` files, build output, large binaries or generated files the repo ignores.
+
+## Understanding history
+- `git_history` on a file or line before changing code you don't understand: the commit message often says why.
+- To find when a bug started, compare the file at older commits and read the change that introduced it.
+
+## Merge conflicts
+- Read both sides fully. Keep the intent of both changes, not just one side. Remove every conflict marker.
+- After resolving, build and run the tests: a clean merge can still be broken.
+- If you can't tell which side is right, `ask_user` and show both.
+
+## Reverts
+- Undo a shipped change with a new revert commit. Never rewrite history that others have pulled.
+
+## Pull requests
+- Small and focused. The description says what changed, why, how it was tested and any risk.
+- Use `create_pull_request` after `commit_and_push`; check `get_ci_status` and fix red checks before saying done.

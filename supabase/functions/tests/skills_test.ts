@@ -21,7 +21,7 @@ Deno.test('every skill is well-formed, short enough for ARO, and credited when a
     assert(s.triggers.length > 0, `${s.name} has triggers`);
     assert(s.body.length < 2_600, `${s.name} is short (${s.body.length} chars)`);
     assert(s.license, `${s.name} has a licence line`);
-    if (s.license.includes('superpowers')) assertStringIncludes(notices, `\`${s.name}\``);
+    if (s.license.includes('superpowers') || s.license.includes('ECC')) assertStringIncludes(notices, `\`${s.name}\``);
   }
   assertEquals(SKILLS.filter((s) => s.always).map((s) => s.name), ['verification-before-completion']);
   assertStringIncludes(notices, 'github/spec-kit');
@@ -48,6 +48,15 @@ Deno.test('requests get the right skills (whole words, best two, verification al
   assertEquals(names('Add a password reset endpoint with tests')[0], 'security-check');
   assert(names('Upgrade the http package to the latest version').includes('library-docs'));
   assertEquals(names('hello'), ['verification-before-completion']);
+  // Skills adapted from ECC.
+  assertEquals(names('The build fails after the last merge: tsc type errors')[0], 'fixing-build-errors');
+  assert(names('Review my code for security problems').includes('reviewing-code'));
+  assertEquals(names('Fix the overflow in this Flutter widget')[0], 'flutter-dart');
+  assert(names('Add a column and an index to the orders table').includes('database-migrations'));
+  assert(names('Add retries and a timeout to the payment client').includes('error-handling'));
+  assert(names('Write a helper to format currency').includes('search-first'));
+  assert(names('Add pagination to the orders endpoint').includes('api-design'));
+  assert(names('Resolve the merge conflict on my branch').includes('git-workflow'));
   // "prefix" must not match "fix", "authority" must not match "auth".
   assertEquals(skillScore(skillByName('systematic-debugging')!, 'add a prefix'), 0);
   assertEquals(skillScore(skillByName('security-check')!, 'the authority field'), 0);
@@ -71,7 +80,7 @@ Deno.test('the agent can open another skill with read_skill, and the user sees w
     { calls: [{ name: 'read_skill', args: { name: 'not-a-skill' } }] },
     { text: 'Done.' },
   ]);
-  const out = await events(await handleRequest(request({ ...base, message: 'The build fails with an error after the last merge' }), {
+  const out = await events(await handleRequest(request({ ...base, message: 'The checkout total is wrong and the app crashes' }), {
     verify, fetchImpl: githubFetch(repo, model.handler),
   }));
   const statuses = out.filter((e) => e.type === 'status').map((e) => e.text);

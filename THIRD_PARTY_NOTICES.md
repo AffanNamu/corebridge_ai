@@ -36,7 +36,11 @@ SOFTWARE.
 
 ARO Code's planner (the detailed `set_plan` fields: size, requirements, patterns to mirror, per-step files and risk,
 testing, risks with mitigations, success criteria, and the wait for the user's approval on large or risky plans) and
-the `planning-a-change` skill follow the planner agent in ECC (https://github.com/affaan-m/ECC). The text is ARO's own.
+the `planning-a-change` skill follow the planner agent in ECC (https://github.com/affaan-m/ECC). The skills
+`fixing-build-errors`, `search-first`, `api-design`, `database-migrations`, `error-handling`, `flutter-dart`,
+`git-workflow` and `reviewing-code` (`supabase/functions/_shared/skills/`) are adapted from ECC's agents and skills of
+the same topics, and the pre-commit reviewer uses ECC's code-reviewer checklist: rewritten and shortened for ARO's
+tools. The text is ARO's own.
 
 ```
 MIT License
