@@ -38,7 +38,10 @@ import { GitHubClient, GitHubError } from '../_shared/github.ts';
 import { unifiedDiff } from '../_shared/diff.ts';
 import { CORS_HEADERS, errorResponse, SSE_DONE, SSE_HEADERS, sseFrame } from '../_shared/http.ts';
 import { resolveEndpoints } from '../_shared/llm/providers.ts';
-import { type AgentMessage, type AssistantTurn, chatWithTools, type ToolCall, type ToolDefinition, type ToolResult } from '../_shared/llm/tool_chat.ts';
+import {
+  type AgentMessage, type AssistantTurn, chatWithTools, dropImages, seesImages, type ToolCall, type ToolDefinition, type ToolResult, type UserImage,
+  withoutImages,
+} from '../_shared/llm/tool_chat.ts';
 import { type Endpoint, isProviderId, ProviderError } from '../_shared/llm/types.ts';
 import { CODE_REVIEW_CHECKLIST, formatIssues, type Review, REVIEW_RULES, runReview } from '../_shared/review.ts';
 import { type SandboxDeps, sandboxConfigured } from '../_shared/sandbox.ts';
@@ -63,6 +66,7 @@ import {
 } from './state.ts';
 import { ciDecision, type SandboxRun, toolDefinitions, ToolRunner } from './tools.ts';
 import { PROGRESS_NOTES_RULE, SilenceCounter, withNudge } from '../_shared/progress_notes.ts';
+import { ARO_OFFLINE_MESSAGE, pauseService, withoutUnfundedRunpod } from '../_shared/gpu_status.ts';
 
 export interface AgentDeps {
   verify: (req: Request) => Promise<VerifiedUser | null>;
@@ -77,7 +81,11 @@ export interface AgentDeps {
 
 const MAX_STEPS_PER_REQUEST = 25;
 const DEFAULT_TIME_BUDGET_MS = 110_000; // Edge Functions stop at 150 s.
-const MAX_MESSAGE_CHARS = 20_000;
+const MAX_MESSAGE_CHARS = 60_000;
+/** Pictures the user can attach to one message, and the largest one (base64 characters, about 3 MB). */
+const MAX_USER_IMAGES = 4;
+const MAX_USER_IMAGE_CHARS = 4_000_000;
+const USER_IMAGE_TYPES = new Set(['image/png', 'image/jpeg', 'image/webp', 'image/gif']);
 /** Tokens per run when no plan limit applies (bring-your-own-key without a database). */
 const DEFAULT_MAX_RUN_TOKENS = 400_000;
 /** The same tool call with the same arguments this many times in a row stops the run. */
@@ -209,6 +217,8 @@ export async function handleRequest(req: Request, deps: AgentDeps): Promise<Resp
   const message = typeof body.message === 'string' ? body.message.trim() : '';
   if (message.length > MAX_MESSAGE_CHARS) return errorResponse('Message is too long', 400);
   if (!message && body.continue !== true) return errorResponse('Send a message or continue: true', 400);
+  const images = parseUserImages(body.images);
+  if (typeof images === 'string') return errorResponse(images, 400);
 
   const env = deps.env ?? ((name: string) => Deno.env.get(name));
   const db = deps.db === undefined ? dbFromEnv(env) : deps.db;
@@ -245,11 +255,33 @@ export async function handleRequest(req: Request, deps: AgentDeps): Promise<Resp
       // A stronger model for agent work, when one is configured; ARO 1.5 stays as the fallback.
       const stronger = agentEndpoint(env);
       if (stronger) endpoints = [stronger, ...endpoints];
+      // No credit on the GPU account: say so now instead of waiting minutes for a worker that never starts.
+      const funded = await withoutUnfundedRunpod(endpoints, env, deps.fetchImpl);
+      if (funded.dropped) {
+        if (db) {
+          await pauseService(db, env, deps.fetchImpl ?? fetch, 'aro', `the RunPod balance ($${(funded.balance ?? 0).toFixed(2)}) is too low to run ARO 1.5`, {
+            balance_usd: funded.balance,
+          });
+        }
+        if (!funded.endpoints.length) {
+          if (db) await refund(db, user.uid, aro.aroModel, aro.authorization.via).catch(() => {});
+          return errorResponse(ARO_OFFLINE_MESSAGE, 503);
+        }
+        endpoints = funded.endpoints;
+      }
     } else {
       endpoints = resolveEndpoints(body.provider, body.model, body.apiKey, 'agent', env);
     }
   } catch (err) {
     return err instanceof ProviderError ? errorResponse(err.message, err.status) : errorResponse('Bad request', 400);
+  }
+  // Pictures need a model that can see them; ARO 1.5 reads text only.
+  if (images.length && !endpoints.some(seesImages)) {
+    if (db && aro) await refund(db, user.uid, aro.aroModel, aro.authorization.via).catch(() => {});
+    return errorResponse(
+      "This model reads text only, so it can't look at the attached pictures. Describe what the picture shows, or pick a model that can see images (for example Claude or GPT with your own key).",
+      400,
+    );
   }
 
   const github = new GitHubClient(githubToken, owner, name, deps.fetchImpl);
@@ -390,6 +422,7 @@ export async function handleRequest(req: Request, deps: AgentDeps): Promise<Resp
           decision,
           answer,
           userMessage: message || undefined,
+          userImages: images.length ? images : undefined,
           lessons,
           skills,
           record: db
@@ -401,7 +434,7 @@ export async function handleRequest(req: Request, deps: AgentDeps): Promise<Resp
           checkpoint: db
             ? (st, runStatus) => db.rpc('aro_agent_checkpoint', {
               p_user: user.uid, p_session: st.sessionId, p_checkpoint: st.checkpoint ?? 0, p_status: runStatus,
-              p_repo: repoKey, p_state: { ...st, transcript: compactTranscript(st.transcript, caps.transcriptChars) },
+              p_repo: repoKey, p_state: { ...st, transcript: withoutImages(compactTranscript(st.transcript, caps.transcriptChars)) },
             })
             : undefined,
         });
@@ -414,6 +447,7 @@ export async function handleRequest(req: Request, deps: AgentDeps): Promise<Resp
         }
       } finally {
         send({ type: 'usage', traceId, steps: progress.modelTurns, tokens: progress.tokens, maxTokens: caps.maxTokens });
+        dropImages(agentState.transcript); // pictures are never stored or sent back
         agentState.transcript = compactTranscript(agentState.transcript, caps.transcriptChars);
         send({ type: 'state', state: agentState });
         send({ type: 'done', status });
@@ -450,6 +484,8 @@ interface RunOptions {
   answer?: Answer;
   /** A new message from the user (added after any pending confirmation is resolved). */
   userMessage?: string;
+  /** Pictures attached to userMessage (only models that read images get them; never stored). */
+  userImages?: UserImage[];
   /** Saves the state (Postgres) after each step. */
   checkpoint?: (state: AgentState, status: 'running' | RunStatus) => Promise<unknown>;
   sleep?: (ms: number) => Promise<void>;
@@ -524,7 +560,8 @@ export async function runAgent(
   const record = (kind: EpisodeKind, lesson: string) =>
     options.record?.(kind, lesson).catch((e) => console.error('aro-agent: episode log failed', e));
   const addUserMessage = (text: string) => {
-    state.transcript.push({ role: 'user', text });
+    const images = options.userImages;
+    state.transcript.push(images?.length ? { role: 'user', text, images } : { role: 'user', text });
     if (state.plan) state.planStale = true;
   };
   let tokens = 0, step = 0, repeats = 0, invalidStreak = 0, planRefusals = 0;
@@ -635,6 +672,7 @@ export async function runAgent(
               output: Math.ceil((turn.text.length + JSON.stringify(turn.toolCalls).length) / 3),
             };
             tokens += used.input + used.output;
+            dropImages(state.transcript); // the model has seen the user's pictures; they are not sent again
             await options.log?.({ model: turn.endpoint.model, servedBy: turn.endpoint.servedBy, usage: used, latencyMs: options.now() - started });
             break;
           } catch (err) {
@@ -944,6 +982,23 @@ async function reviewStaged(
   return await runReview(endpoints, system, content, { fetchImpl: options.fetchImpl, maxTokens: caps.turnTokens ? Math.min(caps.turnTokens, 1_400) : 1_400 });
 }
 
+/** The pictures in a request (`images: [{ mimeType, data }]`, base64), or why they are refused. */
+export function parseUserImages(raw: unknown): UserImage[] | string {
+  if (raw === undefined || raw === null) return [];
+  if (!Array.isArray(raw)) return 'images must be a list';
+  if (raw.length > MAX_USER_IMAGES) return `Attach at most ${MAX_USER_IMAGES} pictures to one message.`;
+  const out: UserImage[] = [];
+  for (const item of raw) {
+    const mimeType = typeof item?.mimeType === 'string' ? item.mimeType.toLowerCase() : '';
+    const data = typeof item?.data === 'string' ? item.data.replace(/^data:[^;]+;base64,/, '') : '';
+    if (!USER_IMAGE_TYPES.has(mimeType)) return 'Pictures must be PNG, JPEG, WebP or GIF.';
+    if (!data || !/^[A-Za-z0-9+/=\s]+$/.test(data)) return 'A picture could not be read.';
+    if (data.length > MAX_USER_IMAGE_CHARS) return 'A picture is too large (about 3 MB at most).';
+    out.push({ mimeType, data });
+  }
+  return out;
+}
+
 /** Stable hash of the staged changes (tests are re-run whenever they change). */
 async function pendingHash(pending: Record<string, string | null>): Promise<string> {
   const text = JSON.stringify(Object.keys(pending).sort().map((k) => [k, pending[k]]));
@@ -962,7 +1017,8 @@ async function callWithFallback(
   let lastError: unknown;
   for (const [index, endpoint] of endpoints.entries()) {
     try {
-      return { ...(await chatWithTools(endpoint, system, transcript, tools, { fetchImpl, maxTokens })), endpoint };
+      const messages = seesImages(endpoint) ? transcript : withoutImages(transcript);
+      return { ...(await chatWithTools(endpoint, system, messages, tools, { fetchImpl, maxTokens })), endpoint };
     } catch (err) {
       lastError = err;
       if (err && typeof err === 'object') (err as { endpoint?: Endpoint }).endpoint = endpoint;

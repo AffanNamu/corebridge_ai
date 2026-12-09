@@ -80,6 +80,7 @@ import { plural, siteOf, StepTracker } from '../_shared/steps.ts';
 import { streamChat } from '../_shared/llm/chat_stream.ts';
 import { Capability, listModels } from '../_shared/llm/list_models.ts';
 import { resolveEndpoints } from '../_shared/llm/providers.ts';
+import { ARO_OFFLINE_MESSAGE, pauseService, withoutUnfundedRunpod } from '../_shared/gpu_status.ts';
 import { type ChatMessage, type ContentPart, type Endpoint, isProviderId, ProviderError, textOf } from '../_shared/llm/types.ts';
 
 export interface RouterDeps {
@@ -268,6 +269,20 @@ export async function handleRequest(req: Request, deps: RouterDeps): Promise<Res
     if (provider === 'aro') {
       aro = await resolveAro(db, user.uid, body.model, messages, env, limits.admin === true);
       endpoints = aro.endpoints;
+      // No credit on the GPU account: answer at once instead of waiting for a worker that never starts.
+      const funded = await withoutUnfundedRunpod(endpoints, env, deps.fetchImpl);
+      if (funded.dropped) {
+        if (db) {
+          await pauseService(db, env, deps.fetchImpl ?? fetch, 'aro', `the RunPod balance ($${(funded.balance ?? 0).toFixed(2)}) is too low to run ARO 1.5`, {
+            balance_usd: funded.balance,
+          });
+        }
+        if (!funded.endpoints.length) {
+          if (db) await refund(db, user.uid, aro.aroModel, aro.authorization.via).catch(() => {});
+          throw new ProviderError(ARO_OFFLINE_MESSAGE, 503, false);
+        }
+        endpoints = funded.endpoints;
+      }
     } else {
       endpoints = resolveEndpoints(provider, body.model, body.apiKey, 'chat', env);
     }

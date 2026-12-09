@@ -32,6 +32,8 @@ class AgentClient {
     bool? spec,
     /// The user's connected tool servers (MCP), sent with every request.
     List<Map<String, dynamic>> mcp = const [],
+    /// Pictures sent with a new message: [{'mimeType': 'image/png', 'data': base64}].
+    List<Map<String, String>> images = const [],
     CancelToken? cancelToken,
   }) async* {
     if (supabaseFunctionsBaseUrl.trim().isEmpty) {
@@ -67,6 +69,7 @@ class AgentClient {
         if (answer != null) 'answer': answer,
         if (spec != null && message != null && message.trim().isNotEmpty) 'spec': spec,
         if (mcp.isNotEmpty) 'mcp': mcp,
+        if (images.isNotEmpty) 'images': images,
       })));
 
       final response = await request.close();

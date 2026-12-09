@@ -16,6 +16,7 @@ import '../../domain/entities/agent_session.dart';
 import '../../domain/entities/github_repo.dart';
 import '../../domain/entities/mcp_server.dart';
 import '../../domain/entities/user_api_keys.dart';
+import '../widgets/composer_attachments.dart';
 import '../widgets/model_picker_chip.dart';
 import '../widgets/repo_picker.dart';
 import '../widgets/screenshot_strip.dart';
@@ -62,7 +63,8 @@ class _RepoAgentScreenState extends ConsumerState<RepoAgentScreen> {
 
   // Live run details shown around the timeline.
   PendingQuestion? _question;
-  final List<String> _queue = [];
+  final List<OutgoingMessage> _queue = [];
+  final _attachments = ComposerAttachments();
   DateTime? _runStarted;
   Timer? _ticker;
   double? _context;
@@ -78,6 +80,7 @@ class _RepoAgentScreenState extends ConsumerState<RepoAgentScreen> {
   @override
   void initState() {
     super.initState();
+    _attachments.watch(_input);
     _loadBranches();
     final initial = widget.initialSession;
     if (initial != null) WidgetsBinding.instance.addPostFrameCallback((_) => mounted ? _openSession(initial) : null);
@@ -88,6 +91,7 @@ class _RepoAgentScreenState extends ConsumerState<RepoAgentScreen> {
     _ticker?.cancel();
     _cancelToken?.cancel();
     _input.dispose();
+    _attachments.dispose();
     _scroll.dispose();
     super.dispose();
   }
@@ -198,7 +202,30 @@ class _RepoAgentScreenState extends ConsumerState<RepoAgentScreen> {
     return secs < 60 ? '${secs}s' : '${secs ~/ 60}m ${secs % 60}s';
   }
 
-  Future<void> _run({String? message, bool continueRun = false, Map<String, dynamic>? confirm, Map<String, dynamic>? answer}) async {
+  /// Sends what is in the box (text, files and pictures), or queues it while ARO works.
+  void _sendComposer({required bool queue}) {
+    if (_input.text.trim().isEmpty && _attachments.isEmpty) return;
+    final out = _attachments.take(_input.text);
+    _input.clear();
+    if (out.text.length > maxAgentMessageChars) {
+      _showError('That message is too long for one task (about ${maxAgentMessageChars ~/ 1000}k characters at most). Attach only the files that matter.');
+      return;
+    }
+    if (queue) {
+      setState(() => _queue.add(out));
+    } else {
+      _run(outgoing: out);
+    }
+  }
+
+  Future<void> _run({
+    String? message,
+    OutgoingMessage? outgoing,
+    bool continueRun = false,
+    Map<String, dynamic>? confirm,
+    Map<String, dynamic>? answer,
+  }) async {
+    message ??= outgoing?.text;
     if (_running) return;
     final uid = ref.read(firebaseServiceProvider).currentUserId;
     if (uid == null) return;
@@ -222,7 +249,7 @@ class _RepoAgentScreenState extends ConsumerState<RepoAgentScreen> {
           ownerId: uid,
           repoOwner: widget.repo.owner,
           repoName: widget.repo.name,
-          title: _titleFrom(message ?? 'Task'),
+          title: _titleFrom(outgoing?.typed.isNotEmpty == true ? outgoing!.typed : (message ?? 'Task')),
           baseBranch: _baseBranch,
           pushMode: _pushDirect ? 'direct' : 'branch',
           createdAt: now,
@@ -230,9 +257,15 @@ class _RepoAgentScreenState extends ConsumerState<RepoAgentScreen> {
         );
 
     if (message != null) {
-      _timeline.add(AgentTimelineItem(kind: 'user', text: message, at: now));
-      _input.clear();
+      final typed = outgoing?.typed ?? message;
+      _timeline.add(AgentTimelineItem(
+        kind: 'user',
+        text: typed.isNotEmpty ? typed : (outgoing?.summary ?? message),
+        detail: outgoing?.summary,
+        at: now,
+      ));
     }
+    final itemsBefore = _timeline.length;
     final cancelToken = CancelToken();
     setState(() {
       _running = true;
@@ -278,6 +311,7 @@ class _RepoAgentScreenState extends ConsumerState<RepoAgentScreen> {
             answer: answer,
             spec: message != null ? _specMode : null,
             mcp: mcp,
+            images: outgoing?.imagePayload ?? const [],
             state: stateJson == null ? null : jsonDecode(stateJson) as Map<String, dynamic>,
             cancelToken: cancelToken,
           );
@@ -419,6 +453,16 @@ class _RepoAgentScreenState extends ConsumerState<RepoAgentScreen> {
         setState(() => _timeline.add(AgentTimelineItem(kind: 'error', text: _friendly(e), ok: false, at: DateTime.now())));
       }
     } finally {
+      if (!cancelToken.isCancelled && message != null && status != 'error' && _timeline.length == itemsBefore) {
+        // The run ended without a word (e.g. the model never started): say so instead of leaving a lone bubble.
+        status = 'error';
+        _timeline.add(AgentTimelineItem(
+          kind: 'error',
+          text: "ARO didn't answer this time, and nothing was changed in your repository. Send it again, or pick another model.",
+          ok: false,
+          at: DateTime.now(),
+        ));
+      }
       if (cancelToken.isCancelled) {
         status = 'paused';
         _timeline.add(AgentTimelineItem(
@@ -440,7 +484,7 @@ class _RepoAgentScreenState extends ConsumerState<RepoAgentScreen> {
         session = await ref.read(agentSessionRepositoryProvider).save(session);
       } catch (e) {
         // Keep the session in memory so the user can continue, but say it isn't in history.
-        if (mounted) _showError("This task couldn't be saved to your history: ${_friendly(e)}");
+        if (mounted) _showError(saveFailureMessage(e));
       }
       // What the task produced (commits, a pull request) also goes to the Library.
       final result = session.id.isEmpty ? null : agentResultAsset(session);
@@ -462,7 +506,7 @@ class _RepoAgentScreenState extends ConsumerState<RepoAgentScreen> {
         // Messages queued while ARO was working go next, in order.
         if (!cancelToken.isCancelled && _queue.isNotEmpty) {
           final next = _queue.removeAt(0);
-          unawaited(_run(message: next));
+          unawaited(_run(outgoing: next));
         }
       }
     }
@@ -715,13 +759,14 @@ class _RepoAgentScreenState extends ConsumerState<RepoAgentScreen> {
                       InputChip(
                         label: ConstrainedBox(
                           constraints: const BoxConstraints(maxWidth: 220),
-                          child: Text('Queued: $m', maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12)),
+                          child: Text('Queued: ${m.typed.isNotEmpty ? m.typed : (m.summary ?? '')}', maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12)),
                         ),
                         onDeleted: () => setState(() => _queue.removeAt(i)),
                       ),
                   ],
                 ),
               ),
+            ComposerAttachmentsView(attachments: _attachments),
             TextField(
               controller: _input,
               minLines: 1,
@@ -749,6 +794,12 @@ class _RepoAgentScreenState extends ConsumerState<RepoAgentScreen> {
                     scrollDirection: Axis.horizontal,
                     child: Row(
                       children: [
+                        IconButton(
+                          icon: Icon(Icons.add_circle_outline_rounded, color: AppColors.textSecondary),
+                          tooltip: 'Attach files or pictures',
+                          visualDensity: VisualDensity.compact,
+                          onPressed: () => _attachments.showMenu(context),
+                        ),
                         const ModelPickerChip(showChatMode: false),
                         const SizedBox(width: 6),
                         Tooltip(
@@ -771,14 +822,7 @@ class _RepoAgentScreenState extends ConsumerState<RepoAgentScreen> {
                   IconButton(
                     icon: Icon(Icons.playlist_add_rounded, color: AppColors.accentText),
                     tooltip: 'Queue message (sent when ARO finishes this step)',
-                    onPressed: () {
-                      final text = _input.text.trim();
-                      if (text.isEmpty) return;
-                      setState(() {
-                        _queue.add(text);
-                        _input.clear();
-                      });
-                    },
+                    onPressed: () => _sendComposer(queue: true),
                   ),
                   IconButton(
                     icon: Icon(Icons.stop_circle_rounded, color: AppColors.error),
@@ -789,10 +833,7 @@ class _RepoAgentScreenState extends ConsumerState<RepoAgentScreen> {
                   IconButton(
                     icon: Icon(Icons.arrow_upward_rounded, color: AppColors.accentText),
                     tooltip: 'Send',
-                    onPressed: () {
-                      final text = _input.text.trim();
-                      if (text.isNotEmpty) _run(message: text);
-                    },
+                    onPressed: () => _sendComposer(queue: false),
                   ),
               ],
             ),
@@ -875,7 +916,27 @@ class _TimelineTile extends StatelessWidget {
             padding: const EdgeInsets.all(12),
             constraints: BoxConstraints(maxWidth: MediaQuery.of(context).size.width * 0.8),
             decoration: BoxDecoration(gradient: AppColors.brandGradient, borderRadius: BorderRadius.circular(AppRadii.lg)),
-            child: Text(item.text, style: TextStyle(color: AppColors.onAccent)),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.end,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(item.text, style: TextStyle(color: AppColors.onAccent)),
+                if (item.detail != null && item.detail != item.text) ...[
+                  const SizedBox(height: 6),
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(Icons.attach_file_rounded, size: 14, color: AppColors.onAccent.withValues(alpha: 0.85)),
+                      const SizedBox(width: 4),
+                      Flexible(
+                        child: Text(item.detail!,
+                            style: TextStyle(color: AppColors.onAccent.withValues(alpha: 0.85), fontSize: 12)),
+                      ),
+                    ],
+                  ),
+                ],
+              ],
+            ),
           ),
         );
       case 'text':
@@ -1515,4 +1576,17 @@ class _BranchChip extends StatelessWidget {
       ),
     );
   }
+}
+
+/// Longest message the agent accepts (the server's limit, kept in step).
+const int maxAgentMessageChars = 60000;
+
+/// What to tell the user when the task can't be saved to their history.
+String saveFailureMessage(Object error) {
+  final text = error.toString();
+  if (RegExp(r'permission[-_ ]denied', caseSensitive: false).hasMatch(text)) {
+    return "This task couldn't be saved to your history: the app's database refused it (its access rules need an update). "
+        'The task stays open here until you leave this screen.';
+  }
+  return "This task couldn't be saved to your history: ${text.replaceFirst(RegExp(r'^(\w*Exception|\w*Error|Bad state): '), '')}";
 }

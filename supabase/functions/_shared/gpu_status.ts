@@ -135,3 +135,51 @@ export async function serviceProblem(
   }
   return null;
 }
+
+// ---------------------------------------------------------------- ARO 1.5 chat and code on RunPod
+
+/** The message when every ARO model endpoint is on a RunPod account without credit. */
+export const ARO_OFFLINE_MESSAGE =
+  "ARO 1.5 can't run right now: the GPU account it runs on is out of credit, so it would only wait and time out. " +
+  'Nothing was charged. Pick another model (with your own key), or try again after the owner tops up.';
+
+const RUNPOD_HOST = /(^|\.)runpod\.(ai|io|net)$/i;
+let aroBalanceCache: { at: number; key: string; value: number | null } | null = null;
+export function resetAroBalanceCache() {
+  aroBalanceCache = null;
+}
+
+function onRunpod(baseUrl: string): boolean {
+  try {
+    return RUNPOD_HOST.test(new URL(baseUrl).hostname);
+  } catch {
+    return false;
+  }
+}
+
+/** Least balance (US$) under which ARO's RunPod endpoints are skipped (ARO_MODEL_MIN_BALANCE_USD, default 0). */
+export function aroMinBalance(env: Env): number {
+  const raw = env('ARO_MODEL_MIN_BALANCE_USD');
+  const v = Number(raw);
+  return raw !== undefined && raw.trim() !== '' && Number.isFinite(v) ? v : 0;
+}
+
+/**
+ * RunPod Serverless accepts requests when the account has no credit, but no worker starts: the request waits until it
+ * times out. Endpoints on RunPod are dropped when the balance (read with their own key, cached two minutes) is under
+ * the floor. An unknown balance keeps them.
+ */
+export async function withoutUnfundedRunpod<T extends { baseUrl: string; apiKey: string }>(
+  endpoints: T[], env: Env, fetchImpl: typeof fetch = fetch, now: () => number = Date.now,
+): Promise<{ endpoints: T[]; dropped: number; balance: number | null }> {
+  const runpod = endpoints.filter((e) => onRunpod(e.baseUrl));
+  if (!runpod.length) return { endpoints, dropped: 0, balance: null };
+  const key = runpod[0].apiKey;
+  if (!aroBalanceCache || aroBalanceCache.key !== key || now() - aroBalanceCache.at > 120_000) {
+    aroBalanceCache = { at: now(), key, value: await runpodBalance(key, fetchImpl) };
+  }
+  const balance = aroBalanceCache.value;
+  if (balance === null || balance >= aroMinBalance(env)) return { endpoints, dropped: 0, balance };
+  const kept = endpoints.filter((e) => !onRunpod(e.baseUrl));
+  return { endpoints: kept, dropped: endpoints.length - kept.length, balance };
+}

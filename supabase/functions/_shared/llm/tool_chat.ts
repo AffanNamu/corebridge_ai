@@ -50,22 +50,38 @@ export function seesImages(endpoint: Pick<Endpoint, 'provider' | 'kind' | 'model
   }
 }
 
+const picturesNote = (n: number) => `\n(${n} picture${n === 1 ? '' : 's'} attached by the user.)`;
+
 /** The transcript without pictures (for models that don't read them, and for saving). */
 export function withoutImages(transcript: AgentMessage[]): AgentMessage[] {
-  return transcript.map((m) =>
-    m.role === 'tool' && m.results.some((r) => r.images?.length)
-      ? { role: 'tool' as const, results: m.results.map(({ images: _drop, ...r }) => r) }
-      : m
-  );
+  return transcript.map((m) => {
+    if (m.role === 'tool' && m.results.some((r) => r.images?.length)) {
+      return { role: 'tool' as const, results: m.results.map(({ images: _drop, ...r }) => r) };
+    }
+    if (m.role === 'user' && m.images?.length) return { role: 'user' as const, text: m.text + picturesNote(m.images.length) };
+    return m;
+  });
 }
 
 /** Removes pictures from the transcript in place, so they are never stored with the session. */
 export function dropImages(transcript: AgentMessage[]): void {
-  for (const m of transcript) if (m.role === 'tool') for (const r of m.results) delete r.images;
+  for (const m of transcript) {
+    if (m.role === 'tool') for (const r of m.results) delete r.images;
+    if (m.role === 'user' && m.images) {
+      if (m.images.length) m.text += picturesNote(m.images.length);
+      delete m.images;
+    }
+  }
+}
+
+/** A picture the user attached to their message (sent only to models that read images, never stored). */
+export interface UserImage {
+  mimeType: string;
+  data: string;
 }
 
 export type AgentMessage =
-  | { role: 'user'; text: string }
+  | { role: 'user'; text: string; images?: UserImage[] }
   | {
     role: 'assistant';
     text: string;
@@ -144,7 +160,15 @@ export function toAnthropicMessages(transcript: AgentMessage[]): unknown[] {
   const out: unknown[] = [];
   for (const message of transcript) {
     if (message.role === 'user') {
-      out.push({ role: 'user', content: message.text });
+      out.push({
+        role: 'user',
+        content: message.images?.length
+          ? [
+            { type: 'text', text: message.text },
+            ...message.images.map((i) => ({ type: 'image', source: { type: 'base64', media_type: i.mimeType, data: i.data } })),
+          ]
+          : message.text,
+      });
     } else if (message.role === 'assistant') {
       if (message.rawKind === 'anthropic' && Array.isArray(message.raw)) {
         out.push({ role: 'assistant', content: message.raw });
@@ -227,7 +251,15 @@ export function toOpenAIMessages(system: string, transcript: AgentMessage[]): un
   const out: unknown[] = [{ role: 'system', content: system }];
   for (const message of transcript) {
     if (message.role === 'user') {
-      out.push({ role: 'user', content: message.text });
+      out.push({
+        role: 'user',
+        content: message.images?.length
+          ? [
+            { type: 'text', text: message.text },
+            ...message.images.map((i) => ({ type: 'image_url', image_url: { url: `data:${i.mimeType};base64,${i.data}` } })),
+          ]
+          : message.text,
+      });
     } else if (message.role === 'assistant') {
       if (message.rawKind === 'openai' && isObject(message.raw)) {
         out.push(message.raw);
