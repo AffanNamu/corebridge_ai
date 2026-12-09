@@ -42,7 +42,7 @@ import { type AgentMessage, type AssistantTurn, chatWithTools, type ToolCall, ty
 import { type Endpoint, isProviderId, ProviderError } from '../_shared/llm/types.ts';
 import { formatIssues, type Review, REVIEW_RULES, runReview } from '../_shared/review.ts';
 import { type SandboxDeps, sandboxConfigured } from '../_shared/sandbox.ts';
-import { CHANGING_TOOLS, fallbackPlan, formatPlan, MAX_PLAN_REFUSALS } from './plan.ts';
+import { APPROVE, approvalQuestion, CHANGING_TOOLS, planFromArgs, fallbackPlan, formatPlan, MAX_PLAN_REFUSALS, needsApproval, planScope } from './plan.ts';
 import { screenshotSaver, type ScreenshotSaver } from '../_shared/screenshots.ts';
 import { type StorageApi, storageFromEnv } from '../_shared/storage.ts';
 import { McpRegistry, type McpTool, parseMcpServers } from '../_shared/mcp.ts';
@@ -111,7 +111,10 @@ export function systemPrompt(state: AgentState, lessons: string[] = [], sandbox 
     '1a. Fixing a bug or failure: diagnose first. Name the 2–3 most likely causes, check the evidence for each (grep, read_file, ' +
     'git_history, tests), then fix the cause you confirmed — not a guess — and verify. Tell the user which cause it was and why.',
     '1b. Before your first change, call set_plan with the goal and short concrete steps; update it with set_plan as steps finish. ' +
-    'Changes are refused until there is a plan for the current request.',
+    'Changes are refused until there is a plan for the current request. For a feature or a change to several files, plan like a ' +
+    'senior engineer: complexity, requirements, the existing code to mirror (patterns, with file paths), the files and a check for ' +
+    'each step, risks with mitigations, testing and success criteria; split big work into phases that each leave the code working. ' +
+    'A large plan or a high-risk step is shown to the user for approval: make no changes until they approve.',
     '2. Make the smallest correct change. Match the existing code style. Prefer edit_file for small edits.',
     '3. Never add secrets (API keys, tokens, passwords, signing keys) to the repository.',
     '4. When the change is complete, call commit_and_push once with a clear message describing what and why. ' +
@@ -549,7 +552,18 @@ export async function runAgent(
             id: d.id, name: d.name, isError: true,
             content: 'Not run: it was queued behind a question to the user. Call it again if it is still needed.',
           }));
-          state.transcript.push({ role: 'tool', results: [...q.done, { id: q.callId, name: q.name, content: `The user answered: "${reply.slice(0, 1_000)}"` }, ...deferred] });
+          let content = `The user answered: "${reply.slice(0, 1_000)}"`;
+          if (q.name === 'set_plan') {
+            if (isApproval(reply) && state.plan) {
+              state.approvedScope = planScope(state.plan);
+              content = 'Plan saved. The user approved it: start with the first step and keep the plan updated with set_plan.';
+              send({ type: 'status', text: 'Plan approved.' });
+            } else {
+              content = `Plan saved, but the user did not approve it yet. They said: "${reply.slice(0, 1_000)}". ` +
+                'Change the plan to address this and call set_plan again; it will be shown to them again. Make no changes until it is approved.';
+            }
+          }
+          state.transcript.push({ role: 'tool', results: [...q.done, { id: q.callId, name: q.name, content }, ...deferred] });
           state.run = undefined;
           // An answer typed in the composer is the reply itself, not a new instruction.
           await save('running');
@@ -707,6 +721,15 @@ export async function runAgent(
             state.planStale = false;
             send({ type: 'plan', plan: state.plan });
           }
+          // 2b. A large or high-risk plan waits for the user's approval (not in GitHub mode: no one approves live).
+          if (CHANGING_TOOLS.has(call.name) && planAwaitsApproval(state)) {
+            send({ type: 'tool', id: call.id, name: call.name, input: summarizeArgs(call), detail: argsDetail(call) });
+            report({
+              id: call.id, name: call.name, isError: true,
+              content: 'Not run: this plan needs the user\'s approval first. Call set_plan with the full plan to show it to them.',
+            });
+            continue;
+          }
           // 3. Verify: run the repo's tests on the staged changes before committing.
           let testNote = '';
           if (call.name === 'commit_and_push' && runner.sandboxEnabled && options.verify !== false && Object.keys(state.pending).length) {
@@ -813,6 +836,19 @@ export async function runAgent(
           // 6. Run it.
           send({ type: 'tool', id: call.id, name: call.name, input: summarizeArgs(call), detail: argsDetail(call) });
           const result = await runner.run(call);
+          // A plan that needs approval: save it, then wait for the user's answer (like ask_user).
+          if (call.name === 'set_plan' && !result.isError && planAwaitsApproval(state)) {
+            send({ type: 'tool_result', id: call.id, name: call.name, ok: true, summary: 'Plan saved: waiting for approval', output: '' });
+            const q = approvalQuestion(state.plan!);
+            state.run = {
+              phase: 'awaiting_answer', callId: call.id, name: 'set_plan', question: q.question, options: q.options, recommended: 0,
+              done: results, deferred: calls.slice(i + 1).map((c) => ({ id: c.id, name: c.name })),
+            };
+            send({ type: 'question', id: call.id, question: q.question, options: q.options, recommended: 0, kind: 'plan_approval' });
+            send({ type: 'status', text: 'Waiting for you to approve the plan.' });
+            await save('awaiting_input');
+            return 'awaiting_input';
+          }
           const notes = [testNote && `\n${testNote}`, reviewNote].filter(Boolean).join('');
           report(notes && !result.isError ? { ...result, content: result.content + notes } : result);
         }
@@ -844,6 +880,18 @@ export async function runAgent(
   send({ type: 'status', text: 'Paused — tap Continue to keep going.' });
   await save('paused');
   return 'paused';
+}
+
+/** True when the current plan is large or risky and the user has not approved it (GitHub mode never waits). */
+export function planAwaitsApproval(state: AgentState): boolean {
+  return !state.ci && !!state.plan && !state.planStale && needsApproval(state.plan) && state.approvedScope !== planScope(state.plan);
+}
+
+const APPROVAL_WORDS = /^\s*(approve|approved|yes|yeah|yep|y|ok|okay|go|go ahead|proceed|start|continue|looks good|lgtm|do it|sure)\b/i;
+
+/** The approval option, or a typed yes ("go ahead", "looks good"). */
+export function isApproval(reply: string): boolean {
+  return reply.trim().toLowerCase() === APPROVE.toLowerCase() || (APPROVAL_WORDS.test(reply) && !/\b(but|except|change|instead|don'?t|not)\b/i.test(reply));
 }
 
 function lastUserText(state: AgentState): string {
@@ -950,7 +998,7 @@ export function argsDetail(call: ToolCall): string {
     case 'create_pull_request':
       return clip(`${str(a.title)}\n\n${str(a.body)}`);
     case 'set_plan':
-      return clip(`${str(a.goal)}\n${((a.steps as { title: string; status: string }[]) ?? []).map((s, i) => `${i + 1}. [${s.status}] ${s.title}`).join('\n')}`);
+      return Array.isArray(a.steps) ? clip(formatPlan(planFromArgs(a)), 3_000) : clip(str(a.goal));
     default:
       return clip(JSON.stringify(a, null, 2), 800);
   }

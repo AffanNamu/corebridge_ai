@@ -274,25 +274,61 @@ class AgentSession extends Equatable {
   List<Object?> get props => [id, repoOwner, repoName, status, stateJson, timeline, commitCount, pullRequestUrl, updatedAt];
 }
 
-/// The plan the agent writes before changing anything, kept up to date as it works.
+/// The plan the agent writes before changing anything, kept up to date as it works. Larger plans also carry the
+/// requirements, risks and success criteria (ECC-style planner).
 class AgentPlan {
   final String goal;
 
-  /// (title, status) with status 'pending' | 'in_progress' | 'done' | 'skipped'.
-  final List<({String title, String status})> steps;
-  const AgentPlan({required this.goal, required this.steps});
+  /// status is 'pending' | 'in_progress' | 'done' | 'skipped'; risk is 'low' | 'medium' | 'high' or null.
+  final List<({String title, String status, List<String> files, String? risk})> steps;
+
+  /// 'small' | 'medium' | 'large', when the agent sized the work.
+  final String? complexity;
+  final List<String> requirements;
+  final List<String> risks;
+  final List<String> successCriteria;
+  final String? testing;
+
+  const AgentPlan({
+    required this.goal,
+    required this.steps,
+    this.complexity,
+    this.requirements = const [],
+    this.risks = const [],
+    this.successCriteria = const [],
+    this.testing,
+  });
 
   int get done => steps.where((s) => s.status == 'done').length;
+
+  static List<String> _strings(Object? v) => ((v as List?) ?? const []).map((x) => '$x'.trim()).where((x) => x.isNotEmpty).toList();
 
   static AgentPlan? fromMap(Object? raw) {
     if (raw is! Map) return null;
     final steps = ((raw['steps'] as List?) ?? const [])
         .whereType<Map>()
-        .map((s) => (title: '${s['title'] ?? ''}', status: '${s['status'] ?? 'pending'}'))
+        .map((s) => (
+              title: '${s['title'] ?? ''}',
+              status: '${s['status'] ?? 'pending'}',
+              files: _strings(s['files']),
+              risk: s['risk'] is String ? s['risk'] as String : null,
+            ))
         .where((s) => s.title.isNotEmpty)
         .toList();
     if (steps.isEmpty) return null;
-    return AgentPlan(goal: '${raw['goal'] ?? ''}', steps: steps);
+    final risks = ((raw['risks'] as List?) ?? const [])
+        .whereType<Map>()
+        .map((r) => [if (r['level'] is String) '${(r['level'] as String).toUpperCase()}:', '${r['risk'] ?? ''}', '→', '${r['mitigation'] ?? ''}'].join(' '))
+        .toList();
+    return AgentPlan(
+      goal: '${raw['goal'] ?? ''}',
+      steps: steps,
+      complexity: raw['complexity'] is String ? raw['complexity'] as String : null,
+      requirements: _strings(raw['requirements']),
+      risks: risks,
+      successCriteria: _strings(raw['successCriteria']),
+      testing: raw['testing'] is String ? raw['testing'] as String : null,
+    );
   }
 }
 

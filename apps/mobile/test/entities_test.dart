@@ -121,6 +121,31 @@ void main() {
     expect(session.copyWith(stateJson: '{}').plan, isNull);
   });
 
+  test('AgentPlan reads the detailed planner fields', () {
+    final plan = AgentPlan.fromMap({
+      'goal': 'Add dark mode',
+      'complexity': 'large',
+      'requirements': ['Toggle in settings', ' '],
+      'steps': [
+        {'title': 'Theme tokens', 'status': 'done', 'files': ['lib/theme.dart'], 'risk': 'low'},
+        {'title': 'Migrate screens', 'status': 'pending', 'risk': 'high'},
+      ],
+      'testing': 'Widget tests per screen',
+      'risks': [
+        {'risk': 'Contrast', 'level': 'high', 'mitigation': 'Check WCAG'}
+      ],
+      'successCriteria': ['All screens readable'],
+    })!;
+    expect(plan.complexity, 'large');
+    expect(plan.requirements, ['Toggle in settings']);
+    expect(plan.steps.first.files, ['lib/theme.dart']);
+    expect(plan.steps.last.risk, 'high');
+    expect(plan.risks.single, 'HIGH: Contrast → Check WCAG');
+    expect(plan.successCriteria, ['All screens readable']);
+    expect(plan.testing, 'Widget tests per screen');
+    expect(plan.done, 1);
+  });
+
   test('AgentSession reads a pending question; the recommended option comes first', () {
     final at = DateTime.fromMillisecondsSinceEpoch(1000);
     final session = AgentSession(

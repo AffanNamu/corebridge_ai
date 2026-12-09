@@ -5,24 +5,54 @@
 import type { ToolDefinition } from '../_shared/llm/tool_chat.ts';
 
 export type StepStatus = 'pending' | 'in_progress' | 'done' | 'skipped';
+export type Level = 'low' | 'medium' | 'high';
+export type Complexity = 'small' | 'medium' | 'large';
 
+export interface PlanStep {
+  title: string;
+  status: StepStatus;
+  /** Files this step creates or changes. */
+  files?: string[];
+  /** How the step is checked (a test, a command, what to read). */
+  check?: string;
+  risk?: Level;
+}
+
+// The detailed fields follow ECC's planner (affaan-m/ECC, MIT; see THIRD_PARTY_NOTICES.md): requirements, the
+// codebase patterns to mirror, files and risk per step, a testing strategy, risks with mitigations, success criteria.
 export interface Plan {
   goal: string;
-  steps: { title: string; status: StepStatus }[];
+  steps: PlanStep[];
+  complexity?: Complexity;
+  requirements?: string[];
+  /** Existing code to mirror ("Errors: src/api/client.ts throws ApiError"). */
+  patterns?: string[];
+  testing?: string;
+  risks?: { risk: string; level?: Level; mitigation: string }[];
+  successCriteria?: string[];
 }
 
 export const MAX_PLAN_STEPS = 12;
+const LEVELS = ['low', 'medium', 'high'];
+const COMPLEXITIES = ['small', 'medium', 'large'];
+const strings = (max: number, len: number) => ({ type: 'array', maxItems: max, items: { type: 'string', minLength: 1, maxLength: len } });
 
 export const PLAN_TOOL: ToolDefinition = {
   name: 'set_plan',
   description:
     'Record your plan, or update it. Call it after exploring and BEFORE your first change (write_file, edit_file, ' +
     'delete_file, commit_and_push, create_pull_request). Send the whole plan each time, marking steps done as you go. ' +
-    'Keep it short: concrete steps such as "Fix the null check in src/auth.ts", "Add a test", "Commit and open a PR".',
+    'Concrete steps such as "Fix the null check in src/auth.ts", "Add a test", "Commit and open a PR". For a small fix, goal and ' +
+    'steps are enough. For a feature or a change to several files, also give complexity, requirements, patterns (existing code ' +
+    'to copy, with file paths), files, check and risk per step, testing, risks with mitigations and success_criteria. A large ' +
+    'plan, or one with a high-risk step, is shown to the user for approval before any change.',
   parameters: {
     type: 'object',
     properties: {
       goal: { type: 'string', minLength: 1, maxLength: 300 },
+      complexity: { type: 'string', enum: COMPLEXITIES },
+      requirements: strings(8, 200),
+      patterns: strings(5, 200),
       steps: {
         type: 'array',
         minItems: 1,
@@ -32,11 +62,30 @@ export const PLAN_TOOL: ToolDefinition = {
           properties: {
             title: { type: 'string', minLength: 1, maxLength: 200 },
             status: { type: 'string', enum: ['pending', 'in_progress', 'done', 'skipped'] },
+            files: strings(6, 200),
+            check: { type: 'string', maxLength: 200 },
+            risk: { type: 'string', enum: LEVELS },
           },
           required: ['title', 'status'],
           additionalProperties: false,
         },
       },
+      testing: { type: 'string', maxLength: 400 },
+      risks: {
+        type: 'array',
+        maxItems: 5,
+        items: {
+          type: 'object',
+          properties: {
+            risk: { type: 'string', minLength: 1, maxLength: 200 },
+            level: { type: 'string', enum: LEVELS },
+            mitigation: { type: 'string', minLength: 1, maxLength: 200 },
+          },
+          required: ['risk', 'mitigation'],
+          additionalProperties: false,
+        },
+      },
+      success_criteria: strings(8, 200),
     },
     required: ['goal', 'steps'],
     additionalProperties: false,
@@ -80,9 +129,68 @@ export const CHANGING_TOOLS = new Set(['write_file', 'edit_file', 'delete_file',
 /** After this many refusals for a missing plan, a minimal plan is made from the task so the run never stalls. */
 export const MAX_PLAN_REFUSALS = 2;
 
+const cleanList = (v: unknown, max: number, len: number) =>
+  Array.isArray(v) ? v.filter((x) => typeof x === 'string' && x.trim()).slice(0, max).map((x) => (x as string).trim().slice(0, len)) : [];
+const pick = <T extends string>(v: unknown, allowed: string[]) => (typeof v === 'string' && allowed.includes(v) ? v as T : undefined);
+
+/** A plan from set_plan's arguments (or a saved plan): unknown or empty fields are dropped. */
 export function planFromArgs(args: Record<string, unknown>): Plan {
-  const steps = (args.steps as { title: string; status: StepStatus }[]).map((s) => ({ title: s.title.trim(), status: s.status }));
-  return { goal: String(args.goal).trim(), steps };
+  const steps = (args.steps as Record<string, unknown>[]).slice(0, MAX_PLAN_STEPS).map((s) => {
+    const files = cleanList(s.files, 6, 200);
+    const check = typeof s.check === 'string' ? s.check.trim().slice(0, 200) : '';
+    const risk = pick<Level>(s.risk, LEVELS);
+    return {
+      title: String(s.title).trim().slice(0, 200), status: s.status as StepStatus,
+      ...(files.length ? { files } : {}), ...(check ? { check } : {}), ...(risk ? { risk } : {}),
+    };
+  });
+  const plan: Plan = { goal: String(args.goal).trim().slice(0, 300), steps };
+  const complexity = pick<Complexity>(args.complexity, COMPLEXITIES);
+  if (complexity) plan.complexity = complexity;
+  const requirements = cleanList(args.requirements, 8, 200);
+  if (requirements.length) plan.requirements = requirements;
+  const patterns = cleanList(args.patterns, 5, 200);
+  if (patterns.length) plan.patterns = patterns;
+  if (typeof args.testing === 'string' && args.testing.trim()) plan.testing = args.testing.trim().slice(0, 400);
+  const risks = Array.isArray(args.risks)
+    ? (args.risks as Record<string, unknown>[])
+      .filter((r) => r && typeof r.risk === 'string' && typeof r.mitigation === 'string')
+      .slice(0, 5)
+      .map((r) => {
+        const level = pick<Level>(r.level, LEVELS);
+        return { risk: String(r.risk).trim().slice(0, 200), ...(level ? { level } : {}), mitigation: String(r.mitigation).trim().slice(0, 200) };
+      })
+    : [];
+  if (risks.length) plan.risks = risks;
+  const success = cleanList(args.success_criteria ?? args.successCriteria, 8, 200);
+  if (success.length) plan.successCriteria = success;
+  return plan;
+}
+
+/** A large plan or a high-risk step waits for the user's approval before the first change (ECC's "wait for confirm"). */
+export function needsApproval(plan: Plan): boolean {
+  return plan.complexity === 'large' || plan.steps.some((s) => s.risk === 'high' && s.status !== 'done' && s.status !== 'skipped') ||
+    (plan.risks ?? []).some((r) => r.level === 'high');
+}
+
+/** What the plan is about, for comparing an update with the approved plan (status changes don't count). */
+export function planScope(plan: Plan): string {
+  return JSON.stringify([plan.goal, plan.steps.map((s) => s.title)]);
+}
+
+export const APPROVE = 'Approve the plan';
+export const CHANGE = 'Change the plan';
+
+/** The approval question shown to the user. */
+export function approvalQuestion(plan: Plan): { question: string; options: { label: string; description: string }[] } {
+  const why = plan.complexity === 'large' ? 'This is a large change' : 'This plan has a high-risk step';
+  return {
+    question: `${why}. Start working on this plan?`.slice(0, 400),
+    options: [
+      { label: APPROVE, description: `${plan.steps.length} step${plan.steps.length === 1 ? '' : 's'}: ARO starts making the changes.` },
+      { label: CHANGE, description: 'Tell ARO what to change; it updates the plan and asks again.' },
+    ],
+  };
 }
 
 export function fallbackPlan(task: string): Plan {
@@ -98,15 +206,24 @@ export function fallbackPlan(task: string): Plan {
 const MARK: Record<StepStatus, string> = { pending: '[ ]', in_progress: '[~]', done: '[x]', skipped: '[-]' };
 
 export function formatPlan(plan: Plan): string {
-  return [`Goal: ${plan.goal}`, ...plan.steps.map((s, i) => `${MARK[s.status]} ${i + 1}. ${s.title}`)].join('\n');
+  const list = (title: string, items?: string[]) => (items?.length ? [`${title}:`, ...items.map((x) => `- ${x}`)] : []);
+  return [
+    `Goal: ${plan.goal}${plan.complexity ? ` (${plan.complexity})` : ''}`,
+    ...list('Requirements', plan.requirements),
+    ...list('Patterns to mirror', plan.patterns),
+    ...plan.steps.map((s, i) =>
+      `${MARK[s.status]} ${i + 1}. ${s.title}` +
+      [s.files?.length ? ` [${s.files.join(', ')}]` : '', s.risk ? ` (risk: ${s.risk})` : '', s.check ? ` — check: ${s.check}` : ''].join('')
+    ),
+    ...(plan.testing ? [`Testing: ${plan.testing}`] : []),
+    ...list('Risks', plan.risks?.map((r) => `${r.level ? `${r.level.toUpperCase()}: ` : ''}${r.risk} → ${r.mitigation}`)),
+    ...list('Done when', plan.successCriteria),
+  ].join('\n');
 }
 
 export function parsePlan(raw: unknown): Plan | undefined {
   const p = raw as Plan;
   if (!p || typeof p.goal !== 'string' || !Array.isArray(p.steps)) return undefined;
-  const steps = p.steps
-    .filter((s) => s && typeof s.title === 'string' && ['pending', 'in_progress', 'done', 'skipped'].includes(s.status))
-    .slice(0, MAX_PLAN_STEPS)
-    .map((s) => ({ title: s.title.slice(0, 200), status: s.status }));
-  return steps.length ? { goal: p.goal.slice(0, 300), steps } : undefined;
+  const steps = p.steps.filter((s) => s && typeof s.title === 'string' && ['pending', 'in_progress', 'done', 'skipped'].includes(s.status));
+  return steps.length ? planFromArgs({ ...(p as unknown as Record<string, unknown>), steps }) : undefined;
 }

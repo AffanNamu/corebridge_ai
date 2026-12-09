@@ -33,6 +33,8 @@ export interface AgentState {
   ci?: CiContext;
   /** True after a new user message: the next change needs a new or updated plan. */
   planStale?: boolean;
+  /** The scope (plan.ts planScope) of the plan the user approved; a large or high-risk plan waits for this. */
+  approvedScope?: string;
   /** Commits held back by the reviewer since the last successful commit. */
   reviewRejections?: number;
   /** Sandbox jobs this session started (sandbox_result only collects these). */
@@ -70,11 +72,11 @@ export interface PendingConfirmation {
   deferred: { id: string; name: string }[];
 }
 
-/** Set while the run waits for the user to answer an ask_user question. */
+/** Set while the run waits for the user to answer an ask_user question, or to approve a plan (set_plan). */
 export interface PendingQuestion {
   phase: 'awaiting_answer';
   callId: string;
-  name: 'ask_user';
+  name: 'ask_user' | 'set_plan';
   question: string;
   options: { label: string; description?: string }[];
   /** Index into options of the recommended answer. */
@@ -140,7 +142,7 @@ function parseRun(raw: unknown): PendingConfirmation | PendingQuestion | undefin
     if (!Array.isArray(q.done) || !Array.isArray(q.deferred)) return undefined;
     return {
       ...q,
-      name: 'ask_user',
+      name: q.name === 'set_plan' ? 'set_plan' : 'ask_user',
       options: q.options.filter((o) => o && typeof o.label === 'string').slice(0, 4)
         .map((o) => ({ label: o.label.slice(0, 120), ...(typeof o.description === 'string' ? { description: o.description.slice(0, 300) } : {}) })),
       recommended: Number.isInteger(q.recommended) ? q.recommended : undefined,
@@ -172,6 +174,7 @@ export function parseState(raw: unknown): AgentState | string {
     plan: parsePlan(s.plan),
     ci: parseCi(s.ci),
     planStale: s.planStale === true,
+    approvedScope: typeof s.approvedScope === 'string' ? s.approvedScope.slice(0, 20_000) : undefined,
     reviewRejections: Number.isInteger(s.reviewRejections) && (s.reviewRejections as number) >= 0 ? s.reviewRejections : 0,
     sandboxJobs: Array.isArray(s.sandboxJobs) ? s.sandboxJobs.filter((j) => typeof j === 'string').slice(-20) : [],
     testFailures: Number.isInteger(s.testFailures) && (s.testFailures as number) >= 0 ? s.testFailures : 0,

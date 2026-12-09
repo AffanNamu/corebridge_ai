@@ -1099,7 +1099,7 @@ class _PlanCard extends StatelessWidget {
           dense: true,
           leading: Icon(Icons.checklist_rounded, color: AppColors.accentText, size: 20),
           title: Text(
-            'Plan · ${plan.done}/${plan.steps.length} done',
+            'Plan · ${plan.done}/${plan.steps.length} done${plan.complexity != null ? ' · ${plan.complexity}' : ''}',
             style: TextStyle(color: AppColors.textPrimary, fontWeight: FontWeight.w600, fontSize: 14),
           ),
           subtitle: Text(plan.goal, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: AppColors.textMuted, fontSize: 12)),
@@ -1118,18 +1118,50 @@ class _PlanCard extends StatelessWidget {
                     ),
                     const SizedBox(width: 8),
                     Expanded(
-                      child: Text(
-                        step.title,
-                        style: TextStyle(
-                          color: step.status == 'done' ? AppColors.textMuted : AppColors.textPrimary,
-                          decoration: step.status == 'skipped' ? TextDecoration.lineThrough : null,
-                          fontSize: 13,
-                        ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            step.title,
+                            style: TextStyle(
+                              color: step.status == 'done' ? AppColors.textMuted : AppColors.textPrimary,
+                              decoration: step.status == 'skipped' ? TextDecoration.lineThrough : null,
+                              fontSize: 13,
+                            ),
+                          ),
+                          if (step.files.isNotEmpty)
+                            Text(step.files.join(', '), style: TextStyle(color: AppColors.textMuted, fontSize: 11, fontFamily: 'monospace')),
+                        ],
                       ),
                     ),
+                    if (step.risk == 'high' || step.risk == 'medium')
+                      Padding(
+                        padding: const EdgeInsets.only(left: 6),
+                        child: Text(
+                          '${step.risk} risk',
+                          style: TextStyle(color: step.risk == 'high' ? AppColors.error : AppColors.warning, fontSize: 11, fontWeight: FontWeight.w600),
+                        ),
+                      ),
                   ],
                 ),
               ),
+            for (final (title, items) in [
+              ('Requirements', plan.requirements),
+              ('Risks', plan.risks),
+              ('Testing', [if (plan.testing != null) plan.testing!]),
+              ('Done when', plan.successCriteria),
+            ])
+              if (items.isNotEmpty)
+                Padding(
+                  padding: const EdgeInsets.only(top: 8),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(title, style: TextStyle(color: AppColors.textSecondary, fontSize: 12, fontWeight: FontWeight.w600)),
+                      for (final item in items) Text('• $item', style: TextStyle(color: AppColors.textPrimary, fontSize: 12)),
+                    ],
+                  ),
+                ),
           ],
         ),
       ),
