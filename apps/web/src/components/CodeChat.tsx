@@ -1,6 +1,6 @@
 'use client';
 
-import { AlertCircle, CheckCircle2, CircleDashed, GitCommitHorizontal, GitPullRequest, ListChecks, MessageCircleQuestion, SendHorizontal, Sparkles, Square, XCircle } from 'lucide-react';
+import { AlertCircle, CheckCircle2, CircleDashed, FileText, GitCommitHorizontal, GitPullRequest, ListChecks, MessageCircleQuestion, Paperclip, SendHorizontal, Sparkles, Square, X, XCircle } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useAuth } from '@/lib/auth';
 import { type AgentEvent, eventText, getGitHub, loadSession, type Repo, runCode, saveSession, type Session, type Step } from '@/lib/code';
@@ -10,6 +10,7 @@ import { Spinner, stepIcon } from './WorkSteps';
 import { TOOL_LABELS, toolIconKind } from '@/lib/steps';
 import { RepoPicker } from './RepoPicker';
 import { AgentPlanCard, type Plan, planFrom } from './AgentPlanCard';
+import { composeOutgoing, type ImageAttachment, isLongPaste, lineCount, MAX_IMAGES, MAX_MESSAGE_CHARS, PASTED, readAttachment, type TextAttachment } from '@/lib/attachments';
 
 interface Approval { id: string; summary: string; details: string[]; workspace: boolean }
 interface Question { id: string; question: string; options: { label: string; description?: string; recommended: boolean }[]; plan: boolean }
@@ -56,6 +57,9 @@ export function CodeChat({ sessionId, repo, onRepoChange, onSaved }: {
   const [question, setQuestion] = useState<Question | null>(null);
   const [plan, setPlan] = useState<Plan | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [files, setFiles] = useState<TextAttachment[]>([]);
+  const [images, setImages] = useState<ImageAttachment[]>([]);
+  const picker = useRef<HTMLInputElement>(null);
   const abort = useRef<AbortController | null>(null);
   const bottom = useRef<HTMLDivElement>(null);
   const activeRepo = session ? session.repo : repo;
@@ -78,7 +82,11 @@ export function CodeChat({ sessionId, repo, onRepoChange, onSaved }: {
   useEffect(() => { bottom.current?.scrollIntoView({ behavior: 'smooth' }); }, [steps, live, approval, question]);
   useEffect(() => () => abort.current?.abort(), []);
 
-  const run = useCallback(async (opts: { message?: string; continueRun?: boolean; confirm?: Record<string, unknown>; answer?: Record<string, unknown>; note?: string }) => {
+  const run = useCallback(async (opts: {
+    message?: string; continueRun?: boolean; confirm?: Record<string, unknown>; answer?: Record<string, unknown>; note?: string;
+    /** What the user typed (their bubble) and what was attached, when the message carries files or pictures. */
+    typed?: string; summary?: string; images?: { mimeType: string; data: string }[];
+  }) => {
     if (!user || running) return;
     setError(null);
     let github: string | undefined;
@@ -89,13 +97,14 @@ export function CodeChat({ sessionId, repo, onRepoChange, onSaved }: {
     }
     const now = Date.now();
     let s: Session = session ?? {
-      id: '', title: ((opts.message ?? 'Task').split('\n')[0] ?? 'Task').slice(0, 80), repo: activeRepo, status: 'idle', stateJson: null, timeline: [],
+      id: '', title: ((opts.typed || opts.message || 'Task').split('\n')[0] ?? 'Task').slice(0, 80), repo: activeRepo, status: 'idle', stateJson: null, timeline: [],
       workBranch: null, commitCount: 0, pullRequestUrl: null, createdAt: now, updatedAt: now,
     };
     const timeline = [...steps];
     const push = (step: Step) => { timeline.push(step); setSteps([...timeline]); };
-    if (opts.message) push({ kind: 'user', text: opts.message, ok: true, at: now });
+    if (opts.message) push({ kind: 'user', text: opts.typed || opts.summary || opts.message, ...(opts.summary ? { detail: opts.summary } : {}), ok: true, at: now });
     if (opts.note) push({ kind: 'user', text: opts.note, ok: true, at: now });
+    const itemsBefore = timeline.length;
     setApproval(null);
     setQuestion(null);
     setRunning(true);
@@ -108,7 +117,7 @@ export function CodeChat({ sessionId, repo, onRepoChange, onSaved }: {
     try {
       for await (const e of runCode({
         uid: user.uid, repo: s.repo, github, message: opts.message, continueRun: opts.continueRun, confirm: opts.confirm, answer: opts.answer,
-        state: stateJson ? JSON.parse(stateJson) : undefined, signal: ctl.signal,
+        state: stateJson ? JSON.parse(stateJson) : undefined, signal: ctl.signal, images: opts.images,
       })) {
         handle(e);
       }
@@ -116,6 +125,11 @@ export function CodeChat({ sessionId, repo, onRepoChange, onSaved }: {
       if (!ctl.signal.aborted) { status = 'error'; push({ kind: 'error', text: e instanceof Error ? e.message : String(e), ok: false, at: Date.now() }); }
       else status = 'paused';
     } finally {
+      if (opts.message && !ctl.signal.aborted && status !== 'error' && timeline.length === itemsBefore) {
+        // The run ended without a word (e.g. the model never started): say so instead of leaving a lone bubble.
+        status = 'error';
+        push({ kind: 'error', text: "ARO didn't answer this time, and nothing was changed. Send it again, or try later.", ok: false, at: Date.now() });
+      }
       s = { ...s, status, stateJson, timeline, updatedAt: Date.now() };
       try {
         const id = await saveSession(user.uid, s);
@@ -204,10 +218,28 @@ export function CodeChat({ sessionId, repo, onRepoChange, onSaved }: {
   }, [user, running, activeRepo, session, steps, onSaved]);
 
   const send = () => {
-    const t = draft.trim();
-    if (!t || running) return;
+    if (running || (!draft.trim() && !files.length && !images.length)) return;
+    if (images.length && !activeRepo) { setError('Pictures work in a repository task for now. Pick a repository at the top, or describe the picture.'); return; }
+    const out = composeOutgoing(draft, files, images);
+    if (out.text.length > MAX_MESSAGE_CHARS) { setError('That message is too long for one task (about 60k characters at most). Attach only the files that matter.'); return; }
     setDraft('');
-    run({ message: t });
+    setFiles([]);
+    setImages([]);
+    run({ message: out.text, typed: out.typed, summary: out.summary, images: out.images });
+  };
+
+  const attach = async (list: FileList | File[]) => {
+    setError(null);
+    let room = MAX_IMAGES - images.length;
+    for (const file of Array.from(list)) {
+      const got = await readAttachment(file);
+      if ('error' in got) { setError(got.error); continue; }
+      if ('image' in got) {
+        if (room <= 0) { setError(`Attach at most ${MAX_IMAGES} pictures to one message.`); continue; }
+        room--;
+        setImages((xs) => [...xs, got.image]);
+      } else setFiles((xs) => [...xs, got.file]);
+    }
   };
 
   const empty = steps.length === 0 && !running;
@@ -269,14 +301,50 @@ export function CodeChat({ sessionId, repo, onRepoChange, onSaved }: {
         </div>
       </div>
       <form className="border-t border-border p-3" onSubmit={(e) => { e.preventDefault(); send(); }}>
-        <div className="mx-auto flex max-w-3xl items-end gap-2 rounded-3xl border border-border bg-surface p-2">
+        <div className="mx-auto max-w-3xl rounded-3xl border border-border bg-surface p-2">
+          {(images.length > 0 || files.length > 0) && (
+            <div className="flex flex-wrap gap-2 px-1 pb-2">
+              {images.map((img, i) => (
+                <div key={`i${i}`} className="relative h-16 w-16 overflow-hidden rounded-lg border border-border">
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img src={`data:${img.mimeType};base64,${img.data}`} alt={img.name} className="h-full w-full object-cover" />
+                  <button type="button" aria-label={`Remove ${img.name}`} className="absolute right-0.5 top-0.5 rounded-full bg-black/80 p-0.5 text-white"
+                    onClick={() => setImages((xs) => xs.filter((_, j) => j !== i))}><X size={12} aria-hidden /></button>
+                </div>
+              ))}
+              {files.map((f, i) => (
+                <div key={`f${i}`} className="flex max-w-[16rem] items-center gap-2 rounded-xl bg-raised py-1.5 pl-2 pr-1">
+                  <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-button text-on-accent"><FileText size={15} aria-hidden /></span>
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate text-sm font-semibold">{f.name}</span>
+                    <span className="block truncate text-xs text-text-muted">{lineCount(f.text)} {lineCount(f.text) === 1 ? 'line' : 'lines'} · sent with your message</span>
+                  </span>
+                  <button type="button" aria-label={`Remove ${f.name}`} className="rounded-full p-1 text-text-muted hover:bg-surface"
+                    onClick={() => setFiles((xs) => xs.filter((_, j) => j !== i))}><X size={14} aria-hidden /></button>
+                </div>
+              ))}
+            </div>
+          )}
+          <div className="flex items-end gap-2">
+          <input ref={picker} type="file" multiple hidden accept="image/png,image/jpeg,image/webp,image/gif,text/*,.md,.json,.yaml,.yml,.ts,.tsx,.js,.jsx,.py,.dart,.sql,.go,.rs,.kt,.swift,.java,.rb,.php,.sh,.toml,.xml,.c,.cpp,.h,.cs,.css,.html,.log,.csv,.txt"
+            onChange={(e) => { if (e.target.files) void attach(e.target.files); e.target.value = ''; }} />
+          <button type="button" className="btn-ghost h-11 w-11 shrink-0 p-0" aria-label="Attach files or pictures" title="Attach files or pictures"
+            onClick={() => picker.current?.click()}><Paperclip size={18} aria-hidden className="mx-auto" /></button>
           <textarea className="max-h-48 min-h-[44px] flex-1 resize-none bg-transparent px-3 py-2 outline-none" rows={1} value={draft}
             placeholder={activeRepo ? 'Describe the change…' : 'Describe what to make…'}
+            onPaste={(e) => {
+              const pasted = Array.from(e.clipboardData.files);
+              if (pasted.length) { e.preventDefault(); void attach(pasted); return; }
+              const text = e.clipboardData.getData('text');
+              // A long paste becomes a chip, like the chat, instead of filling the box.
+              if (isLongPaste(text)) { e.preventDefault(); setFiles((xs) => [...xs, { name: PASTED, text: text.trim() }]); }
+            }}
             onChange={(e) => setDraft(e.target.value)}
             onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); } }} />
           {running
             ? <button type="button" className="btn-ghost h-11 w-11 p-0" aria-label="Stop" onClick={() => abort.current?.abort()}><Square size={16} aria-hidden className="mx-auto" /></button>
-            : <button className="btn-primary h-11 w-11 p-0" disabled={!draft.trim()} aria-label="Send"><SendHorizontal size={18} aria-hidden className="mx-auto" /></button>}
+            : <button className="btn-primary h-11 w-11 p-0" disabled={!draft.trim() && !files.length && !images.length} aria-label="Send"><SendHorizontal size={18} aria-hidden className="mx-auto" /></button>}
+          </div>
         </div>
       </form>
     </div>
@@ -286,7 +354,14 @@ export function CodeChat({ sessionId, repo, onRepoChange, onSaved }: {
 function StepView({ step: t, running }: { step: Step; running: boolean }) {
   switch (t.kind) {
     case 'user':
-      return <div className="flex justify-end"><div className="max-w-[85%] whitespace-pre-wrap rounded-2xl bg-button px-4 py-3 text-on-accent">{t.text}</div></div>;
+      return (
+        <div className="flex justify-end">
+          <div className="max-w-[85%] whitespace-pre-wrap rounded-2xl bg-button px-4 py-3 text-on-accent">
+            {t.text}
+            {t.detail && t.detail !== t.text && <span className="mt-1.5 flex items-center justify-end gap-1 text-xs opacity-85"><Paperclip size={12} aria-hidden />{t.detail}</span>}
+          </div>
+        </div>
+      );
     case 'text':
       return <div className="flex gap-3"><Sparkles size={18} aria-hidden className="mt-1 shrink-0 text-accent-text" /><div className="min-w-0 flex-1"><Markdown text={t.text} /></div></div>;
     case 'tool': {

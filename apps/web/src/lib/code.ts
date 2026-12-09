@@ -138,6 +138,8 @@ async function mcpServers(uid: string): Promise<Record<string, unknown>[]> {
 export async function* runCode(opts: {
   uid: string; repo: Repo | null; github?: string; message?: string; continueRun?: boolean; state?: unknown;
   confirm?: Record<string, unknown>; answer?: Record<string, unknown>; signal?: AbortSignal;
+  /** Pictures sent with a new message (base64). */
+  images?: { mimeType: string; data: string }[];
 }): AsyncGenerator<AgentEvent> {
   const user = firebase().auth.currentUser;
   if (!user) throw new Error('Sign in first.');
@@ -150,6 +152,7 @@ export async function* runCode(opts: {
     ...(opts.confirm ? { confirm: opts.confirm } : {}),
     ...(opts.answer ? { answer: opts.answer } : {}),
     ...(mcp.length ? { mcp } : {}),
+    ...(opts.images?.length ? { images: opts.images } : {}),
   };
   if (opts.repo) Object.assign(body, { githubToken: opts.github, repo: { owner: opts.repo.owner, name: opts.repo.name }, baseBranch: opts.repo.defaultBranch, pushMode: 'branch' });
   const res = await fetch(`${functionsUrl()}/${opts.repo ? 'aro-agent' : 'aro-studio'}`, {
