@@ -338,7 +338,10 @@ class PendingQuestion {
   final String question;
   final List<({String label, String? description})> options;
   final int? recommended;
-  const PendingQuestion({required this.id, required this.question, required this.options, this.recommended});
+
+  /// True when ARO is asking the user to approve its plan before it changes anything.
+  final bool plan;
+  const PendingQuestion({required this.id, required this.question, required this.options, this.recommended, this.plan = false});
 
   factory PendingQuestion.fromMap(Map<String, dynamic> data, {String idKey = 'id'}) {
     final options = ((data['options'] as List?) ?? const [])
@@ -352,6 +355,7 @@ class PendingQuestion {
       question: data['question'] as String? ?? '',
       options: options,
       recommended: rec != null && rec >= 0 && rec < options.length ? rec : null,
+      plan: data['kind'] == 'plan_approval' || data['name'] == 'set_plan',
     );
   }
 

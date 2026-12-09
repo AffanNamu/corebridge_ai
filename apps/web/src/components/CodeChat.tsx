@@ -1,6 +1,6 @@
 'use client';
 
-import { AlertCircle, CheckCircle2, CircleDashed, GitCommitHorizontal, GitPullRequest, SendHorizontal, Sparkles, Square, XCircle } from 'lucide-react';
+import { AlertCircle, CheckCircle2, CircleDashed, GitCommitHorizontal, GitPullRequest, ListChecks, MessageCircleQuestion, SendHorizontal, Sparkles, Square, XCircle } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useAuth } from '@/lib/auth';
 import { type AgentEvent, eventText, getGitHub, loadSession, type Repo, runCode, saveSession, type Session, type Step } from '@/lib/code';
@@ -9,9 +9,12 @@ import { Markdown } from './Markdown';
 import { Spinner, stepIcon } from './WorkSteps';
 import { TOOL_LABELS, toolIconKind } from '@/lib/steps';
 import { RepoPicker } from './RepoPicker';
+import { AgentPlanCard, type Plan, planFrom } from './AgentPlanCard';
 
 interface Approval { id: string; summary: string; details: string[]; workspace: boolean }
-interface Question { id: string; question: string; options: { label: string; description?: string; recommended: boolean }[] }
+interface Question { id: string; question: string; options: { label: string; description?: string; recommended: boolean }[]; plan: boolean }
+
+const savedPlan = (s: Session): Plan | null => { try { return planFrom(s.stateJson ? JSON.parse(s.stateJson).plan : null); } catch { return null; } };
 
 /** What ARO is waiting for in a saved task (from its checkpoint), so the buttons come back after a reload. */
 function pendingFrom(s: Session): { approval: Approval | null; question: Question | null } {
@@ -30,7 +33,7 @@ function questionFrom(d: Record<string, unknown>, idKey = 'id'): Question {
   const rec = typeof d.recommended === 'number' ? d.recommended : -1;
   const list = opts.map((o, i) => ({ label: String(o.label), description: o.description, recommended: i === rec }));
   list.sort((a, b) => Number(b.recommended) - Number(a.recommended));
-  return { id: String(d[idKey] ?? ''), question: String(d.question ?? ''), options: list };
+  return { id: String(d[idKey] ?? ''), question: String(d.question ?? ''), options: list, plan: d.kind === 'plan_approval' || d.name === 'set_plan' };
 }
 
 const toolName = (n: unknown) => String(n ?? 'tool').replace(/^mcp_/, '').replace(/_/g, ' ');
@@ -51,18 +54,20 @@ export function CodeChat({ sessionId, repo, onRepoChange, onSaved }: {
   const [live, setLive] = useState<string | null>(null);
   const [approval, setApproval] = useState<Approval | null>(null);
   const [question, setQuestion] = useState<Question | null>(null);
+  const [plan, setPlan] = useState<Plan | null>(null);
   const [error, setError] = useState<string | null>(null);
   const abort = useRef<AbortController | null>(null);
   const bottom = useRef<HTMLDivElement>(null);
   const activeRepo = session ? session.repo : repo;
 
   useEffect(() => {
-    if (!sessionId) { setSession(null); setSteps([]); setApproval(null); setQuestion(null); return; }
+    if (!sessionId) { setSession(null); setSteps([]); setApproval(null); setQuestion(null); setPlan(null); return; }
     if (session?.id === sessionId) return;
     loadSession(sessionId).then((s) => {
       if (!s) { setError('This task was not found.'); return; }
       setSession(s);
       setSteps(s.timeline);
+      setPlan(savedPlan(s));
       const p = pendingFrom(s);
       setApproval(p.approval);
       setQuestion(p.question);
@@ -127,6 +132,7 @@ export function CodeChat({ sessionId, repo, onRepoChange, onSaved }: {
       const at = Date.now();
       switch (e.type) {
         case 'status': setLive(eventText(e)); break;
+        case 'plan': { const p = planFrom(e.plan); if (p) setPlan(p); break; }
         case 'tools': {
           const servers = (e.servers as { server: string; ok: boolean }[]) ?? [];
           setLive(servers.length ? `Tools: ${servers.map((x) => x.server + (x.ok ? '' : ' (not reachable)')).join(', ')}` : 'No tools connected');
@@ -182,6 +188,8 @@ export function CodeChat({ sessionId, repo, onRepoChange, onSaved }: {
           const st = e.state as Record<string, unknown> | undefined;
           if (st) {
             stateJson = JSON.stringify(st);
+            const p = planFrom(st.plan);
+            if (p) setPlan(p);
             s = { ...s, workBranch: (st.workBranch as string) ?? s.workBranch, commitCount: (st.commits as unknown[])?.length ?? s.commitCount, pullRequestUrl: ((st.pullRequest as { url?: string })?.url) ?? s.pullRequestUrl };
           }
           break;
@@ -211,6 +219,7 @@ export function CodeChat({ sessionId, repo, onRepoChange, onSaved }: {
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto px-4 py-6">
         <div className="mx-auto max-w-3xl space-y-4">
+          {plan && <div className="sticky top-0 z-10"><AgentPlanCard plan={plan} open={!!question?.plan && !running} /></div>}
           {empty && (
             <div className="py-10 text-center">
               <h1 className="text-2xl font-bold">{activeRepo ? 'What should ARO do in this repository?' : 'What should ARO build?'}</h1>
@@ -236,7 +245,11 @@ export function CodeChat({ sessionId, repo, onRepoChange, onSaved }: {
             </div>
           )}
           {question && !running && (
-            <div className="rounded-card border border-border bg-surface p-4">
+            <div className={`rounded-card border p-4 ${question.plan ? 'border-accent/50 bg-accent/10' : 'border-border bg-surface'}`}>
+              <div className="mb-1 flex items-center gap-2 text-xs font-semibold text-accent-text">
+                {question.plan ? <ListChecks size={16} aria-hidden /> : <MessageCircleQuestion size={16} aria-hidden />}
+                {question.plan ? 'Plan ready: needs your OK (see the plan above)' : 'ARO is asking'}
+              </div>
               <div className="font-semibold">{question.question}</div>
               <div className="mt-3 flex flex-col gap-2">
                 {question.options.map((o) => (
@@ -311,6 +324,7 @@ function StepView({ step: t, running }: { step: Step; running: boolean }) {
     case 'review':
       return <p className={`ml-8 flex items-center gap-2 text-sm ${t.ok ? 'text-text-secondary' : 'text-error'}`}>{t.ok ? <CheckCircle2 size={14} aria-hidden className="text-success" /> : <AlertCircle size={14} aria-hidden />}{t.text}</p>;
     case 'question':
+      return <div className="flex gap-3"><MessageCircleQuestion size={18} aria-hidden className="mt-1 shrink-0 text-accent-text" /><div className="max-w-[85%] rounded-2xl rounded-tl-sm border border-border bg-surface px-4 py-2 text-sm">{t.text}</div></div>;
     case 'confirm':
       return <p className="ml-8 text-sm italic text-text-muted">{t.text}</p>;
     case 'error':

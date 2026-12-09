@@ -121,6 +121,12 @@ void main() {
     expect(session.copyWith(stateJson: '{}').plan, isNull);
   });
 
+  test('a plan approval is told apart from other questions', () {
+    expect(PendingQuestion.fromMap({'id': 'q', 'question': 'Start?', 'options': [], 'kind': 'plan_approval'}).plan, isTrue);
+    expect(PendingQuestion.fromMap({'callId': 'c', 'name': 'set_plan', 'question': 'Start?'}, idKey: 'callId').plan, isTrue);
+    expect(PendingQuestion.fromMap({'id': 'q', 'question': 'Which one?', 'name': 'ask_user'}).plan, isFalse);
+  });
+
   test('AgentPlan reads the detailed planner fields', () {
     final plan = AgentPlan.fromMap({
       'goal': 'Add dark mode',

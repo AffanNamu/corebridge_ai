@@ -558,7 +558,7 @@ class _RepoAgentScreenState extends ConsumerState<RepoAgentScreen> {
       ),
       body: Column(
         children: [
-          if (_plan != null) _PlanCard(plan: _plan!),
+          if (_plan != null) _PlanCard(plan: _plan!, expanded: !_running && ((_question ?? _session?.pendingQuestion)?.plan ?? false)),
           Expanded(
             child: _timeline.isEmpty && _session == null
                 ? _buildIntro()
@@ -881,12 +881,23 @@ class _TimelineTile extends StatelessWidget {
       case 'text':
         return Padding(
           padding: const EdgeInsets.symmetric(vertical: 6),
-          child: MarkdownBody(
-            data: item.text,
-            selectable: true,
-            styleSheet: MarkdownStyleSheet.fromTheme(Theme.of(context)).copyWith(
-              p: TextStyle(color: AppColors.textPrimary, fontSize: 15, height: 1.4),
-            ),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Padding(
+                padding: const EdgeInsets.only(top: 2, right: 8),
+                child: Icon(Icons.auto_awesome_rounded, size: 18, color: AppColors.accentText),
+              ),
+              Expanded(
+                child: MarkdownBody(
+                  data: item.text,
+                  selectable: true,
+                  styleSheet: MarkdownStyleSheet.fromTheme(Theme.of(context)).copyWith(
+                    p: TextStyle(color: AppColors.textPrimary, fontSize: 15, height: 1.4),
+                  ),
+                ),
+              ),
+            ],
           ),
         );
       case 'question':
@@ -897,7 +908,22 @@ class _TimelineTile extends StatelessWidget {
             children: [
               Icon(Icons.help_outline_rounded, size: 18, color: AppColors.accentText),
               const SizedBox(width: 8),
-              Expanded(child: Text('ARO asked: ${item.text}', style: TextStyle(color: AppColors.textPrimary, fontWeight: FontWeight.w600))),
+              Flexible(
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                  decoration: BoxDecoration(
+                    color: AppColors.surfaceRaised,
+                    border: Border.all(color: AppColors.border),
+                    borderRadius: const BorderRadius.only(
+                      topLeft: Radius.circular(4),
+                      topRight: Radius.circular(AppRadii.lg),
+                      bottomLeft: Radius.circular(AppRadii.lg),
+                      bottomRight: Radius.circular(AppRadii.lg),
+                    ),
+                  ),
+                  child: Text(item.text, style: TextStyle(color: AppColors.textPrimary, fontWeight: FontWeight.w600)),
+                ),
+              ),
             ],
           ),
         );
@@ -1075,7 +1101,10 @@ class _ApprovalCard extends StatelessWidget {
 /// The agent's plan, collapsed to one line by default.
 class _PlanCard extends StatelessWidget {
   final AgentPlan plan;
-  const _PlanCard({required this.plan});
+
+  /// Opened while ARO waits for the user to approve the plan.
+  final bool expanded;
+  const _PlanCard({required this.plan, this.expanded = false});
 
   // A getter, so the colours follow the theme.
   static Map<String, (IconData, Color)> get _icons => {
@@ -1096,6 +1125,8 @@ class _PlanCard extends StatelessWidget {
       child: Theme(
         data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
         child: ExpansionTile(
+          key: ValueKey(expanded),
+          initiallyExpanded: expanded,
           dense: true,
           leading: Icon(Icons.checklist_rounded, color: AppColors.accentText, size: 20),
           title: Text(
@@ -1374,7 +1405,7 @@ class _QuestionCard extends StatelessWidget {
       margin: const EdgeInsets.fromLTRB(16, 0, 16, 8),
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
-        color: AppColors.surfaceRaised,
+        color: question.plan ? AppColors.accent.withValues(alpha: 0.10) : AppColors.surfaceRaised,
         borderRadius: BorderRadius.circular(AppRadii.lg),
         border: Border.all(color: AppColors.accent.withValues(alpha: 0.5)),
       ),
@@ -1382,7 +1413,18 @@ class _QuestionCard extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         mainAxisSize: MainAxisSize.min,
         children: [
-          Text('Question', style: TextStyle(color: AppColors.textMuted, fontSize: 12)),
+          Row(
+            children: [
+              Icon(question.plan ? Icons.checklist_rounded : Icons.help_outline_rounded, size: 16, color: AppColors.accentText),
+              const SizedBox(width: 6),
+              Expanded(
+                child: Text(
+                  question.plan ? 'Plan ready: needs your OK (see the plan above)' : 'ARO is asking',
+                  style: TextStyle(color: AppColors.accentText, fontSize: 12, fontWeight: FontWeight.w600),
+                ),
+              ),
+            ],
+          ),
           const SizedBox(height: 4),
           Text(question.question, style: TextStyle(color: AppColors.textPrimary, fontWeight: FontWeight.w600)),
           const SizedBox(height: 10),
