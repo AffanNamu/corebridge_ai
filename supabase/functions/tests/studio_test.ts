@@ -65,7 +65,7 @@ const blenderAnswer = (c: any) => c.tool === 'get_scene_info'
   : { content: [{ type: 'text', text: `ran ${c.args.code.length} characters of Python` }] };
 
 Deno.test('the prompt: tools by server, Blender guidance, and the people rule', () => {
-  const p = systemPrompt([{ name: 'mcp_blender_x', server: 'blender', remoteName: 'execute_blender_code', description: '', inputSchema: {}, readOnly: false }], ['Studio PC']);
+  const p = systemPrompt([{ name: 'mcp_blender_x', server: 'blender', remoteName: 'execute_blender_code', description: '', inputSchema: {}, readOnly: false, cls: 'write' }], ['Studio PC']);
   assertStringIncludes(p, 'blender (execute_blender_code)');
   assertStringIncludes(p, 'execute_blender_code (on the user\'s computer) runs Python');
   assertStringIncludes(systemPrompt([], [], true), 'cloud_blender runs Python');
@@ -121,7 +121,8 @@ Deno.test({ name: 'Blender on the user\'s computer: looks first, asks before cha
   assertStringIncludes(out.find((e) => e.type === 'tool_result').output, 'Scene: Cube, Camera, Light');
   const confirm = out.find((e) => e.type === 'confirm');
   assertEquals([confirm.server, confirm.tool], ['blender', 'execute_blender_code']);
-  assertStringIncludes(confirm.details[0], 'primitive_cube_add');
+  assertEquals(confirm.details[0], 'This may change things in blender.');
+  assertStringIncludes(confirm.details.join('\n'), 'primitive_cube_add');
   assertEquals(out.at(-1).status, 'awaiting_confirmation');
   assertEquals(pc.ran.map((c) => c.tool), ['get_scene_info']);
   let state = out.find((e) => e.type === 'state').state;

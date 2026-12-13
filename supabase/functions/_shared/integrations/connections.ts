@@ -16,15 +16,18 @@ import { type ServiceViewer, SupabaseService } from './service/supabase.ts';
 
 export interface Connection {
   id: string;
-  provider: ProviderId;
-  kind: 'source' | 'deploy' | 'service';
+  /** A platform from the registry, or 'mcp' for a tool server the user connected by address (ARO Connect). */
+  provider: ProviderId | 'mcp';
+  kind: 'source' | 'deploy' | 'service' | 'mcp' | 'api';
   host: string;
-  auth: 'token' | 'oauth';
+  auth: 'token' | 'oauth' | 'header' | 'none';
   login: string;
   scopes: string[];
   status: 'ok' | 'needs_reauth';
   created_at?: string;
   last_used_at?: string | null;
+  last_checked_at?: string | null;
+  last_error?: string | null;
 }
 
 export interface OpenConnection extends Connection {
@@ -44,14 +47,27 @@ export async function saveConnection(
   user: string,
   c: { provider: ProviderId; host: string; auth: 'token' | 'oauth'; login: string; accountId: string; scopes: string[]; credential: string },
 ): Promise<Connection> {
-  const key = await secretKey(env);
-  if (!key) throw new ProviderError("Connections aren't set up on the server yet.", { provider: c.provider, kind: 'unavailable', status: 503 });
   const info = providerInfo(c.provider);
   if (!info) throw new ProviderError('Unknown platform.', { provider: c.provider, kind: 'invalid', status: 400 });
+  return await saveSealedConnection(db, env, user, { ...c, kind: info.kind });
+}
+
+/** Seals and saves any kind of connection (also tool servers, which aren't in the platform registry). */
+export async function saveSealedConnection(
+  db: Db,
+  env: (name: string) => string | undefined,
+  user: string,
+  c: {
+    provider: Connection['provider']; kind: Connection['kind']; host: string; auth: Connection['auth']; login: string; accountId: string;
+    scopes: string[]; credential: string;
+  },
+): Promise<Connection> {
+  const key = await secretKey(env);
+  if (!key) throw new ProviderError("Connections aren't set up on the server yet.", { provider: c.provider, kind: 'unavailable', status: 503 });
   const id = (await db.rpc<string | null>('aro_connection_find', { p_user: user, p_provider: c.provider, p_host: c.host.toLowerCase(), p_account_id: c.accountId })) ??
     crypto.randomUUID();
   const out = await db.rpc<{ connection?: Connection; error?: string }>('aro_connection_save', {
-    p_user: user, p_id: id, p_provider: c.provider, p_kind: info.kind, p_host: c.host, p_auth: c.auth,
+    p_user: user, p_id: id, p_provider: c.provider, p_kind: c.kind, p_host: c.host, p_auth: c.auth,
     p_login: c.login, p_account_id: c.accountId, p_scopes: c.scopes, p_sealed: await seal(key, c.credential, context(id)),
   });
   if (!out?.connection) throw new ProviderError(out?.error ?? "Couldn't save the connection.", { provider: c.provider, kind: 'invalid', status: 400 });
@@ -129,8 +145,10 @@ async function openConnectionRaw(db: Db, env: (name: string) => string | undefin
   return row?.sealed ? (await openAny(env, row.sealed, context(id)))?.plain ?? null : null;
 }
 
-export async function listConnections(db: Db, user: string, kind?: 'source' | 'deploy' | 'service'): Promise<Connection[]> {
-  return (await db.rpc<Connection[]>('aro_connection_list', { p_user: user, p_kind: kind ?? null })) ?? [];
+/** The user's connections of one kind; with no kind, accounts only (tool servers are listed on their own). */
+export async function listConnections(db: Db, user: string, kind?: Connection['kind']): Promise<Connection[]> {
+  const all = (await db.rpc<Connection[]>('aro_connection_list', { p_user: user, p_kind: kind ?? null })) ?? [];
+  return kind ? all : all.filter((c) => c.kind !== 'mcp' && c.kind !== 'api');
 }
 
 /** The code host behind a connection, bound to one repository. `stash` stores snapshots for hosts whose archives

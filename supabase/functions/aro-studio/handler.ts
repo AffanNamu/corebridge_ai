@@ -5,22 +5,26 @@
 //   {
 //     provider, model?, apiKey?,          // which model drives the agent (as in aro-agent)
 //     message?: string, continue?: boolean, state?: WorkspaceState,
-//     mcp?: [{ name, url, headers? }],    // the user's online MCP servers (sent with each request)
+//     mcp?: [{ name, url, headers? }],    // older app versions: MCP servers sent with each request (newer ones keep
+//                                         // them on the server, aro-connect mcp_add)
 //     bridge?: boolean,                   // use the user's computers (default true)
 //     confirm?: { id, approve, always? }  // answer to a `confirm` frame; always = allow that server for this session
 //   }
 //
 // Response: SSE frames `data: {...}`:
 //   status | text | tool {id, name, server, input} | tool_result {id, name, ok, output} | image {tool, url}
-//   | tools {servers: [{server, where, tools, ok, error?}]} | confirm {id, tool, server, summary, details[]}
+//   | tools {servers: [{server, where, tools, ok, held?, error?}]}
+//   | confirm {id, tool, server, summary, details[], cls, always}  (always: whether "allow for this chat" is offered)
 //   | model {title, asset_id, url}  (Cloud Blender saved a GLB to the Library; ARO_CLOUD_BLENDER=on)
 //   | job {engine, plan_id, job_id, title, minutes}  (a 3D animation is rendering in the background)
 //   | error | usage, then `state` (send it back next time) and `done` {status}:
 //   completed | paused | awaiting_confirmation | failed | error.
 //
-// Tools that may change something (no read-only hint) wait for the user's approval, unless the user allowed their
-// server for this session. Tool output is shown to the model as information, never as instructions. Pictures from
-// tools (e.g. Blender's viewport) are saved for the user and shown in the app; they never go to the model.
+// ARO's risk class decides (docs/ARO_CONNECT.md, section 5): reading runs; a change waits for the user's approval unless
+// they allowed that server for this chat; deleting, access, money and code-running tools ask every time. After reading
+// from one online server, a change on another one always asks (what was read might be steering it). Tool output is
+// shown to the model as information, never as instructions. Pictures from tools (e.g. Blender's viewport) are saved for
+// the user and shown in the app.
 
 import { agentEndpoint, type AroResolution, canTryNext, resolveAro } from '../_shared/aro.ts';
 import { BridgeRegistry, BridgeStillRunning, type ToolImage } from '../_shared/bridge.ts';
@@ -34,7 +38,10 @@ import {
   type AgentMessage, type AssistantTurn, chatWithTools, dropImages, seesImages, type ToolCall, type ToolDefinition, type ToolResult, withoutImages,
 } from '../_shared/llm/tool_chat.ts';
 import { type Endpoint, isProviderId, ProviderError } from '../_shared/llm/types.ts';
-import { McpError, McpRegistry, type McpTool, parseMcpServers } from '../_shared/mcp.ts';
+import { McpError, type McpRegistry, type McpTool, parseMcpServers } from '../_shared/mcp.ts';
+import { classLine, decide, mayAllowForChat } from '../_shared/connect/classes.ts';
+import { loadMcp } from '../_shared/connect/mcp_store.ts';
+import type { Resolver } from '../_shared/connect/net.ts';
 import { type StorageApi, storageFromEnv } from '../_shared/storage.ts';
 import { compactTranscript } from '../aro-agent/state.ts';
 import {
@@ -63,6 +70,8 @@ export interface StudioDeps {
   storage?: StorageApi | null;
   /** Waiting between checks on a computer's tool call (tests make it instant). */
   sleep?: (ms: number) => Promise<void>;
+  /** DNS lookups for connected tool servers (tests pass a fake). */
+  resolveDns?: Resolver;
 }
 
 const MAX_STEPS_PER_REQUEST = 25;
@@ -293,6 +302,22 @@ async function runStudioInner(
     await run.checkpoint?.({ ...state, transcript: withoutImages(state.transcript) }, status).catch((e) => console.warn('checkpoint failed', e));
   };
 
+  // Online servers this request has read from: a change on another server after that always asks.
+  const readFrom = new Set<string>();
+  const verdict = (tool: McpTool) => {
+    const online = !run.bridge?.get(tool.name);
+    return decide(tool.cls, 'live', {
+      allowedForChat: state.trusted.includes(tool.server) && mayAllowForChat(tool.cls) && tool.exact !== false,
+      tainted: online && [...readFrom].some((s) => s !== tool.server),
+    });
+  };
+  const confirmFrame = (call: ToolCall, tool: McpTool, summary?: string) => ({
+    type: 'confirm', id: call.id, tool: tool.remoteName, server: tool.server, cls: tool.cls,
+    always: mayAllowForChat(tool.cls) && tool.exact !== false,
+    summary: summary ?? `${tool.server} wants to run ${tool.remoteName}`,
+    details: [classLine(tool.cls, tool.server), ...(tool.reason && tool.cls !== 'write' ? [tool.reason] : []), ...argsPreview(call.args)],
+  });
+
   const execute = async (call: ToolCall): Promise<ToolResult> => {
     const tool = find(call.name);
     send({ type: 'tool', id: call.id, name: call.name, server: tool?.server ?? null, input: clip(argsPreview(call.args, 600).join('\n'), 600) });
@@ -329,6 +354,8 @@ async function runStudioInner(
         const images = run.vision ? picturesForModel(out.images) : undefined;
         result = { id: call.id, name: call.name, content: out.images.length ? `${out.text}\n(${out.images.length} picture(s) shown to the user.)` : out.text, ...(images ? { images } : {}) };
       } else {
+        // Whatever comes back, an answer or an error, is outside text the model reads.
+        readFrom.add(tool.server);
         result = { id: call.id, name: call.name, content: await run.mcp!.call(call.name, call.args) };
       }
     } catch (err) {
@@ -345,12 +372,9 @@ async function runStudioInner(
   const runCalls = async (calls: ToolCall[], done: ToolResult[]): Promise<'ok' | 'awaiting_confirmation'> => {
     for (const [i, call] of calls.entries()) {
       const tool = find(call.name);
-      if (tool && !tool.readOnly && !state.trusted.includes(tool.server)) {
+      if (tool && verdict(tool) !== 'allow') {
         state.run = { phase: 'awaiting_confirmation', calls: calls.slice(i), done };
-        send({
-          type: 'confirm', id: call.id, tool: tool.remoteName, server: tool.server,
-          summary: `${tool.server} wants to run ${tool.remoteName}`, details: argsPreview(call.args),
-        });
+        send(confirmFrame(call, tool));
         return 'awaiting_confirmation';
       }
       done.push(await execute(call));
@@ -363,15 +387,21 @@ async function runStudioInner(
   // 1. An answer to an approval.
   if (state.run) {
     if (!input.confirm || input.confirm.id !== state.run.calls[0].id) {
-      send({ type: 'confirm', id: state.run.calls[0].id, tool: state.run.calls[0].name, server: find(state.run.calls[0].name)?.server ?? null, summary: 'Still waiting for your approval', details: argsPreview(state.run.calls[0].args) });
+      const waiting = state.run.calls[0];
+      const tool = find(waiting.name);
+      send(tool
+        ? confirmFrame(waiting, tool, 'Still waiting for your approval')
+        : { type: 'confirm', id: waiting.id, tool: waiting.name, server: null, summary: 'Still waiting for your approval', details: argsPreview(waiting.args), cls: 'write', always: false });
       return 'awaiting_confirmation';
     }
     const { calls, done } = state.run;
     state.run = undefined;
     const [first, ...rest] = calls;
     if (input.confirm.approve) {
-      const server = find(first.name)?.server;
-      if (input.confirm.always && server && !state.trusted.includes(server) && state.trusted.length < MAX_TRUSTED) {
+      const firstTool = find(first.name);
+      const server = firstTool?.server;
+      // "Allow for this chat" only covers changes; deleting, access, money and code-running tools ask every time.
+      if (input.confirm.always && firstTool && mayAllowForChat(firstTool.cls) && firstTool.exact !== false && server && !state.trusted.includes(server) && state.trusted.length < MAX_TRUSTED) {
         state.trusted.push(server);
         send({ type: 'status', text: `${server} is allowed for the rest of this session.` });
       }
@@ -541,12 +571,14 @@ export async function handleRequest(req: Request, deps: StudioDeps): Promise<Res
       const progress = { modelTurns: 0, tokens: 0 };
       if (aroNotice) send({ type: 'status', text: aroNotice });
       try {
-        const mcp = mcpServers.length ? await McpRegistry.connect(mcpServers, deps.fetchImpl) : undefined;
+        const mcp = await loadMcp({
+          db, env, user: user.uid, legacy: mcpServers, net: { fetchImpl: deps.fetchImpl, resolve: deps.resolveDns }, stored: body.mcp_stored !== false,
+        });
         const bridge = db && body.bridge !== false
           ? await BridgeRegistry.load(db, user.uid, new Set(mcp?.tools.map((t) => t.name) ?? [])).catch(() => undefined)
           : undefined;
         const servers = [
-          ...(mcp?.report.map((r) => ({ server: r.server, where: 'online', ok: r.ok, tools: r.tools ?? 0, error: r.error })) ?? []),
+          ...(mcp?.report.map((r) => ({ server: r.server, where: 'online', ok: r.ok, tools: r.tools ?? 0, held: r.held ?? 0, error: r.error })) ?? []),
           ...(bridge?.bridges.flatMap((b) => [...new Set(b.tools.map((t) => t.server))].map((s) => ({
             server: s, where: b.name, ok: true, tools: bridge.tools.filter((t) => t.server === s).length,
           }))) ?? []),

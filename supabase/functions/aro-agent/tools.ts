@@ -13,6 +13,7 @@ import { type JsonSchema, validate } from '../_shared/schema.ts';
 import { readPage, type WebDeps, webSearch } from '../_shared/web.ts';
 import { DocsError, docsLookupConfigured, lookupDocs } from '../_shared/docs_lookup.ts';
 import { isMcpToolName, type McpRegistry } from '../_shared/mcp.ts';
+import { classLine, decide } from '../_shared/connect/classes.ts';
 import { SERVICE_CHANGING_TOOLS, type ServiceTools } from '../_shared/integrations/service/tools.ts';
 import { checkConnection, CONNECT_TOOL, type ConnectEvent } from '../_shared/integrations/connect_check.ts';
 import type { Db } from '../_shared/db.ts';
@@ -452,14 +453,13 @@ export class ToolRunner {
   check(call: ToolCall): ToolResult | null {
     const mcpTool = isMcpToolName(call.name) ? this.mcp?.get(call.name) : undefined;
     if (mcpTool) {
-      // Servers send any JSON Schema: check the shape and the required fields; the server checks the rest.
+      // Checked against the schema as ARO converted it (section 6 of docs/ARO_CONNECT.md); the server checks the rest.
       if ('_invalid_json' in call.args) {
         return { id: call.id, name: call.name, content: 'The arguments were not valid JSON. Send a JSON object.', isError: true, invalid: true };
       }
-      const required = Array.isArray(mcpTool.inputSchema.required) ? (mcpTool.inputSchema.required as string[]) : [];
-      const missing = required.filter((k) => call.args[k] === undefined || call.args[k] === null);
-      return missing.length
-        ? { id: call.id, name: call.name, isError: true, invalid: true, content: `Missing ${missing.join(', ')} for ${call.name}, so it was not run.` }
+      const problems = this.mcp!.check(call.name, call.args);
+      return problems.length
+        ? { id: call.id, name: call.name, isError: true, invalid: true, content: `Invalid arguments for ${call.name}, so it was not run:\n- ${problems.join('\n- ')}\nFix them and call it again.` }
         : null;
     }
     const def = TOOLS_BY_NAME.get(call.name) ?? this.services?.definition(call.name) ?? (this.accounts && call.name === CONNECT_TOOL.name ? CONNECT_TOOL : undefined);
@@ -490,12 +490,14 @@ export class ToolRunner {
    */
   needsConfirmation(call: ToolCall): Confirmation | null {
     const mcpTool = isMcpToolName(call.name) ? this.mcp?.get(call.name) : undefined;
-    if (mcpTool && !mcpTool.readOnly) {
+    // ARO's class decides (docs/ARO_CONNECT.md, section 5): only reading runs without asking.
+    if (mcpTool && decide(mcpTool.cls, 'live') !== 'allow') {
       const args = JSON.stringify(call.args);
       return {
         summary: `Use "${mcpTool.remoteName}" on ${mcpTool.server}`,
         details: [
-          `This connected tool doesn't say it only reads, so it may change things in ${mcpTool.server}.`,
+          classLine(mcpTool.cls, mcpTool.server),
+          ...(mcpTool.reason && mcpTool.cls !== 'write' ? [mcpTool.reason] : []),
           `With: ${args.length > 600 ? `${args.slice(0, 600)}…` : args}`,
         ],
       };

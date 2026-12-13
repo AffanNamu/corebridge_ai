@@ -8,6 +8,7 @@
 import type { Db } from './db.ts';
 import type { ToolDefinition } from './llm/tool_chat.ts';
 import { McpError, type McpTool, resultText } from './mcp.ts';
+import { cleanText } from './connect/firewall.ts';
 
 export const BRIDGE_TOKEN = /^arob_[a-z2-7]{40}$/;
 const CODE_ALPHABET = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ';
@@ -152,8 +153,9 @@ export class BridgeRegistry {
         reg.where.set(name, { bridge: b.id, server: t.server, remote: t.name });
         reg.tools.push({
           name, server: t.server, remoteName: t.name,
-          description: `[${t.server}, on ${b.name}] ${t.description || t.name}`,
-          inputSchema: t.inputSchema, readOnly: t.readOnly,
+          description: `[${t.server}, on ${b.name}] ${cleanText(t.description) || t.name}`,
+          // Servers on the user's own computer, set up by them: "read-only" comes from their own bridge settings.
+          inputSchema: t.inputSchema, readOnly: t.readOnly, cls: t.readOnly ? 'read' : 'write', exact: true,
         });
       }
     }

@@ -26,11 +26,27 @@
 //                                                repositories and to allow ARO, then comes back to /github/callback)
 //   github_call { id, method, path, body? }    → { status, data } a short list of GitHub calls the app makes for the user
 //                                                (repositories, branches, @aro issues and comments, the @aro workflow file)
+//
+// Tool servers (MCP, docs/ARO_CONNECT.md): kept here like accounts, address and headers sealed; tools pinned.
+//   list { kind: 'mcp' }                       → { connections }
+//   mcp_probe { server: {name, url, headers} } → { server, protocol, tools: [{ op, def_hash, cls, proposed, definition }] }
+//                                                nothing saved: what ARO found and what it proposes for each tool
+//   mcp_add { server, ops? }                   → { connection, ops, stale }  saves it; ops: the user's choices
+//                                                [{ op, def_hash, enabled, cls }] (without them, ARO's proposals)
+//   mcp_tools { id }                           → { connection, ops, error? }  reads the server's tools again; new and
+//                                                changed tools wait for review
+//   mcp_review { id, ops }                     → { ops, stale }  the user's choices; a choice for a version that changed
+//                                                since it was loaded is not applied (stale)
+//   test { id } on a tool server               → like mcp_tools
 
 import type { Db } from '../_shared/db.ts';
 import { dbFromEnv } from '../_shared/db.ts';
 import type { VerifiedUser } from '../_shared/firebase-auth.ts';
 import { CORS_HEADERS, errorResponse, jsonResponse } from '../_shared/http.ts';
+import {
+  listMcpConnections, parseChoices, probeServer, proposalOut, refreshMcpServer, reviewOps, saveMcpServer,
+} from '../_shared/connect/mcp_store.ts';
+import { McpError, parseMcpServer, serverSecrets } from '../_shared/mcp.ts';
 import {
   accountFor, hostProblem, isConnectionId, listConnections, openConnection, resolvesPublic, saveConnection, serviceAccountFor, sourceFor,
 } from '../_shared/integrations/connections.ts';
@@ -117,12 +133,48 @@ export async function handleRequest(req: Request, deps: ConnectDeps): Promise<Re
     return await openConnection(db, env, uid, id, fetchImpl);
   };
   let secret: string | undefined;
+  let secrets: string[] = [];
+  const net = { fetchImpl, resolve: deps.resolveDns };
 
   try {
     switch (body?.action) {
       case 'list': {
+        if (body.kind === 'mcp') return jsonResponse({ connections: await listMcpConnections(db, uid) });
         const kind = body.kind === 'source' || body.kind === 'deploy' || body.kind === 'service' ? body.kind : undefined;
         return jsonResponse({ connections: await listConnections(db, uid, kind) });
+      }
+
+      case 'mcp_probe': {
+        const config = parseMcpServer(body.server);
+        if (typeof config === 'string') return errorResponse(config, 400);
+        secrets = serverSecrets(config);
+        try {
+          const { client, tools } = await probeServer(config, net);
+          return jsonResponse({ server: client.serverInfo, protocol: client.protocol, tools: tools.map(proposalOut) });
+        } catch (err) {
+          return errorResponse(redact(err instanceof McpError ? err.message : "Couldn't connect to that tool server.", secrets), 502);
+        }
+      }
+
+      case 'mcp_add': {
+        const config = parseMcpServer(body.server);
+        if (typeof config === 'string') return errorResponse(config, 400);
+        secrets = serverSecrets(config);
+        const choices = body.ops === undefined ? 'proposed' as const : parseChoices(body.ops);
+        if (typeof choices === 'string' && choices !== 'proposed') return errorResponse(choices, 400);
+        return jsonResponse(await saveMcpServer(db, env, uid, body.server, choices, net));
+      }
+
+      case 'mcp_tools': {
+        if (!isConnectionId(body.id)) return errorResponse('Invalid id.', 400);
+        return jsonResponse(await refreshMcpServer(db, env, uid, body.id, net));
+      }
+
+      case 'mcp_review': {
+        if (!isConnectionId(body.id)) return errorResponse('Invalid id.', 400);
+        const choices = parseChoices(body.ops);
+        if (typeof choices === 'string') return errorResponse(choices, 400);
+        return jsonResponse(await reviewOps(db, uid, body.id, choices));
       }
 
       case 'connect': {
@@ -192,6 +244,7 @@ export async function handleRequest(req: Request, deps: ConnectDeps): Promise<Re
         const conn = await open(body.id);
         if (!conn) return errorResponse('Connection not found.', 404);
         secret = conn.credential;
+        if (conn.kind === 'mcp') return jsonResponse(await refreshMcpServer(db, env, uid, conn.id, net));
         try {
           const viewer = conn.kind === 'service'
             ? await serviceAccountFor(conn.provider, conn.credential, fetchImpl).viewer()
@@ -335,9 +388,9 @@ export async function handleRequest(req: Request, deps: ConnectDeps): Promise<Re
   } catch (err) {
     if (err instanceof ProviderError) {
       const status = err.kind === 'unsupported' ? 501 : err.kind === 'not_found' ? 404 : err.kind === 'forbidden' ? 403 : err.kind === 'unavailable' ? (err.status === 503 ? 503 : 502) : 400;
-      return errorResponse(redact(err.message, [secret]) + (err.fix ? ` ${err.fix}` : ''), status);
+      return errorResponse(redact(err.message, [secret, ...secrets]) + (err.fix ? ` ${err.fix}` : ''), status);
     }
-    console.error('aro-connect failed:', redact(err instanceof Error ? err.message : String(err), [secret]));
+    console.error('aro-connect failed:', redact(err instanceof Error ? err.message : String(err), [secret, ...secrets]));
     return errorResponse('Something went wrong. Try again.', 500);
   }
 }

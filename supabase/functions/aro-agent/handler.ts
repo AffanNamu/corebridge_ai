@@ -58,7 +58,9 @@ import { type SandboxDeps, sandboxConfigured } from '../_shared/sandbox.ts';
 import { APPROVE, approvalQuestion, CHANGING_TOOLS, planFromArgs, fallbackPlan, formatPlan, MAX_PLAN_REFUSALS, needsApproval, planScope } from './plan.ts';
 import { screenshotSaver, type ScreenshotSaver } from '../_shared/screenshots.ts';
 import { type StorageApi, storageFromEnv } from '../_shared/storage.ts';
-import { McpRegistry, type McpTool, parseMcpServers } from '../_shared/mcp.ts';
+import { type McpRegistry, type McpTool, parseMcpServers } from '../_shared/mcp.ts';
+import { loadMcp, reportLine } from '../_shared/connect/mcp_store.ts';
+import type { Resolver } from '../_shared/connect/net.ts';
 import { ServiceTools } from '../_shared/integrations/service/tools.ts';
 import { type Expert, expertsBlock, expertsFor, reviewBlock, reviewExperts, sessionPaths } from '../_shared/experts.ts';
 import { matchSkills, type Skill, skillByName, skillsBlock } from '../_shared/skills/index.ts';
@@ -97,6 +99,8 @@ export interface AgentDeps {
   wrapSource?: (source: SourceProvider) => SourceProvider;
   /** Builds the repository access itself (a background build on a host other than GitHub, from its sealed key). */
   makeSource?: (owner: string, name: string, stash: ReturnType<typeof storageStash>) => SourceProvider;
+  /** DNS lookups for connected tool servers (tests pass a fake). */
+  resolveDns?: Resolver;
 }
 
 /** Tools that only make sense when the connection can do something: hidden from the model when it can't. */
@@ -398,7 +402,7 @@ export async function handleRequest(req: Request, deps: AgentDeps): Promise<Resp
       }
     }
   }
-  // The user's own MCP tool servers, sent with each request (ARO doesn't store them).
+  // Tool servers sent with the request by older app versions; newer ones keep them on the server (loaded below).
   const mcpServers = parseMcpServers(body.mcp);
   if (typeof mcpServers === 'string') return errorResponse(mcpServers, 400);
 
@@ -548,12 +552,14 @@ export async function handleRequest(req: Request, deps: AgentDeps): Promise<Resp
           status: (text) => send({ type: 'status', text }),
         })
         : undefined;
-      let mcp: McpRegistry | undefined;
-      if (mcpServers.length) {
-        mcp = await McpRegistry.connect(mcpServers, deps.fetchImpl);
-        for (const r of mcp.report) {
-          send({ type: 'status', text: r.ok ? `Connected ${r.server} (${r.tools} tool${r.tools === 1 ? '' : 's'}).` : `Couldn't connect ${r.server}: ${r.error}` });
-        }
+      // The user's tool servers: live sessions only (GitHub mode and background builds never get them).
+      const mcp: McpRegistry | undefined = await loadMcp({
+        db, env, user: user.uid, legacy: state?.ci || agentState.ci ? [] : mcpServers,
+        net: { fetchImpl: deps.fetchImpl, resolve: deps.resolveDns },
+        stored: !deps.wrapSource && !agentState.ci && body.mcp_stored !== false,
+      });
+      if (mcp) {
+        for (const r of mcp.report) send({ type: 'status', text: reportLine(r) });
         send({ type: 'mcp', servers: mcp.report });
       }
       try {
