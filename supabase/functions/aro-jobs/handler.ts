@@ -34,6 +34,7 @@ import { dbFromEnv } from '../_shared/db.ts';
 import type { VerifiedUser } from '../_shared/firebase-auth.ts';
 import { CORS_HEADERS, errorResponse, jsonResponse } from '../_shared/http.ts';
 import { type JobContext, type JobEngine, LIVE_ENGINES } from './engines.ts';
+import { BENCH_ENGINE_ID } from './bench_engine.ts';
 import { runJobs } from './runner.ts';
 import { remakeJob } from './video_engine.ts';
 import { model3dFromEnv } from './model3d_engine.ts';
@@ -172,7 +173,11 @@ export async function handleRequest(req: Request, deps: JobsDeps): Promise<Respo
   try {
     switch (body?.action) {
       case 'engines':
-        return jsonResponse({ engines: await db.rpc('aro_engine_list', {}) });
+        {
+          // Admin tools (the model test bench) are listed for the admin only.
+          const all = (await db.rpc<any[]>('aro_engine_list', {})) ?? [];
+          return jsonResponse({ engines: isAdmin(uid, env) ? all : all.filter((e) => e?.studio !== 'admin') });
+        }
 
       case 'plan_get': {
         const plan = await db.rpc<any>('aro_job_plan_get', { p_user: uid, p_plan: uuid(body.plan_id, 'plan id') });
@@ -209,6 +214,7 @@ export async function handleRequest(req: Request, deps: JobsDeps): Promise<Respo
       case 'job_submit': {
         const engine = engines[String(body.engine ?? '')];
         if (!engine) throw new BadRequest('That kind of job is not available.');
+        if (engine.id === BENCH_ENGINE_ID && !isAdmin(uid, env)) return errorResponse('Only the ARO admin can run model tests.', 403);
         const input = body.input && typeof body.input === 'object' && !Array.isArray(body.input) ? body.input : {};
         if (JSON.stringify(input).length > 20_000) throw new BadRequest('The request is too long.');
         const problem = engine.validate(input);

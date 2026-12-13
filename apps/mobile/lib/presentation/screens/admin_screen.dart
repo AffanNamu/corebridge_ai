@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/di/providers.dart';
 import '../../core/theme/app_theme.dart';
+import 'admin_model_tests.dart';
 
 /// Admin dashboard: model availability, plans and limits, pricing, user
 /// grants, usage and the model comparison. Every change is checked and
@@ -58,13 +59,13 @@ class _AdminScreenState extends ConsumerState<AdminScreen> {
   @override
   Widget build(BuildContext context) {
     return DefaultTabController(
-      length: 5,
+      length: 6,
       child: Scaffold(
         appBar: AppBar(
           title: const Text('Admin'),
           bottom: const TabBar(
             isScrollable: true,
-            tabs: [Tab(text: 'Models'), Tab(text: 'Plans'), Tab(text: 'Users'), Tab(text: 'Usage'), Tab(text: 'Evaluations')],
+            tabs: [Tab(text: 'Models'), Tab(text: 'Plans'), Tab(text: 'Users'), Tab(text: 'Usage'), Tab(text: 'Evaluations'), Tab(text: 'Model tests')],
           ),
         ),
         body: _error != null
@@ -78,6 +79,7 @@ class _AdminScreenState extends ConsumerState<AdminScreen> {
                       _UsersTab(config: _config!, call: _call),
                       _UsageTab(call: _call),
                       _EvaluationsTab(call: _call),
+                      const ModelTestsTab(),
                     ],
                   ),
       ),

@@ -77,6 +77,8 @@ export interface AgentDeps {
   now?: () => number;
   /** Entitlements database. Undefined = from env; null = not configured. */
   db?: Db | null;
+  /** Fixed model endpoints, used instead of the request's provider (the model test bench, aro-jobs/bench_engine.ts). */
+  endpoints?: Endpoint[];
 }
 
 const MAX_STEPS_PER_REQUEST = 25;
@@ -239,7 +241,9 @@ export async function handleRequest(req: Request, deps: AgentDeps): Promise<Resp
   let aro: AroResolution | undefined;
   let aroNotice: string | undefined;
   try {
-    if (body.provider === 'aro') {
+    if (deps.endpoints?.length) {
+      endpoints = deps.endpoints;
+    } else if (body.provider === 'aro') {
       // The agent runs on ARO 1.5 with its coding capability; if the user's plan
       // doesn't include that, ARO 1.5's general capability does the work and the
       // app says why. One request per run.

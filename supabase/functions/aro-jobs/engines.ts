@@ -15,6 +15,7 @@ import { videoMotion } from './video_engine.ts';
 import { animationBlender } from './animation_engine.ts';
 import { showcaseFilm } from './showcase_engine.ts';
 import { type Model3dDeps, model3dFromImage } from './model3d_engine.ts';
+import { benchModels } from './bench_engine.ts';
 
 export type JobState = 'planning' | 'running' | 'processing' | 'reviewing';
 
@@ -358,4 +359,6 @@ export const LIVE_ENGINES: Record<string, JobEngine> = {
   [animationBlender.id]: animationBlender,
   [showcaseFilm.id]: showcaseFilm,
   [model3dFromImage.id]: model3dFromImage,
+  // Admin only (aro-jobs/handler.ts): the model test bench.
+  'bench.models': benchModels(),
 };
