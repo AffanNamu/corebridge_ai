@@ -29,7 +29,10 @@ class RepoAgentScreen extends ConsumerStatefulWidget {
   /// A past task to reopen (from History).
   final AgentSession? initialSession;
 
-  const RepoAgentScreen({super.key, required this.repo, this.initialSession});
+  /// The repository was just created in ARO: the first message is a project to build from scratch.
+  final bool newProject;
+
+  const RepoAgentScreen({super.key, required this.repo, this.initialSession, this.newProject = false});
 
   /// Opens [session] from History: the repo is rebuilt from what the session saved.
   factory RepoAgentScreen.forSession(AgentSession session, {Key? key}) => RepoAgentScreen(
@@ -310,6 +313,7 @@ class _RepoAgentScreenState extends ConsumerState<RepoAgentScreen> {
             confirm: confirm,
             answer: answer,
             spec: message != null ? _specMode : null,
+            newProject: widget.newProject && stateJson == null,
             mcp: mcp,
             images: outgoing?.imagePayload ?? const [],
             state: stateJson == null ? null : jsonDecode(stateJson) as Map<String, dynamic>,
@@ -778,7 +782,7 @@ class _RepoAgentScreenState extends ConsumerState<RepoAgentScreen> {
                     : (_question ?? _session?.pendingQuestion) != null
                         ? 'Or type your own answer…'
                         : _session == null
-                            ? 'Describe the task…'
+                            ? (widget.newProject ? 'Describe what to build: features, who it\'s for, any tech you want…' : 'Describe the task…')
                             : 'Ask for a follow-up change…',
                 border: InputBorder.none,
                 enabledBorder: InputBorder.none,

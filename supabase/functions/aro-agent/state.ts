@@ -29,6 +29,8 @@ export interface AgentState {
   plan?: Plan;
   /** Spec mode: write and agree a spec before planning, then check the result against it. */
   specMode?: boolean;
+  /** A project built from scratch (a repository ARO just created, or an empty one): plan in README.md and PLAN.md first. */
+  newProject?: boolean;
   /** GitHub mode: started from an @aro comment on an issue or pull request (no one approves live). */
   ci?: CiContext;
   /** True after a new user message: the next change needs a new or updated plan. */

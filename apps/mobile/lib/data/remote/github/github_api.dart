@@ -71,6 +71,42 @@ class GitHubApi {
     return repos;
   }
 
+  /// Creates a repository in the token owner's account, with a README so it has a first commit and a branch.
+  /// Fine-grained tokens need "All repositories" access and Administration → Read and write.
+  Future<GitHubRepo> createRepo(String token, {required String name, String? description, bool isPrivate = true}) async {
+    try {
+      final data = await _send(token, 'POST', '/user/repos', {
+        'name': name,
+        if (description != null && description.trim().isNotEmpty) 'description': description.trim(),
+        'private': isPrivate,
+        'auto_init': true,
+      }) as Map<String, dynamic>;
+      return GitHubRepo.fromApi(data);
+    } on GitHubApiException catch (e) {
+      if (e.statusCode == 403 || e.statusCode == 404) {
+        throw const GitHubApiException(403, createRepoPermissionHelp);
+      }
+      if (e.statusCode == 422 && e.message.toLowerCase().contains('already exists')) {
+        throw GitHubApiException(422, 'You already have a repository called $name. Pick another name.');
+      }
+      rethrow;
+    }
+  }
+
+  static const createRepoPermissionHelp = "Your GitHub token can't create repositories. On GitHub, edit the token: "
+      'Repository access → All repositories, and Permissions → Administration → Read and write '
+      '(keep Contents and Pull requests → Read and write). Then try again.';
+
+  /// A repository name GitHub accepts, or a message saying what to fix.
+  static String? repoNameProblem(String name) {
+    final n = name.trim();
+    if (n.isEmpty) return 'Give the repository a name.';
+    if (n.length > 100) return 'Use at most 100 characters.';
+    if (!RegExp(r'^[A-Za-z0-9._-]+$').hasMatch(n)) return 'Use only letters, numbers, dots, dashes and underscores (no spaces).';
+    if (n == '.' || n == '..' || n.toLowerCase().endsWith('.git')) return "That name isn't allowed on GitHub.";
+    return null;
+  }
+
   Future<List<String>> listBranches(String token, String owner, String repo) async {
     final data = await _get(token, '/repos/$owner/$repo/branches?per_page=100') as List<dynamic>;
     return data.map((b) => (b as Map<String, dynamic>)['name'] as String).toList();

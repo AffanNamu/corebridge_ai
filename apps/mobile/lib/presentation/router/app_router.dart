@@ -9,6 +9,7 @@ import '../screens/auth_screen.dart';
 import '../screens/chat_screen.dart';
 import '../screens/code_screen.dart';
 import '../screens/repo_agent_screen.dart';
+import '../widgets/repo_picker.dart';
 import '../../domain/entities/agent_session.dart';
 import '../../domain/entities/github_repo.dart';
 import '../screens/files_screen.dart';
@@ -87,6 +88,7 @@ final routerProvider = Provider<GoRouter>((ref) {
             builder: (context, state) {
               final repo = state.extra;
               if (repo is AgentSession) return RepoAgentScreen.forSession(repo);
+              if (repo is NewProjectRepo) return RepoAgentScreen(repo: repo.repo, newProject: true);
               return repo is GitHubRepo ? RepoAgentScreen(repo: repo) : const CodeScreen();
             },
           ),

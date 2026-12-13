@@ -254,6 +254,7 @@ class _ConnectGitHubCardState extends State<_ConnectGitHubCard> {
       'Repository access: choose the repos ARO may work on.',
       'Permissions: Contents → Read and write, Pull requests → Read and write. Optional: Actions → Read (lets ARO see CI results); '
       'Issues → Read and write and Workflows → Read and write (for background tasks).',
+      'To let ARO create new repositories for you: Repository access → All repositories, and Administration → Read and write.',
       'Generate the token, copy it, and paste it here.',
     ];
     return ListView(

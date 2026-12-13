@@ -4,7 +4,7 @@
 import { assert, assertEquals, assertStringIncludes } from 'jsr:@std/assert@1';
 import { handleRequest } from '../aro-agent/handler.ts';
 import { emptyRepo, filesAt } from '../_shared/fake_github.ts';
-import { base, events, githubFetch, PLAN, request, scriptedModel, verify } from './agent_harness.ts';
+import { base, events, fakeRepo, githubFetch, PLAN, request, scriptedModel, verify } from './agent_harness.ts';
 
 Deno.test('ARO Code builds in an empty repository: a first commit on main, then its work on a branch', async () => {
   const repo = emptyRepo();
@@ -27,6 +27,19 @@ Deno.test('ARO Code builds in an empty repository: a first commit on main, then 
   assertStringIncludes(filesAt(repo, commit.branch)['index.html'], '<h1>Hello</h1>');
   assertEquals(filesAt(repo, commit.branch)['README.md'], '# app\n');
   assertEquals(out.at(-1), { type: 'done', status: 'completed' });
+  // An empty repository is a new project: README.md and PLAN.md come first.
+  assertStringIncludes(model.seen[0].messages[0].content, 'NEW PROJECT');
+});
+
+Deno.test('a repository the app just created is a new project; an ordinary task is not', async () => {
+  const fresh = fakeRepo({ 'README.md': '# shop\n' });
+  const model = scriptedModel([{ text: 'Planning.' }]);
+  await events(await handleRequest(request({ ...base, message: 'Build an online shop', newProject: true }), { verify, fetchImpl: githubFetch(fresh, model.handler) }));
+  assertStringIncludes(model.seen[0].messages[0].content, 'PLAN.md');
+
+  const other = scriptedModel([{ text: 'Done.' }]);
+  await events(await handleRequest(request({ ...base, message: 'Fix the footer' }), { verify, fetchImpl: githubFetch(fakeRepo({ 'a.txt': 'x' }), other.handler) }));
+  assert(!String(other.seen[0].messages[0].content).includes('NEW PROJECT'));
 });
 
 Deno.test('a repository that already has commits is left alone', async () => {

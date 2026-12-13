@@ -1,9 +1,9 @@
 'use client';
 
-import { Check, ChevronDown, FolderGit2, FolderX, Globe, Lock, Search, X } from 'lucide-react';
+import { Check, ChevronDown, FolderGit2, FolderX, Globe, Lock, PlusCircle, Search, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { useAuth } from '@/lib/auth';
-import { connectGitHub, disconnectGitHub, getGitHub, listRepos, type Repo, repoName } from '@/lib/code';
+import { connectGitHub, createRepo, disconnectGitHub, getGitHub, listRepos, type Repo, repoName } from '@/lib/code';
 
 /** The repository a code chat works in, at the top of the chat like the model picker. Choosing another one (or none)
  *  calls onChange; while ARO works it is disabled. */
@@ -34,6 +34,10 @@ function RepoDialog({ current, onClose, onPick }: { current: Repo | null; onClos
   const [query, setQuery] = useState('');
   const [token, setToken] = useState('');
   const [busy, setBusy] = useState(false);
+  const [creating, setCreating] = useState(false);
+  const [newName, setNewName] = useState('');
+  const [newDescription, setNewDescription] = useState('');
+  const [newPrivate, setNewPrivate] = useState(true);
 
   const load = async () => {
     if (!user) return;
@@ -59,6 +63,21 @@ function RepoDialog({ current, onClose, onPick }: { current: Repo | null; onClos
       setToken('');
       setRepos(null);
       await load();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const create = async () => {
+    if (!user) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const gh = await getGitHub(user.uid);
+      if (!gh) throw new Error('Connect GitHub first.');
+      onPick(await createRepo(gh.token, { name: newName, description: newDescription, private: newPrivate }));
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
@@ -92,15 +111,38 @@ function RepoDialog({ current, onClose, onPick }: { current: Repo | null; onClos
               <li>On GitHub, <a className="text-accent-text underline" href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noreferrer">create a fine-grained token</a>.</li>
               <li>Repository access: the repositories ARO may work on.</li>
               <li>Permissions: Contents and Pull requests, Read and write.</li>
+              <li>To let ARO create new repositories for you: All repositories, and Administration, Read and write.</li>
             </ol>
             <input className="input w-full" type="password" placeholder="Paste your token (github_pat_…)" value={token} onChange={(e) => setToken(e.target.value)} />
             <button className="btn-primary w-full" disabled={busy || !token.trim()} onClick={connect}>{busy ? 'Connecting…' : 'Connect GitHub'}</button>
             <p className="text-xs text-text-muted">The token is kept in your private profile and only sent to GitHub through ARO&apos;s agent. Revoke it on GitHub at any time.</p>
           </div>
         )}
+        {login && !creating && (
+          <button className={row(false)} onClick={() => { setCreating(true); setError(null); }}>
+            <PlusCircle size={18} aria-hidden className="text-accent-text" />
+            <span className="flex-1"><span className="block font-semibold">New repository</span><span className="block text-xs text-text-muted">ARO creates it on your GitHub and builds your idea from scratch</span></span>
+          </button>
+        )}
+        {login && creating && (
+          <form className="space-y-2 rounded-xl border border-border p-3 text-sm" onSubmit={(e) => { e.preventDefault(); create(); }}>
+            <p className="font-semibold">New repository</p>
+            <input className="input w-full" autoFocus placeholder="Name, e.g. my-new-app" aria-label="Repository name" value={newName} onChange={(e) => setNewName(e.target.value)} />
+            <input className="input w-full" placeholder="Short description (optional)" aria-label="Description" value={newDescription} onChange={(e) => setNewDescription(e.target.value)} />
+            <label className="flex items-center gap-2 text-text-secondary">
+              <input type="checkbox" checked={newPrivate} onChange={(e) => setNewPrivate(e.target.checked)} />
+              Private {newPrivate ? '(only you and people you invite can see it)' : '(anyone on the internet can see it)'}
+            </label>
+            <p className="text-xs text-text-muted">Next, describe what you want built. ARO writes README.md and PLAN.md first, then builds it step by step.</p>
+            <div className="flex gap-2">
+              <button type="button" className="btn-ghost flex-1" disabled={busy} onClick={() => setCreating(false)}>Cancel</button>
+              <button type="submit" className="btn-primary flex-1" disabled={busy || !newName.trim()}>{busy ? 'Creating…' : 'Create'}</button>
+            </div>
+          </form>
+        )}
         {login && (
           <>
-            <label className="relative mb-2 block">
+            <label className="relative mb-2 mt-2 block">
               <Search size={16} aria-hidden className="absolute left-3 top-1/2 -translate-y-1/2 text-text-muted" />
               <input className="input w-full pl-9" placeholder="Search repositories" value={query} onChange={(e) => setQuery(e.target.value)} />
             </label>

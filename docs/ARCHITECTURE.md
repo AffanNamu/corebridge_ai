@@ -66,6 +66,8 @@ The default catalogue and plans come from `models/catalog.json` and `models/plan
 
 **Connecting.** The user connects a fine-grained personal access token (Contents and Pull requests: read and write). Everything runs with that token, so the agent can't reach anything the user can't.
 
+**New projects.** From the repository picker (app and web), **New repository** creates a repository in the user's own GitHub account with that same token (`POST /user/repos`, with a README so it has a first commit). This needs the token to have *All repositories* access and *Administration: read and write*; without it the user is told exactly what to change. The first message in the new repository is sent with `newProject: true`, and ARO then plans before coding: README.md and PLAN.md (goal, features, technology choices, folder structure, numbered phases and how each is checked) are committed first, then it builds phase by phase, updating PLAN.md. An empty repository (no commits at all) is treated the same way: ARO first adds a one-line README to the default branch, the only write GitHub accepts there.
+
 **How a run works:**
 1. The model gets these tools: `list_files`, `read_file`, `search_code`, `write_file`, `edit_file`, `delete_file`, `commit_and_push`, `create_pull_request` and `get_ci_status`.
 2. Edits are staged in the session, then pushed as one commit using GitHub's Git Data API (blobs → tree → commit → fast-forward ref, never a force push).

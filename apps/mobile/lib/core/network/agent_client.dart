@@ -30,6 +30,8 @@ class AgentClient {
     Map<String, dynamic>? answer,
     /// Spec mode (sent with a new message): agree a written spec before building.
     bool? spec,
+    /// The first message in a repository ARO just created: plan in README.md and PLAN.md, then build.
+    bool newProject = false,
     /// The user's connected tool servers (MCP), sent with every request.
     List<Map<String, dynamic>> mcp = const [],
     /// Pictures sent with a new message: [{'mimeType': 'image/png', 'data': base64}].
@@ -68,6 +70,7 @@ class AgentClient {
         if (confirm != null) 'confirm': confirm,
         if (answer != null) 'answer': answer,
         if (spec != null && message != null && message.trim().isNotEmpty) 'spec': spec,
+        if (newProject && message != null && message.trim().isNotEmpty) 'newProject': true,
         if (mcp.isNotEmpty) 'mcp': mcp,
         if (images.isNotEmpty) 'images': images,
       })));

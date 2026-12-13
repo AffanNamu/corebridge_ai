@@ -7,7 +7,11 @@ import { firebase } from './firebase';
 // ARO Code on the web: the same servers (aro-agent with a GitHub repository, aro-studio without one) and the same saved
 // tasks (Firestore agentSessions) as the app, so a task started on one continues on the other.
 
-export interface Repo { owner: string; name: string; defaultBranch: string; private: boolean; canPush: boolean; description?: string | null }
+export interface Repo {
+  owner: string; name: string; defaultBranch: string; private: boolean; canPush: boolean; description?: string | null;
+  /** Just created in ARO to build something from scratch: the first message plans the project (README.md, PLAN.md). */
+  isNew?: boolean;
+}
 export const repoName = (r: Pick<Repo, 'owner' | 'name'>) => `${r.owner}/${r.name}`;
 
 // ------------------------------------------------------------------ GitHub connection (users/{uid}.apiKeys, like the app)
@@ -51,6 +55,40 @@ export async function listRepos(token: string): Promise<Repo[]> {
     if (list.length < 100) break;
   }
   return out;
+}
+
+/** A repository name GitHub accepts, or what to fix. */
+export function repoNameProblem(name: string): string | null {
+  const n = name.trim();
+  if (!n) return 'Give the repository a name.';
+  if (n.length > 100) return 'Use at most 100 characters.';
+  if (!/^[A-Za-z0-9._-]+$/.test(n)) return 'Use only letters, numbers, dots, dashes and underscores (no spaces).';
+  if (n === '.' || n === '..' || n.toLowerCase().endsWith('.git')) return "That name isn't allowed on GitHub.";
+  return null;
+}
+
+export const CREATE_REPO_PERMISSION_HELP = "Your GitHub token can't create repositories. On GitHub, edit the token: " +
+  'Repository access → All repositories, and Permissions → Administration → Read and write ' +
+  '(keep Contents and Pull requests → Read and write). Then try again.';
+
+/** Creates a repository in the token owner's account, with a README so it has a first commit and a branch. */
+export async function createRepo(token: string, opts: { name: string; description?: string; private: boolean }, fetchImpl: typeof fetch = fetch): Promise<Repo> {
+  const problem = repoNameProblem(opts.name);
+  if (problem) throw new Error(problem);
+  const res = await fetchImpl('https://api.github.com/user/repos', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${token}`, Accept: 'application/vnd.github+json', 'content-type': 'application/json' },
+    body: JSON.stringify({ name: opts.name.trim(), ...(opts.description?.trim() ? { description: opts.description.trim() } : {}), private: opts.private, auto_init: true }),
+  });
+  if (res.status === 401) throw new Error('GitHub refused the token. Check it and try again.');
+  if (res.status === 403 || res.status === 404) throw new Error(CREATE_REPO_PERMISSION_HELP);
+  const data = await res.json().catch(() => ({})) as GhRepo & { message?: string; errors?: { message?: string }[] };
+  if (res.status === 422) {
+    const why = [data.message, ...(data.errors ?? []).map((e) => e.message)].join(' ');
+    throw new Error(/already exists/i.test(why) ? `You already have a repository called ${opts.name.trim()}. Pick another name.` : why || 'GitHub refused that name.');
+  }
+  if (!res.ok) throw new Error(`GitHub answered ${res.status}.`);
+  return { owner: data.owner.login, name: data.name, defaultBranch: data.default_branch, private: data.private, canPush: true, description: data.description, isNew: true };
 }
 
 // ------------------------------------------------------------------ saved tasks
@@ -153,6 +191,7 @@ export async function* runCode(opts: {
     ...(opts.answer ? { answer: opts.answer } : {}),
     ...(mcp.length ? { mcp } : {}),
     ...(opts.images?.length ? { images: opts.images } : {}),
+    ...(opts.repo?.isNew && !opts.state && opts.message?.trim() ? { newProject: true } : {}),
   };
   if (opts.repo) Object.assign(body, { githubToken: opts.github, repo: { owner: opts.repo.owner, name: opts.repo.name }, baseBranch: opts.repo.defaultBranch, pushMode: 'branch' });
   const res = await fetch(`${functionsUrl()}/${opts.repo ? 'aro-agent' : 'aro-studio'}`, {

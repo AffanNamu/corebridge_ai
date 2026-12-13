@@ -254,9 +254,11 @@ export function CodeChat({ sessionId, repo, onRepoChange, onSaved }: {
           {plan && <div className="sticky top-0 z-10"><AgentPlanCard plan={plan} open={!!question?.plan && !running} /></div>}
           {empty && (
             <div className="py-10 text-center">
-              <h1 className="text-2xl font-bold">{activeRepo ? 'What should ARO do in this repository?' : 'What should ARO build?'}</h1>
+              <h1 className="text-2xl font-bold">{activeRepo?.isNew ? `What should ARO build in ${activeRepo.name}?` : activeRepo ? 'What should ARO do in this repository?' : 'What should ARO build?'}</h1>
               <p className="mx-auto mt-2 max-w-md text-text-secondary">
-                {activeRepo
+                {activeRepo?.isNew
+                  ? 'Describe your idea: what it does, who it is for, and any technology you want. ARO writes README.md and PLAN.md first, then builds it step by step and pushes a branch.'
+                  : activeRepo
                   ? 'ARO reads the code, makes the change, checks it and pushes a branch. It asks before anything risky.'
                   : 'No repository is connected. Pick one at the top to work in your GitHub code, or start here: ARO works with your connected tools.'}
               </p>
@@ -331,7 +333,7 @@ export function CodeChat({ sessionId, repo, onRepoChange, onSaved }: {
           <button type="button" className="btn-ghost h-11 w-11 shrink-0 p-0" aria-label="Attach files or pictures" title="Attach files or pictures"
             onClick={() => picker.current?.click()}><Paperclip size={18} aria-hidden className="mx-auto" /></button>
           <textarea className="max-h-48 min-h-[44px] flex-1 resize-none bg-transparent px-3 py-2 outline-none" rows={1} value={draft}
-            placeholder={activeRepo ? 'Describe the change…' : 'Describe what to make…'}
+            placeholder={activeRepo?.isNew ? 'Describe what to build…' : activeRepo ? 'Describe the change…' : 'Describe what to make…'}
             onPaste={(e) => {
               const pasted = Array.from(e.clipboardData.files);
               if (pasted.length) { e.preventDefault(); void attach(pasted); return; }

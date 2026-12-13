@@ -4,18 +4,32 @@ import 'package:go_router/go_router.dart';
 
 import '../../core/di/providers.dart';
 import '../../core/theme/app_theme.dart';
+import '../../data/remote/github/github_api.dart';
 import '../../domain/entities/github_repo.dart';
 
 /// What the user picked in the repository sheet: a GitHub repository, or none (work with tools only).
 class RepoChoice {
   final GitHubRepo? repo;
-  const RepoChoice(this.repo);
+
+  /// The user just created [repo] in ARO to build something from scratch.
+  final bool isNew;
+  const RepoChoice(this.repo, {this.isNew = false});
+}
+
+/// A repository ARO just created: its chat starts by planning the project (README.md and PLAN.md).
+class NewProjectRepo {
+  final GitHubRepo repo;
+  const NewProjectRepo(this.repo);
 }
 
 /// Opens the code chat for [repo]: the repository chat, or the workspace without a repository.
-void openCodeChat(BuildContext context, GitHubRepo? repo, {bool replace = false}) {
+void openCodeChat(BuildContext context, GitHubRepo? repo, {bool replace = false, bool newProject = false}) {
   final go = replace ? context.pushReplacement : context.push;
-  repo == null ? go('/code/workspace/session') : go('/code/repo', extra: repo);
+  if (repo == null) {
+    go('/code/workspace/session');
+  } else {
+    go('/code/repo', extra: newProject ? NewProjectRepo(repo) : repo);
+  }
 }
 
 /// The repository a code chat works in, shown at the top of the chat like the model picker.
@@ -41,8 +55,8 @@ class RepoPickerChip extends ConsumerWidget {
             ? null
             : () async {
                 final pick = await showRepoPicker(context, ref, current: repo);
-                if (pick == null || !context.mounted || pick.repo == repo) return;
-                openCodeChat(context, pick.repo, replace: true);
+                if (pick == null || !context.mounted || (pick.repo == repo && !pick.isNew)) return;
+                openCodeChat(context, pick.repo, replace: true, newProject: pick.isNew);
               },
         child: Padding(
           padding: const EdgeInsets.fromLTRB(12, 7, 8, 7),
@@ -111,6 +125,19 @@ class _RepoSheetState extends ConsumerState<_RepoSheet> {
     } catch (e) {
       if (mounted) setState(() => (_repos = const [], _error = e.toString().replaceFirst(RegExp(r'^\w*Exception: '), '')));
     }
+  }
+
+  Future<void> _createRepo() async {
+    final uid = ref.read(firebaseServiceProvider).currentUserId;
+    if (uid == null) return;
+    final keys = await ref.read(userSettingsRepositoryProvider).getApiKeys(uid);
+    if (!mounted || !keys.hasGitHub) return;
+    final created = await showDialog<GitHubRepo>(
+      context: context,
+      builder: (_) => NewRepoDialog(create: (name, description, isPrivate) =>
+          ref.read(gitHubApiProvider).createRepo(keys.github!, name: name, description: description, isPrivate: isPrivate)),
+    );
+    if (created != null && mounted) Navigator.pop(context, RepoChoice(created, isNew: true));
   }
 
   @override
@@ -187,6 +214,15 @@ class _RepoSheetState extends ConsumerState<_RepoSheet> {
                   ]),
                 )
               else ...[
+                choice(
+                  key: const ValueKey('repo-new'),
+                  leading: Icon(Icons.add_circle_outline_rounded, color: AppColors.accentText),
+                  title: 'New repository',
+                  subtitle: 'ARO creates it on your GitHub and builds your idea from scratch',
+                  selected: false,
+                  onTap: _createRepo,
+                ),
+                const Divider(height: 1),
                 if (_error != null) Padding(padding: const EdgeInsets.all(16), child: Text(_error!, style: TextStyle(color: AppColors.error))),
                 if (shown.isEmpty && _error == null)
                   Padding(
@@ -207,6 +243,96 @@ class _RepoSheetState extends ConsumerState<_RepoSheet> {
           ),
         ]),
       ),
+    );
+  }
+}
+
+typedef CreateRepo = Future<GitHubRepo> Function(String name, String? description, bool isPrivate);
+
+/// Name, description and visibility for a new repository. Returns the created repository, or null when cancelled.
+class NewRepoDialog extends StatefulWidget {
+  final CreateRepo create;
+  const NewRepoDialog({super.key, required this.create});
+
+  @override
+  State<NewRepoDialog> createState() => _NewRepoDialogState();
+}
+
+class _NewRepoDialogState extends State<NewRepoDialog> {
+  final _name = TextEditingController();
+  final _description = TextEditingController();
+  bool _private = true;
+  bool _busy = false;
+  String? _error;
+
+  @override
+  void dispose() {
+    _name.dispose();
+    _description.dispose();
+    super.dispose();
+  }
+
+  Future<void> _submit() async {
+    final problem = GitHubApi.repoNameProblem(_name.text);
+    if (problem != null) {
+      setState(() => _error = problem);
+      return;
+    }
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      final repo = await widget.create(_name.text.trim(), _description.text.trim(), _private);
+      if (mounted) Navigator.pop(context, repo);
+    } catch (e) {
+      if (mounted) setState(() => (_busy = false, _error = e.toString().replaceFirst(RegExp(r'^\w*Exception: '), '')));
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      backgroundColor: AppColors.surfaceRaised,
+      title: const Text('New repository'),
+      content: SingleChildScrollView(
+        child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          TextField(
+            key: const ValueKey('new-repo-name'),
+            controller: _name,
+            autofocus: true,
+            decoration: const InputDecoration(labelText: 'Name', hintText: 'my-new-app'),
+            onSubmitted: (_) => _submit(),
+          ),
+          const SizedBox(height: 8),
+          TextField(
+            key: const ValueKey('new-repo-description'),
+            controller: _description,
+            decoration: const InputDecoration(labelText: 'Short description (optional)'),
+          ),
+          const SizedBox(height: 8),
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            value: _private,
+            onChanged: _busy ? null : (v) => setState(() => _private = v),
+            title: const Text('Private'),
+            subtitle: Text(_private ? 'Only you (and people you invite) can see it.' : 'Anyone on the internet can see it.',
+                style: TextStyle(color: AppColors.textMuted, fontSize: 12)),
+          ),
+          Text('Next, describe what you want built. ARO writes README.md and PLAN.md first, then builds it step by step.',
+              style: TextStyle(color: AppColors.textMuted, fontSize: 12)),
+          if (_error != null)
+            Padding(padding: const EdgeInsets.only(top: 10), child: Text(_error!, style: TextStyle(color: AppColors.error))),
+        ]),
+      ),
+      actions: [
+        TextButton(onPressed: _busy ? null : () => Navigator.pop(context), child: const Text('Cancel')),
+        FilledButton(
+          key: const ValueKey('new-repo-create'),
+          onPressed: _busy ? null : _submit,
+          child: _busy ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)) : const Text('Create'),
+        ),
+      ],
     );
   }
 }
