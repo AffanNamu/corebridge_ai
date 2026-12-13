@@ -30,6 +30,11 @@ export function fakeRepo(files: Record<string, string>, owner = 'acme', name = '
   };
 }
 
+/** A new repository with no commits yet: GitHub answers 409 "Git Repository is empty." until a first file is added. */
+export function emptyRepo(owner = 'acme', name = 'app'): FakeRepo {
+  return { owner, name, branches: {}, commits: {}, pulls: [], canPush: true, seq: 0, staged: {} };
+}
+
 /** The files on a branch (or at a commit). */
 export function filesAt(repo: FakeRepo, ref: string): Record<string, string> {
   return repo.commits[repo.branches[ref] ?? ref]?.tree ?? {};
@@ -117,6 +122,8 @@ export function fakeGitHubFetch(repo: FakeRepo, passThrough: typeof fetch): type
     if (path === '' && method === 'GET') {
       return Response.json({ default_branch: 'main', private: true, permissions: { push: repo.canPush } });
     }
+    const empty = Object.keys(repo.branches).length === 0;
+    if (empty && /^\/git\//.test(path)) return Response.json({ message: 'Git Repository is empty.' }, { status: 409 });
     let m = path.match(/^\/git\/ref\/heads\/(.+)$/);
     if (m) {
       const sha = repo.branches[decodeURIComponent(m[1])];
@@ -176,6 +183,20 @@ export function fakeGitHubFetch(repo: FakeRepo, passThrough: typeof fetch): type
       return new Response(null, { status: 302, headers: { location: `https://${CODELOAD}/${repo.owner}/${repo.name}/tar.gz/${m[1]}?token=SHORTLIVED` } });
     }
     m = path.match(/^\/contents\/(.+)$/);
+    if (m && method === 'PUT') {
+      // Creating a file through the contents API is the one write GitHub accepts on an empty repository.
+      const branch = String(body.branch ?? 'main');
+      const head = repo.branches[branch];
+      const bytes = Uint8Array.from(atob(String(body.content)), (ch) => ch.charCodeAt(0));
+      const sha = `c${++repo.seq}`;
+      repo.commits[sha] = {
+        tree: { ...(head ? repo.commits[head].tree : {}), [decodeURIComponent(m[1])]: new TextDecoder().decode(bytes) },
+        parents: head ? [head] : [],
+        message: String(body.message),
+      };
+      repo.branches[branch] = sha;
+      return Response.json({ commit: { sha } }, { status: 201 });
+    }
     if (m) {
       const content = filesAt(repo, url.searchParams.get('ref') ?? 'main')[decodeURIComponent(m[1])];
       return content === undefined ? notFound() : new Response(content);

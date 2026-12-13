@@ -240,6 +240,7 @@ export async function handleRequest(req: Request, deps: AgentDeps): Promise<Resp
   let endpoints: Endpoint[];
   let aro: AroResolution | undefined;
   let aroNotice: string | undefined;
+  let startNotice: string | undefined;
   try {
     if (deps.endpoints?.length) {
       endpoints = deps.endpoints;
@@ -329,6 +330,13 @@ export async function handleRequest(req: Request, deps: AgentDeps): Promise<Resp
       const info = await github.getRepo();
       if (info.canPush === false) return errorResponse(`Your GitHub token can't push to ${owner}/${name}. Give it "Contents: Read and write" access.`, 403);
       baseBranch = isValidBranch(baseBranch) ? baseBranch : info.defaultBranch;
+      // A brand-new repository has no commits, so there is no branch to work from: add a one-line README to the
+      // default branch first (the only write GitHub accepts on an empty repository), then work as usual.
+      if (!ci && await github.isEmpty(info.defaultBranch)) {
+        await github.createFile(info.defaultBranch, 'README.md', `# ${name}\n`, 'Initial commit');
+        baseBranch = info.defaultBranch;
+        startNotice = `${owner}/${name} was empty, so ARO added a first commit (README.md) to ${info.defaultBranch} to have a branch to build from.`;
+      }
       // On a pull request from this repository, ARO adds its commits to that pull request.
       const head = body.ci?.headBranch;
       if (ci?.source === 'pull_request' && isValidBranch(head) && head !== info.defaultBranch && isValidBranch(body.ci?.baseBranch)) {
@@ -401,6 +409,7 @@ export async function handleRequest(req: Request, deps: AgentDeps): Promise<Resp
       const progress = { modelTurns: 0, tokens: 0 };
       if (recovered) send({ type: 'status', text: 'Recovered your progress from the last saved checkpoint.' });
       if (aroNotice) send({ type: 'status', text: aroNotice });
+      if (startNotice) send({ type: 'status', text: startNotice });
       if (aro) send({ type: 'model', aroModel: aro.aroModel, usage: { plan: aro.authorization.plan, remaining: aro.authorization.remaining ?? null } });
       const skills = skillsForRun(agentState, message);
       const shown = skills.filter((s) => !s.always);

@@ -132,6 +132,27 @@ export class GitHubClient {
     }
   }
 
+  /** True when the repository has no commits yet (GitHub answers 409 "Git Repository is empty."). */
+  async isEmpty(branch: string): Promise<boolean> {
+    try {
+      await this.json('GET', this.repoPath(`/git/ref/heads/${encodeRef(branch)}`));
+      return false;
+    } catch (err) {
+      if (err instanceof GitHubError && err.status === 409) return true;
+      if (err instanceof GitHubError && err.status === 404) return false;
+      throw err;
+    }
+  }
+
+  /** Adds one file in its own commit through the contents API, the only write GitHub accepts on an empty repository. */
+  async createFile(branch: string, path: string, content: string, message: string): Promise<string> {
+    const bytes = new TextEncoder().encode(content);
+    let binary = '';
+    for (const b of bytes) binary += String.fromCharCode(b);
+    const data = await this.json('PUT', this.repoPath(`/contents/${encodePath(path)}`), { message, content: btoa(binary), branch });
+    return String(data.commit?.sha ?? '');
+  }
+
   async createBranch(branch: string, fromSha: string): Promise<void> {
     await this.json('POST', this.repoPath('/git/refs'), { ref: `refs/heads/${branch}`, sha: fromSha });
   }
