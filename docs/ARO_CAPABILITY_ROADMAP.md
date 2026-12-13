@@ -101,12 +101,15 @@ Each step ships on its own and is tested. Anything that costs money is approved 
 1. ~~**Background project runs for ARO Code.**~~ Built: docs/ARO_CODE_BACKGROUND.md. The user's token is stored
    encrypted per build. Still to do: push notifications when a build needs a decision or finishes.
 2. **Strong hosted model for ARO Code** (a user step: run the model test, then set three secrets).
-3. **Finished-project report.** Background builds already end with one (repository, branch, pull request, plan with
+3. **Developer platforms beyond GitHub** (docs/DEVELOPER_PLATFORM_INTEGRATIONS.md, proposed): one integration
+   layer for code hosts (GitLab, Bitbucket and Azure DevOps first) and deploy platforms (Render, Vercel and Railway
+   first), with server-side connections, capability checks, approvals, and deploy-and-fix. GitHub stays fully supported.
+4. **Finished-project report.** Background builds already end with one (repository, branch, pull request, plan with
    ticks, commits, ARO's summary, problems). Still to do: test results in the report, and the same report for chat runs.
-4. **Turn on Blender video and showcase** after one paid live test, and cloud Blender for users without a computer.
-5. **Image Studio** (FLUX.1-schnell, scale-to-zero): generate, edit, inpaint and background removal.
-6. **Office files:** Word, Excel and PowerPoint export for documents and research.
-7. **Compare two repositories** and multi-repository projects.
-8. **Connectors** (calendar, email, maps, POS) through MCP, each with explicit user authorisation.
-9. **Generated film footage, music, and 3D from text,** as models with commercial-use licences become affordable.
-10. **Screen-level computer use,** for apps with no scripting API.
+5. **Turn on Blender video and showcase** after one paid live test, and cloud Blender for users without a computer.
+6. **Image Studio** (FLUX.1-schnell, scale-to-zero): generate, edit, inpaint and background removal.
+7. **Office files:** Word, Excel and PowerPoint export for documents and research.
+8. **Compare two repositories** and multi-repository projects.
+9. **Connectors** (calendar, email, maps, POS) through MCP, each with explicit user authorisation.
+10. **Generated film footage, music, and 3D from text,** as models with commercial-use licences become affordable.
+11. **Screen-level computer use,** for apps with no scripting API.
