@@ -1,8 +1,10 @@
 import 'package:corebridge_mobile/core/di/providers.dart';
-import 'package:corebridge_mobile/core/network/mcp_probe_client.dart';
+import 'package:corebridge_mobile/core/network/connect_client.dart';
+import 'package:corebridge_mobile/core/network/tool_servers_client.dart';
 import 'package:corebridge_mobile/core/theme/app_theme.dart';
 import 'package:corebridge_mobile/data/repositories_impl/mcp_servers_repository.dart';
 import 'package:corebridge_mobile/domain/entities/mcp_server.dart';
+import 'package:corebridge_mobile/domain/entities/tool_server.dart';
 import 'package:corebridge_mobile/presentation/screens/connected_tools_screen.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -10,45 +12,179 @@ import 'package:flutter_test/flutter_test.dart';
 
 class MemoryStore implements McpServersStore {
   List<McpServer> saved = [];
+  bool cleared = false;
   @override
   Future<List<McpServer>> load(String uid) async => List.of(saved);
   @override
-  Future<void> save(String uid, List<McpServer> servers) async => saved = List.of(servers);
+  Future<void> clear(String uid) async => (saved = [], cleared = true);
 }
 
-class FakeProbe extends McpProbeClient {
-  McpServer? probed;
-  FakeProbe() : super('https://functions.example');
+final _hashA = 'a' * 64;
+final _hashB = 'b' * 64;
+
+Map<String, dynamic> _def(String name, String description, {bool suggestRead = false, String? flag}) =>
+    {'name': name, 'description': description, 'reason': '', 'suggest_read': suggestRead, 'flag': flag, 'exact': true, 'params': <String>[]};
+
+/// aro-connect as the app sees it: tool servers with their tools, kept in memory.
+class FakeConnect extends ConnectClient {
+  FakeConnect() : super('');
+  final calls = <(String, Map<String, dynamic>)>[];
+  final servers = <String, Map<String, dynamic>>{};
+  final ops = <String, List<Map<String, dynamic>>>{};
+  final failFor = <String>{};
+
+  List<Map<String, dynamic>> _proposals() => [
+        {
+          'op': 'search_notes',
+          'def_hash': _hashA,
+          'cls': 'write',
+          'proposed': {'op': 'search_notes', 'def_hash': _hashA, 'enabled': true, 'cls': 'read'},
+          'definition': _def('search_notes', 'Search notes', suggestRead: true)
+        },
+        {
+          'op': 'delete_note',
+          'def_hash': _hashB,
+          'cls': 'destructive',
+          'proposed': {'op': 'delete_note', 'def_hash': _hashB, 'enabled': false, 'cls': 'destructive'},
+          'definition': _def('delete_note', 'Delete a note', flag: 'it tells ARO to ignore your instructions')
+        },
+      ];
+
+  List<Map<String, dynamic>> _store(List<dynamic> choices) => [
+        for (final p in _proposals())
+          () {
+            final c = choices.cast<Map>().firstWhere((c) => c['op'] == p['op']);
+            return {
+              'op': p['op'],
+              'def_hash': p['def_hash'],
+              'cls': c['cls'],
+              'aro_cls': p['cls'],
+              'enabled': c['enabled'],
+              'state': 'approved',
+              'usable': c['enabled'],
+              'definition': p['definition']
+            };
+          }(),
+      ];
+
   @override
-  Future<({String serverName, List<McpToolInfo> tools})> probe(McpServer server) async {
-    probed = server;
-    return (serverName: 'notes', tools: const [
-      McpToolInfo(name: 'search_notes', description: 'Search', readOnly: true),
-      McpToolInfo(name: 'add_note', description: 'Add', readOnly: false),
-    ]);
+  Future<Map<String, dynamic>> call(String action, [Map<String, dynamic> payload = const {}]) async {
+    calls.add((action, payload));
+    switch (action) {
+      case 'list':
+        return {'connections': servers.values.toList()};
+      case 'mcp_probe':
+        return {
+          'server': {'name': 'notes'},
+          'protocol': '2025-11-25',
+          'tools': _proposals()
+        };
+      case 'mcp_add':
+        final server = Map<String, dynamic>.from(payload['server'] as Map);
+        if (failFor.contains(server['name'])) throw const ConnectException(502, "Couldn't connect to that tool server.");
+        final id = '00000000-0000-4000-8000-00000000000${servers.length + 1}';
+        servers[id] = {
+          'id': id,
+          'login': server['name'],
+          'host': Uri.parse(server['url'] as String).host,
+          'auth': server['headers'] == null ? 'none' : 'header',
+          'status': 'ok'
+        };
+        ops[id] = _store(payload['ops'] as List? ?? [for (final p in _proposals()) p['proposed']]);
+        return {'connection': servers[id], 'ops': ops[id], 'stale': 0};
+      case 'mcp_tools':
+        final id = payload['id'] as String;
+        return {'connection': servers[id], 'ops': ops[id]};
+      case 'mcp_review':
+        final id = payload['id'] as String;
+        ops[id] = _store(payload['ops'] as List);
+        return {'ops': ops[id], 'stale': 0};
+      case 'disconnect':
+        servers.remove(payload['id']);
+        return {'ok': true};
+    }
+    throw UnimplementedError(action);
   }
 }
+
+Widget _app(MemoryStore store, FakeConnect connect) => ProviderScope(
+      key: UniqueKey(),
+      overrides: [mcpServersRepositoryProvider.overrideWithValue(store), toolServersClientProvider.overrideWithValue(ToolServersClient(connect))],
+      child: MaterialApp(theme: AppTheme.dark(), home: const ConnectedToolsScreen(uid: 'u1')),
+    );
 
 void main() {
   test('McpServer: request shape, Bearer prefix, validation', () {
     const s = McpServer(id: '1', name: 'Notes', url: 'https://mcp.example/mcp', token: 'abc');
-    expect(s.toRequest(), {'name': 'Notes', 'url': 'https://mcp.example/mcp', 'headers': {'Authorization': 'Bearer abc'}});
-    expect(const McpServer(id: '1', name: 'N', url: 'https://x.example', headerName: 'X-Api-Key', token: 'k').toRequest()['headers'], {'X-Api-Key': 'k'});
+    expect(s.toRequest(), {
+      'name': 'Notes',
+      'url': 'https://mcp.example/mcp',
+      'headers': {'Authorization': 'Bearer abc'}
+    });
+    expect(const McpServer(id: '1', name: 'N', url: 'https://x.example', headerName: 'X-Api-Key', token: 'k').toRequest()['headers'],
+        {'X-Api-Key': 'k'});
     expect(const McpServer(id: '1', name: 'N', url: 'https://x.example').toRequest().containsKey('headers'), isFalse);
     expect(McpServer.validate('Notes', 'http://x.example'), contains('https://'));
     expect(McpServer.validate('', 'https://x.example'), contains('short name'));
     expect(McpServer.validate('Notes', 'https://x.example/mcp'), isNull);
   });
 
-  testWidgets('connect a tool: test it, save it, switch it off, remove it', (tester) async {
-    tester.view.physicalSize = const Size(1200, 2400);
-    addTearDown(tester.view.resetPhysicalSize);
-    final store = MemoryStore();
-    final probe = FakeProbe();
-    await tester.pumpWidget(ProviderScope(
-      overrides: [mcpServersRepositoryProvider.overrideWithValue(store), mcpProbeClientProvider.overrideWithValue(probe)],
-      child: MaterialApp(theme: AppTheme.dark(), home: const ConnectedToolsScreen(uid: 'u1')),
-    ));
+  test('ToolOp: proposals, stored tools and choices', () {
+    final p = ToolOp.fromProposal({
+      'op': 'search',
+      'def_hash': _hashA,
+      'cls': 'write',
+      'proposed': {'enabled': true, 'cls': 'read'},
+      'definition': _def('search', 'Find', suggestRead: true),
+    });
+    expect((p.cls, p.aroCls, p.enabled, p.suggestRead, p.state), ('read', 'write', true, true, 'new'));
+    expect(p.copyWith(enabled: false).toChoice(), {'op': 'search', 'def_hash': _hashA, 'enabled': false, 'cls': 'read'});
+    final s = ToolOp.fromStored({
+      'op': 'x',
+      'def_hash': _hashB,
+      'cls': 'write',
+      'aro_cls': 'write',
+      'enabled': true,
+      'state': 'changed',
+      'usable': false,
+      'definition': _def('x', 'X')
+    });
+    expect((s.needsReview, s.usable), (true, false));
+    expect(opClassRule('destructive'), 'Asks every time');
+  });
+
+  testWidgets('older servers move off the device once; the copy is cleared only when all moved', (tester) async {
+    final store = MemoryStore()
+      ..saved = [
+        const McpServer(id: '1', name: 'Notes', url: 'https://mcp.example/mcp', token: 'k'),
+        const McpServer(id: '2', name: 'Old', url: 'https://old.example/mcp', enabled: false),
+      ];
+    final connect = FakeConnect();
+    await tester.pumpWidget(_app(store, connect));
+    await tester.pumpAndSettle();
+    expect(store.cleared, isTrue);
+    expect(find.textContaining('Moved 2 tool servers'), findsOneWidget);
+    expect(find.text('Notes'), findsOneWidget);
+    // The server the user had switched off keeps every tool off.
+    final oldId = connect.servers.entries.firstWhere((e) => e.value['login'] == 'Old').key;
+    expect(connect.ops[oldId]!.every((o) => o['enabled'] == false), isTrue);
+    final notesId = connect.servers.entries.firstWhere((e) => e.value['login'] == 'Notes').key;
+    expect(connect.ops[notesId]!.firstWhere((o) => o['op'] == 'search_notes')['enabled'], isTrue);
+
+    final store2 = MemoryStore()..saved = [const McpServer(id: '3', name: 'Down', url: 'https://down.example/mcp')];
+    final connect2 = FakeConnect()..failFor.add('Down');
+    await tester.pumpWidget(_app(store2, connect2));
+    await tester.pumpAndSettle();
+    expect(store2.cleared, isFalse, reason: 'kept until it can be moved');
+    expect(find.textContaining("couldn't be moved"), findsOneWidget);
+  });
+
+  testWidgets('connect a tool: check it, choose its tools, save; review and remove', (tester) async {
+    tester.view.physicalSize = const Size(900, 2400);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final connect = FakeConnect();
+    await tester.pumpWidget(_app(MemoryStore(), connect));
     await tester.pumpAndSettle();
     expect(find.text('No tools connected yet.'), findsOneWidget);
 
@@ -56,33 +192,49 @@ void main() {
     await tester.pumpAndSettle();
     await tester.enterText(find.widgetWithText(TextField, 'Name'), 'Notes');
     await tester.enterText(find.widgetWithText(TextField, 'MCP server address'), 'http://mcp.example/mcp');
-    await tester.tap(find.text('Test'));
+    await tester.tap(find.text('Check'));
     await tester.pumpAndSettle();
     expect(find.textContaining('must start with https://'), findsOneWidget);
-    expect(probe.probed, isNull, reason: 'nothing is sent for an invalid address');
+    expect(connect.calls.where((c) => c.$1 == 'mcp_probe'), isEmpty, reason: 'nothing is sent for an invalid address');
 
     await tester.enterText(find.widgetWithText(TextField, 'MCP server address'), 'https://mcp.example/mcp');
-    await tester.enterText(find.widgetWithText(TextField, 'Token (optional)'), 'secret-token');
-    await tester.tap(find.text('Test'));
+    await tester.enterText(find.widgetWithText(TextField, 'Key (optional)'), 'secret-token');
+    await tester.tap(find.text('Check'));
     await tester.pumpAndSettle();
-    expect(find.text('Connected: 2 tools'), findsOneWidget);
-    expect(find.textContaining('search_notes  (reads only)'), findsOneWidget);
-    expect(find.textContaining('add_note  (asks before use)'), findsOneWidget);
-    expect(probe.probed!.headerValue, 'Bearer secret-token');
+    expect(find.text('Found 2 tools'), findsOneWidget);
+    expect(find.text('Runs without asking'), findsOneWidget);
+    expect(find.textContaining('Careful: it tells ARO to ignore'), findsOneWidget);
+    expect(find.text('Not used'), findsOneWidget, reason: 'the flagged tool is proposed off');
+    final probe = connect.calls.firstWhere((c) => c.$1 == 'mcp_probe').$2;
+    expect((probe['server'] as Map)['headers'], {'Authorization': 'Bearer secret-token'});
 
-    await tester.tap(find.text('Save'));
+    // Switch off search_notes before saving.
+    await tester.tap(find.descendant(of: find.byKey(const ValueKey('op-search_notes')), matching: find.byType(Switch)));
     await tester.pumpAndSettle();
-    expect(store.saved.single.name, 'Notes');
-    expect(find.textContaining('mcp.example  ·  token saved'), findsOneWidget);
+    await tester.tap(find.text('Connect'));
+    await tester.pumpAndSettle();
+    final add = connect.calls.firstWhere((c) => c.$1 == 'mcp_add').$2;
+    expect(add['ops'], [
+      {'op': 'search_notes', 'def_hash': _hashA, 'enabled': false, 'cls': 'read'},
+      {'op': 'delete_note', 'def_hash': _hashB, 'enabled': false, 'cls': 'destructive'},
+    ]);
+    expect(find.textContaining('mcp.example  ·  key saved'), findsOneWidget);
 
-    await tester.tap(find.byType(Switch));
+    // Open it, switch search_notes back on, save.
+    await tester.tap(find.text('Notes'));
     await tester.pumpAndSettle();
-    expect(store.saved.single.enabled, isFalse);
+    await tester.tap(find.descendant(of: find.byKey(const ValueKey('op-search_notes')), matching: find.byType(Switch)));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(FilledButton, 'Save'));
+    await tester.pumpAndSettle();
+    final review = connect.calls.lastWhere((c) => c.$1 == 'mcp_review').$2;
+    expect((review['ops'] as List).first, {'op': 'search_notes', 'def_hash': _hashA, 'enabled': true, 'cls': 'read'});
 
     await tester.tap(find.byTooltip('Remove'));
     await tester.pumpAndSettle();
     await tester.tap(find.widgetWithText(FilledButton, 'Remove'));
     await tester.pumpAndSettle();
-    expect(store.saved, isEmpty);
+    expect(connect.servers, isEmpty);
+    expect(find.text('No tools connected yet.'), findsOneWidget);
   });
 }

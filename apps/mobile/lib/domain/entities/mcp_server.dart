@@ -1,5 +1,6 @@
-/// A tool server (MCP) the user connected to ARO by URL. Kept on the user's own record
-/// (like their GitHub token) and sent with each ARO Code request; ARO's servers don't store it.
+/// A tool server (MCP) address and key as the user types it. Sent once to aro-connect, which keeps it encrypted;
+/// the app doesn't store it ([ToolServer] is what the app sees afterwards). Older app versions kept these on the
+/// user's Firestore record; they are moved once (moveToolServersToAro).
 class McpServer {
   final String id;
   final String name;

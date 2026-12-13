@@ -22,11 +22,11 @@ import '../../domain/repositories/user_settings_repository.dart';
 import '../../domain/usecases/create_artifact_usecase.dart';
 import '../../domain/usecases/send_message_usecase.dart';
 import '../network/connect_client.dart';
+import '../network/tool_servers_client.dart';
 import '../network/admin_client.dart';
 import '../network/agent_client.dart';
 import '../network/assets_client.dart';
 import '../network/aro_keys_client.dart';
-import '../network/mcp_probe_client.dart';
 import '../../data/repositories_impl/mcp_servers_repository.dart';
 import '../network/account_client.dart';
 import '../network/studio_client.dart';
@@ -77,7 +77,6 @@ final conversationRepositoryProvider = Provider<ConversationRepository>((ref) {
     ref.watch(supabaseFunctionsUrlProvider),
   );
 });
-final mcpProbeClientProvider = Provider<McpProbeClient>((ref) => McpProbeClient(ref.watch(supabaseFunctionsUrlProvider)));
 final mcpServersRepositoryProvider = Provider<McpServersStore>((ref) => McpServersRepository(ref.watch(firestoreProvider)));
 
 final aroKeysClientProvider = Provider<AroKeysClient>((ref) {
@@ -134,6 +133,8 @@ final createArtifactUseCaseProvider = Provider<CreateArtifactUseCase>((ref) {
 
 /// The user's connected accounts (GitHub now; other code hosts and deploy platforms later), kept on ARO's server.
 final connectClientProvider = Provider<ConnectClient>((ref) => ConnectClient(ref.watch(supabaseFunctionsUrlProvider)));
+/// The user's tool servers (MCP), kept on ARO's server with their keys.
+final toolServersClientProvider = Provider<ToolServersClient>((ref) => ToolServersClient(ref.watch(connectClientProvider)));
 final gitHubApiProvider = Provider<GitHubApi>((ref) => GitHubApi(ref.watch(connectClientProvider)));
 final knowledgeClientProvider = Provider<KnowledgeClient>((ref) {
   return KnowledgeClient(ref.watch(supabaseFunctionsUrlProvider));

@@ -35,9 +35,18 @@ service cloud.firestore {
       return isUser(get(/databases/$(database)/documents/$(collectionName)/$(parentId)).data.ownerId);
     }
 
-    // Profile, settings, API keys and GitHub token. Owner only.
+    // Tool server (MCP) addresses and keys are kept on ARO's server (aro-connect, docs/ARO_CONNECT.md). Older app
+    // versions kept them in users/{uid}.mcpServers: that copy can still be read and removed, never added or changed.
+    function noNewToolServers() {
+      return !('mcpServers' in request.resource.data) || request.resource.data.mcpServers.size() == 0;
+    }
+
+    // Profile, settings and API keys. Owner only.
     match /users/{uid} {
-      allow read, write: if isUser(uid);
+      allow read, delete: if isUser(uid);
+      allow create: if isUser(uid) && noNewToolServers();
+      allow update: if isUser(uid)
+        && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['mcpServers']) || noNewToolServers());
     }
 
     match /conversations/{conversationId} {

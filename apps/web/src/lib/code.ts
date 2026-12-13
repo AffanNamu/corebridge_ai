@@ -1,6 +1,6 @@
 'use client';
 
-import { addDoc, collection, doc, getDoc, setDoc, updateDoc } from 'firebase/firestore';
+import { addDoc, collection, deleteField, doc, getDoc, setDoc, updateDoc } from 'firebase/firestore';
 import { callFn, functionsUrl } from './api';
 import { firebase } from './firebase';
 
@@ -261,15 +261,37 @@ export async function saveSession(uid: string, s: Session): Promise<string> {
 
 export interface AgentEvent { type: string; [key: string]: unknown }
 
-/** The user's connected tool servers (users/{uid}.mcpServers), as the app sends them: up to 3 enabled ones. */
-async function mcpServers(uid: string): Promise<Record<string, unknown>[]> {
-  const raw = ((await getDoc(doc(firebase().db, 'users', uid))).data()?.mcpServers ?? []) as { name: string; url: string; headerName?: string; token?: string; enabled?: boolean }[];
-  return raw.filter((s) => s.enabled !== false && s.url).slice(0, 3).map((s) => {
+const movedFor = new Set<string>();
+
+/**
+ * Tool servers (MCP) are kept on ARO's server with their keys (aro-connect, docs/ARO_CONNECT.md). Older app versions
+ * kept them in users/{uid}.mcpServers: they are moved once, with ARO's suggested settings (all tools off for a server
+ * that was switched off), and the old copy is deleted when every one has moved. The app's Connected tools page
+ * retries servers that couldn't be moved.
+ */
+export async function moveToolServers(uid: string): Promise<{ moved: number; failed: string[] }> {
+  const ref = doc(firebase().db, 'users', uid);
+  const raw = ((await getDoc(ref)).data()?.mcpServers ?? []) as { name: string; url: string; headerName?: string; token?: string; enabled?: boolean }[];
+  if (!Array.isArray(raw) || raw.length === 0) return { moved: 0, failed: [] };
+  let moved = 0;
+  const failed: string[] = [];
+  for (const s of raw) {
     const header = s.headerName?.trim() || 'Authorization';
     const t = (s.token ?? '').trim();
     const value = t && header.toLowerCase() === 'authorization' && !t.includes(' ') ? `Bearer ${t}` : t;
-    return { name: s.name, url: s.url, ...(value ? { headers: { [header]: value } } : {}) };
-  });
+    const server = { name: s.name, url: s.url, ...(value ? { headers: { [header]: value } } : {}) };
+    try {
+      const out = await callFn<{ connection: { id: string }; ops: { op: string; def_hash: string; cls: string }[] }>('aro-connect', 'mcp_add', { server });
+      if (s.enabled === false) {
+        await callFn('aro-connect', 'mcp_review', { id: out.connection.id, ops: out.ops.map((o) => ({ op: o.op, def_hash: o.def_hash, cls: o.cls, enabled: false })) });
+      }
+      moved++;
+    } catch (e) {
+      failed.push(`${s.name}: ${e instanceof Error ? e.message : e}`);
+    }
+  }
+  if (!failed.length) await updateDoc(ref, { mcpServers: deleteField() });
+  return { moved, failed };
 }
 
 /** Streams one run of ARO Code: aro-agent in a repository, aro-studio without one. */
@@ -281,7 +303,10 @@ export async function* runCode(opts: {
 }): AsyncGenerator<AgentEvent> {
   const user = firebase().auth.currentUser;
   if (!user) throw new Error('Sign in first.');
-  const mcp = await mcpServers(opts.uid).catch(() => []);
+  if (!movedFor.has(opts.uid)) {
+    movedFor.add(opts.uid);
+    await moveToolServers(opts.uid).catch(() => undefined);
+  }
   const body: Record<string, unknown> = {
     provider: 'aro', model: 'aro-1.5', apiKey: '',
     ...(opts.message?.trim() ? { message: opts.message.trim() } : {}),
@@ -289,7 +314,6 @@ export async function* runCode(opts: {
     ...(opts.state ? { state: opts.state } : {}),
     ...(opts.confirm ? { confirm: opts.confirm } : {}),
     ...(opts.answer ? { answer: opts.answer } : {}),
-    ...(mcp.length ? { mcp } : {}),
     ...(opts.images?.length ? { images: opts.images } : {}),
     ...(opts.repo?.isNew && !opts.state && opts.message?.trim() ? { newProject: true } : {}),
   };

@@ -2,13 +2,14 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 
 import '../../domain/entities/mcp_server.dart';
 
-/// Where the user's connected tool servers are kept.
+/// Where older app versions kept the user's tool servers. Read once to move them to ARO's server
+/// (moveToolServersToAro), then cleared; nothing new is saved here.
 abstract class McpServersStore {
   Future<List<McpServer>> load(String uid);
-  Future<void> save(String uid, List<McpServer> servers);
+  Future<void> clear(String uid);
 }
 
-/// The user's connected tool servers, in users/{uid}.mcpServers (only the user can read it).
+/// The old copy, in users/{uid}.mcpServers.
 class McpServersRepository implements McpServersStore {
   final FirebaseFirestore _firestore;
   McpServersRepository(this._firestore);
@@ -22,8 +23,5 @@ class McpServersRepository implements McpServersStore {
   }
 
   @override
-  Future<void> save(String uid, List<McpServer> servers) => _firestore.collection('users').doc(uid).set({
-        'mcpServers': servers.map((s) => s.toMap()).toList(),
-        'updatedAt': DateTime.now().millisecondsSinceEpoch,
-      }, SetOptions(merge: true));
+  Future<void> clear(String uid) => _firestore.collection('users').doc(uid).set({'mcpServers': FieldValue.delete()}, SetOptions(merge: true));
 }

@@ -13,7 +13,7 @@ import '../../core/providers/selected_model_provider.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/utils/cancel_token.dart';
 import '../../domain/entities/agent_session.dart';
-import '../../domain/entities/mcp_server.dart';
+import '../../core/network/tool_servers_client.dart';
 import '../../domain/entities/user_api_keys.dart';
 import '../../domain/entities/workspace_session.dart';
 import '../widgets/connect_card.dart';
@@ -468,11 +468,7 @@ class _WorkspaceScreenState extends ConsumerState<WorkspaceScreen> {
       _snack('No API key for ${option.label}. Add one in API Providers, or pick ARO.');
       return;
     }
-    final mcp = (await ref.read(mcpServersRepositoryProvider).load(uid).catchError((_) => const <McpServer>[]))
-        .where((s) => s.enabled)
-        .take(3)
-        .map((s) => s.toRequest())
-        .toList();
+    await moveToolServersOnce(ref.read(mcpServersRepositoryProvider), ref.read(toolServersClientProvider), uid);
     final now = DateTime.now();
     var session = _session ?? WorkspaceSession(id: '', ownerId: uid, title: (message ?? 'Workspace').split('\n').first, createdAt: now, updatedAt: now);
     if (message != null) {
@@ -498,7 +494,6 @@ class _WorkspaceScreenState extends ConsumerState<WorkspaceScreen> {
             message: message,
             continueRun: continueRun,
             confirm: confirm,
-            mcp: mcp,
             state: stateJson == null ? null : jsonDecode(stateJson) as Map<String, dynamic>,
             cancelToken: cancel,
           );

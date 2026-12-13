@@ -15,7 +15,7 @@ import '../../core/utils/cancel_token.dart';
 import '../../domain/entities/agent_session.dart';
 import '../../domain/entities/aro_connection.dart';
 import '../../domain/entities/github_repo.dart';
-import '../../domain/entities/mcp_server.dart';
+import '../../core/network/tool_servers_client.dart';
 import '../../domain/entities/user_api_keys.dart';
 import '../widgets/composer_attachments.dart';
 import '../widgets/connect_card.dart';
@@ -312,12 +312,8 @@ class _RepoAgentScreenState extends ConsumerState<RepoAgentScreen> {
     var commitCount = session.commitCount;
     String? prUrl = session.pullRequestUrl;
 
-    // Connected tool servers (MCP): sent with every request, including approvals and answers.
-    final mcp = (await ref.read(mcpServersRepositoryProvider).load(uid).catchError((_) => const <McpServer>[]))
-        .where((s) => s.enabled)
-        .take(3)
-        .map((s) => s.toRequest())
-        .toList();
+    // Connected tool servers (MCP) are kept on ARO's server; older ones saved on this device are moved there once.
+    await moveToolServersOnce(ref.read(mcpServersRepositoryProvider), ref.read(toolServersClientProvider), uid);
     if (!mounted) return;
 
     try {
@@ -336,7 +332,6 @@ class _RepoAgentScreenState extends ConsumerState<RepoAgentScreen> {
             answer: answer,
             spec: message != null ? _specMode : null,
             newProject: widget.newProject && stateJson == null,
-            mcp: mcp,
             images: outgoing?.imagePayload ?? const [],
             state: stateJson == null ? null : jsonDecode(stateJson) as Map<String, dynamic>,
             cancelToken: cancelToken,

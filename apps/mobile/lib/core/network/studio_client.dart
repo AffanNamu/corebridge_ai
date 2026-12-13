@@ -102,7 +102,6 @@ class StudioClient {
     Map<String, dynamic>? state,
     /// Answer to a `confirm` event: {'id': callId, 'approve': bool, 'always': bool}.
     Map<String, dynamic>? confirm,
-    List<Map<String, dynamic>> mcp = const [],
     CancelToken? cancelToken,
   }) async* {
     if (supabaseFunctionsBaseUrl.trim().isEmpty) {
@@ -128,7 +127,6 @@ class StudioClient {
         if (continueRun) 'continue': true,
         if (state != null) 'state': state,
         if (confirm != null) 'confirm': confirm,
-        if (mcp.isNotEmpty) 'mcp': mcp,
       })));
       final response = await request.close();
       if (response.statusCode != 200) {

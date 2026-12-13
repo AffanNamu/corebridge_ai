@@ -2,7 +2,7 @@
 import { readFileSync } from 'node:fs';
 import { after, before, beforeEach, test } from 'node:test';
 import { assertFails, assertSucceeds, initializeTestEnvironment } from '@firebase/rules-unit-testing';
-import { addDoc, collection, doc, getDoc, getDocs, query, setDoc, updateDoc, where } from 'firebase/firestore';
+import { addDoc, collection, deleteField, doc, getDoc, getDocs, query, setDoc, updateDoc, where } from 'firebase/firestore';
 
 let env;
 
@@ -32,6 +32,21 @@ test('users can only read and write their own profile (API keys, GitHub token)',
   await assertFails(setDoc(doc(bob(), 'users/alice'), { apiKeys: {} }));
   await assertFails(getDoc(doc(anon(), 'users/alice')));
   await assertFails(getDocs(collection(alice(), 'users')));
+});
+
+test('tool server keys are no longer kept in Firestore: the old copy can only be removed', async () => {
+  const server = { id: '1', name: 'Notes', url: 'https://mcp.example/mcp', token: 'k' };
+  await assertFails(setDoc(doc(alice(), 'users/alice'), { mcpServers: [server] }));
+  await assertSucceeds(setDoc(doc(alice(), 'users/alice'), { trainingConsent: true }));
+  await assertFails(setDoc(doc(alice(), 'users/alice'), { mcpServers: [server] }, { merge: true }));
+
+  await seed('users/alice', { mcpServers: [server], trainingConsent: true });
+  await assertSucceeds(getDoc(doc(alice(), 'users/alice')));
+  // Other settings still save; the old list can't be changed, only removed.
+  await assertSucceeds(setDoc(doc(alice(), 'users/alice'), { trainingConsent: false }, { merge: true }));
+  await assertFails(updateDoc(doc(alice(), 'users/alice'), { mcpServers: [{ ...server, token: 'other' }] }));
+  await assertSucceeds(updateDoc(doc(alice(), 'users/alice'), { mcpServers: deleteField() }));
+  await assertSucceeds(setDoc(doc(alice(), 'users/alice'), { mcpServers: [] }, { merge: true }));
 });
 
 test('conversations and messages are private to their owner', async () => {
