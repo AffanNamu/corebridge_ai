@@ -7,7 +7,7 @@ import type { Capability, ProviderId } from './types.ts';
 export interface ProviderInfo {
   id: ProviderId;
   label: string;
-  kind: 'source' | 'deploy';
+  kind: 'source' | 'deploy' | 'service';
   status: 'available' | 'planned';
   /** The phase of docs/DEVELOPER_PLATFORM_INTEGRATIONS.md it is planned for. */
   phase: number;
@@ -59,6 +59,24 @@ export const PROVIDERS: ProviderInfo[] = [
   { id: 'heroku', label: 'Heroku', kind: 'deploy', status: 'planned', phase: 5, defaultHost: 'api.heroku.com', auth: ['oauth', 'token'], supports: [...DEPLOY_BASICS, 'deploy.rollback', 'env.write'] },
   { id: 'digitalocean', label: 'DigitalOcean App Platform', kind: 'deploy', status: 'planned', phase: 5, defaultHost: 'api.digitalocean.com', auth: ['oauth', 'token'], supports: [...DEPLOY_BASICS, 'env.write'] },
   { id: 'netlify', label: 'Netlify', kind: 'deploy', status: 'planned', phase: 5, defaultHost: 'api.netlify.com', auth: ['oauth', 'token'], supports: [...DEPLOY_BASICS, 'deploy.rollback', 'env.write'] },
+  {
+    id: 'supabase', label: 'Supabase', kind: 'service', status: 'available', phase: 1, defaultHost: 'api.supabase.com', auth: ['token'],
+    tokenHelp: {
+      url: 'https://supabase.com/dashboard/account/tokens',
+      text: 'Make an access token (Account → Access tokens). It covers every project your account can open, so ARO only changes a ' +
+        'database or settings after you approve the exact SQL or values. Revoke it there at any time.',
+    },
+    supports: ['db.read', 'db.write', 'settings.write'],
+  },
+  {
+    id: 'firebase', label: 'Firebase', kind: 'service', status: 'available', phase: 1, defaultHost: 'firebaserules.googleapis.com', auth: ['token'],
+    tokenHelp: {
+      url: 'https://console.firebase.google.com/project/_/settings/serviceaccounts/adminsdk',
+      text: 'Firebase console → Project settings → Service accounts → Generate new private key, then paste the whole file. For less access, ' +
+        'make a service account in Google Cloud IAM with only the Firebase Rules Admin role and use its key. One key is one project.',
+    },
+    supports: ['rules.read', 'rules.deploy'],
+  },
   { id: 'fly', label: 'Fly.io', kind: 'deploy', status: 'planned', phase: 6, defaultHost: 'api.machines.dev', auth: ['token'], supports: DEPLOY_BASICS },
   { id: 'coolify', label: 'Coolify', kind: 'deploy', status: 'planned', phase: 6, selfHosted: true, auth: ['token'], supports: DEPLOY_BASICS },
 ];

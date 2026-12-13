@@ -29,7 +29,7 @@ export { sameRepo };
 
 export interface Connection { id: string; provider: string; kind: string; host: string; login: string; scopes: string[]; status: 'ok' | 'needs_reauth' }
 export interface CapabilityEntry { status: 'yes' | 'no' | 'unknown'; reason?: string; fix?: string }
-export interface PlatformInfo { id: string; label: string; kind: 'source' | 'deploy'; status: 'available' | 'planned'; phase: number }
+export interface PlatformInfo { id: string; label: string; kind: 'source' | 'deploy' | 'service'; status: 'available' | 'planned'; phase: number }
 
 /** The user's GitHub connection. The first time, a token saved by an older version (on the user's record) is moved to
  * the server and removed from the record. */
@@ -62,6 +62,20 @@ export async function sourceConnections(): Promise<Connection[]> {
 export async function connectGitLab(token: string, host?: string): Promise<Connection> {
   const h = (host ?? '').trim().toLowerCase().replace(/^https?:\/\//, '').split('/')[0];
   return (await callFn<{ connection: Connection }>('aro-connect', 'connect', { provider: 'gitlab', token: token.trim(), ...(h ? { host: h } : {}) })).connection;
+}
+
+/** The user's services (Supabase accounts, Firebase projects): where ARO applies SQL, settings and security rules. */
+export async function serviceConnections(): Promise<Connection[]> {
+  return (await callFn<{ connections: Connection[] }>('aro-connect', 'list', { kind: 'service' })).connections;
+}
+
+/** Supabase: an access token (sbp_…). Firebase: the whole service account key file. ARO checks it first. */
+export async function connectService(provider: 'supabase' | 'firebase', secret: string): Promise<Connection> {
+  return (await callFn<{ connection: Connection }>('aro-connect', 'connect', { provider, token: secret.trim() })).connection;
+}
+
+export async function testConnection(id: string): Promise<boolean> {
+  return (await callFn<{ ok: boolean }>('aro-connect', 'test', { id })).ok === true;
 }
 
 /** Repositories the user can push to through a connection (any host). */

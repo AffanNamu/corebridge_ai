@@ -124,7 +124,11 @@ export const ASK_TOOL: ToolDefinition = {
 };
 
 /** Tools that change the repository or notify people: they need a plan first. */
-export const CHANGING_TOOLS = new Set(['write_file', 'edit_file', 'delete_file', 'commit_and_push', 'create_pull_request', 'merge_pull_request']);
+export const CHANGING_TOOLS = new Set([
+  'write_file', 'edit_file', 'delete_file', 'commit_and_push', 'create_pull_request', 'merge_pull_request',
+  // The user's services (database, auth settings, security rules).
+  'supabase_apply_sql', 'supabase_update_auth_settings', 'firebase_deploy_rules',
+]);
 
 /** After this many refusals for a missing plan, a minimal plan is made from the task so the run never stalls. */
 export const MAX_PLAN_REFUSALS = 2;

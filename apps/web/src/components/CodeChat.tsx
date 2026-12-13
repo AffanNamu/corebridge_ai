@@ -9,6 +9,7 @@ import { Markdown } from './Markdown';
 import { Spinner, stepIcon } from './WorkSteps';
 import { TOOL_LABELS, toolIconKind } from '@/lib/steps';
 import { RepoPicker } from './RepoPicker';
+import { ServicesButton } from './ServiceConnections';
 import { BackgroundBuilds } from './BackgroundBuilds';
 import { AgentPlanCard, type Plan, planFrom } from './AgentPlanCard';
 import { composeOutgoing, type ImageAttachment, isLongPaste, lineCount, MAX_IMAGES, MAX_MESSAGE_CHARS, PASTED, readAttachment, type TextAttachment } from '@/lib/attachments';
@@ -252,6 +253,7 @@ export function CodeChat({ sessionId, repo, onRepoChange, onSaved }: {
     <div className="flex h-full min-h-0 flex-col">
       <div className="flex items-center gap-3 border-b border-border px-4 py-2">
         <RepoPicker repo={activeRepo} disabled={running} onChange={onRepoChange} />
+        <ServicesButton disabled={running} />
         {session?.pullRequestUrl && <a className="ml-auto flex items-center gap-1 text-sm text-accent-text" href={session.pullRequestUrl} target="_blank" rel="noreferrer"><GitPullRequest size={16} aria-hidden />{activeRepo?.provider === 'gitlab' ? 'Merge request' : 'Pull request'}</a>}
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto px-4 py-6">
@@ -276,7 +278,14 @@ export function CodeChat({ sessionId, repo, onRepoChange, onSaved }: {
             <div className="rounded-card border border-accent/50 bg-accent/10 p-4">
               <div className="font-semibold">ARO is waiting for your approval</div>
               <p className="mt-1 text-sm text-text-secondary">{approval.summary}</p>
-              {approval.details.length > 0 && <ul className="mt-2 list-disc pl-5 text-sm text-text-muted">{approval.details.map((d) => <li key={d}>{d}</li>)}</ul>}
+              {approval.details.length > 0 && (
+                <ul className="mt-2 list-disc space-y-1 pl-5 text-sm text-text-muted">
+                  {approval.details.map((d) => d.includes('\n')
+                    // SQL or a rules diff: shown whole, in a box that scrolls.
+                    ? <li key={d} className="list-none -ml-5"><pre className="max-h-56 overflow-auto whitespace-pre rounded-lg bg-surface p-2 font-mono text-xs text-text-secondary">{d}</pre></li>
+                    : <li key={d} className={d.startsWith('⚠') ? 'text-warning' : undefined}>{d}</li>)}
+                </ul>
+              )}
               <div className="mt-3 flex flex-wrap gap-2">
                 <button className="btn-primary" onClick={() => run({ continueRun: true, confirm: { id: approval.id, approve: true }, note: `You approved: ${approval.summary}` })}>Approve</button>
                 {approval.workspace && <button className="btn-ghost" onClick={() => run({ continueRun: true, confirm: { id: approval.id, approve: true, always: true }, note: `You approved (always): ${approval.summary}` })}>Always allow</button>}

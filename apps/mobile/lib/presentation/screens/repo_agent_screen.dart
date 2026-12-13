@@ -1179,10 +1179,25 @@ class _ApprovalCard extends StatelessWidget {
           const SizedBox(height: 4),
           Text(pending.summary, style: TextStyle(color: AppColors.textPrimary, fontWeight: FontWeight.w600)),
           for (final line in pending.details)
-            Padding(
-              padding: const EdgeInsets.only(top: 4),
-              child: Text('• $line', style: TextStyle(color: AppColors.textSecondary, fontSize: 13)),
-            ),
+            if (line.contains('\n'))
+              // SQL, a rules diff: shown whole, in a box that scrolls.
+              Container(
+                margin: const EdgeInsets.only(top: 6),
+                constraints: const BoxConstraints(maxHeight: 220),
+                width: double.infinity,
+                padding: const EdgeInsets.all(8),
+                decoration: BoxDecoration(color: AppColors.surface, borderRadius: BorderRadius.circular(AppRadii.sm)),
+                child: Scrollbar(
+                  child: SingleChildScrollView(
+                    child: SelectableText(line, style: TextStyle(color: AppColors.textSecondary, fontSize: 12, fontFamily: 'monospace')),
+                  ),
+                ),
+              )
+            else
+              Padding(
+                padding: const EdgeInsets.only(top: 4),
+                child: Text('• $line', style: TextStyle(color: line.startsWith('⚠') ? AppColors.warning : AppColors.textSecondary, fontSize: 13)),
+              ),
           const SizedBox(height: 4),
           Text(
             'Or type a message instead to tell ARO what to do differently.',

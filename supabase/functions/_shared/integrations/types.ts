@@ -3,7 +3,9 @@
 
 export type SourceProviderId = 'github' | 'gitlab' | 'bitbucket' | 'azure_devops' | 'gitea' | 'forgejo' | 'codeberg';
 export type DeployProviderId = 'heroku' | 'render' | 'railway' | 'vercel' | 'netlify' | 'fly' | 'digitalocean' | 'coolify';
-export type ProviderId = SourceProviderId | DeployProviderId;
+/** The user's own backend services, where ARO applies database changes, settings and security rules. */
+export type ServiceProviderId = 'supabase' | 'firebase';
+export type ProviderId = SourceProviderId | DeployProviderId | ServiceProviderId;
 
 /** A repository on any code host. GitLab has nested groups and Azure DevOps has organization/project, so the
  * namespace is a list. */
@@ -44,7 +46,12 @@ export type Capability =
   | 'deploy.status'
   | 'deploy.build_logs'
   | 'deploy.rollback'
-  | 'env.write';
+  | 'env.write'
+  | 'db.read'
+  | 'db.write'
+  | 'settings.write'
+  | 'rules.read'
+  | 'rules.deploy';
 
 export type CapabilityStatus = 'yes' | 'no' | 'unknown';
 
@@ -77,6 +84,11 @@ export const CAPABILITY_LABELS: Record<Capability, string> = {
   'deploy.build_logs': 'read build logs',
   'deploy.rollback': 'roll back',
   'env.write': 'set environment variables',
+  'db.read': 'read the database',
+  'db.write': 'change the database (with your approval)',
+  'settings.write': 'change settings (with your approval)',
+  'rules.read': 'read security rules',
+  'rules.deploy': 'publish security rules (with your approval)',
 };
 
 /** True only for a clear yes. */

@@ -187,3 +187,16 @@ a fine-grained token limited to the repositories they want ARO to work on, with 
   never followed. GitLab tokens (`glpat-…`) are on the secret scanner's list, like GitHub's.
 - GitLab snapshots for the sandbox are private copies in Storage behind a 10-minute signed link, deleted when the run
   ends; the token itself never reaches the sandbox.
+
+## Changes to the user's own services
+
+ARO can apply SQL and auth settings to the user's Supabase projects and publish Firebase security rules
+([SERVICE_CONNECTIONS.md](SERVICE_CONNECTIONS.md)). These are the most sensitive actions ARO takes, so:
+
+- they are offered only in live sessions, never in background builds or GitHub comments;
+- each change needs a plan, and a check that passed (a rolled-back test run, or Firebase compiling the rules), before
+  the user is asked;
+- the approval card shows the full SQL or rules diff, with warnings for anything that removes data or widens access;
+- secrets are never read back or written;
+- keys are sealed per connection and never reach the sandbox, the app or the browser;
+- every change is in the activity log, and published rules can be rolled back.

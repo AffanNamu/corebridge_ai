@@ -480,6 +480,15 @@ Known limit: a self-managed address is checked when it is connected. If its DNS 
 the request still goes out from ARO's server (DNS rebinding). Supabase Edge Functions can't reach private networks,
 which limits the harm; checking on every request is planned with the Phase 2 network work.
 
+### Phase 1b: Your own services, Supabase and Firebase (built)
+
+A third kind of connection, `service`. ARO reads the user's Supabase database and auth settings and Firebase
+security rules, and with approval applies SQL, settings and rules. Every change is checked before the user is asked:
+a rolled-back test run for SQL, Firebase's compiler for rules, a comparison with the live values for settings. The
+user sees the whole SQL, the rules diff, or the old → new values. Changes happen only in live sessions (never in
+background builds or from comments), are recorded in the activity log, and Firebase rules can be rolled back. See
+[SERVICE_CONNECTIONS.md](SERVICE_CONNECTIONS.md).
+
 ### Phase 2: Deployments with Render and Vercel
 
 - The `DeployProvider` interface, deploy connections, `aro_project_links`, the `deploy.watch` engine, agent deploy

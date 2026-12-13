@@ -9,12 +9,14 @@ import { providerInfo } from './registry.ts';
 import { GitHubAccount, GitHubSource } from './source/github.ts';
 import { GitLabAccount, GitLabSource, type SnapshotStash } from './source/gitlab.ts';
 import type { SourceAccount, SourceProvider } from './source/provider.ts';
-import type { ProviderId } from './types.ts';
+import type { CapabilityReport, ProviderId } from './types.ts';
+import { FirebaseService, parseServiceAccount } from './service/firebase.ts';
+import { type ServiceViewer, SupabaseService } from './service/supabase.ts';
 
 export interface Connection {
   id: string;
   provider: ProviderId;
-  kind: 'source' | 'deploy';
+  kind: 'source' | 'deploy' | 'service';
   host: string;
   auth: 'token' | 'oauth';
   login: string;
@@ -76,7 +78,7 @@ export async function openConnection(db: Db, env: (name: string) => string | und
   return { ...conn, credential: opened.plain };
 }
 
-export async function listConnections(db: Db, user: string, kind?: 'source' | 'deploy'): Promise<Connection[]> {
+export async function listConnections(db: Db, user: string, kind?: 'source' | 'deploy' | 'service'): Promise<Connection[]> {
   return (await db.rpc<Connection[]>('aro_connection_list', { p_user: user, p_kind: kind ?? null })) ?? [];
 }
 
@@ -113,6 +115,26 @@ export function accountFor(provider: string, credential: string, fetchImpl: type
       return new GitHubAccount(credential, fetchImpl);
     case 'gitlab':
       return new GitLabAccount(host || 'gitlab.com', credential, fetchImpl);
+    default:
+      throw new ProviderError(`ARO can't connect to ${providerInfo(provider)?.label ?? provider} yet.`, { provider, kind: 'unsupported', status: 501 });
+  }
+}
+
+/** A connected service (Supabase, Firebase): who the key belongs to and what it can do. */
+export interface ServiceAccount {
+  viewer(): Promise<ServiceViewer>;
+  capabilities(): CapabilityReport;
+}
+
+export function serviceAccountFor(provider: string, credential: string, fetchImpl: typeof fetch = fetch): ServiceAccount {
+  switch (provider) {
+    case 'supabase':
+      return new SupabaseService(credential, fetchImpl);
+    case 'firebase': {
+      const key = parseServiceAccount(credential);
+      if (typeof key === 'string') throw new ProviderError(key, { provider, kind: 'invalid', status: 400 });
+      return new FirebaseService(key, fetchImpl);
+    }
     default:
       throw new ProviderError(`ARO can't connect to ${providerInfo(provider)?.label ?? provider} yet.`, { provider, kind: 'unsupported', status: 501 });
   }

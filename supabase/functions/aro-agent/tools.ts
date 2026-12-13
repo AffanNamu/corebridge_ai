@@ -13,6 +13,7 @@ import { type JsonSchema, validate } from '../_shared/schema.ts';
 import { readPage, type WebDeps, webSearch } from '../_shared/web.ts';
 import { DocsError, docsLookupConfigured, lookupDocs } from '../_shared/docs_lookup.ts';
 import { isMcpToolName, type McpRegistry } from '../_shared/mcp.ts';
+import { SERVICE_CHANGING_TOOLS, type ServiceTools } from '../_shared/integrations/service/tools.ts';
 import type { ScreenshotSaver } from '../_shared/screenshots.ts';
 import { findFiles, grep, loadSnapshot, type Snapshot } from '../_shared/repo_snapshot.ts';
 import {
@@ -320,6 +321,7 @@ export function ciDecision(call: ToolCall, state: AgentState): { approve: true }
   if (call.name === 'create_pull_request') return { approve: true };
   if (call.name === 'merge_pull_request') return { approve: false, reason: 'ARO never merges from a comment. Review it, then merge it yourself.' };
   if (isMcpToolName(call.name)) return { approve: false, reason: 'Connected tools that can change things need approval in the ARO app.' };
+  if (SERVICE_CHANGING_TOOLS.has(call.name)) return { approve: false, reason: 'Changes to your services (database, settings, rules) are only made from the ARO app, with your approval.' };
   if (state.pushMode === 'direct' || state.workBranch === state.baseBranch) {
     return { approve: false, reason: 'ARO on GitHub never pushes straight to the base branch.' };
   }
@@ -391,6 +393,9 @@ export class ToolRunner {
   /** The user's connected MCP tools for this request (none when not connected). */
   mcp?: McpRegistry;
 
+  /** The user's connected services (Supabase, Firebase) for this request (none in background builds). */
+  services?: ServiceTools;
+
   /** Stores browser-check screenshots and returns links for the app (none: not stored). */
   saveScreenshots?: ScreenshotSaver;
 
@@ -452,7 +457,7 @@ export class ToolRunner {
         ? { id: call.id, name: call.name, isError: true, invalid: true, content: `Missing ${missing.join(', ')} for ${call.name}, so it was not run.` }
         : null;
     }
-    const def = TOOLS_BY_NAME.get(call.name);
+    const def = TOOLS_BY_NAME.get(call.name) ?? this.services?.definition(call.name);
     if (!def) return { id: call.id, name: call.name, content: `Unknown tool "${call.name}".`, isError: true, invalid: true };
     if ('_invalid_json' in call.args) {
       return { id: call.id, name: call.name, content: 'The arguments were not valid JSON. Send a JSON object that matches the tool schema.', isError: true, invalid: true };
@@ -490,6 +495,7 @@ export class ToolRunner {
         ],
       };
     }
+    if (this.services?.has(call.name)) return this.services.needsConfirmation(call);
     if (call.name === 'create_pull_request') {
       return reviewChangeRequest({
         provider: this.source.provider, head: this.state.workBranch, base: this.state.baseBranch, title: String(call.args.title ?? ''),
@@ -513,6 +519,10 @@ export class ToolRunner {
     if (isMcpToolName(call.name) && this.mcp?.get(call.name)) {
       this.emit({ type: 'status', text: `Using ${this.mcp.get(call.name)!.server}…` });
       return await this.mcp.call(call.name, args);
+    }
+    if (this.services?.has(call.name)) {
+      if (this.state.ci && SERVICE_CHANGING_TOOLS.has(call.name)) throw new Error('Changes to services are only made from the ARO app.');
+      return await this.services.call(call);
     }
     switch (call.name) {
       case 'list_files':
@@ -1044,6 +1054,7 @@ export class ToolRunner {
    * (checks can fail in between). Returns why the action can't run now, or null.
    */
   async precheck(call: ToolCall): Promise<string | null> {
+    if (this.services?.has(call.name)) return await this.services.precheck(call);
     if (call.name !== 'merge_pull_request') return null;
     return (await this.mergeProblem()).problem;
   }

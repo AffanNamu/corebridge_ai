@@ -1,6 +1,9 @@
 import 'package:corebridge_mobile/domain/entities/agent_session.dart';
 import 'package:corebridge_mobile/domain/entities/aro_connection.dart';
 import 'package:corebridge_mobile/domain/entities/github_repo.dart';
+import 'package:corebridge_mobile/core/network/connect_client.dart';
+import 'package:corebridge_mobile/presentation/widgets/service_connections.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
@@ -94,5 +97,34 @@ void main() {
       ..remove('host');
     expect(AgentSession.fromMap('s1', old).provider, 'github');
     expect(capabilityLabels['change_request.merge'], contains('after you approve'));
+  });
+
+  testWidgets('Your services: Supabase and Firebase, connected or with steps to connect', (tester) async {
+    final supabase = AroConnection.fromMap({
+      'id': '22222222-2222-2222-2222-222222222222',
+      'provider': 'supabase',
+      'kind': 'service',
+      'host': 'api.supabase.com',
+      'login': 'Acme',
+    });
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(
+        body: SingleChildScrollView(
+          child: ServiceConnectionsSection(connections: [supabase], client: ConnectClient(''), onChanged: () async {}),
+        ),
+      ),
+    ));
+    expect(find.text('Connected · Acme'), findsOneWidget);
+    expect(find.text('Connect another Supabase account'), findsOneWidget);
+    await tester.ensureVisible(find.byKey(const ValueKey('firebase-add')));
+    await tester.tap(find.byKey(const ValueKey('firebase-add')));
+    await tester.pump();
+    expect(find.textContaining('Generate new private key'), findsOneWidget);
+    expect(find.byKey(const ValueKey('firebase-secret')), findsOneWidget);
+    await tester.ensureVisible(find.byKey(const ValueKey('firebase-connect')));
+    await tester.tap(find.byKey(const ValueKey('firebase-connect')));
+    await tester.pump();
+    expect(find.text('Paste the key file.'), findsOneWidget);
+    expect(capabilityLabels['db.write'], contains('after you approve'));
   });
 }

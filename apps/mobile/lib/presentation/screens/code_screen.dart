@@ -12,6 +12,7 @@ import '../../domain/entities/agent_session.dart';
 import '../../domain/entities/workspace_session.dart';
 import '../widgets/model_selector_bar.dart';
 import '../widgets/repo_picker.dart';
+import '../widgets/service_connections.dart';
 
 /// Code Studio: start a new workspace, or carry on with a recent one. A workspace is one chat with ARO; the
 /// repository it works in (or none) is picked at the top of that chat, like the model.
@@ -127,6 +128,7 @@ class _GitHubConnectScreenState extends ConsumerState<GitHubConnectScreen> {
 
   AroConnection? _github;
   List<AroConnection> _gitlab = const [];
+  List<AroConnection> _services = const [];
   Map<String, CapabilityEntry> _capabilities = const {};
   List<PlatformInfo> _platforms = const [];
   bool _loading = true;
@@ -148,7 +150,9 @@ class _GitHubConnectScreenState extends ConsumerState<GitHubConnectScreen> {
     try {
       _platforms = await _client.providers().catchError((_) => const <PlatformInfo>[]);
       final github = await _client.github(uid, ref.read(userSettingsRepositoryProvider));
-      _gitlab = (await _client.list(kind: 'source').catchError((_) => const <AroConnection>[])).where((c) => c.provider == 'gitlab').toList();
+      final all = await _client.list().catchError((_) => const <AroConnection>[]);
+      _gitlab = all.where((c) => c.provider == 'gitlab').toList();
+      _services = all.where((c) => c.kind == 'service').toList();
       final caps = github == null
           ? const <String, CapabilityEntry>{}
           : await _client.capabilities(github.id).catchError((_) => const <String, CapabilityEntry>{});
@@ -266,8 +270,13 @@ class _GitHubConnectScreenState extends ConsumerState<GitHubConnectScreen> {
   Future<void> _reload() async {
     final uid = ref.read(firebaseServiceProvider).currentUserId;
     if (uid == null) return;
-    final all = await _client.list(kind: 'source').catchError((_) => const <AroConnection>[]);
-    if (mounted) setState(() => _gitlab = all.where((c) => c.provider == 'gitlab').toList());
+    final all = await _client.list().catchError((_) => const <AroConnection>[]);
+    if (mounted) {
+      setState(() {
+        _gitlab = all.where((c) => c.provider == 'gitlab').toList();
+        _services = all.where((c) => c.kind == 'service').toList();
+      });
+    }
   }
 
   Widget _githubSection(AroConnection github) => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
@@ -319,6 +328,8 @@ class _GitHubConnectScreenState extends ConsumerState<GitHubConnectScreen> {
                 ),
               const Padding(padding: EdgeInsets.symmetric(vertical: 20), child: Divider(height: 1)),
               _GitLabSection(connections: _gitlab, client: _client, onChanged: _reload),
+              const Padding(padding: EdgeInsets.symmetric(vertical: 20), child: Divider(height: 1)),
+              ServiceConnectionsSection(connections: _services, client: _client, onChanged: _reload),
               _comingNext(),
             ]),
     );

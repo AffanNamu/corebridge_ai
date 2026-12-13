@@ -70,6 +70,11 @@ const capabilityLabels = {
   'deploy.build_logs': 'Read build logs',
   'deploy.rollback': 'Roll back',
   'env.write': 'Set environment variables',
+  'db.read': 'Read the database',
+  'db.write': 'Change the database (after you approve the SQL)',
+  'settings.write': 'Change settings (after you approve)',
+  'rules.read': 'Read security rules',
+  'rules.deploy': 'Publish security rules (after you approve)',
 };
 
 /// A platform ARO knows about, from the server's registry.

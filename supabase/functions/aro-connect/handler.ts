@@ -6,12 +6,15 @@
 //   providers                                  → { providers }   every platform, and whether it can be connected yet
 //   list { kind? }                             → { connections }
 //   connect { provider, token, host? }         → { connection, capabilities }
+//                                                (Supabase: an access token; Firebase: the service account key JSON)
 //   test { id }                                → { ok, connection }  (marks it "needs_reauth" when the platform refuses the key)
 //   disconnect { id }                          → { removed }      (running builds that use it lose their copy too)
 //   capabilities { id, repo?: {owner, name} }  → { capabilities }  what this connection can do (on that repository;
 //                                                a GitLab owner may be a group path: group/subgroup)
 //   repos { id, page? }                        → { repos }   repositories the user can push to, on any connected host
 //   create_repo { id, name, private, description? } → { repo }  a new repository in the user's own account
+//   projects { id }                            → { projects }  a service connection's projects (Supabase) or rules
+//                                                releases (Firebase)
 //   github_call { id, method, path, body? }    → { status, data } a short list of GitHub calls the app makes for the user
 //                                                (repositories, branches, @aro issues and comments, the @aro workflow file)
 
@@ -20,8 +23,10 @@ import { dbFromEnv } from '../_shared/db.ts';
 import type { VerifiedUser } from '../_shared/firebase-auth.ts';
 import { CORS_HEADERS, errorResponse, jsonResponse } from '../_shared/http.ts';
 import {
-  accountFor, hostProblem, isConnectionId, listConnections, openConnection, resolvesPublic, saveConnection, sourceFor,
+  accountFor, hostProblem, isConnectionId, listConnections, openConnection, resolvesPublic, saveConnection, serviceAccountFor, sourceFor,
 } from '../_shared/integrations/connections.ts';
+import { FirebaseService, parseServiceAccount } from '../_shared/integrations/service/firebase.ts';
+import { SupabaseService } from '../_shared/integrations/service/supabase.ts';
 import type { RepoSummary } from '../_shared/integrations/source/provider.ts';
 import { ProviderError, redact } from '../_shared/integrations/errors.ts';
 import { PROVIDERS, providerInfo } from '../_shared/integrations/registry.ts';
@@ -96,7 +101,7 @@ export async function handleRequest(req: Request, deps: ConnectDeps): Promise<Re
   try {
     switch (body?.action) {
       case 'list': {
-        const kind = body.kind === 'source' || body.kind === 'deploy' ? body.kind : undefined;
+        const kind = body.kind === 'source' || body.kind === 'deploy' || body.kind === 'service' ? body.kind : undefined;
         return jsonResponse({ connections: await listConnections(db, uid, kind) });
       }
 
@@ -105,6 +110,33 @@ export async function handleRequest(req: Request, deps: ConnectDeps): Promise<Re
         if (!info) return errorResponse('Unknown platform.', 400);
         if (info.status !== 'available') {
           return errorResponse(`ARO can't connect to ${info.label} yet. It is planned (phase ${info.phase}).`, 501);
+        }
+        if (info.kind === 'service') {
+          let credential = typeof body.token === 'string' ? body.token.trim() : '';
+          if (info.id === 'firebase') {
+            if (credential.length > 10_000) return errorResponse('That is too large for a service account key.', 400);
+            const key = parseServiceAccount(credential);
+            if (typeof key === 'string') return errorResponse(key, 400);
+            // Only what ARO needs is kept.
+            credential = JSON.stringify({ type: 'service_account', ...key });
+          } else if (credential.length < 10 || credential.length > 400 || /\s/.test(credential)) {
+            return errorResponse('Paste the whole token.', 400);
+          }
+          secret = credential;
+          const service = serviceAccountFor(info.id, credential, fetchImpl);
+          let viewer;
+          try {
+            viewer = await service.viewer();
+          } catch (err) {
+            if (err instanceof ProviderError && (err.kind === 'auth' || err.kind === 'forbidden')) {
+              return errorResponse(`${info.label} refused this ${info.id === 'firebase' ? 'key' : 'token'}. ${err.message}${err.fix ? ` ${err.fix}` : ''}`, 400);
+            }
+            throw err;
+          }
+          const connection = await saveConnection(db, env, uid, {
+            provider: info.id, host: info.defaultHost!, auth: 'token', login: viewer.login, accountId: viewer.id, scopes: viewer.scopes, credential,
+          });
+          return jsonResponse({ connection, capabilities: service.capabilities() });
         }
         const host = typeof body.host === 'string' && body.host.trim() ? body.host.trim().toLowerCase() : info.defaultHost;
         if (!host || (!info.selfHosted && host !== info.defaultHost)) return errorResponse(`${info.label} is only at ${info.defaultHost}.`, 400);
@@ -141,7 +173,9 @@ export async function handleRequest(req: Request, deps: ConnectDeps): Promise<Re
         if (!conn) return errorResponse('Connection not found.', 404);
         secret = conn.credential;
         try {
-          const viewer = await accountFor(conn.provider, conn.credential, fetchImpl, conn.host).viewer();
+          const viewer = conn.kind === 'service'
+            ? await serviceAccountFor(conn.provider, conn.credential, fetchImpl).viewer()
+            : await accountFor(conn.provider, conn.credential, fetchImpl, conn.host).viewer();
           if (conn.status !== 'ok') await db.rpc('aro_connection_mark', { p_user: uid, p_id: conn.id, p_status: 'ok' });
           return jsonResponse({ ok: true, connection: { ...strip(conn), login: viewer.login, status: 'ok' } });
         } catch (err) {
@@ -162,6 +196,7 @@ export async function handleRequest(req: Request, deps: ConnectDeps): Promise<Re
         const conn = await open(body.id);
         if (!conn) return errorResponse('Connection not found.', 404);
         secret = conn.credential;
+        if (conn.kind === 'service') return jsonResponse({ capabilities: serviceAccountFor(conn.provider, conn.credential, fetchImpl).capabilities() });
         const capabilities: CapabilityReport = { ...accountFor(conn.provider, conn.credential, fetchImpl, conn.host).capabilities(conn.scopes) };
         const repo = body.repo;
         if (repo !== undefined) {
@@ -174,6 +209,7 @@ export async function handleRequest(req: Request, deps: ConnectDeps): Promise<Re
       case 'repos': {
         const conn = await open(body.id);
         if (!conn) return errorResponse('Connection not found.', 404);
+        if (conn.kind !== 'source') return errorResponse(`${label(conn.provider)} isn't a code host.`, 400);
         secret = conn.credential;
         const page = Number.isInteger(body.page) && body.page >= 1 && body.page <= 50 ? body.page : 1;
         try {
@@ -194,12 +230,33 @@ export async function handleRequest(req: Request, deps: ConnectDeps): Promise<Re
         const description = typeof body.description === 'string' ? body.description.trim().slice(0, 350) : undefined;
         const conn = await open(body.id);
         if (!conn) return errorResponse('Connection not found.', 404);
+        if (conn.kind !== 'source') return errorResponse(`${label(conn.provider)} isn't a code host.`, 400);
         secret = conn.credential;
         const repo = await accountFor(conn.provider, conn.credential, fetchImpl, conn.host)
           .createRepo({ name, private: body.private !== false, ...(description ? { description } : {}) });
         const out = repoOut(repo);
         await audit('repo.created', `${conn.provider}:${out.host}/${out.owner}/${out.name}`, { private: out.private });
         return jsonResponse({ repo: out });
+      }
+
+      case 'projects': {
+        const conn = await open(body.id);
+        if (!conn) return errorResponse('Connection not found.', 404);
+        if (conn.kind !== 'service') return errorResponse(`${label(conn.provider)} has repositories, not projects.`, 400);
+        secret = conn.credential;
+        try {
+          if (conn.provider === 'supabase') return jsonResponse({ projects: await new SupabaseService(conn.credential, fetchImpl).projects() });
+          const key = parseServiceAccount(conn.credential);
+          if (typeof key === 'string') return errorResponse(key, 400);
+          const fire = new FirebaseService(key, fetchImpl);
+          return jsonResponse({ projects: [{ id: fire.project, name: fire.project, releases: (await fire.releases()).map((r) => r.id) }] });
+        } catch (err) {
+          if (err instanceof ProviderError && err.kind === 'auth') {
+            await db.rpc('aro_connection_mark', { p_user: uid, p_id: conn.id, p_status: 'needs_reauth' });
+            return errorResponse(`${label(conn.provider)} refused the saved key. Connect again: Settings → Connections.`, 401);
+          }
+          throw err;
+        }
       }
 
       case 'github_call': {
