@@ -98,3 +98,13 @@ cd training && pip install pytest httpx && pytest -q       # data engine, traini
 ```
 
 CI runs each of these when its folder changes.
+
+## Licence
+
+ARO AI is **source-available, not open source for commercial use**. The code is under the
+[PolyForm Noncommercial License 1.0.0](LICENSE.md): anyone may read, run, change and share it for noncommercial
+purposes. Commercial use needs a written licence from ARO Group; see [COMMERCIAL.md](COMMERCIAL.md). Parts listed in
+[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) keep their own licences, and the ARO names and logos are not licensed.
+
+Fixes and improvements are welcome: see [CONTRIBUTING.md](CONTRIBUTING.md). Report security problems privately as
+described in [SECURITY.md](SECURITY.md).
