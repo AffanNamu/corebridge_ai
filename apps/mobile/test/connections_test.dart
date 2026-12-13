@@ -1,4 +1,6 @@
+import 'package:corebridge_mobile/domain/entities/agent_session.dart';
 import 'package:corebridge_mobile/domain/entities/aro_connection.dart';
+import 'package:corebridge_mobile/domain/entities/github_repo.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
@@ -44,5 +46,53 @@ void main() {
     expect(gh.tokenHelpUrl, contains('github.com'));
     expect(render.available, isFalse);
     expect(render.phase, 2);
+  });
+
+  test('a GitLab project from aro-connect: nested group, its own words', () {
+    final r = GitHubRepo.fromConnect({
+      'provider': 'gitlab',
+      'host': 'gitlab.example.com',
+      'owner': 'acme/web',
+      'name': 'app',
+      'defaultBranch': 'develop',
+      'private': true,
+      'canPush': true,
+    }, connectionId: 'c1');
+    expect(r.fullName, 'acme/web/app');
+    expect(r.isGitHub, isFalse);
+    expect(r.platform, 'GitLab (gitlab.example.com)');
+    expect(r.changeRequestWord, 'merge request');
+    expect(r.webUrl, 'https://gitlab.example.com/acme/web/app');
+    expect(r.connectionId, 'c1');
+    const gh = GitHubRepo(owner: 'acme', name: 'app', defaultBranch: 'main', isPrivate: false, canPush: true);
+    expect(gh.platform, 'GitHub');
+    expect(gh.changeRequestWord, 'pull request');
+    expect(gh == r, isFalse);
+  });
+
+  test('a saved session remembers its code host; older sessions are GitHub', () {
+    final now = DateTime(2026, 12, 1);
+    final s = AgentSession(
+      id: 's1',
+      ownerId: 'u1',
+      provider: 'gitlab',
+      host: 'gitlab.com',
+      repoOwner: 'acme/web',
+      repoName: 'app',
+      title: 'Task',
+      baseBranch: 'main',
+      pushMode: 'branch',
+      createdAt: now,
+      updatedAt: now,
+    );
+    final back = AgentSession.fromMap('s1', s.toMap());
+    expect(back.provider, 'gitlab');
+    expect(back.host, 'gitlab.com');
+    expect(back.copyWith(status: 'paused').provider, 'gitlab');
+    final old = s.toMap()
+      ..remove('provider')
+      ..remove('host');
+    expect(AgentSession.fromMap('s1', old).provider, 'github');
+    expect(capabilityLabels['change_request.merge'], contains('after you approve'));
   });
 }

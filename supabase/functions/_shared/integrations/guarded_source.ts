@@ -51,6 +51,10 @@ export function guardSource(inner: SourceProvider, opts: SourceGuardOptions): So
       await check({ op: 'initialize', empty: await inner.isEmpty(branch) }, `${inner.fullName}@${branch}`);
       return inner.initialize(branch, path, content, message);
     },
+    async mergeChangeRequest(number: number) {
+      await check({ op: 'merge' }, `${inner.fullName}#${number}`);
+      throw new ProviderError('Not merged.', { provider: inner.provider, kind: 'forbidden', status: 403 });
+    },
     async openChangeRequest(head: string, base: string, title: string, body: string) {
       await check({ op: 'open_change_request', head }, `${inner.fullName}: ${head} → ${base}`);
       return inner.openChangeRequest(head, base, title, body);

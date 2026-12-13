@@ -8,7 +8,8 @@
 // - commit() makes ONE commit from all staged changes and moves the branch forward only (never a force push);
 //   if the branch moved, it fails with kind 'conflict'.
 // - Failures are ProviderError with the right kind (errors.ts), never raw HTTP errors.
-// - Nothing merges, deletes repositories or branches, or changes settings: those aren't in the interface.
+// - Nothing deletes repositories or branches, or changes settings: those aren't in the interface. Merging is only
+//   ARO's own change request, after the user approved it (never in background work; policy.ts).
 
 import type { CapabilityReport, RepoRef } from '../types.ts';
 
@@ -61,6 +62,8 @@ export interface ChangeRequestRef {
 
 /** One CI result for a commit: a check run, pipeline, build or commit status. */
 export interface CiRun {
+  /** The job's id on the host, for ciLog (where the host has logs). */
+  id?: string;
   name: string;
   /** queued, in_progress, completed */
   status: string;
@@ -106,6 +109,12 @@ export interface SourceProvider {
   /** A pull request (merge request on GitLab). */
   openChangeRequest(head: string, base: string, title: string, body: string): Promise<ChangeRequestRef>;
   ciRuns(sha: string): Promise<CiRun[]>;
+  /** The end of a CI job's log (hosts that offer logs). */
+  ciLog?(id: string): Promise<string>;
+  /** Merges an open change request. Callers check approval and CI first (tools.ts). */
+  mergeChangeRequest?(number: number): Promise<{ sha: string | null; url: string }>;
+  /** Frees anything made for this session (a stored snapshot). */
+  dispose?(): Promise<void>;
 }
 
 export interface RepoSummary {

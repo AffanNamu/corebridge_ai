@@ -126,6 +126,7 @@ class _GitHubConnectScreenState extends ConsumerState<GitHubConnectScreen> {
   static final _tokenPage = Uri.parse('https://github.com/settings/personal-access-tokens/new');
 
   AroConnection? _github;
+  List<AroConnection> _gitlab = const [];
   Map<String, CapabilityEntry> _capabilities = const {};
   List<PlatformInfo> _platforms = const [];
   bool _loading = true;
@@ -147,6 +148,7 @@ class _GitHubConnectScreenState extends ConsumerState<GitHubConnectScreen> {
     try {
       _platforms = await _client.providers().catchError((_) => const <PlatformInfo>[]);
       final github = await _client.github(uid, ref.read(userSettingsRepositoryProvider));
+      _gitlab = (await _client.list(kind: 'source').catchError((_) => const <AroConnection>[])).where((c) => c.provider == 'gitlab').toList();
       final caps = github == null
           ? const <String, CapabilityEntry>{}
           : await _client.capabilities(github.id).catchError((_) => const <String, CapabilityEntry>{});
@@ -169,11 +171,7 @@ class _GitHubConnectScreenState extends ConsumerState<GitHubConnectScreen> {
       if (!mounted) return;
       ScaffoldMessenger.of(context)
           .showSnackBar(SnackBar(content: Text('Connected to GitHub as @${made.connection.login}. Pick a repository at the top of a code chat.')));
-      if (context.canPop()) {
-        context.pop();
-      } else {
-        setState(() => (_github = made.connection, _capabilities = made.capabilities));
-      }
+      setState(() => (_github = made.connection, _capabilities = made.capabilities));
     } on ConnectException catch (e) {
       if (mounted) setState(() => _error = e.message);
     } finally {
@@ -265,6 +263,43 @@ class _GitHubConnectScreenState extends ConsumerState<GitHubConnectScreen> {
     );
   }
 
+  Future<void> _reload() async {
+    final uid = ref.read(firebaseServiceProvider).currentUserId;
+    if (uid == null) return;
+    final all = await _client.list(kind: 'source').catchError((_) => const <AroConnection>[]);
+    if (mounted) setState(() => _gitlab = all.where((c) => c.provider == 'gitlab').toList());
+  }
+
+  Widget _githubSection(AroConnection github) => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Row(children: [
+          Icon(github.needsReauth ? Icons.error_outline_rounded : Icons.check_circle_rounded,
+              color: github.needsReauth ? AppColors.error : AppColors.success, size: 18),
+          const SizedBox(width: 8),
+          Expanded(
+              child: Text(github.needsReauth ? 'GitHub refused the key for @${github.login}' : 'GitHub · connected as @${github.login}',
+                  style: TextStyle(color: AppColors.textPrimary, fontWeight: FontWeight.w600))),
+        ]),
+        const SizedBox(height: 8),
+        Text(
+          github.needsReauth
+              ? 'Disconnect, then connect again with a new token.'
+              : 'Pick a repository at the top of any code chat. What ARO can do on a repository also depends on the token\'s access to it.',
+          style: TextStyle(color: AppColors.textSecondary),
+        ),
+        if (_capabilities.isNotEmpty) ...[
+          const SizedBox(height: 16),
+          Text('With this connection ARO can:', style: TextStyle(color: AppColors.textPrimary, fontWeight: FontWeight.w600)),
+          const SizedBox(height: 8),
+          for (final e in _capabilities.entries) _capability(e.key, e.value),
+        ],
+        const SizedBox(height: 16),
+        Row(children: [
+          OutlinedButton(onPressed: _testing ? null : _test, child: Text(_testing ? 'Checking…' : 'Check connection')),
+          const SizedBox(width: 12),
+          OutlinedButton(onPressed: _disconnect, child: Text('Disconnect', style: TextStyle(color: AppColors.error))),
+        ]),
+      ]);
+
   @override
   Widget build(BuildContext context) {
     final github = _github;
@@ -272,44 +307,20 @@ class _GitHubConnectScreenState extends ConsumerState<GitHubConnectScreen> {
       appBar: AppBar(title: const Text('Connections')),
       body: _loading
           ? Center(child: CircularProgressIndicator(color: AppColors.accentText))
-          : github != null
-              ? ListView(padding: const EdgeInsets.all(20), children: [
-                  Row(children: [
-                    Icon(github.needsReauth ? Icons.error_outline_rounded : Icons.check_circle_rounded,
-                        color: github.needsReauth ? AppColors.error : AppColors.success, size: 18),
-                    const SizedBox(width: 8),
-                    Expanded(
-                        child: Text(github.needsReauth ? 'GitHub refused the key for @${github.login}' : 'GitHub · connected as @${github.login}',
-                            style: TextStyle(color: AppColors.textPrimary, fontWeight: FontWeight.w600))),
-                  ]),
-                  const SizedBox(height: 8),
-                  Text(
-                    github.needsReauth
-                        ? 'Disconnect, then connect again with a new token.'
-                        : 'Pick a repository at the top of any code chat. What ARO can do on a repository also depends on the token\'s access to it.',
-                    style: TextStyle(color: AppColors.textSecondary),
-                  ),
-                  if (_capabilities.isNotEmpty) ...[
-                    const SizedBox(height: 16),
-                    Text('With this connection ARO can:', style: TextStyle(color: AppColors.textPrimary, fontWeight: FontWeight.w600)),
-                    const SizedBox(height: 8),
-                    for (final e in _capabilities.entries) _capability(e.key, e.value),
-                  ],
-                  const SizedBox(height: 16),
-                  Row(children: [
-                    OutlinedButton(onPressed: _testing ? null : _test, child: Text(_testing ? 'Checking…' : 'Check connection')),
-                    const SizedBox(width: 12),
-                    OutlinedButton(onPressed: _disconnect, child: Text('Disconnect', style: TextStyle(color: AppColors.error))),
-                  ]),
-                  _comingNext(),
-                ])
-              : _ConnectGitHubCard(
+          : ListView(padding: const EdgeInsets.fromLTRB(20, 8, 20, 32), children: [
+              if (github != null)
+                _githubSection(github)
+              else
+                _ConnectGitHubCard(
                   connecting: _connecting,
                   error: _error,
                   onConnect: _connect,
                   onOpenTokenPage: () => launchUrl(_tokenPage, mode: LaunchMode.externalApplication),
-                  footer: _comingNext(),
                 ),
+              const Padding(padding: EdgeInsets.symmetric(vertical: 20), child: Divider(height: 1)),
+              _GitLabSection(connections: _gitlab, client: _client, onChanged: _reload),
+              _comingNext(),
+            ]),
     );
   }
 }
@@ -319,14 +330,12 @@ class _ConnectGitHubCard extends StatefulWidget {
   final String? error;
   final void Function(String token) onConnect;
   final VoidCallback onOpenTokenPage;
-  final Widget? footer;
 
   const _ConnectGitHubCard({
     required this.connecting,
     required this.error,
     required this.onConnect,
     required this.onOpenTokenPage,
-    this.footer,
   });
 
   @override
@@ -352,8 +361,8 @@ class _ConnectGitHubCardState extends State<_ConnectGitHubCard> {
       'To let ARO create new repositories for you: Repository access → All repositories, and Administration → Read and write.',
       'Generate the token, copy it, and paste it here.',
     ];
-    return ListView(
-      padding: const EdgeInsets.fromLTRB(20, 8, 20, 24),
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Text('Connect GitHub', style: Theme.of(context).textTheme.headlineMedium),
         const SizedBox(height: 6),
@@ -379,10 +388,13 @@ class _ConnectGitHubCardState extends State<_ConnectGitHubCard> {
             ),
           ),
         const SizedBox(height: 6),
-        OutlinedButton.icon(
-          onPressed: widget.onOpenTokenPage,
-          icon: const Icon(Icons.open_in_new_rounded, size: 18),
-          label: const Text('Create a token on GitHub'),
+        Align(
+          alignment: Alignment.centerLeft,
+          child: OutlinedButton.icon(
+            onPressed: widget.onOpenTokenPage,
+            icon: const Icon(Icons.open_in_new_rounded, size: 18),
+            label: const Text('Create a token on GitHub'),
+          ),
         ),
         const SizedBox(height: 16),
         TextField(
@@ -407,8 +419,204 @@ class _ConnectGitHubCardState extends State<_ConnectGitHubCard> {
           'ARO\'s server uses it to talk to GitHub for you. Disconnect here, or revoke it on GitHub, at any time.',
           style: TextStyle(color: AppColors.textMuted, fontSize: 12),
         ),
-        if (widget.footer != null) widget.footer!,
       ],
     );
+  }
+}
+
+/// GitLab accounts (gitlab.com or a company's own GitLab): the connected ones, and a form to connect another.
+class _GitLabSection extends StatefulWidget {
+  final List<AroConnection> connections;
+  final ConnectClient client;
+  final Future<void> Function() onChanged;
+
+  const _GitLabSection({required this.connections, required this.client, required this.onChanged});
+
+  @override
+  State<_GitLabSection> createState() => _GitLabSectionState();
+}
+
+class _GitLabSectionState extends State<_GitLabSection> {
+  static final _tokenPage = Uri.parse('https://gitlab.com/-/user_settings/personal_access_tokens');
+  final _host = TextEditingController();
+  final _token = TextEditingController();
+  late bool _open = widget.connections.isEmpty;
+  bool _busy = false;
+  String? _error;
+
+  @override
+  void dispose() {
+    _host.dispose();
+    _token.dispose();
+    super.dispose();
+  }
+
+  /// "gitlab.example.com" from whatever was typed ("https://gitlab.example.com/", "GitLab.Example.com").
+  static String cleanHost(String raw) {
+    var h = raw.trim().toLowerCase();
+    h = h.replaceFirst(RegExp(r'^https?://'), '');
+    h = h.split('/').first;
+    return h;
+  }
+
+  Future<void> _connect() async {
+    final token = _token.text.trim();
+    if (token.isEmpty) return setState(() => _error = 'Paste the token.');
+    final host = cleanHost(_host.text);
+    setState(() => (_busy = true, _error = null));
+    try {
+      final made = await widget.client.connect('gitlab', token, host: host.isEmpty ? null : host);
+      if (!mounted) return;
+      _token.clear();
+      _host.clear();
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text('Connected to GitLab (${made.connection.host}) as @${made.connection.login}. Pick a project at the top of a code chat.')));
+      setState(() => _open = false);
+      await widget.onChanged();
+    } on ConnectException catch (e) {
+      if (mounted) setState(() => _error = e.message);
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _test(AroConnection c) async {
+    try {
+      final ok = await widget.client.test(c.id);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(ok ? 'GitLab still accepts the key.' : 'GitLab refused the key. Disconnect, then connect again with a new token.')));
+      if (!ok) await widget.onChanged();
+    } catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$e')));
+    }
+  }
+
+  Future<void> _disconnect(AroConnection c) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        backgroundColor: AppColors.surfaceRaised,
+        title: Text('Disconnect GitLab (${c.host})?'),
+        content: const Text('ARO deletes the saved key and can no longer read or push to your projects there. '
+            'Builds running on ARO\'s servers lose access too. You can also revoke the token in GitLab.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(dialogContext, false), child: const Text('Cancel')),
+          TextButton(onPressed: () => Navigator.pop(dialogContext, true), child: Text('Disconnect', style: TextStyle(color: AppColors.error))),
+        ],
+      ),
+    );
+    if (confirmed != true) return;
+    try {
+      await widget.client.disconnect(c.id);
+      await widget.onChanged();
+    } catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text("Couldn't disconnect: $e")));
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    const steps = [
+      'In GitLab: your avatar → Preferences (Edit profile) → Access tokens → Add new token.',
+      'Give it a name (e.g. ARO) and an expiry date, and tick the "api" scope. ("read_api" only lets ARO read.)',
+      'Create it, copy the token (glpat-…), and paste it below.',
+      'On your company\'s own GitLab, do the same there and enter its address (e.g. gitlab.example.com). '
+          'It must be reachable from the internet.',
+    ];
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      Text('GitLab', style: TextStyle(color: AppColors.textPrimary, fontWeight: FontWeight.w600, fontSize: 16)),
+      const SizedBox(height: 6),
+      for (final c in widget.connections)
+        Padding(
+          padding: const EdgeInsets.only(bottom: 10),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Row(children: [
+              Icon(c.needsReauth ? Icons.error_outline_rounded : Icons.check_circle_rounded,
+                  color: c.needsReauth ? AppColors.error : AppColors.success, size: 18),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(c.needsReauth ? 'GitLab (${c.host}) refused the key for @${c.login}' : '${c.host} · connected as @${c.login}',
+                    style: TextStyle(color: AppColors.textPrimary)),
+              ),
+            ]),
+            if (c.scopes.isNotEmpty && !c.scopes.contains('api'))
+              Text('This token can only read. Make one with the api scope to let ARO push.',
+                  style: TextStyle(color: AppColors.textMuted, fontSize: 12)),
+            Row(children: [
+              TextButton(onPressed: () => _test(c), child: const Text('Check')),
+              TextButton(onPressed: () => _disconnect(c), child: Text('Disconnect', style: TextStyle(color: AppColors.error))),
+            ]),
+          ]),
+        ),
+      if (!_open)
+        Align(
+          alignment: Alignment.centerLeft,
+          child: OutlinedButton.icon(
+            key: const ValueKey('gitlab-add'),
+            onPressed: () => setState(() => _open = true),
+            icon: const Icon(Icons.add_link_rounded, size: 18),
+            label: Text(widget.connections.isEmpty ? 'Connect GitLab' : 'Connect another GitLab'),
+          ),
+        )
+      else ...[
+        Text('ARO works in your GitLab projects the same way: it reads the code, pushes to its own branch and opens a merge request.',
+            style: TextStyle(color: AppColors.textSecondary)),
+        const SizedBox(height: 12),
+        for (final (index, step) in steps.indexed)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              CircleAvatar(
+                radius: 11,
+                backgroundColor: AppColors.accent.withValues(alpha: 0.2),
+                child: Text('${index + 1}', style: TextStyle(color: AppColors.accentText, fontSize: 12)),
+              ),
+              const SizedBox(width: 10),
+              Expanded(child: Text(step, style: TextStyle(color: AppColors.textSecondary))),
+            ]),
+          ),
+        Align(
+          alignment: Alignment.centerLeft,
+          child: OutlinedButton.icon(
+            onPressed: () => launchUrl(_tokenPage, mode: LaunchMode.externalApplication),
+            icon: const Icon(Icons.open_in_new_rounded, size: 18),
+            label: const Text('Create a token on gitlab.com'),
+          ),
+        ),
+        const SizedBox(height: 12),
+        TextField(
+          key: const ValueKey('gitlab-host'),
+          controller: _host,
+          keyboardType: TextInputType.url,
+          style: TextStyle(color: AppColors.textPrimary),
+          decoration: const InputDecoration(labelText: 'GitLab address (leave empty for gitlab.com)', hintText: 'gitlab.example.com'),
+        ),
+        const SizedBox(height: 8),
+        TextField(
+          key: const ValueKey('gitlab-token'),
+          controller: _token,
+          obscureText: true,
+          style: TextStyle(color: AppColors.textPrimary),
+          decoration: const InputDecoration(labelText: 'Token', hintText: 'glpat-…'),
+        ),
+        if (_error != null) Padding(padding: const EdgeInsets.only(top: 8), child: Text(_error!, style: TextStyle(color: AppColors.error))),
+        const SizedBox(height: 12),
+        Row(children: [
+          FilledButton(
+            key: const ValueKey('gitlab-connect'),
+            onPressed: _busy ? null : _connect,
+            child: _busy ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2)) : const Text('Connect GitLab'),
+          ),
+          if (widget.connections.isNotEmpty) ...[
+            const SizedBox(width: 12),
+            TextButton(onPressed: _busy ? null : () => setState(() => _open = false), child: const Text('Cancel')),
+          ],
+        ]),
+        const SizedBox(height: 8),
+        Text('ARO checks the token with GitLab, then keeps it encrypted on its server; it never comes back to this device.',
+            style: TextStyle(color: AppColors.textMuted, fontSize: 12)),
+      ],
+    ]);
   }
 }

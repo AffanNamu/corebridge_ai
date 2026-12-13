@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:firebase_auth/firebase_auth.dart';
 
 import '../../domain/entities/aro_connection.dart';
+import '../../domain/entities/github_repo.dart';
 import '../../domain/repositories/user_settings_repository.dart';
 
 /// Calls the aro-connect Edge Function: the user's connected accounts on code hosts and deploy platforms
@@ -73,6 +74,36 @@ class ConnectClient {
         'id': id,
         if (owner != null && name != null) 'repo': {'owner': owner, 'name': name}
       }))['capabilities']);
+
+  /// Repositories the user can push to through [connection] (any code host).
+  Future<List<GitHubRepo>> repos(AroConnection connection, {int page = 1}) async =>
+      ((await call('repos', {'id': connection.id, 'page': page}))['repos'] as List? ?? const [])
+          .map((r) => GitHubRepo.fromConnect(Map<String, dynamic>.from(r as Map), connectionId: connection.id))
+          .toList();
+
+  /// A new repository in the user's own account on [connection]'s host.
+  Future<GitHubRepo> createRepo(AroConnection connection, {required String name, String? description, bool isPrivate = true}) async {
+    final out = await call('create_repo', {
+      'id': connection.id,
+      'name': name,
+      'private': isPrivate,
+      if (description != null && description.isNotEmpty) 'description': description,
+    });
+    return GitHubRepo.fromConnect(Map<String, dynamic>.from(out['repo'] as Map), connectionId: connection.id);
+  }
+
+  /// The connection to use for [repo]: the one it was listed with, else the user's account on its host.
+  Future<AroConnection?> forRepo(String uid, UserSettingsRepository settings, GitHubRepo repo) async {
+    if (repo.isGitHub) return github(uid, settings);
+    final all = (await list(kind: 'source')).where((c) => c.provider == repo.provider).toList();
+    for (final c in all) {
+      if (c.id == repo.connectionId) return c;
+    }
+    for (final c in all) {
+      if (c.host == repo.host) return c;
+    }
+    return null;
+  }
 
   /// One of the GitHub calls the app makes for the user, made by ARO's server with the saved key.
   Future<({int status, dynamic data})> githubCall(String id, String method, String path, [Map<String, dynamic>? body]) async {

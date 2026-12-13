@@ -54,7 +54,7 @@ class _BackgroundTasksScreenState extends ConsumerState<BackgroundTasksScreen> {
   Timer? _poll;
   final _task = TextEditingController();
 
-  late RunPlace _place = widget.initialPlace;
+  late RunPlace _place = widget.repo.isGitHub ? widget.initialPlace : RunPlace.server;
   List<ServerBuild>? _builds;
   Timer? _buildPoll;
   late bool _fromScratch = widget.newProject;
@@ -84,11 +84,11 @@ class _BackgroundTasksScreenState extends ConsumerState<BackgroundTasksScreen> {
       var login = widget.login;
       if (token == null) {
         final uid = ref.read(firebaseServiceProvider).currentUserId;
-        final github = uid == null ? null : await ref.read(connectClientProvider).github(uid, ref.read(userSettingsRepositoryProvider));
+        final github = uid == null ? null : await ref.read(connectClientProvider).forRepo(uid, ref.read(userSettingsRepositoryProvider), widget.repo);
         token = github?.id;
         login = github?.login;
       }
-      if (token == null || token.isEmpty) return setState(() => _error = 'Connect GitHub first: Settings → Connections.');
+      if (token == null || token.isEmpty) return setState(() => _error = 'Connect ${widget.repo.platform} first: Settings → Connections.');
       _token = token;
       _login = login;
       if (_place == RunPlace.server) {
@@ -291,15 +291,18 @@ class _BackgroundTasksScreenState extends ConsumerState<BackgroundTasksScreen> {
           children: [
             Text('$_owner/$_name', style: const TextStyle(fontWeight: FontWeight.w600)),
             const SizedBox(height: 8),
-            SegmentedButton<RunPlace>(
-              segments: const [
-                ButtonSegment(value: RunPlace.server, label: Text("ARO's servers"), icon: Icon(Icons.cloud_outlined)),
-                ButtonSegment(value: RunPlace.runner, label: Text('GitHub runner'), icon: Icon(Icons.play_circle_outline_rounded)),
-              ],
-              selected: {_place},
-              onSelectionChanged: (s) => _switchPlace(s.first),
-            ),
-            const SizedBox(height: 8),
+            // The repository's own runner (@aro issues) is a GitHub Actions workflow; other hosts build on ARO's servers.
+            if (widget.repo.isGitHub) ...[
+              SegmentedButton<RunPlace>(
+                segments: const [
+                  ButtonSegment(value: RunPlace.server, label: Text("ARO's servers"), icon: Icon(Icons.cloud_outlined)),
+                  ButtonSegment(value: RunPlace.runner, label: Text('GitHub runner'), icon: Icon(Icons.play_circle_outline_rounded)),
+                ],
+                selected: {_place},
+                onSelectionChanged: (s) => _switchPlace(s.first),
+              ),
+              const SizedBox(height: 8),
+            ],
             if (_place == RunPlace.server) ..._serverSection() else ..._runnerSection(tasks),
           ],
         ),

@@ -63,9 +63,10 @@ Deno.test('provider errors: kinds, transient, redaction', () => {
   assertEquals(redact(`failed for ${TOKEN}!`, [TOKEN]), 'failed for [hidden]!');
 });
 
-Deno.test('the registry: GitHub available, the rest planned with a phase', () => {
+Deno.test('the registry: GitHub and GitLab available, the rest planned with a phase', () => {
   assertEquals(PROVIDERS.find((p) => p.id === 'github')?.status, 'available');
-  for (const id of ['gitlab', 'bitbucket', 'azure_devops', 'render', 'railway', 'vercel']) {
+  assertEquals(PROVIDERS.find((p) => p.id === 'gitlab')?.status, 'available');
+  for (const id of ['bitbucket', 'azure_devops', 'render', 'railway', 'vercel']) {
     const p = PROVIDERS.find((x) => x.id === id);
     assert(p, id);
     assertEquals(p.status, 'planned');
@@ -106,7 +107,8 @@ Deno.test('policy: background writes and deploy operations', () => {
   assertEquals(decideDeploy({ op: 'deploy', environment: 'preview', target: 'web' }).decision, 'confirm');
   assertEquals(decideDeploy({ op: 'deploy', environment: 'production', target: 'web', previewsAllowed: true }).decision, 'confirm');
   assertEquals(decideDeploy({ op: 'rollback', target: 'web', to: 'v3' }).decision, 'confirm');
-  assertEquals(decideDeploy({ op: 'never', what: 'merge' }).decision, 'refuse');
+  assertEquals(decideDeploy({ op: 'never', what: 'delete_branch' }).decision, 'refuse');
+  assertStringIncludes(String(backgroundWriteProblem({ op: 'merge' })), 'never merges');
   assertEquals(decideDeploy({ op: 'never', what: 'delete_repository' }).decision, 'refuse');
 });
 
@@ -210,9 +212,9 @@ Deno.test('aro-connect: refused tokens, planned platforms, no server key', pg, a
   assertStringIncludes(bad.error, 'refused this token');
   assertFalse(JSON.stringify(bad).includes(TOKEN));
 
-  const planned = await connectCall(db, 'u1', { action: 'connect', provider: 'gitlab', token: TOKEN }, refusing);
+  const planned = await connectCall(db, 'u1', { action: 'connect', provider: 'bitbucket', token: TOKEN }, refusing);
   assertEquals(planned.status, 501);
-  assertStringIncludes(planned.error, "can't connect to GitLab yet");
+  assertStringIncludes(planned.error, "can't connect to Bitbucket yet");
   assertEquals((await connectCall(db, 'u1', { action: 'connect', provider: 'github', host: 'evil.example', token: TOKEN }, refusing)).status, 400);
 
   const noKey = await connectCall(db, 'u1', { action: 'connect', provider: 'github', token: TOKEN }, fakeGitHubFetch(fakeRepo({}), noNetwork), () => undefined);

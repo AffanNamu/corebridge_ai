@@ -45,7 +45,9 @@ import { type JobContext, type JobEngine, LIVE_ENGINES } from './engines.ts';
 import { BENCH_ENGINE_ID } from './bench_engine.ts';
 import { CODE_ENGINE_ID } from './code_engine.ts';
 import { seal, secretKey } from '../_shared/secret_box.ts';
-import { isConnectionId, openConnection } from '../_shared/integrations/connections.ts';
+import { isConnectionId, openConnection, type OpenConnection, sourceFor } from '../_shared/integrations/connections.ts';
+import { ProviderError } from '../_shared/integrations/errors.ts';
+import { providerInfo } from '../_shared/integrations/registry.ts';
 import { runJobs } from './runner.ts';
 import { remakeJob } from './video_engine.ts';
 import { model3dFromEnv } from './model3d_engine.ts';
@@ -103,6 +105,26 @@ async function githubAccessProblem(token: string, owner: string, name: string, f
     return { status: 403, error: `Your GitHub token can't push to ${owner}/${name}. Give it "Contents: Read and write" and "Pull requests: Read and write".` };
   }
   return null;
+}
+
+/** The same check for other code hosts, through the provider layer (GitLab: Developer access, not archived, api scope). */
+async function sourceAccessProblem(conn: OpenConnection, owner: string, name: string, fetchImpl: typeof fetch): Promise<{ status: number; error: string } | null> {
+  const label = providerInfo(conn.provider)?.label ?? conn.provider;
+  try {
+    const source = sourceFor(conn, owner, name, fetchImpl);
+    const info = await source.getRepo();
+    const push = (await source.capabilities(info))['commit.push'];
+    if (info.canPush === false || push?.status === 'no') {
+      return { status: 403, error: `ARO can't push to ${owner}/${name} on ${label}: ${push?.reason ?? 'no write access'}.${push?.fix ? ` ${push.fix}` : ''}` };
+    }
+    return null;
+  } catch (err) {
+    const status = err instanceof ProviderError ? err.status ?? 502 : 502;
+    if (status === 401) return { status: 401, error: `Your ${label} token is invalid or expired. Connect ${label} again.` };
+    if (status === 403 || status === 404) return { status: 404, error: `${owner}/${name} wasn't found, or your ${label} token can't see it.` };
+    if (status === 400 || status === 501) return { status, error: (err as Error).message };
+    return { status: 502, error: `Couldn't reach ${label}. Try again.` };
+  }
 }
 
 /** ARO's endpoints for an engine, or none when ARO isn't reachable (engines that need it then fail with a clear message). */
@@ -283,16 +305,26 @@ export async function handleRequest(req: Request, deps: JobsDeps): Promise<Respo
         // in its input. Older apps send the token itself.
         const connectionId = isConnectionId(body.connection_id) ? body.connection_id : null;
         let githubToken = typeof body.github_token === 'string' ? body.github_token.trim() : '';
+        let conn: OpenConnection | null = null;
         const secretsKey = engine.id === CODE_ENGINE_ID ? await secretKey(env) : null;
         if (engine.id === CODE_ENGINE_ID) {
           if (!secretsKey) return errorResponse("Background builds aren't set up on the server yet.", 503);
           if (connectionId) {
-            const conn = await openConnection(db, env, uid, connectionId);
-            if (!conn) return errorResponse('That connection was removed. Connect GitHub again: Settings → Connections.', 404);
-            if (conn.provider !== 'github') return errorResponse('Background builds work with GitHub repositories for now.', 501);
-            if (conn.status === 'needs_reauth') return errorResponse('GitHub refused the saved key. Connect GitHub again: Settings → Connections.', 401);
+            conn = await openConnection(db, env, uid, connectionId);
+            if (!conn) return errorResponse('That connection was removed. Connect again: Settings → Connections.', 404);
+            const label = providerInfo(conn.provider)?.label ?? conn.provider;
+            if (conn.provider !== 'github' && conn.provider !== 'gitlab') return errorResponse(`Background builds don't work with ${label} yet.`, 501);
+            if (conn.status === 'needs_reauth') return errorResponse(`${label} refused the saved key. Connect ${label} again: Settings → Connections.`, 401);
             githubToken = conn.credential;
           }
+          // The code host comes from the connection, never from the request (old apps without one: GitHub).
+          if (input.repo && typeof input.repo === 'object') {
+            input.repo = conn && conn.provider !== 'github'
+              ? { owner: input.repo.owner, name: input.repo.name, provider: conn.provider, host: conn.host }
+              : { owner: input.repo.owner, name: input.repo.name };
+          }
+          // Only GitLab has nested groups: a GitHub owner is one name.
+          if (input.repo?.provider !== 'gitlab' && String(input.repo?.owner ?? '').includes('/')) throw new BadRequest('Pick a repository.');
           if (!githubToken || githubToken.length > 400 || /\s/.test(githubToken)) throw new BadRequest('Connect GitHub first: Settings → Connections.');
         }
         // The same request again (a double tap, a retry after a lost answer): the first result, nothing new started.
@@ -306,7 +338,9 @@ export async function handleRequest(req: Request, deps: JobsDeps): Promise<Respo
           }
           if ((active?.total ?? 0) >= MAX_BUILDS) return errorResponse(`You have ${MAX_BUILDS} builds going. Wait for one to finish.`, 429);
           // Permission check before anything is stored: the token can see the repository and push to it.
-          const access = await githubAccessProblem(githubToken, input.repo.owner, input.repo.name, deps.fetchImpl ?? fetch);
+          const access = conn && conn.provider !== 'github'
+            ? await sourceAccessProblem(conn, input.repo.owner, input.repo.name, deps.fetchImpl ?? fetch)
+            : await githubAccessProblem(githubToken, input.repo.owner, input.repo.name, deps.fetchImpl ?? fetch);
           if (access) {
             if (access.status === 401 && connectionId) {
               await db.rpc('aro_connection_mark', { p_user: uid, p_id: connectionId, p_status: 'needs_reauth' }).catch(() => {});

@@ -23,7 +23,7 @@ import '../widgets/repo_picker.dart';
 import '../widgets/screenshot_strip.dart';
 import 'background_tasks_screen.dart';
 
-/// Works inside one GitHub repo with the ARO coding agent: the user
+/// Works inside one repository (GitHub or GitLab) with the ARO coding agent: the user
 /// describes a task, ARO explores the code, edits it and pushes commits.
 class RepoAgentScreen extends ConsumerStatefulWidget {
   final GitHubRepo repo;
@@ -40,6 +40,8 @@ class RepoAgentScreen extends ConsumerStatefulWidget {
   factory RepoAgentScreen.forSession(AgentSession session, {Key? key}) => RepoAgentScreen(
         key: key,
         repo: GitHubRepo(
+          provider: session.provider,
+          host: session.host,
           owner: session.repoOwner,
           name: session.repoName,
           defaultBranch: session.baseBranch,
@@ -105,6 +107,8 @@ class _RepoAgentScreenState extends ConsumerState<RepoAgentScreen> {
     final uid = ref.read(firebaseServiceProvider).currentUserId;
     if (uid == null) return;
     try {
+      // The branch list comes from GitHub's own API for now; elsewhere the default branch is used.
+      if (!widget.repo.isGitHub) return;
       final github = await ref.read(connectClientProvider).github(uid, ref.read(userSettingsRepositoryProvider));
       if (github == null) return;
       final branches = await ref.read(gitHubApiProvider).listBranches(github.id, widget.repo.owner, widget.repo.name);
@@ -238,18 +242,19 @@ class _RepoAgentScreenState extends ConsumerState<RepoAgentScreen> {
 
     final keys = await ref.read(userSettingsRepositoryProvider).getApiKeys(uid);
     final AroConnection? github;
+    final platform = widget.repo.platform;
     try {
-      github = await ref.read(connectClientProvider).github(uid, ref.read(userSettingsRepositoryProvider));
+      github = await ref.read(connectClientProvider).forRepo(uid, ref.read(userSettingsRepositoryProvider), widget.repo);
     } catch (e) {
       _showError('$e');
       return;
     }
     if (github == null) {
-      _showError('Connect GitHub first: Settings → Connections.');
+      _showError('Connect $platform first: Settings → Connections.');
       return;
     }
     if (github.needsReauth) {
-      _showError('GitHub refused your saved key. Connect GitHub again: Settings → Connections.');
+      _showError('$platform refused your saved key. Connect $platform again: Settings → Connections.');
       return;
     }
     final option = ref.read(selectedModelProvider);
@@ -264,6 +269,8 @@ class _RepoAgentScreenState extends ConsumerState<RepoAgentScreen> {
         AgentSession(
           id: '',
           ownerId: uid,
+          provider: widget.repo.provider,
+          host: widget.repo.host,
           repoOwner: widget.repo.owner,
           repoName: widget.repo.name,
           title: _titleFrom(outgoing?.typed.isNotEmpty == true ? outgoing!.typed : (message ?? 'Task')),
@@ -373,7 +380,15 @@ class _RepoAgentScreenState extends ConsumerState<RepoAgentScreen> {
             case 'pull_request':
               prUrl = event.data['url'] as String?;
               _prUrl = prUrl;
-              _timeline.add(AgentTimelineItem(kind: 'pr', text: 'Pull request #${event.data['number']}', url: prUrl, at: at));
+              _timeline.add(AgentTimelineItem(
+                  kind: 'pr', text: '${widget.repo.isGitHub ? 'Pull request' : 'Merge request'} #${event.data['number']}', url: prUrl, at: at));
+            case 'merged':
+              _timeline.add(AgentTimelineItem(
+                kind: 'pr',
+                text: 'Merged ${widget.repo.changeRequestWord} #${event.data['number']} into ${_session?.baseBranch ?? _baseBranch}',
+                url: event.data['url'] as String?,
+                at: at,
+              ));
             case 'error':
               status = 'error';
               _timeline.add(AgentTimelineItem(kind: 'error', text: event.text, ok: false, at: at));
@@ -684,7 +699,7 @@ class _RepoAgentScreenState extends ConsumerState<RepoAgentScreen> {
         Text('What should ARO do?', style: Theme.of(context).textTheme.headlineMedium),
         const SizedBox(height: 6),
         Text(
-          'Describe a bug to fix or a change to make. ARO reads the code, edits it and pushes the change to GitHub.',
+          'Describe a bug to fix or a change to make. ARO reads the code, edits it and pushes the change to ${widget.repo.platform}.',
           style: Theme.of(context).textTheme.bodyMedium,
         ),
         const SizedBox(height: 20),
@@ -915,6 +930,7 @@ class _TimelineTile extends StatelessWidget {
     'delete_file': ('Deleted', Icons.delete_outline_rounded),
     'commit_and_push': ('Committed & pushed', Icons.cloud_upload_outlined),
     'create_pull_request': ('Opened pull request', Icons.merge_type_rounded),
+    'merge_pull_request': ('Merged', Icons.call_merge_rounded),
     'get_ci_status': ('Checked CI', Icons.fact_check_outlined),
     'set_plan': ('Updated plan', Icons.checklist_rounded),
     'web_search': ('Searched the web', Icons.travel_explore_rounded),

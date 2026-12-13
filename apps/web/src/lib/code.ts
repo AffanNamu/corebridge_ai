@@ -8,11 +8,21 @@ import { firebase } from './firebase';
 // tasks (Firestore agentSessions) as the app, so a task started on one continues on the other.
 
 export interface Repo {
+  /** 'github' (the default) or 'gitlab'; on GitLab the owner can be a nested group path (group/subgroup). */
+  provider?: string; host?: string;
+  /** The connection it was listed with (aro-connect). */
+  connectionId?: string;
   owner: string; name: string; defaultBranch: string; private: boolean; canPush: boolean; description?: string | null;
   /** Just created in ARO to build something from scratch: the first message plans the project (README.md, PLAN.md). */
   isNew?: boolean;
 }
 export const repoName = (r: Pick<Repo, 'owner' | 'name'>) => `${r.owner}/${r.name}`;
+/** GitHub, GitLab, or a company's own GitLab by its address. */
+export const platformOf = (r: Pick<Repo, 'provider' | 'host'>) =>
+  r.provider === 'gitlab' ? (r.host && r.host !== 'gitlab.com' ? `GitLab (${r.host})` : 'GitLab') : 'GitHub';
+export const connectionLabel = (c: Pick<Connection, 'provider' | 'host'>) => platformOf(c);
+const sameRepo = (a: Repo, b: Repo) => repoName(a) === repoName(b) && (a.provider ?? 'github') === (b.provider ?? 'github');
+export { sameRepo };
 
 // ------------------------------------------------------------------ GitHub connection (aro-connect, like the app)
 // The key is checked and kept encrypted on ARO's server; the browser only knows the connection's id and the account name.
@@ -41,6 +51,42 @@ export async function getGitHub(uid: string): Promise<Connection | null> {
     if (/refused this token/i.test(String((e as Error).message))) await clear();
     throw e;
   }
+}
+
+/** Every code-host connection (GitHub and GitLab accounts). */
+export async function sourceConnections(): Promise<Connection[]> {
+  return (await callFn<{ connections: Connection[] }>('aro-connect', 'list', { kind: 'source' })).connections;
+}
+
+/** GitLab: gitlab.com, or a company's own GitLab by its address. ARO checks the address and the token first. */
+export async function connectGitLab(token: string, host?: string): Promise<Connection> {
+  const h = (host ?? '').trim().toLowerCase().replace(/^https?:\/\//, '').split('/')[0];
+  return (await callFn<{ connection: Connection }>('aro-connect', 'connect', { provider: 'gitlab', token: token.trim(), ...(h ? { host: h } : {}) })).connection;
+}
+
+/** Repositories the user can push to through a connection (any host). */
+export async function connectedRepos(c: Connection): Promise<Repo[]> {
+  if (c.provider === 'github') return (await listRepos(c.id)).map((r) => ({ ...r, connectionId: c.id }));
+  const { repos } = await callFn<{ repos: Repo[] }>('aro-connect', 'repos', { id: c.id });
+  return repos.map((r) => ({ ...r, connectionId: c.id }));
+}
+
+/** A new repository in the user's own account on the connection's host. */
+export async function createRepoOn(c: Connection, opts: { name: string; description?: string; private: boolean }): Promise<Repo> {
+  if (c.provider === 'github') return { ...(await createRepo(c.id, opts)), connectionId: c.id };
+  const problem = repoNameProblem(opts.name);
+  if (problem) throw new Error(problem);
+  const { repo } = await callFn<{ repo: Repo }>('aro-connect', 'create_repo', {
+    id: c.id, name: opts.name.trim(), private: opts.private, ...(opts.description?.trim() ? { description: opts.description.trim() } : {}),
+  });
+  return { ...repo, connectionId: c.id, isNew: true };
+}
+
+/** The connection a repository is worked on with: the one it was listed with, else the user's account on its host. */
+export async function connectionFor(uid: string, repo: Repo): Promise<Connection | null> {
+  if ((repo.provider ?? 'github') === 'github') return getGitHub(uid);
+  const all = (await sourceConnections()).filter((c) => c.provider === repo.provider);
+  return all.find((c) => c.id === repo.connectionId) ?? all.find((c) => c.host === repo.host) ?? null;
 }
 
 /** Checks the token with GitHub, then ARO keeps it on its server. Returns the account name. */
@@ -140,7 +186,9 @@ export async function loadSession(id: string): Promise<Session | null> {
   return {
     id,
     title: x.title ?? 'Task',
-    repo: workspace ? null : { owner: x.repoOwner, name: x.repoName, defaultBranch: x.baseBranch ?? 'main', private: false, canPush: true },
+    repo: workspace ? null : {
+      provider: x.provider ?? 'github', host: x.host ?? 'github.com', owner: x.repoOwner, name: x.repoName, defaultBranch: x.baseBranch ?? 'main', private: false, canPush: true,
+    },
     status: x.status ?? 'idle',
     stateJson: x.stateJson ?? null,
     timeline: (x.timeline ?? []) as Step[],
@@ -166,7 +214,7 @@ export async function saveSession(uid: string, s: Session): Promise<string> {
   const stateJson = s.stateJson && s.stateJson.length < 600_000 ? s.stateJson : null;
   const data = s.repo
     ? {
-        ownerId: uid, repoOwner: s.repo.owner, repoName: s.repo.name, repoFullName: repoName(s.repo), title: s.title, baseBranch: s.repo.defaultBranch,
+        ownerId: uid, provider: s.repo.provider ?? 'github', host: s.repo.host ?? 'github.com', repoOwner: s.repo.owner, repoName: s.repo.name, repoFullName: repoName(s.repo), title: s.title, baseBranch: s.repo.defaultBranch,
         workBranch: s.workBranch, pushMode: 'branch', status: s.status, stateJson, timeline: steps, commitCount: s.commitCount,
         pullRequestUrl: s.pullRequestUrl, createdAt: s.createdAt, updatedAt: s.updatedAt,
       }
@@ -196,7 +244,7 @@ async function mcpServers(uid: string): Promise<Record<string, unknown>[]> {
 
 /** Streams one run of ARO Code: aro-agent in a repository, aro-studio without one. */
 export async function* runCode(opts: {
-  uid: string; repo: Repo | null; /** The GitHub connection's id. */ github?: string; message?: string; continueRun?: boolean; state?: unknown;
+  uid: string; repo: Repo | null; /** The repository's connection id (GitHub or GitLab). */ github?: string; message?: string; continueRun?: boolean; state?: unknown;
   confirm?: Record<string, unknown>; answer?: Record<string, unknown>; signal?: AbortSignal;
   /** Pictures sent with a new message (base64). */
   images?: { mimeType: string; data: string }[];

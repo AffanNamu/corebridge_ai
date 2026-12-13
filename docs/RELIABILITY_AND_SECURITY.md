@@ -175,3 +175,15 @@ a fine-grained token limited to the repositories they want ARO to work on, with 
 | Session id and trace id for builds | `supabase/functions/aro-agent/handler.ts` |
 | App | `apps/mobile/lib/presentation/widgets/server_build_card.dart`, `screens/background_tasks_screen.dart` |
 | Web | `apps/web/src/components/BackgroundBuilds.tsx` |
+
+## Merging and self-managed hosts (Phase 1)
+
+- ARO merges only its own pull or merge request from the current session, only in a live session when the user
+  asks, and only after the user approves. Before asking, it checks the CI: failed or still-running checks refuse the
+  merge with the reason, so nobody approves something that can't happen; after the approval it checks again.
+- Background builds never merge (the provider guard refuses it and logs `source.blocked`), and @aro runs never merge.
+- A self-managed GitLab address must be a public host name that resolves only to public addresses. IP addresses,
+  ports, internal names and Supabase hosts are refused, the token is never sent before the check, and redirects are
+  never followed. GitLab tokens (`glpat-…`) are on the secret scanner's list, like GitHub's.
+- GitLab snapshots for the sandbox are private copies in Storage behind a 10-minute signed link, deleted when the run
+  ends; the token itself never reaches the sandbox.

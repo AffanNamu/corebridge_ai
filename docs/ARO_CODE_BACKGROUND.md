@@ -22,7 +22,13 @@ The scheduler (every minute) and anyone watching the build move it along. A roun
 the saved state; three failed rounds in a row stop the build with the reason. A build stops after 60 rounds. A build
 left waiting for an answer for 14 days is cancelled.
 
-## The GitHub token
+## The key (GitHub or GitLab)
+
+Background builds work on GitHub and on GitLab (gitlab.com or self-managed). The code host comes from the user's
+connection, never from the request. On GitLab the access check goes through the provider layer (Developer role,
+not archived, a token with the api scope). A background build never merges: it opens a pull or merge request and
+leaves the merge to the user.
+
 
 A background build needs the user's GitHub token while they are away. It is handled like this:
 

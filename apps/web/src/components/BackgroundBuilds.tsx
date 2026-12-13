@@ -4,7 +4,7 @@ import { CheckCircle2, Circle, CircleDashed, Cloud, ExternalLink, GitCommitHoriz
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { callFn, type Job } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
-import { getGitHub, type Repo, repoName } from '@/lib/code';
+import { connectionFor, platformOf, type Repo, repoName } from '@/lib/code';
 import { Markdown } from './Markdown';
 
 /** A background build's live output (supabase/functions/aro-jobs/code_engine.ts). */
@@ -51,16 +51,18 @@ export function activityText(a: Activity): string {
   const t = a.target ?? '';
   switch (a.action) {
     case 'build.started': return `You started the build on ${t || 'the repository'}`;
-    case 'secret.stored': return 'Your GitHub key was stored, encrypted for this build only';
-    case 'secret.used': return `ARO used your GitHub key (round ${String(d.round ?? '?')})`;
-    case 'secret.deleted': return 'Your GitHub key was deleted';
+    case 'secret.stored': return 'Your key was stored, encrypted for this build only';
+    case 'secret.used': return `ARO used your key (round ${String(d.round ?? '?')})`;
+    case 'secret.deleted': return 'Your key was deleted';
     case 'build.waiting': return t ? `ARO waited for you: ${t}` : 'ARO waited for you';
     case 'build.answered': return `You answered: ${String(d.answer ?? '')}`;
     case 'build.approved': return t ? `You approved: ${t}` : 'You approved what ARO asked';
     case 'build.declined': return t ? `You declined: ${t}` : 'You declined what ARO asked';
     case 'build.recovered': return 'ARO picked up where a cut-off round left off';
     case 'github.commit': return `ARO committed "${String(d.message ?? '')}" to ${t}`;
-    case 'github.pull_request': return 'ARO opened a pull request';
+    case 'github.pull_request': return 'ARO opened a pull request (merge request on GitLab)';
+    case 'source.blocked': return `ARO was stopped from doing this: ${String(d.why ?? t)}`;
+    case 'source.stopped': return 'A change was not made because the build had stopped';
     case 'github.blocked': return `ARO was stopped from doing this on GitHub: ${String(d.why ?? t)}`;
     case 'github.stopped': return 'A GitHub change was not made because the build had stopped';
     case 'build.finished': return 'The build finished';
@@ -124,8 +126,8 @@ export function BackgroundBuilds({ repo }: { repo: Repo }) {
     setBusy(true);
     setError(null);
     try {
-      const gh = await getGitHub(user.uid);
-      if (!gh) throw new Error('Connect GitHub first.');
+      const gh = await connectionFor(user.uid, repo);
+      if (!gh) throw new Error(`Connect ${platformOf(repo)} first.`);
       const first = task.trim().split('\n')[0] ?? '';
       if (request.current?.text !== task.trim()) request.current = { text: task.trim(), id: crypto.randomUUID() };
       await callFn('aro-jobs', 'job_submit', {
@@ -156,7 +158,7 @@ export function BackgroundBuilds({ repo }: { repo: Repo }) {
   };
 
   const stop = async (b: Build) => {
-    if (!window.confirm('Stop this build? Commits ARO already pushed stay on GitHub.')) return;
+    if (!window.confirm(`Stop this build? Commits ARO already pushed stay on ${platformOf(repo)}.`)) return;
     await callFn('aro-jobs', 'job_cancel', { id: b.id }).catch(() => {});
     await load();
   };
@@ -196,7 +198,7 @@ export function BackgroundBuilds({ repo }: { repo: Repo }) {
       </div>
       {error && <p className="mt-2 text-sm text-warning">{error}</p>}
       <div className="mt-4 space-y-3">
-        {builds?.map((b) => <BuildCard key={b.id} build={b} onReply={(r) => reply(b, r)} onStop={() => stop(b)} onReport={setReport} onActivity={() => showActivity(b)} />)}
+        {builds?.map((b) => <BuildCard key={b.id} build={b} repo={repo} onReply={(r) => reply(b, r)} onStop={() => stop(b)} onReport={setReport} onActivity={() => showActivity(b)} />)}
       </div>
       {report && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4" onClick={() => setReport(null)}>
@@ -231,8 +233,9 @@ export function BackgroundBuilds({ repo }: { repo: Repo }) {
   );
 }
 
-function BuildCard({ build: b, onReply, onStop, onReport, onActivity }: {
+function BuildCard({ build: b, repo, onReply, onStop, onReport, onActivity }: {
   build: Build;
+  repo: Repo;
   onReply: (r: Record<string, unknown>) => void;
   onStop: () => void;
   onReport: (md: string) => void;
@@ -308,10 +311,10 @@ function BuildCard({ build: b, onReply, onStop, onReport, onActivity }: {
       {o.usage && o.usage.calls > 0 && <p className="mt-2 text-xs text-text-muted">{usageText(o.usage)}</p>}
       {b.state === 'completed' && o.summary && <p className="mt-2 line-clamp-6 text-sm text-text-secondary">{o.summary}</p>}
       <div className="mt-2 flex flex-wrap gap-3 text-sm">
-        {o.pull_request?.url && <a className="flex items-center gap-1 text-accent-text" href={o.pull_request.url} target="_blank" rel="noreferrer"><GitPullRequest size={15} aria-hidden />Pull request</a>}
+        {o.pull_request?.url && <a className="flex items-center gap-1 text-accent-text" href={o.pull_request.url} target="_blank" rel="noreferrer"><GitPullRequest size={15} aria-hidden />{repo.provider === 'gitlab' ? 'Merge request' : 'Pull request'}</a>}
         {o.report && <button className="text-accent-text" onClick={() => onReport(o.report!)}>Report</button>}
         <button className="text-text-secondary" onClick={onActivity}>Activity</button>
-        <a className="flex items-center gap-1 text-text-secondary" href={`https://github.com/${o.repo ?? b.title.split(' · ')[0]}`} target="_blank" rel="noreferrer"><ExternalLink size={14} aria-hidden />Open on GitHub</a>
+        <a className="flex items-center gap-1 text-text-secondary" href={`https://${repo.host ?? 'github.com'}/${repoName(repo)}`} target="_blank" rel="noreferrer"><ExternalLink size={14} aria-hidden />Open on {platformOf(repo)}</a>
         {!['completed', 'failed', 'cancelled'].includes(b.state) && <button className="text-error" onClick={onStop}>Stop</button>}
       </div>
     </div>

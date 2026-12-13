@@ -5,9 +5,10 @@ import 'package:go_router/go_router.dart';
 import '../../core/di/providers.dart';
 import '../../core/theme/app_theme.dart';
 import '../../data/remote/github/github_api.dart';
+import '../../domain/entities/aro_connection.dart';
 import '../../domain/entities/github_repo.dart';
 
-/// What the user picked in the repository sheet: a GitHub repository, or none (work with tools only).
+/// What the user picked in the repository sheet: a repository on GitHub or GitLab, or none (work with tools only).
 class RepoChoice {
   final GitHubRepo? repo;
 
@@ -78,8 +79,8 @@ class RepoPickerChip extends ConsumerWidget {
   }
 }
 
-/// A sheet to choose the repository: "No repository", then the user's GitHub repositories with search.
-/// Without GitHub connected it offers to connect. Returns null when dismissed.
+/// A sheet to choose the repository: "No repository", then the user's GitHub and GitLab repositories with search.
+/// Without a code host connected it offers to connect. Returns null when dismissed.
 Future<RepoChoice?> showRepoPicker(BuildContext context, WidgetRef ref, {GitHubRepo? current}) {
   return showModalBottomSheet<RepoChoice>(
     context: context,
@@ -100,13 +101,13 @@ class _RepoSheet extends ConsumerStatefulWidget {
 
 class _RepoSheetState extends ConsumerState<_RepoSheet> {
   List<GitHubRepo>? _repos;
-  String? _login;
-  bool _connected = false;
   String? _error;
   String _query = '';
 
-  /// The user's GitHub connection id (aro-connect).
-  String? _connection;
+  /// The user's code-host connections (aro-connect): GitHub first, then GitLab accounts.
+  List<AroConnection> _connections = const [];
+
+  bool get _connected => _connections.isNotEmpty;
 
   @override
   void initState() {
@@ -117,31 +118,47 @@ class _RepoSheetState extends ConsumerState<_RepoSheet> {
   Future<void> _load() async {
     final uid = ref.read(firebaseServiceProvider).currentUserId;
     if (uid == null) return;
+    final client = ref.read(connectClientProvider);
+    final repos = <GitHubRepo>[];
+    final problems = <String>[];
+    var connections = <AroConnection>[];
     try {
-      final github = await ref.read(connectClientProvider).github(uid, ref.read(userSettingsRepositoryProvider));
-      _connection = github?.id;
-      final repos = github != null ? await ref.read(gitHubApiProvider).listRepos(github.id) : const <GitHubRepo>[];
-      if (!mounted) return;
-      setState(() {
-        _connected = github != null;
-        _login = github?.login;
-        _repos = repos;
-      });
+      final github = await client.github(uid, ref.read(userSettingsRepositoryProvider));
+      final others = (await client.list(kind: 'source')).where((c) => c.provider != 'github').toList();
+      connections = [if (github != null) github, ...others];
+      for (final c in connections) {
+        if (c.needsReauth) {
+          problems.add('${_label(c)} refused the saved key. Connect again: Settings → Connections.');
+          continue;
+        }
+        try {
+          repos.addAll(c.provider == 'github' ? await ref.read(gitHubApiProvider).listRepos(c.id) : await client.repos(c));
+        } catch (e) {
+          problems.add('${_label(c)}: ${'$e'.replaceFirst(RegExp(r'^\w*Exception: '), '')}');
+        }
+      }
     } catch (e) {
-      if (mounted) setState(() => (_repos = const [], _error = e.toString().replaceFirst(RegExp(r'^\w*Exception: '), '')));
+      problems.add('$e'.replaceFirst(RegExp(r'^\w*Exception: '), ''));
     }
+    if (!mounted) return;
+    setState(() {
+      _connections = connections;
+      _repos = repos;
+      _error = problems.isEmpty ? null : problems.join('\n');
+    });
   }
 
-  Future<void> _createRepo() async {
-    final uid = ref.read(firebaseServiceProvider).currentUserId;
-    if (uid == null) return;
-    final connection = _connection;
-    if (!mounted || connection == null) return;
+  static String _label(AroConnection c) => c.provider == 'github' ? 'GitHub' : (c.host == 'gitlab.com' ? 'GitLab' : 'GitLab (${c.host})');
+
+  Future<void> _createRepo(AroConnection connection) async {
     final created = await showDialog<GitHubRepo>(
       context: context,
       builder: (_) => NewRepoDialog(
-          create: (name, description, isPrivate) =>
-              ref.read(gitHubApiProvider).createRepo(connection, name: name, description: description, isPrivate: isPrivate)),
+        where: _label(connection),
+        create: (name, description, isPrivate) => connection.provider == 'github'
+            ? ref.read(gitHubApiProvider).createRepo(connection.id, name: name, description: description, isPrivate: isPrivate)
+            : ref.read(connectClientProvider).createRepo(connection, name: name, description: description, isPrivate: isPrivate),
+      ),
     );
     if (created != null && mounted) Navigator.pop(context, RepoChoice(created, isNew: true));
   }
@@ -151,6 +168,7 @@ class _RepoSheetState extends ConsumerState<_RepoSheet> {
     final repos = _repos;
     final q = _query.toLowerCase();
     final shown = repos == null ? const <GitHubRepo>[] : (q.isEmpty ? repos : repos.where((r) => r.fullName.toLowerCase().contains(q)).toList());
+    final manyHosts = _connections.length > 1;
 
     Widget choice(
             {required Widget leading, required String title, String? subtitle, required bool selected, required VoidCallback onTap, Key? key}) =>
@@ -180,7 +198,7 @@ class _RepoSheetState extends ConsumerState<_RepoSheet> {
                     Navigator.pop(context);
                     context.push('/code/connect');
                   },
-                  child: Text('@${_login ?? 'GitHub'}', style: TextStyle(color: AppColors.textMuted, fontSize: 12)),
+                  child: Text(manyHosts ? 'Connections' : '@${_connections.first.login}', style: TextStyle(color: AppColors.textMuted, fontSize: 12)),
                 ),
             ]),
           ),
@@ -200,7 +218,7 @@ class _RepoSheetState extends ConsumerState<_RepoSheet> {
                 key: const ValueKey('repo-none'),
                 leading: Icon(Icons.folder_off_outlined, color: AppColors.textMuted),
                 title: 'No repository',
-                subtitle: 'Build with ARO and your tools, without GitHub',
+                subtitle: 'Build with ARO and your tools, without a code host',
                 selected: widget.current == null,
                 onTap: () => Navigator.pop(context, const RepoChoice(null)),
               ),
@@ -211,12 +229,13 @@ class _RepoSheetState extends ConsumerState<_RepoSheet> {
                 Padding(
                   padding: const EdgeInsets.all(20),
                   child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                    Text('Connect GitHub to let ARO read, fix and push code in your repositories.', style: TextStyle(color: AppColors.textSecondary)),
+                    Text('Connect GitHub or GitLab to let ARO read, fix and push code in your repositories.',
+                        style: TextStyle(color: AppColors.textSecondary)),
                     const SizedBox(height: 12),
                     FilledButton.icon(
                       key: const ValueKey('repo-connect'),
                       icon: const Icon(Icons.link_rounded),
-                      label: const Text('Connect GitHub'),
+                      label: const Text('Connect a code host'),
                       onPressed: () {
                         Navigator.pop(context);
                         context.push('/code/connect');
@@ -225,14 +244,15 @@ class _RepoSheetState extends ConsumerState<_RepoSheet> {
                   ]),
                 )
               else ...[
-                choice(
-                  key: const ValueKey('repo-new'),
-                  leading: Icon(Icons.add_circle_outline_rounded, color: AppColors.accentText),
-                  title: 'New repository',
-                  subtitle: 'ARO creates it on your GitHub and builds your idea from scratch',
-                  selected: false,
-                  onTap: _createRepo,
-                ),
+                for (final c in _connections.where((c) => !c.needsReauth))
+                  choice(
+                    key: ValueKey(c.provider == 'github' ? 'repo-new' : 'repo-new-${c.id}'),
+                    leading: Icon(Icons.add_circle_outline_rounded, color: AppColors.accentText),
+                    title: manyHosts ? 'New repository on ${_label(c)}' : 'New repository',
+                    subtitle: 'ARO creates it on your ${_label(c)} and builds your idea from scratch',
+                    selected: false,
+                    onTap: () => _createRepo(c),
+                  ),
                 const Divider(height: 1),
                 if (_error != null) Padding(padding: const EdgeInsets.all(16), child: Text(_error!, style: TextStyle(color: AppColors.error))),
                 if (shown.isEmpty && _error == null)
@@ -246,8 +266,11 @@ class _RepoSheetState extends ConsumerState<_RepoSheet> {
                   choice(
                     leading: Icon(r.isPrivate ? Icons.lock_outline_rounded : Icons.public_rounded, color: AppColors.textMuted, size: 20),
                     title: r.fullName,
-                    subtitle: r.canPush ? 'branch: ${r.defaultBranch}' : "read-only: your token can't push here",
-                    selected: widget.current?.fullName == r.fullName,
+                    subtitle: [
+                      if (manyHosts) r.platform,
+                      r.canPush ? 'branch: ${r.defaultBranch}' : "read-only: your token can't push here",
+                    ].join(' · '),
+                    selected: widget.current?.fullName == r.fullName && widget.current?.provider == r.provider,
                     onTap: () => Navigator.pop(context, RepoChoice(r)),
                   ),
               ],
@@ -264,7 +287,10 @@ typedef CreateRepo = Future<GitHubRepo> Function(String name, String? descriptio
 /// Name, description and visibility for a new repository. Returns the created repository, or null when cancelled.
 class NewRepoDialog extends StatefulWidget {
   final CreateRepo create;
-  const NewRepoDialog({super.key, required this.create});
+
+  /// The host it is created on, shown in the title (GitHub, GitLab).
+  final String? where;
+  const NewRepoDialog({super.key, required this.create, this.where});
 
   @override
   State<NewRepoDialog> createState() => _NewRepoDialogState();
@@ -306,7 +332,7 @@ class _NewRepoDialogState extends State<NewRepoDialog> {
   Widget build(BuildContext context) {
     return AlertDialog(
       backgroundColor: AppColors.surfaceRaised,
-      title: const Text('New repository'),
+      title: Text(widget.where == null ? 'New repository' : 'New repository on ${widget.where}'),
       content: SingleChildScrollView(
         child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           TextField(

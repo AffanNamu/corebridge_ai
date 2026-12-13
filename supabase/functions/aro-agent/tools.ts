@@ -4,7 +4,8 @@
 
 import { type FileChanges, GitHubError, type TreeEntry } from '../_shared/github.ts';
 import { ProviderError } from '../_shared/integrations/errors.ts';
-import { CI_BLOCKED_PATH, type Confirmation, reviewChangeRequest, reviewCommit } from '../_shared/integrations/policy.ts';
+import { CI_BLOCKED_PATH, type Confirmation, reviewChangeRequest, reviewCommit, reviewMerge } from '../_shared/integrations/policy.ts';
+import { changeRequestWord } from '../_shared/integrations/registry.ts';
 import type { SourceProvider } from '../_shared/integrations/source/provider.ts';
 import type { ToolCall, ToolDefinition, ToolResult } from '../_shared/llm/tool_chat.ts';
 import { CALC_TOOLS, runCalcTool } from '../_shared/calc.ts';
@@ -103,8 +104,14 @@ export const TOOL_DEFINITIONS: ToolDefinition[] = [
     },
   },
   {
+    name: 'merge_pull_request',
+    description: 'Merge the pull request (merge request on GitLab) you opened in this session into the base branch. ' +
+      'Only when the user asked you to merge. The user is asked to approve first. Refused while checks have failed or are still running.',
+    parameters: { type: 'object', properties: {} },
+  },
+  {
     name: 'get_ci_status',
-    description: 'Get the GitHub Actions / check-run results for the latest pushed commit.',
+    description: 'Get the CI results (checks, pipelines and their jobs) for the latest pushed commit. Failed jobs include the end of their log where the host offers it.',
     parameters: { type: 'object', properties: {} },
   },
   {
@@ -311,6 +318,7 @@ const MAX_TOOL_RETRIES = 3;
  */
 export function ciDecision(call: ToolCall, state: AgentState): { approve: true } | { approve: false; reason: string } {
   if (call.name === 'create_pull_request') return { approve: true };
+  if (call.name === 'merge_pull_request') return { approve: false, reason: 'ARO never merges from a comment. Review it, then merge it yourself.' };
   if (isMcpToolName(call.name)) return { approve: false, reason: 'Connected tools that can change things need approval in the ARO app.' };
   if (state.pushMode === 'direct' || state.workBranch === state.baseBranch) {
     return { approve: false, reason: 'ARO on GitHub never pushes straight to the base branch.' };
@@ -334,6 +342,7 @@ const MAX_LIST = 800;
 export type ToolEvent =
   | { type: 'commit'; sha: string; url: string; branch: string; message: string; files: string[] }
   | { type: 'pull_request'; number: number; url: string }
+  | { type: 'merged'; number: number; url: string; sha: string | null }
   | { type: 'plan'; plan: AgentState['plan'] }
   | { type: 'status'; text: string }
   | { type: 'skills'; skills: { name: string; title: string }[] }
@@ -486,6 +495,10 @@ export class ToolRunner {
         provider: this.source.provider, head: this.state.workBranch, base: this.state.baseBranch, title: String(call.args.title ?? ''),
       });
     }
+    if (call.name === 'merge_pull_request') {
+      const pr = this.state.pullRequest;
+      return reviewMerge({ provider: this.source.provider, number: pr?.number ?? 0, head: this.state.workBranch, base: this.state.baseBranch });
+    }
     if (call.name !== 'commit_and_push') return null;
     return reviewCommit({
       pushMode: this.state.pushMode === 'direct' ? 'direct' : 'branch',
@@ -524,6 +537,8 @@ export class ToolRunner {
         return await this.createPullRequest(requireString(args, 'title'), optionalString(args.body) ?? '');
       case 'get_ci_status':
         return await this.ciStatus();
+      case 'merge_pull_request':
+        return await this.mergePullRequest();
       case 'web_search':
         return await this.webSearch(requireString(args, 'query'));
       case 'read_webpage':
@@ -1012,7 +1027,52 @@ export class ToolRunner {
     if (!last) return 'No commits pushed yet in this session.';
     const runs = await this.source.ciRuns(last.sha);
     if (runs.length === 0) return `No checks reported yet for ${last.sha.slice(0, 7)} (the repo may have no CI, or it has not started).`;
-    return runs.map((r) => `${r.name}: ${r.status}${r.conclusion ? ` / ${r.conclusion}` : ''}`).join('\n');
+    const lines = runs.map((r) => `${r.name}: ${r.status}${r.conclusion ? ` / ${r.conclusion}` : ''}`);
+    // Where the host has logs, the end of up to two failed jobs' logs: enough to see why.
+    if (this.source.ciLog) {
+      for (const r of runs.filter((r) => r.conclusion === 'failure' && r.id).slice(0, 2)) {
+        const log = await this.source.ciLog(r.id!).catch(() => '');
+        if (log) lines.push(`\n--- end of the log of ${r.name} ---\n${log.slice(-3_000)}`);
+      }
+    }
+    return lines.join('\n');
+  }
+
+  /** Merges this session's own pull/merge request, after the user approved it, and only when no check failed or is running. */
+  /**
+   * Checked before the user is asked (no approval for something that would be refused) and again after they approve
+   * (checks can fail in between). Returns why the action can't run now, or null.
+   */
+  async precheck(call: ToolCall): Promise<string | null> {
+    if (call.name !== 'merge_pull_request') return null;
+    return (await this.mergeProblem()).problem;
+  }
+
+  private async mergeProblem(): Promise<{ problem: string | null; checks: number }> {
+    const word = changeRequestWord(this.source.provider);
+    const pr = this.state.pullRequest;
+    const no = (problem: string) => ({ problem, checks: 0 });
+    if (this.state.ci) return no('ARO never merges from a comment.');
+    if (!pr || this.state.commits.length === 0) return no(`ARO only merges the ${word} it opened in this session. Open one first.`);
+    if (!this.source.mergeChangeRequest) return no(`Merging isn't available on this host.`);
+    if (Object.keys(this.state.pending).length) return no('There are staged changes that are not committed. Commit them, or leave them out, first.');
+    const runs = await this.source.ciRuns(this.state.commits.at(-1)!.sha);
+    const failed = runs.filter((r) => r.status === 'completed' && ['failure', 'cancelled', 'timed_out', 'action_required'].includes(r.conclusion ?? ''));
+    if (failed.length) return no(`Not merged: checks failed (${failed.map((r) => r.name).slice(0, 5).join(', ')}). Fix them first.`);
+    const running = runs.filter((r) => r.status !== 'completed');
+    if (running.length) return no(`Not merged yet: checks are still running (${running.map((r) => r.name).slice(0, 5).join(', ')}). Check again with get_ci_status.`);
+    return { problem: null, checks: runs.length };
+  }
+
+  private async mergePullRequest(): Promise<string> {
+    const word = changeRequestWord(this.source.provider);
+    const { problem, checks } = await this.mergeProblem();
+    if (problem) throw new Error(problem);
+    const pr = this.state.pullRequest!;
+    const out = await this.source.mergeChangeRequest!(pr.number);
+    this.emit({ type: 'merged', number: pr.number, url: out.url, sha: out.sha });
+    return `Merged ${word} #${pr.number} into ${this.state.baseBranch}${out.sha ? ` (${out.sha.slice(0, 7)})` : ''}: ${out.url}` +
+      (checks ? '' : '. The repository reported no checks for it.');
   }
 }
 
@@ -1039,6 +1099,7 @@ const SECRET_PATTERNS: RegExp[] = [
   /\bAKIA[0-9A-Z]{16}\b/, // AWS access key id
   /\bgh[pousr]_[A-Za-z0-9]{30,}\b/, // GitHub tokens
   /\bgithub_pat_[A-Za-z0-9_]{40,}\b/,
+  /\bglpat-[A-Za-z0-9_-]{20,}\b/, // GitLab personal access tokens
   /\bsk-(ant-|proj-)?[A-Za-z0-9_-]{32,}\b/, // OpenAI / Anthropic keys
   /\bAIza[0-9A-Za-z_-]{35}\b/, // Google API keys
   /\bxox[baprs]-[A-Za-z0-9-]{10,}\b/, // Slack tokens

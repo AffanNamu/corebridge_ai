@@ -1,7 +1,14 @@
 import 'package:equatable/equatable.dart';
 
-/// A GitHub repository the user's token can see.
+/// A repository on a connected code host (GitHub, GitLab) that the user's key can see.
+/// On GitLab, [owner] is the group path and can be nested ("group/subgroup").
 class GitHubRepo extends Equatable {
+  /// 'github' or 'gitlab'.
+  final String provider;
+  final String host;
+
+  /// The connection this repository was listed with (aro-connect), when known.
+  final String? connectionId;
   final String owner;
   final String name;
   final String defaultBranch;
@@ -11,6 +18,9 @@ class GitHubRepo extends Equatable {
   final DateTime? pushedAt;
 
   const GitHubRepo({
+    this.provider = 'github',
+    this.host = 'github.com',
+    this.connectionId,
     required this.owner,
     required this.name,
     required this.defaultBranch,
@@ -21,6 +31,29 @@ class GitHubRepo extends Equatable {
   });
 
   String get fullName => '$owner/$name';
+
+  bool get isGitHub => provider == 'github';
+
+  /// The host's name for people: GitHub, GitLab, or the self-managed GitLab's address.
+  String get platform => isGitHub ? 'GitHub' : (host == 'gitlab.com' ? 'GitLab' : 'GitLab ($host)');
+
+  /// GitLab calls a pull request a merge request.
+  String get changeRequestWord => isGitHub ? 'pull request' : 'merge request';
+
+  String get webUrl => 'https://$host/$owner/$name';
+
+  /// A repository as aro-connect lists it (the same shape for every host).
+  factory GitHubRepo.fromConnect(Map<String, dynamic> m, {String? connectionId}) => GitHubRepo(
+        provider: m['provider'] as String? ?? 'github',
+        host: m['host'] as String? ?? 'github.com',
+        connectionId: connectionId,
+        owner: m['owner'] as String,
+        name: m['name'] as String,
+        defaultBranch: m['defaultBranch'] as String? ?? 'main',
+        isPrivate: m['private'] as bool? ?? true,
+        canPush: m['canPush'] as bool? ?? true,
+        description: m['description'] as String?,
+      );
 
   factory GitHubRepo.fromApi(Map<String, dynamic> json) {
     return GitHubRepo(
@@ -35,5 +68,5 @@ class GitHubRepo extends Equatable {
   }
 
   @override
-  List<Object?> get props => [owner, name, defaultBranch, isPrivate, canPush, description, pushedAt];
+  List<Object?> get props => [provider, host, owner, name, defaultBranch, isPrivate, canPush, description, pushedAt];
 }

@@ -37,11 +37,12 @@ import { type Db, dbFromEnv } from '../_shared/db.ts';
 import { isAdmin, refund } from '../_shared/entitlements.ts';
 import type { VerifiedUser } from '../_shared/firebase-auth.ts';
 import { isConnectionId, openConnection, sourceFor } from '../_shared/integrations/connections.ts';
+import { storageStash } from '../_shared/integrations/stash.ts';
 import { ProviderError as SourceError } from '../_shared/integrations/errors.ts';
 import { GitHubSource } from '../_shared/integrations/source/github.ts';
 import type { SourceProvider } from '../_shared/integrations/source/provider.ts';
 import { type Capability, type CapabilityReport, capabilityNotes, mayTry } from '../_shared/integrations/types.ts';
-import { providerInfo } from '../_shared/integrations/registry.ts';
+import { PROVIDERS, providerInfo } from '../_shared/integrations/registry.ts';
 import { unifiedDiff } from '../_shared/diff.ts';
 import { CORS_HEADERS, errorResponse, SSE_DONE, SSE_HEADERS, sseFrame } from '../_shared/http.ts';
 import { resolveEndpoints } from '../_shared/llm/providers.ts';
@@ -66,6 +67,7 @@ import {
   createState,
   isSessionId,
   isValidBranch,
+  isValidOwner,
   isValidRepoName,
   parseState,
   parseCi,
@@ -90,6 +92,8 @@ export interface AgentDeps {
   traceId?: string;
   /** Wraps the repository access (a background build adds its write rules and stop checks: integrations/guarded_source.ts). */
   wrapSource?: (source: SourceProvider) => SourceProvider;
+  /** Builds the repository access itself (a background build on a host other than GitHub, from its sealed key). */
+  makeSource?: (owner: string, name: string, stash: ReturnType<typeof storageStash>) => SourceProvider;
 }
 
 /** Tools that only make sense when the connection can do something: hidden from the model when it can't. */
@@ -99,6 +103,7 @@ const TOOL_CAPABILITY: Record<string, Capability> = {
   delete_file: 'commit.push',
   commit_and_push: 'commit.push',
   create_pull_request: 'change_request.open',
+  merge_pull_request: 'change_request.merge',
   get_ci_status: 'ci.read',
   search_code: 'code.search',
 };
@@ -137,12 +142,13 @@ export function systemPrompt(
   capabilities?: CapabilityReport, platform = 'GitHub',
 ): string {
   const limits = capabilities ? capabilityNotes(capabilities, platform) : [];
+  const cr = PROVIDERS.find((p) => p.label === platform)?.changeRequest ?? 'pull request';
   const push = state.pushMode === 'direct'
     ? `Commits are pushed DIRECTLY to "${state.baseBranch}". Be careful: this is the branch people use.`
     : `Commits go to the working branch "${state.workBranch}" (created from "${state.baseBranch}"). ` +
-      'After pushing, open a pull request unless the user asked you not to.';
+      `After pushing, open a ${cr} (create_pull_request) unless the user asked you not to.`;
   return [
-    'You are ARO, the coding agent inside ARO AI. You work directly in the user\'s GitHub repository ' +
+    `You are ARO, the coding agent inside ARO AI. You work directly in the user's ${platform} repository ` +
     `${state.repo.owner}/${state.repo.name} using tools.`,
     push,
     '',
@@ -180,8 +186,9 @@ export function systemPrompt(
         'Tools that may change things ask the user first.']
       : []),
     '6a. Never do arithmetic or date reasoning in your head: use calculate and date_math.',
-    '6b. Some actions need the user\'s approval (pushing to the base branch, deleting files, sensitive or large commits, opening a pull request). ' +
-    'The system asks them; if they decline, do not retry — adjust or ask.',
+    `6b. Some actions need the user's approval (pushing to the base branch, deleting files, sensitive or large commits, opening or merging a ${cr}). ` +
+    'The system asks them; if they decline, do not retry — adjust or ask. Merge (merge_pull_request) only when the user ' +
+    `asks you to, after the checks pass; never merge on your own initiative.`,
     '6. Finish with a short summary for the user: what you changed, which files, and anything they should check.',
     ...(state.ci
       ? [`GITHUB MODE: you were called by an @aro comment on ${state.ci.source === 'issue' ? 'issue' : 'pull request'} #${state.ci.number}. ` +
@@ -255,11 +262,11 @@ export async function handleRequest(req: Request, deps: AgentDeps): Promise<Resp
   if (!isProviderId(body?.provider)) return errorResponse('provider must be one of: aro, claude, openai, gemini, qwen', 400);
   const connectionId = isConnectionId(body.connectionId) ? body.connectionId : undefined;
   const githubToken = typeof body.githubToken === 'string' ? body.githubToken.trim() : '';
-  if (!connectionId && !githubToken) return errorResponse('Connect GitHub first: Settings → Connections.', 400);
+  if (!connectionId && !githubToken && !deps.makeSource) return errorResponse('Connect a code host first: Settings → Connections.', 400);
 
   const owner = body.repo?.owner;
   const name = body.repo?.name;
-  if (!isValidRepoName(owner) || !isValidRepoName(name)) return errorResponse('Invalid repository', 400);
+  if (!isValidOwner(owner) || !isValidRepoName(name)) return errorResponse('Invalid repository', 400);
 
   const message = typeof body.message === 'string' ? body.message.trim() : '';
   if (message.length > MAX_MESSAGE_CHARS) return errorResponse('Message is too long', 400);
@@ -335,8 +342,13 @@ export async function handleRequest(req: Request, deps: AgentDeps): Promise<Resp
     );
   }
 
+  // Hosts whose download links need the key (GitLab) hand the sandbox a short-lived copy from private storage.
+  const storage = deps.storage === undefined ? storageFromEnv(env, deps.fetchImpl) : deps.storage;
+  const stash = storageStash(storage, user.uid);
   let source: SourceProvider;
-  if (connectionId) {
+  if (deps.makeSource) {
+    source = deps.makeSource(owner, name, stash);
+  } else if (connectionId) {
     if (!db) return errorResponse("Connections aren't set up on the server yet.", 503);
     let conn;
     try {
@@ -348,7 +360,7 @@ export async function handleRequest(req: Request, deps: AgentDeps): Promise<Resp
     if (!conn) return errorResponse('That connection was removed. Connect again: Settings → Connections.', 404);
     if (conn.status === 'needs_reauth') return errorResponse(`${providerInfo(conn.provider)?.label ?? conn.provider} refused the saved key. Connect again: Settings → Connections.`, 401);
     try {
-      source = sourceFor(conn, owner, name, deps.fetchImpl ?? fetch);
+      source = sourceFor(conn, owner, name, deps.fetchImpl ?? fetch, { stash });
     } catch (err) {
       return errorResponse(err instanceof Error ? err.message : 'Unsupported connection', 501);
     }
@@ -397,10 +409,18 @@ export async function handleRequest(req: Request, deps: AgentDeps): Promise<Resp
     try {
       const info = await source.getRepo();
       capabilities = await source.capabilities(info);
-      if (info.canPush === false) return errorResponse(`Your ${platform} token can't push to ${owner}/${name}. Give it "Contents: Read and write" access.`, 403);
+      if (info.canPush === false) {
+        const fix = source.provider === 'github' ? 'Give it "Contents: Read and write" access.' : 'You need at least Developer access, and a token with the api scope.';
+        return errorResponse(`Your ${platform} token can't push to ${owner}/${name}. ${fix}`, 403);
+      }
       const push = capabilities['commit.push'];
       if (push?.status === 'no') return errorResponse(`ARO can't push to ${owner}/${name}: ${push.reason ?? 'not allowed'}.${push.fix ? ` ${push.fix}` : ''}`, 403);
       baseBranch = isValidBranch(baseBranch) ? baseBranch : info.defaultBranch;
+      // Pushing straight to a protected default branch is refused by the host: say so now, not after the work.
+      const direct = capabilities['commit.push_default'];
+      if (pushMode === 'direct' && baseBranch === info.defaultBranch && direct?.status === 'no') {
+        return errorResponse(`ARO can't push straight to ${info.defaultBranch}: ${direct.reason ?? 'not allowed'}. Turn off direct push so ARO works on a branch.`, 403);
+      }
       // A brand-new repository has no commits, so there is no branch to work from: add a one-line README to the
       // default branch first (the only write GitHub accepts on an empty repository), then work as usual.
       if (!ci && await source.isEmpty(info.defaultBranch)) {
@@ -436,6 +456,10 @@ export async function handleRequest(req: Request, deps: AgentDeps): Promise<Resp
     if (ci) state.ci = ci;
   }
   capabilities ??= await source.capabilities().catch(() => undefined);
+  // A background build never merges (the guard refuses it too): don't offer the tool.
+  if (deps.wrapSource && capabilities) {
+    capabilities = { ...capabilities, 'change_request.merge': { status: 'no', reason: 'background builds never merge; you merge after you review the work' } };
+  }
   const decision: Decision | undefined = body.confirm && typeof body.confirm.id === 'string'
     ? { id: body.confirm.id, approve: body.confirm.approve === true, note: typeof body.confirm.note === 'string' ? body.confirm.note.slice(0, 2_000) : undefined }
     : undefined;
@@ -510,7 +534,6 @@ export async function handleRequest(req: Request, deps: AgentDeps): Promise<Resp
         send({ type: 'mcp', servers: mcp.report });
       }
       try {
-        const storage = deps.storage === undefined ? storageFromEnv(env, deps.fetchImpl) : deps.storage;
         status = await runAgent(agentState, endpoints, source, send, {
           capabilities, platform,
           mcp,
@@ -553,6 +576,7 @@ export async function handleRequest(req: Request, deps: AgentDeps): Promise<Resp
         controller.enqueue(SSE_DONE);
         controller.close();
         if (lease) await db!.rpc('aro_agent_lease_release', { p_lease: lease }).catch(() => {});
+        await source.dispose?.().catch(() => {});
       }
     },
   });
@@ -958,8 +982,15 @@ export async function runAgent(
               }
             }
           }
-          // 5. Human-in-the-loop: nothing irreversible happens without an explicit yes.
+          // 5. Human-in-the-loop: nothing irreversible happens without an explicit yes — and nobody is asked to approve
+          // something that would be refused anyway (a merge while checks fail).
           const gate = runner.needsConfirmation(call);
+          const blocked = gate && !state.ci ? await runner.precheck(call).catch((e) => (e instanceof Error ? e.message : 'not possible now')) : null;
+          if (blocked) {
+            send({ type: 'tool', id: call.id, name: call.name, input: summarizeArgs(call), detail: argsDetail(call) });
+            report({ id: call.id, name: call.name, isError: true, content: blocked });
+            continue;
+          }
           if (gate && state.ci) {
             const verdict = ciDecision(call, state);
             if (!verdict.approve) {

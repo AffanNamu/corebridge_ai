@@ -3,7 +3,7 @@
 import { AlertCircle, CheckCircle2, CircleDashed, FileText, GitCommitHorizontal, GitPullRequest, ListChecks, MessageCircleQuestion, Paperclip, SendHorizontal, Sparkles, Square, X, XCircle } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useAuth } from '@/lib/auth';
-import { type AgentEvent, eventText, getGitHub, loadSession, type Repo, runCode, saveSession, type Session, type Step } from '@/lib/code';
+import { type AgentEvent, connectionFor, eventText, loadSession, platformOf, type Repo, runCode, saveSession, type Session, type Step } from '@/lib/code';
 import { ChatResult } from './ChatResult';
 import { Markdown } from './Markdown';
 import { Spinner, stepIcon } from './WorkSteps';
@@ -40,7 +40,7 @@ function questionFrom(d: Record<string, unknown>, idKey = 'id'): Question {
 
 const toolName = (n: unknown) => String(n ?? 'tool').replace(/^mcp_/, '').replace(/_/g, ' ');
 
-/** One code chat: ARO works in the chosen GitHub repository (or with your tools when there is none). The repository is
+/** One code chat: ARO works in the chosen GitHub or GitLab repository (or with your tools when there is none). The repository is
  *  picked at the top, like the model. Saved with the app's tasks, so it continues on either. */
 export function CodeChat({ sessionId, repo, onRepoChange, onSaved }: {
   sessionId: string | null;
@@ -92,8 +92,9 @@ export function CodeChat({ sessionId, repo, onRepoChange, onSaved }: {
     setError(null);
     let github: string | undefined;
     if (activeRepo) {
-      const gh = await getGitHub(user.uid).catch(() => null);
-      if (!gh) { setError('Connect GitHub first: open the repository picker at the top.'); return; }
+      const gh = await connectionFor(user.uid, activeRepo).catch(() => null);
+      if (!gh) { setError(`Connect ${platformOf(activeRepo)} first: open the repository picker at the top.`); return; }
+      if (gh.status === 'needs_reauth') { setError(`${platformOf(activeRepo)} refused your saved key. Connect it again from the repository picker.`); return; }
       github = gh.id;
     }
     const now = Date.now();
@@ -171,7 +172,10 @@ export function CodeChat({ sessionId, repo, onRepoChange, onSaved }: {
           break;
         case 'pull_request':
           s = { ...s, pullRequestUrl: (e.url as string) ?? s.pullRequestUrl };
-          push({ kind: 'pr', text: `Pull request #${e.number}`, url: e.url as string | undefined, ok: true, at });
+          push({ kind: 'pr', text: `${activeRepo?.provider === 'gitlab' ? 'Merge request' : 'Pull request'} #${e.number}`, url: e.url as string | undefined, ok: true, at });
+          break;
+        case 'merged':
+          push({ kind: 'pr', text: `Merged #${e.number} into ${activeRepo?.defaultBranch ?? 'the base branch'}`, url: e.url as string | undefined, ok: true, at });
           break;
         case 'image': push({ kind: 'image', text: `Picture from ${e.tool ?? 'a tool'}`, detail: e.label as string | undefined, url: e.url as string | undefined, ok: true, at }); break;
         case 'model': push({ kind: 'model', text: String(e.title ?? '3D model'), detail: e.asset_id as string | undefined, ok: true, at }); break;
@@ -248,7 +252,7 @@ export function CodeChat({ sessionId, repo, onRepoChange, onSaved }: {
     <div className="flex h-full min-h-0 flex-col">
       <div className="flex items-center gap-3 border-b border-border px-4 py-2">
         <RepoPicker repo={activeRepo} disabled={running} onChange={onRepoChange} />
-        {session?.pullRequestUrl && <a className="ml-auto flex items-center gap-1 text-sm text-accent-text" href={session.pullRequestUrl} target="_blank" rel="noreferrer"><GitPullRequest size={16} aria-hidden />Pull request</a>}
+        {session?.pullRequestUrl && <a className="ml-auto flex items-center gap-1 text-sm text-accent-text" href={session.pullRequestUrl} target="_blank" rel="noreferrer"><GitPullRequest size={16} aria-hidden />{activeRepo?.provider === 'gitlab' ? 'Merge request' : 'Pull request'}</a>}
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto px-4 py-6">
         <div className="mx-auto max-w-3xl space-y-4">
@@ -261,7 +265,7 @@ export function CodeChat({ sessionId, repo, onRepoChange, onSaved }: {
                   ? 'Describe your idea: what it does, who it is for, and any technology you want. ARO writes README.md and PLAN.md first, then builds it step by step and pushes a branch.'
                   : activeRepo
                   ? 'ARO reads the code, makes the change, checks it and pushes a branch. It asks before anything risky.'
-                  : 'No repository is connected. Pick one at the top to work in your GitHub code, or start here: ARO works with your connected tools.'}
+                  : 'No repository is connected. Pick one at the top to work in your GitHub or GitLab code, or start here: ARO works with your connected tools.'}
               </p>
               {activeRepo && !session && <div className="mx-auto mt-6 max-w-xl"><BackgroundBuilds repo={activeRepo} /></div>}
             </div>

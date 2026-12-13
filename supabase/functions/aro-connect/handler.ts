@@ -8,7 +8,10 @@
 //   connect { provider, token, host? }         → { connection, capabilities }
 //   test { id }                                → { ok, connection }  (marks it "needs_reauth" when the platform refuses the key)
 //   disconnect { id }                          → { removed }      (running builds that use it lose their copy too)
-//   capabilities { id, repo?: {owner, name} }  → { capabilities }  what this connection can do (on that repository)
+//   capabilities { id, repo?: {owner, name} }  → { capabilities }  what this connection can do (on that repository;
+//                                                a GitLab owner may be a group path: group/subgroup)
+//   repos { id, page? }                        → { repos }   repositories the user can push to, on any connected host
+//   create_repo { id, name, private, description? } → { repo }  a new repository in the user's own account
 //   github_call { id, method, path, body? }    → { status, data } a short list of GitHub calls the app makes for the user
 //                                                (repositories, branches, @aro issues and comments, the @aro workflow file)
 
@@ -16,7 +19,10 @@ import type { Db } from '../_shared/db.ts';
 import { dbFromEnv } from '../_shared/db.ts';
 import type { VerifiedUser } from '../_shared/firebase-auth.ts';
 import { CORS_HEADERS, errorResponse, jsonResponse } from '../_shared/http.ts';
-import { accountFor, isConnectionId, listConnections, openConnection, saveConnection, sourceFor } from '../_shared/integrations/connections.ts';
+import {
+  accountFor, hostProblem, isConnectionId, listConnections, openConnection, resolvesPublic, saveConnection, sourceFor,
+} from '../_shared/integrations/connections.ts';
+import type { RepoSummary } from '../_shared/integrations/source/provider.ts';
 import { ProviderError, redact } from '../_shared/integrations/errors.ts';
 import { PROVIDERS, providerInfo } from '../_shared/integrations/registry.ts';
 import type { CapabilityReport } from '../_shared/integrations/types.ts';
@@ -26,10 +32,23 @@ export interface ConnectDeps {
   env?: (name: string) => string | undefined;
   db?: Db | null;
   fetchImpl?: typeof fetch;
+  /** DNS lookups for self-managed addresses (tests pass a fake: DNS can't be resolved there). */
+  resolveDns?: (host: string, type: 'A' | 'AAAA') => Promise<string[]>;
 }
 
 const NAME = /^[A-Za-z0-9._-]{1,100}$/;
 const SEG = '[A-Za-z0-9._-]{1,100}';
+/** An owner: a user or organisation, or a GitLab group path (group/subgroup). */
+const OWNER = /^[A-Za-z0-9._-]{1,100}(\/[A-Za-z0-9._-]{1,100}){0,19}$/;
+const validOwner = (v: unknown) => typeof v === 'string' && OWNER.test(v) && v.split('/').every((s) => s !== '.' && s !== '..');
+
+/** What the app and web show for a repository, the same for every host. */
+function repoOut(r: RepoSummary) {
+  return {
+    provider: r.ref.provider, host: r.ref.host, owner: r.ref.namespace.join('/'), name: r.ref.name,
+    defaultBranch: r.defaultBranch, private: r.private, canPush: r.canPush ?? null, description: r.description ?? null,
+  };
+}
 
 /** The GitHub calls the app may make through ARO, and how each write is recorded. */
 const GITHUB_CALLS: { method: string; path: RegExp; audit?: string }[] = [
@@ -89,15 +108,26 @@ export async function handleRequest(req: Request, deps: ConnectDeps): Promise<Re
         }
         const host = typeof body.host === 'string' && body.host.trim() ? body.host.trim().toLowerCase() : info.defaultHost;
         if (!host || (!info.selfHosted && host !== info.defaultHost)) return errorResponse(`${info.label} is only at ${info.defaultHost}.`, 400);
+        // A self-managed instance: a public address only, so a connection can't reach ARO's own network.
+        if (host !== info.defaultHost) {
+          const problem = hostProblem(host);
+          if (problem) return errorResponse(problem, 400);
+          if (!(await resolvesPublic(host, deps.resolveDns))) {
+            return errorResponse(`${host} can't be reached from ARO's servers. Use the instance's public address.`, 400);
+          }
+        }
         const token = typeof body.token === 'string' ? body.token.trim() : '';
         if (token.length < 10 || token.length > 400 || /\s/.test(token)) return errorResponse('Paste the whole token.', 400);
         secret = token;
-        const account = accountFor(info.id, token, fetchImpl);
+        const account = accountFor(info.id, token, fetchImpl, host);
         let viewer;
         try {
           viewer = await account.viewer();
         } catch (err) {
           if (err instanceof ProviderError && err.kind === 'auth') return errorResponse(`${info.label} refused this token. Check it and try again.`, 400);
+          if (host !== info.defaultHost && !(err instanceof ProviderError && err.kind !== 'unavailable')) {
+            return errorResponse(`ARO couldn't reach ${info.label} at ${host}. Check the address, and that the instance is reachable from the internet.`, 400);
+          }
           throw err;
         }
         const connection = await saveConnection(db, env, uid, {
@@ -111,7 +141,7 @@ export async function handleRequest(req: Request, deps: ConnectDeps): Promise<Re
         if (!conn) return errorResponse('Connection not found.', 404);
         secret = conn.credential;
         try {
-          const viewer = await accountFor(conn.provider, conn.credential, fetchImpl).viewer();
+          const viewer = await accountFor(conn.provider, conn.credential, fetchImpl, conn.host).viewer();
           if (conn.status !== 'ok') await db.rpc('aro_connection_mark', { p_user: uid, p_id: conn.id, p_status: 'ok' });
           return jsonResponse({ ok: true, connection: { ...strip(conn), login: viewer.login, status: 'ok' } });
         } catch (err) {
@@ -132,13 +162,44 @@ export async function handleRequest(req: Request, deps: ConnectDeps): Promise<Re
         const conn = await open(body.id);
         if (!conn) return errorResponse('Connection not found.', 404);
         secret = conn.credential;
-        const capabilities: CapabilityReport = { ...accountFor(conn.provider, conn.credential, fetchImpl).capabilities(conn.scopes) };
+        const capabilities: CapabilityReport = { ...accountFor(conn.provider, conn.credential, fetchImpl, conn.host).capabilities(conn.scopes) };
         const repo = body.repo;
         if (repo !== undefined) {
-          if (!NAME.test(String(repo?.owner ?? '')) || !NAME.test(String(repo?.name ?? ''))) return errorResponse('Pick a repository.', 400);
+          if (!validOwner(repo?.owner) || !NAME.test(String(repo?.name ?? ''))) return errorResponse('Pick a repository.', 400);
           Object.assign(capabilities, await sourceFor(conn, repo.owner, repo.name, fetchImpl).capabilities());
         }
         return jsonResponse({ capabilities });
+      }
+
+      case 'repos': {
+        const conn = await open(body.id);
+        if (!conn) return errorResponse('Connection not found.', 404);
+        secret = conn.credential;
+        const page = Number.isInteger(body.page) && body.page >= 1 && body.page <= 50 ? body.page : 1;
+        try {
+          const repos = await accountFor(conn.provider, conn.credential, fetchImpl, conn.host).listRepos({ page });
+          return jsonResponse({ repos: repos.map(repoOut), page });
+        } catch (err) {
+          if (err instanceof ProviderError && err.kind === 'auth') {
+            await db.rpc('aro_connection_mark', { p_user: uid, p_id: conn.id, p_status: 'needs_reauth' });
+            return errorResponse(`${label(conn.provider)} refused the saved key. Connect again: Settings → Connections.`, 401);
+          }
+          throw err;
+        }
+      }
+
+      case 'create_repo': {
+        const name = String(body.name ?? '').trim();
+        if (!NAME.test(name) || name === '.' || name === '..') return errorResponse('Use letters, numbers, dots, dashes or underscores for the name.', 400);
+        const description = typeof body.description === 'string' ? body.description.trim().slice(0, 350) : undefined;
+        const conn = await open(body.id);
+        if (!conn) return errorResponse('Connection not found.', 404);
+        secret = conn.credential;
+        const repo = await accountFor(conn.provider, conn.credential, fetchImpl, conn.host)
+          .createRepo({ name, private: body.private !== false, ...(description ? { description } : {}) });
+        const out = repoOut(repo);
+        await audit('repo.created', `${conn.provider}:${out.host}/${out.owner}/${out.name}`, { private: out.private });
+        return jsonResponse({ repo: out });
       }
 
       case 'github_call': {

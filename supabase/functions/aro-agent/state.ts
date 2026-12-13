@@ -94,6 +94,13 @@ export function isValidRepoName(value: unknown): value is string {
   return typeof value === 'string' && NAME.test(value) && value !== '.' && value !== '..';
 }
 
+/** A repository owner: a user or organisation, or a GitLab group path with subgroups (group/sub/team). */
+export function isValidOwner(value: unknown): value is string {
+  if (typeof value !== 'string' || value.length > 255) return false;
+  const parts = value.split('/');
+  return parts.length <= 20 && parts.every(isValidRepoName);
+}
+
 export function isValidBranch(value: unknown): value is string {
   return typeof value === 'string' && BRANCH.test(value);
 }
@@ -161,7 +168,7 @@ function parseRun(raw: unknown): PendingConfirmation | PendingQuestion | undefin
 export function parseState(raw: unknown): AgentState | string {
   const s = raw as AgentState;
   if (!s || typeof s !== 'object' || s.version !== 1) return 'Invalid agent state';
-  if (!isValidRepoName(s.repo?.owner) || !isValidRepoName(s.repo?.name)) return 'Invalid repository in state';
+  if (!isValidOwner(s.repo?.owner) || !isValidRepoName(s.repo?.name)) return 'Invalid repository in state';
   if (!isValidBranch(s.baseBranch) || !isValidBranch(s.workBranch)) return 'Invalid branch in state';
   if (s.pushMode !== 'branch' && s.pushMode !== 'direct') return 'Invalid push mode';
   if (s.pushMode === 'branch' && s.workBranch === s.baseBranch) return 'Invalid working branch';

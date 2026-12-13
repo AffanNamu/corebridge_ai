@@ -70,11 +70,15 @@ class AgentTimelineItem extends Equatable {
   List<Object?> get props => [kind, text, detail, ok, url, at, input, output];
 }
 
-/// A coding-agent session in one GitHub repo. [stateJson] is the opaque
+/// A coding-agent session in one repository (GitHub or GitLab). [stateJson] is the opaque
 /// state the aro-agent function returns; it's sent back to continue.
 class AgentSession extends Equatable {
   final String id;
   final String ownerId;
+
+  /// The code host: 'github' (older sessions) or 'gitlab', and its address.
+  final String provider;
+  final String host;
   final String repoOwner;
   final String repoName;
   final String title;
@@ -96,6 +100,8 @@ class AgentSession extends Equatable {
   const AgentSession({
     required this.id,
     required this.ownerId,
+    this.provider = 'github',
+    this.host = 'github.com',
     required this.repoOwner,
     required this.repoName,
     required this.title,
@@ -115,6 +121,8 @@ class AgentSession extends Equatable {
     return AgentSession(
       id: id,
       ownerId: map['ownerId'] as String,
+      provider: map['provider'] as String? ?? 'github',
+      host: map['host'] as String? ?? 'github.com',
       repoOwner: map['repoOwner'] as String,
       repoName: map['repoName'] as String,
       title: map['title'] as String? ?? 'Task',
@@ -123,9 +131,7 @@ class AgentSession extends Equatable {
       pushMode: map['pushMode'] as String? ?? 'branch',
       status: map['status'] as String? ?? 'idle',
       stateJson: map['stateJson'] as String?,
-      timeline: ((map['timeline'] as List?) ?? const [])
-          .map((e) => AgentTimelineItem.fromMap(Map<String, dynamic>.from(e as Map)))
-          .toList(),
+      timeline: ((map['timeline'] as List?) ?? const []).map((e) => AgentTimelineItem.fromMap(Map<String, dynamic>.from(e as Map))).toList(),
       commitCount: (map['commitCount'] as num?)?.toInt() ?? 0,
       pullRequestUrl: map['pullRequestUrl'] as String?,
       createdAt: DateTime.fromMillisecondsSinceEpoch((map['createdAt'] as num).toInt()),
@@ -152,7 +158,11 @@ class AgentSession extends Equatable {
     if (documentBytes(map) <= maxBytes) return map;
     final out = Map<String, dynamic>.from(map);
     var timeline = List<Map<String, dynamic>>.from((out['timeline'] as List).map((e) => Map<String, dynamic>.from(e as Map)));
-    timeline = timeline.map((e) => e..remove('input')..remove('output')).toList();
+    timeline = timeline
+        .map((e) => e
+          ..remove('input')
+          ..remove('output'))
+        .toList();
     out['timeline'] = timeline;
     while (documentBytes(out) > maxBytes && timeline.length > 20) {
       timeline = timeline.sublist(timeline.length ~/ 4);
@@ -163,9 +173,7 @@ class AgentSession extends Equatable {
   }
 
   Map<String, dynamic> _rawMap() {
-    var items = timeline.length > maxTimelineItems
-        ? timeline.sublist(timeline.length - maxTimelineItems)
-        : timeline;
+    var items = timeline.length > maxTimelineItems ? timeline.sublist(timeline.length - maxTimelineItems) : timeline;
     var detailed = 0;
     items = items.reversed
         .map((e) => (e.input != null || e.output != null) && ++detailed > maxDetailedSteps ? e.copyWith(dropDetails: true) : e)
@@ -174,6 +182,8 @@ class AgentSession extends Equatable {
         .toList();
     return {
       'ownerId': ownerId,
+      'provider': provider,
+      'host': host,
       'repoOwner': repoOwner,
       'repoName': repoName,
       'repoFullName': '$repoOwner/$repoName',
@@ -204,6 +214,8 @@ class AgentSession extends Equatable {
     return AgentSession(
       id: id ?? this.id,
       ownerId: ownerId,
+      provider: provider,
+      host: host,
       repoOwner: repoOwner,
       repoName: repoName,
       title: title,
@@ -318,7 +330,8 @@ class AgentPlan {
     if (steps.isEmpty) return null;
     final risks = ((raw['risks'] as List?) ?? const [])
         .whereType<Map>()
-        .map((r) => [if (r['level'] is String) '${(r['level'] as String).toUpperCase()}:', '${r['risk'] ?? ''}', '→', '${r['mitigation'] ?? ''}'].join(' '))
+        .map((r) =>
+            [if (r['level'] is String) '${(r['level'] as String).toUpperCase()}:', '${r['risk'] ?? ''}', '→', '${r['mitigation'] ?? ''}'].join(' '))
         .toList();
     return AgentPlan(
       goal: '${raw['goal'] ?? ''}',
@@ -361,7 +374,9 @@ class PendingQuestion {
 
   /// Options with the recommended one first.
   List<({String label, String? description, bool recommended})> get ordered {
-    final list = [for (var i = 0; i < options.length; i++) (label: options[i].label, description: options[i].description, recommended: i == recommended)];
+    final list = [
+      for (var i = 0; i < options.length; i++) (label: options[i].label, description: options[i].description, recommended: i == recommended)
+    ];
     list.sort((a, b) => (b.recommended ? 1 : 0) - (a.recommended ? 1 : 0));
     return list;
   }

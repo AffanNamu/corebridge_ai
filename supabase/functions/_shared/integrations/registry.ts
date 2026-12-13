@@ -36,9 +36,18 @@ export const PROVIDERS: ProviderInfo[] = [
         'To let ARO create repositories, choose All repositories and Administration → Read and write.',
     },
     // CI logs aren't read yet (check results are).
-    supports: ['repo.list', 'repo.create', 'repo.read', 'code.search', 'branch.create', 'commit.push', 'change_request.open', 'ci.read'],
+    supports: ['repo.list', 'repo.create', 'repo.read', 'code.search', 'branch.create', 'commit.push', 'change_request.open', 'change_request.merge', 'ci.read'],
   },
-  { id: 'gitlab', label: 'GitLab', kind: 'source', status: 'planned', phase: 1, defaultHost: 'gitlab.com', selfHosted: true, auth: ['oauth', 'token'], changeRequest: 'merge request', supports: [...SOURCE_BASICS, 'code.search'] },
+  {
+    id: 'gitlab', label: 'GitLab', kind: 'source', status: 'available', phase: 1, defaultHost: 'gitlab.com', selfHosted: true, auth: ['token'],
+    changeRequest: 'merge request',
+    tokenHelp: {
+      url: 'https://gitlab.com/-/user_settings/personal_access_tokens',
+      text: 'Make a personal access token with the api scope (read_api only lets ARO read). On your own GitLab, open ' +
+        'Preferences → Access tokens there instead, and enter its address. Your role on a project must be Developer or higher for ARO to push.',
+    },
+    supports: [...SOURCE_BASICS, 'code.search', 'change_request.merge', 'commit.push_default'],
+  },
   { id: 'bitbucket', label: 'Bitbucket', kind: 'source', status: 'planned', phase: 3, defaultHost: 'bitbucket.org', auth: ['oauth', 'token'], changeRequest: 'pull request', supports: SOURCE_BASICS },
   { id: 'azure_devops', label: 'Azure DevOps Repos', kind: 'source', status: 'planned', phase: 3, defaultHost: 'dev.azure.com', auth: ['oauth', 'token'], changeRequest: 'pull request', supports: SOURCE_BASICS },
   { id: 'gitea', label: 'Gitea', kind: 'source', status: 'planned', phase: 5, selfHosted: true, auth: ['token', 'oauth'], changeRequest: 'pull request', supports: SOURCE_BASICS },

@@ -60,6 +60,8 @@ const capabilityLabels = {
   'branch.create': 'Create branches',
   'commit.push': 'Commit and push',
   'change_request.open': 'Open pull requests',
+  'change_request.merge': 'Merge pull requests (after you approve)',
+  'commit.push_default': 'Push straight to the default branch',
   'ci.read': 'Read CI results',
   'ci.logs': 'Read CI logs',
   'deploy.list': 'List deployments',

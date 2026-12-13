@@ -175,8 +175,9 @@ Notes:
   the agent handles the way it handles a moved branch today.
 - "Change request" is the shared name. ARO's wording follows the provider: pull request on GitHub, Bitbucket,
   Azure DevOps and Gitea/Forgejo; merge request on GitLab.
-- Merging is **not** in the interface. ARO opens change requests; people merge them. (We can add it later behind
-  an approval, if you want it.)
+- Merging (decided in Phase 1, see section 7) is an optional `mergeChangeRequest`: only ARO's own change request from
+  the current session, only in a live session when the user asks, always after their approval, and refused while
+  checks have failed or are still running. Never in background builds or from an @aro comment.
 
 ### 3.3 The deploy provider interface
 
@@ -297,13 +298,14 @@ GitHub.
 | Push to the default or a protected branch | Needs approval (as today) and only in direct mode; never in background builds |
 | Delete files; change CI, secrets, infrastructure, migrations or deploy configs | Needs approval (as today, with more file names) |
 | Open a pull or merge request | Needs approval (as today) |
+| Merge ARO's own pull or merge request | Live sessions only, when the user asks: checked first (no approval asked for a merge that would be refused), then approval, then checked again. Refused while checks fail or run. Never in background builds or @aro runs |
 | Create a repository | Only when the user asks, with the name and visibility shown first |
 | Create a deploy target (service, project, app) | Needs approval; shows plan and price where the provider gives one |
 | Deploy a **preview** | Needs approval the first time per project; the user can allow previews from then on |
 | Deploy to **production** | Needs approval every time |
 | Roll back, cancel a deployment | Needs approval |
 | Set or change an environment variable | Needs approval. Values come from the user, never from the model's own guesses; ARO only ever reads names |
-| Delete repositories, branches that aren't ARO's, services; merge; change settings, members or webhooks | Not offered |
+| Delete repositories, branches that aren't ARO's, services; merge anything ARO didn't open; change settings, members or webhooks | Not offered |
 
 Background builds can't do anything that needs approval without stopping to ask, which they already do.
 
@@ -453,13 +455,30 @@ Notes on what was built:
 - The first time the app or web needs GitHub after the update, a token saved by an older version (Firestore
   `apiKeys.github`) is connected on the server and then cleared from Firestore.
 
-### Phase 1: GitLab
+### Phase 1: GitLab (built)
 
-- gitlab.com OAuth and self-managed GitLab (base URL plus a personal access token).
-- Full source support: list and create projects, nested groups, commits API, merge requests, pipelines and job
-  logs, protected-branch checks, snapshot via the storage hand-off (3.6).
-- App and web: pick GitLab projects in the repository picker.
-- A fake GitLab passing the contract suite; one real end-to-end check on a test project.
+Built: GitLab on gitlab.com and on self-managed instances, with a personal access token (OAuth isn't needed yet:
+a token works the same on both, and needs no app registration).
+
+| Part | Where |
+|---|---|
+| Adapter: projects in nested groups, tree (paged), files, code search, commits API (create / update / delete chosen per file), history and diffs, merge requests, pipelines and their jobs, job logs (ANSI stripped), merge | `_shared/integrations/source/gitlab.ts` |
+| Capabilities from the token's scopes (`api` vs `read_api`), the user's role (Developer or higher), archived projects and the default branch's protection | the same |
+| Snapshots for the sandbox: GitLab's archive link needs the token, so ARO downloads it (45 MB at most), stores a private copy in Storage for 10 minutes, hands the sandbox a signed link, and deletes the copy when the run ends | `_shared/integrations/stash.ts` |
+| Self-managed addresses: a public host name only (no IP addresses, ports, internal names); it must resolve to public addresses only; redirects are never followed | `hostProblem`, `resolvesPublic` in `connections.ts` |
+| aro-connect: `connect` with `host`, `repos`, `create_repo` for any host; owners may be group paths | `aro-connect/handler.ts` |
+| Agent: GitLab wording in the prompt (merge request), nested groups, direct push refused up front on a protected default branch | `aro-agent/handler.ts` |
+| Merge with approval (both GitHub and GitLab): `merge_pull_request` tool | `aro-agent/tools.ts`, `policy.ts` (`reviewMerge`) |
+| Background builds on GitLab: access checked through the provider, the host taken from the connection (never the request), the provider-level guard; merging always refused | `aro-jobs/handler.ts`, `code_engine.ts`, `guarded_source.ts` |
+| App and web: GitHub and GitLab projects in one picker, "New repository on …" per host, a Connect GitLab form (address + token), the right connection per repository, merge request wording | `repo_picker.dart`, `code_screen.dart`, `RepoPicker.tsx`, `code.ts` |
+| Tests: a fake GitLab (`_shared/fake_gitlab.ts`) passing the same contract suite as GitHub, plus GitLab's own cases, merging, self-managed addresses and a background build | `tests/gitlab_test.ts` |
+
+Not yet: @aro on GitLab merge requests (Phase 6), the branch list for GitLab in the app (the default branch is used),
+GitLab OAuth (only if people ask for it), and one real end-to-end check on a gitlab.com test project (needs a token).
+
+Known limit: a self-managed address is checked when it is connected. If its DNS later changes to a private address,
+the request still goes out from ARO's server (DNS rebinding). Supabase Edge Functions can't reach private networks,
+which limits the harm; checking on every request is planned with the Phase 2 network work.
 
 ### Phase 2: Deployments with Render and Vercel
 
@@ -503,14 +522,20 @@ Notes on what was built:
 - OAuth applications, each a one-time setup in the provider's console, with their client secrets stored only as
   Supabase secrets:
   - Phase 0: GitHub (optional; tokens keep working)
-  - Phase 1: GitLab
+  - Phase 1: GitLab (not needed: tokens work on gitlab.com and self-managed GitLab)
   - Phase 2: Vercel (an integration)
   - Phase 3: Bitbucket and Microsoft Entra ID
 - Test accounts or projects on each platform, for one real end-to-end check per phase. Free tiers are enough for
   GitLab, Bitbucket, Azure DevOps, Render, Vercel and Railway (*to confirm* current free tiers).
 
-## 7. Open decisions
+## 7. Decisions
 
-1. **Merging:** keep it out (ARO opens change requests, people merge), or offer it with approval?
-2. **Self-managed GitLab** in Phase 1, or gitlab.com first?
-3. **Preview deploys:** approve once per project and then allowed, as proposed, or approve every time?
+Decided after Phase 0 (the owner asked for what works best for people):
+
+1. **Merging: offered, with approval.** Only in a live session when the user asks, only ARO's own pull or merge
+   request, refused while checks fail or are still running, and always after the user approves. Never in background
+   builds or from @aro comments: those always leave the merge to a person.
+2. **Self-managed GitLab: in Phase 1**, with a personal access token (a public address only). gitlab.com uses a token
+   too, so OAuth isn't needed yet.
+3. **Preview deploys (Phase 2): approve the first one per project**, with an "always allow previews here" choice;
+   production asks every time.

@@ -98,6 +98,17 @@ export class GitHubSource implements SourceProvider {
   ciRuns(sha: string): Promise<CiRun[]> {
     return this.client.checkRuns(sha);
   }
+  async mergeChangeRequest(number: number): Promise<{ sha: string | null; url: string }> {
+    try {
+      return await this.client.mergePullRequest(number);
+    } catch (err) {
+      // 405: not mergeable (checks, reviews or branch protection); 409: the head moved.
+      if (err instanceof GitHubError && (err.status === 405 || err.status === 409)) {
+        throw new GitHubError(`GitHub won't merge it yet: ${err.message}`, 409);
+      }
+      throw err;
+    }
+  }
 }
 
 /** What a GitHub connection can do on one repository. Fine-grained tokens don't list their permissions, so what
@@ -122,6 +133,9 @@ export function githubRepoCapabilities(info: RepoInfo, scopes: string[]): Capabi
       ? { status: 'yes' }
       : { status: 'unknown', reason: 'it needs Pull requests → Read and write on the token, which GitHub only checks when the request is made' },
     'ci.read': classic ? { status: 'yes' } : { status: 'unknown', reason: 'GitHub only checks access to CI results when ARO asks for them' },
+    'change_request.merge': push.status !== 'yes'
+      ? push
+      : { status: 'unknown', reason: 'branch protection may require reviews or passing checks, which GitHub checks when ARO asks' },
     'ci.logs': { status: 'no', reason: "ARO doesn't read GitHub Actions logs yet; it reads the check results" },
   };
 }

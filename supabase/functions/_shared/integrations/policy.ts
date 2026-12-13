@@ -69,12 +69,28 @@ export function reviewChangeRequest(opts: { provider: string; head: string; base
   };
 }
 
+/**
+ * Merging ARO's own pull/merge request: only in a live session, only when the user asked, always with their approval
+ * (docs/DEVELOPER_PLATFORM_INTEGRATIONS.md, decisions). Checks that failed or are still running block it (tools.ts).
+ */
+export function reviewMerge(opts: { provider: string; number: number; head: string; base: string }): Confirmation {
+  const word = changeRequestWord(opts.provider);
+  return {
+    summary: `Merge ${word} #${opts.number} (${opts.head}) into ${opts.base}`,
+    details: [
+      `This changes "${opts.base}", the branch people use. It can be undone with a revert, not removed.`,
+      'ARO checked that no checks failed or are still running.',
+    ],
+  };
+}
+
 /** A write by background work (nobody watching): only ARO's own branches, never a force push, never after a stop. */
 export type BackgroundWrite =
   | { op: 'create_branch'; branch: string }
   | { op: 'commit'; branch: string }
   | { op: 'initialize'; empty: boolean }
-  | { op: 'open_change_request'; head: string };
+  | { op: 'open_change_request'; head: string }
+  | { op: 'merge' };
 
 export function backgroundWriteProblem(w: BackgroundWrite): string | null {
   switch (w.op) {
@@ -85,6 +101,8 @@ export function backgroundWriteProblem(w: BackgroundWrite): string | null {
       return w.empty ? null : 'a background build only adds a first file to an empty repository';
     case 'open_change_request':
       return ARO_BRANCH.test(w.head) ? null : 'a background build only proposes its own aro/… branches';
+    case 'merge':
+      return 'a background build never merges; you merge after you review it';
   }
 }
 
@@ -95,7 +113,7 @@ export type DeployOperation =
   | { op: 'cancel_deployment'; target: string }
   | { op: 'create_target'; name: string; price?: string }
   | { op: 'set_env'; target: string; name: string }
-  | { op: 'never'; what: 'merge' | 'delete_repository' | 'delete_branch' | 'delete_service' | 'change_settings' | 'change_members' | 'change_webhooks' };
+  | { op: 'never'; what: 'delete_repository' | 'delete_branch' | 'delete_service' | 'change_settings' | 'change_members' | 'change_webhooks' };
 
 export function decideDeploy(o: DeployOperation): Decision {
   switch (o.op) {

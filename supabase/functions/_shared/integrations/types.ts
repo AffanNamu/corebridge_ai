@@ -34,6 +34,9 @@ export type Capability =
   | 'branch.create'
   | 'commit.push'
   | 'change_request.open'
+  | 'change_request.merge'
+  /** Pushing straight to the default branch (protected branches may forbid it). */
+  | 'commit.push_default'
   | 'ci.read'
   | 'ci.logs'
   | 'deploy.list'
@@ -64,6 +67,8 @@ export const CAPABILITY_LABELS: Record<Capability, string> = {
   'branch.create': 'create branches',
   'commit.push': 'commit and push',
   'change_request.open': 'open pull requests',
+  'change_request.merge': 'merge pull requests',
+  'commit.push_default': 'push straight to the default branch',
   'ci.read': 'read CI results',
   'ci.logs': 'read CI logs',
   'deploy.list': 'list deployments',

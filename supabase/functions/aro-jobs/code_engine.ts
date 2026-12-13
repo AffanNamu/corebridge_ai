@@ -16,6 +16,8 @@ import type { Endpoint } from '../_shared/llm/types.ts';
 import { openAny, seal, secretKey } from '../_shared/secret_box.ts';
 import { guardedFetch } from './github_guard.ts';
 import { guardSource } from '../_shared/integrations/guarded_source.ts';
+import { sourceFromCredential } from '../_shared/integrations/connections.ts';
+import { changeRequestWord, providerInfo } from '../_shared/integrations/registry.ts';
 import { handleRequest } from '../aro-agent/handler.ts';
 import type { JobContext, JobEngine, JobInput, StepResult } from './engines.ts';
 
@@ -35,6 +37,15 @@ const CONTINUE_MESSAGE =
   'Continue with the next unfinished step of your plan. Keep the plan up to date as steps finish. When every step is done, ' +
   'give a short summary of what you built, how to run it, and anything left for the user to do.';
 const REPO = /^[A-Za-z0-9_.-]{1,100}$/;
+/** GitLab groups can nest: group/subgroup/team. */
+const OWNER = /^[A-Za-z0-9_.-]{1,100}(\/[A-Za-z0-9_.-]{1,100}){0,19}$/;
+const HOST = /^[a-z0-9.-]{1,253}$/;
+/** The code host a build works on (aro-jobs sets it from the connection; older builds are GitHub). */
+export function hostOf(input: Record<string, any>): { provider: string; host: string; label: string; web: string } {
+  const provider = input.repo?.provider === 'gitlab' ? 'gitlab' : 'github';
+  const host = provider === 'gitlab' && typeof input.repo?.host === 'string' && HOST.test(input.repo.host) ? input.repo.host : provider === 'gitlab' ? 'gitlab.com' : 'github.com';
+  return { provider, host, label: providerInfo(provider)?.label ?? 'GitHub', web: `https://${host}/${input.repo?.owner}/${input.repo?.name}` };
+}
 const BRANCH = /^(?!\/|.*\/\/|.*\.\.|.*\/$)[A-Za-z0-9._\/-]{1,200}$/;
 
 export interface Waiting {
@@ -138,6 +149,8 @@ function liveOutput(input: Record<string, any>, s: CodeState, status: string): R
   };
 }
 
+const cap = (t: string) => t.charAt(0).toUpperCase() + t.slice(1);
+
 export function reportMarkdown(input: Record<string, any>, s: CodeState, finished: boolean): string {
   const repo = `${input.repo.owner}/${input.repo.name}`;
   const steps = s.plan?.steps ?? [];
@@ -151,9 +164,9 @@ export function reportMarkdown(input: Record<string, any>, s: CodeState, finishe
       ? '**Status: finished.** ARO says every step of its plan is done.'
       : '**Status: finished.** ARO answered without making a plan.',
     '',
-    `- Repository: https://github.com/${repo}`,
+    `- Repository: ${hostOf(input).web}`,
     ...(s.workBranch ? [`- Branch: \`${s.workBranch}\``] : []),
-    ...(s.pullRequest ? [`- Pull request: ${s.pullRequest.url}`] : []),
+    ...(s.pullRequest ? [`- ${cap(changeRequestWord(hostOf(input).provider))}: ${s.pullRequest.url}`] : []),
     `- Commits: ${s.commits.length}`,
     `- Work rounds: ${s.round}`,
     '',
@@ -190,7 +203,7 @@ export function reportMarkdown(input: Record<string, any>, s: CodeState, finishe
   lines.push(
     '## Check it yourself',
     '',
-    'ARO pushed its work to GitHub; it did not deploy or publish anything. Read the changes, run the tests, and merge when you are happy.',
+    `ARO pushed its work to ${hostOf(input).label}; it did not deploy, publish or merge anything. Read the changes, run the tests, and merge when you are happy.`,
   );
   return lines.join('\n') + '\n';
 }
@@ -263,7 +276,10 @@ export function codeProject(opts: CodeEngineOptions = {}): JobEngine {
     firstStep: 'round',
     aroModel: 'aro-code',
     validate(input) {
-      if (!input.repo || !REPO.test(String(input.repo.owner ?? '')) || !REPO.test(String(input.repo.name ?? ''))) return 'Pick a repository.';
+      if (!input.repo || !OWNER.test(String(input.repo.owner ?? '')) || String(input.repo.owner).split('/').some((x) => x === '.' || x === '..') || !REPO.test(String(input.repo.name ?? ''))) return 'Pick a repository.';
+      if (input.repo.provider !== undefined && input.repo.provider !== 'github' && input.repo.provider !== 'gitlab') return 'Unknown code host.';
+      if (input.repo.host !== undefined && (typeof input.repo.host !== 'string' || !HOST.test(input.repo.host))) return 'Unknown code host.';
+      if (Object.keys(input.repo).some((k) => !['owner', 'name', 'provider', 'host'].includes(k))) return 'Unknown field in the repository.';
       if (typeof input.message !== 'string' || input.message.trim().length < 3) return 'Say what ARO should build.';
       if (input.message.length > 12_000) return 'The instruction is too long (12,000 characters at most).';
       if (input.base_branch !== undefined && (typeof input.base_branch !== 'string' || !BRANCH.test(input.base_branch))) return 'That branch name is not valid.';
@@ -293,9 +309,10 @@ export function codeProject(opts: CodeEngineOptions = {}): JobEngine {
           .catch((e) => console.error('audit failed:', e instanceof Error ? e.message : e));
       const sealed = await db.rpc<string | null>('aro_job_secret_get', { p_job: job.id });
       // Missing right after submit means aro-jobs is still saving it: try again shortly.
-      if (!sealed) return s.round === 0 && job.attempt < 3 ? { kind: 'retry', message: 'Getting ready.' } : stop('The GitHub key for this build is gone. Start the build again.');
+      const where = hostOf(input);
+      if (!sealed) return s.round === 0 && job.attempt < 3 ? { kind: 'retry', message: 'Getting ready.' } : stop(`The ${where.label} key for this build is gone. Start the build again.`);
       const opened = await openAny(env, sealed, job.id);
-      if (!opened) return stop("The GitHub key for this build can't be read. Start the build again.");
+      if (!opened) return stop(`The ${where.label} key for this build can't be read. Start the build again.`);
       const token = opened.plain;
       if (opened.rotated) {
         // Sealed with the previous key (a key rotation): seal it again with the current one.
@@ -308,7 +325,7 @@ export function codeProject(opts: CodeEngineOptions = {}): JobEngine {
       // Not enough time left in this invocation for a round: hand the job back (an answer stays saved).
       if (ctx.timeLeft() < MIN_ROUND_MS) return { ...go(), yield: true } as StepResult;
       if (s.round >= MAX_ROUNDS) {
-        return stop(`Stopped after ${MAX_ROUNDS} work rounds with ${stepsLeft(s)} plan steps left. The work so far is on GitHub${s.workBranch ? ` (branch ${s.workBranch})` : ''}.`);
+        return stop(`Stopped after ${MAX_ROUNDS} work rounds with ${stepsLeft(s)} plan steps left. The work so far is on ${where.label}${s.workBranch ? ` (branch ${s.workBranch})` : ''}.`);
       }
 
       // The user's answer to the question or approval this job was waiting for.
@@ -334,7 +351,7 @@ export function codeProject(opts: CodeEngineOptions = {}): JobEngine {
       const message = recovered ? undefined : first ? String(input.message).trim() : s.next;
       const body: Record<string, unknown> = {
         provider: 'aro',
-        githubToken: token,
+        ...(where.provider === 'github' ? { githubToken: token } : {}),
         repo: { owner: input.repo.owner, name: input.repo.name },
         pushMode: 'branch',
         sessionId: job.id,
@@ -347,7 +364,7 @@ export function codeProject(opts: CodeEngineOptions = {}): JobEngine {
         ...(answer ? { answer, continue: true } : {}),
       };
       s.next = undefined;
-      await audit('secret.used', 'GitHub token', { round: s.round + 1 });
+      await audit('secret.used', `${where.label} token`, { round: s.round + 1 });
       const budget = Math.max(30_000, Math.min(110_000, ctx.timeLeft() - 20_000));
       const commitsBefore = s.commits.length;
       const hadPr = !!s.pullRequest;
@@ -371,6 +388,11 @@ export function codeProject(opts: CodeEngineOptions = {}): JobEngine {
               state: () => db.rpc<string | null>('aro_job_state', { p_job: job.id }).catch(() => null),
               audit: (action, target, why) => audit(action, target, { why }),
             }),
+          // Hosts other than GitHub: the repository access is built here from the job's own sealed key.
+          ...(where.provider === 'github' ? {} : {
+            makeSource: (owner: string, name: string, stash: Parameters<typeof sourceFromCredential>[7]) =>
+              sourceFromCredential(where.provider, where.host, token, owner, name, ctx.fetchImpl ?? fetch, [], stash),
+          }),
           traceId: job.id,
           ...(opts.endpoints ? { endpoints: opts.endpoints } : {}),
         },
@@ -423,7 +445,7 @@ export function codeProject(opts: CodeEngineOptions = {}): JobEngine {
             rounds: s.round, commits: s.commits.length, cost_usd: s.usage?.cost_usd ?? null,
           });
           if (!finished) {
-            return stop(`ARO stopped with ${stepsLeft(s)} plan steps left. The work so far is on GitHub${s.workBranch ? ` (branch ${s.workBranch})` : ''}.`);
+            return stop(`ARO stopped with ${stepsLeft(s)} plan steps left. The work so far is on ${where.label}${s.workBranch ? ` (branch ${s.workBranch})` : ''}.`);
           }
           return {
             kind: 'done',

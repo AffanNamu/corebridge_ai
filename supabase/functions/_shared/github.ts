@@ -226,6 +226,12 @@ export class GitHubClient {
     return { number: data.number, url: data.html_url };
   }
 
+  /** Merges a pull request with the repository's default method. */
+  async mergePullRequest(number: number): Promise<{ sha: string | null; url: string }> {
+    const data = await this.json('PUT', this.repoPath(`/pulls/${number}/merge`), {});
+    return { sha: typeof data?.sha === 'string' ? data.sha : null, url: `https://github.com/${this.fullName}/pull/${number}` };
+  }
+
   /** Recent commits on a ref, optionally only those touching `path`. */
   async listCommits(ref: string, path?: string, limit = 15): Promise<{ sha: string; date: string; author: string; message: string }[]> {
     const q = new URLSearchParams({ sha: ref, per_page: String(Math.min(Math.max(limit, 1), 30)) });

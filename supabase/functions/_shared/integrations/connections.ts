@@ -7,6 +7,7 @@ import { openAny, seal, secretKey } from '../secret_box.ts';
 import { ProviderError } from './errors.ts';
 import { providerInfo } from './registry.ts';
 import { GitHubAccount, GitHubSource } from './source/github.ts';
+import { GitLabAccount, GitLabSource, type SnapshotStash } from './source/gitlab.ts';
 import type { SourceAccount, SourceProvider } from './source/provider.ts';
 import type { ProviderId } from './types.ts';
 
@@ -79,24 +80,70 @@ export async function listConnections(db: Db, user: string, kind?: 'source' | 'd
   return (await db.rpc<Connection[]>('aro_connection_list', { p_user: user, p_kind: kind ?? null })) ?? [];
 }
 
-/** The code host behind a connection, bound to one repository. */
-export function sourceFor(conn: OpenConnection, owner: string, name: string, fetchImpl: typeof fetch = fetch): SourceProvider {
-  switch (conn.provider) {
+/** The code host behind a connection, bound to one repository. `stash` stores snapshots for hosts whose archives
+ * need the credential (GitLab), so the sandbox never sees it. */
+export function sourceFor(
+  conn: OpenConnection, owner: string, name: string, fetchImpl: typeof fetch = fetch, opts: { stash?: SnapshotStash } = {},
+): SourceProvider {
+  return sourceFromCredential(conn.provider, conn.host, conn.credential, owner, name, fetchImpl, conn.scopes, opts.stash);
+}
+
+/** The same from a bare credential (a background build's own sealed copy). */
+export function sourceFromCredential(
+  provider: string, host: string, credential: string, owner: string, name: string, fetchImpl: typeof fetch = fetch, scopes: string[] = [],
+  stash?: SnapshotStash,
+): SourceProvider {
+  switch (provider) {
     case 'github':
-      return GitHubSource.fromToken(conn.credential, owner, name, fetchImpl, conn.scopes);
+      if (owner.includes('/')) throw new ProviderError('GitHub repositories are owner/name.', { provider, kind: 'invalid', status: 400 });
+      return GitHubSource.fromToken(credential, owner, name, fetchImpl, scopes);
+    case 'gitlab':
+      return new GitLabSource(host, credential, owner, name, fetchImpl, scopes, stash);
     default:
-      throw new ProviderError(`ARO can't work with ${providerInfo(conn.provider)?.label ?? conn.provider} repositories yet.`, {
-        provider: conn.provider, kind: 'unsupported', status: 501,
+      throw new ProviderError(`ARO can't work with ${providerInfo(provider)?.label ?? provider} repositories yet.`, {
+        provider, kind: 'unsupported', status: 501,
       });
   }
 }
 
 /** The account side of a connection (who, list and create repositories). */
-export function accountFor(provider: string, credential: string, fetchImpl: typeof fetch = fetch): SourceAccount {
+export function accountFor(provider: string, credential: string, fetchImpl: typeof fetch = fetch, host?: string): SourceAccount {
   switch (provider) {
     case 'github':
       return new GitHubAccount(credential, fetchImpl);
+    case 'gitlab':
+      return new GitLabAccount(host || 'gitlab.com', credential, fetchImpl);
     default:
       throw new ProviderError(`ARO can't connect to ${providerInfo(provider)?.label ?? provider} yet.`, { provider, kind: 'unsupported', status: 501 });
   }
+}
+
+/**
+ * Why a self-managed instance address can't be used, or null. Only public https hosts by name: no IP addresses,
+ * ports, local or internal names, so a connection can't be pointed at ARO's own network.
+ */
+export function hostProblem(host: string): string | null {
+  const h = host.trim().toLowerCase();
+  if (!/^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$/.test(h) || h.length > 253) {
+    return 'Use the address only, like gitlab.example.com (no https://, path or port).';
+  }
+  if (/^[0-9.]+$/.test(h) || /\.(local|localhost|internal|intranet|lan|home|corp|private|arpa|test|invalid|example)$/.test(h) || h === 'localhost') {
+    return "That address isn't reachable from ARO's servers. Use the instance's public address.";
+  }
+  if (/(^|\.)supabase\.(co|com|in|net)$/.test(h)) return "That isn't a GitLab address.";
+  return null;
+}
+
+const PRIVATE_V4 = [/^10\./, /^127\./, /^0\./, /^169\.254\./, /^172\.(1[6-9]|2\d|3[01])\./, /^192\.168\./, /^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./];
+
+/** True when the name resolves only to public addresses (checked when connecting; DNS can't be resolved in tests). */
+export async function resolvesPublic(host: string, resolve: (h: string, t: 'A' | 'AAAA') => Promise<string[]> = Deno.resolveDns as never): Promise<boolean> {
+  const addrs = [
+    ...await resolve(host, 'A').catch(() => [] as string[]),
+    ...await resolve(host, 'AAAA').catch(() => [] as string[]),
+  ];
+  if (!addrs.length) return false;
+  return addrs.every((a) =>
+    a.includes(':') ? !/^(::1?$|f[cd]|fe[89ab]|::ffff:)/i.test(a) : !PRIVATE_V4.some((r) => r.test(a))
+  );
 }
