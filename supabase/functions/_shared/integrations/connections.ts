@@ -5,6 +5,7 @@
 import type { Db } from '../db.ts';
 import { openAny, seal, secretKey } from '../secret_box.ts';
 import { ProviderError } from './errors.ts';
+import { type AppCredential, githubAppConfig, needsRefresh, parseAppCredential, refreshCredential } from './github_app.ts';
 import { providerInfo } from './registry.ts';
 import { GitHubAccount, GitHubSource } from './source/github.ts';
 import { GitLabAccount, GitLabSource, type SnapshotStash } from './source/gitlab.ts';
@@ -57,8 +58,14 @@ export async function saveConnection(
   return out.connection;
 }
 
-/** The connection with its credential, for its owner only. Null when it doesn't exist or isn't theirs. */
-export async function openConnection(db: Db, env: (name: string) => string | undefined, user: string, id: string): Promise<OpenConnection | null> {
+/**
+ * The connection with its credential, for its owner only. Null when it doesn't exist or isn't theirs.
+ * For a GitHub App connection the credential is the user access token, refreshed first when it is about to expire;
+ * when GitHub no longer accepts the refresh, the connection comes back as "needs_reauth".
+ */
+export async function openConnection(
+  db: Db, env: (name: string) => string | undefined, user: string, id: string, fetchImpl: typeof fetch = fetch,
+): Promise<OpenConnection | null> {
   if (!isConnectionId(id)) return null;
   const row = await db.rpc<(Connection & { sealed: string }) | null>('aro_connection_secret', { p_user: user, p_id: id });
   if (!row?.sealed) return null;
@@ -75,7 +82,51 @@ export async function openConnection(db: Db, env: (name: string) => string | und
       }).catch(() => {});
     }
   }
-  return { ...conn, credential: opened.plain };
+  if (conn.auth !== 'oauth') return { ...conn, credential: opened.plain };
+  const app = parseAppCredential(opened.plain);
+  if (!app) return { ...conn, status: 'needs_reauth', credential: '' };
+  return await withFreshToken(db, env, user, conn, app, fetchImpl);
+}
+
+async function withFreshToken(
+  db: Db, env: (name: string) => string | undefined, user: string, conn: Connection, c: AppCredential, fetchImpl: typeof fetch,
+  now = Date.now(), waited = false,
+): Promise<OpenConnection> {
+  const ok = (access: string): OpenConnection => ({ ...conn, credential: access });
+  const ended = async (): Promise<OpenConnection> => {
+    await db.rpc('aro_connection_mark', { p_user: user, p_id: conn.id, p_status: 'needs_reauth' }).catch(() => {});
+    return { ...conn, status: 'needs_reauth', credential: c.access };
+  };
+  if (!needsRefresh(c, now)) return ok(c.access);
+  const cfg = githubAppConfig(env);
+  if (!cfg) return c.expiresAt! > now ? ok(c.access) : ended();
+  const claimed = await db.rpc<boolean | null>('aro_connection_refresh_claim', { p_user: user, p_id: conn.id });
+  if (!claimed) {
+    // Another request is refreshing it (GitHub rotates the refresh token): use its result.
+    if (waited) return c.expiresAt! > now ? ok(c.access) : Promise.reject(new ProviderError('GitHub is busy. Try again in a moment.', { provider: 'github', kind: 'unavailable' }));
+    await new Promise((r) => setTimeout(r, 1_500));
+    const again = await openConnectionRaw(db, env, user, conn.id);
+    const next = again ? parseAppCredential(again) : null;
+    return next ? withFreshToken(db, env, user, conn, next, fetchImpl, Date.now(), true) : ended();
+  }
+  try {
+    const next = await refreshCredential(cfg, c, fetchImpl, now);
+    const key = await secretKey(env);
+    if (!key) throw new ProviderError("Connections aren't set up on the server yet.", { provider: 'github', kind: 'unavailable', status: 503 });
+    await db.rpc('aro_connection_reseal', { p_user: user, p_id: conn.id, p_sealed: await seal(key, JSON.stringify(next), context(conn.id)) });
+    return ok(next.access);
+  } catch (err) {
+    await db.rpc('aro_connection_refresh_release', { p_user: user, p_id: conn.id }).catch(() => {});
+    if (err instanceof ProviderError && err.kind === 'auth') return ended();
+    if (c.expiresAt! > now) return ok(c.access);
+    throw err;
+  }
+}
+
+/** The opened credential text only (no refresh). */
+async function openConnectionRaw(db: Db, env: (name: string) => string | undefined, user: string, id: string): Promise<string | null> {
+  const row = await db.rpc<{ sealed: string } | null>('aro_connection_secret', { p_user: user, p_id: id });
+  return row?.sealed ? (await openAny(env, row.sealed, context(id)))?.plain ?? null : null;
 }
 
 export async function listConnections(db: Db, user: string, kind?: 'source' | 'deploy' | 'service'): Promise<Connection[]> {

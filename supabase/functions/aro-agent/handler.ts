@@ -354,7 +354,7 @@ export async function handleRequest(req: Request, deps: AgentDeps): Promise<Resp
     if (!db) return errorResponse("Connections aren't set up on the server yet.", 503);
     let conn;
     try {
-      conn = await openConnection(db, env, user.uid, connectionId);
+      conn = await openConnection(db, env, user.uid, connectionId, deps.fetchImpl ?? fetch);
     } catch (err) {
       console.error('aro-agent: connection failed', err instanceof Error ? err.message : err);
       return errorResponse("ARO couldn't open your connection. Try again shortly.", 503);

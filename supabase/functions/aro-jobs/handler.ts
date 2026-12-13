@@ -310,7 +310,7 @@ export async function handleRequest(req: Request, deps: JobsDeps): Promise<Respo
         if (engine.id === CODE_ENGINE_ID) {
           if (!secretsKey) return errorResponse("Background builds aren't set up on the server yet.", 503);
           if (connectionId) {
-            conn = await openConnection(db, env, uid, connectionId);
+            conn = await openConnection(db, env, uid, connectionId, deps.fetchImpl ?? fetch);
             if (!conn) return errorResponse('That connection was removed. Connect again: Settings → Connections.', 404);
             const label = providerInfo(conn.provider)?.label ?? conn.provider;
             if (conn.provider !== 'github' && conn.provider !== 'gitlab') return errorResponse(`Background builds don't work with ${label} yet.`, 501);
@@ -365,7 +365,10 @@ export async function handleRequest(req: Request, deps: JobsDeps): Promise<Respo
         if (secretsKey && out?.plan) {
           const jobId = String(out.plan.jobs?.[0]?.id ?? '');
           const saved = jobId && await db.rpc<boolean>('aro_job_secret_put', {
-            p_user: uid, p_job: jobId, p_sealed: await seal(secretsKey, githubToken, jobId), p_connection: connectionId,
+            p_user: uid, p_job: jobId, p_connection: connectionId,
+            // A GitHub App connection's token lasts hours, not a build: the job keeps a reference and opens the
+            // connection (refreshed) each round. Disconnecting still ends the build's access.
+            p_sealed: await seal(secretsKey, conn?.auth === 'oauth' ? `connection:${conn.id}` : githubToken, jobId),
           });
           if (!saved) {
             if (jobId) await db.rpc('aro_job_cancel', { p_user: uid, p_job: jobId }).catch(() => {});

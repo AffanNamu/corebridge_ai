@@ -3,7 +3,14 @@
 // only ever see the account name, scopes and status.
 //
 // POST JSON { action, ... } (Firebase sign-in):
-//   providers                                  → { providers }   every platform, and whether it can be connected yet
+//   providers                                  → { providers, githubApp }   every platform, whether it can be connected
+//                                                yet, and whether one-tap Connect GitHub is set up
+//
+// GET (opened in a browser by GitHub, plain text answers):
+//   /aro-connect/github/callback?code&state[&installation_id]   finishes Connect GitHub
+//   /aro-connect/github/manifest                                 the app's manifest (JSON), for the setup page
+//   /aro-connect/github/app-created?code                         after the app was created: its settings to save as
+//                                                                Supabase secrets
 //   list { kind? }                             → { connections }
 //   connect { provider, token, host? }         → { connection, capabilities }
 //                                                (Supabase: an access token; Firebase: the service account key JSON)
@@ -15,6 +22,8 @@
 //   create_repo { id, name, private, description? } → { repo }  a new repository in the user's own account
 //   projects { id }                            → { projects }  a service connection's projects (Supabase) or rules
 //                                                releases (Firebase)
+//   github_start                               → { url }  one-tap Connect GitHub: open url in a browser (GitHub asks which
+//                                                repositories and to allow ARO, then comes back to /github/callback)
 //   github_call { id, method, path, body? }    → { status, data } a short list of GitHub calls the app makes for the user
 //                                                (repositories, branches, @aro issues and comments, the @aro workflow file)
 
@@ -30,6 +39,8 @@ import { SupabaseService } from '../_shared/integrations/service/supabase.ts';
 import type { RepoSummary } from '../_shared/integrations/source/provider.ts';
 import { ProviderError, redact } from '../_shared/integrations/errors.ts';
 import { PROVIDERS, providerInfo } from '../_shared/integrations/registry.ts';
+import { appManifest, exchangeCode, githubAppConfig, userInstallations } from '../_shared/integrations/github_app.ts';
+import { GitHubAccount } from '../_shared/integrations/source/github.ts';
 import type { CapabilityReport } from '../_shared/integrations/types.ts';
 
 export interface ConnectDeps {
@@ -73,6 +84,7 @@ const GITHUB_CALLS: { method: string; path: RegExp; audit?: string }[] = [
 
 export async function handleRequest(req: Request, deps: ConnectDeps): Promise<Response> {
   if (req.method === 'OPTIONS') return new Response(null, { headers: CORS_HEADERS });
+  if (req.method === 'GET') return await handleGet(req, deps);
   if (req.method !== 'POST') return errorResponse('Method not allowed', 405);
   let body: any;
   try {
@@ -80,7 +92,9 @@ export async function handleRequest(req: Request, deps: ConnectDeps): Promise<Re
   } catch {
     return errorResponse('Invalid JSON body', 400);
   }
-  if (body?.action === 'providers') return jsonResponse({ providers: PROVIDERS });
+  if (body?.action === 'providers') {
+    return jsonResponse({ providers: PROVIDERS, githubApp: !!githubAppConfig(deps.env ?? ((name: string) => Deno.env.get(name))) });
+  }
 
   const user = await deps.verify(req);
   if (!user) return errorResponse('Unauthorized', 401);
@@ -94,7 +108,7 @@ export async function handleRequest(req: Request, deps: ConnectDeps): Promise<Re
       .catch((e) => console.error('audit failed:', e instanceof Error ? e.message : e));
   const open = async (id: unknown) => {
     if (!isConnectionId(id)) return null;
-    return await openConnection(db, env, uid, id);
+    return await openConnection(db, env, uid, id, fetchImpl);
   };
   let secret: string | undefined;
 
@@ -259,6 +273,17 @@ export async function handleRequest(req: Request, deps: ConnectDeps): Promise<Re
         }
       }
 
+      case 'github_start': {
+        const app = githubAppConfig(env);
+        if (!app) return errorResponse("One-tap Connect GitHub isn't set up on this server yet. Connect with a token instead.", 501);
+        const state = await db.rpc<string>('aro_oauth_state_create', { p_user: uid, p_provider: 'github' });
+        // Authorize first: GitHub then knows who it is, and an app installed earlier isn't installed twice.
+        return jsonResponse({
+          url: `https://github.com/login/oauth/authorize?${new URLSearchParams({ client_id: app.clientId, state, allow_signup: 'true' })}`,
+          expiresInSeconds: 900,
+        });
+      }
+
       case 'github_call': {
         const method = String(body.method ?? 'GET').toUpperCase();
         const raw = String(body.path ?? '');
@@ -316,4 +341,107 @@ const label = (id: string) => providerInfo(id)?.label ?? id;
 function strip<T extends { credential?: string }>(c: T): Omit<T, 'credential'> {
   const { credential: _c, ...rest } = c;
   return rest;
+}
+
+// ------------------------------------------------------------------ browser pages (GitHub sends people here)
+
+/** A plain-text page: Supabase serves function pages as text, and nothing on them needs more. */
+function page(text: string, status = 200, extra: Record<string, string> = {}): Response {
+  return new Response(text.trim() + '\n', {
+    status,
+    headers: {
+      'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store', 'referrer-policy': 'no-referrer',
+      'x-content-type-options': 'nosniff', ...extra,
+    },
+  });
+}
+
+async function handleGet(req: Request, deps: ConnectDeps): Promise<Response> {
+  const url = new URL(req.url);
+  const env = deps.env ?? ((name: string) => Deno.env.get(name));
+  const fetchImpl = deps.fetchImpl ?? fetch;
+  const route = url.pathname.replace(/\/+$/, '').split('/aro-connect').pop() ?? '';
+
+  if (route === '/github/manifest') {
+    const name = (url.searchParams.get('name') ?? 'ARO AI').trim().slice(0, 34) || 'ARO AI';
+    return new Response(JSON.stringify(appManifest(env, name)), { headers: { ...CORS_HEADERS, 'content-type': 'application/json', 'cache-control': 'no-store' } });
+  }
+
+  if (route === '/github/app-created') {
+    const code = url.searchParams.get('code') ?? '';
+    if (!/^[A-Za-z0-9_-]{8,100}$/.test(code)) return page('No code. Start again from the ARO GitHub App setup page.', 400);
+    const res = await fetchImpl(`https://api.github.com/app-manifests/${code}/conversions`, {
+      method: 'POST', headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'aro-ai-agent' },
+    }).catch(() => null);
+    const app = res?.ok ? await res.json().catch(() => null) as any : null;
+    if (!app?.id) return page('GitHub did not confirm the app (the link works once, for an hour). Start the setup again.', 400);
+    return page(`
+The GitHub App "${app.name}" was created: ${app.html_url}
+
+Last step (only once): add these as Supabase secrets.
+Supabase dashboard → your project → Edge Functions → Secrets → Add new secret, one per line below.
+This page is shown once; GitHub won't show the private key or secrets again. Don't share them.
+
+GITHUB_APP_ID=${app.id}
+GITHUB_APP_SLUG=${app.slug}
+GITHUB_APP_CLIENT_ID=${app.client_id}
+GITHUB_APP_CLIENT_SECRET=${app.client_secret}
+GITHUB_APP_WEBHOOK_SECRET=${app.webhook_secret}
+GITHUB_APP_PRIVATE_KEY=${btoa(String(app.pem))}
+
+(The private key is base64 so it fits on one line; ARO reads it either way.)
+Then in ARO: Settings → Connections → Connect GitHub. It now opens GitHub instead of asking for a token.
+`);
+  }
+
+  if (route === '/github/callback') return await githubCallback(url, deps, env, fetchImpl);
+  return page('Not found.', 404);
+}
+
+async function githubCallback(url: URL, deps: ConnectDeps, env: (name: string) => string | undefined, fetchImpl: typeof fetch): Promise<Response> {
+  const app = githubAppConfig(env);
+  if (!app) return page("Connect GitHub isn't set up on this ARO server yet.", 501);
+  const code = url.searchParams.get('code') ?? '';
+  const state = url.searchParams.get('state') ?? '';
+  if (!state) {
+    return page(url.searchParams.get('installation_id')
+      ? 'ARO is installed on GitHub. To finish, open ARO and tap Connect GitHub (Settings → Connections).'
+      : 'Open ARO and tap Connect GitHub to start.');
+  }
+  if (url.searchParams.get('error')) return page('GitHub sign-in was cancelled. Nothing was connected. You can close this page.');
+  const db = deps.db === undefined ? dbFromEnv(env) : deps.db;
+  if (!db) return page("Connections aren't set up on the server yet.", 503);
+  const uid = await db.rpc<string | null>('aro_oauth_state_take', { p_state: state, p_provider: 'github' });
+  if (!uid) return page('This link has expired or was already used. In ARO, tap Connect GitHub again.', 400);
+  if (!/^[A-Za-z0-9_-]{4,100}$/.test(code)) return page('GitHub sent no sign-in code. In ARO, tap Connect GitHub again.', 400);
+
+  let secret: string | undefined;
+  try {
+    const credential = await exchangeCode(app, code, fetchImpl);
+    secret = credential.access;
+    const viewer = await new GitHubAccount(credential.access, fetchImpl).viewer();
+    const installs = await userInstallations(credential.access, fetchImpl);
+    if (!installs.length) {
+      // Allowed, but the app isn't on any account yet: choose the repositories now, then GitHub comes back here.
+      const next = await db.rpc<string>('aro_oauth_state_create', { p_user: uid, p_provider: 'github' });
+      return new Response(null, { status: 302, headers: { location: `https://github.com/apps/${app.slug}/installations/new?state=${encodeURIComponent(next)}`, 'cache-control': 'no-store' } });
+    }
+    await saveConnection(db, env, uid, {
+      provider: 'github', host: 'github.com', auth: 'oauth', login: viewer.login, accountId: viewer.id, scopes: [], credential: JSON.stringify(credential),
+    });
+    const where = installs.map((i) => `${i.account} (${i.all ? 'all repositories' : 'the repositories you chose'})`).join(', ');
+    return page(`
+Connected to GitHub as @${viewer.login}.
+
+ARO can work in: ${where}.
+Go back to ARO: your repositories are listed at the top of any code chat.
+
+To let ARO use more repositories (or fewer), or to remove it: https://github.com/apps/${app.slug}/installations/new
+Tip: choose "All repositories" so the repositories ARO creates for you can be used straight away.
+`);
+  } catch (err) {
+    const message = redact(err instanceof Error ? err.message : String(err), [secret]);
+    console.error('github callback failed:', message);
+    return page(`Connecting GitHub didn't work: ${message}\nIn ARO, tap Connect GitHub to try again.`, 400);
+  }
 }

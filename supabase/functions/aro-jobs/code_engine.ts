@@ -16,7 +16,7 @@ import type { Endpoint } from '../_shared/llm/types.ts';
 import { openAny, seal, secretKey } from '../_shared/secret_box.ts';
 import { guardedFetch } from './github_guard.ts';
 import { guardSource } from '../_shared/integrations/guarded_source.ts';
-import { sourceFromCredential } from '../_shared/integrations/connections.ts';
+import { openConnection, sourceFromCredential } from '../_shared/integrations/connections.ts';
 import { changeRequestWord, providerInfo } from '../_shared/integrations/registry.ts';
 import { handleRequest } from '../aro-agent/handler.ts';
 import type { JobContext, JobEngine, JobInput, StepResult } from './engines.ts';
@@ -313,10 +313,18 @@ export function codeProject(opts: CodeEngineOptions = {}): JobEngine {
       if (!sealed) return s.round === 0 && job.attempt < 3 ? { kind: 'retry', message: 'Getting ready.' } : stop(`The ${where.label} key for this build is gone. Start the build again.`);
       const opened = await openAny(env, sealed, job.id);
       if (!opened) return stop(`The ${where.label} key for this build can't be read. Start the build again.`);
-      const token = opened.plain;
+      let token = opened.plain;
+      // A GitHub App connection: open it now (its token is refreshed when needed). Disconnected means the build stops.
+      const ref = /^connection:([0-9a-f-]{36})$/.exec(token);
+      if (ref) {
+        const conn = await openConnection(db, env, job.userId, ref[1], ctx.fetchImpl ?? fetch).catch(() => null);
+        if (!conn) return stop(`The ${where.label} connection for this build was removed. Connect again and start the build again.`);
+        if (conn.status === 'needs_reauth') return stop(`${where.label} no longer accepts ARO's access. Connect ${where.label} again (Settings → Connections), then start the build again.`);
+        token = conn.credential;
+      }
       if (opened.rotated) {
         // Sealed with the previous key (a key rotation): seal it again with the current one.
-        await db.rpc('aro_job_secret_put', { p_user: job.userId, p_job: job.id, p_sealed: await seal((await secretKey(env))!, token, job.id) });
+        await db.rpc('aro_job_secret_put', { p_user: job.userId, p_job: job.id, p_sealed: await seal((await secretKey(env))!, opened.plain, job.id) });
       }
 
       if (s.waiting && !s.reply) {
