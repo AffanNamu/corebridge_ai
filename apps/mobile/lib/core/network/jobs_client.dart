@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math';
 
 import 'dart:ui' show PlatformDispatcher;
 
@@ -110,6 +111,7 @@ class JobsClient {
     required String githubToken,
     bool newProject = false,
     String? baseBranch,
+    String? requestId,
   }) async {
     final firstLine = message.trim().split('\n').first;
     return _plan(await call('job_submit', {
@@ -122,12 +124,30 @@ class JobsClient {
         if (baseBranch != null && baseBranch.isNotEmpty) 'base_branch': baseBranch,
       },
       'github_token': githubToken,
+      // The same id on a retry: the server starts the build once, however often the request arrives.
+      if (requestId != null) 'request_id': requestId,
     }));
+  }
+
+  /// The audit log: important actions of your builds (for one build with [jobId]), newest first.
+  Future<List<Map<String, dynamic>>> audit({String? jobId, int limit = 100}) async {
+    final out = await call('audit_list', {if (jobId != null) 'job_id': jobId, 'limit': limit});
+    return [
+      for (final e in (out['entries'] as List? ?? const []))
+        if (e is Map) Map<String, dynamic>.from(e)
+    ];
   }
 
   /// Answers a job that waits for the user: {approve: bool} for an approval, {choice: '…'} for a question.
   Future<AroJob> replyJob(String id, Map<String, dynamic> reply) async =>
       AroJob.fromMap(Map<String, dynamic>.from((await call('job_reply', {'id': id, 'reply': reply}))['job'] as Map));
+}
+
+/// A random id for one request, reused when the same request is sent again (see JobsClient.submitBuild).
+String newRequestId() {
+  const chars = 'abcdefghijklmnopqrstuvwxyz0123456789';
+  final r = Random.secure();
+  return List.generate(24, (_) => chars[r.nextInt(chars.length)]).join();
 }
 
 /// The device's region (ISO country code), sent so engines with territory limits (ARO 3D) can say so up front.

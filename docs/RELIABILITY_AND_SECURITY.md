@@ -1,0 +1,173 @@
+# Reliability and security of background work
+
+This covers work ARO does while nobody is watching: background builds (`code.project`) and the other jobs in
+aro-jobs (research reports, documents, video, 3D, Release Kits). Each section says what is in place, where it lives,
+and what is still missing.
+
+Tests: `supabase/functions/tests/reliability_test.ts`, plus `jobs_test.ts` and `code_background_test.ts`.
+
+## 1. Durable job storage
+
+Every job is a row in Postgres (`aro_jobs`, grouped in `aro_job_plans`, history in `aro_job_events`), not in memory.
+A job's input, state, stage, progress, live output and step state are saved after every step, so a restart, a
+deploy or a closed app loses nothing that was saved. Finished results are saved as assets in the user's Library.
+
+## 2. Persistent execution queue
+
+The queue is the `aro_jobs` table itself. Workers take jobs with `aro_job_claim`, which uses `for update skip locked`
+so two workers never take the same job. A claimed job gets a lease (150 seconds, renewed as it works). If the worker
+dies, the lease runs out and the next claim takes the job over. A scheduled tick (pg_cron, every minute) keeps the
+queue moving when nobody has the app open; opening a job in the app also moves it along.
+
+## 3. Checkpointing and resumable tasks
+
+- Jobs run in steps. After each step the runner saves `step` and `step_state`. A job picked up again starts from
+  the last saved step, not from the beginning.
+- A worker that is running out of time hands the job back (`yield`) before starting a step it can't finish. This
+  doesn't use up an attempt.
+- Background builds save more: the agent writes its own checkpoint (`aro_agent_checkpoints`) under the job's id as
+  it works. If a round is cut off before its result reached the job, the next round loads that checkpoint and
+  carries on with the same conversation and the same branch, without sending the task again. This is logged as
+  `build.recovered`.
+- A build that is waiting for the user keeps its state for up to 14 days.
+
+## 4. Idempotency: no duplicate work, no double charges
+
+- `job_submit`, `kit_submit` and `video_remake` take a `request_id` (8 to 100 letters, digits, `-` or `_`). The app
+  and the web make one id per request and send the same id again on a retry. The same id within 7 days returns the
+  first plan with `replayed: true`. Nothing new is started and nothing is charged again. Two copies arriving at the
+  same moment wait for each other (a database advisory lock), so only one plan is ever made. The ids are kept in
+  `aro_job_requests`.
+- Approving a plan twice returns the plan that is already approved. Credits are reserved once.
+- Answering a build twice is refused ("This job is not waiting for an answer.").
+- A refused request (no access, over a limit) leaves no id behind, so the same id can be used again after fixing
+  the problem.
+
+**Gap:** a round that is retried after a crash makes real model calls again, and those calls count. Retries are
+capped (see 6), and the build's model use shows every call, retries included.
+
+## 5. Per-user and per-project isolation
+
+- Every database function takes the user id from the verified login and checks that the job, plan, project or
+  asset belongs to that user. The tables have row-level security on, with no access for app users; only the
+  server reaches them.
+- **Fair share:** one user can have at most 3 jobs running at the same moment (`aro_job_claim`), so one person's
+  long queue never holds up everyone else.
+- **Builds:** at most 5 unfinished builds per user, and one at a time per repository, so two builds can't push to
+  the same repository at once. Each build works on its own `aro/…` branch.
+- A GitHub token is sealed for one job and only opens for that job (see 11).
+
+**Gap:** builds don't get a machine of their own. Each round runs in a fresh, short-lived Supabase Edge Function
+invocation that keeps nothing between rounds.
+
+## 6. Timeouts and retry limits
+
+| Limit | Value |
+|---|---|
+| Lease per claim | 150 s, then another worker may take the job |
+| Attempts per job | per engine (`max_attempts`; 6 for builds) |
+| Deadline per job | per engine (`deadline_seconds`; 8 hours for builds), then it fails with a reason |
+| Rounds per build | 60 |
+| Errors in a row before a build stops | 3 |
+| "Carry on" nudges when ARO stops with steps left | 15 |
+| Waiting for the user | 14 days, then the build is cancelled and its key deleted |
+| One agent round | at most 110 s |
+
+When a model is busy or the user's allowance is used up for today, the build waits and tries again, up to the
+attempts limit.
+
+## 7. Failure recovery
+
+- A dead worker: the lease runs out and the job is taken over (see 2), from its last saved step.
+- A worker that can't set itself up (for example, the model isn't configured): the job is retried, not left stuck
+  as "running".
+- A cut-off build round: picked up from the agent checkpoint (see 3).
+- Too many failures, or the deadline passes: the job ends as **failed**, with the reason shown to the user,
+  credits returned, and the GitHub key deleted. The report says plainly what was finished and what wasn't. ARO never
+  reports a failed or unfinished build as done.
+
+## 8. Cancellation controls
+
+- `job_cancel` (the **Stop** button) ends a job at once. Reserved credits are returned and the build's GitHub key
+  is deleted by the database.
+- A build that is in the middle of a round when it's stopped checks again before every GitHub write, at most 5
+  seconds apart. After a stop it refuses to write and logs `github.stopped`. The round ends without saving anything
+  more.
+
+**Gap:** commits pushed before the stop stay on GitHub, on the build's `aro/…` branch. ARO never deletes them.
+
+## 9. Usage and cost tracking
+
+Every model call is logged in `aro_usage_events` with tokens, latency, cost and status. A background build uses its
+job id as the trace id, so its total is exact: `aro_usage_for_trace` gives calls, tokens, cost and errors. The total
+is in the build's live output (`output.usage`), on the build card ("Model use: 12 calls · 43k tokens · about $0.04"),
+in the final report, and in the `build.finished` audit entry. Plan limits, rate limits and the daily budget breaker
+apply to builds exactly as to the chat.
+
+## 10. Audit logs
+
+`aro_audit_log` records important actions, with who did them (`user`, `aro` or `system`):
+
+| Action | When |
+|---|---|
+| `build.started` | a build was started (repository, new project or not) |
+| `secret.stored`, `secret.deleted` | the GitHub key was stored or deleted (recorded by the database itself, so no code path can skip it) |
+| `secret.used` | ARO used the key for a round |
+| `build.waiting` | ARO stopped to ask or to get approval |
+| `build.answered`, `build.approved`, `build.declined` | the user's reply (an answer is cut to 200 characters) |
+| `github.commit`, `github.pull_request` | what ARO pushed or opened |
+| `github.blocked`, `github.stopped` | a GitHub action ARO was not allowed to take, or one skipped because the build had stopped |
+| `build.recovered` | a cut-off round was picked up from its checkpoint |
+| `build.finished`, `build.failed` | the end, with rounds, commits and cost |
+| `job.cancelled` | the user stopped a job |
+
+Users read their own log with `audit_list { job_id?, limit? }`. The **Activity** button on a build card shows it.
+Entries never hold keys or file contents. They are kept for a year and deleted with the account.
+
+## 11. Secrets management
+
+- Server keys (model API keys, `ARO_SECRETS_KEY`) are Supabase secrets only. They are never in code, environment
+  files, setup scripts or the database.
+- A user's GitHub token for a build is sent once, next to the request. It is never put in the job's input or
+  output. It is encrypted with AES-256-GCM, with the job id bound into the encryption, and stored in
+  `aro_job_secrets` (no access for app users). The database deletes it when the build ends in any way.
+- After every round the build's saved state is scrubbed: if the token ever appears in it (for example in an error
+  message that quoted a URL), it is replaced with `[hidden]`.
+- **Key rotation:** set the new key as `ARO_SECRETS_KEY` and the old one as `ARO_SECRETS_KEY_PREVIOUS`. Tokens
+  sealed with the old key still open, and each one is sealed again with the new key the next time its build runs.
+  Once no build is older than the switch (8 hours at most, 14 days if a build is waiting for an answer), remove
+  `ARO_SECRETS_KEY_PREVIOUS`.
+
+**Gap:** builds use the user's own personal access token, not a GitHub App with short-lived tokens. Users should make
+a fine-grained token limited to the repositories they want ARO to work on, with "Contents: Read and write" and
+"Pull requests: Read and write".
+
+## 12. Permission checks before sensitive GitHub operations
+
+- **Before a build starts**, aro-jobs asks GitHub whether the token can see the repository and push to it, and
+  whether the repository is archived. If not, the build is refused with the reason, and nothing is stored.
+- **While it runs**, every GitHub request goes through a guard (`aro-jobs/github_guard.ts`). Reads are allowed.
+  Writes are allowed only to the build's own repository, and only these:
+  - creating blobs, trees and commits
+  - creating or moving ARO's own `aro/…` branches, without force
+  - opening a pull request
+  - the one-file first commit of an empty repository
+
+  Everything else is refused before it reaches GitHub and logged as `github.blocked`. That includes pushing to the
+  main branch or any other branch, force-pushing, deleting, merging, changing settings, collaborators, webhooks or
+  Actions secrets, writing to another repository, and creating repositories.
+- **With the user:** opening a pull request, and the other actions ARO Code asks about in the chat, wait for the
+  user's approval in the background too.
+
+## Where the code is
+
+| Part | File |
+|---|---|
+| Database | `supabase/migrations/20261221000000_aro_reliability.sql` |
+| GitHub guard | `supabase/functions/aro-jobs/github_guard.ts` |
+| Request ids, limits, access check, audit | `supabase/functions/aro-jobs/handler.ts` |
+| Recovery, scrubbing, usage, audit in builds | `supabase/functions/aro-jobs/code_engine.ts` |
+| Key rotation | `supabase/functions/_shared/secret_box.ts` |
+| Session id and trace id for builds | `supabase/functions/aro-agent/handler.ts` |
+| App | `apps/mobile/lib/presentation/widgets/server_build_card.dart`, `screens/background_tasks_screen.dart` |
+| Web | `apps/web/src/components/BackgroundBuilds.tsx` |

@@ -13,7 +13,8 @@
 
 import { readSseData } from '../_shared/http.ts';
 import type { Endpoint } from '../_shared/llm/types.ts';
-import { open, secretKey } from '../_shared/secret_box.ts';
+import { openAny, seal, secretKey } from '../_shared/secret_box.ts';
+import { guardedFetch } from './github_guard.ts';
 import { handleRequest } from '../aro-agent/handler.ts';
 import type { JobContext, JobEngine, JobInput, StepResult } from './engines.ts';
 
@@ -72,6 +73,17 @@ export interface CodeState {
   summary?: string;
   notices: string[];
   errors: string[];
+  /** Model use recorded for this build so far (aro_usage_events under the job id). */
+  usage?: Usage;
+}
+
+export interface Usage {
+  calls: number;
+  input_tokens: number;
+  output_tokens: number;
+  cached_tokens: number;
+  cost_usd: number;
+  errors: number;
 }
 
 export interface CodeEngineOptions {
@@ -120,6 +132,7 @@ function liveOutput(input: Record<string, any>, s: CodeState, status: string): R
     waiting: s.waiting ?? null,
     summary: s.summary ?? null,
     rounds: s.round,
+    usage: s.usage ?? null,
     notices: s.notices.slice(-5),
   };
 }
@@ -163,6 +176,15 @@ export function reportMarkdown(input: Record<string, any>, s: CodeState, finishe
     lines.push('## Commits', '', 'No commits were pushed.', '');
   }
   if (s.summary) lines.push("## ARO's summary", '', s.summary, '');
+  if (s.usage) {
+    lines.push(
+      '## Model use',
+      '',
+      `${s.usage.calls} model calls, ${s.usage.input_tokens.toLocaleString('en')} tokens in and ${s.usage.output_tokens.toLocaleString('en')} out, ` +
+        `about $${s.usage.cost_usd.toFixed(4)} at ARO's recorded rates.`,
+      '',
+    );
+  }
   if (s.errors.length) lines.push('## Problems on the way', '', ...s.errors.slice(-5).map((e) => `- ${e}`), '');
   lines.push(
     '## Check it yourself',
@@ -263,14 +285,21 @@ export function codeProject(opts: CodeEngineOptions = {}): JobEngine {
       const stop = (why: string): StepResult => ({ kind: 'fail', message: why, output: status('failed') });
 
       // The token: sealed for this job only, gone once it ends.
-      const key = await secretKey(env);
-      if (!key) return { kind: 'fail', message: "Background builds aren't set up on the server yet." };
-      if (!ctx.db) return { kind: 'fail', message: "Background builds aren't set up on the server yet." };
-      const sealed = await ctx.db.rpc<string | null>('aro_job_secret_get', { p_job: job.id });
+      if (!(await secretKey(env)) || !ctx.db) return { kind: 'fail', message: "Background builds aren't set up on the server yet." };
+      const db = ctx.db;
+      const audit = (action: string, target?: string, detail: Record<string, unknown> = {}) =>
+        db.rpc('aro_audit_add', { p_user: job.userId, p_actor: 'aro', p_action: action, p_job: job.id, p_target: target ?? null, p_detail: detail })
+          .catch((e) => console.error('audit failed:', e instanceof Error ? e.message : e));
+      const sealed = await db.rpc<string | null>('aro_job_secret_get', { p_job: job.id });
       // Missing right after submit means aro-jobs is still saving it: try again shortly.
       if (!sealed) return s.round === 0 && job.attempt < 3 ? { kind: 'retry', message: 'Getting ready.' } : stop('The GitHub key for this build is gone. Start the build again.');
-      const token = await open(key, sealed, job.id);
-      if (!token) return stop("The GitHub key for this build can't be read. Start the build again.");
+      const opened = await openAny(env, sealed, job.id);
+      if (!opened) return stop("The GitHub key for this build can't be read. Start the build again.");
+      const token = opened.plain;
+      if (opened.rotated) {
+        // Sealed with the previous key (a key rotation): seal it again with the current one.
+        await db.rpc('aro_job_secret_put', { p_user: job.userId, p_job: job.id, p_sealed: await seal((await secretKey(env))!, token, job.id) });
+      }
 
       if (s.waiting && !s.reply) {
         return { kind: 'wait', step: 'round', stepState: s as unknown as Record<string, any>, stage: 'Waiting for your answer', progress: progressOf(s), output: status('waiting') };
@@ -295,13 +324,19 @@ export function codeProject(opts: CodeEngineOptions = {}): JobEngine {
         s.reply = undefined;
       }
 
-      const first = s.round === 0;
-      const message = first ? String(input.message).trim() : s.next;
+      // A round cut off before its result was saved (the worker stopped): the agent's own checkpoint, saved under the
+      // job id, has the newer state, so carry on from it instead of starting again.
+      const recovered = !s.agent && !confirm && !answer &&
+        !!(await db.rpc<unknown>('aro_agent_load', { p_user: job.userId, p_session: job.id }).catch(() => null));
+      if (recovered) await audit('build.recovered', `${input.repo.owner}/${input.repo.name}`, { round: s.round });
+      const first = s.round === 0 && !recovered;
+      const message = recovered ? undefined : first ? String(input.message).trim() : s.next;
       const body: Record<string, unknown> = {
         provider: 'aro',
         githubToken: token,
         repo: { owner: input.repo.owner, name: input.repo.name },
         pushMode: 'branch',
+        sessionId: job.id,
         ...(first && input.base_branch ? { baseBranch: input.base_branch } : {}),
         ...(first && input.new_project === true ? { newProject: true } : {}),
         ...(message ? { message } : { continue: true }),
@@ -311,15 +346,25 @@ export function codeProject(opts: CodeEngineOptions = {}): JobEngine {
         ...(answer ? { answer, continue: true } : {}),
       };
       s.next = undefined;
+      await audit('secret.used', 'GitHub token', { round: s.round + 1 });
       const budget = Math.max(30_000, Math.min(110_000, ctx.timeLeft() - 20_000));
+      const commitsBefore = s.commits.length;
+      const hadPr = !!s.pullRequest;
       const res = await handleRequest(
         new Request('http://jobs/aro-agent', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }),
         {
           verify: () => Promise.resolve({ uid: job.userId }),
           env: (name) => (name === 'AGENT_TIME_BUDGET_MS' ? String(budget) : env(name)),
-          db: ctx.db,
+          db,
           storage: ctx.storage ?? null,
-          fetchImpl: ctx.fetchImpl,
+          // Every GitHub write is checked: only this repository, only ARO's own branches, and not after a stop.
+          fetchImpl: guardedFetch(ctx.fetchImpl ?? fetch, {
+            owner: input.repo.owner,
+            name: input.repo.name,
+            state: () => db.rpc<string | null>('aro_job_state', { p_job: job.id }).catch(() => null),
+            audit: (action, target, why) => audit(action, target, { why }),
+          }),
+          traceId: job.id,
           ...(opts.endpoints ? { endpoints: opts.endpoints } : {}),
         },
       );
@@ -336,8 +381,20 @@ export function codeProject(opts: CodeEngineOptions = {}): JobEngine {
         return stop(why);
       }
 
-      const result = await readRound(res, s);
+      let result = await readRound(res, s);
+      // The token never ends up in what is saved or shown (e.g. an error message that quoted a URL with it).
+      Object.assign(s, scrub(s, token));
+      for (const c of s.commits.slice(commitsBefore)) {
+        await audit('github.commit', `${input.repo.owner}/${input.repo.name}@${c.branch ?? s.workBranch ?? ''}`, { sha: c.sha, message: clip(c.message, 200) });
+      }
+      if (!hadPr && s.pullRequest) await audit('github.pull_request', s.pullRequest.url, { number: s.pullRequest.number });
+      s.usage = (await db.rpc<Usage>('aro_usage_for_trace', { p_user: job.userId, p_trace: job.id }).catch(() => null)) ?? s.usage;
+      if (result === 'awaiting_confirmation' || result === 'awaiting_input') await audit('build.waiting', s.waiting?.text, { kind: s.waiting?.kind });
+      if ((await db.rpc<string | null>('aro_job_state', { p_job: job.id }).catch(() => null)) === 'cancelled') result = 'cancelled';
       switch (result) {
+        case 'cancelled':
+          // Stopped by the user during the round: nothing more to do (the runner sees the job is no longer running).
+          return go('stopped');
         case 'awaiting_confirmation':
         case 'awaiting_input':
           if (!s.waiting) return stop('ARO asked for something but the question was lost. Start the build again.');
@@ -355,6 +412,9 @@ export function codeProject(opts: CodeEngineOptions = {}): JobEngine {
           }
           const finished = stepsLeft(s) === 0;
           const report = reportMarkdown(input, s, finished);
+          await audit(finished ? 'build.finished' : 'build.failed', `${input.repo.owner}/${input.repo.name}`, {
+            rounds: s.round, commits: s.commits.length, cost_usd: s.usage?.cost_usd ?? null,
+          });
           if (!finished) {
             return stop(`ARO stopped with ${stepsLeft(s)} plan steps left. The work so far is on GitHub${s.workBranch ? ` (branch ${s.workBranch})` : ''}.`);
           }
@@ -373,4 +433,10 @@ export function codeProject(opts: CodeEngineOptions = {}): JobEngine {
       }
     },
   };
+}
+
+/** A copy of the state with every occurrence of the secret replaced. */
+function scrub(s: CodeState, secret: string): CodeState {
+  const text = JSON.stringify(s);
+  return text.includes(secret) ? JSON.parse(text.split(secret).join('[hidden]')) : s;
 }

@@ -80,6 +80,8 @@ export interface AgentDeps {
   db?: Db | null;
   /** Fixed model endpoints, used instead of the request's provider (the model test bench, aro-jobs/bench_engine.ts). */
   endpoints?: Endpoint[];
+  /** Usage is logged under this id (a background build uses its job id, so a build's cost adds up). */
+  traceId?: string;
 }
 
 const MAX_STEPS_PER_REQUEST = 25;
@@ -362,6 +364,9 @@ export async function handleRequest(req: Request, deps: AgentDeps): Promise<Resp
       return errorResponse(hint, status === 401 || status === 404 ? status : 502);
     }
     state ??= createState(owner, name, baseBranch, pushMode, message);
+    // A caller-chosen session id (a background build uses its job id): a run cut off before its first state reached
+    // the caller is recovered from the server checkpoint instead of starting again.
+    if (isSessionId(body.sessionId)) state.sessionId = body.sessionId;
     if (ci) state.ci = ci;
   }
   const decision: Decision | undefined = body.confirm && typeof body.confirm.id === 'string'
@@ -394,7 +399,7 @@ export async function handleRequest(req: Request, deps: AgentDeps): Promise<Resp
       ? Math.max(20_000, (Math.min(aroContextTokens(env), limits.context_tokens ?? Infinity) - (turnTokens ?? 0) - AGENT_PROMPT_TOKENS) * 3)
       : undefined,
   };
-  const traceId = crypto.randomUUID();
+  const traceId = isSessionId(deps.traceId) ? deps.traceId : crypto.randomUUID();
   const log = (event: Omit<UsageEvent, 'traceId' | 'userId' | 'surface' | 'provider' | 'aroModel'>) =>
     logUsage(db, { ...event, traceId, userId: user.uid, surface: 'agent', provider: body.provider, aroModel: aro?.aroModel }, env, deps.fetchImpl);
 

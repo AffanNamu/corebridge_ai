@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:corebridge_mobile/core/di/providers.dart';
 import 'package:corebridge_mobile/core/network/jobs_client.dart';
 import 'package:corebridge_mobile/domain/entities/aro_job.dart';
@@ -71,6 +73,11 @@ class FakeJobs extends JobsClient {
   final jobs = <Map<String, dynamic>>[];
   final submitted = <Map<String, dynamic>>[];
   final replies = <String>[];
+  final requestIds = <String?>[];
+  final activity = <String, List<Map<String, dynamic>>>{};
+
+  /// The next submit is lost on the way back (the server may have started it).
+  bool failNext = false;
 
   @override
   Future<List<AroJob>> listJobs({String? conversationId, bool activeOnly = false, int limit = 50, String? engine}) async =>
@@ -84,7 +91,13 @@ class FakeJobs extends JobsClient {
     required String githubToken,
     bool newProject = false,
     String? baseBranch,
+    String? requestId,
   }) async {
+    requestIds.add(requestId);
+    if (failNext) {
+      failNext = false;
+      throw const HttpException('Connection closed');
+    }
     submitted.add({'repo': '$owner/$name', 'message': message, 'token': githubToken, 'new_project': newProject});
     final job = {'id': 'j${jobs.length + 1}', 'engine': 'code.project', 'title': '$owner/$name · $message', 'state': 'queued', 'stage': 'Queued'};
     jobs.insert(0, job);
@@ -95,6 +108,9 @@ class FakeJobs extends JobsClient {
       'jobs': [job]
     });
   }
+
+  @override
+  Future<List<Map<String, dynamic>>> audit({String? jobId, int limit = 100}) async => activity[jobId] ?? const [];
 
   @override
   Future<AroJob> replyJob(String id, Map<String, dynamic> reply) async {
@@ -191,8 +207,13 @@ void main() {
           'details': ['checkout/old.js']
         },
       }),
-      buildJob('j3', 'completed',
-          {'repo': 'acme/app', 'plan': plan, 'report': '# Build report: acme/app\n\n**Status: finished.**', 'summary': 'Built the shop.'}),
+      buildJob('j3', 'completed', {
+        'repo': 'acme/app',
+        'plan': plan,
+        'report': '# Build report: acme/app\n\n**Status: finished.**',
+        'summary': 'Built the shop.',
+        'usage': {'calls': 12, 'input_tokens': 40000, 'output_tokens': 3000, 'cost_usd': 0.0421},
+      }),
       buildJob('j4', 'running', {'repo': 'other/repo'}),
     ]);
     const repo = GitHubRepo(owner: 'acme', name: 'app', defaultBranch: 'main', isPrivate: true, canPush: true);
@@ -214,6 +235,25 @@ void main() {
     await settle(tester);
     expect(jobs.replies, ['j1 choice=Paystack', 'j2 approve=true']);
 
+    expect(find.text(r'Model use: 12 calls · 43k tokens · about $0.04'), findsOneWidget);
+    jobs.activity['j3'] = [
+      {'at': '2026-12-01T10:09:00Z', 'actor': 'aro', 'action': 'build.finished', 'target': 'acme/app'},
+      {
+        'at': '2026-12-01T10:08:00Z',
+        'actor': 'aro',
+        'action': 'github.blocked',
+        'detail': {'why': 'a background build never force-pushes'}
+      },
+      {'at': '2026-12-01T10:01:00Z', 'actor': 'system', 'action': 'secret.stored', 'target': 'GitHub token'},
+    ];
+    await tester.tap(find.descendant(of: find.byKey(const ValueKey('build-j3')), matching: find.byKey(const ValueKey('build-activity'))));
+    await settle(tester);
+    expect(find.text('The build finished'), findsOneWidget);
+    expect(find.text('ARO was stopped from doing this on GitHub: a background build never force-pushes'), findsOneWidget);
+    expect(find.text('Your GitHub key was stored, encrypted for this build only'), findsOneWidget);
+    await tester.tapAt(const Offset(10, 10));
+    await settle(tester);
+
     await tester.tap(find.byKey(const ValueKey('build-report')));
     await settle(tester);
     expect(find.textContaining('Build report: acme/app'), findsOneWidget);
@@ -221,8 +261,15 @@ void main() {
     await settle(tester);
 
     await tester.enterText(find.byKey(const ValueKey('build-task')), 'Add a wishlist');
+    // The first try is lost on the way back; the retry carries the same request id, so the server starts one build.
+    jobs.failNext = true;
     await tester.tap(find.byKey(const ValueKey('build-start')));
     await settle(tester);
+    await tester.tap(find.byKey(const ValueKey('build-start')));
+    await settle(tester);
+    expect(jobs.requestIds.length, 2);
+    expect(jobs.requestIds[0], isNotNull);
+    expect(jobs.requestIds[1], jobs.requestIds[0]);
     expect(jobs.submitted.single, {'repo': 'acme/app', 'message': 'Add a wishlist', 'token': 'ghp_x', 'new_project': false});
     expect(find.text('Add a wishlist'), findsOneWidget, reason: 'the new build is listed');
     expect(find.text('Queued'), findsNWidgets(3), reason: 'the two answered builds and the new one');

@@ -7,6 +7,7 @@ import 'package:intl/intl.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/di/providers.dart';
+import '../../core/network/jobs_client.dart' show newRequestId;
 import '../../core/theme/app_theme.dart';
 import '../../data/remote/github/github_api.dart';
 import '../../domain/entities/aro_background_task.dart';
@@ -128,9 +129,14 @@ class _BackgroundTasksScreenState extends ConsumerState<BackgroundTasksScreen> {
     }
   }
 
+  /// One id per build request: a retry of the same text (after a lost connection) reuses it, so only one build starts.
+  ({String text, String id})? _request;
+
   Future<void> _startBuild() async {
     final text = _task.text.trim();
     if (text.isEmpty || _token == null) return;
+    final request = _request?.text == text ? _request! : (text: text, id: newRequestId());
+    _request = request;
     setState(() => _sending = true);
     try {
       await ref.read(jobsClientProvider).submitBuild(
@@ -140,7 +146,9 @@ class _BackgroundTasksScreenState extends ConsumerState<BackgroundTasksScreen> {
             githubToken: _token!,
             newProject: _fromScratch,
             baseBranch: widget.repo.defaultBranch,
+            requestId: request.id,
           );
+      _request = null;
       _task.clear();
       _snack('Started. ARO works on it on its servers; you can close the app.');
       await _refreshBuilds();
@@ -345,7 +353,13 @@ class _BackgroundTasksScreenState extends ConsumerState<BackgroundTasksScreen> {
         Padding(
             padding: const EdgeInsets.symmetric(vertical: 16), child: Text('No background builds yet.', style: TextStyle(color: AppColors.textMuted)))
       else if (builds != null)
-        for (final b in builds) ServerBuildCard(build: b, onReply: (r) => _replyBuild(b, r), onCancel: () => _stopBuild(b), onOpen: _open),
+        for (final b in builds)
+          ServerBuildCard(
+              build: b,
+              onReply: (r) => _replyBuild(b, r),
+              onCancel: () => _stopBuild(b),
+              onOpen: _open,
+              onActivity: () async => [for (final e in await ref.read(jobsClientProvider).audit(jobId: b.job.id)) BuildActivity.fromMap(e)]),
     ];
   }
 

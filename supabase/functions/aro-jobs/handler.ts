@@ -8,6 +8,10 @@
 //   job_submit    { engine, title?, input, project_id?, conversation_id?, github_token? }  → { plan }  (started at once;
 //                 github_token only for code.project: sealed with ARO_SECRETS_KEY, never stored in the job)
 //   job_reply     { id, reply: { approve?, choice?, note? } }  → { job }  (answers a job waiting for you)
+//   audit_list    { job_id?, limit? }          → { entries }  (your audit log: builds, keys, answers, commits, blocks)
+//
+// job_submit, kit_submit and video_remake take an optional request_id (8-100 letters, digits, - or _): the same id
+// again within 7 days returns the first result with replayed: true instead of starting (and charging) twice.
 //   job_list      { conversation_id?, active?, limit? }  → { jobs }
 //   job_get       { id }                       → { job }      (with its events)
 //   job_cancel    { id }                       → { job }
@@ -75,8 +79,29 @@ const DEFAULT_BUDGET_MS = 140_000;
 /** The runtime stops a worker this long after it boots (Supabase free plan: 150 s). */
 const DEFAULT_WORKER_WALL_MS = 150_000;
 const ACTIVE = new Set(['queued', 'planning', 'running', 'processing', 'reviewing']);
+const REQUEST_ID = /^[A-Za-z0-9_-]{8,100}$/;
+/** Unfinished background builds a user may have, in total and on one repository. */
+const MAX_BUILDS = 5;
+const MAX_BUILDS_PER_REPO = 1;
 
 class BadRequest extends Error {}
+
+/** Checks the user's GitHub token can see and push to the repository before a background build starts. */
+async function githubAccessProblem(token: string, owner: string, name: string, fetchImpl: typeof fetch): Promise<{ status: number; error: string } | null> {
+  const res = await fetchImpl(`https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(name)}`, {
+    headers: { Authorization: `Bearer ${token}`, Accept: 'application/vnd.github+json', 'User-Agent': 'aro-ai' },
+  }).catch(() => null);
+  if (!res) return { status: 502, error: "Couldn't reach GitHub. Try again." };
+  if (res.status === 401) return { status: 401, error: 'Your GitHub token is invalid or expired. Connect GitHub again.' };
+  if (res.status === 403 || res.status === 404) return { status: 404, error: `${owner}/${name} wasn't found, or your GitHub token can't see it.` };
+  if (!res.ok) return { status: 502, error: `GitHub answered ${res.status}. Try again.` };
+  const repo = await res.json().catch(() => ({}));
+  if (repo.archived === true) return { status: 400, error: `${owner}/${name} is archived on GitHub, so ARO can't push to it.` };
+  if (repo.permissions && repo.permissions.push !== true) {
+    return { status: 403, error: `Your GitHub token can't push to ${owner}/${name}. Give it "Contents: Read and write" and "Pull requests: Read and write".` };
+  }
+  return null;
+}
 
 /** ARO's endpoints for an engine, or none when ARO isn't reachable (engines that need it then fail with a clear message). */
 function aroEndpointsOrNone(engine: JobEngine | undefined, env: (name: string) => string | undefined) {
@@ -186,6 +211,14 @@ export async function handleRequest(req: Request, deps: JobsDeps): Promise<Respo
     if (typeof v !== 'string' || !UUID.test(v)) throw new BadRequest(`Invalid ${what}.`);
     return v;
   };
+  const requestId = (): string | null => {
+    if (body?.request_id === undefined || body?.request_id === null) return null;
+    if (typeof body.request_id !== 'string' || !REQUEST_ID.test(body.request_id)) throw new BadRequest('Invalid request_id.');
+    return body.request_id;
+  };
+  const audit = (action: string, job: string | null, target: string | null, detail: Record<string, unknown> = {}) =>
+    db.rpc('aro_audit_add', { p_user: uid, p_actor: 'user', p_action: action, p_job: job, p_target: target, p_detail: detail })
+      .catch((e) => console.error('audit failed:', e instanceof Error ? e.message : e));
 
   try {
     switch (body?.action) {
@@ -231,6 +264,7 @@ export async function handleRequest(req: Request, deps: JobsDeps): Promise<Respo
       case 'job_submit': {
         const engine = engines[String(body.engine ?? '')];
         if (!engine) throw new BadRequest('That kind of job is not available.');
+        const key = requestId();
         if (engine.id === BENCH_ENGINE_ID && !isAdmin(uid, env)) return errorResponse('Only the ARO admin can run model tests.', 403);
         const input = body.input && typeof body.input === 'object' && !Array.isArray(body.input) ? body.input : {};
         if (JSON.stringify(input).length > 20_000) throw new BadRequest('The request is too long.');
@@ -250,17 +284,34 @@ export async function handleRequest(req: Request, deps: JobsDeps): Promise<Respo
           if (!secretsKey) return errorResponse("Background builds aren't set up on the server yet.", 503);
           if (!githubToken || githubToken.length > 400 || /\s/.test(githubToken)) throw new BadRequest('Connect GitHub first: Settings → GitHub.');
         }
+        // The same request again (a double tap, a retry after a lost answer): the first result, nothing new started.
+        const earlier = key ? await db.rpc<any>('aro_job_request_get', { p_user: uid, p_key: key }) : null;
+        if (earlier) return jsonResponse({ plan: earlier, replayed: true });
+        if (engine.id === CODE_ENGINE_ID) {
+          const repo = `${input.repo.owner}/${input.repo.name}`;
+          const active = await db.rpc<{ total: number; repo: number }>('aro_code_builds_active', { p_user: uid, p_repo: repo });
+          if ((active?.repo ?? 0) >= MAX_BUILDS_PER_REPO) {
+            return errorResponse(`A build is already working on ${repo}. Wait for it to finish, or stop it, before starting another.`, 409);
+          }
+          if ((active?.total ?? 0) >= MAX_BUILDS) return errorResponse(`You have ${MAX_BUILDS} builds going. Wait for one to finish.`, 429);
+          // Permission check before anything is stored: the token can see the repository and push to it.
+          const access = await githubAccessProblem(githubToken, input.repo.owner, input.repo.name, deps.fetchImpl ?? fetch);
+          if (access) return errorResponse(access.error, access.status);
+        }
         const limits = await gate(db, uid, true, isAdmin(uid, env));
         if (!limits.allowed) return errorResponse('Too many requests right now. Try again in a minute.', 429);
         const title = typeof body.title === 'string' && body.title.trim() ? body.title.trim().slice(0, 200) : undefined;
-        const out = await db.rpc<any>('aro_job_plan_create', {
+        const out = await db.rpc<any>('aro_job_plan_create_once', {
           p_user: uid,
+          p_key: key,
           p_plan: {
             title: title ?? 'Job', conversation_id: typeof body.conversation_id === 'string' ? body.conversation_id : null,
             project_id: body.project_id || null, jobs: [{ engine: engine.id, title, input }],
           },
           p_approve: true,
         });
+        // Two copies of one request at the same moment: the database made one plan; the second copy only reports it.
+        if (out?.replayed) return jsonResponse({ plan: out.plan, replayed: true });
         if (secretsKey && out?.plan) {
           const jobId = String(out.plan.jobs?.[0]?.id ?? '');
           const saved = jobId && await db.rpc<boolean>('aro_job_secret_put', { p_user: uid, p_job: jobId, p_sealed: await seal(secretsKey, githubToken, jobId) });
@@ -268,6 +319,7 @@ export async function handleRequest(req: Request, deps: JobsDeps): Promise<Respo
             if (jobId) await db.rpc('aro_job_cancel', { p_user: uid, p_job: jobId }).catch(() => {});
             return errorResponse("Couldn't start the background build. Try again.", 500);
           }
+          await audit('build.started', jobId, `${input.repo.owner}/${input.repo.name}`, { new_project: input.new_project === true, base_branch: input.base_branch ?? null });
         }
         if (out?.plan) kick(out.plan.jobs ?? []);
         return result(out);
@@ -282,12 +334,20 @@ export async function handleRequest(req: Request, deps: JobsDeps): Promise<Respo
         if (typeof r.note === 'string' && r.note.trim()) reply.note = r.note.trim().slice(0, 2000);
         if (!Object.keys(reply).length) throw new BadRequest('Send your answer as reply.');
         const out = await db.rpc<any>('aro_job_reply', { p_user: uid, p_job: id, p_reply: reply });
-        if (out?.job) kick([out.job]);
+        if (out?.job) {
+          await audit(typeof reply.approve === 'boolean' ? (reply.approve ? 'build.approved' : 'build.declined') : 'build.answered', id,
+            typeof out.job.output?.waiting?.text === 'string' ? out.job.output.waiting.text : null,
+            typeof reply.choice === 'string' ? { answer: String(reply.choice).slice(0, 200) } : {});
+          kick([out.job]);
+        }
         return result(out, ['Job not found.']);
       }
       case 'kit_submit': {
         // Release Kit: a new project holds everything it makes.
         if (body.kit !== 'release') throw new BadRequest('Unknown kit.');
+        const kitKey = requestId();
+        const earlierKit = kitKey ? await db.rpc<any>('aro_job_request_get', { p_user: uid, p_key: kitKey }) : null;
+        if (earlierKit) return jsonResponse({ plan: earlierKit, project: earlierKit.project_id ? { id: earlierKit.project_id } : null, replayed: true });
         const input = body.input && typeof body.input === 'object' ? body.input : {};
         const problem = validateReleaseKit(input);
         if (problem) throw new BadRequest(problem);
@@ -298,12 +358,18 @@ export async function handleRequest(req: Request, deps: JobsDeps): Promise<Respo
           p_user: uid, p_id: null, p_name: kit.title.replace(/^Release Kit: /, 'Release: ').slice(0, 120), p_description: input.idea.trim().slice(0, 2000), p_legacy_id: null,
         });
         if (project?.error) throw new BadRequest(project.error);
-        const out = await db.rpc<any>('aro_job_plan_create', {
+        const out = await db.rpc<any>('aro_job_plan_create_once', {
           p_user: uid,
+          p_key: kitKey,
           p_plan: { title: kit.title, summary: kit.summary, notes: kit.notes, jobs: kit.jobs, project_id: project.project.id,
             conversation_id: typeof body.conversation_id === 'string' ? body.conversation_id : null },
           p_approve: true,
         });
+        if (out?.replayed) {
+          // A copy of this request got there first: drop the empty project this copy made and report the first one.
+          await db.rpc('aro_project_delete', { p_user: uid, p_id: project.project.id }).catch(() => {});
+          return jsonResponse({ ...out, project: out.plan.project_id ? { id: out.plan.project_id } : null });
+        }
         if (out?.plan) kick(out.plan.jobs ?? []);
         return result(out?.plan ? { ...out, project: project.project } : out);
       }
@@ -325,8 +391,9 @@ export async function handleRequest(req: Request, deps: JobsDeps): Promise<Respo
         if (problem) throw new BadRequest(problem);
         const limits = await gate(db, uid, true, isAdmin(uid, env));
         if (!limits.allowed) return errorResponse('Too many requests right now. Try again in a minute.', 429);
-        const out = await db.rpc<any>('aro_job_plan_create', {
+        const out = await db.rpc<any>('aro_job_plan_create_once', {
           p_user: uid,
+          p_key: requestId(),
           p_plan: {
             title: job.title, project_id: asset.project_id ?? null,
             conversation_id: typeof body.conversation_id === 'string' ? body.conversation_id : null,
@@ -364,8 +431,18 @@ export async function handleRequest(req: Request, deps: JobsDeps): Promise<Respo
         kick([job]);
         return jsonResponse({ job });
       }
-      case 'job_cancel':
-        return result(await db.rpc('aro_job_cancel', { p_user: uid, p_job: uuid(body.id, 'job id') }));
+      case 'job_cancel': {
+        const id = uuid(body.id, 'job id');
+        const out = await db.rpc<any>('aro_job_cancel', { p_user: uid, p_job: id });
+        if (out?.job) await audit('job.cancelled', id, out.job.title ?? null, { engine: out.job.engine ?? null });
+        return result(out);
+      }
+      case 'audit_list': {
+        const filter: Record<string, unknown> = {};
+        if (body.job_id !== undefined) filter.job_id = uuid(body.job_id, 'job id');
+        if (Number.isInteger(body.limit)) filter.limit = body.limit;
+        return jsonResponse({ entries: await db.rpc<any[]>('aro_audit_list', { p_user: uid, p_filter: filter }) });
+      }
       default:
         return errorResponse('Unknown action.', 400);
     }

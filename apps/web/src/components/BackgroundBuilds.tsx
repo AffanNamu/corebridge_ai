@@ -1,7 +1,7 @@
 'use client';
 
 import { CheckCircle2, Circle, CircleDashed, Cloud, ExternalLink, GitCommitHorizontal, GitPullRequest, MinusCircle } from 'lucide-react';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { callFn, type Job } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import { getGitHub, type Repo, repoName } from '@/lib/code';
@@ -26,6 +26,7 @@ interface BuildOutput {
   } | null;
   summary?: string | null;
   report?: string;
+  usage?: { calls: number; input_tokens: number; output_tokens: number; cost_usd: number } | null;
 }
 type Build = Job & { output?: BuildOutput | null };
 
@@ -34,6 +35,48 @@ const MAX_ACTIVE = 5;
 
 const repoOf = (b: Build) => (b.output?.repo ?? b.title.split(' · ')[0] ?? '').toLowerCase();
 const waitingFor = (b: Build) => (b.state === 'waiting_for_user_approval' ? b.output?.waiting ?? null : null);
+
+/** One entry of the audit log (aro_audit_list). */
+interface Activity {
+  at: string;
+  actor: 'user' | 'aro' | 'system';
+  action: string;
+  target?: string | null;
+  detail?: Record<string, unknown>;
+}
+
+/** An audit entry in plain words. */
+export function activityText(a: Activity): string {
+  const d = a.detail ?? {};
+  const t = a.target ?? '';
+  switch (a.action) {
+    case 'build.started': return `You started the build on ${t || 'the repository'}`;
+    case 'secret.stored': return 'Your GitHub key was stored, encrypted for this build only';
+    case 'secret.used': return `ARO used your GitHub key (round ${String(d.round ?? '?')})`;
+    case 'secret.deleted': return 'Your GitHub key was deleted';
+    case 'build.waiting': return t ? `ARO waited for you: ${t}` : 'ARO waited for you';
+    case 'build.answered': return `You answered: ${String(d.answer ?? '')}`;
+    case 'build.approved': return t ? `You approved: ${t}` : 'You approved what ARO asked';
+    case 'build.declined': return t ? `You declined: ${t}` : 'You declined what ARO asked';
+    case 'build.recovered': return 'ARO picked up where a cut-off round left off';
+    case 'github.commit': return `ARO committed "${String(d.message ?? '')}" to ${t}`;
+    case 'github.pull_request': return 'ARO opened a pull request';
+    case 'github.blocked': return `ARO was stopped from doing this on GitHub: ${String(d.why ?? t)}`;
+    case 'github.stopped': return 'A GitHub change was not made because the build had stopped';
+    case 'build.finished': return 'The build finished';
+    case 'build.failed': return 'The build stopped with work left';
+    case 'job.cancelled': return 'You stopped the build';
+    default: return a.action;
+  }
+}
+
+/** Model use so far, e.g. "Model use: 12 calls · 43k tokens · about $0.04". */
+export function usageText(u: NonNullable<BuildOutput['usage']>): string {
+  const tokens = (u.input_tokens ?? 0) + (u.output_tokens ?? 0);
+  const t = tokens >= 1_000_000 ? `${(tokens / 1_000_000).toFixed(1)}M` : tokens >= 1000 ? `${Math.round(tokens / 1000)}k` : String(tokens);
+  const cost = u.cost_usd > 0 ? ` · about $${u.cost_usd < 0.01 ? u.cost_usd.toFixed(4) : u.cost_usd.toFixed(2)}` : '';
+  return `Model use: ${u.calls} call${u.calls === 1 ? '' : 's'} · ${t} tokens${cost}`;
+}
 
 /** Honest status: done, running, waiting for you, failed or stopped. */
 function label(b: Build): string {
@@ -54,6 +97,9 @@ export function BackgroundBuilds({ repo }: { repo: Repo }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [report, setReport] = useState<string | null>(null);
+  const [activity, setActivity] = useState<Activity[] | 'loading' | null>(null);
+  // One id per build request: a retry of the same text reuses it, so the server starts the build once.
+  const request = useRef<{ text: string; id: string } | null>(null);
 
   const load = useCallback(async () => {
     try {
@@ -81,13 +127,16 @@ export function BackgroundBuilds({ repo }: { repo: Repo }) {
       const gh = await getGitHub(user.uid);
       if (!gh) throw new Error('Connect GitHub first.');
       const first = task.trim().split('\n')[0] ?? '';
+      if (request.current?.text !== task.trim()) request.current = { text: task.trim(), id: crypto.randomUUID() };
       await callFn('aro-jobs', 'job_submit', {
         engine: 'code.project',
         title: `${repoName(repo)} · ${first.length > 120 ? `${first.slice(0, 119)}…` : first}`,
         input: { repo: { owner: repo.owner, name: repo.name }, message: task.trim(), ...(fromScratch ? { new_project: true } : {}), ...(repo.defaultBranch ? { base_branch: repo.defaultBranch } : {}) },
         // Kept encrypted on the server for this build only, deleted when it ends.
         github_token: gh.token,
+        request_id: request.current.id,
       });
+      request.current = null;
       setTask('');
       await load();
     } catch (e) {
@@ -110,6 +159,17 @@ export function BackgroundBuilds({ repo }: { repo: Repo }) {
     if (!window.confirm('Stop this build? Commits ARO already pushed stay on GitHub.')) return;
     await callFn('aro-jobs', 'job_cancel', { id: b.id }).catch(() => {});
     await load();
+  };
+
+  const showActivity = async (b: Build) => {
+    setActivity('loading');
+    try {
+      const r = await callFn<{ entries: Activity[] }>('aro-jobs', 'audit_list', { job_id: b.id, limit: 100 });
+      setActivity(r.entries);
+    } catch (e) {
+      setActivity(null);
+      setError(`Couldn't load the activity: ${e instanceof Error ? e.message : String(e)}`);
+    }
   };
 
   const busyCount = builds?.filter((b) => ACTIVE.has(b.state) || waitingFor(b)).length ?? 0;
@@ -136,7 +196,7 @@ export function BackgroundBuilds({ repo }: { repo: Repo }) {
       </div>
       {error && <p className="mt-2 text-sm text-warning">{error}</p>}
       <div className="mt-4 space-y-3">
-        {builds?.map((b) => <BuildCard key={b.id} build={b} onReply={(r) => reply(b, r)} onStop={() => stop(b)} onReport={setReport} />)}
+        {builds?.map((b) => <BuildCard key={b.id} build={b} onReply={(r) => reply(b, r)} onStop={() => stop(b)} onReport={setReport} onActivity={() => showActivity(b)} />)}
       </div>
       {report && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4" onClick={() => setReport(null)}>
@@ -146,15 +206,37 @@ export function BackgroundBuilds({ repo }: { repo: Repo }) {
           </div>
         </div>
       )}
+      {activity && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4" onClick={() => setActivity(null)}>
+          <div className="max-h-[85vh] w-full max-w-2xl overflow-y-auto rounded-card bg-surface p-5" onClick={(e) => e.stopPropagation()}>
+            <p className="font-semibold">Activity</p>
+            <p className="mt-1 text-xs text-text-muted">Everything important this build did, newest first. Your key itself is never shown or logged.</p>
+            {activity === 'loading' ? <p className="mt-3 text-sm text-text-muted">Loading…</p> : activity.length === 0 ? (
+              <p className="mt-3 text-sm text-text-secondary">Nothing yet.</p>
+            ) : (
+              <ul className="mt-3 space-y-2 text-sm">
+                {activity.map((a, i) => (
+                  <li key={i} className="flex gap-3">
+                    <span className="w-28 shrink-0 text-xs text-text-muted">{new Date(a.at).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}</span>
+                    <span className={a.action === 'github.blocked' ? 'text-error' : 'text-text-secondary'}>{activityText(a)}</span>
+                  </li>
+                ))}
+              </ul>
+            )}
+            <button className="btn-ghost mt-4" onClick={() => setActivity(null)}>Close</button>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
 
-function BuildCard({ build: b, onReply, onStop, onReport }: {
+function BuildCard({ build: b, onReply, onStop, onReport, onActivity }: {
   build: Build;
   onReply: (r: Record<string, unknown>) => void;
   onStop: () => void;
   onReport: (md: string) => void;
+  onActivity: () => void;
 }) {
   const [answer, setAnswer] = useState('');
   const o = b.output ?? {};
@@ -223,10 +305,12 @@ function BuildCard({ build: b, onReply, onStop, onReport }: {
           ))}
         </div>
       )}
+      {o.usage && o.usage.calls > 0 && <p className="mt-2 text-xs text-text-muted">{usageText(o.usage)}</p>}
       {b.state === 'completed' && o.summary && <p className="mt-2 line-clamp-6 text-sm text-text-secondary">{o.summary}</p>}
       <div className="mt-2 flex flex-wrap gap-3 text-sm">
         {o.pull_request?.url && <a className="flex items-center gap-1 text-accent-text" href={o.pull_request.url} target="_blank" rel="noreferrer"><GitPullRequest size={15} aria-hidden />Pull request</a>}
         {o.report && <button className="text-accent-text" onClick={() => onReport(o.report!)}>Report</button>}
+        <button className="text-text-secondary" onClick={onActivity}>Activity</button>
         <a className="flex items-center gap-1 text-text-secondary" href={`https://github.com/${o.repo ?? b.title.split(' · ')[0]}`} target="_blank" rel="noreferrer"><ExternalLink size={14} aria-hidden />Open on GitHub</a>
         {!['completed', 'failed', 'cancelled'].includes(b.state) && <button className="text-error" onClick={onStop}>Stop</button>}
       </div>

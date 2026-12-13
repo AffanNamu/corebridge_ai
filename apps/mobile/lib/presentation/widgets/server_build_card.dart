@@ -24,6 +24,63 @@ class BuildCommit {
   const BuildCommit(this.sha, this.url, this.message);
 }
 
+/// Model use of a build so far (every model call of every round, retries included).
+class BuildUsage {
+  final int calls;
+  final int tokens;
+  final double costUsd;
+  const BuildUsage({required this.calls, required this.tokens, required this.costUsd});
+
+  String get text {
+    final t = tokens >= 1000000
+        ? '${(tokens / 1000000).toStringAsFixed(1)}M'
+        : tokens >= 1000
+            ? '${(tokens / 1000).round()}k'
+            : '$tokens';
+    final cost = costUsd <= 0 ? '' : ' · about \$${costUsd < 0.01 ? costUsd.toStringAsFixed(4) : costUsd.toStringAsFixed(2)}';
+    return 'Model use: $calls call${calls == 1 ? '' : 's'} · $t tokens$cost';
+  }
+}
+
+/// One entry of the audit log (aro_audit_list): who did what, when.
+class BuildActivity {
+  final DateTime? at;
+  final String actor;
+  final String action;
+  final String? target;
+  final Map<String, dynamic> detail;
+  const BuildActivity({this.at, required this.actor, required this.action, this.target, this.detail = const {}});
+
+  factory BuildActivity.fromMap(Map<String, dynamic> m) => BuildActivity(
+        at: DateTime.tryParse('${m['at'] ?? ''}')?.toLocal(),
+        actor: '${m['actor'] ?? 'system'}',
+        action: '${m['action'] ?? ''}',
+        target: m['target'] as String?,
+        detail: m['detail'] is Map ? Map<String, dynamic>.from(m['detail'] as Map) : const {},
+      );
+
+  /// In plain words.
+  String get text => switch (action) {
+        'build.started' => 'You started the build on ${target ?? 'the repository'}',
+        'secret.stored' => 'Your GitHub key was stored, encrypted for this build only',
+        'secret.used' => 'ARO used your GitHub key (round ${detail['round'] ?? '?'})',
+        'secret.deleted' => 'Your GitHub key was deleted',
+        'build.waiting' => target == null ? 'ARO waited for you' : 'ARO waited for you: $target',
+        'build.answered' => 'You answered: ${detail['answer'] ?? ''}',
+        'build.approved' => target == null ? 'You approved what ARO asked' : 'You approved: $target',
+        'build.declined' => target == null ? 'You declined what ARO asked' : 'You declined: $target',
+        'build.recovered' => 'ARO picked up where a cut-off round left off',
+        'github.commit' => 'ARO committed "${detail['message'] ?? ''}" to ${target ?? ''}',
+        'github.pull_request' => 'ARO opened a pull request',
+        'github.blocked' => 'ARO was stopped from doing this on GitHub: ${detail['why'] ?? target ?? ''}',
+        'github.stopped' => 'A GitHub change was not made because the build had stopped',
+        'build.finished' => 'The build finished',
+        'build.failed' => 'The build stopped with work left',
+        'job.cancelled' => 'You stopped the build',
+        _ => action,
+      };
+}
+
 /// A background build (the code.project job), read from the job's live output (aro-jobs/code_engine.ts).
 class ServerBuild {
   final AroJob job;
@@ -36,6 +93,7 @@ class ServerBuild {
   final BuildWaiting? waiting;
   final String? summary;
   final String? report;
+  final BuildUsage? usage;
 
   const ServerBuild({
     required this.job,
@@ -48,6 +106,7 @@ class ServerBuild {
     this.waiting,
     this.summary,
     this.report,
+    this.usage,
   });
 
   factory ServerBuild.fromJob(AroJob job) {
@@ -55,6 +114,7 @@ class ServerBuild {
     final plan = o['plan'] is Map ? Map<String, dynamic>.from(o['plan'] as Map) : null;
     final w = o['waiting'] is Map ? Map<String, dynamic>.from(o['waiting'] as Map) : null;
     final pr = o['pull_request'] is Map ? Map<String, dynamic>.from(o['pull_request'] as Map) : null;
+    final u = o['usage'] is Map ? Map<String, dynamic>.from(o['usage'] as Map) : null;
     return ServerBuild(
       job: job,
       repo: o['repo'] as String? ?? job.title.split(' · ').first,
@@ -84,6 +144,13 @@ class ServerBuild {
             ),
       summary: o['summary'] as String?,
       report: o['report'] as String?,
+      usage: u == null || (u['calls'] as num? ?? 0) == 0
+          ? null
+          : BuildUsage(
+              calls: (u['calls'] as num).toInt(),
+              tokens: ((u['input_tokens'] as num? ?? 0) + (u['output_tokens'] as num? ?? 0)).toInt(),
+              costUsd: (u['cost_usd'] as num? ?? 0).toDouble(),
+            ),
     );
   }
 
@@ -110,7 +177,10 @@ class ServerBuildCard extends StatefulWidget {
   final Future<void> Function(Map<String, dynamic> reply) onReply;
   final VoidCallback onCancel;
   final Future<void> Function(String url) onOpen;
-  const ServerBuildCard({super.key, required this.build, required this.onReply, required this.onCancel, required this.onOpen});
+
+  /// The build's audit log (newest first).
+  final Future<List<BuildActivity>> Function()? onActivity;
+  const ServerBuildCard({super.key, required this.build, required this.onReply, required this.onCancel, required this.onOpen, this.onActivity});
 
   @override
   State<ServerBuildCard> createState() => _ServerBuildCardState();
@@ -146,6 +216,44 @@ class _ServerBuildCardState extends State<ServerBuildCard> {
             controller: scroll,
             padding: const EdgeInsets.all(16),
             child: MarkdownBody(data: report, selectable: true),
+          ),
+        ),
+      );
+
+  void _showActivity(Future<List<BuildActivity>> Function() load) => showModalBottomSheet<void>(
+        context: context,
+        isScrollControlled: true,
+        builder: (ctx) => DraggableScrollableSheet(
+          expand: false,
+          initialChildSize: 0.7,
+          builder: (ctx, scroll) => FutureBuilder<List<BuildActivity>>(
+            future: load(),
+            builder: (ctx, snap) {
+              if (snap.hasError) return Padding(padding: const EdgeInsets.all(16), child: Text("Couldn't load the activity: ${snap.error}"));
+              if (!snap.hasData) return const Center(child: CircularProgressIndicator());
+              final items = snap.data!;
+              return ListView(controller: scroll, padding: const EdgeInsets.all(16), children: [
+                const Text('Activity', style: TextStyle(fontWeight: FontWeight.w600, fontSize: 16)),
+                const SizedBox(height: 4),
+                Text('Everything important this build did, newest first. Your key itself is never shown or logged.',
+                    style: TextStyle(color: AppColors.textMuted, fontSize: 12)),
+                const SizedBox(height: 8),
+                if (items.isEmpty) Text('Nothing yet.', style: TextStyle(color: AppColors.textSecondary)),
+                for (final a in items)
+                  ListTile(
+                    key: ValueKey('activity-${a.action}'),
+                    dense: true,
+                    contentPadding: EdgeInsets.zero,
+                    leading: Icon(
+                      switch (a.actor) { 'user' => Icons.person_outline_rounded, 'aro' => Icons.smart_toy_outlined, _ => Icons.lock_outline_rounded },
+                      size: 18,
+                      color: a.action == 'github.blocked' ? AppColors.error : AppColors.textMuted,
+                    ),
+                    title: Text(a.text, style: const TextStyle(fontSize: 13)),
+                    subtitle: a.at == null ? null : Text(DateFormat.MMMd().add_jms().format(a.at!), style: const TextStyle(fontSize: 11)),
+                  ),
+              ]);
+            },
           ),
         ),
       );
@@ -279,6 +387,10 @@ class _ServerBuildCardState extends State<ServerBuildCard> {
                 ),
               ),
           ],
+          if (b.usage != null)
+            Padding(
+                padding: const EdgeInsets.only(top: 6),
+                child: Text(b.usage!.text, key: const ValueKey('build-usage'), style: TextStyle(color: AppColors.textMuted, fontSize: 12))),
           if (job.state == JobState.completed && b.summary != null)
             Padding(
                 padding: const EdgeInsets.only(top: 8),
@@ -292,6 +404,8 @@ class _ServerBuildCardState extends State<ServerBuildCard> {
                   label: const Text('Pull request')),
             if (b.report != null)
               TextButton(key: const ValueKey('build-report'), onPressed: () => _showReport(b.report!), child: const Text('Report')),
+            if (widget.onActivity != null)
+              TextButton(key: const ValueKey('build-activity'), onPressed: () => _showActivity(widget.onActivity!), child: const Text('Activity')),
             TextButton(onPressed: () => widget.onOpen('https://github.com/${b.repo}'), child: const Text('Open on GitHub')),
             if (b.canCancel) TextButton(onPressed: widget.onCancel, child: Text('Stop', style: TextStyle(color: AppColors.error))),
           ]),

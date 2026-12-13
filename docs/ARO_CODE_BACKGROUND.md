@@ -34,6 +34,9 @@ A background build needs the user's GitHub token while they are away. It is hand
 - The sealed value is stored in `aro_job_secrets`, a table with row-level security on and no access for app users.
 - It is deleted by the database as soon as the build is done, failed or stopped, and when the account is deleted.
 
+How builds stay reliable and safe (retries, recovery, repeat-safe requests, limits, the GitHub guard, the audit log,
+key rotation): docs/RELIABILITY_AND_SECURITY.md.
+
 Without `ARO_SECRETS_KEY` the server refuses background builds ("Background builds aren't set up on the server
 yet.") instead of storing anything.
 
@@ -58,7 +61,9 @@ fails and says why. Commits already pushed stay on GitHub.
 
 ## Job API
 
-- `job_submit { engine: "code.project", input: { repo: {owner, name}, message, new_project?, base_branch? }, github_token }`
+- `job_submit { engine: "code.project", input: { repo: {owner, name}, message, new_project?, base_branch? }, github_token, request_id? }`
+  (the same `request_id` again returns the first build with `replayed: true`)
+- `audit_list { job_id?, limit? }` for the build's activity log.
 - `job_reply { id, reply: { choice } }` for a question, `{ approve: true | false }` for an approval.
 - `job_list { engine: "code.project" }`, `job_get { id }`, `job_cancel { id }`.
 

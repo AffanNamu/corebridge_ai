@@ -1,6 +1,8 @@
 // Encrypts small secrets (a user's GitHub token for a background build) before they are stored.
 // AES-256-GCM with a random 96-bit nonce. The key is the Supabase secret ARO_SECRETS_KEY (32 bytes, base64).
 // `context` (the job id) is bound in as additional data, so a sealed value only opens for the job it was made for.
+// Rotation: set the new key as ARO_SECRETS_KEY and the old one as ARO_SECRETS_KEY_PREVIOUS. Values sealed with the old
+// key still open (openAny) and are sealed again with the new one when used; remove the old key after the longest build.
 
 const VERSION = 'v1';
 
@@ -14,9 +16,9 @@ function unb64(text: string): Uint8Array {
   return Uint8Array.from(atob(text), (c) => c.charCodeAt(0));
 }
 
-/** The key from ARO_SECRETS_KEY, or null when it is missing or not 32 bytes. */
-export async function secretKey(env: (name: string) => string | undefined): Promise<CryptoKey | null> {
-  const raw = env('ARO_SECRETS_KEY')?.trim();
+/** The key from ARO_SECRETS_KEY (or another secret), or null when it is missing or not 32 bytes. */
+export async function secretKey(env: (name: string) => string | undefined, name = 'ARO_SECRETS_KEY'): Promise<CryptoKey | null> {
+  const raw = env(name)?.trim();
   if (!raw) return null;
   let bytes: Uint8Array;
   try {
@@ -52,4 +54,14 @@ export async function open(key: CryptoKey, sealed: string, context: string): Pro
   } catch {
     return null;
   }
+}
+
+/** Opens with the current key, else the previous one (during a rotation). `rotated` says the previous key was needed. */
+export async function openAny(env: (name: string) => string | undefined, sealed: string, context: string): Promise<{ plain: string; rotated: boolean } | null> {
+  const current = await secretKey(env);
+  const plain = current ? await open(current, sealed, context) : null;
+  if (plain !== null) return { plain, rotated: false };
+  const previous = await secretKey(env, 'ARO_SECRETS_KEY_PREVIOUS');
+  const old = previous ? await open(previous, sealed, context) : null;
+  return old === null ? null : { plain: old, rotated: true };
 }
