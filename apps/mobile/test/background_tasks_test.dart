@@ -1,4 +1,7 @@
 import 'package:corebridge_mobile/core/di/providers.dart';
+import 'package:corebridge_mobile/core/network/jobs_client.dart';
+import 'package:corebridge_mobile/domain/entities/aro_job.dart';
+import 'package:corebridge_mobile/presentation/widgets/server_build_card.dart';
 import 'package:corebridge_mobile/core/theme/app_theme.dart';
 import 'package:corebridge_mobile/data/remote/github/github_api.dart';
 import 'package:corebridge_mobile/domain/entities/aro_background_task.dart';
@@ -9,13 +12,25 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 // Replies exactly as integrations/github-action/lib.js renders them.
-const doneReply = '**ARO** · ✅ Done\n\nFixed the cart badge.\n\n**Commits** (on `aro/fix`):\n- [`abc1234`](https://x/c) Fix (1 file)\n\n**Pull request:** #8\n\n<details><summary>What ARO did</summary>\n\n- Reading.\n\n</details>\n\n<sub>ARO AI · reply `@aro …` to follow up</sub>\n<!-- aro-session:11111111-1111-1111-1111-111111111111 -->';
-const questionReply = '**ARO** · ❓ ARO has a question\n\nWhich colour should the badge be?\n\n**Which colour?**\n\n1. Blue _(recommended)_\n2. Red — brand colour\n\nReply with `@aro <your answer>` to continue.\n\n<sub>ARO AI · reply `@aro …` to follow up</sub>';
+const doneReply =
+    '**ARO** · ✅ Done\n\nFixed the cart badge.\n\n**Commits** (on `aro/fix`):\n- [`abc1234`](https://x/c) Fix (1 file)\n\n**Pull request:** #8\n\n<details><summary>What ARO did</summary>\n\n- Reading.\n\n</details>\n\n<sub>ARO AI · reply `@aro …` to follow up</sub>\n<!-- aro-session:11111111-1111-1111-1111-111111111111 -->';
+const questionReply =
+    '**ARO** · ❓ ARO has a question\n\nWhich colour should the badge be?\n\n**Which colour?**\n\n1. Blue _(recommended)_\n2. Red — brand colour\n\nReply with `@aro <your answer>` to continue.\n\n<sub>ARO AI · reply `@aro …` to follow up</sub>';
 
 Map<String, dynamic> issue(int n, String title, {String created = '2026-12-01T10:00:00Z', String state = 'open'}) =>
     {'number': n, 'title': title, 'html_url': 'https://github.com/acme/app/issues/$n', 'created_at': created, 'state': state};
-Map<String, dynamic> bot(String body, [String at = '2026-12-01T10:05:00Z']) => {'user': {'type': 'Bot'}, 'body': body, 'created_at': at, 'updated_at': at};
-Map<String, dynamic> me(String body, String at) => {'user': {'type': 'User'}, 'body': body, 'created_at': at, 'updated_at': at};
+Map<String, dynamic> bot(String body, [String at = '2026-12-01T10:05:00Z']) => {
+      'user': {'type': 'Bot'},
+      'body': body,
+      'created_at': at,
+      'updated_at': at
+    };
+Map<String, dynamic> me(String body, String at) => {
+      'user': {'type': 'User'},
+      'body': body,
+      'created_at': at,
+      'updated_at': at
+    };
 
 class FakeGitHub extends GitHubApi {
   bool hasWorkflow = true;
@@ -34,7 +49,8 @@ class FakeGitHub extends GitHubApi {
   }
 
   @override
-  Future<List<Map<String, dynamic>>> listIssues(String token, String owner, String repo, {required String creator, int perPage = 50}) async => List.of(issues);
+  Future<List<Map<String, dynamic>>> listIssues(String token, String owner, String repo, {required String creator, int perPage = 50}) async =>
+      List.of(issues);
   @override
   Future<List<Map<String, dynamic>>> issueComments(String token, String owner, String repo, int number) async => comments[number] ?? [];
   @override
@@ -49,7 +65,170 @@ class FakeGitHub extends GitHubApi {
   Future<void> addComment(String token, String owner, String repo, int number, String body) async => replies.add('#$number $body');
 }
 
+/// The aro-jobs function, in memory: background builds (code.project).
+class FakeJobs extends JobsClient {
+  FakeJobs() : super('http://fake');
+  final jobs = <Map<String, dynamic>>[];
+  final submitted = <Map<String, dynamic>>[];
+  final replies = <String>[];
+
+  @override
+  Future<List<AroJob>> listJobs({String? conversationId, bool activeOnly = false, int limit = 50, String? engine}) async =>
+      jobs.where((j) => engine == null || j['engine'] == engine).map(AroJob.fromMap).toList();
+
+  @override
+  Future<AroPlan> submitBuild({
+    required String owner,
+    required String name,
+    required String message,
+    required String githubToken,
+    bool newProject = false,
+    String? baseBranch,
+  }) async {
+    submitted.add({'repo': '$owner/$name', 'message': message, 'token': githubToken, 'new_project': newProject});
+    final job = {'id': 'j${jobs.length + 1}', 'engine': 'code.project', 'title': '$owner/$name · $message', 'state': 'queued', 'stage': 'Queued'};
+    jobs.insert(0, job);
+    return AroPlan.fromMap({
+      'id': 'p1',
+      'title': 'Build',
+      'state': 'approved',
+      'jobs': [job]
+    });
+  }
+
+  @override
+  Future<AroJob> replyJob(String id, Map<String, dynamic> reply) async {
+    replies.add('$id ${reply.entries.map((e) => '${e.key}=${e.value}').join(',')}');
+    final job = jobs.firstWhere((j) => j['id'] == id)..['state'] = 'queued';
+    return AroJob.fromMap(job);
+  }
+}
+
+Map<String, dynamic> buildJob(String id, String state, Map<String, dynamic> output, {String? error}) => {
+      'id': id,
+      'engine': 'code.project',
+      'title': 'acme/app · Build a shop',
+      'state': state,
+      'stage': 'Step 2 of 3: Product page',
+      'progress': 0.4,
+      'output': output,
+      if (error != null) 'error_message': error,
+      'created_at': '2026-12-01T10:00:00Z',
+    };
+
+const plan = {
+  'goal': 'A small shop',
+  'steps': [
+    {'title': 'Write README.md and PLAN.md', 'status': 'done'},
+    {'title': 'Product page', 'status': 'in_progress'},
+    {'title': 'Checkout', 'status': 'pending'},
+  ],
+};
+
+/// Lets taps, futures and sheets finish while a spinner keeps animating (pumpAndSettle would wait forever).
+Future<void> settle(WidgetTester tester) async {
+  for (var i = 0; i < 10; i++) {
+    await tester.pump(const Duration(milliseconds: 100));
+  }
+}
+
 void main() {
+  test('a background build reads its live output', () {
+    final b = ServerBuild.fromJob(AroJob.fromMap(buildJob('j1', 'waiting_for_user_approval', {
+      'repo': 'acme/app',
+      'plan': plan,
+      'commits': [
+        {'sha': 'abcdef1234', 'url': 'https://github.com/acme/app/commit/abcdef1', 'message': 'Add README and plan\n\nDetails'},
+      ],
+      'waiting': {
+        'kind': 'question',
+        'id': 'q1',
+        'text': 'Which payment provider?',
+        'options': [
+          {'label': 'Stripe'},
+          {'label': 'Paystack'}
+        ],
+        'recommended': 0
+      },
+    })));
+    expect(b.isWaiting, isTrue);
+    expect(b.label, 'Waiting for you');
+    expect(b.stepsDone, 1);
+    expect(b.commits.single.message, 'Add README and plan');
+    expect(b.waiting!.options, ['Stripe', 'Paystack']);
+    // A failed build says so, and nothing is waiting.
+    final failed =
+        ServerBuild.fromJob(AroJob.fromMap(buildJob('j2', 'failed', {'repo': 'acme/app'}, error: 'The GitHub key for this build is gone.')));
+    expect((failed.label, failed.isWaiting, failed.canCancel), ('Failed', false, false));
+  });
+
+  testWidgets("background builds on ARO's servers: start one, answer, approve", (tester) async {
+    tester.view.physicalSize = const Size(900, 2600);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final jobs = FakeJobs();
+    jobs.jobs.addAll([
+      buildJob('j1', 'waiting_for_user_approval', {
+        'repo': 'acme/app',
+        'plan': plan,
+        'waiting': {
+          'kind': 'question',
+          'id': 'q1',
+          'text': 'Which payment provider?',
+          'options': [
+            {'label': 'Stripe'},
+            {'label': 'Paystack'}
+          ],
+          'recommended': 0
+        },
+      }),
+      buildJob('j2', 'waiting_for_user_approval', {
+        'repo': 'acme/app',
+        'waiting': {
+          'kind': 'confirm',
+          'id': 'c1',
+          'text': 'Delete the old checkout folder',
+          'details': ['checkout/old.js']
+        },
+      }),
+      buildJob('j3', 'completed',
+          {'repo': 'acme/app', 'plan': plan, 'report': '# Build report: acme/app\n\n**Status: finished.**', 'summary': 'Built the shop.'}),
+      buildJob('j4', 'running', {'repo': 'other/repo'}),
+    ]);
+    const repo = GitHubRepo(owner: 'acme', name: 'app', defaultBranch: 'main', isPrivate: true, canPush: true);
+    await tester.pumpWidget(ProviderScope(
+      overrides: [gitHubApiProvider.overrideWithValue(FakeGitHub()), jobsClientProvider.overrideWithValue(jobs)],
+      child: MaterialApp(theme: AppTheme.dark(), home: const BackgroundTasksScreen(repo: repo, token: 'ghp_x', login: 'dev')),
+    ));
+    await tester.pumpAndSettle();
+    expect(find.text('Which payment provider?'), findsOneWidget);
+    expect(find.text('Stripe (recommended)'), findsOneWidget);
+    expect(find.text('Waiting for you'), findsNWidgets(2));
+    expect(find.text('Done'), findsOneWidget);
+    expect(find.text('Plan: 1 of 3 steps done'), findsNWidgets(2));
+    expect(find.byKey(const ValueKey('build-j4')), findsNothing, reason: 'another repository is not shown');
+
+    await tester.tap(find.text('Paystack'));
+    await settle(tester);
+    await tester.tap(find.byKey(const ValueKey('build-approve')));
+    await settle(tester);
+    expect(jobs.replies, ['j1 choice=Paystack', 'j2 approve=true']);
+
+    await tester.tap(find.byKey(const ValueKey('build-report')));
+    await settle(tester);
+    expect(find.textContaining('Build report: acme/app'), findsOneWidget);
+    await tester.tapAt(const Offset(10, 10));
+    await settle(tester);
+
+    await tester.enterText(find.byKey(const ValueKey('build-task')), 'Add a wishlist');
+    await tester.tap(find.byKey(const ValueKey('build-start')));
+    await settle(tester);
+    expect(jobs.submitted.single, {'repo': 'acme/app', 'message': 'Add a wishlist', 'token': 'ghp_x', 'new_project': false});
+    expect(find.text('Add a wishlist'), findsOneWidget, reason: 'the new build is listed');
+    expect(find.text('Queued'), findsNWidgets(3), reason: 'the two answered builds and the new one');
+    await tester.pumpWidget(const SizedBox()); // stop the 10-second refresh timer
+  });
+
   test('parses ARO replies: done with a pull request, and a question with options', () {
     final done = AroBackgroundTask.parseReply(doneReply);
     expect(done.state, BackgroundTaskState.done);
@@ -68,7 +247,8 @@ void main() {
     final now = DateTime.parse('2026-12-01T10:03:00Z');
     expect(AroBackgroundTask.fromIssue(issue(1, 'Not ours'), const []), isNull);
     expect(AroBackgroundTask.fromIssue(issue(1, '[ARO] Fix it'), const [], now: now)!.state, BackgroundTaskState.queued);
-    expect(AroBackgroundTask.fromIssue(issue(1, '[ARO] Fix it'), const [], now: now.add(const Duration(minutes: 10)))!.state, BackgroundTaskState.stalled);
+    expect(AroBackgroundTask.fromIssue(issue(1, '[ARO] Fix it'), const [], now: now.add(const Duration(minutes: 10)))!.state,
+        BackgroundTaskState.stalled);
     final done = AroBackgroundTask.fromIssue(issue(1, '[ARO] Fix it'), [bot(doneReply)])!;
     expect((done.title, done.state, done.pullRequest), ('Fix it', BackgroundTaskState.done, 8));
     // The user answered after ARO's question: queued again.
@@ -90,7 +270,8 @@ void main() {
     const repo = GitHubRepo(owner: 'acme', name: 'app', defaultBranch: 'main', isPrivate: true, canPush: true);
     await tester.pumpWidget(ProviderScope(
       overrides: [gitHubApiProvider.overrideWithValue(gh)],
-      child: MaterialApp(theme: AppTheme.dark(), home: const BackgroundTasksScreen(repo: repo, token: 'ghp_x', login: 'dev')),
+      child: MaterialApp(
+          theme: AppTheme.dark(), home: const BackgroundTasksScreen(repo: repo, token: 'ghp_x', login: 'dev', initialPlace: RunPlace.runner)),
     ));
     await tester.pumpAndSettle();
     expect(find.text('Fix the cart badge'), findsOneWidget);
@@ -120,7 +301,8 @@ void main() {
     const repo = GitHubRepo(owner: 'acme', name: 'app', defaultBranch: 'main', isPrivate: true, canPush: true);
     await tester.pumpWidget(ProviderScope(
       overrides: [gitHubApiProvider.overrideWithValue(gh)],
-      child: MaterialApp(theme: AppTheme.dark(), home: const BackgroundTasksScreen(repo: repo, token: 'ghp_x', login: 'dev')),
+      child: MaterialApp(
+          theme: AppTheme.dark(), home: const BackgroundTasksScreen(repo: repo, token: 'ghp_x', login: 'dev', initialPlace: RunPlace.runner)),
     ));
     await tester.pumpAndSettle();
     expect(find.text('Run in background'), findsNothing);

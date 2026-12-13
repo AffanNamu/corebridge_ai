@@ -441,7 +441,7 @@ export function benchModels(env: Env = (name) => Deno.env.get(name)): JobEngine 
 
       const progress = (i: number) => ({ progress: Math.min(0.99, i / s.items.length), stage: `Task ${Math.min(i + 1, s.items.length)} of ${s.items.length}` });
       const left = ctx.timeLeft();
-      if (left < 40_000) return { kind: 'continue', step: 'run', stepState: s, state: 'running', ...progress(s.i) };
+      if (left < 40_000) return { kind: 'continue', step: 'run', stepState: s, state: 'running', ...progress(s.i), yield: true };
 
       const item = s.items[s.i];
       const c = candidates[item.c];

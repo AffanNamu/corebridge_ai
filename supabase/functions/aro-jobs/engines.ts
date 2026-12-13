@@ -3,6 +3,7 @@
 // says what to do next. Everything a later step needs goes in stepState, which
 // is saved between steps, so a job resumes where it stopped after a restart.
 
+import type { Db } from '../_shared/db.ts';
 import { completeText } from '../_shared/llm/complete.ts';
 import { chatWithTools, type ToolDefinition } from '../_shared/llm/tool_chat.ts';
 import type { Endpoint } from '../_shared/llm/types.ts';
@@ -16,6 +17,7 @@ import { animationBlender } from './animation_engine.ts';
 import { showcaseFilm } from './showcase_engine.ts';
 import { type Model3dDeps, model3dFromImage } from './model3d_engine.ts';
 import { benchModels } from './bench_engine.ts';
+import { codeProject } from './code_engine.ts';
 
 export type JobState = 'planning' | 'running' | 'processing' | 'reviewing';
 
@@ -55,6 +57,10 @@ export interface JobContext {
   model3d?: Model3dDeps;
   /** Milliseconds this invocation may still spend. */
   timeLeft(): number;
+  /** The jobs database (engines that read server-only data, e.g. a background build's sealed GitHub token). */
+  db?: Db;
+  /** Server settings (Supabase secrets). */
+  env?: (name: string) => string | undefined;
   /** A GPU service could not run a job (no worker could start): pause it and alert the owner (_shared/gpu_status.ts). */
   onOutage?(service: string, reason: string, detail: Record<string, unknown>): Promise<void>;
   /** Records a model call's usage. */
@@ -77,11 +83,17 @@ export interface AssetOut {
   };
 }
 
+/**
+ * What a step asks for next. `output` (optional) is what the job shows while it runs; it is replaced by the final
+ * output when the job completes, and kept when it fails. `yield` hands the job back to be picked up by a later
+ * invocation (not enough time left here). `wait` pauses the job until the user answers (aro_job_reply).
+ */
 export type StepResult =
-  | { kind: 'continue'; step: string; stepState: Record<string, any>; state?: JobState; stage: string; progress: number }
+  | { kind: 'continue'; step: string; stepState: Record<string, any>; state?: JobState; stage: string; progress: number; output?: Record<string, unknown>; yield?: boolean }
+  | { kind: 'wait'; step: string; stepState: Record<string, any>; stage: string; progress: number; output?: Record<string, unknown> }
   | { kind: 'done'; output: Record<string, unknown>; asset?: AssetOut }
-  | { kind: 'retry'; message: string }
-  | { kind: 'fail'; message: string };
+  | { kind: 'retry'; message: string; output?: Record<string, unknown> }
+  | { kind: 'fail'; message: string; output?: Record<string, unknown> };
 
 export interface JobEngine {
   id: string;
@@ -361,4 +373,6 @@ export const LIVE_ENGINES: Record<string, JobEngine> = {
   [model3dFromImage.id]: model3dFromImage,
   // Admin only (aro-jobs/handler.ts): the model test bench.
   'bench.models': benchModels(),
+  // ARO Code background builds (the GitHub token is sealed separately by aro-jobs/handler.ts).
+  'code.project': codeProject(),
 };

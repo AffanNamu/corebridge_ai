@@ -58,10 +58,12 @@ class JobsClient {
       ((await call('engines'))['engines'] as List? ?? const []).map((e) => Map<String, dynamic>.from(e as Map)).toList();
 
   Future<AroPlan> getPlan(String planId) async => _plan(await call('plan_get', {'plan_id': planId}));
-  Future<AroPlan> approvePlan(String planId) async => _plan(await call('plan_approve', {'plan_id': planId, if (deviceCountry() != null) 'country': deviceCountry()}));
+  Future<AroPlan> approvePlan(String planId) async =>
+      _plan(await call('plan_approve', {'plan_id': planId, if (deviceCountry() != null) 'country': deviceCountry()}));
   Future<AroPlan> cancelPlan(String planId) async => _plan(await call('plan_cancel', {'plan_id': planId}));
 
-  Future<AroPlan> submit({required String engine, required Map<String, dynamic> input, String? title, String? projectId, String? conversationId}) async =>
+  Future<AroPlan> submit(
+          {required String engine, required Map<String, dynamic> input, String? title, String? projectId, String? conversationId}) async =>
       _plan(await call('job_submit', {
         if (deviceCountry() != null) 'country': deviceCountry(),
         'engine': engine,
@@ -87,12 +89,45 @@ class JobsClient {
   Future<AroPlan> remakeVideo(String assetId, String aspect, {String? conversationId}) async =>
       _plan(await call('video_remake', {'asset_id': assetId, 'aspect': aspect, if (conversationId != null) 'conversation_id': conversationId}));
 
-  Future<List<AroJob>> listJobs({String? conversationId, bool activeOnly = false, int limit = 50}) async =>
-      ((await call('job_list', {if (conversationId != null) 'conversation_id': conversationId, if (activeOnly) 'active': true, 'limit': limit}))['jobs'] as List? ?? const [])
-          .map((e) => AroJob.fromMap(Map<String, dynamic>.from(e as Map)))
-          .toList();
+  Future<List<AroJob>> listJobs({String? conversationId, bool activeOnly = false, int limit = 50, String? engine}) async => ((await call('job_list', {
+            if (conversationId != null) 'conversation_id': conversationId,
+            if (activeOnly) 'active': true,
+            'limit': limit,
+            if (engine != null) 'engine': engine,
+          }))['jobs'] as List? ??
+          const [])
+      .map((e) => AroJob.fromMap(Map<String, dynamic>.from(e as Map)))
+      .toList();
 
   Future<AroJob> cancelJob(String id) async => AroJob.fromMap(Map<String, dynamic>.from((await call('job_cancel', {'id': id}))['job'] as Map));
+
+  /// ARO Code builds the project on ARO's servers (docs/ARO_CODE_BACKGROUND.md). The GitHub token goes separately:
+  /// the server keeps it encrypted for this build only and deletes it when the build ends.
+  Future<AroPlan> submitBuild({
+    required String owner,
+    required String name,
+    required String message,
+    required String githubToken,
+    bool newProject = false,
+    String? baseBranch,
+  }) async {
+    final firstLine = message.trim().split('\n').first;
+    return _plan(await call('job_submit', {
+      'engine': 'code.project',
+      'title': '$owner/$name · ${firstLine.length > 120 ? '${firstLine.substring(0, 119)}…' : firstLine}',
+      'input': {
+        'repo': {'owner': owner, 'name': name},
+        'message': message.trim(),
+        if (newProject) 'new_project': true,
+        if (baseBranch != null && baseBranch.isNotEmpty) 'base_branch': baseBranch,
+      },
+      'github_token': githubToken,
+    }));
+  }
+
+  /// Answers a job that waits for the user: {approve: bool} for an approval, {choice: '…'} for a question.
+  Future<AroJob> replyJob(String id, Map<String, dynamic> reply) async =>
+      AroJob.fromMap(Map<String, dynamic>.from((await call('job_reply', {'id': id, 'reply': reply}))['job'] as Map));
 }
 
 /// The device's region (ISO country code), sent so engines with territory limits (ARO 3D) can say so up front.

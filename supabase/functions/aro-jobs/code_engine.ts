@@ -1,0 +1,376 @@
+// ARO Code background builds (docs/ARO_CODE_BACKGROUND.md): the same ARO Code agent the app talks to, run on the
+// server one round at a time, so a project keeps being built after the app is closed.
+//
+// - The user's GitHub token never goes into the job (the job's input and output are shown to the user and kept):
+//   aro-jobs seals it (AES-GCM, _shared/secret_box.ts) into aro_job_secrets, which only the server can read and
+//   which is deleted as soon as the job ends.
+// - Each step runs one agent round and saves the agent's state, so a restart picks up where it stopped.
+// - When the agent asks a question or wants approval, the job waits for the user (aro_job_wait); their answer
+//   (aro_job_reply) is sent back to the agent on the next round. Nothing is approved on the user's behalf.
+// - When the agent finishes a round but its plan still has steps left, it is told to carry on, up to a limit.
+// - The job's live output (plan, commits, pull request, question) is what the app shows. The final report says
+//   plainly what was done and what wasn't.
+
+import { readSseData } from '../_shared/http.ts';
+import type { Endpoint } from '../_shared/llm/types.ts';
+import { open, secretKey } from '../_shared/secret_box.ts';
+import { handleRequest } from '../aro-agent/handler.ts';
+import type { JobContext, JobEngine, JobInput, StepResult } from './engines.ts';
+
+export const CODE_ENGINE_ID = 'code.project';
+
+type Env = (name: string) => string | undefined;
+
+/** Agent rounds one build may use (each is up to ~2 minutes of work). */
+export const MAX_ROUNDS = 60;
+/** Times the agent is told to carry on with its plan after saying it is done. */
+const MAX_NUDGES = 15;
+/** Rounds in a row that may end in an error before the build stops. */
+const MAX_ERRORS_IN_A_ROW = 3;
+/** Don't start a round with less time than this left in the invocation. */
+const MIN_ROUND_MS = 45_000;
+const CONTINUE_MESSAGE =
+  'Continue with the next unfinished step of your plan. Keep the plan up to date as steps finish. When every step is done, ' +
+  'give a short summary of what you built, how to run it, and anything left for the user to do.';
+const REPO = /^[A-Za-z0-9_.-]{1,100}$/;
+const BRANCH = /^(?!\/|.*\/\/|.*\.\.|.*\/$)[A-Za-z0-9._\/-]{1,200}$/;
+
+export interface Waiting {
+  kind: 'question' | 'confirm';
+  id: string;
+  /** The question, or what the agent wants to do. */
+  text: string;
+  options?: { label: string; description?: string }[];
+  recommended?: number;
+  details?: string[];
+  tool?: string;
+  plan_approval?: boolean;
+}
+
+interface Commit {
+  sha: string;
+  url: string;
+  message: string;
+  branch?: string;
+}
+
+export interface CodeState {
+  agent?: unknown;
+  round: number;
+  nudges: number;
+  errorsInARow: number;
+  /** A new instruction for the next round (the carry-on message). */
+  next?: string;
+  waiting?: Waiting;
+  /** The user's answer (set by aro_job_reply). */
+  reply?: { approve?: boolean; choice?: string; note?: string };
+  commits: Commit[];
+  plan?: { goal: string; steps: { title: string; status: string }[] };
+  pullRequest?: { number: number; url: string };
+  workBranch?: string;
+  /** The agent's last message. */
+  summary?: string;
+  notices: string[];
+  errors: string[];
+}
+
+export interface CodeEngineOptions {
+  env?: Env;
+  /** Fixed model endpoints (tests); production uses the user's ARO plan, like the app. */
+  endpoints?: Endpoint[];
+}
+
+const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
+
+function fresh(): CodeState {
+  return { round: 0, nudges: 0, errorsInARow: 0, commits: [], notices: [], errors: [] };
+}
+
+function stepsLeft(s: CodeState): number {
+  return (s.plan?.steps ?? []).filter((x) => x.status === 'pending' || x.status === 'in_progress').length;
+}
+
+function progressOf(s: CodeState): number {
+  const steps = s.plan?.steps ?? [];
+  if (!steps.length) return Math.min(0.1, 0.02 * s.round);
+  const done = steps.filter((x) => x.status === 'done' || x.status === 'skipped').length;
+  return Math.min(0.95, 0.05 + 0.9 * (done / steps.length));
+}
+
+function stageOf(s: CodeState): string {
+  const current = s.plan?.steps.find((x) => x.status === 'in_progress') ?? s.plan?.steps.find((x) => x.status === 'pending');
+  if (current) {
+    const n = s.plan!.steps.indexOf(current) + 1;
+    return clip(`Step ${n} of ${s.plan!.steps.length}: ${current.title}`, 200);
+  }
+  return s.round ? 'Working on your repository' : 'Reading your repository';
+}
+
+/** What the app shows while the build runs (and keeps when it fails). Never holds the token. */
+function liveOutput(input: Record<string, any>, s: CodeState, status: string): Record<string, unknown> {
+  const repo = `${input.repo.owner}/${input.repo.name}`;
+  return {
+    status,
+    repo,
+    repo_url: `https://github.com/${repo}`,
+    branch: s.workBranch ?? null,
+    plan: s.plan ?? null,
+    commits: s.commits.slice(-30),
+    pull_request: s.pullRequest ?? null,
+    waiting: s.waiting ?? null,
+    summary: s.summary ?? null,
+    rounds: s.round,
+    notices: s.notices.slice(-5),
+  };
+}
+
+export function reportMarkdown(input: Record<string, any>, s: CodeState, finished: boolean): string {
+  const repo = `${input.repo.owner}/${input.repo.name}`;
+  const steps = s.plan?.steps ?? [];
+  const done = steps.filter((x) => x.status === 'done').length;
+  const lines = [
+    `# Build report: ${repo}`,
+    '',
+    !finished
+      ? '**Status: not finished.** See what is left below.'
+      : steps.length
+      ? '**Status: finished.** ARO says every step of its plan is done.'
+      : '**Status: finished.** ARO answered without making a plan.',
+    '',
+    `- Repository: https://github.com/${repo}`,
+    ...(s.workBranch ? [`- Branch: \`${s.workBranch}\``] : []),
+    ...(s.pullRequest ? [`- Pull request: ${s.pullRequest.url}`] : []),
+    `- Commits: ${s.commits.length}`,
+    `- Work rounds: ${s.round}`,
+    '',
+    '## What you asked',
+    '',
+    clip(String(input.message), 2000),
+    '',
+  ];
+  if (steps.length) {
+    lines.push('## Plan', '', ...(s.plan?.goal ? [s.plan.goal, ''] : []));
+    for (const step of steps) {
+      const mark = step.status === 'done' ? 'x' : ' ';
+      const note = step.status === 'skipped' ? ' (skipped)' : step.status === 'in_progress' ? ' (in progress)' : '';
+      lines.push(`- [${mark}] ${step.title}${note}`);
+    }
+    lines.push('', `${done} of ${steps.length} steps done.`, '');
+  }
+  if (s.commits.length) {
+    lines.push('## Commits', '', ...s.commits.map((c) => `- [\`${c.sha.slice(0, 7)}\`](${c.url}) ${c.message.split('\n')[0]}`), '');
+  } else {
+    lines.push('## Commits', '', 'No commits were pushed.', '');
+  }
+  if (s.summary) lines.push("## ARO's summary", '', s.summary, '');
+  if (s.errors.length) lines.push('## Problems on the way', '', ...s.errors.slice(-5).map((e) => `- ${e}`), '');
+  lines.push(
+    '## Check it yourself',
+    '',
+    'ARO pushed its work to GitHub; it did not deploy or publish anything. Read the changes, run the tests, and merge when you are happy.',
+  );
+  return lines.join('\n') + '\n';
+}
+
+/** Turns the agent's SSE stream into updates on `s`. Returns the round's final status. */
+async function readRound(res: Response, s: CodeState): Promise<string> {
+  let status = 'error';
+  for await (const payload of readSseData(res.body!)) {
+    if (payload === '[DONE]') continue;
+    let e: any;
+    try {
+      e = JSON.parse(payload);
+    } catch {
+      continue;
+    }
+    switch (e.type) {
+      case 'text':
+        if (typeof e.text === 'string' && e.text.trim()) s.summary = clip(e.text.trim(), 4000);
+        break;
+      case 'error':
+        s.errors.push(clip(String(e.message ?? 'error'), 300));
+        break;
+      case 'status':
+        if (typeof e.text === 'string' && /was empty|instead|can't|cannot/i.test(e.text)) s.notices.push(clip(e.text, 300));
+        break;
+      case 'commit':
+        if (typeof e.sha === 'string' && !s.commits.some((c) => c.sha === e.sha)) {
+          s.commits.push({ sha: e.sha, url: String(e.url ?? ''), message: clip(String(e.message ?? ''), 300), branch: e.branch });
+        }
+        if (typeof e.branch === 'string') s.workBranch = e.branch;
+        break;
+      case 'plan':
+        if (e.plan?.steps) s.plan = { goal: String(e.plan.goal ?? ''), steps: e.plan.steps.map((x: any) => ({ title: String(x.title), status: String(x.status) })) };
+        break;
+      case 'confirm':
+        s.waiting = {
+          kind: 'confirm', id: String(e.id), text: clip(String(e.summary ?? 'ARO wants to go ahead.'), 1000), tool: e.tool,
+          details: Array.isArray(e.details) ? e.details.slice(0, 20).map((d: unknown) => clip(String(d), 500)) : [],
+        };
+        break;
+      case 'question':
+        s.waiting = {
+          kind: 'question', id: String(e.id), text: clip(String(e.question ?? ''), 1000),
+          options: Array.isArray(e.options)
+            ? e.options.slice(0, 6).map((o: any) => typeof o === 'string' ? { label: clip(o, 200) } : { label: clip(String(o?.label ?? ''), 200), ...(o?.description ? { description: clip(String(o.description), 400) } : {}) })
+            : [],
+          recommended: typeof e.recommended === 'number' ? e.recommended : undefined,
+          ...(e.kind === 'plan_approval' ? { plan_approval: true } : {}),
+        };
+        break;
+      case 'state':
+        s.agent = e.state;
+        if (typeof e.state?.workBranch === 'string' && e.state.branchCreated) s.workBranch = e.state.workBranch;
+        if (e.state?.pullRequest?.url) s.pullRequest = { number: Number(e.state.pullRequest.number), url: String(e.state.pullRequest.url) };
+        if (e.state?.plan?.steps) {
+          s.plan = { goal: String(e.state.plan.goal ?? ''), steps: e.state.plan.steps.map((x: any) => ({ title: String(x.title), status: String(x.status) })) };
+        }
+        break;
+      case 'done':
+        status = String(e.status ?? 'error');
+        break;
+    }
+  }
+  return status;
+}
+
+export function codeProject(opts: CodeEngineOptions = {}): JobEngine {
+  return {
+    id: CODE_ENGINE_ID,
+    firstStep: 'round',
+    aroModel: 'aro-code',
+    validate(input) {
+      if (!input.repo || !REPO.test(String(input.repo.owner ?? '')) || !REPO.test(String(input.repo.name ?? ''))) return 'Pick a repository.';
+      if (typeof input.message !== 'string' || input.message.trim().length < 3) return 'Say what ARO should build.';
+      if (input.message.length > 12_000) return 'The instruction is too long (12,000 characters at most).';
+      if (input.base_branch !== undefined && (typeof input.base_branch !== 'string' || !BRANCH.test(input.base_branch))) return 'That branch name is not valid.';
+      if (input.new_project !== undefined && typeof input.new_project !== 'boolean') return 'new_project must be true or false.';
+      // Keys never go in a job's input (it is kept and shown): aro-jobs takes the GitHub token separately.
+      const keys = Object.keys(input);
+      if (keys.some((k) => /token|key|secret|password/i.test(k))) return 'Send the GitHub token as github_token, not inside the input.';
+      if (keys.some((k) => !['repo', 'message', 'base_branch', 'new_project'].includes(k))) return 'Unknown field in the input.';
+      return null;
+    },
+    async step(job: JobInput, ctx: JobContext): Promise<StepResult> {
+      const env = opts.env ?? ctx.env ?? ((name: string) => Deno.env.get(name));
+      const s: CodeState = { ...fresh(), ...(job.stepState ?? {}) };
+      const input = job.input;
+      const status = (text: string) => liveOutput(input, s, text);
+      const go = (text = 'running'): StepResult => ({
+        kind: 'continue', step: 'round', stepState: s as unknown as Record<string, any>, state: 'running', stage: stageOf(s), progress: progressOf(s),
+        output: status(text),
+      });
+      const stop = (why: string): StepResult => ({ kind: 'fail', message: why, output: status('failed') });
+
+      // The token: sealed for this job only, gone once it ends.
+      const key = await secretKey(env);
+      if (!key) return { kind: 'fail', message: "Background builds aren't set up on the server yet." };
+      if (!ctx.db) return { kind: 'fail', message: "Background builds aren't set up on the server yet." };
+      const sealed = await ctx.db.rpc<string | null>('aro_job_secret_get', { p_job: job.id });
+      // Missing right after submit means aro-jobs is still saving it: try again shortly.
+      if (!sealed) return s.round === 0 && job.attempt < 3 ? { kind: 'retry', message: 'Getting ready.' } : stop('The GitHub key for this build is gone. Start the build again.');
+      const token = await open(key, sealed, job.id);
+      if (!token) return stop("The GitHub key for this build can't be read. Start the build again.");
+
+      if (s.waiting && !s.reply) {
+        return { kind: 'wait', step: 'round', stepState: s as unknown as Record<string, any>, stage: 'Waiting for your answer', progress: progressOf(s), output: status('waiting') };
+      }
+      // Not enough time left in this invocation for a round: hand the job back (an answer stays saved).
+      if (ctx.timeLeft() < MIN_ROUND_MS) return { ...go(), yield: true } as StepResult;
+      if (s.round >= MAX_ROUNDS) {
+        return stop(`Stopped after ${MAX_ROUNDS} work rounds with ${stepsLeft(s)} plan steps left. The work so far is on GitHub${s.workBranch ? ` (branch ${s.workBranch})` : ''}.`);
+      }
+
+      // The user's answer to the question or approval this job was waiting for.
+      let confirm: Record<string, unknown> | undefined;
+      let answer: Record<string, unknown> | undefined;
+      if (s.waiting && s.reply) {
+        const reply = s.reply;
+        if (s.waiting.kind === 'confirm') {
+          confirm = { id: s.waiting.id, approve: reply.approve === true, ...(reply.note ? { note: reply.note } : {}) };
+        } else {
+          answer = { id: s.waiting.id, choice: String(reply.choice ?? reply.note ?? '').trim() || 'Go with your recommendation.' };
+        }
+        s.waiting = undefined;
+        s.reply = undefined;
+      }
+
+      const first = s.round === 0;
+      const message = first ? String(input.message).trim() : s.next;
+      const body: Record<string, unknown> = {
+        provider: 'aro',
+        githubToken: token,
+        repo: { owner: input.repo.owner, name: input.repo.name },
+        pushMode: 'branch',
+        ...(first && input.base_branch ? { baseBranch: input.base_branch } : {}),
+        ...(first && input.new_project === true ? { newProject: true } : {}),
+        ...(message ? { message } : { continue: true }),
+        ...(!first && message ? { carryOn: true } : {}),
+        ...(s.agent ? { state: s.agent } : {}),
+        ...(confirm ? { confirm, continue: true } : {}),
+        ...(answer ? { answer, continue: true } : {}),
+      };
+      s.next = undefined;
+      const budget = Math.max(30_000, Math.min(110_000, ctx.timeLeft() - 20_000));
+      const res = await handleRequest(
+        new Request('http://jobs/aro-agent', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }),
+        {
+          verify: () => Promise.resolve({ uid: job.userId }),
+          env: (name) => (name === 'AGENT_TIME_BUDGET_MS' ? String(budget) : env(name)),
+          db: ctx.db,
+          storage: ctx.storage ?? null,
+          fetchImpl: ctx.fetchImpl,
+          ...(opts.endpoints ? { endpoints: opts.endpoints } : {}),
+        },
+      );
+      s.round++;
+
+      if (!res.ok || !res.body) {
+        const err = await res.json().catch(() => ({}));
+        const why = clip(String(err.error ?? `ARO Code answered ${res.status}`), 300);
+        // Busy, out of today's allowance or the model is starting: try again later. Anything else won't fix itself.
+        if ([429, 502, 503, 504].includes(res.status)) {
+          s.round--;
+          return { kind: 'retry', message: why };
+        }
+        return stop(why);
+      }
+
+      const result = await readRound(res, s);
+      switch (result) {
+        case 'awaiting_confirmation':
+        case 'awaiting_input':
+          if (!s.waiting) return stop('ARO asked for something but the question was lost. Start the build again.');
+          s.errorsInARow = 0;
+          return { kind: 'wait', step: 'round', stepState: s as unknown as Record<string, any>, stage: clip(`Waiting for you: ${s.waiting.text}`, 200), progress: progressOf(s), output: status('waiting') };
+        case 'paused':
+          s.errorsInARow = 0;
+          return go();
+        case 'completed': {
+          s.errorsInARow = 0;
+          if (stepsLeft(s) > 0 && s.nudges < MAX_NUDGES) {
+            s.nudges++;
+            s.next = CONTINUE_MESSAGE;
+            return go();
+          }
+          const finished = stepsLeft(s) === 0;
+          const report = reportMarkdown(input, s, finished);
+          if (!finished) {
+            return stop(`ARO stopped with ${stepsLeft(s)} plan steps left. The work so far is on GitHub${s.workBranch ? ` (branch ${s.workBranch})` : ''}.`);
+          }
+          return {
+            kind: 'done',
+            output: { ...status('completed'), report },
+            asset: { kind: 'text', title: clip(`Build report: ${input.repo.owner}/${input.repo.name}`, 200), version: { text: report, mime: 'text/markdown' } },
+          };
+        }
+        default: {
+          s.errorsInARow++;
+          if (s.errorsInARow >= MAX_ERRORS_IN_A_ROW) return stop(s.errors.at(-1) ?? 'ARO Code kept failing.');
+          // The agent saved its state before the error: carry on from it.
+          return go();
+        }
+      }
+    },
+  };
+}

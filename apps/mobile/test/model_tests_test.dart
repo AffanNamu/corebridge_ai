@@ -13,7 +13,7 @@ class _FakeJobs extends JobsClient {
   _FakeJobs(this.jobs) : super('https://example.invalid');
 
   @override
-  Future<List<AroJob>> listJobs({String? conversationId, bool activeOnly = false, int limit = 50}) async => jobs;
+  Future<List<AroJob>> listJobs({String? conversationId, bool activeOnly = false, int limit = 50, String? engine}) async => jobs;
 
   @override
   Future<AroPlan> submit(

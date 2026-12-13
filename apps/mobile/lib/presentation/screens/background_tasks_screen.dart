@@ -11,18 +11,28 @@ import '../../core/theme/app_theme.dart';
 import '../../data/remote/github/github_api.dart';
 import '../../domain/entities/aro_background_task.dart';
 import '../../domain/entities/github_repo.dart';
+import '../widgets/server_build_card.dart';
 import 'aro_github_screen.dart' show aroWorkflowYaml;
 
-/// Background tasks: ARO Code tasks that run on the repository's own GitHub runner (the @aro action),
-/// several at once, each on its own branch, while the app is closed. Each task is a GitHub issue.
+/// Where background work runs.
+enum RunPlace { server, runner }
+
+/// Background work on a repository, while the app is closed:
+/// - on ARO's servers (docs/ARO_CODE_BACKGROUND.md): nothing to set up; ARO keeps the GitHub token encrypted for the
+///   build and works through its plan, stopping to ask when it needs you;
+/// - on the repository's own GitHub runner (the @aro action), several at once; each task is a GitHub issue.
 class BackgroundTasksScreen extends ConsumerStatefulWidget {
   final GitHubRepo repo;
 
   /// For tests: the GitHub token and login (default: the user's saved GitHub connection).
   final String? token;
   final String? login;
+  final RunPlace initialPlace;
 
-  const BackgroundTasksScreen({super.key, required this.repo, this.token, this.login});
+  /// Start a new project from scratch (a repository ARO just created): README.md and PLAN.md first.
+  final bool newProject;
+
+  const BackgroundTasksScreen({super.key, required this.repo, this.token, this.login, this.initialPlace = RunPlace.server, this.newProject = false});
 
   @override
   ConsumerState<BackgroundTasksScreen> createState() => _BackgroundTasksScreenState();
@@ -41,6 +51,12 @@ class _BackgroundTasksScreenState extends ConsumerState<BackgroundTasksScreen> {
   Timer? _poll;
   final _task = TextEditingController();
 
+  late RunPlace _place = widget.initialPlace;
+  List<ServerBuild>? _builds;
+  Timer? _buildPoll;
+  late bool _fromScratch = widget.newProject;
+  bool _runnerLoaded = false;
+
   GitHubApi get _gh => ref.read(gitHubApiProvider);
   String get _owner => widget.repo.owner;
   String get _name => widget.repo.name;
@@ -54,6 +70,7 @@ class _BackgroundTasksScreenState extends ConsumerState<BackgroundTasksScreen> {
   @override
   void dispose() {
     _poll?.cancel();
+    _buildPoll?.cancel();
     _task.dispose();
     super.dispose();
   }
@@ -69,15 +86,108 @@ class _BackgroundTasksScreenState extends ConsumerState<BackgroundTasksScreen> {
         login = keys?.githubLogin;
       }
       if (token == null || token.isEmpty) return setState(() => _error = 'Connect GitHub first: Code → Connect GitHub.');
-      login ??= await _gh.viewerLogin(token);
       _token = token;
       _login = login;
-      final has = await _gh.fileExists(token, _owner, _name, workflowPath);
+      if (_place == RunPlace.server) {
+        await _refreshBuilds();
+      } else {
+        await _loadRunner();
+      }
+    } catch (e) {
+      if (mounted) setState(() => _error = '$e');
+    }
+  }
+
+  Future<void> _loadRunner() async {
+    if (_runnerLoaded || _token == null) return;
+    _runnerLoaded = true;
+    try {
+      _login ??= await _gh.viewerLogin(_token!);
+      final has = await _gh.fileExists(_token!, _owner, _name, workflowPath);
       if (!mounted) return;
       setState(() => _hasWorkflow = has);
       await _refresh();
     } catch (e) {
       if (mounted) setState(() => _error = '$e');
+    }
+  }
+
+  // ---------------------------------------------------------------- on ARO's servers
+
+  Future<void> _refreshBuilds() async {
+    try {
+      final jobs = await ref.read(jobsClientProvider).listJobs(engine: 'code.project', limit: 30);
+      final mine = jobs.map(ServerBuild.fromJob).where((b) => b.repo.toLowerCase() == '$_owner/$_name'.toLowerCase()).toList();
+      if (!mounted) return;
+      setState(() => (_builds = mine, _error = null));
+      _buildPoll?.cancel();
+      // While a build is working, check every 10 seconds (checking also moves it along on the server).
+      if (mine.any((b) => b.isActive)) _buildPoll = Timer(const Duration(seconds: 10), _refreshBuilds);
+    } catch (e) {
+      if (mounted) setState(() => _error = '$e');
+    }
+  }
+
+  Future<void> _startBuild() async {
+    final text = _task.text.trim();
+    if (text.isEmpty || _token == null) return;
+    setState(() => _sending = true);
+    try {
+      await ref.read(jobsClientProvider).submitBuild(
+            owner: _owner,
+            name: _name,
+            message: text,
+            githubToken: _token!,
+            newProject: _fromScratch,
+            baseBranch: widget.repo.defaultBranch,
+          );
+      _task.clear();
+      _snack('Started. ARO works on it on its servers; you can close the app.');
+      await _refreshBuilds();
+    } catch (e) {
+      _snack("Couldn't start it: ${'$e'.replaceFirst('HttpException: ', '')}");
+    } finally {
+      if (mounted) setState(() => _sending = false);
+    }
+  }
+
+  Future<void> _replyBuild(ServerBuild b, Map<String, dynamic> reply) async {
+    try {
+      await ref.read(jobsClientProvider).replyJob(b.job.id, reply);
+      _snack('Sent. ARO carries on.');
+      await _refreshBuilds();
+    } catch (e) {
+      _snack("Couldn't send it: ${'$e'.replaceFirst('HttpException: ', '')}");
+    }
+  }
+
+  Future<void> _stopBuild(ServerBuild b) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Stop this build?'),
+        content: const Text('ARO stops working on it. Commits it already pushed stay on GitHub.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Keep going')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Stop')),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    try {
+      await ref.read(jobsClientProvider).cancelJob(b.job.id);
+      await _refreshBuilds();
+    } catch (e) {
+      _snack("Couldn't stop it: $e");
+    }
+  }
+
+  void _switchPlace(RunPlace place) {
+    setState(() => _place = place);
+    if (place == RunPlace.runner) {
+      _loadRunner();
+    } else if (_builds == null) {
+      _refreshBuilds();
     }
   }
 
@@ -160,40 +270,112 @@ class _BackgroundTasksScreenState extends ConsumerState<BackgroundTasksScreen> {
     return Scaffold(
       appBar: AppBar(
         title: const Text('Background tasks'),
-        actions: [IconButton(tooltip: 'Refresh', onPressed: _refresh, icon: const Icon(Icons.refresh_rounded))],
+        actions: [
+          IconButton(tooltip: 'Refresh', onPressed: _place == RunPlace.server ? _refreshBuilds : _refresh, icon: const Icon(Icons.refresh_rounded)),
+        ],
       ),
       body: RefreshIndicator(
-        onRefresh: _refresh,
+        onRefresh: _place == RunPlace.server ? _refreshBuilds : _refresh,
         child: ListView(
           padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
           children: [
             Text('$_owner/$_name', style: const TextStyle(fontWeight: FontWeight.w600)),
-            const SizedBox(height: 4),
-            Text(
-              'Tasks here run on your repository\'s own GitHub runner, several at once, each on its own branch. '
-              'They keep going when the app is closed and come back as pull requests.',
-              style: TextStyle(color: AppColors.textSecondary, height: 1.4),
+            const SizedBox(height: 8),
+            SegmentedButton<RunPlace>(
+              segments: const [
+                ButtonSegment(value: RunPlace.server, label: Text("ARO's servers"), icon: Icon(Icons.cloud_outlined)),
+                ButtonSegment(value: RunPlace.runner, label: Text('GitHub runner'), icon: Icon(Icons.play_circle_outline_rounded)),
+              ],
+              selected: {_place},
+              onSelectionChanged: (s) => _switchPlace(s.first),
             ),
-            const SizedBox(height: 12),
-            if (_error != null) Text(_error!, style: TextStyle(color: AppColors.warning)),
-            if (_hasWorkflow == false) _setupCard(),
-            if (_hasWorkflow == true) _composer(),
-            const SizedBox(height: 16),
-            if (tasks == null && _error == null)
-              const Center(child: Padding(padding: EdgeInsets.all(24), child: CircularProgressIndicator()))
-            else if (tasks != null && tasks.isEmpty)
-              Padding(padding: const EdgeInsets.symmetric(vertical: 16), child: Text('No background tasks yet.', style: TextStyle(color: AppColors.textMuted)))
-            else if (tasks != null)
-              for (final t in tasks) _TaskCard(task: t, repo: widget.repo, onReply: (a) => _reply(t, a), onOpen: _open),
+            const SizedBox(height: 8),
+            if (_place == RunPlace.server) ..._serverSection() else ..._runnerSection(tasks),
           ],
         ),
       ),
     );
   }
 
+  List<Widget> _serverSection() {
+    final builds = _builds;
+    final active = builds?.where((b) => b.isActive || b.isWaiting).length ?? 0;
+    return [
+      Text(
+        'ARO works through its plan on its servers and pushes commits to a branch. Nothing to set up. It stops and asks '
+        'when it needs a decision, and tells you plainly what it finished and what it didn\'t. Model use counts against your plan.',
+        style: TextStyle(color: AppColors.textSecondary, height: 1.4),
+      ),
+      const SizedBox(height: 12),
+      if (_error != null) Text(_error!, style: TextStyle(color: AppColors.warning)),
+      TextField(
+        key: const ValueKey('build-task'),
+        controller: _task,
+        minLines: 2,
+        maxLines: 8,
+        decoration: InputDecoration(
+          hintText: _fromScratch
+              ? 'Describe what to build: features, who it\'s for, any tech you want…'
+              : 'Describe the work, e.g. "Add sign-in with email and a profile page"',
+          border: const OutlineInputBorder(),
+        ),
+      ),
+      SwitchListTile(
+        contentPadding: EdgeInsets.zero,
+        value: _fromScratch,
+        onChanged: (v) => setState(() => _fromScratch = v),
+        title: const Text('New project'),
+        subtitle: const Text('ARO writes README.md and PLAN.md first, then builds phase by phase.'),
+      ),
+      Row(children: [
+        FilledButton.icon(
+          key: const ValueKey('build-start'),
+          onPressed: _sending || _token == null || active >= maxActive ? null : _startBuild,
+          icon: const Icon(Icons.rocket_launch_outlined),
+          label: Text(_sending ? 'Starting…' : 'Build in background'),
+        ),
+        const SizedBox(width: 12),
+        if (active >= maxActive)
+          Expanded(child: Text('$maxActive builds are going. Wait for one to finish.', style: TextStyle(color: AppColors.textMuted, fontSize: 13))),
+      ]),
+      const SizedBox(height: 16),
+      if (builds == null && _error == null)
+        const Center(child: Padding(padding: EdgeInsets.all(24), child: CircularProgressIndicator()))
+      else if (builds != null && builds.isEmpty)
+        Padding(
+            padding: const EdgeInsets.symmetric(vertical: 16), child: Text('No background builds yet.', style: TextStyle(color: AppColors.textMuted)))
+      else if (builds != null)
+        for (final b in builds) ServerBuildCard(build: b, onReply: (r) => _replyBuild(b, r), onCancel: () => _stopBuild(b), onOpen: _open),
+    ];
+  }
+
+  List<Widget> _runnerSection(List<AroBackgroundTask>? tasks) => [
+        Text(
+          'Tasks here run on your repository\'s own GitHub runner, several at once, each on its own branch. '
+          'They keep going when the app is closed and come back as pull requests.',
+          style: TextStyle(color: AppColors.textSecondary, height: 1.4),
+        ),
+        const SizedBox(height: 12),
+        if (_error != null) Text(_error!, style: TextStyle(color: AppColors.warning)),
+        if (_hasWorkflow == false) _setupCard(),
+        if (_hasWorkflow == true) _composer(),
+        const SizedBox(height: 16),
+        if (tasks == null && _error == null)
+          const Center(child: Padding(padding: EdgeInsets.all(24), child: CircularProgressIndicator()))
+        else if (tasks != null && tasks.isEmpty)
+          Padding(
+              padding: const EdgeInsets.symmetric(vertical: 16),
+              child: Text('No background tasks yet.', style: TextStyle(color: AppColors.textMuted)))
+        else if (tasks != null)
+          for (final t in tasks) _TaskCard(task: t, repo: widget.repo, onReply: (a) => _reply(t, a), onOpen: _open),
+      ];
+
   Widget _setupCard() => Container(
         padding: const EdgeInsets.all(14),
-        decoration: BoxDecoration(color: AppColors.surface, borderRadius: BorderRadius.circular(AppRadii.md), border: Border.all(color: AppColors.warning.withValues(alpha: 0.5))),
+        decoration: BoxDecoration(
+            color: AppColors.surface,
+            borderRadius: BorderRadius.circular(AppRadii.md),
+            border: Border.all(color: AppColors.warning.withValues(alpha: 0.5))),
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           const Text('Set up ARO on GitHub for this repository', style: TextStyle(fontWeight: FontWeight.w600)),
           const SizedBox(height: 6),
@@ -217,7 +399,8 @@ class _BackgroundTasksScreenState extends ConsumerState<BackgroundTasksScreen> {
         controller: _task,
         minLines: 2,
         maxLines: 6,
-        decoration: const InputDecoration(hintText: 'Describe a task, e.g. "Add a dark mode toggle to the settings page"', border: OutlineInputBorder()),
+        decoration:
+            const InputDecoration(hintText: 'Describe a task, e.g. "Add a dark mode toggle to the settings page"', border: OutlineInputBorder()),
       ),
       const SizedBox(height: 8),
       Row(children: [
@@ -277,7 +460,10 @@ class _TaskCardState extends State<_TaskCard> {
         padding: const EdgeInsets.all(12),
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Row(children: [
-            if (t.isActive) const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2)) else Icon(Icons.circle, size: 10, color: color),
+            if (t.isActive)
+              const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2))
+            else
+              Icon(Icons.circle, size: 10, color: color),
             const SizedBox(width: 8),
             Text(t.label, style: TextStyle(color: color, fontWeight: FontWeight.w600, fontSize: 13)),
             const Spacer(),
@@ -285,7 +471,8 @@ class _TaskCardState extends State<_TaskCard> {
           ]),
           const SizedBox(height: 6),
           Text(t.title, style: const TextStyle(fontWeight: FontWeight.w600)),
-          if (t.summary != null) Padding(padding: const EdgeInsets.only(top: 4), child: Text(t.summary!, style: TextStyle(color: AppColors.textSecondary))),
+          if (t.summary != null)
+            Padding(padding: const EdgeInsets.only(top: 4), child: Text(t.summary!, style: TextStyle(color: AppColors.textSecondary))),
           if (t.state == BackgroundTaskState.stalled)
             Padding(
               padding: const EdgeInsets.only(top: 4),
@@ -293,7 +480,8 @@ class _TaskCardState extends State<_TaskCard> {
                   style: TextStyle(color: AppColors.textSecondary)),
             ),
           if (t.state == BackgroundTaskState.question) ...[
-            if (t.question != null) Padding(padding: const EdgeInsets.only(top: 8), child: Text(t.question!, style: const TextStyle(fontWeight: FontWeight.w600))),
+            if (t.question != null)
+              Padding(padding: const EdgeInsets.only(top: 8), child: Text(t.question!, style: const TextStyle(fontWeight: FontWeight.w600))),
             const SizedBox(height: 6),
             Wrap(spacing: 6, runSpacing: 6, children: [for (final o in t.options) ActionChip(label: Text(o), onPressed: () => widget.onReply(o))]),
             const SizedBox(height: 6),
@@ -303,7 +491,9 @@ class _TaskCardState extends State<_TaskCard> {
             ]),
           ],
           if (t.state == BackgroundTaskState.paused)
-            Align(alignment: Alignment.centerLeft, child: TextButton(onPressed: () => widget.onReply('continue'), child: const Text('Let ARO continue'))),
+            Align(
+                alignment: Alignment.centerLeft,
+                child: TextButton(onPressed: () => widget.onReply('continue'), child: const Text('Let ARO continue'))),
           const SizedBox(height: 4),
           Wrap(spacing: 8, children: [
             if (t.pullRequest != null)

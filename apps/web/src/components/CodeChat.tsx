@@ -9,6 +9,7 @@ import { Markdown } from './Markdown';
 import { Spinner, stepIcon } from './WorkSteps';
 import { TOOL_LABELS, toolIconKind } from '@/lib/steps';
 import { RepoPicker } from './RepoPicker';
+import { BackgroundBuilds } from './BackgroundBuilds';
 import { AgentPlanCard, type Plan, planFrom } from './AgentPlanCard';
 import { composeOutgoing, type ImageAttachment, isLongPaste, lineCount, MAX_IMAGES, MAX_MESSAGE_CHARS, PASTED, readAttachment, type TextAttachment } from '@/lib/attachments';
 
@@ -262,6 +263,7 @@ export function CodeChat({ sessionId, repo, onRepoChange, onSaved }: {
                   ? 'ARO reads the code, makes the change, checks it and pushes a branch. It asks before anything risky.'
                   : 'No repository is connected. Pick one at the top to work in your GitHub code, or start here: ARO works with your connected tools.'}
               </p>
+              {activeRepo && !session && <div className="mx-auto mt-6 max-w-xl"><BackgroundBuilds repo={activeRepo} /></div>}
             </div>
           )}
           {steps.map((t, i) => <StepView key={i} step={t} running={running} />)}

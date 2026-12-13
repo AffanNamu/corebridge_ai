@@ -43,14 +43,14 @@ Statuses: **Works** = real, in production. **Partly** = real but limited, or bui
 
 | User asks | Status | What exists, what's missing |
 |---|---|---|
-| Build something from scratch | **Partly** | Creates the repository on the user's GitHub. Writes README.md and PLAN.md first, then builds phase by phase on a branch and opens a pull request. Limits: long builds pause at the time limit and need **Continue**; output quality depends on the model (see "The model ceiling"). |
+| Build something from scratch | **Partly** | Creates the repository on the user's GitHub. Writes README.md and PLAN.md first, then builds phase by phase on a branch and opens a pull request. **Build in the background** keeps going on ARO's servers with the app closed. Limit: output quality depends on the model (see "The model ceiling"). |
 | Continue my project, fix a bug, add a feature, refactor | **Works** | Explores (grep, files, history), plans (approval for large or risky plans), edits, runs tests and builds in a sandbox, opens the app in a browser for screenshots, gets a code review before every commit, pushes a branch, opens a pull request. Diagnoses bugs before fixing them. |
 | Review my repository | **Works** | Review checklist with severity and confidence. Secret scan before every commit. |
 | Update docs, explain my project, write tests | **Works** | Same tools. Spec mode writes a spec and gets approval before building. |
 | Improve performance | **Partly** | Can run benchmarks and profilers in the sandbox. No dedicated profiling tools. |
 | Prepare a release | **Partly** | Runs tests and builds in the sandbox (Node, Go, Flutter). Doesn't produce signed APK/AAB or store uploads. |
 | Compare two repositories | **Not yet** | A session works in one repository. |
-| Long assignments in the background | **Partly** | Progress is saved (checkpoints), runs resume, and a task list (the plan) is kept. **@aro on a GitHub issue** runs fully in the background on GitHub. From the app, a run pauses when its time is up and needs **Continue**. |
+| Long assignments in the background | **Works** | **Build in the background** (docs/ARO_CODE_BACKGROUND.md): ARO works through its plan on its servers, round after round, with the app closed. It stops and waits when it needs an answer or an approval, retries after errors, and ends with a report of what was done and what wasn't. The user's GitHub token is kept encrypted for that build only and deleted when it ends. **@aro on a GitHub issue** runs on the repository's own runner. Missing: push notifications (the app shows the state when opened). |
 | Sensitive actions | **Works** | Asks before pushing to the main branch, deleting files, large commits and opening pull requests. ARO has **no** tool to delete repositories, change visibility or merge, so it can't do those even by mistake. |
 
 ### Creative production
@@ -98,13 +98,11 @@ ARO 1.5 keeps improving through training. Until it catches up, the hosted model 
 
 Each step ships on its own and is tested. Anything that costs money is approved first.
 
-1. **Background project runs for ARO Code.** A build keeps going on the server after the user closes the app. It
-   works through PLAN.md, keeps a task list with done, running, failed and waiting items, sends a notification when
-   it needs a decision or finishes, and survives failures by retrying and resuming. Decision needed: how the server
-   holds the user's GitHub access while they are away (a GitHub App, or the user's token stored encrypted).
+1. ~~**Background project runs for ARO Code.**~~ Built: docs/ARO_CODE_BACKGROUND.md. The user's token is stored
+   encrypted per build. Still to do: push notifications when a build needs a decision or finishes.
 2. **Strong hosted model for ARO Code** (a user step: run the model test, then set three secrets).
-3. **Finished-project report.** The repository link, what was built, test results, what remains and next steps,
-   generated from the plan and the commits.
+3. **Finished-project report.** Background builds already end with one (repository, branch, pull request, plan with
+   ticks, commits, ARO's summary, problems). Still to do: test results in the report, and the same report for chat runs.
 4. **Turn on Blender video and showcase** after one paid live test, and cloud Blender for users without a computer.
 5. **Image Studio** (FLUX.1-schnell, scale-to-zero): generate, edit, inpaint and background removal.
 6. **Office files:** Word, Excel and PowerPoint export for documents and research.

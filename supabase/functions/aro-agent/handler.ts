@@ -10,6 +10,7 @@
 //     repo: { owner, name }, baseBranch?, pushMode?: 'branch' | 'direct',
 //     message?: string,                  // the user's instruction
 //     continue?: boolean,                // resume a paused run
+//     carryOn?: boolean,                 // message only says "carry on with the plan" (background builds): plan stays valid
 //     state?: AgentState                 // returned by the previous response
 //   }
 //
@@ -446,6 +447,7 @@ export async function handleRequest(req: Request, deps: AgentDeps): Promise<Resp
           decision,
           answer,
           userMessage: message || undefined,
+          carryOn: body.carryOn === true && !!agentState.plan,
           userImages: images.length ? images : undefined,
           lessons,
           skills,
@@ -508,6 +510,8 @@ interface RunOptions {
   answer?: Answer;
   /** A new message from the user (added after any pending confirmation is resolved). */
   userMessage?: string;
+  /** userMessage only says to carry on with the current plan (background builds): the plan stays valid. */
+  carryOn?: boolean;
   /** Pictures attached to userMessage (only models that read images get them; never stored). */
   userImages?: UserImage[];
   /** Saves the state (Postgres) after each step. */
@@ -586,7 +590,7 @@ export async function runAgent(
   const addUserMessage = (text: string) => {
     const images = options.userImages;
     state.transcript.push(images?.length ? { role: 'user', text, images } : { role: 'user', text });
-    if (state.plan) state.planStale = true;
+    if (state.plan && !options.carryOn) state.planStale = true;
   };
   let tokens = 0, step = 0, repeats = 0, invalidStreak = 0, planRefusals = 0;
   let shownExperts = '';

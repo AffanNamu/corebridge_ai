@@ -22,7 +22,7 @@ export interface RunnerDeps {
   now?: () => number;
 }
 
-export type RunOutcome = 'none' | 'completed' | 'failed' | 'retry' | 'yielded' | 'lost';
+export type RunOutcome = 'none' | 'completed' | 'failed' | 'retry' | 'yielded' | 'waiting' | 'lost';
 
 interface Claimed {
   id: string;
@@ -55,7 +55,13 @@ export async function runJob(deps: RunnerDeps, jobId: string | null = null): Pro
     await deps.db.rpc('aro_job_fail', { p_job: job.id, p_token: token, p_message: 'This kind of job is not available right now.', p_retry: false });
     return 'failed';
   }
-  const ctx = deps.context({ id: job.id, userId: job.user_id, engine: job.engine }, timeLeft);
+  let ctx: JobContext;
+  try {
+    ctx = deps.context({ id: job.id, userId: job.user_id, engine: job.engine }, timeLeft);
+  } catch (err) {
+    const out = await deps.db.rpc<{ job?: { state: string } }>('aro_job_fail', { p_job: job.id, p_token: token, p_message: friendly(err), p_retry: true });
+    return out?.job?.state === 'queued' ? 'retry' : 'failed';
+  }
   let step = job.step || engine.firstStep;
   let stepState = job.step_state ?? {};
 
@@ -77,12 +83,26 @@ export async function runJob(deps: RunnerDeps, jobId: string | null = null): Pro
       case 'continue': {
         const ok = await deps.db.rpc<boolean>('aro_job_progress', {
           p_job: job.id, p_token: token, p_lease_seconds: LEASE_SECONDS,
-          p_patch: { step: result.step, step_state: result.stepState, stage: result.stage, progress: result.progress, ...(result.state ? { state: result.state } : {}) },
+          p_patch: {
+            step: result.step, step_state: result.stepState, stage: result.stage, progress: result.progress,
+            ...(result.state ? { state: result.state } : {}), ...(result.output ? { output: result.output } : {}),
+          },
         });
         if (!ok) return 'lost'; // cancelled, or another runner took over
+        if (result.yield) {
+          await deps.db.rpc('aro_job_yield', { p_job: job.id, p_token: token });
+          return 'yielded';
+        }
         step = result.step;
         stepState = result.stepState;
         continue;
+      }
+      case 'wait': {
+        const ok = await deps.db.rpc<boolean>('aro_job_wait', {
+          p_job: job.id, p_token: token,
+          p_patch: { step: result.step, step_state: result.stepState, stage: result.stage, progress: result.progress, ...(result.output ? { output: result.output } : {}) },
+        });
+        return ok ? 'waiting' : 'lost';
       }
       case 'done': {
         const out = await deps.db.rpc<{ error?: string }>('aro_job_complete', {
@@ -92,6 +112,10 @@ export async function runJob(deps: RunnerDeps, jobId: string | null = null): Pro
       }
       case 'retry':
       case 'fail': {
+        // What the job got done before it stopped stays visible.
+        if (result.output) {
+          await deps.db.rpc('aro_job_progress', { p_job: job.id, p_token: token, p_lease_seconds: LEASE_SECONDS, p_patch: { output: result.output } });
+        }
         const out = await deps.db.rpc<{ job?: { state: string } }>('aro_job_fail', {
           p_job: job.id, p_token: token, p_message: result.message, p_retry: result.kind === 'retry',
         });

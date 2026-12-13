@@ -5,7 +5,9 @@
 //   plan_get      { plan_id }                  → { plan }     (also nudges its jobs forward)
 //   plan_approve  { plan_id }                  → { plan }     (reserves credits, starts the jobs)
 //   plan_cancel   { plan_id }                  → { plan }
-//   job_submit    { engine, title?, input, project_id?, conversation_id? }  → { plan }  (started at once)
+//   job_submit    { engine, title?, input, project_id?, conversation_id?, github_token? }  → { plan }  (started at once;
+//                 github_token only for code.project: sealed with ARO_SECRETS_KEY, never stored in the job)
+//   job_reply     { id, reply: { approve?, choice?, note? } }  → { job }  (answers a job waiting for you)
 //   job_list      { conversation_id?, active?, limit? }  → { jobs }
 //   job_get       { id }                       → { job }      (with its events)
 //   job_cancel    { id }                       → { job }
@@ -21,7 +23,8 @@
 // plan_approve until the user has accepted the current version (_shared/terms.ts).
 //
 // POST { action: "tick" } with header x-aro-tick-token (the scheduler, every minute):
-//   fails jobs past their deadline, then runs what is waiting  → { expired, ran }
+//   fails jobs past their deadline, cancels jobs left waiting for an answer 14 days, then runs what is waiting
+//   → { expired, ran }
 //
 // Jobs run inside this function, after the response, step by step with a
 // lease (see runner.ts). Watching a plan (plan_get) or the tick moves them on.
@@ -35,6 +38,8 @@ import type { VerifiedUser } from '../_shared/firebase-auth.ts';
 import { CORS_HEADERS, errorResponse, jsonResponse } from '../_shared/http.ts';
 import { type JobContext, type JobEngine, LIVE_ENGINES } from './engines.ts';
 import { BENCH_ENGINE_ID } from './bench_engine.ts';
+import { CODE_ENGINE_ID } from './code_engine.ts';
+import { seal, secretKey } from '../_shared/secret_box.ts';
 import { runJobs } from './runner.ts';
 import { remakeJob } from './video_engine.ts';
 import { model3dFromEnv } from './model3d_engine.ts';
@@ -72,6 +77,15 @@ const DEFAULT_WORKER_WALL_MS = 150_000;
 const ACTIVE = new Set(['queued', 'planning', 'running', 'processing', 'reviewing']);
 
 class BadRequest extends Error {}
+
+/** ARO's endpoints for an engine, or none when ARO isn't reachable (engines that need it then fail with a clear message). */
+function aroEndpointsOrNone(engine: JobEngine | undefined, env: (name: string) => string | undefined) {
+  try {
+    return aroEndpoints('text', engine?.aroModel ?? 'aro-1.5', env);
+  } catch {
+    return [];
+  }
+}
 
 function result(out: any, status404 = ['Plan not found.', 'Job not found.']): Response {
   if (out && typeof out === 'object' && 'error' in out) return errorResponse(String(out.error), status404.includes(out.error) ? 404 : 400);
@@ -112,13 +126,15 @@ export async function handleRequest(req: Request, deps: JobsDeps): Promise<Respo
     context: (job: { id: string; userId: string; engine: string }, timeLeft: () => number): JobContext => {
       const engine = engines[job.engine];
       return {
-        endpoints: deps.endpointsFor ? deps.endpointsFor(engine) : aroEndpoints('text', engine?.aroModel ?? 'aro-1.5', env),
+        endpoints: deps.endpointsFor ? deps.endpointsFor(engine) : aroEndpointsOrNone(engine, env),
         web: { env, fetchImpl: deps.fetchImpl },
         fetchImpl: deps.fetchImpl,
         sandbox: env('SANDBOX_URL')?.trim() && sandboxConfigured(env) ? { env, fetchImpl: deps.fetchImpl } : undefined,
         storage: deps.storage !== undefined ? deps.storage ?? undefined : storageFromEnv(env, deps.fetchImpl) ?? undefined,
         model3d: model3dDeps,
         timeLeft,
+        db,
+        env,
         onOutage: (service, reason, detail) => pauseService(db, env, deps.fetchImpl ?? fetch, service, reason, detail),
         onUsage: (u) => {
           logUsage(db, {
@@ -141,6 +157,7 @@ export async function handleRequest(req: Request, deps: JobsDeps): Promise<Respo
     const token = req.headers.get('x-aro-tick-token') ?? '';
     if (!(await db.rpc<boolean>('aro_jobs_tick_ok', { p_token: token }))) return errorResponse('Unauthorized', 401);
     const expired = await db.rpc<number>('aro_jobs_expire', {});
+    await db.rpc<number>('aro_jobs_expire_waiting', {}).catch((e) => console.error('expire waiting failed:', e));
     const ids = (await db.rpc<string[]>('aro_jobs_runnable', { p_limit: 5 })) ?? [];
     // The scheduler doesn't wait for the answer: run in the background and reply at once.
     if (deps.background) {
@@ -226,6 +243,13 @@ export async function handleRequest(req: Request, deps: JobsDeps): Promise<Respo
         const busy = await gpuProblem([engine.id]);
         if (busy) return busy;
         if (body.project_id) uuid(body.project_id, 'project id');
+        // A background build works with the user's GitHub token: sealed for this one job, never in its input.
+        const githubToken = typeof body.github_token === 'string' ? body.github_token.trim() : '';
+        const secretsKey = engine.id === CODE_ENGINE_ID ? await secretKey(env) : null;
+        if (engine.id === CODE_ENGINE_ID) {
+          if (!secretsKey) return errorResponse("Background builds aren't set up on the server yet.", 503);
+          if (!githubToken || githubToken.length > 400 || /\s/.test(githubToken)) throw new BadRequest('Connect GitHub first: Settings → GitHub.');
+        }
         const limits = await gate(db, uid, true, isAdmin(uid, env));
         if (!limits.allowed) return errorResponse('Too many requests right now. Try again in a minute.', 429);
         const title = typeof body.title === 'string' && body.title.trim() ? body.title.trim().slice(0, 200) : undefined;
@@ -237,8 +261,29 @@ export async function handleRequest(req: Request, deps: JobsDeps): Promise<Respo
           },
           p_approve: true,
         });
+        if (secretsKey && out?.plan) {
+          const jobId = String(out.plan.jobs?.[0]?.id ?? '');
+          const saved = jobId && await db.rpc<boolean>('aro_job_secret_put', { p_user: uid, p_job: jobId, p_sealed: await seal(secretsKey, githubToken, jobId) });
+          if (!saved) {
+            if (jobId) await db.rpc('aro_job_cancel', { p_user: uid, p_job: jobId }).catch(() => {});
+            return errorResponse("Couldn't start the background build. Try again.", 500);
+          }
+        }
         if (out?.plan) kick(out.plan.jobs ?? []);
         return result(out);
+      }
+      case 'job_reply': {
+        const id = uuid(body.id, 'job id');
+        const r = body.reply && typeof body.reply === 'object' && !Array.isArray(body.reply) ? body.reply : null;
+        if (!r) throw new BadRequest('Send your answer as reply.');
+        const reply: Record<string, unknown> = {};
+        if (typeof r.approve === 'boolean') reply.approve = r.approve;
+        if (typeof r.choice === 'string' && r.choice.trim()) reply.choice = r.choice.trim().slice(0, 2000);
+        if (typeof r.note === 'string' && r.note.trim()) reply.note = r.note.trim().slice(0, 2000);
+        if (!Object.keys(reply).length) throw new BadRequest('Send your answer as reply.');
+        const out = await db.rpc<any>('aro_job_reply', { p_user: uid, p_job: id, p_reply: reply });
+        if (out?.job) kick([out.job]);
+        return result(out, ['Job not found.']);
       }
       case 'kit_submit': {
         // Release Kit: a new project holds everything it makes.
@@ -308,6 +353,7 @@ export async function handleRequest(req: Request, deps: JobsDeps): Promise<Respo
         if (typeof body.conversation_id === 'string' && body.conversation_id) filter.conversation_id = body.conversation_id;
         if (body.active === true) filter.active = true;
         if (Number.isInteger(body.limit)) filter.limit = body.limit;
+        if (typeof body.engine === 'string' && /^[a-z0-9.]{1,40}$/.test(body.engine)) filter.engine = body.engine;
         const jobs = await db.rpc<any[]>('aro_job_list', { p_user: uid, p_filter: filter });
         kick((jobs ?? []).slice(0, 5));
         return jsonResponse({ jobs });

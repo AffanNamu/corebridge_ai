@@ -20,6 +20,7 @@ import '../widgets/composer_attachments.dart';
 import '../widgets/model_picker_chip.dart';
 import '../widgets/repo_picker.dart';
 import '../widgets/screenshot_strip.dart';
+import 'background_tasks_screen.dart';
 
 /// Works inside one GitHub repo with the ARO coding agent: the user
 /// describes a task, ARO explores the code, edits it and pushes commits.
@@ -211,7 +212,8 @@ class _RepoAgentScreenState extends ConsumerState<RepoAgentScreen> {
     final out = _attachments.take(_input.text);
     _input.clear();
     if (out.text.length > maxAgentMessageChars) {
-      _showError('That message is too long for one task (about ${maxAgentMessageChars ~/ 1000}k characters at most). Attach only the files that matter.');
+      _showError(
+          'That message is too long for one task (about ${maxAgentMessageChars ~/ 1000}k characters at most). Attach only the files that matter.');
       return;
     }
     if (queue) {
@@ -292,10 +294,10 @@ class _RepoAgentScreenState extends ConsumerState<RepoAgentScreen> {
 
     // Connected tool servers (MCP): sent with every request, including approvals and answers.
     final mcp = (await ref.read(mcpServersRepositoryProvider).load(uid).catchError((_) => const <McpServer>[]))
-            .where((s) => s.enabled)
-            .take(3)
-            .map((s) => s.toRequest())
-            .toList();
+        .where((s) => s.enabled)
+        .take(3)
+        .map((s) => s.toRequest())
+        .toList();
     if (!mounted) return;
 
     try {
@@ -398,7 +400,8 @@ class _RepoAgentScreenState extends ConsumerState<RepoAgentScreen> {
                         : 'Review passed with ${issues.length} note${issues.length == 1 ? '' : 's'}',
                 detail: [
                   if (by.isNotEmpty) by,
-                  ...issues.map((i) => '${i['severity'] == 'blocker' ? 'Must fix' : 'Note'}: ${i['file'] != null ? '${i['file']} — ' : ''}${i['problem']}'),
+                  ...issues.map(
+                      (i) => '${i['severity'] == 'blocker' ? 'Must fix' : 'Note'}: ${i['file'] != null ? '${i['file']} — ' : ''}${i['problem']}'),
                 ].join('\n'),
                 ok: !held,
                 at: at,
@@ -521,8 +524,7 @@ class _RepoAgentScreenState extends ConsumerState<RepoAgentScreen> {
     return line.length <= 60 ? line : '${line.substring(0, 60)}…';
   }
 
-  String _friendly(Object e) =>
-      e.toString().replaceFirst('HttpException: ', '').replaceFirst('StateError: ', '').replaceFirst('Exception: ', '');
+  String _friendly(Object e) => e.toString().replaceFirst('HttpException: ', '').replaceFirst('StateError: ', '').replaceFirst('Exception: ', '');
 
   void _showError(String message) {
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
@@ -701,6 +703,20 @@ class _RepoAgentScreenState extends ConsumerState<RepoAgentScreen> {
             style: TextStyle(color: AppColors.textMuted, fontSize: 12),
           ),
         ),
+        Card(
+          color: AppColors.surface,
+          child: ListTile(
+            key: const ValueKey('build-in-background'),
+            leading: Icon(Icons.cloud_outlined, color: AppColors.accentText),
+            title: const Text('Build it in the background'),
+            subtitle:
+                const Text('For big jobs: ARO works through the whole plan on its servers while the app is closed, and asks when it needs you.'),
+            trailing: const Icon(Icons.chevron_right_rounded),
+            onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(
+              builder: (_) => BackgroundTasksScreen(repo: widget.repo, newProject: widget.newProject),
+            )),
+          ),
+        ),
         const SizedBox(height: 12),
         Text('Try:', style: TextStyle(color: AppColors.textMuted)),
         const SizedBox(height: 6),
@@ -763,7 +779,8 @@ class _RepoAgentScreenState extends ConsumerState<RepoAgentScreen> {
                       InputChip(
                         label: ConstrainedBox(
                           constraints: const BoxConstraints(maxWidth: 220),
-                          child: Text('Queued: ${m.typed.isNotEmpty ? m.typed : (m.summary ?? '')}', maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12)),
+                          child: Text('Queued: ${m.typed.isNotEmpty ? m.typed : (m.summary ?? '')}',
+                              maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12)),
                         ),
                         onDeleted: () => setState(() => _queue.removeAt(i)),
                       ),
@@ -933,8 +950,7 @@ class _TimelineTile extends StatelessWidget {
                       Icon(Icons.attach_file_rounded, size: 14, color: AppColors.onAccent.withValues(alpha: 0.85)),
                       const SizedBox(width: 4),
                       Flexible(
-                        child: Text(item.detail!,
-                            style: TextStyle(color: AppColors.onAccent.withValues(alpha: 0.85), fontSize: 12)),
+                        child: Text(item.detail!, style: TextStyle(color: AppColors.onAccent.withValues(alpha: 0.85), fontSize: 12)),
                       ),
                     ],
                   ),
@@ -1036,9 +1052,8 @@ class _TimelineTile extends StatelessWidget {
             dense: true,
             leading: Icon(isPr ? Icons.merge_type_rounded : Icons.commit_rounded, color: AppColors.success),
             title: Text(item.text, style: TextStyle(color: AppColors.textPrimary, fontWeight: FontWeight.w600)),
-            subtitle: item.detail == null
-                ? null
-                : Text(item.detail!, style: TextStyle(color: AppColors.textMuted, fontFamily: 'monospace', fontSize: 12)),
+            subtitle:
+                item.detail == null ? null : Text(item.detail!, style: TextStyle(color: AppColors.textMuted, fontFamily: 'monospace', fontSize: 12)),
             trailing: item.url == null ? null : Icon(Icons.open_in_new_rounded, size: 18, color: AppColors.textMuted),
             onTap: () => _open(item.url),
           ),
@@ -1173,10 +1188,10 @@ class _PlanCard extends StatelessWidget {
 
   // A getter, so the colours follow the theme.
   static Map<String, (IconData, Color)> get _icons => {
-    'done': (Icons.check_circle_rounded, AppColors.success),
-    'in_progress': (Icons.radio_button_checked_rounded, AppColors.accentText),
-    'skipped': (Icons.remove_circle_outline_rounded, AppColors.textMuted),
-  };
+        'done': (Icons.check_circle_rounded, AppColors.success),
+        'in_progress': (Icons.radio_button_checked_rounded, AppColors.accentText),
+        'skipped': (Icons.remove_circle_outline_rounded, AppColors.textMuted),
+      };
 
   @override
   Widget build(BuildContext context) {
@@ -1235,7 +1250,8 @@ class _PlanCard extends StatelessWidget {
                         padding: const EdgeInsets.only(left: 6),
                         child: Text(
                           '${step.risk} risk',
-                          style: TextStyle(color: step.risk == 'high' ? AppColors.error : AppColors.warning, fontSize: 11, fontWeight: FontWeight.w600),
+                          style:
+                              TextStyle(color: step.risk == 'high' ? AppColors.error : AppColors.warning, fontSize: 11, fontWeight: FontWeight.w600),
                         ),
                       ),
                   ],
@@ -1408,8 +1424,7 @@ void _showStep(BuildContext context, AgentTimelineItem item) {
           if (item.input == null && item.output == null)
             Padding(
               padding: const EdgeInsets.only(top: 16),
-              child: Text('Details aren\'t available for this step (older steps keep only a summary).',
-                  style: TextStyle(color: AppColors.textMuted)),
+              child: Text('Details aren\'t available for this step (older steps keep only a summary).', style: TextStyle(color: AppColors.textMuted)),
             ),
         ],
       ),
