@@ -1,6 +1,6 @@
 # ARO Connect: universal service connectivity
 
-Status: design for review. Nothing in this document is built yet, except the parts listed under "What exists" in section 2.
+Status: Phase A is built and live (December 2026); see "Phase A: what was built" in section 12. Everything after Phase A is still design.
 
 ARO Connect is how ARO links to outside services for a user. It builds on the integration layer that already runs GitHub, GitLab, Supabase and Firebase (see [DEVELOPER_PLATFORM_INTEGRATIONS.md](DEVELOPER_PLATFORM_INTEGRATIONS.md), [SERVICE_CONNECTIONS.md](SERVICE_CONNECTIONS.md) and [GITHUB_APP.md](GITHUB_APP.md)). It does not replace that layer, and the GitHub connection keeps working unchanged through every phase below.
 
@@ -273,7 +273,7 @@ Everything a dynamic connector sends is treated as untrusted data.
 | Method | When | How |
 |---|---|---|
 | **OAuth 2 authorization code with PKCE (S256)** | The service supports OAuth | Discover the authorization server: RFC 9728 for MCP, then RFC 8414 or OpenID discovery. Send `resource` (RFC 8707) and request the smallest scopes for the operations the user enabled. Check `iss` on the callback (RFC 9207). Reuse `aro_oauth_states`. |
-| ↳ client identity | | Use a client registered by hand for official providers. Otherwise use a Client ID Metadata Document that ARO hosts at a fixed HTTPS URL (recommended in MCP 2025-11-25), then DCR (RFC 7591) where the server only supports that. As a last resort, the user enters a client id and secret. |
+| ↳ client identity | | Use a client registered by hand for official providers. Otherwise use a Client ID Metadata Document that ARO hosts at a fixed HTTPS URL (recommended in MCP 2025-11-25), then DCR (RFC 7591) where the server only supports that. DCR is deprecated in MCP 2026-07-28, so CIMD comes first. As a last resort, the user enters a client id and secret. |
 | **Device authorization (RFC 8628)** | Services that only support it, which OpenAPI 3.2 can now declare | Show the code in the Connect card and poll from the server |
 | **API key or token in a header** | The service has keys | The Connect form asks for the header name and prefix, with per-service guidance on creating a restricted or read-only key |
 | **Username and password (basic)** | Only where a service has nothing better | Discouraged in the form; never for services that offer tokens |
@@ -412,6 +412,29 @@ Tests:
 - Contract tests per class rule.
 - Hostile MCP server fixtures: a server that claims read-only, injects instructions, changes tool definitions, redirects, or resolves to a private address.
 - GitHub suite unchanged.
+
+### Phase A: what was built
+
+Live since December 2026 (migration `20261226000000_aro_connect_mcp.sql`; functions `aro-connect`, `aro-agent`, `aro-studio`, `aro-mcp`, `aro-jobs`, `aro-github`, `aro-bridge` and `ai-router` redeployed).
+
+- `_shared/connect/classes.ts`: the five classes, the classifier (tool name words, then hints that can only make a class stricter), and `decide()` for live and background surfaces. A tool only becomes `read` when the server says so *and* the user keeps that setting.
+- `_shared/connect/firewall.ts`: cleans names and descriptions, flags text that reads like instructions to ARO, converts schemas to the subset ARO checks (`exact: false` when parts were dropped) and fingerprints each tool definition (SHA-256 of its canonical JSON).
+- `_shared/connect/net.ts`: HTTPS on ports 443 or 8443 only, host names only, every address checked on every request, redirects refused. Checked live on Supabase Edge: public hosts resolve, internal names are refused, and a real MCP server answers.
+- `_shared/connect/mcp_store.ts` and the `aro-connect` actions `mcp_probe`, `mcp_add`, `mcp_tools`, `mcp_review` (and `list {kind: "mcp"}`, `test`, `disconnect`). Servers are kept sealed in `aro_connections` (kind `mcp`), at most 10 per user. Their tools are pinned in `aro_connector_ops`: a new or changed tool is not offered to the model until the user saves it again.
+- `_shared/mcp.ts`: MCP 2025-11-25 (and 2025-06-18, 2025-03-26), falling forward to the stateless 2026-07-28 handshake when a server rejects `initialize`. Tool arguments are checked before a call and structured results after it.
+- Workspace and ARO Code use the stored servers. After ARO reads from one online server, a change on a different server always asks first, even if it was allowed for the chat.
+- App: Connected tools checks a server, shows each tool with ARO's suggested setting (on or off, and its class), and lets the user change both. Each server has a page to review new or changed tools, check again and remove it.
+- The move off Firestore: the app and web send each server saved by an older version to `aro-connect` once (a server the user had switched off keeps all its tools off), then delete the whole `mcpServers` list from Firestore once every server moved. The Firestore rules now let users read and remove that list, never add to it or change it.
+
+Different from the plan above:
+
+- GitHub, GitLab, Supabase and Firebase tools are not yet wrapped behind `ConnectorAdapter` with explicit classes. They keep their existing approvals (push mode, merge approval, SQL and rules approval), which already ask before every change. Wrapping them moves to Phase C.
+- Tools on the user's computer (ARO Bridge) take their class from the user's own bridge settings: read-only tools are `read`, everything else `write`.
+- Older app versions that still send their servers with each request are still served, so they keep working until users update. Those tools never get the `read` class, and flagged tools are left out. Remove this path once old versions are gone.
+- Pausing a connection is not built; the user can switch tools off or remove the server.
+- The website moves old servers and uses stored ones, but has no page to add or review tool servers yet. Use the app for that.
+
+Still open: DNS rebinding between the address check and the connection (Phase G adds an egress proxy), and OAuth sign-in for MCP servers (Phase B).
 
 ### Phase B: Sign-in for dynamic connections
 

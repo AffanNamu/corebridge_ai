@@ -12,6 +12,7 @@ checked before we rely on them.
 
 The next step beyond named providers, connecting services through MCP servers, OpenAPI or GraphQL descriptions and
 custom connectors, is designed in [ARO_CONNECT.md](ARO_CONNECT.md). It extends this layer rather than replacing it.
+Its Phase A is built: MCP tool servers are now stored server-side connections with pinned tools and risk classes.
 
 ---
 
