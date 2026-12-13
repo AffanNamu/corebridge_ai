@@ -489,6 +489,17 @@ user sees the whole SQL, the rules diff, or the old → new values. Changes happ
 background builds or from comments), are recorded in the activity log, and Firebase rules can be rolled back. See
 [SERVICE_CONNECTIONS.md](SERVICE_CONNECTIONS.md).
 
+### Phase 1c: One-tap Connect GitHub and @aro without a workflow file (built)
+
+ARO's own GitHub App. The user taps Connect GitHub, picks repositories on GitHub and allows ARO: nothing to paste.
+The user's key renews itself on the server. `@aro` in issues and pull requests arrives by webhook (`aro-github`), so
+repositories need no workflow file or API key. In chat, ARO checks connections with `check_connection` and shows a
+Connect card instead of asking for keys. Setup (once, by whoever runs the server) and details:
+[GITHUB_APP.md](GITHUB_APP.md).
+
+Next on the same path: one-tap sign-in for GitLab.com and Supabase (both offer OAuth apps), then Google sign-in for
+Firebase (it needs Google's app verification; the key file stays as the fallback).
+
 ### Phase 2: Deployments with Render and Vercel
 
 - The `DeployProvider` interface, deploy connections, `aro_project_links`, the `deploy.watch` engine, agent deploy
@@ -530,7 +541,8 @@ background builds or from comments), are recorded in the activity log, and Fireb
 
 - OAuth applications, each a one-time setup in the provider's console, with their client secrets stored only as
   Supabase secrets:
-  - Phase 0: GitHub (optional; tokens keep working)
+  - Phase 1c: ARO's GitHub App (done in two minutes from the `/github-app` page; tokens keep working:
+    [GITHUB_APP.md](GITHUB_APP.md))
   - Phase 1: GitLab (not needed: tokens work on gitlab.com and self-managed GitLab)
   - Phase 2: Vercel (an integration)
   - Phase 3: Bitbucket and Microsoft Entra ID

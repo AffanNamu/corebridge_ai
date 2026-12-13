@@ -18,6 +18,7 @@ import '../../domain/entities/github_repo.dart';
 import '../../domain/entities/mcp_server.dart';
 import '../../domain/entities/user_api_keys.dart';
 import '../widgets/composer_attachments.dart';
+import '../widgets/connect_card.dart';
 import '../widgets/model_picker_chip.dart';
 import '../widgets/repo_picker.dart';
 import '../widgets/screenshot_strip.dart';
@@ -398,6 +399,9 @@ class _RepoAgentScreenState extends ConsumerState<RepoAgentScreen> {
               // The working methods ARO follows for this request (debugging, test first, security…).
               final titles = ((event.data['skills'] as List?) ?? const []).whereType<Map>().map((s) => '${s['title']}').toList();
               if (titles.isNotEmpty) _timeline.add(AgentTimelineItem(kind: 'skills', text: titles.join(' · '), at: at));
+            case 'connect':
+              // check_connection: an account ARO needs (GitLab, Supabase, Firebase…) isn't connected.
+              _timeline.add(connectItem(event.data, at));
             case 'screenshots':
               // What the pages looked like in the browser check (desktop and phone), stored for 7 days.
               final items = ((event.data['items'] as List?) ?? const []).whereType<Map>().toList();
@@ -1040,6 +1044,8 @@ class _TimelineTile extends StatelessWidget {
         return _ToolTile(item: item);
       case 'screenshots':
         return ScreenshotStrip(item: item);
+      case 'connect':
+        return ConnectCard(item: item);
       case 'experts':
         return Padding(
           padding: const EdgeInsets.symmetric(vertical: 4),

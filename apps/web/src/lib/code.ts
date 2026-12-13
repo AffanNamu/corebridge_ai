@@ -27,7 +27,8 @@ export { sameRepo };
 // ------------------------------------------------------------------ GitHub connection (aro-connect, like the app)
 // The key is checked and kept encrypted on ARO's server; the browser only knows the connection's id and the account name.
 
-export interface Connection { id: string; provider: string; kind: string; host: string; login: string; scopes: string[]; status: 'ok' | 'needs_reauth' }
+/** auth: 'token' (a pasted key) or 'oauth' (one-tap Connect GitHub through ARO's GitHub App). */
+export interface Connection { id: string; provider: string; kind: string; host: string; login: string; scopes: string[]; status: 'ok' | 'needs_reauth'; auth?: 'token' | 'oauth' }
 export interface CapabilityEntry { status: 'yes' | 'no' | 'unknown'; reason?: string; fix?: string }
 export interface PlatformInfo { id: string; label: string; kind: 'source' | 'deploy' | 'service'; status: 'available' | 'planned'; phase: number }
 
@@ -120,6 +121,21 @@ export async function connectionCapabilities(id: string, repo?: { owner: string;
 
 export async function platforms(): Promise<PlatformInfo[]> {
   return (await callFn<{ providers: PlatformInfo[] }>('aro-connect', 'providers')).providers;
+}
+
+/** Whether one-tap Connect GitHub is set up on ARO's server, and GitHub's page for choosing the app's repositories. */
+export async function githubAppInfo(): Promise<{ ready: boolean; url: string | null }> {
+  const out = await callFn<{ githubApp?: boolean; githubAppUrl?: string }>('aro-connect', 'providers');
+  const url = typeof out.githubAppUrl === 'string' && out.githubAppUrl.startsWith('https://github.com/') ? out.githubAppUrl : null;
+  return { ready: out.githubApp === true, url };
+}
+
+/**
+ * One-tap Connect GitHub: the address to open. GitHub asks which repositories ARO may use and to allow ARO, then
+ * sends the browser back to ARO's server, which saves the connection. Valid for 15 minutes.
+ */
+export async function githubStart(): Promise<string> {
+  return (await callFn<{ url: string }>('aro-connect', 'github_start')).url;
 }
 
 /** One of the GitHub calls ARO's server makes for the user with their connection. */

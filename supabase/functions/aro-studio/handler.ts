@@ -50,6 +50,8 @@ import {
 } from './cloud_blender.ts';
 import { createWorkspace, MAX_TRUSTED, parseWorkspace, type WorkspaceState } from './state.ts';
 import { PROGRESS_NOTES_RULE, SilenceCounter, withNudge } from '../_shared/progress_notes.ts';
+import { checkConnection, CONNECT_PROMPT_LINE, CONNECT_TOOL } from '../_shared/integrations/connect_check.ts';
+import { githubAppConfig } from '../_shared/integrations/github_app.ts';
 
 export interface StudioDeps {
   verify: (req: Request) => Promise<VerifiedUser | null>;
@@ -81,7 +83,7 @@ export const CHECK_CALL_TOOL: ToolDefinition = {
   parameters: { type: 'object', properties: { call_id: { type: 'string' } }, required: ['call_id'], additionalProperties: false },
 };
 
-export function systemPrompt(tools: McpTool[], bridgeNames: string[], cloud = false, vision = false): string {
+export function systemPrompt(tools: McpTool[], bridgeNames: string[], cloud = false, vision = false, accounts = false): string {
   const servers = [...new Set(tools.map((t) => t.server))];
   const list = servers.map((s) => `${s} (${tools.filter((t) => t.server === s).map((t) => t.remoteName).join(', ')})`).join('; ');
   const localBlender = servers.some((s) => /blender/i.test(s));
@@ -139,6 +141,7 @@ export function systemPrompt(tools: McpTool[], bridgeNames: string[], cloud = fa
           'instead: object counts, and sizes in metres against real-world sizes. Ask the user to look at the pictures, and ' +
           'never say you looked at them.']
       : []),
+    ...(accounts ? [CONNECT_PROMPT_LINE] : []),
     'People rule: ARO never makes 3D models, figures or likenesses of people or characters (humans, humanoid characters, faces, ' +
       "busts, avatars, or anyone's likeness), real or invented. Politely decline those parts and offer objects instead: buildings, " +
       'vehicles, furniture, props, products, landscapes or animals.',
@@ -221,6 +224,8 @@ export type StudioStatus = 'completed' | 'paused' | 'awaiting_confirmation' | 'f
 
 export interface StudioRun {
   endpoints: Endpoint[];
+  /** check_connection: the user's connected accounts (GitHub, GitLab, Supabase, Firebase). */
+  accounts?: { db: Db; user: string; githubApp: boolean };
   mcp?: McpRegistry;
   bridge?: BridgeRegistry;
   send: (frame: Record<string, unknown>) => void;
@@ -275,8 +280,9 @@ async function runStudioInner(
   const definitions = [
     ...(run.mcp?.definitions() ?? []), ...(run.bridge?.definitions() ?? []), ...(run.bridge?.tools.length ? [CHECK_CALL_TOOL] : []),
     ...(run.cloud ? [CLOUD_BLENDER_TOOL, CLOUD_ANIMATION_TOOL, CLOUD_BLENDER_RESULT_TOOL] : []),
+    ...(run.accounts ? [CONNECT_TOOL] : []),
   ];
-  const system = systemPrompt(allTools, run.bridge?.bridges.map((b) => b.name) ?? [], !!run.cloud, !!run.vision);
+  const system = systemPrompt(allTools, run.bridge?.bridges.map((b) => b.name) ?? [], !!run.cloud, !!run.vision, !!run.accounts);
   let cloudBuilds = 0;
   // Progress notes: several tool-call replies in a row without a note get a reminder in the next results.
   const silence = new SilenceCounter();
@@ -302,6 +308,10 @@ async function runStudioInner(
           ? await startAnimation(call.args, run.cloud, state.cloudBuilds)
           : await startBuild(call.args, run.cloud, state.cloudBuilds);
         result = { id: call.id, name: call.name, content: out.content, ...(out.images?.length ? { images: out.images } : {}) };
+      } else if (call.name === CONNECT_TOOL.name && run.accounts) {
+        const out = await checkConnection(run.accounts.db, run.accounts.user, call.args, { githubApp: run.accounts.githubApp });
+        if (out.event) send({ ...out.event });
+        result = { id: call.id, name: call.name, content: out.content };
       } else if (call.name === CHECK_CALL_TOOL.name) {
         const id = String(call.args.call_id ?? '');
         if (!/^[0-9a-f-]{36}$/.test(id) || !run.bridge) throw new McpError('Give the call_id you were told.');
@@ -550,6 +560,7 @@ export async function handleRequest(req: Request, deps: StudioDeps): Promise<Res
           : undefined;
         status = await runStudio(state, {
           endpoints, mcp, bridge, cloud, vision, send, now, sleep: deps.sleep, fetchImpl: deps.fetchImpl,
+          accounts: db ? { db, user: user.uid, githubApp: !!githubAppConfig(env) } : undefined,
           deadline,
           maxSteps: Math.min(MAX_STEPS_PER_REQUEST * 2, limits.agent_max_steps ?? MAX_STEPS_PER_REQUEST),
           maxTokens: limits.agent_max_tokens ?? DEFAULT_MAX_RUN_TOKENS,

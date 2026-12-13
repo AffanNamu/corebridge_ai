@@ -74,14 +74,30 @@ Deno.test('the prompt: tools by server, Blender guidance, and the people rule', 
   assertStringIncludes(systemPrompt([], []), 'Connect your computer');
 });
 
-Deno.test({ name: 'no tools yet: ARO answers and says how to connect them (no empty tool list sent)', ...pg, fn: async () => {
+Deno.test({ name: 'no tools yet: ARO answers and says how to connect them; only check_connection is offered', ...pg, fn: async () => {
   const db = await testDb();
   const model = scriptedModel([{ text: 'Connect your computer first.' }]);
   const out = await call(db, { message: 'Make a low-poly house in Blender' }, model);
   assertEquals(out.find((e) => e.type === 'tools').servers, []);
   assertEquals(out.at(-1), { type: 'done', status: 'completed' });
-  assert(!('tools' in model.seen[0]));
+  assertEquals(model.seen[0].tools.map((t: { name?: string; function?: { name: string } }) => t.name ?? t.function?.name), ['check_connection']);
   assertStringIncludes(model.seen[0].messages[0].content, 'No tools are connected yet');
+  assertStringIncludes(model.seen[0].messages[0].content, 'call check_connection');
+} });
+
+Deno.test({ name: 'no repository: "make me a GitHub repo" → ARO checks, the chat gets a Connect card, ARO waits', ...pg, fn: async () => {
+  const db = await testDb();
+  const model = scriptedModel([
+    { calls: [{ name: 'check_connection', args: { provider: 'github', reason: 'to create the repository' } }] },
+    { text: 'Tap Connect GitHub above, then tell me to go on.' },
+  ]);
+  const out = await call(db, { message: 'Create a GitHub repo for my portfolio' }, model);
+  const card = out.find((e) => e.type === 'connect');
+  assertEquals(card?.provider, 'github');
+  assertEquals(card?.status, 'missing');
+  assertEquals(card?.reason, 'to create the repository');
+  assertStringIncludes(JSON.stringify(model.seen[1].messages), 'Stop here and wait');
+  assertEquals(out.at(-1), { type: 'done', status: 'completed' });
 } });
 
 Deno.test({ name: 'Blender on the user\'s computer: looks first, asks before changing, "allow for this session", pictures for the user', ...pg, fn: async () => {

@@ -44,8 +44,14 @@ const GUIDES: { id: ServiceId; title: string; intro: string; steps: string[]; pa
 const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 /** Next to the repository picker: the user's services, where ARO applies database changes and security rules. */
-export function ServicesButton({ disabled }: { disabled?: boolean }) {
-  const [open, setOpen] = useState(false);
+export function ServicesButton({ disabled, open: openProp, onOpenChange }: {
+  disabled?: boolean;
+  /** Controlled from outside (a Connect card in the chat opens it). */
+  open?: boolean; onOpenChange?: (open: boolean) => void;
+}) {
+  const [openState, setOpenState] = useState(false);
+  const open = openProp ?? openState;
+  const setOpen = (o: boolean) => { setOpenState(o); onOpenChange?.(o); };
   return (
     <>
       <button

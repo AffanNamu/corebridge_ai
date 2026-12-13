@@ -47,8 +47,23 @@ class ConnectClient {
   }
 
   /// Every platform ARO knows, and whether it can be connected yet.
-  Future<List<PlatformInfo>> providers() async =>
-      ((await call('providers'))['providers'] as List? ?? const []).map((p) => PlatformInfo.fromMap(Map<String, dynamic>.from(p as Map))).toList();
+  Future<List<PlatformInfo>> providers() async => (await catalog()).providers;
+
+  /// The platforms, and whether one-tap Connect GitHub (ARO's GitHub App) is set up on the server.
+  /// [githubAppUrl] is GitHub's page for choosing which repositories the app may use.
+  Future<({List<PlatformInfo> providers, bool githubApp, Uri? githubAppUrl})> catalog() async {
+    final out = await call('providers');
+    final appUrl = out['githubAppUrl'];
+    return (
+      providers: (out['providers'] as List? ?? const []).map((p) => PlatformInfo.fromMap(Map<String, dynamic>.from(p as Map))).toList(),
+      githubApp: out['githubApp'] == true,
+      githubAppUrl: appUrl is String && appUrl.startsWith('https://github.com/') ? Uri.parse(appUrl) : null,
+    );
+  }
+
+  /// One-tap Connect GitHub: the address to open in the browser. GitHub asks which repositories ARO may use and to
+  /// allow ARO, then sends the browser back to ARO's server, which saves the connection. Valid for 15 minutes.
+  Future<Uri> githubStart() async => Uri.parse((await call('github_start'))['url'] as String);
 
   Future<List<AroConnection>> list({String? kind}) async =>
       ((await call('list', {if (kind != null) 'kind': kind}))['connections'] as List? ?? const [])

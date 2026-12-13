@@ -114,8 +114,8 @@ class _Recent extends ConsumerWidget {
   }
 }
 
-/// Connections: connect GitHub (paste a fine-grained token; ARO keeps it on its server), see what the connection can
-/// do, check or remove it, and which platforms come next.
+/// Connections: connect GitHub (one tap through ARO's GitHub App, or a pasted fine-grained token; either way the key
+/// stays on ARO's server), see what the connection can do, check or remove it, and which platforms come next.
 class GitHubConnectScreen extends ConsumerStatefulWidget {
   const GitHubConnectScreen({super.key});
 
@@ -123,7 +123,7 @@ class GitHubConnectScreen extends ConsumerStatefulWidget {
   ConsumerState<GitHubConnectScreen> createState() => _GitHubConnectScreenState();
 }
 
-class _GitHubConnectScreenState extends ConsumerState<GitHubConnectScreen> {
+class _GitHubConnectScreenState extends ConsumerState<GitHubConnectScreen> with WidgetsBindingObserver {
   static final _tokenPage = Uri.parse('https://github.com/settings/personal-access-tokens/new');
 
   AroConnection? _github;
@@ -136,19 +136,87 @@ class _GitHubConnectScreenState extends ConsumerState<GitHubConnectScreen> {
   bool _testing = false;
   String? _error;
 
+  /// One-tap Connect GitHub is set up on ARO's server.
+  bool _githubApp = false;
+  Uri? _githubAppUrl;
+
+  /// The user went to GitHub to connect: look again when they come back to the app.
+  bool _awaitingGitHub = false;
+
   ConnectClient get _client => ref.read(connectClientProvider);
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _load();
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && _awaitingGitHub) _refreshGitHub();
+  }
+
+  /// Opens GitHub in the browser. There the user picks the repositories ARO may use and allows ARO; GitHub then
+  /// sends them back to ARO's server, which saves the connection. Back in the app, the screen looks again.
+  Future<void> _connectOneTap() async {
+    setState(() {
+      _connecting = true;
+      _error = null;
+    });
+    try {
+      final url = await _client.githubStart();
+      final opened = await launchUrl(url, mode: LaunchMode.externalApplication);
+      if (!opened) throw const ConnectException(0, "Couldn't open the browser.");
+      _awaitingGitHub = true;
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Allow ARO on GitHub, then come back here.')));
+      }
+    } on ConnectException catch (e) {
+      if (mounted) setState(() => _error = e.message);
+    } catch (e) {
+      if (mounted) setState(() => _error = '$e');
+    } finally {
+      if (mounted) setState(() => _connecting = false);
+    }
+  }
+
+  /// After the user comes back from GitHub: is the connection there now?
+  Future<void> _refreshGitHub() async {
+    final uid = ref.read(firebaseServiceProvider).currentUserId;
+    if (uid == null) return;
+    try {
+      final github = await _client.github(uid, ref.read(userSettingsRepositoryProvider));
+      if (github == null || !mounted) return;
+      final previous = _github;
+      final caps = await _client.capabilities(github.id).catchError((_) => const <String, CapabilityEntry>{});
+      if (!mounted) return;
+      final changed = previous == null || previous.id != github.id || previous.needsReauth != github.needsReauth;
+      _awaitingGitHub = false;
+      setState(() => (_github = github, _capabilities = caps, _error = null));
+      if (changed && !github.needsReauth) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('Connected to GitHub as @${github.login}. Pick a repository at the top of a code chat.')));
+      }
+    } catch (_) {
+      // Still not connected (or offline): the button stays, the user can try again.
+    }
   }
 
   Future<void> _load() async {
     final uid = ref.read(firebaseServiceProvider).currentUserId;
     if (uid == null) return;
     try {
-      _platforms = await _client.providers().catchError((_) => const <PlatformInfo>[]);
+      final catalog = await _client.catalog().catchError((_) => (providers: const <PlatformInfo>[], githubApp: false, githubAppUrl: null));
+      _platforms = catalog.providers;
+      _githubApp = catalog.githubApp;
+      _githubAppUrl = catalog.githubAppUrl;
       final github = await _client.github(uid, ref.read(userSettingsRepositoryProvider));
       final all = await _client.list().catchError((_) => const <AroConnection>[]);
       _gitlab = all.where((c) => c.provider == 'gitlab').toList();
@@ -190,10 +258,12 @@ class _GitHubConnectScreenState extends ConsumerState<GitHubConnectScreen> {
     try {
       final ok = await _client.test(github.id);
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(ok ? 'GitHub still accepts the key.' : 'GitHub refused the key. Disconnect, then connect again with a new token.')));
+      final again = github.isApp ? 'Tap Connect GitHub again.' : 'Disconnect, then connect again with a new token.';
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(ok ? 'GitHub still accepts the connection.' : 'GitHub refused the connection. $again')));
       if (!ok) {
-        setState(() => _github = AroConnection.fromMap({'id': github.id, 'provider': 'github', 'login': github.login, 'status': 'needs_reauth'}));
+        setState(() => _github =
+            AroConnection.fromMap({'id': github.id, 'provider': 'github', 'login': github.login, 'status': 'needs_reauth', 'auth': github.auth}));
       }
     } catch (e) {
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$e')));
@@ -210,8 +280,8 @@ class _GitHubConnectScreenState extends ConsumerState<GitHubConnectScreen> {
       builder: (dialogContext) => AlertDialog(
         backgroundColor: AppColors.surfaceRaised,
         title: const Text('Disconnect GitHub?'),
-        content: const Text('ARO deletes the saved key and can no longer read or push to your repositories. '
-            'Builds running on ARO\'s servers lose access too. You can also revoke the token on GitHub.'),
+        content: Text('ARO deletes the saved key and can no longer read or push to your repositories. '
+            'Builds running on ARO\'s servers lose access too. ${github.isApp ? 'To remove ARO from GitHub as well: GitHub → Settings → Applications → ARO AI → Uninstall.' : 'You can also revoke the token on GitHub.'}'),
         actions: [
           TextButton(onPressed: () => Navigator.pop(dialogContext, false), child: const Text('Cancel')),
           TextButton(onPressed: () => Navigator.pop(dialogContext, true), child: Text('Disconnect', style: TextStyle(color: AppColors.error))),
@@ -291,10 +361,21 @@ class _GitHubConnectScreenState extends ConsumerState<GitHubConnectScreen> {
         const SizedBox(height: 8),
         Text(
           github.needsReauth
-              ? 'Disconnect, then connect again with a new token.'
-              : 'Pick a repository at the top of any code chat. What ARO can do on a repository also depends on the token\'s access to it.',
+              ? (github.isApp && _githubApp ? 'Tap Connect GitHub to allow ARO again.' : 'Disconnect, then connect again with a new token.')
+              : github.isApp
+                  ? 'Connected with ARO\'s GitHub App. Pick a repository at the top of any code chat. To give ARO more repositories, '
+                      'tap Choose repositories.'
+                  : 'Pick a repository at the top of any code chat. What ARO can do on a repository also depends on the token\'s access to it.',
           style: TextStyle(color: AppColors.textSecondary),
         ),
+        if (github.needsReauth && github.isApp && _githubApp) ...[
+          const SizedBox(height: 12),
+          FilledButton.icon(
+            onPressed: _connecting ? null : _connectOneTap,
+            icon: const Icon(Icons.link_rounded, size: 18),
+            label: const Text('Connect GitHub'),
+          ),
+        ],
         if (_capabilities.isNotEmpty) ...[
           const SizedBox(height: 16),
           Text('With this connection ARO can:', style: TextStyle(color: AppColors.textPrimary, fontWeight: FontWeight.w600)),
@@ -302,9 +383,16 @@ class _GitHubConnectScreenState extends ConsumerState<GitHubConnectScreen> {
           for (final e in _capabilities.entries) _capability(e.key, e.value),
         ],
         const SizedBox(height: 16),
-        Row(children: [
+        Wrap(spacing: 12, runSpacing: 8, children: [
           OutlinedButton(onPressed: _testing ? null : _test, child: Text(_testing ? 'Checking…' : 'Check connection')),
-          const SizedBox(width: 12),
+          if (github.isApp && _githubAppUrl != null && !github.needsReauth)
+            OutlinedButton(
+              onPressed: () async {
+                _awaitingGitHub = true;
+                await launchUrl(_githubAppUrl!, mode: LaunchMode.externalApplication);
+              },
+              child: const Text('Choose repositories'),
+            ),
           OutlinedButton(onPressed: _disconnect, child: Text('Disconnect', style: TextStyle(color: AppColors.error))),
         ]),
       ]);
@@ -323,6 +411,8 @@ class _GitHubConnectScreenState extends ConsumerState<GitHubConnectScreen> {
                 _ConnectGitHubCard(
                   connecting: _connecting,
                   error: _error,
+                  oneTap: _githubApp,
+                  onOneTap: _connectOneTap,
                   onConnect: _connect,
                   onOpenTokenPage: () => launchUrl(_tokenPage, mode: LaunchMode.externalApplication),
                 ),
@@ -339,12 +429,18 @@ class _GitHubConnectScreenState extends ConsumerState<GitHubConnectScreen> {
 class _ConnectGitHubCard extends StatefulWidget {
   final bool connecting;
   final String? error;
+
+  /// One-tap Connect GitHub is set up on ARO's server; otherwise only the token form is shown.
+  final bool oneTap;
+  final VoidCallback onOneTap;
   final void Function(String token) onConnect;
   final VoidCallback onOpenTokenPage;
 
   const _ConnectGitHubCard({
     required this.connecting,
     required this.error,
+    required this.oneTap,
+    required this.onOneTap,
     required this.onConnect,
     required this.onOpenTokenPage,
   });
@@ -355,6 +451,7 @@ class _ConnectGitHubCard extends StatefulWidget {
 
 class _ConnectGitHubCardState extends State<_ConnectGitHubCard> {
   final _controller = TextEditingController();
+  bool _useToken = false;
 
   @override
   void dispose() {
@@ -362,8 +459,45 @@ class _ConnectGitHubCardState extends State<_ConnectGitHubCard> {
     super.dispose();
   }
 
-  @override
-  Widget build(BuildContext context) {
+  Widget _error() => widget.error == null
+      ? const SizedBox.shrink()
+      : Padding(
+          padding: const EdgeInsets.only(top: 8),
+          child: Text(widget.error!, style: TextStyle(color: AppColors.error)),
+        );
+
+  Widget _oneTap(BuildContext context) => Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          FilledButton.icon(
+            onPressed: widget.connecting ? null : widget.onOneTap,
+            icon: widget.connecting
+                ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
+                : const Icon(Icons.link_rounded, size: 20),
+            label: const Padding(padding: EdgeInsets.symmetric(vertical: 12), child: Text('Connect GitHub')),
+          ),
+          _error(),
+          const SizedBox(height: 12),
+          Text(
+            'GitHub opens in your browser. Choose the repositories ARO may work on (or all of them) and tap Install & Authorize. '
+            'Then come back here: nothing to copy or paste, and no workflow file to add.',
+            style: TextStyle(color: AppColors.textSecondary, fontSize: 13),
+          ),
+          const SizedBox(height: 8),
+          Text(
+            'ARO gets a key that only works on the repositories you chose and renews itself; it stays encrypted on ARO\'s server. '
+            'Remove ARO at any time here or on GitHub (Settings → Applications).',
+            style: TextStyle(color: AppColors.textMuted, fontSize: 12),
+          ),
+          const SizedBox(height: 8),
+          Align(
+            alignment: Alignment.centerLeft,
+            child: TextButton(onPressed: () => setState(() => _useToken = true), child: const Text('Use a token instead')),
+          ),
+        ],
+      );
+
+  Widget _tokenForm(BuildContext context) {
     const steps = [
       'Open GitHub → Fine-grained token (button below).',
       'Repository access: choose the repos ARO may work on.',
@@ -375,13 +509,6 @@ class _ConnectGitHubCardState extends State<_ConnectGitHubCard> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Text('Connect GitHub', style: Theme.of(context).textTheme.headlineMedium),
-        const SizedBox(height: 6),
-        Text(
-          'ARO works directly in your repositories: it reads the code, fixes problems and pushes the changes for you.',
-          style: Theme.of(context).textTheme.bodyMedium,
-        ),
-        const SizedBox(height: 20),
         for (final (index, step) in steps.indexed)
           Padding(
             padding: const EdgeInsets.only(bottom: 10),
@@ -414,11 +541,7 @@ class _ConnectGitHubCardState extends State<_ConnectGitHubCard> {
           style: TextStyle(color: AppColors.textPrimary),
           decoration: const InputDecoration(hintText: 'Paste your token (github_pat_…)'),
         ),
-        if (widget.error != null)
-          Padding(
-            padding: const EdgeInsets.only(top: 8),
-            child: Text(widget.error!, style: TextStyle(color: AppColors.error)),
-          ),
+        if (!widget.oneTap) _error(),
         const SizedBox(height: 12),
         FilledButton(
           onPressed: widget.connecting ? null : () => widget.onConnect(_controller.text),
@@ -430,6 +553,24 @@ class _ConnectGitHubCardState extends State<_ConnectGitHubCard> {
           'ARO\'s server uses it to talk to GitHub for you. Disconnect here, or revoke it on GitHub, at any time.',
           style: TextStyle(color: AppColors.textMuted, fontSize: 12),
         ),
+      ],
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text('Connect GitHub', style: Theme.of(context).textTheme.headlineMedium),
+        const SizedBox(height: 6),
+        Text(
+          'ARO works directly in your repositories: it reads the code, fixes problems and pushes the changes for you.',
+          style: Theme.of(context).textTheme.bodyMedium,
+        ),
+        const SizedBox(height: 20),
+        if (widget.oneTap) _oneTap(context),
+        if (!widget.oneTap || _useToken) _tokenForm(context),
       ],
     );
   }

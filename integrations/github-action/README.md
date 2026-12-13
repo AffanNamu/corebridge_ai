@@ -9,6 +9,8 @@ Write `@aro` in an issue or a pull request, and ARO answers, reviews or fixes it
 
 It runs on your repository's own GitHub runner, so there is no server cost to you or ARO. The work uses your ARO plan, the same as ARO Code in the app.
 
+> **Easier:** connect GitHub with one tap in the ARO app (Settings → Connections → Connect GitHub). ARO's GitHub App then answers `@aro` on the repositories you choose, with no workflow file, API key or secret. This workflow is for people who prefer ARO to run on their own runner. When a repository has it, the app leaves `@aro` to the workflow. See [docs/GITHUB_APP.md](../../docs/GITHUB_APP.md).
+
 ## Set up (3 minutes)
 
 1. **Make an API key** in the ARO app: Settings → ARO on GitHub → New API key. Copy it; it is shown once.

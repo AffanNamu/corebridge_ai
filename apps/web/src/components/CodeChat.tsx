@@ -9,6 +9,7 @@ import { Markdown } from './Markdown';
 import { Spinner, stepIcon } from './WorkSteps';
 import { TOOL_LABELS, toolIconKind } from '@/lib/steps';
 import { RepoPicker } from './RepoPicker';
+import { ConnectCard, connectStep } from './ConnectCard';
 import { ServicesButton } from './ServiceConnections';
 import { BackgroundBuilds } from './BackgroundBuilds';
 import { AgentPlanCard, type Plan, planFrom } from './AgentPlanCard';
@@ -54,6 +55,8 @@ export function CodeChat({ sessionId, repo, onRepoChange, onSaved }: {
   const [steps, setSteps] = useState<Step[]>([]);
   const [draft, setDraft] = useState('');
   const [running, setRunning] = useState(false);
+  /** The connect form a Connect card opened: 'source' (GitHub, GitLab) or 'services' (Supabase, Firebase). */
+  const [form, setForm] = useState<'source' | 'services' | null>(null);
   const [live, setLive] = useState<string | null>(null);
   const [approval, setApproval] = useState<Approval | null>(null);
   const [question, setQuestion] = useState<Question | null>(null);
@@ -156,6 +159,8 @@ export function CodeChat({ sessionId, repo, onRepoChange, onSaved }: {
           break;
         }
         case 'text': push({ kind: 'text', text: eventText(e), ok: true, at }); break;
+        // check_connection: an account ARO needs isn't connected; the card has the Connect button.
+        case 'connect': push(connectStep(e, at)); break;
         case 'tool':
           tools.set(String(e.id ?? ''), timeline.length);
           push({ kind: 'tool', text: String(e.input ?? toolName(e.name)), detail: String(e.name ?? ''), ok: true, at });
@@ -252,8 +257,8 @@ export function CodeChat({ sessionId, repo, onRepoChange, onSaved }: {
   return (
     <div className="flex h-full min-h-0 flex-col">
       <div className="flex items-center gap-3 border-b border-border px-4 py-2">
-        <RepoPicker repo={activeRepo} disabled={running} onChange={onRepoChange} />
-        <ServicesButton disabled={running} />
+        <RepoPicker repo={activeRepo} disabled={running} onChange={onRepoChange} open={form === 'source'} onOpenChange={(o) => setForm(o ? 'source' : null)} />
+        <ServicesButton disabled={running} open={form === 'services'} onOpenChange={(o) => setForm(o ? 'services' : null)} />
         {session?.pullRequestUrl && <a className="ml-auto flex items-center gap-1 text-sm text-accent-text" href={session.pullRequestUrl} target="_blank" rel="noreferrer"><GitPullRequest size={16} aria-hidden />{activeRepo?.provider === 'gitlab' ? 'Merge request' : 'Pull request'}</a>}
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto px-4 py-6">
@@ -272,7 +277,9 @@ export function CodeChat({ sessionId, repo, onRepoChange, onSaved }: {
               {activeRepo && !session && <div className="mx-auto mt-6 max-w-xl"><BackgroundBuilds repo={activeRepo} /></div>}
             </div>
           )}
-          {steps.map((t, i) => <StepView key={i} step={t} running={running} />)}
+          {steps.map((t, i) => t.kind === 'connect'
+            ? <ConnectCard key={i} step={t} onOpenForm={(p) => setForm(p === 'supabase' || p === 'firebase' ? 'services' : 'source')} />
+            : <StepView key={i} step={t} running={running} />)}
           {running && live && <p className="flex items-center gap-2 text-sm text-text-muted"><CircleDashed size={14} aria-hidden className="animate-spin" />{live}</p>}
           {approval && !running && (
             <div className="rounded-card border border-accent/50 bg-accent/10 p-4">

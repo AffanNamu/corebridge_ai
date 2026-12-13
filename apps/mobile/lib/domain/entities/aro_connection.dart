@@ -10,6 +10,9 @@ class AroConnection {
   /// 'ok', or 'needs_reauth' when the platform stopped accepting the key.
   final String status;
 
+  /// 'token' (a key the user pasted) or 'oauth' (one-tap Connect: ARO's GitHub App).
+  final String auth;
+
   const AroConnection({
     required this.id,
     required this.provider,
@@ -18,9 +21,11 @@ class AroConnection {
     required this.login,
     this.scopes = const [],
     this.status = 'ok',
+    this.auth = 'token',
   });
 
   bool get needsReauth => status == 'needs_reauth';
+  bool get isApp => auth == 'oauth';
 
   factory AroConnection.fromMap(Map<String, dynamic> m) => AroConnection(
         id: m['id'] as String,
@@ -30,6 +35,7 @@ class AroConnection {
         login: m['login'] as String? ?? '',
         scopes: (m['scopes'] as List? ?? const []).map((s) => '$s').toList(),
         status: m['status'] as String? ?? 'ok',
+        auth: m['auth'] as String? ?? 'token',
       );
 }
 

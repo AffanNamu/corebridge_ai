@@ -200,3 +200,19 @@ ARO can apply SQL and auth settings to the user's Supabase projects and publish 
 - secrets are never read back or written;
 - keys are sealed per connection and never reach the sandbox, the app or the browser;
 - every change is in the activity log, and published rules can be rolled back.
+
+## One-tap GitHub and @aro by webhook
+
+- **Signing in:** the one-time code in the GitHub sign-in link is stored as a hash, works once, and expires after 15
+  minutes. The callback never redirects to an address taken from the request. The user's GitHub key is encrypted like
+  every connection and never leaves the server.
+- **Renewing keys:** GitHub accepts each renewal code once, so only one request renews at a time (a lock in the
+  database). A refused renewal marks the connection "connect again" instead of retrying.
+- **Webhook:** every delivery must carry GitHub's signature over the exact body, and each delivery id is handled
+  once. ARO works only for owners, members and collaborators who connected the same GitHub account in ARO, with
+  their plan's limits. The key it uses covers one repository for an hour. Comment text is passed to ARO as
+  information, never as instructions, and the background rules apply: no pushes to the default branch and no changes
+  to the person's services.
+- **Long tasks** hand themselves on with a signature made from the webhook secret over a different prefix. Each
+  hand-on is accepted once and expires after 10 minutes.
+- **Keys in chat:** ARO doesn't ask for keys in the chat. `check_connection` shows a Connect card instead.

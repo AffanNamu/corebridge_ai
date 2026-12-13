@@ -4,14 +4,20 @@ import { Check, ChevronDown, FolderGit2, FolderX, Globe, Lock, PlusCircle, Searc
 import { useEffect, useState } from 'react';
 import { useAuth } from '@/lib/auth';
 import {
-  type Connection, connectedRepos, connectGitHub, connectGitLab, connectionLabel, createRepoOn, disconnectGitHub, getGitHub, type PlatformInfo, platformOf,
+  type Connection, connectedRepos, connectGitHub, connectGitLab, connectionLabel, createRepoOn, disconnectGitHub, getGitHub, githubAppInfo, githubStart, type PlatformInfo, platformOf,
   platforms, type Repo, repoName, sameRepo, sourceConnections,
 } from '@/lib/code';
 
 /** The repository a code chat works in, at the top of the chat like the model picker. Choosing another one (or none)
  *  calls onChange; while ARO works it is disabled. */
-export function RepoPicker({ repo, onChange, disabled }: { repo: Repo | null; onChange: (repo: Repo | null) => void; disabled?: boolean }) {
-  const [open, setOpen] = useState(false);
+export function RepoPicker({ repo, onChange, disabled, open: openProp, onOpenChange }: {
+  repo: Repo | null; onChange: (repo: Repo | null) => void; disabled?: boolean;
+  /** Controlled from outside (a Connect card in the chat opens it). */
+  open?: boolean; onOpenChange?: (open: boolean) => void;
+}) {
+  const [openState, setOpenState] = useState(false);
+  const open = openProp ?? openState;
+  const setOpen = (o: boolean) => { setOpenState(o); onOpenChange?.(o); };
   return (
     <>
       <button
@@ -45,6 +51,13 @@ function RepoDialog({ current, onClose, onPick }: { current: Repo | null; onClos
   /** Platforms ARO can't connect to yet, so nobody expects them to work today. */
   const [planned, setPlanned] = useState<PlatformInfo[]>([]);
   useEffect(() => { platforms().then((p) => setPlanned(p.filter((x) => x.status === 'planned'))).catch(() => {}); }, []);
+  /** One-tap Connect GitHub (ARO's GitHub App) is set up on the server; url: GitHub's page to choose its repositories. */
+  const [app, setApp] = useState<{ ready: boolean; url: string | null }>({ ready: false, url: null });
+  useEffect(() => { githubAppInfo().then(setApp).catch(() => {}); }, []);
+  /** The paste-a-token form instead of one-tap. */
+  const [useToken, setUseToken] = useState(false);
+  /** The user went to GitHub in another tab: look again when they come back to this one. */
+  const [awaitingGitHub, setAwaitingGitHub] = useState(false);
   const [busy, setBusy] = useState(false);
   /** The connection a new repository is created on (null: the form is closed). */
   const [creatingOn, setCreatingOn] = useState<Connection | null>(null);
@@ -66,7 +79,12 @@ function RepoDialog({ current, onClose, onPick }: { current: Repo | null; onClos
     }
     const found: Repo[] = [];
     for (const c of list) {
-      if (c.status === 'needs_reauth') { problems.push(`${connectionLabel(c)} refused the saved key. Disconnect it and connect again.`); continue; }
+      if (c.status === 'needs_reauth') {
+        problems.push(c.auth === 'oauth'
+          ? `${connectionLabel(c)} needs you to allow ARO again: tap + GitHub.`
+          : `${connectionLabel(c)} refused the saved key. Disconnect it and connect again.`);
+        continue;
+      }
       try {
         found.push(...await connectedRepos(c));
       } catch (e) {
@@ -80,6 +98,39 @@ function RepoDialog({ current, onClose, onPick }: { current: Repo | null; onClos
   };
   // eslint-disable-next-line react-hooks/exhaustive-deps
   useEffect(() => { load(); }, [user]);
+
+  // Back from GitHub: the connection is saved by ARO's server, so load again.
+  useEffect(() => {
+    if (!awaitingGitHub) return;
+    const again = () => { if (document.visibilityState === 'visible') { setAwaitingGitHub(false); setRepos(null); load(); } };
+    window.addEventListener('focus', again);
+    document.addEventListener('visibilitychange', again);
+    return () => { window.removeEventListener('focus', again); document.removeEventListener('visibilitychange', again); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [awaitingGitHub]);
+
+  /** Opens GitHub in a new tab (opened first, so the browser doesn't block it), then points it at ARO's sign-in. */
+  const connectOneTap = async () => {
+    setBusy(true);
+    setError(null);
+    const tab = window.open('', '_blank');
+    try {
+      const url = await githubStart();
+      if (tab) { tab.opener = null; tab.location.href = url; } else window.location.assign(url);
+      setAwaitingGitHub(true);
+    } catch (e) {
+      tab?.close();
+      setError(errorText(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const chooseRepositories = () => {
+    if (!app.url) return;
+    window.open(app.url, '_blank', 'noopener,noreferrer');
+    setAwaitingGitHub(true);
+  };
 
   const connect = async () => {
     if (!user || !token.trim() || !adding) return;
@@ -121,7 +172,9 @@ function RepoDialog({ current, onClose, onPick }: { current: Repo | null; onClos
 
   const list = connections ?? [];
   const manyHosts = list.length > 1;
-  const hasGitHub = list.some((c) => c.provider === 'github');
+  /** A working GitHub connection (one that needs allowing again still shows + GitHub). */
+  const hasGitHub = list.some((c) => c.provider === 'github' && !(c.auth === 'oauth' && c.status === 'needs_reauth'));
+  const oneTap = adding === 'github' && app.ready && !useToken;
   const q = query.toLowerCase();
   const shown = (repos ?? []).filter((r) => !q || repoName(r).toLowerCase().includes(q));
   const row = (selected: boolean) => `flex w-full items-center gap-3 rounded-xl px-3 py-2 text-left hover:bg-surface ${selected ? 'bg-surface' : ''}`;
@@ -136,7 +189,12 @@ function RepoDialog({ current, onClose, onPick }: { current: Repo | null; onClos
         {list.length > 0 && (
           <div className="mb-2 flex flex-wrap gap-x-3 gap-y-1 text-xs text-text-muted">
             {list.map((c) => (
-              <button key={c.id} className="hover:text-text-primary" onClick={() => disconnect(c)}>{connectionLabel(c)} @{c.login} · Disconnect</button>
+              <span key={c.id} className="flex gap-3">
+                <button className="hover:text-text-primary" onClick={() => disconnect(c)}>{connectionLabel(c)} @{c.login} · Disconnect</button>
+                {c.auth === 'oauth' && app.url && c.status !== 'needs_reauth' && (
+                  <button className="text-accent-text" onClick={chooseRepositories}>Choose repositories</button>
+                )}
+              </span>
             ))}
             {!hasGitHub && <button className="text-accent-text" onClick={() => setAdding('github')}>+ GitHub</button>}
             <button className="text-accent-text" onClick={() => setAdding('gitlab')}>+ GitLab</button>
@@ -159,7 +217,21 @@ function RepoDialog({ current, onClose, onPick }: { current: Repo | null; onClos
                 </button>
               ))}
             </div>
-            {adding === 'github' ? (
+            {oneTap ? (
+              <>
+                <p className="text-text-secondary">Connect GitHub to let ARO read, fix and push code in your repositories.</p>
+                <button className="btn-primary w-full py-3 text-base" disabled={busy} onClick={connectOneTap}>{busy ? 'Opening GitHub…' : 'Connect GitHub'}</button>
+                <p className="text-text-secondary">
+                  GitHub opens in a new tab. Choose the repositories ARO may work on (or all of them) and tap Install &amp; Authorize, then come back
+                  here: nothing to copy or paste, and no workflow file to add.
+                </p>
+                <p className="text-xs text-text-muted">
+                  ARO gets a key that only works on the repositories you chose and renews itself; it stays encrypted on ARO&apos;s server. Remove ARO
+                  at any time here or on GitHub (Settings → Applications).
+                </p>
+                <button className="text-xs text-accent-text underline" onClick={() => setUseToken(true)}>Use a token instead</button>
+              </>
+            ) : adding === 'github' ? (
               <>
                 <p className="text-text-secondary">Connect GitHub to let ARO read, fix and push code in your repositories.</p>
                 <ol className="list-decimal space-y-1 pl-5 text-text-secondary">
@@ -184,9 +256,9 @@ function RepoDialog({ current, onClose, onPick }: { current: Repo | null; onClos
             )}
             <div className="flex gap-2">
               {list.length > 0 && <button className="btn-ghost flex-1" disabled={busy} onClick={() => { setAdding(null); setToken(''); }}>Cancel</button>}
-              <button className="btn-primary flex-1" disabled={busy || !token.trim()} onClick={connect}>{busy ? 'Connecting…' : `Connect ${adding === 'github' ? 'GitHub' : 'GitLab'}`}</button>
+              {!oneTap && <button className="btn-primary flex-1" disabled={busy || !token.trim()} onClick={connect}>{busy ? 'Connecting…' : `Connect ${adding === 'github' ? 'GitHub' : 'GitLab'}`}</button>}
             </div>
-            <p className="text-xs text-text-muted">ARO checks the token, then keeps it encrypted on its server: it never comes back to this browser. Disconnect here, or revoke the token, at any time.</p>
+            {!oneTap && <p className="text-xs text-text-muted">ARO checks the token, then keeps it encrypted on its server: it never comes back to this browser. Disconnect here, or revoke the token, at any time.</p>}
             {planned.length > 0 && (
               <p className="text-xs text-text-muted">
                 Coming next (ARO can&apos;t connect to these yet): {planned.filter((p) => p.kind === 'source').map((p) => p.label).join(', ')}

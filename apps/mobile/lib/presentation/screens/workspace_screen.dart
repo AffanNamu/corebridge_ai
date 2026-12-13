@@ -16,6 +16,7 @@ import '../../domain/entities/agent_session.dart';
 import '../../domain/entities/mcp_server.dart';
 import '../../domain/entities/user_api_keys.dart';
 import '../../domain/entities/workspace_session.dart';
+import '../widgets/connect_card.dart';
 import '../widgets/model_picker_chip.dart';
 import '../widgets/repo_picker.dart';
 
@@ -536,6 +537,9 @@ class _WorkspaceScreenState extends ConsumerState<WorkspaceScreen> {
               // A 3D animation renders in the background (ARO Animation) and lands in the Library as a video.
               _timeline.add(AgentTimelineItem(
                   kind: 'job', text: e.data['title'] as String? ?? '3D animation', detail: e.data['job_id'] as String?, output: '${e.data['minutes'] ?? ''}', at: at));
+            case 'connect':
+              // check_connection: an account ARO needs isn't connected. The card has the Connect button.
+              _timeline.add(connectItem(e.data, at));
             case 'confirm':
               _confirm = e.data;
             case 'error':
@@ -775,6 +779,8 @@ class WorkspaceTimelineTile extends StatelessWidget {
             ),
           ),
         );
+      case 'connect':
+        return ConnectCard(item: item);
       case 'tool':
         return Container(
           margin: const EdgeInsets.only(bottom: 8),

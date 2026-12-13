@@ -14,6 +14,8 @@ import { readPage, type WebDeps, webSearch } from '../_shared/web.ts';
 import { DocsError, docsLookupConfigured, lookupDocs } from '../_shared/docs_lookup.ts';
 import { isMcpToolName, type McpRegistry } from '../_shared/mcp.ts';
 import { SERVICE_CHANGING_TOOLS, type ServiceTools } from '../_shared/integrations/service/tools.ts';
+import { checkConnection, CONNECT_TOOL, type ConnectEvent } from '../_shared/integrations/connect_check.ts';
+import type { Db } from '../_shared/db.ts';
 import type { ScreenshotSaver } from '../_shared/screenshots.ts';
 import { findFiles, grep, loadSnapshot, type Snapshot } from '../_shared/repo_snapshot.ts';
 import {
@@ -348,7 +350,8 @@ export type ToolEvent =
   | { type: 'plan'; plan: AgentState['plan'] }
   | { type: 'status'; text: string }
   | { type: 'skills'; skills: { name: string; title: string }[] }
-  | { type: 'screenshots'; items: { path: string; view: 'desktop' | 'phone'; url: string }[] };
+  | { type: 'screenshots'; items: { path: string; view: 'desktop' | 'phone'; url: string }[] }
+  | ConnectEvent;
 
 export type SandboxRun = { outcome: SandboxOutcome; text: string };
 
@@ -395,6 +398,8 @@ export class ToolRunner {
 
   /** The user's connected services (Supabase, Firebase) for this request (none in background builds). */
   services?: ServiceTools;
+  /** check_connection (live sessions only): the user's connected accounts. */
+  accounts?: { db: Db; user: string; githubApp: boolean };
 
   /** Stores browser-check screenshots and returns links for the app (none: not stored). */
   saveScreenshots?: ScreenshotSaver;
@@ -457,7 +462,7 @@ export class ToolRunner {
         ? { id: call.id, name: call.name, isError: true, invalid: true, content: `Missing ${missing.join(', ')} for ${call.name}, so it was not run.` }
         : null;
     }
-    const def = TOOLS_BY_NAME.get(call.name) ?? this.services?.definition(call.name);
+    const def = TOOLS_BY_NAME.get(call.name) ?? this.services?.definition(call.name) ?? (this.accounts && call.name === CONNECT_TOOL.name ? CONNECT_TOOL : undefined);
     if (!def) return { id: call.id, name: call.name, content: `Unknown tool "${call.name}".`, isError: true, invalid: true };
     if ('_invalid_json' in call.args) {
       return { id: call.id, name: call.name, content: 'The arguments were not valid JSON. Send a JSON object that matches the tool schema.', isError: true, invalid: true };
@@ -523,6 +528,11 @@ export class ToolRunner {
     if (this.services?.has(call.name)) {
       if (this.state.ci && SERVICE_CHANGING_TOOLS.has(call.name)) throw new Error('Changes to services are only made from the ARO app.');
       return await this.services.call(call);
+    }
+    if (call.name === CONNECT_TOOL.name && this.accounts) {
+      const out = await checkConnection(this.accounts.db, this.accounts.user, args, { githubApp: this.accounts.githubApp });
+      if (out.event) this.emit(out.event);
+      return out.content;
     }
     switch (call.name) {
       case 'list_files':

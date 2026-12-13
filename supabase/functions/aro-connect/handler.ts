@@ -3,8 +3,8 @@
 // only ever see the account name, scopes and status.
 //
 // POST JSON { action, ... } (Firebase sign-in):
-//   providers                                  → { providers, githubApp }   every platform, whether it can be connected
-//                                                yet, and whether one-tap Connect GitHub is set up
+//   providers                                  → { providers, githubApp, githubAppUrl? }   every platform, whether it
+//                                                can be connected yet, and whether one-tap Connect GitHub is set up
 //
 // GET (opened in a browser by GitHub, plain text answers):
 //   /aro-connect/github/callback?code&state[&installation_id]   finishes Connect GitHub
@@ -93,7 +93,13 @@ export async function handleRequest(req: Request, deps: ConnectDeps): Promise<Re
     return errorResponse('Invalid JSON body', 400);
   }
   if (body?.action === 'providers') {
-    return jsonResponse({ providers: PROVIDERS, githubApp: !!githubAppConfig(deps.env ?? ((name: string) => Deno.env.get(name))) });
+    const app = githubAppConfig(deps.env ?? ((name: string) => Deno.env.get(name)));
+    // githubAppUrl: where the user changes which repositories ARO's GitHub App may use (GitHub's own page).
+    return jsonResponse({
+      providers: PROVIDERS,
+      githubApp: !!app,
+      ...(app ? { githubAppUrl: `https://github.com/apps/${encodeURIComponent(app.slug)}/installations/new` } : {}),
+    });
   }
 
   const user = await deps.verify(req);

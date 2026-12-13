@@ -11,6 +11,7 @@ import '../../core/network/jobs_client.dart' show newRequestId;
 import '../../core/theme/app_theme.dart';
 import '../../data/remote/github/github_api.dart';
 import '../../domain/entities/aro_background_task.dart';
+import '../../domain/entities/aro_connection.dart';
 import '../../domain/entities/github_repo.dart';
 import '../widgets/server_build_card.dart';
 import 'aro_github_screen.dart' show aroWorkflowYaml;
@@ -48,6 +49,9 @@ class _BackgroundTasksScreenState extends ConsumerState<BackgroundTasksScreen> {
   String? _token;
   String? _login;
   bool? _hasWorkflow;
+
+  /// Connected with one tap (ARO's GitHub App): GitHub tells ARO about @aro directly, so no workflow file or API key.
+  bool _viaApp = false;
   List<AroBackgroundTask>? _tasks;
   String? _error;
   bool _sending = false;
@@ -89,6 +93,10 @@ class _BackgroundTasksScreenState extends ConsumerState<BackgroundTasksScreen> {
         login = github?.login;
       }
       if (token == null || token.isEmpty) return setState(() => _error = 'Connect ${widget.repo.platform} first: Settings → Connections.');
+      final conn = (await ref.read(connectClientProvider).list(kind: 'source').catchError((_) => const <AroConnection>[]))
+          .where((c) => c.id == token)
+          .firstOrNull;
+      _viaApp = conn?.isApp == true;
       _token = token;
       _login = login;
       if (_place == RunPlace.server) {
@@ -376,8 +384,8 @@ class _BackgroundTasksScreenState extends ConsumerState<BackgroundTasksScreen> {
         ),
         const SizedBox(height: 12),
         if (_error != null) Text(_error!, style: TextStyle(color: AppColors.warning)),
-        if (_hasWorkflow == false) _setupCard(),
-        if (_hasWorkflow == true) _composer(),
+        if (_hasWorkflow == false && !_viaApp) _setupCard(),
+        if (_hasWorkflow == true || (_viaApp && _hasWorkflow != null)) _composer(),
         const SizedBox(height: 16),
         if (tasks == null && _error == null)
           const Center(child: Padding(padding: EdgeInsets.all(24), child: CircularProgressIndicator()))
@@ -495,7 +503,9 @@ class _TaskCardState extends State<_TaskCard> {
           if (t.state == BackgroundTaskState.stalled)
             Padding(
               padding: const EdgeInsets.only(top: 4),
-              child: Text('GitHub hasn\'t started it. Check that the ARO_API_KEY secret is saved and Actions are on for this repository.',
+              child: Text(
+                  'GitHub hasn\'t started it. Check that ARO\'s GitHub App can use this repository (Connections → Choose repositories), '
+                  'or, with the workflow file, that the ARO_API_KEY secret is saved and Actions are on.',
                   style: TextStyle(color: AppColors.textSecondary)),
             ),
           if (t.state == BackgroundTaskState.question) ...[

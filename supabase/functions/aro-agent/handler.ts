@@ -30,6 +30,8 @@
 // the transcript is fitted to the model's context; every model call is
 // logged with tokens, latency and estimated cost under the run's trace id.
 
+import { CONNECT_PROMPT_LINE, CONNECT_TOOL } from '../_shared/integrations/connect_check.ts';
+import { githubAppConfig } from '../_shared/integrations/github_app.ts';
 import { agentEndpoint, type AroResolution, canTryNext, resolveAro } from '../_shared/aro.ts';
 import type { WebDeps } from '../_shared/web.ts';
 import { aroContextTokens, gate, GateError, type GateResult, logUsage, type UsageEvent } from '../_shared/cost.ts';
@@ -559,6 +561,7 @@ export async function handleRequest(req: Request, deps: AgentDeps): Promise<Resp
           capabilities, platform,
           mcp,
           services,
+          accounts: db && !deps.wrapSource ? { db, user: user.uid, githubApp: !!githubAppConfig(env) } : undefined,
           saveScreenshots: storage ? screenshotSaver(storage, user.uid) : undefined,
           fetchImpl: deps.fetchImpl, deadline: now() + budgetMs, now, progress, caps, log,
           web: { env, fetchImpl: deps.fetchImpl },
@@ -642,6 +645,8 @@ interface RunOptions {
   mcp?: McpRegistry;
   /** The user's connected services (Supabase, Firebase): live sessions only. */
   services?: ServiceTools;
+  /** check_connection: the user's connected accounts (live sessions only). */
+  accounts?: { db: Db; user: string; githubApp: boolean };
   /** Stores browser-check screenshots for the app. */
   saveScreenshots?: ScreenshotSaver;
   /** Lessons from earlier runs on this repository (episodic log), shown in the system prompt. */
@@ -703,11 +708,13 @@ export async function runAgent(
     options.sandbox ? { ...options.sandbox, now: options.now, deadline: () => options.deadline } : undefined);
   runner.mcp = options.mcp;
   runner.services = options.services;
+  if (!state.ci) runner.accounts = options.accounts;
   runner.saveScreenshots = options.saveScreenshots;
   const tools = [
     ...toolsAllowed(toolDefinitions({ sandbox: runner.sandboxEnabled, docs: runner.docsEnabled }), options.capabilities),
     ...(options.mcp?.definitions() ?? []),
     ...(state.ci ? [] : options.services?.definitions() ?? []),
+    ...(runner.accounts ? [CONNECT_TOOL] : []),
   ];
   const caps = options.caps ?? { maxSteps: MAX_STEPS_PER_REQUEST, maxTokens: DEFAULT_MAX_RUN_TOKENS };
   const sleep = options.sleep ?? ((ms: number) => new Promise((r) => setTimeout(r, ms)));
@@ -824,7 +831,7 @@ export async function runAgent(
         for (let attempt = 1; ; attempt++) {
           const started = options.now();
           try {
-            turn = await callWithFallback(endpoints, systemPrompt(state, options.lessons, runner.sandboxEnabled, options.skills, runner.docsEnabled, runner.mcp?.tools, experts, options.capabilities, options.platform, options.services?.promptLines()), compactTranscript(state.transcript, caps.transcriptChars), tools, options.fetchImpl, caps.turnTokens);
+            turn = await callWithFallback(endpoints, systemPrompt(state, options.lessons, runner.sandboxEnabled, options.skills, runner.docsEnabled, runner.mcp?.tools, experts, options.capabilities, options.platform, [...(options.services?.promptLines() ?? []), ...(runner.accounts ? [`   ${CONNECT_PROMPT_LINE}`] : [])]), compactTranscript(state.transcript, caps.transcriptChars), tools, options.fetchImpl, caps.turnTokens);
             const used = turn.usage ?? {
               input: Math.ceil(JSON.stringify(state.transcript).length / 3),
               output: Math.ceil((turn.text.length + JSON.stringify(turn.toolCalls).length) / 3),
