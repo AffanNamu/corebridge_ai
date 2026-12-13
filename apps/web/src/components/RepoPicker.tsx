@@ -3,7 +3,7 @@
 import { Check, ChevronDown, FolderGit2, FolderX, Globe, Lock, PlusCircle, Search, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { useAuth } from '@/lib/auth';
-import { connectGitHub, createRepo, disconnectGitHub, getGitHub, listRepos, type Repo, repoName } from '@/lib/code';
+import { connectGitHub, createRepo, disconnectGitHub, getGitHub, listRepos, type PlatformInfo, platforms, type Repo, repoName } from '@/lib/code';
 
 /** The repository a code chat works in, at the top of the chat like the model picker. Choosing another one (or none)
  *  calls onChange; while ARO works it is disabled. */
@@ -33,6 +33,11 @@ function RepoDialog({ current, onClose, onPick }: { current: Repo | null; onClos
   const [error, setError] = useState<string | null>(null);
   const [query, setQuery] = useState('');
   const [token, setToken] = useState('');
+  /** The GitHub connection's id (aro-connect). */
+  const [connection, setConnection] = useState<string | null>(null);
+  /** Platforms ARO can't connect to yet, so nobody expects them to work today. */
+  const [planned, setPlanned] = useState<PlatformInfo[]>([]);
+  useEffect(() => { platforms().then((p) => setPlanned(p.filter((x) => x.status === 'planned'))).catch(() => {}); }, []);
   const [busy, setBusy] = useState(false);
   const [creating, setCreating] = useState(false);
   const [newName, setNewName] = useState('');
@@ -45,7 +50,8 @@ function RepoDialog({ current, onClose, onPick }: { current: Repo | null; onClos
     try {
       const gh = await getGitHub(user.uid);
       setLogin(gh ? gh.login : null);
-      setRepos(gh ? await listRepos(gh.token) : []);
+      setConnection(gh?.id ?? null);
+      setRepos(gh ? await listRepos(gh.id) : []);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
       setRepos([]);
@@ -59,7 +65,7 @@ function RepoDialog({ current, onClose, onPick }: { current: Repo | null; onClos
     setBusy(true);
     setError(null);
     try {
-      await connectGitHub(user.uid, token);
+      await connectGitHub(token);
       setToken('');
       setRepos(null);
       await load();
@@ -75,9 +81,8 @@ function RepoDialog({ current, onClose, onPick }: { current: Repo | null; onClos
     setBusy(true);
     setError(null);
     try {
-      const gh = await getGitHub(user.uid);
-      if (!gh) throw new Error('Connect GitHub first.');
-      onPick(await createRepo(gh.token, { name: newName, description: newDescription, private: newPrivate }));
+      if (!connection) throw new Error('Connect GitHub first.');
+      onPick(await createRepo(connection, { name: newName, description: newDescription, private: newPrivate }));
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
@@ -94,7 +99,7 @@ function RepoDialog({ current, onClose, onPick }: { current: Repo | null; onClos
       <div className="flex max-h-[80vh] w-full max-w-lg flex-col rounded-t-3xl border border-border bg-raised p-4 sm:rounded-3xl" onClick={(e) => e.stopPropagation()} role="dialog" aria-label="Choose a repository">
         <div className="mb-2 flex items-center gap-2">
           <h2 className="flex-1 text-lg font-semibold">Work in</h2>
-          {login && <button className="text-xs text-text-muted hover:text-text-primary" onClick={async () => { if (user && confirm('Disconnect GitHub? ARO will no longer read or push to your repositories.')) { await disconnectGitHub(user.uid); await load(); } }}>@{login} · Disconnect</button>}
+          {login && <button className="text-xs text-text-muted hover:text-text-primary" onClick={async () => { if (connection && confirm('Disconnect GitHub? ARO deletes the saved key and can no longer read or push to your repositories; builds on its servers lose access too.')) { await disconnectGitHub(connection); await load(); } }}>@{login} · Disconnect</button>}
           <button aria-label="Close" className="rounded-lg p-1 text-text-muted hover:text-text-primary" onClick={onClose}><X size={18} aria-hidden /></button>
         </div>
         <button className={row(current === null)} onClick={() => onPick(null)}>
@@ -115,7 +120,13 @@ function RepoDialog({ current, onClose, onPick }: { current: Repo | null; onClos
             </ol>
             <input className="input w-full" type="password" placeholder="Paste your token (github_pat_…)" value={token} onChange={(e) => setToken(e.target.value)} />
             <button className="btn-primary w-full" disabled={busy || !token.trim()} onClick={connect}>{busy ? 'Connecting…' : 'Connect GitHub'}</button>
-            <p className="text-xs text-text-muted">The token is kept in your private profile and only sent to GitHub through ARO&apos;s agent. Revoke it on GitHub at any time.</p>
+            <p className="text-xs text-text-muted">ARO checks the token with GitHub, then keeps it encrypted on its server: it never comes back to this browser. Disconnect here, or revoke it on GitHub, at any time.</p>
+            {planned.length > 0 && (
+              <p className="text-xs text-text-muted">
+                Coming next (ARO can&apos;t connect to these yet): {planned.filter((p) => p.kind === 'source').map((p) => p.label).join(', ')}
+                {planned.some((p) => p.kind === 'deploy') ? `; deploy: ${planned.filter((p) => p.kind === 'deploy').map((p) => p.label).join(', ')}` : ''}.
+              </p>
+            )}
           </div>
         )}
         {login && !creating && (

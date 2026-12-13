@@ -1,7 +1,7 @@
 'use client';
 
 import { addDoc, collection, doc, getDoc, setDoc, updateDoc } from 'firebase/firestore';
-import { functionsUrl } from './api';
+import { callFn, functionsUrl } from './api';
 import { firebase } from './firebase';
 
 // ARO Code on the web: the same servers (aro-agent with a GitHub repository, aro-studio without one) and the same saved
@@ -14,43 +14,69 @@ export interface Repo {
 }
 export const repoName = (r: Pick<Repo, 'owner' | 'name'>) => `${r.owner}/${r.name}`;
 
-// ------------------------------------------------------------------ GitHub connection (users/{uid}.apiKeys, like the app)
+// ------------------------------------------------------------------ GitHub connection (aro-connect, like the app)
+// The key is checked and kept encrypted on ARO's server; the browser only knows the connection's id and the account name.
 
-export async function getGitHub(uid: string): Promise<{ token: string; login: string } | null> {
-  const snap = await getDoc(doc(firebase().db, 'users', uid));
-  const keys = (snap.data()?.apiKeys ?? {}) as { github?: string; githubLogin?: string };
-  return keys.github?.trim() ? { token: keys.github.trim(), login: keys.githubLogin ?? '' } : null;
-}
+export interface Connection { id: string; provider: string; kind: string; host: string; login: string; scopes: string[]; status: 'ok' | 'needs_reauth' }
+export interface CapabilityEntry { status: 'yes' | 'no' | 'unknown'; reason?: string; fix?: string }
+export interface PlatformInfo { id: string; label: string; kind: 'source' | 'deploy'; status: 'available' | 'planned'; phase: number }
 
-async function gh<T>(token: string, path: string): Promise<T> {
-  const res = await fetch(`https://api.github.com${path}`, { headers: { Authorization: `Bearer ${token}`, Accept: 'application/vnd.github+json' } });
-  if (res.status === 401) throw new Error('GitHub refused the token. Check it and try again.');
-  if (!res.ok) throw new Error(`GitHub answered ${res.status}.`);
-  return res.json() as Promise<T>;
-}
-
-/** Checks the token, then saves it (with the GitHub login) on the user's own record. */
-export async function connectGitHub(uid: string, token: string): Promise<string> {
-  const login = (await gh<{ login: string }>(token.trim(), '/user')).login;
+/** The user's GitHub connection. The first time, a token saved by an older version (on the user's record) is moved to
+ * the server and removed from the record. */
+export async function getGitHub(uid: string): Promise<Connection | null> {
+  const { connections } = await callFn<{ connections: Connection[] }>('aro-connect', 'list', { kind: 'source' });
+  const found = connections.find((c) => c.provider === 'github');
+  if (found) return found;
   const ref = doc(firebase().db, 'users', uid);
   const keys = ((await getDoc(ref)).data()?.apiKeys ?? {}) as Record<string, unknown>;
-  await setDoc(ref, { apiKeys: { ...keys, github: token.trim(), githubLogin: login } }, { merge: true });
-  return login;
+  const old = typeof keys.github === 'string' ? keys.github.trim() : '';
+  if (!old) return null;
+  const clear = () => setDoc(ref, { apiKeys: { ...keys, github: '', githubLogin: '' } }, { merge: true });
+  try {
+    const { connection } = await callFn<{ connection: Connection }>('aro-connect', 'connect', { provider: 'github', token: old });
+    await clear();
+    return connection;
+  } catch (e) {
+    // GitHub no longer accepts the old token: forget it, so the user is asked to connect again.
+    if (/refused this token/i.test(String((e as Error).message))) await clear();
+    throw e;
+  }
 }
 
-export async function disconnectGitHub(uid: string): Promise<void> {
-  const ref = doc(firebase().db, 'users', uid);
-  const keys = ((await getDoc(ref)).data()?.apiKeys ?? {}) as Record<string, unknown>;
-  await setDoc(ref, { apiKeys: { ...keys, github: '', githubLogin: '' } }, { merge: true });
+/** Checks the token with GitHub, then ARO keeps it on its server. Returns the account name. */
+export async function connectGitHub(token: string): Promise<string> {
+  const { connection } = await callFn<{ connection: Connection }>('aro-connect', 'connect', { provider: 'github', token: token.trim() });
+  return connection.login;
+}
+
+export async function disconnectGitHub(id: string): Promise<void> {
+  await callFn('aro-connect', 'disconnect', { id });
+}
+
+/** What a connection can do (on one repository when given). */
+export async function connectionCapabilities(id: string, repo?: { owner: string; name: string }): Promise<Record<string, CapabilityEntry>> {
+  return (await callFn<{ capabilities: Record<string, CapabilityEntry> }>('aro-connect', 'capabilities', { id, ...(repo ? { repo } : {}) })).capabilities;
+}
+
+export async function platforms(): Promise<PlatformInfo[]> {
+  return (await callFn<{ providers: PlatformInfo[] }>('aro-connect', 'providers')).providers;
+}
+
+/** One of the GitHub calls ARO's server makes for the user with their connection. */
+async function gh<T>(connection: string, method: string, path: string, body?: unknown): Promise<{ status: number; data: T }> {
+  const out = await callFn<{ status: number; data: T }>('aro-connect', 'github_call', { id: connection, method, path, ...(body === undefined ? {} : { body }) });
+  if (out.status === 401) throw new Error('GitHub stopped accepting your key. Connect GitHub again.');
+  return out;
 }
 
 interface GhRepo { name: string; owner: { login: string }; default_branch: string; private: boolean; permissions?: { push?: boolean }; description: string | null }
 
-/** The repositories the token can reach, most recently pushed first (up to 300). */
-export async function listRepos(token: string): Promise<Repo[]> {
+/** The repositories the connection can reach, most recently pushed first (up to 300). */
+export async function listRepos(connection: string): Promise<Repo[]> {
   const out: Repo[] = [];
   for (let page = 1; page <= 3; page++) {
-    const list = await gh<GhRepo[]>(token, `/user/repos?per_page=100&page=${page}&sort=pushed&affiliation=owner,collaborator,organization_member`);
+    const { status, data: list } = await gh<GhRepo[]>(connection, 'GET', `/user/repos?per_page=100&page=${page}&sort=pushed&affiliation=owner,collaborator,organization_member`);
+    if (status !== 200 || !Array.isArray(list)) throw new Error(`GitHub answered ${status}.`);
     out.push(...list.map((r) => ({ owner: r.owner.login, name: r.name, defaultBranch: r.default_branch, private: r.private, canPush: r.permissions?.push ?? false, description: r.description })));
     if (list.length < 100) break;
   }
@@ -71,23 +97,19 @@ export const CREATE_REPO_PERMISSION_HELP = "Your GitHub token can't create repos
   'Repository access → All repositories, and Permissions → Administration → Read and write ' +
   '(keep Contents and Pull requests → Read and write). Then try again.';
 
-/** Creates a repository in the token owner's account, with a README so it has a first commit and a branch. */
-export async function createRepo(token: string, opts: { name: string; description?: string; private: boolean }, fetchImpl: typeof fetch = fetch): Promise<Repo> {
+/** Creates a repository in the connected account, with a README so it has a first commit and a branch. */
+export async function createRepo(connection: string, opts: { name: string; description?: string; private: boolean }): Promise<Repo> {
   const problem = repoNameProblem(opts.name);
   if (problem) throw new Error(problem);
-  const res = await fetchImpl('https://api.github.com/user/repos', {
-    method: 'POST',
-    headers: { Authorization: `Bearer ${token}`, Accept: 'application/vnd.github+json', 'content-type': 'application/json' },
-    body: JSON.stringify({ name: opts.name.trim(), ...(opts.description?.trim() ? { description: opts.description.trim() } : {}), private: opts.private, auto_init: true }),
+  const { status, data } = await gh<GhRepo & { message?: string; errors?: { message?: string }[] }>(connection, 'POST', '/user/repos', {
+    name: opts.name.trim(), ...(opts.description?.trim() ? { description: opts.description.trim() } : {}), private: opts.private, auto_init: true,
   });
-  if (res.status === 401) throw new Error('GitHub refused the token. Check it and try again.');
-  if (res.status === 403 || res.status === 404) throw new Error(CREATE_REPO_PERMISSION_HELP);
-  const data = await res.json().catch(() => ({})) as GhRepo & { message?: string; errors?: { message?: string }[] };
-  if (res.status === 422) {
-    const why = [data.message, ...(data.errors ?? []).map((e) => e.message)].join(' ');
+  if (status === 403 || status === 404) throw new Error(CREATE_REPO_PERMISSION_HELP);
+  if (status === 422) {
+    const why = [data?.message, ...(data?.errors ?? []).map((e) => e.message)].join(' ');
     throw new Error(/already exists/i.test(why) ? `You already have a repository called ${opts.name.trim()}. Pick another name.` : why || 'GitHub refused that name.');
   }
-  if (!res.ok) throw new Error(`GitHub answered ${res.status}.`);
+  if (status < 200 || status >= 300) throw new Error(`GitHub answered ${status}.`);
   return { owner: data.owner.login, name: data.name, defaultBranch: data.default_branch, private: data.private, canPush: true, description: data.description, isNew: true };
 }
 
@@ -174,7 +196,7 @@ async function mcpServers(uid: string): Promise<Record<string, unknown>[]> {
 
 /** Streams one run of ARO Code: aro-agent in a repository, aro-studio without one. */
 export async function* runCode(opts: {
-  uid: string; repo: Repo | null; github?: string; message?: string; continueRun?: boolean; state?: unknown;
+  uid: string; repo: Repo | null; /** The GitHub connection's id. */ github?: string; message?: string; continueRun?: boolean; state?: unknown;
   confirm?: Record<string, unknown>; answer?: Record<string, unknown>; signal?: AbortSignal;
   /** Pictures sent with a new message (base64). */
   images?: { mimeType: string; data: string }[];
@@ -193,7 +215,7 @@ export async function* runCode(opts: {
     ...(opts.images?.length ? { images: opts.images } : {}),
     ...(opts.repo?.isNew && !opts.state && opts.message?.trim() ? { newProject: true } : {}),
   };
-  if (opts.repo) Object.assign(body, { githubToken: opts.github, repo: { owner: opts.repo.owner, name: opts.repo.name }, baseBranch: opts.repo.defaultBranch, pushMode: 'branch' });
+  if (opts.repo) Object.assign(body, { connectionId: opts.github, repo: { owner: opts.repo.owner, name: opts.repo.name }, baseBranch: opts.repo.defaultBranch, pushMode: 'branch' });
   const res = await fetch(`${functionsUrl()}/${opts.repo ? 'aro-agent' : 'aro-studio'}`, {
     method: 'POST',
     headers: { Authorization: `Bearer ${await user.getIdToken()}`, 'content-type': 'application/json' },

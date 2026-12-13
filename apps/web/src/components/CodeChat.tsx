@@ -94,7 +94,7 @@ export function CodeChat({ sessionId, repo, onRepoChange, onSaved }: {
     if (activeRepo) {
       const gh = await getGitHub(user.uid).catch(() => null);
       if (!gh) { setError('Connect GitHub first: open the repository picker at the top.'); return; }
-      github = gh.token;
+      github = gh.id;
     }
     const now = Date.now();
     let s: Session = session ?? {

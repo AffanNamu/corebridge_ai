@@ -19,21 +19,22 @@ import 'aro_github_screen.dart' show aroWorkflowYaml;
 enum RunPlace { server, runner }
 
 /// Background work on a repository, while the app is closed:
-/// - on ARO's servers (docs/ARO_CODE_BACKGROUND.md): nothing to set up; ARO keeps the GitHub token encrypted for the
+/// - on ARO's servers (docs/ARO_CODE_BACKGROUND.md): nothing to set up; ARO keeps a copy of the GitHub key encrypted for the
 ///   build and works through its plan, stopping to ask when it needs you;
 /// - on the repository's own GitHub runner (the @aro action), several at once; each task is a GitHub issue.
 class BackgroundTasksScreen extends ConsumerStatefulWidget {
   final GitHubRepo repo;
 
-  /// For tests: the GitHub token and login (default: the user's saved GitHub connection).
-  final String? token;
+  /// For tests: the GitHub connection id and login (default: the user's GitHub connection).
+  final String? connectionId;
   final String? login;
   final RunPlace initialPlace;
 
   /// Start a new project from scratch (a repository ARO just created): README.md and PLAN.md first.
   final bool newProject;
 
-  const BackgroundTasksScreen({super.key, required this.repo, this.token, this.login, this.initialPlace = RunPlace.server, this.newProject = false});
+  const BackgroundTasksScreen(
+      {super.key, required this.repo, this.connectionId, this.login, this.initialPlace = RunPlace.server, this.newProject = false});
 
   @override
   ConsumerState<BackgroundTasksScreen> createState() => _BackgroundTasksScreenState();
@@ -43,6 +44,7 @@ class _BackgroundTasksScreenState extends ConsumerState<BackgroundTasksScreen> {
   static const workflowPath = '.github/workflows/aro.yml';
   static const maxActive = 5;
 
+  /// The user's GitHub connection id (aro-connect).
   String? _token;
   String? _login;
   bool? _hasWorkflow;
@@ -78,15 +80,15 @@ class _BackgroundTasksScreenState extends ConsumerState<BackgroundTasksScreen> {
 
   Future<void> _start() async {
     try {
-      var token = widget.token;
+      var token = widget.connectionId;
       var login = widget.login;
       if (token == null) {
         final uid = ref.read(firebaseServiceProvider).currentUserId;
-        final keys = uid == null ? null : await ref.read(userSettingsRepositoryProvider).getApiKeys(uid);
-        token = keys?.github;
-        login = keys?.githubLogin;
+        final github = uid == null ? null : await ref.read(connectClientProvider).github(uid, ref.read(userSettingsRepositoryProvider));
+        token = github?.id;
+        login = github?.login;
       }
-      if (token == null || token.isEmpty) return setState(() => _error = 'Connect GitHub first: Code → Connect GitHub.');
+      if (token == null || token.isEmpty) return setState(() => _error = 'Connect GitHub first: Settings → Connections.');
       _token = token;
       _login = login;
       if (_place == RunPlace.server) {
@@ -143,7 +145,7 @@ class _BackgroundTasksScreenState extends ConsumerState<BackgroundTasksScreen> {
             owner: _owner,
             name: _name,
             message: text,
-            githubToken: _token!,
+            connectionId: _token!,
             newProject: _fromScratch,
             baseBranch: widget.repo.defaultBranch,
             requestId: request.id,

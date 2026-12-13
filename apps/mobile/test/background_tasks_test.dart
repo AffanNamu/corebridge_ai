@@ -43,20 +43,20 @@ class FakeGitHub extends GitHubApi {
   final files = <String>[];
 
   @override
-  Future<bool> fileExists(String token, String owner, String repo, String path) async => hasWorkflow;
+  Future<bool> fileExists(String connection, String owner, String repo, String path) async => hasWorkflow;
   @override
-  Future<void> createFile(String token, String owner, String repo, String path, String content, String message) async {
+  Future<void> createFile(String connection, String owner, String repo, String path, String content, String message) async {
     files.add(path);
     hasWorkflow = true;
   }
 
   @override
-  Future<List<Map<String, dynamic>>> listIssues(String token, String owner, String repo, {required String creator, int perPage = 50}) async =>
+  Future<List<Map<String, dynamic>>> listIssues(String connection, String owner, String repo, {required String creator, int perPage = 50}) async =>
       List.of(issues);
   @override
-  Future<List<Map<String, dynamic>>> issueComments(String token, String owner, String repo, int number) async => comments[number] ?? [];
+  Future<List<Map<String, dynamic>>> issueComments(String connection, String owner, String repo, int number) async => comments[number] ?? [];
   @override
-  Future<Map<String, dynamic>> createIssue(String token, String owner, String repo, {required String title, required String body}) async {
+  Future<Map<String, dynamic>> createIssue(String connection, String owner, String repo, {required String title, required String body}) async {
     created.add({'title': title, 'body': body});
     final n = 100 + created.length;
     issues.insert(0, issue(n, title, created: DateTime.now().toUtc().toIso8601String()));
@@ -64,7 +64,7 @@ class FakeGitHub extends GitHubApi {
   }
 
   @override
-  Future<void> addComment(String token, String owner, String repo, int number, String body) async => replies.add('#$number $body');
+  Future<void> addComment(String connection, String owner, String repo, int number, String body) async => replies.add('#$number $body');
 }
 
 /// The aro-jobs function, in memory: background builds (code.project).
@@ -88,7 +88,7 @@ class FakeJobs extends JobsClient {
     required String owner,
     required String name,
     required String message,
-    required String githubToken,
+    required String connectionId,
     bool newProject = false,
     String? baseBranch,
     String? requestId,
@@ -98,7 +98,7 @@ class FakeJobs extends JobsClient {
       failNext = false;
       throw const HttpException('Connection closed');
     }
-    submitted.add({'repo': '$owner/$name', 'message': message, 'token': githubToken, 'new_project': newProject});
+    submitted.add({'repo': '$owner/$name', 'message': message, 'connection': connectionId, 'new_project': newProject});
     final job = {'id': 'j${jobs.length + 1}', 'engine': 'code.project', 'title': '$owner/$name · $message', 'state': 'queued', 'stage': 'Queued'};
     jobs.insert(0, job);
     return AroPlan.fromMap({
@@ -219,7 +219,7 @@ void main() {
     const repo = GitHubRepo(owner: 'acme', name: 'app', defaultBranch: 'main', isPrivate: true, canPush: true);
     await tester.pumpWidget(ProviderScope(
       overrides: [gitHubApiProvider.overrideWithValue(FakeGitHub()), jobsClientProvider.overrideWithValue(jobs)],
-      child: MaterialApp(theme: AppTheme.dark(), home: const BackgroundTasksScreen(repo: repo, token: 'ghp_x', login: 'dev')),
+      child: MaterialApp(theme: AppTheme.dark(), home: const BackgroundTasksScreen(repo: repo, connectionId: 'conn-1', login: 'dev')),
     ));
     await tester.pumpAndSettle();
     expect(find.text('Which payment provider?'), findsOneWidget);
@@ -270,7 +270,7 @@ void main() {
     expect(jobs.requestIds.length, 2);
     expect(jobs.requestIds[0], isNotNull);
     expect(jobs.requestIds[1], jobs.requestIds[0]);
-    expect(jobs.submitted.single, {'repo': 'acme/app', 'message': 'Add a wishlist', 'token': 'ghp_x', 'new_project': false});
+    expect(jobs.submitted.single, {'repo': 'acme/app', 'message': 'Add a wishlist', 'connection': 'conn-1', 'new_project': false});
     expect(find.text('Add a wishlist'), findsOneWidget, reason: 'the new build is listed');
     expect(find.text('Queued'), findsNWidgets(3), reason: 'the two answered builds and the new one');
     await tester.pumpWidget(const SizedBox()); // stop the 10-second refresh timer
@@ -318,7 +318,7 @@ void main() {
     await tester.pumpWidget(ProviderScope(
       overrides: [gitHubApiProvider.overrideWithValue(gh)],
       child: MaterialApp(
-          theme: AppTheme.dark(), home: const BackgroundTasksScreen(repo: repo, token: 'ghp_x', login: 'dev', initialPlace: RunPlace.runner)),
+          theme: AppTheme.dark(), home: const BackgroundTasksScreen(repo: repo, connectionId: 'conn-1', login: 'dev', initialPlace: RunPlace.runner)),
     ));
     await tester.pumpAndSettle();
     expect(find.text('Fix the cart badge'), findsOneWidget);
@@ -349,7 +349,7 @@ void main() {
     await tester.pumpWidget(ProviderScope(
       overrides: [gitHubApiProvider.overrideWithValue(gh)],
       child: MaterialApp(
-          theme: AppTheme.dark(), home: const BackgroundTasksScreen(repo: repo, token: 'ghp_x', login: 'dev', initialPlace: RunPlace.runner)),
+          theme: AppTheme.dark(), home: const BackgroundTasksScreen(repo: repo, connectionId: 'conn-1', login: 'dev', initialPlace: RunPlace.runner)),
     ));
     await tester.pumpAndSettle();
     expect(find.text('Run in background'), findsNothing);

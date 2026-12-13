@@ -21,6 +21,7 @@ import '../../domain/repositories/project_repository.dart';
 import '../../domain/repositories/user_settings_repository.dart';
 import '../../domain/usecases/create_artifact_usecase.dart';
 import '../../domain/usecases/send_message_usecase.dart';
+import '../network/connect_client.dart';
 import '../network/admin_client.dart';
 import '../network/agent_client.dart';
 import '../network/assets_client.dart';
@@ -95,6 +96,7 @@ final workspaceSessionRepositoryProvider = Provider<WorkspaceSessionRepository>(
 final jobsClientProvider = Provider<JobsClient>((ref) {
   return JobsClient(ref.watch(supabaseFunctionsUrlProvider));
 });
+
 /// ARO Voice: read aloud (aro-voice). [voiceEnabledProvider] is false when the feature is off or unreachable.
 final voiceClientProvider = Provider<VoiceClient>((ref) => VoiceClient(ref.watch(supabaseFunctionsUrlProvider)));
 final voiceEnabledProvider = FutureProvider<bool>((ref) async {
@@ -130,7 +132,9 @@ final createArtifactUseCaseProvider = Provider<CreateArtifactUseCase>((ref) {
   return CreateArtifactUseCase(ref.watch(artifactRepositoryProvider));
 });
 
-final gitHubApiProvider = Provider<GitHubApi>((ref) => GitHubApi());
+/// The user's connected accounts (GitHub now; other code hosts and deploy platforms later), kept on ARO's server.
+final connectClientProvider = Provider<ConnectClient>((ref) => ConnectClient(ref.watch(supabaseFunctionsUrlProvider)));
+final gitHubApiProvider = Provider<GitHubApi>((ref) => GitHubApi(ref.watch(connectClientProvider)));
 final knowledgeClientProvider = Provider<KnowledgeClient>((ref) {
   return KnowledgeClient(ref.watch(supabaseFunctionsUrlProvider));
 });

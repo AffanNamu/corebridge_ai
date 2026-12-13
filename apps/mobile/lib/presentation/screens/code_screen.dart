@@ -6,9 +6,9 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/di/providers.dart';
 import '../../core/theme/app_theme.dart';
-import '../../data/remote/github/github_api.dart';
+import '../../core/network/connect_client.dart';
+import '../../domain/entities/aro_connection.dart';
 import '../../domain/entities/agent_session.dart';
-import '../../domain/entities/user_api_keys.dart';
 import '../../domain/entities/workspace_session.dart';
 import '../widgets/model_selector_bar.dart';
 import '../widgets/repo_picker.dart';
@@ -99,7 +99,8 @@ class _Recent extends ConsumerWidget {
             for (final i in items.take(12))
               ListTile(
                 contentPadding: EdgeInsets.zero,
-                leading: Icon(i.where == 'No repository' ? Icons.chat_bubble_outline_rounded : Icons.source_outlined, color: AppColors.textMuted, size: 20),
+                leading: Icon(i.where == 'No repository' ? Icons.chat_bubble_outline_rounded : Icons.source_outlined,
+                    color: AppColors.textMuted, size: 20),
                 title: Text(i.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: AppColors.textPrimary)),
                 subtitle: Text('${i.where} · ${DateFormat.MMMd().format(i.at)}',
                     maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: AppColors.textMuted, fontSize: 12)),
@@ -112,7 +113,8 @@ class _Recent extends ConsumerWidget {
   }
 }
 
-/// Connect GitHub (paste a fine-grained token) or see and remove the connection.
+/// Connections: connect GitHub (paste a fine-grained token; ARO keeps it on its server), see what the connection can
+/// do, check or remove it, and which platforms come next.
 class GitHubConnectScreen extends ConsumerStatefulWidget {
   const GitHubConnectScreen({super.key});
 
@@ -123,10 +125,15 @@ class GitHubConnectScreen extends ConsumerStatefulWidget {
 class _GitHubConnectScreenState extends ConsumerState<GitHubConnectScreen> {
   static final _tokenPage = Uri.parse('https://github.com/settings/personal-access-tokens/new');
 
-  UserApiKeys _keys = const UserApiKeys();
+  AroConnection? _github;
+  Map<String, CapabilityEntry> _capabilities = const {};
+  List<PlatformInfo> _platforms = const [];
   bool _loading = true;
   bool _connecting = false;
+  bool _testing = false;
   String? _error;
+
+  ConnectClient get _client => ref.read(connectClientProvider);
 
   @override
   void initState() {
@@ -138,49 +145,71 @@ class _GitHubConnectScreenState extends ConsumerState<GitHubConnectScreen> {
     final uid = ref.read(firebaseServiceProvider).currentUserId;
     if (uid == null) return;
     try {
-      final keys = await ref.read(userSettingsRepositoryProvider).getApiKeys(uid);
-      if (mounted) setState(() => _keys = keys);
+      _platforms = await _client.providers().catchError((_) => const <PlatformInfo>[]);
+      final github = await _client.github(uid, ref.read(userSettingsRepositoryProvider));
+      final caps = github == null
+          ? const <String, CapabilityEntry>{}
+          : await _client.capabilities(github.id).catchError((_) => const <String, CapabilityEntry>{});
+      if (mounted) setState(() => (_github = github, _capabilities = caps));
     } catch (e) {
-      if (mounted) setState(() => _error = e.toString());
+      if (mounted) setState(() => _error = '$e');
     } finally {
       if (mounted) setState(() => _loading = false);
     }
   }
 
   Future<void> _connect(String token) async {
-    final uid = ref.read(firebaseServiceProvider).currentUserId;
-    if (uid == null || token.trim().isEmpty) return;
+    if (token.trim().isEmpty) return;
     setState(() {
       _connecting = true;
       _error = null;
     });
     try {
-      final login = await ref.read(gitHubApiProvider).viewerLogin(token.trim());
-      final updated = _keys.copyWith(github: token.trim(), githubLogin: login);
-      await ref.read(userSettingsRepositoryProvider).saveApiKeys(uid, updated);
+      final made = await _client.connect('github', token);
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Connected to GitHub as @$login. Pick a repository at the top of a code chat.')));
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text('Connected to GitHub as @${made.connection.login}. Pick a repository at the top of a code chat.')));
       if (context.canPop()) {
         context.pop();
       } else {
-        setState(() => _keys = updated);
+        setState(() => (_github = made.connection, _capabilities = made.capabilities));
       }
-    } on GitHubApiException catch (e) {
+    } on ConnectException catch (e) {
       if (mounted) setState(() => _error = e.message);
     } finally {
       if (mounted) setState(() => _connecting = false);
     }
   }
 
+  Future<void> _test() async {
+    final github = _github;
+    if (github == null) return;
+    setState(() => _testing = true);
+    try {
+      final ok = await _client.test(github.id);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(ok ? 'GitHub still accepts the key.' : 'GitHub refused the key. Disconnect, then connect again with a new token.')));
+      if (!ok) {
+        setState(() => _github = AroConnection.fromMap({'id': github.id, 'provider': 'github', 'login': github.login, 'status': 'needs_reauth'}));
+      }
+    } catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$e')));
+    } finally {
+      if (mounted) setState(() => _testing = false);
+    }
+  }
+
   Future<void> _disconnect() async {
-    final uid = ref.read(firebaseServiceProvider).currentUserId;
-    if (uid == null) return;
+    final github = _github;
+    if (github == null) return;
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
         backgroundColor: AppColors.surfaceRaised,
         title: const Text('Disconnect GitHub?'),
-        content: const Text('ARO will no longer be able to read or push to your repositories. You can also revoke the token on GitHub.'),
+        content: const Text('ARO deletes the saved key and can no longer read or push to your repositories. '
+            'Builds running on ARO\'s servers lose access too. You can also revoke the token on GitHub.'),
         actions: [
           TextButton(onPressed: () => Navigator.pop(dialogContext, false), child: const Text('Cancel')),
           TextButton(onPressed: () => Navigator.pop(dialogContext, true), child: Text('Disconnect', style: TextStyle(color: AppColors.error))),
@@ -188,34 +217,98 @@ class _GitHubConnectScreenState extends ConsumerState<GitHubConnectScreen> {
       ),
     );
     if (confirmed != true) return;
-    final updated = _keys.copyWith(github: '', githubLogin: '');
-    await ref.read(userSettingsRepositoryProvider).saveApiKeys(uid, updated);
-    if (mounted) setState(() => _keys = updated);
+    try {
+      await _client.disconnect(github.id);
+      if (mounted) setState(() => (_github = null, _capabilities = const {}));
+    } catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text("Couldn't disconnect: $e")));
+    }
+  }
+
+  Widget _capability(String id, CapabilityEntry e) {
+    final (icon, color) = switch (e.status) {
+      'yes' => (Icons.check_rounded, AppColors.success),
+      'no' => (Icons.block_rounded, AppColors.error),
+      _ => (Icons.help_outline_rounded, AppColors.textMuted),
+    };
+    final note = [if (e.status == 'unknown') 'Checked when ARO tries', if (e.reason != null) e.reason!, if (e.fix != null) e.fix!].join(' · ');
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Icon(icon, size: 18, color: color),
+        const SizedBox(width: 8),
+        Expanded(
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text(capabilityLabels[id] ?? id, style: TextStyle(color: AppColors.textPrimary)),
+            if (note.isNotEmpty) Text(note, style: TextStyle(color: AppColors.textMuted, fontSize: 12)),
+          ]),
+        ),
+      ]),
+    );
+  }
+
+  /// The platforms ARO can't connect to yet, so nobody expects them to work today.
+  Widget _comingNext() {
+    final planned = _platforms.where((p) => !p.available).toList();
+    if (planned.isEmpty) return const SizedBox.shrink();
+    String names(String kind) => planned.where((p) => p.kind == kind).map((p) => p.label).join(', ');
+    return Padding(
+      padding: const EdgeInsets.only(top: 24),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Text('Coming next', style: TextStyle(color: AppColors.textPrimary, fontWeight: FontWeight.w600)),
+        const SizedBox(height: 6),
+        Text("ARO can't connect to these yet:", style: TextStyle(color: AppColors.textSecondary, fontSize: 13)),
+        const SizedBox(height: 4),
+        if (names('source').isNotEmpty) Text('Code: ${names('source')}', style: TextStyle(color: AppColors.textMuted, fontSize: 13)),
+        if (names('deploy').isNotEmpty) Text('Deploy: ${names('deploy')}', style: TextStyle(color: AppColors.textMuted, fontSize: 13)),
+      ]),
+    );
   }
 
   @override
   Widget build(BuildContext context) {
+    final github = _github;
     return Scaffold(
-      appBar: AppBar(title: const Text('GitHub')),
+      appBar: AppBar(title: const Text('Connections')),
       body: _loading
           ? Center(child: CircularProgressIndicator(color: AppColors.accentText))
-          : _keys.hasGitHub
+          : github != null
               ? ListView(padding: const EdgeInsets.all(20), children: [
                   Row(children: [
-                    Icon(Icons.check_circle_rounded, color: AppColors.success, size: 18),
+                    Icon(github.needsReauth ? Icons.error_outline_rounded : Icons.check_circle_rounded,
+                        color: github.needsReauth ? AppColors.error : AppColors.success, size: 18),
                     const SizedBox(width: 8),
-                    Expanded(child: Text('Connected as @${_keys.githubLogin ?? ''}', style: TextStyle(color: AppColors.textPrimary, fontWeight: FontWeight.w600))),
+                    Expanded(
+                        child: Text(github.needsReauth ? 'GitHub refused the key for @${github.login}' : 'GitHub · connected as @${github.login}',
+                            style: TextStyle(color: AppColors.textPrimary, fontWeight: FontWeight.w600))),
                   ]),
                   const SizedBox(height: 8),
-                  Text('Pick a repository at the top of any code chat.', style: TextStyle(color: AppColors.textSecondary)),
+                  Text(
+                    github.needsReauth
+                        ? 'Disconnect, then connect again with a new token.'
+                        : 'Pick a repository at the top of any code chat. What ARO can do on a repository also depends on the token\'s access to it.',
+                    style: TextStyle(color: AppColors.textSecondary),
+                  ),
+                  if (_capabilities.isNotEmpty) ...[
+                    const SizedBox(height: 16),
+                    Text('With this connection ARO can:', style: TextStyle(color: AppColors.textPrimary, fontWeight: FontWeight.w600)),
+                    const SizedBox(height: 8),
+                    for (final e in _capabilities.entries) _capability(e.key, e.value),
+                  ],
                   const SizedBox(height: 16),
-                  OutlinedButton(onPressed: _disconnect, child: Text('Disconnect', style: TextStyle(color: AppColors.error))),
+                  Row(children: [
+                    OutlinedButton(onPressed: _testing ? null : _test, child: Text(_testing ? 'Checking…' : 'Check connection')),
+                    const SizedBox(width: 12),
+                    OutlinedButton(onPressed: _disconnect, child: Text('Disconnect', style: TextStyle(color: AppColors.error))),
+                  ]),
+                  _comingNext(),
                 ])
               : _ConnectGitHubCard(
                   connecting: _connecting,
                   error: _error,
                   onConnect: _connect,
                   onOpenTokenPage: () => launchUrl(_tokenPage, mode: LaunchMode.externalApplication),
+                  footer: _comingNext(),
                 ),
     );
   }
@@ -226,12 +319,14 @@ class _ConnectGitHubCard extends StatefulWidget {
   final String? error;
   final void Function(String token) onConnect;
   final VoidCallback onOpenTokenPage;
+  final Widget? footer;
 
   const _ConnectGitHubCard({
     required this.connecting,
     required this.error,
     required this.onConnect,
     required this.onOpenTokenPage,
+    this.footer,
   });
 
   @override
@@ -253,7 +348,7 @@ class _ConnectGitHubCardState extends State<_ConnectGitHubCard> {
       'Open GitHub → Fine-grained token (button below).',
       'Repository access: choose the repos ARO may work on.',
       'Permissions: Contents → Read and write, Pull requests → Read and write. Optional: Actions → Read (lets ARO see CI results); '
-      'Issues → Read and write and Workflows → Read and write (for background tasks).',
+          'Issues → Read and write and Workflows → Read and write (for background tasks).',
       'To let ARO create new repositories for you: Repository access → All repositories, and Administration → Read and write.',
       'Generate the token, copy it, and paste it here.',
     ];
@@ -304,15 +399,15 @@ class _ConnectGitHubCardState extends State<_ConnectGitHubCard> {
         const SizedBox(height: 12),
         FilledButton(
           onPressed: widget.connecting ? null : () => widget.onConnect(_controller.text),
-          child: widget.connecting
-              ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
-              : const Text('Connect'),
+          child: widget.connecting ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2)) : const Text('Connect'),
         ),
         const SizedBox(height: 16),
         Text(
-          'Your token is stored in your private profile and is only sent to GitHub through ARO AI\'s agent. Revoke it on GitHub at any time.',
+          'ARO checks the token with GitHub, then keeps it encrypted on its server: it never comes back to this device, and only '
+          'ARO\'s server uses it to talk to GitHub for you. Disconnect here, or revoke it on GitHub, at any time.',
           style: TextStyle(color: AppColors.textMuted, fontSize: 12),
         ),
+        if (widget.footer != null) widget.footer!,
       ],
     );
   }

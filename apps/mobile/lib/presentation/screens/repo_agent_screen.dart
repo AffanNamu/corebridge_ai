@@ -13,6 +13,7 @@ import '../../core/providers/selected_model_provider.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/utils/cancel_token.dart';
 import '../../domain/entities/agent_session.dart';
+import '../../domain/entities/aro_connection.dart';
 import '../../domain/entities/github_repo.dart';
 import '../../domain/entities/mcp_server.dart';
 import '../../domain/entities/user_api_keys.dart';
@@ -104,9 +105,9 @@ class _RepoAgentScreenState extends ConsumerState<RepoAgentScreen> {
     final uid = ref.read(firebaseServiceProvider).currentUserId;
     if (uid == null) return;
     try {
-      final keys = await ref.read(userSettingsRepositoryProvider).getApiKeys(uid);
-      if (!keys.hasGitHub) return;
-      final branches = await ref.read(gitHubApiProvider).listBranches(keys.github!, widget.repo.owner, widget.repo.name);
+      final github = await ref.read(connectClientProvider).github(uid, ref.read(userSettingsRepositoryProvider));
+      if (github == null) return;
+      final branches = await ref.read(gitHubApiProvider).listBranches(github.id, widget.repo.owner, widget.repo.name);
       if (mounted) setState(() => _branches = branches);
     } catch (_) {
       // The default branch still works without the list.
@@ -236,8 +237,19 @@ class _RepoAgentScreenState extends ConsumerState<RepoAgentScreen> {
     if (uid == null) return;
 
     final keys = await ref.read(userSettingsRepositoryProvider).getApiKeys(uid);
-    if (!keys.hasGitHub) {
-      _showError('Connect GitHub first.');
+    final AroConnection? github;
+    try {
+      github = await ref.read(connectClientProvider).github(uid, ref.read(userSettingsRepositoryProvider));
+    } catch (e) {
+      _showError('$e');
+      return;
+    }
+    if (github == null) {
+      _showError('Connect GitHub first: Settings → Connections.');
+      return;
+    }
+    if (github.needsReauth) {
+      _showError('GitHub refused your saved key. Connect GitHub again: Settings → Connections.');
       return;
     }
     final option = ref.read(selectedModelProvider);
@@ -305,7 +317,7 @@ class _RepoAgentScreenState extends ConsumerState<RepoAgentScreen> {
             provider: option.provider,
             model: keys.modelFor(option.provider),
             apiKey: apiKey,
-            githubToken: keys.github!,
+            connectionId: github.id,
             repoOwner: widget.repo.owner,
             repoName: widget.repo.name,
             baseBranch: session.baseBranch,

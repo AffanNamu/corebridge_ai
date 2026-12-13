@@ -132,8 +132,8 @@ export function BackgroundBuilds({ repo }: { repo: Repo }) {
         engine: 'code.project',
         title: `${repoName(repo)} · ${first.length > 120 ? `${first.slice(0, 119)}…` : first}`,
         input: { repo: { owner: repo.owner, name: repo.name }, message: task.trim(), ...(fromScratch ? { new_project: true } : {}), ...(repo.defaultBranch ? { base_branch: repo.defaultBranch } : {}) },
-        // Kept encrypted on the server for this build only, deleted when it ends.
-        github_token: gh.token,
+        // The server keeps an encrypted copy of the connection's key for this build only, deleted when it ends.
+        connection_id: gh.id,
         request_id: request.current.id,
       });
       request.current = null;

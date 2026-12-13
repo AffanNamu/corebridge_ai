@@ -102,13 +102,13 @@ class JobsClient {
 
   Future<AroJob> cancelJob(String id) async => AroJob.fromMap(Map<String, dynamic>.from((await call('job_cancel', {'id': id}))['job'] as Map));
 
-  /// ARO Code builds the project on ARO's servers (docs/ARO_CODE_BACKGROUND.md). The GitHub token goes separately:
-  /// the server keeps it encrypted for this build only and deletes it when the build ends.
+  /// ARO Code builds the project on ARO's servers (docs/ARO_CODE_BACKGROUND.md) with the user's GitHub connection: the
+  /// server keeps an encrypted copy of its key for this build only, and deletes it when the build ends or the connection is removed.
   Future<AroPlan> submitBuild({
     required String owner,
     required String name,
     required String message,
-    required String githubToken,
+    required String connectionId,
     bool newProject = false,
     String? baseBranch,
     String? requestId,
@@ -123,7 +123,7 @@ class JobsClient {
         if (newProject) 'new_project': true,
         if (baseBranch != null && baseBranch.isNotEmpty) 'base_branch': baseBranch,
       },
-      'github_token': githubToken,
+      'connection_id': connectionId,
       // The same id on a retry: the server starts the build once, however often the request arrives.
       if (requestId != null) 'request_id': requestId,
     }));

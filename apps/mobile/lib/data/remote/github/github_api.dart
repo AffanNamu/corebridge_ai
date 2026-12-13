@@ -1,6 +1,6 @@
 import 'dart:convert';
-import 'dart:io';
 
+import '../../../core/network/connect_client.dart';
 import '../../../domain/entities/github_repo.dart';
 
 class GitHubApiException implements Exception {
@@ -12,57 +12,47 @@ class GitHubApiException implements Exception {
   String toString() => message;
 }
 
-/// Direct GitHub calls the app makes with the user's token: check who the token belongs to,
-/// list repos and branches, and background tasks (issues that call @aro, their comments, and the
-/// workflow file). Code changes go through the aro-agent Edge Function or the @aro action.
+/// The GitHub calls the app makes for the user: who the account is, repositories and branches, and background
+/// tasks (issues that call @aro, their comments, and the workflow file). ARO's server makes them with the user's
+/// saved GitHub connection (aro-connect), so the key never sits on the device. `connection` is that connection's id.
+/// Code changes go through the aro-agent Edge Function or the @aro action.
 class GitHubApi {
-  static const _base = 'https://api.github.com';
+  final ConnectClient? _connect;
 
-  Future<dynamic> _get(String token, String path) => _send(token, 'GET', path);
+  GitHubApi([this._connect]);
 
-  Future<dynamic> _send(String token, String method, String path, [Map<String, dynamic>? json]) async {
-    final client = HttpClient();
+  Future<dynamic> _get(String connection, String path) => _send(connection, 'GET', path);
+
+  Future<dynamic> _send(String connection, String method, String path, [Map<String, dynamic>? json]) async {
+    final connect = _connect;
+    if (connect == null) throw StateError('GitHub calls need a connection.');
+    final ({int status, dynamic data}) out;
     try {
-      final request = await client.openUrl(method, Uri.parse('$_base$path'));
-      request.headers.set('Authorization', 'Bearer $token');
-      request.headers.set('Accept', 'application/vnd.github+json');
-      request.headers.set('X-GitHub-Api-Version', '2022-11-28');
-      if (json != null) {
-        request.headers.contentType = ContentType('application', 'json', charset: 'utf-8');
-        request.add(utf8.encode(jsonEncode(json)));
-      }
-      final response = await request.close();
-      final body = await response.transform(utf8.decoder).join();
-      if (response.statusCode == 401) {
-        throw const GitHubApiException(401, 'This GitHub token is invalid or expired.');
-      }
-      if (response.statusCode < 200 || response.statusCode >= 300) {
-        String message = 'GitHub error (${response.statusCode})';
-        try {
-          message = (jsonDecode(body) as Map<String, dynamic>)['message'] as String? ?? message;
-        } catch (_) {}
-        throw GitHubApiException(response.statusCode, message);
-      }
-      return body.isEmpty ? null : jsonDecode(body);
-    } on SocketException {
-      throw const GitHubApiException(0, "Can't reach GitHub. Check your connection.");
-    } finally {
-      client.close(force: true);
+      out = await connect.githubCall(connection, method, path, json);
+    } on ConnectException catch (e) {
+      throw GitHubApiException(
+          e.statusCode == 404 ? 401 : e.statusCode, e.statusCode == 404 ? 'Connect GitHub again: Settings → Connections.' : e.message);
     }
+    if (out.status == 401) throw const GitHubApiException(401, 'GitHub stopped accepting your key. Connect GitHub again.');
+    if (out.status < 200 || out.status >= 300) {
+      final message = out.data is Map ? (out.data as Map)['message'] as String? : null;
+      throw GitHubApiException(out.status, message ?? 'GitHub error (${out.status})');
+    }
+    return out.data;
   }
 
   /// Returns the GitHub username the token belongs to.
-  Future<String> viewerLogin(String token) async {
-    final data = await _get(token, '/user') as Map<String, dynamic>;
+  Future<String> viewerLogin(String connection) async {
+    final data = await _get(connection, '/user') as Map<String, dynamic>;
     return data['login'] as String;
   }
 
   /// Repos the token can see, most recently pushed first (up to 300).
-  Future<List<GitHubRepo>> listRepos(String token) async {
+  Future<List<GitHubRepo>> listRepos(String connection) async {
     final repos = <GitHubRepo>[];
     for (var page = 1; page <= 3; page++) {
       final data = await _get(
-        token,
+        connection,
         '/user/repos?per_page=100&page=$page&sort=pushed&affiliation=owner,collaborator,organization_member',
       ) as List<dynamic>;
       repos.addAll(data.map((r) => GitHubRepo.fromApi(r as Map<String, dynamic>)));
@@ -73,9 +63,9 @@ class GitHubApi {
 
   /// Creates a repository in the token owner's account, with a README so it has a first commit and a branch.
   /// Fine-grained tokens need "All repositories" access and Administration → Read and write.
-  Future<GitHubRepo> createRepo(String token, {required String name, String? description, bool isPrivate = true}) async {
+  Future<GitHubRepo> createRepo(String connection, {required String name, String? description, bool isPrivate = true}) async {
     try {
-      final data = await _send(token, 'POST', '/user/repos', {
+      final data = await _send(connection, 'POST', '/user/repos', {
         'name': name,
         if (description != null && description.trim().isNotEmpty) 'description': description.trim(),
         'private': isPrivate,
@@ -107,35 +97,36 @@ class GitHubApi {
     return null;
   }
 
-  Future<List<String>> listBranches(String token, String owner, String repo) async {
-    final data = await _get(token, '/repos/$owner/$repo/branches?per_page=100') as List<dynamic>;
+  Future<List<String>> listBranches(String connection, String owner, String repo) async {
+    final data = await _get(connection, '/repos/$owner/$repo/branches?per_page=100') as List<dynamic>;
     return data.map((b) => (b as Map<String, dynamic>)['name'] as String).toList();
   }
 
   // ------------------------------------------------------------ background tasks (@aro)
 
-  Future<Map<String, dynamic>> createIssue(String token, String owner, String repo, {required String title, required String body}) async =>
-      Map<String, dynamic>.from(await _send(token, 'POST', '/repos/$owner/$repo/issues', {'title': title, 'body': body}) as Map);
+  Future<Map<String, dynamic>> createIssue(String connection, String owner, String repo, {required String title, required String body}) async =>
+      Map<String, dynamic>.from(await _send(connection, 'POST', '/repos/$owner/$repo/issues', {'title': title, 'body': body}) as Map);
 
   /// Issues opened by [creator], newest first (pull requests are left out).
-  Future<List<Map<String, dynamic>>> listIssues(String token, String owner, String repo, {required String creator, int perPage = 50}) async {
-    final data = await _get(token, '/repos/$owner/$repo/issues?creator=${Uri.encodeQueryComponent(creator)}&state=all&sort=created&direction=desc&per_page=$perPage') as List;
+  Future<List<Map<String, dynamic>>> listIssues(String connection, String owner, String repo, {required String creator, int perPage = 50}) async {
+    final data = await _get(connection,
+        '/repos/$owner/$repo/issues?creator=${Uri.encodeQueryComponent(creator)}&state=all&sort=created&direction=desc&per_page=$perPage') as List;
     return data.whereType<Map>().map((m) => Map<String, dynamic>.from(m)).where((m) => m['pull_request'] == null).toList();
   }
 
-  Future<List<Map<String, dynamic>>> issueComments(String token, String owner, String repo, int number) async {
-    final data = await _get(token, '/repos/$owner/$repo/issues/$number/comments?per_page=100') as List;
+  Future<List<Map<String, dynamic>>> issueComments(String connection, String owner, String repo, int number) async {
+    final data = await _get(connection, '/repos/$owner/$repo/issues/$number/comments?per_page=100') as List;
     return data.whereType<Map>().map((m) => Map<String, dynamic>.from(m)).toList();
   }
 
-  Future<void> addComment(String token, String owner, String repo, int number, String body) async {
-    await _send(token, 'POST', '/repos/$owner/$repo/issues/$number/comments', {'body': body});
+  Future<void> addComment(String connection, String owner, String repo, int number, String body) async {
+    await _send(connection, 'POST', '/repos/$owner/$repo/issues/$number/comments', {'body': body});
   }
 
   /// Whether a file exists on the default branch.
-  Future<bool> fileExists(String token, String owner, String repo, String path) async {
+  Future<bool> fileExists(String connection, String owner, String repo, String path) async {
     try {
-      await _get(token, '/repos/$owner/$repo/contents/$path');
+      await _get(connection, '/repos/$owner/$repo/contents/$path');
       return true;
     } on GitHubApiException catch (e) {
       if (e.statusCode == 404) return false;
@@ -144,7 +135,7 @@ class GitHubApi {
   }
 
   /// Creates a file on the default branch (needs Contents write; workflow files also need Workflows write).
-  Future<void> createFile(String token, String owner, String repo, String path, String content, String message) async {
-    await _send(token, 'PUT', '/repos/$owner/$repo/contents/$path', {'message': message, 'content': base64Encode(utf8.encode(content))});
+  Future<void> createFile(String connection, String owner, String repo, String path, String content, String message) async {
+    await _send(connection, 'PUT', '/repos/$owner/$repo/contents/$path', {'message': message, 'content': base64Encode(utf8.encode(content))});
   }
 }

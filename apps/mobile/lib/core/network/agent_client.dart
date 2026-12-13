@@ -16,7 +16,9 @@ class AgentClient {
     required String provider,
     required String model,
     required String apiKey,
-    required String githubToken,
+
+    /// The user's GitHub connection (aro-connect); the key stays on ARO's server.
+    required String connectionId,
     required String repoOwner,
     required String repoName,
     String? baseBranch,
@@ -24,16 +26,22 @@ class AgentClient {
     String? message,
     bool continueRun = false,
     Map<String, dynamic>? state,
+
     /// Answer to a `confirm` event: {'id': callId, 'approve': bool}.
     Map<String, dynamic>? confirm,
+
     /// Answer to a `question` event: {'id': callId, 'choice': text}.
     Map<String, dynamic>? answer,
+
     /// Spec mode (sent with a new message): agree a written spec before building.
     bool? spec,
+
     /// The first message in a repository ARO just created: plan in README.md and PLAN.md, then build.
     bool newProject = false,
+
     /// The user's connected tool servers (MCP), sent with every request.
     List<Map<String, dynamic>> mcp = const [],
+
     /// Pictures sent with a new message: [{'mimeType': 'image/png', 'data': base64}].
     List<Map<String, String>> images = const [],
     CancelToken? cancelToken,
@@ -60,7 +68,7 @@ class AgentClient {
         'provider': provider,
         'model': model,
         'apiKey': apiKey,
-        'githubToken': githubToken,
+        'connectionId': connectionId,
         'repo': {'owner': repoOwner, 'name': repoName},
         if (baseBranch != null) 'baseBranch': baseBranch,
         'pushMode': pushMode,

@@ -128,9 +128,13 @@ Entries never hold keys or file contents. They are kept for a year and deleted w
 
 - Server keys (model API keys, `ARO_SECRETS_KEY`) are Supabase secrets only. They are never in code, environment
   files, setup scripts or the database.
-- A user's GitHub token for a build is sent once, next to the request. It is never put in the job's input or
-  output. It is encrypted with AES-256-GCM, with the job id bound into the encryption, and stored in
-  `aro_job_secrets` (no access for app users). The database deletes it when the build ends in any way.
+- A user's GitHub key lives in a **connection** (`aro_connections`, via `aro-connect`): checked with GitHub, then
+  encrypted with AES-256-GCM with the connection id bound in. App users have no access to the table; the app and web
+  only see the account name, scopes and status, and their GitHub calls are made by the server from a short allowlist.
+  The key is no longer stored in Firestore (an old one is moved to the server and cleared the first time it's used).
+- A build gets its own copy of the connection's key (older apps send the token once, next to the request). It is
+  never put in the job's input or output. It is encrypted with AES-256-GCM, with the job id bound into the encryption, and stored in
+  `aro_job_secrets` (no access for app users). The database deletes it when the build ends in any way, and when the user disconnects the connection.
 - After every round the build's saved state is scrubbed: if the token ever appears in it (for example in an error
   message that quoted a URL), it is replaced with `[hidden]`.
 - **Key rotation:** set the new key as `ARO_SECRETS_KEY` and the old one as `ARO_SECRETS_KEY_PREVIOUS`. Tokens

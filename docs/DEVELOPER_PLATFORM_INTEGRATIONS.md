@@ -1,6 +1,6 @@
 # Developer platform integrations: audit and plan
 
-Status: **proposal**. Nothing in this document is built yet except what the audit section describes.
+Status: **Phase 0 built** (December 2026, see section 5). Phases 1 to 6 are still the plan.
 
 Goal: ARO Code works with the code hosts and deployment platforms developers already use, through one shared
 integration layer, without dropping or weakening anything that works on GitHub today. Code can live on one platform
@@ -418,6 +418,40 @@ fake, docs, a deploy and a commit.
 - A contract test suite that any source adapter must pass, run first against the fake GitHub.
 
 Exit: everything that works today still works; the token is no longer in Firestore; GitHub has a capability report.
+
+**Built.** What is in the code now:
+
+| Part | Where |
+|---|---|
+| Types, capability reports, `capabilityNotes`, labels | `supabase/functions/_shared/integrations/types.ts` |
+| `ProviderError` (kinds, `transient`, `redact`) | `_shared/integrations/errors.ts` |
+| Registry: every platform, GitHub available, the rest planned with their phase | `_shared/integrations/registry.ts` |
+| `SourceProvider` and `SourceAccount` interfaces | `_shared/integrations/source/provider.ts` |
+| GitHub adapter (`GitHubSource`, `GitHubAccount`, `githubRepoCapabilities`) | `_shared/integrations/source/github.ts` |
+| Policy: commit and change-request confirmations, `SENSITIVE_PATH`, background write rules, deploy decisions | `_shared/integrations/policy.ts` |
+| Background guard at the provider level (the GitHub URL guard stays underneath) | `_shared/integrations/guarded_source.ts` |
+| Connections, sealed per connection, opened only for their owner | `_shared/integrations/connections.ts`, migration `20261222000000_aro_connections.sql` |
+| `aro-connect`: `providers`, `list`, `connect`, `test`, `disconnect`, `capabilities`, `github_call` | `supabase/functions/aro-connect/` |
+| Contract suite for any source adapter (run on the fake GitHub) | `supabase/functions/tests/source_contract.ts`, `tests/integrations_test.ts` |
+| App: Connections screen, `ConnectClient`, GitHub calls through the server | `apps/mobile/lib/core/network/connect_client.dart`, `code_screen.dart` |
+| Web: the same through `aro-connect` | `apps/web/src/lib/code.ts`, `RepoPicker.tsx` |
+
+Notes on what was built:
+
+- The interface is **bound to one repository** (`sourceFor(connection, owner, name)`), not a `RepoRef` on every
+  call as sketched in 3.2. It kept the agent's tool code almost unchanged. Account calls (list, create) are on
+  `SourceAccount`. Nothing in the agent uses `expectedHead` yet; a moved branch comes back as a `conflict` error.
+- The agent takes `connectionId` (older apps still send `githubToken`, which keeps working). After it reads the
+  repository it builds the capability report: tools whose capability is "no" are not offered, and the prompt lists
+  what is "no" or "unknown" so the model never claims an action the connection can't do. An archived repository, or
+  a token that can't push, is refused before the run with the reason and the fix.
+- Background builds take `connection_id`. The job gets its own sealed copy of the key, linked to the connection, so
+  disconnecting also removes it from running builds.
+- `github_call` is the only way the app and web reach GitHub now. It allows a short list of calls (the account, its
+  repositories, creating one, branches, @aro issues and comments, reading files, and adding a workflow file under
+  `.github/workflows/`), refuses everything else before calling GitHub, and records each write in the audit log.
+- The first time the app or web needs GitHub after the update, a token saved by an older version (Firestore
+  `apiKeys.github`) is connected on the server and then cleared from Firestore.
 
 ### Phase 1: GitLab
 

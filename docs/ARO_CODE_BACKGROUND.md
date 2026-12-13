@@ -26,13 +26,16 @@ left waiting for an answer for 14 days is cancelled.
 
 A background build needs the user's GitHub token while they are away. It is handled like this:
 
-- The app sends the token once, next to the job (`github_token` in `job_submit`), never inside the job's input or
+- The app sends the id of the user's GitHub connection (`connection_id` in `job_submit`); the key itself is kept on
+  the server (docs/DEVELOPER_PLATFORM_INTEGRATIONS.md, Phase 0). aro-jobs opens the connection and makes the build its
+  own copy. Older apps send the token once instead (`github_token`). Neither is ever inside the job's input or
   output, which are kept and shown.
 - aro-jobs encrypts it with AES-256-GCM (`_shared/secret_box.ts`). The key is the Supabase secret
   `ARO_SECRETS_KEY` (32 random bytes, base64), which only the server can read. The job's id is bound into the
   encryption, so a sealed token only opens for the build it was made for.
 - The sealed value is stored in `aro_job_secrets`, a table with row-level security on and no access for app users.
-- It is deleted by the database as soon as the build is done, failed or stopped, and when the account is deleted.
+- It is deleted by the database as soon as the build is done, failed or stopped, when the user disconnects GitHub,
+  and when the account is deleted.
 
 How builds stay reliable and safe (retries, recovery, repeat-safe requests, limits, the GitHub guard, the audit log,
 key rotation): docs/RELIABILITY_AND_SECURITY.md.
@@ -61,7 +64,8 @@ fails and says why. Commits already pushed stay on GitHub.
 
 ## Job API
 
-- `job_submit { engine: "code.project", input: { repo: {owner, name}, message, new_project?, base_branch? }, github_token, request_id? }`
+- `job_submit { engine: "code.project", input: { repo: {owner, name}, message, new_project?, base_branch? }, connection_id, request_id? }`
+  (`github_token` instead of `connection_id` from older apps)
   (the same `request_id` again returns the first build with `replayed: true`)
 - `audit_list { job_id?, limit? }` for the build's activity log.
 - `job_reply { id, reply: { choice } }` for a question, `{ approve: true | false }` for an approval.

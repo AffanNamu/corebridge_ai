@@ -61,7 +61,8 @@ class RepoPickerChip extends ConsumerWidget {
         child: Padding(
           padding: const EdgeInsets.fromLTRB(12, 7, 8, 7),
           child: Row(mainAxisSize: MainAxisSize.min, children: [
-            Icon(repo == null ? Icons.folder_off_outlined : Icons.source_outlined, size: 16, color: repo == null ? AppColors.textMuted : AppColors.accentText),
+            Icon(repo == null ? Icons.folder_off_outlined : Icons.source_outlined,
+                size: 16, color: repo == null ? AppColors.textMuted : AppColors.accentText),
             const SizedBox(width: 6),
             Flexible(
               child: Text(label,
@@ -104,6 +105,9 @@ class _RepoSheetState extends ConsumerState<_RepoSheet> {
   String? _error;
   String _query = '';
 
+  /// The user's GitHub connection id (aro-connect).
+  String? _connection;
+
   @override
   void initState() {
     super.initState();
@@ -114,12 +118,13 @@ class _RepoSheetState extends ConsumerState<_RepoSheet> {
     final uid = ref.read(firebaseServiceProvider).currentUserId;
     if (uid == null) return;
     try {
-      final keys = await ref.read(userSettingsRepositoryProvider).getApiKeys(uid);
-      final repos = keys.hasGitHub ? await ref.read(gitHubApiProvider).listRepos(keys.github!) : const <GitHubRepo>[];
+      final github = await ref.read(connectClientProvider).github(uid, ref.read(userSettingsRepositoryProvider));
+      _connection = github?.id;
+      final repos = github != null ? await ref.read(gitHubApiProvider).listRepos(github.id) : const <GitHubRepo>[];
       if (!mounted) return;
       setState(() {
-        _connected = keys.hasGitHub;
-        _login = keys.githubLogin;
+        _connected = github != null;
+        _login = github?.login;
         _repos = repos;
       });
     } catch (e) {
@@ -130,12 +135,13 @@ class _RepoSheetState extends ConsumerState<_RepoSheet> {
   Future<void> _createRepo() async {
     final uid = ref.read(firebaseServiceProvider).currentUserId;
     if (uid == null) return;
-    final keys = await ref.read(userSettingsRepositoryProvider).getApiKeys(uid);
-    if (!mounted || !keys.hasGitHub) return;
+    final connection = _connection;
+    if (!mounted || connection == null) return;
     final created = await showDialog<GitHubRepo>(
       context: context,
-      builder: (_) => NewRepoDialog(create: (name, description, isPrivate) =>
-          ref.read(gitHubApiProvider).createRepo(keys.github!, name: name, description: description, isPrivate: isPrivate)),
+      builder: (_) => NewRepoDialog(
+          create: (name, description, isPrivate) =>
+              ref.read(gitHubApiProvider).createRepo(connection, name: name, description: description, isPrivate: isPrivate)),
     );
     if (created != null && mounted) Navigator.pop(context, RepoChoice(created, isNew: true));
   }
@@ -146,12 +152,16 @@ class _RepoSheetState extends ConsumerState<_RepoSheet> {
     final q = _query.toLowerCase();
     final shown = repos == null ? const <GitHubRepo>[] : (q.isEmpty ? repos : repos.where((r) => r.fullName.toLowerCase().contains(q)).toList());
 
-    Widget choice({required Widget leading, required String title, String? subtitle, required bool selected, required VoidCallback onTap, Key? key}) =>
+    Widget choice(
+            {required Widget leading, required String title, String? subtitle, required bool selected, required VoidCallback onTap, Key? key}) =>
         ListTile(
           key: key,
           leading: leading,
-          title: Text(title, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: AppColors.textPrimary, fontWeight: FontWeight.w600)),
-          subtitle: subtitle == null ? null : Text(subtitle, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: AppColors.textMuted, fontSize: 12)),
+          title:
+              Text(title, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: AppColors.textPrimary, fontWeight: FontWeight.w600)),
+          subtitle: subtitle == null
+              ? null
+              : Text(subtitle, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: AppColors.textMuted, fontSize: 12)),
           trailing: selected ? Icon(Icons.check_rounded, color: AppColors.accentText) : null,
           onTap: onTap,
         );
@@ -180,7 +190,8 @@ class _RepoSheetState extends ConsumerState<_RepoSheet> {
               child: TextField(
                 onChanged: (v) => setState(() => _query = v),
                 style: TextStyle(color: AppColors.textPrimary),
-                decoration: InputDecoration(isDense: true, hintText: 'Search repositories', prefixIcon: Icon(Icons.search_rounded, color: AppColors.textMuted)),
+                decoration: InputDecoration(
+                    isDense: true, hintText: 'Search repositories', prefixIcon: Icon(Icons.search_rounded, color: AppColors.textMuted)),
               ),
             ),
           Expanded(
@@ -227,7 +238,8 @@ class _RepoSheetState extends ConsumerState<_RepoSheet> {
                 if (shown.isEmpty && _error == null)
                   Padding(
                     padding: const EdgeInsets.all(20),
-                    child: Text(repos.isEmpty ? 'No repositories found. Check which repositories your token can reach.' : 'No repositories match "$_query".',
+                    child: Text(
+                        repos.isEmpty ? 'No repositories found. Check which repositories your token can reach.' : 'No repositories match "$_query".',
                         style: TextStyle(color: AppColors.textMuted)),
                   ),
                 for (final r in shown)
@@ -321,8 +333,7 @@ class _NewRepoDialogState extends State<NewRepoDialog> {
           ),
           Text('Next, describe what you want built. ARO writes README.md and PLAN.md first, then builds it step by step.',
               style: TextStyle(color: AppColors.textMuted, fontSize: 12)),
-          if (_error != null)
-            Padding(padding: const EdgeInsets.only(top: 10), child: Text(_error!, style: TextStyle(color: AppColors.error))),
+          if (_error != null) Padding(padding: const EdgeInsets.only(top: 10), child: Text(_error!, style: TextStyle(color: AppColors.error))),
         ]),
       ),
       actions: [
