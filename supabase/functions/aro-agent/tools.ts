@@ -2,7 +2,10 @@
 // File edits are staged in AgentState.pending and land on GitHub as ONE
 // commit when the agent calls commit_and_push.
 
-import { type FileChanges, GitHubClient, GitHubError, type TreeEntry } from '../_shared/github.ts';
+import { type FileChanges, GitHubError, type TreeEntry } from '../_shared/github.ts';
+import { ProviderError } from '../_shared/integrations/errors.ts';
+import { CI_BLOCKED_PATH, type Confirmation, reviewChangeRequest, reviewCommit } from '../_shared/integrations/policy.ts';
+import type { SourceProvider } from '../_shared/integrations/source/provider.ts';
 import type { ToolCall, ToolDefinition, ToolResult } from '../_shared/llm/tool_chat.ts';
 import { CALC_TOOLS, runCalcTool } from '../_shared/calc.ts';
 import { type JsonSchema, validate } from '../_shared/schema.ts';
@@ -300,11 +303,7 @@ const READ_ONLY = new Set(['list_files', 'read_file', 'search_code', 'get_ci_sta
 
 const MAX_TOOL_RETRIES = 3;
 
-/** Paths whose changes always need the user's confirmation (CI, secrets, infrastructure, database migrations). */
-const SENSITIVE_PATH = /(^|\/)(\.github\/workflows\/|\.gitlab-ci|\.circleci\/|Jenkinsfile|\.env|secrets?[./]|credentials|id_rsa|.*\.pem$|.*\.keystore$|.*\.jks$|Dockerfile|docker-compose|terraform\/|.*\.tf$|k8s\/|helm\/|supabase\/migrations\/|migrations\/)/i;
-const MANY_FILES = 20;
-/** Never changed from an @aro comment: CI files (GitHub's token can't push them anyway) and secrets. */
-const CI_BLOCKED_PATH = /(^|\/)(\.github\/workflows\/|\.env|secrets?[./]|credentials|id_rsa|.*\.pem$|.*\.keystore$|.*\.jks$)/i;
+// Which paths are sensitive, and what needs confirmation, is decided in _shared/integrations/policy.ts.
 
 /**
  * GitHub mode has no one to approve live: the work stays on a branch and arrives as a pull request,
@@ -326,10 +325,7 @@ export function ciDecision(call: ToolCall, state: AgentState): { approve: true }
   return { approve: true };
 }
 
-export interface Confirmation {
-  summary: string;
-  details: string[];
-}
+export type { Confirmation };
 
 const MAX_READ_CHARS = 60_000;
 const MAX_LIST = 800;
@@ -365,7 +361,7 @@ export class ToolRunner {
   private snapshot: Snapshot | null = null;
 
   constructor(
-    private readonly github: GitHubClient,
+    private readonly source: SourceProvider,
     private readonly state: AgentState,
     private readonly emit: (event: ToolEvent) => void,
     private readonly web?: WebDeps,
@@ -422,7 +418,7 @@ export class ToolRunner {
       try {
         return { id: call.id, name: call.name, content: await this.dispatch(call) };
       } catch (err) {
-        const transient = err instanceof GitHubError ? err.status >= 500 || err.status === 429 : false;
+        const transient = err instanceof ProviderError ? err.transient : false;
         if (transient && READ_ONLY.has(call.name) && attempt < MAX_TOOL_RETRIES) {
           await new Promise((r) => setTimeout(r, 250 * 2 ** attempt));
           continue;
@@ -464,7 +460,7 @@ export class ToolRunner {
 
   /** The file as it is on GitHub (before staged edits), or null if it doesn't exist there. */
   async originalText(path: string): Promise<string | null> {
-    return await this.github.readFile(path, this.readRef);
+    return await this.source.readFile(path, this.readRef);
   }
 
   /**
@@ -486,25 +482,17 @@ export class ToolRunner {
       };
     }
     if (call.name === 'create_pull_request') {
-      return {
-        summary: `Open a pull request "${String(call.args.title ?? '').slice(0, 120)}" from ${this.state.workBranch} into ${this.state.baseBranch}`,
-        details: ['Collaborators on the repository may be notified.'],
-      };
+      return reviewChangeRequest({
+        provider: this.source.provider, head: this.state.workBranch, base: this.state.baseBranch, title: String(call.args.title ?? ''),
+      });
     }
     if (call.name !== 'commit_and_push') return null;
-    const paths = Object.keys(this.state.pending);
-    const deleted = paths.filter((p) => this.state.pending[p] === null);
-    const sensitive = paths.filter((p) => SENSITIVE_PATH.test(p));
-    const reasons: string[] = [];
-    if (this.state.pushMode === 'direct') reasons.push(`pushes straight to "${this.state.baseBranch}" (no pull request to review first)`);
-    if (deleted.length) reasons.push(`deletes ${deleted.length} file(s): ${deleted.slice(0, 10).join(', ')}`);
-    if (sensitive.length) reasons.push(`changes sensitive files: ${sensitive.slice(0, 10).join(', ')}`);
-    if (paths.length > MANY_FILES) reasons.push(`changes ${paths.length} files`);
-    if (!reasons.length) return null;
-    return {
-      summary: `Commit and push "${String(call.args.message ?? '').split('\n')[0].slice(0, 120)}" (${paths.length} file(s))`,
-      details: reasons,
-    };
+    return reviewCommit({
+      pushMode: this.state.pushMode === 'direct' ? 'direct' : 'branch',
+      baseBranch: this.state.baseBranch,
+      message: String(call.args.message ?? ''),
+      changes: this.state.pending,
+    });
   }
 
   private async dispatch(call: ToolCall): Promise<string> {
@@ -603,10 +591,10 @@ export class ToolRunner {
     if (Object.values(files).reduce((n, c) => n + (c?.length ?? 0), 0) > MAX_SANDBOX_FILE_BYTES) {
       throw new Error('The staged changes are too large to send to the sandbox (6 MB max). Commit some first.');
     }
-    const repoUrl = await this.github.tarballUrl(this.readRef);
+    const repoUrl = await this.source.snapshotUrl(this.readRef);
     if (this.sandbox && workspaceConfigured(this.sandbox.env)) {
       // Persistent workspace: the session's checkout is kept; it re-syncs only when the branch moves.
-      const head = await this.github.branchSha(this.readRef).catch(() => null);
+      const head = await this.source.branchHead(this.readRef).catch(() => null);
       return await this.runInWorkspace({
         session: this.state.sessionId ?? 'no-session', repo_url: repoUrl, ref_key: `${this.readRef}@${head ?? 'unknown'}`,
         files, command, toolchains: toolchainsFor(command), timeout_seconds: Math.min(Math.max(timeoutSeconds, 10), 300),
@@ -798,7 +786,7 @@ export class ToolRunner {
     if (plan) this.emit({ type: 'status', text: `Opening the app in a browser (${plan.label})${flutter ? '; building a Flutter app takes a few minutes' : ''}…` });
     const run = await this.runSandboxJob({
       mode: 'browser',
-      repo_url: await this.github.tarballUrl(this.readRef),
+      repo_url: await this.source.snapshotUrl(this.readRef),
       files,
       setup,
       serve,
@@ -816,8 +804,8 @@ export class ToolRunner {
   /** Every text file of the working branch (downloaded once per request) with the staged edits applied. */
   private async files(): Promise<Map<string, string>> {
     if (!this.snapshot) {
-      const url = await this.github.tarballUrl(this.readRef);
-      this.snapshot = await loadSnapshot(url, this.github.fetcher);
+      const url = await this.source.snapshotUrl(this.readRef);
+      this.snapshot = await loadSnapshot(url, this.source.fetcher);
     }
     const files = new Map(this.snapshot.files);
     for (const [path, content] of Object.entries(this.state.pending)) content === null ? files.delete(path) : files.set(path, content);
@@ -826,14 +814,14 @@ export class ToolRunner {
 
   private async gitHistory(path?: string, sha?: string, limit = 12): Promise<string> {
     if (sha) {
-      const c = await this.github.getCommit(sha);
+      const c = await this.source.getCommit(sha);
       const files = c.files.slice(0, 30).map((f) => {
         const patch = f.patch ? `\n${f.patch.length > 2_500 ? `${f.patch.slice(0, 2_500)}\n… (patch shortened)` : f.patch}` : '';
         return `${f.status} ${f.filename} (+${f.additions} −${f.deletions})${patch}`;
       });
       return [`${c.sha.slice(0, 7)} ${c.message.split('\n')[0]}`, ...files].join('\n\n').slice(0, 20_000);
     }
-    const commits = await this.github.listCommits(this.readRef, path ? safePath(path) : undefined, limit);
+    const commits = await this.source.history(this.readRef, path ? safePath(path) : undefined, limit);
     if (!commits.length) return `No commits found${path ? ` touching ${path}` : ''}.`;
     return commits.map((c) => `${c.sha.slice(0, 7)} ${c.date.slice(0, 10)} ${c.author}: ${c.message.split('\n')[0].slice(0, 160)}`).join('\n');
   }
@@ -867,7 +855,7 @@ export class ToolRunner {
 
   private async loadTree(): Promise<TreeEntry[]> {
     if (!this.tree) {
-      const { entries, truncated } = await this.github.listTree(this.readRef);
+      const { entries, truncated } = await this.source.listTree(this.readRef);
       this.tree = entries;
       this.treeTruncated = truncated;
     }
@@ -894,7 +882,7 @@ export class ToolRunner {
 
   private async currentText(path: string): Promise<string | null> {
     if (path in this.state.pending) return this.state.pending[path];
-    return await this.github.readFile(path, this.readRef);
+    return await this.source.readFile(path, this.readRef);
   }
 
   private async readFile(rawPath: string, start?: number, end?: number): Promise<string> {
@@ -919,7 +907,8 @@ export class ToolRunner {
   }
 
   private async searchCode(query: string): Promise<string> {
-    const hits = await this.github.searchCode(query);
+    if (!this.source.searchCode) throw new Error(`Code search isn't available on this host. Use grep or find_files instead.`);
+    const hits = await this.source.searchCode(query);
     if (hits.length === 0) return 'No matches. Try another query, or use list_files and read_file.';
     return hits
       .map((h) => [h.path, ...h.fragments.slice(0, 2).map((f) => `    ${f.replace(/\n/g, '\n    ')}`)].join('\n'))
@@ -956,7 +945,7 @@ export class ToolRunner {
   private async deleteFile(rawPath: string): Promise<string> {
     const path = safePath(rawPath);
     this.ciGuard(path);
-    const exists = path in this.state.pending ? this.state.pending[path] !== null : (await this.github.readFile(path, this.readRef)) !== null;
+    const exists = path in this.state.pending ? this.state.pending[path] !== null : (await this.source.readFile(path, this.readRef)) !== null;
     if (!exists) throw new Error(`File not found: ${path}`);
     this.state.pending[path] = null;
     return `Deleted ${path} (staged).`;
@@ -978,11 +967,11 @@ export class ToolRunner {
     }
 
     if (!this.state.branchCreated) {
-      const existing = await this.github.branchSha(this.state.workBranch);
+      const existing = await this.source.branchHead(this.state.workBranch);
       if (!existing) {
-        const baseSha = await this.github.branchSha(this.state.baseBranch);
+        const baseSha = await this.source.branchHead(this.state.baseBranch);
         if (!baseSha) throw new Error(`Base branch ${this.state.baseBranch} not found.`);
-        await this.github.createBranch(this.state.workBranch, baseSha);
+        await this.source.createBranch(this.state.workBranch, baseSha);
       }
       this.state.branchCreated = true;
     }
@@ -992,7 +981,7 @@ export class ToolRunner {
       if (entry.path in changes && entry.mode !== '100644') modes[entry.path] = entry.mode;
     }
 
-    const commit = await this.github.commitChanges(this.state.workBranch, message, changes, modes);
+    const commit = await this.source.commit(this.state.workBranch, message, changes, modes);
     this.state.pending = {};
     this.snapshot = null; // the branch moved: download again next time
     this.state.reviewRejections = 0;
@@ -1012,7 +1001,7 @@ export class ToolRunner {
     if (this.state.commits.length === 0) throw new Error('Commit and push changes before opening a pull request.');
     const closes = this.state.ci?.source === 'issue' && !new RegExp(`#${this.state.ci.number}\\b`).test(body) ? `\n\nCloses #${this.state.ci.number}` : '';
     const footer = `${closes}\n\n---\n_Opened by ARO AI_`;
-    const pr = await this.github.createPullRequest(this.state.workBranch, this.state.baseBranch, title, body + footer);
+    const pr = await this.source.openChangeRequest(this.state.workBranch, this.state.baseBranch, title, body + footer);
     this.state.pullRequest = pr;
     this.emit({ type: 'pull_request', ...pr });
     return `Opened pull request #${pr.number}: ${pr.url}`;
@@ -1021,7 +1010,7 @@ export class ToolRunner {
   private async ciStatus(): Promise<string> {
     const last = this.state.commits.at(-1);
     if (!last) return 'No commits pushed yet in this session.';
-    const runs = await this.github.checkRuns(last.sha);
+    const runs = await this.source.ciRuns(last.sha);
     if (runs.length === 0) return `No checks reported yet for ${last.sha.slice(0, 7)} (the repo may have no CI, or it has not started).`;
     return runs.map((r) => `${r.name}: ${r.status}${r.conclusion ? ` / ${r.conclusion}` : ''}`).join('\n');
   }
@@ -1082,4 +1071,4 @@ function optionalInt(value: unknown): number | undefined {
   return typeof n === 'number' && Number.isInteger(n) && n > 0 ? n : undefined;
 }
 
-export { GitHubError };
+export { GitHubError, ProviderError };

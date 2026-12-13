@@ -3,30 +3,28 @@
 // agent can never reach a repository the user can't.
 
 import { shortError } from './http.ts';
+import { ProviderError } from './integrations/errors.ts';
+import type { FileChanges, SearchHit, TreeEntry } from './integrations/source/provider.ts';
+
+export type { FileChanges, SearchHit, TreeEntry };
 
 const API = 'https://api.github.com';
 
-export class GitHubError extends Error {
-  constructor(message: string, readonly status: number) {
-    super(message);
+/** A failed GitHub call, as a ProviderError (kind from the status) with what the user can do about it. */
+export class GitHubError extends ProviderError {
+  declare readonly status: number;
+  constructor(message: string, status: number) {
+    super(message, {
+      provider: 'github',
+      status,
+      fix: status === 401
+        ? 'Reconnect GitHub with a valid token.'
+        : status === 403
+        ? 'Check the token\'s repository access and permissions on GitHub.'
+        : undefined,
+    });
     this.name = 'GitHubError';
   }
-}
-
-export interface TreeEntry {
-  path: string;
-  mode: string;
-  type: 'blob' | 'tree' | 'commit';
-  sha: string;
-  size?: number;
-}
-
-/** A staged change: new file content, or null to delete the file. */
-export type FileChanges = Record<string, string | null>;
-
-export interface SearchHit {
-  path: string;
-  fragments: string[];
 }
 
 export interface CheckRun {
@@ -112,11 +110,12 @@ export class GitHubClient {
   }
 
   /** canPush is undefined when GitHub doesn't say (tokens from GitHub Actions). */
-  async getRepo(): Promise<{ defaultBranch: string; private: boolean; canPush?: boolean }> {
+  async getRepo(): Promise<{ defaultBranch: string; private: boolean; archived: boolean; canPush?: boolean }> {
     const data = await this.json('GET', this.repoPath(''));
     return {
       defaultBranch: data.default_branch,
       private: data.private === true,
+      archived: data.archived === true,
       canPush: data.permissions ? data.permissions.push === true : undefined,
     };
   }

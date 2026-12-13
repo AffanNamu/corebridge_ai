@@ -11,6 +11,12 @@ export interface FakeRepo {
   commits: Record<string, { tree: Record<string, string>; parents: string[]; message: string }>;
   pulls: { head: string; base: string; title: string; body: string }[];
   canPush: boolean;
+  /** An archived repository can be read but not pushed to. */
+  archived?: boolean;
+  /** Classic token scopes GitHub reports in x-oauth-scopes (empty: a fine-grained token). */
+  scopes?: string[];
+  /** Issues and their comments (the @aro workflow, and the app's issue list). */
+  issues?: { number: number; title: string; body: string; comments: string[] }[];
   /** Counter for new commit and tree ids. */
   seq: number;
   /** Trees staged by POST /git/trees, waiting for their commit. */
@@ -116,12 +122,43 @@ export function fakeGitHubFetch(repo: FakeRepo, passThrough: typeof fetch): type
         });
       return Response.json({ total_count: items.length, items });
     }
+    // The signed-in account: who it is, its repositories, and a new repository.
+    const scopesHeader = { 'x-oauth-scopes': (repo.scopes ?? []).join(', ') };
+    if (url.pathname === '/user' && method === 'GET') return Response.json({ login: repo.owner, id: 4242 }, { headers: scopesHeader });
+    const summary = (name: string, isPrivate: boolean) => ({
+      name, full_name: `${repo.owner}/${name}`, owner: { login: repo.owner }, private: isPrivate, default_branch: 'main',
+      html_url: `https://github.com/${repo.owner}/${name}`, archived: false, permissions: { push: true },
+    });
+    if (url.pathname === '/user/repos' && method === 'GET') return Response.json([{ ...summary(repo.name, true), archived: repo.archived === true, permissions: { push: repo.canPush } }]);
+    if (url.pathname === '/user/repos' && method === 'POST') {
+      if (body?.name === repo.name) return Response.json({ message: 'Repository creation failed: name already exists on this account' }, { status: 422 });
+      return Response.json(summary(String(body?.name), body?.private === true), { status: 201 });
+    }
     if (!url.pathname.startsWith(prefix)) return notFound();
     const path = url.pathname.slice(prefix.length);
 
     if (path === '' && method === 'GET') {
-      return Response.json({ default_branch: 'main', private: true, permissions: { push: repo.canPush } });
+      return Response.json({ default_branch: 'main', private: true, archived: repo.archived === true, permissions: { push: repo.canPush } });
     }
+    if (path === '/branches' && method === 'GET') return Response.json(Object.entries(repo.branches).map(([name, sha]) => ({ name, commit: { sha } })));
+    const issues = (repo.issues ??= []);
+    if (path === '/issues' && method === 'GET') return Response.json(issues.map((i) => ({ number: i.number, title: i.title, body: i.body, comments: i.comments.length })));
+    if (path === '/issues' && method === 'POST') {
+      const issue = { number: issues.length + 1, title: String(body?.title ?? ''), body: String(body?.body ?? ''), comments: [] as string[] };
+      issues.push(issue);
+      return Response.json({ number: issue.number, html_url: `https://github.com/${repo.owner}/${repo.name}/issues/${issue.number}` }, { status: 201 });
+    }
+    let im = path.match(/^\/issues\/(\d+)\/comments$/);
+    if (im) {
+      const issue = issues.find((i) => i.number === Number(im![1]));
+      if (!issue) return notFound();
+      if (method === 'POST') {
+        issue.comments.push(String(body?.body ?? ''));
+        return Response.json({ id: issue.comments.length }, { status: 201 });
+      }
+      return Response.json(issue.comments.map((c, i) => ({ id: i + 1, body: c, user: { login: repo.owner } })));
+    }
+    im = null;
     const empty = Object.keys(repo.branches).length === 0;
     if (empty && /^\/git\//.test(path)) return Response.json({ message: 'Git Repository is empty.' }, { status: 409 });
     let m = path.match(/^\/git\/ref\/heads\/(.+)$/);

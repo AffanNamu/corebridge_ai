@@ -4,7 +4,7 @@ import { assert, assertEquals, assertStringIncludes } from 'jsr:@std/assert@1';
 import { handleRequest } from '../aro-agent/handler.ts';
 import { ToolRunner } from '../aro-agent/tools.ts';
 import { createState } from '../aro-agent/state.ts';
-import { GitHubClient } from '../_shared/github.ts';
+import { GitHubSource } from '../_shared/integrations/source/github.ts';
 import { base, events, fakeRepo, githubFetch, PLAN, request, scriptedModel, verify } from './agent_harness.ts';
 
 const env = (vars: Record<string, string> = { SANDBOX_URL: 'https://sandbox.example/v2/sb1', ARO_MODEL_API_KEY: 'rp_key' }) => (n: string) => vars[n];
@@ -23,7 +23,7 @@ function fakeSandbox(run: (input: any) => any) {
 
 Deno.test('webPlan: Next.js, static export, Vite, start script, static files, plain HTML', async () => {
   const plan = async (files: Record<string, string>) => {
-    const runner = new ToolRunner(new GitHubClient('t', 'acme', 'app', githubFetch(fakeRepo(files), () => ({}))), createState('acme', 'app', 'main', 'branch', 'x'), () => {});
+    const runner = new ToolRunner(GitHubSource.fromToken('t', 'acme', 'app', githubFetch(fakeRepo(files), () => ({}))), createState('acme', 'app', 'main', 'branch', 'x'), () => {});
     return await runner.webPlan();
   };
   const pkg = (o: object) => JSON.stringify(o);
@@ -174,7 +174,7 @@ const PUBSPEC = 'name: shop\nenvironment:\n  sdk: ^3.5.0\ndependencies:\n  flutt
 
 Deno.test('webPlan: Flutter apps at the root, in a subfolder (found or named), and not confused with Dart packages', async () => {
   const plan = async (files: Record<string, string>, appDir = '') => {
-    const runner = new ToolRunner(new GitHubClient('t', 'acme', 'app', githubFetch(fakeRepo(files), () => ({}))), createState('acme', 'app', 'main', 'branch', 'x'), () => {});
+    const runner = new ToolRunner(GitHubSource.fromToken('t', 'acme', 'app', githubFetch(fakeRepo(files), () => ({}))), createState('acme', 'app', 'main', 'branch', 'x'), () => {});
     return await runner.webPlan(appDir);
   };
   const root = await plan({ 'pubspec.yaml': PUBSPEC, 'lib/main.dart': '' });

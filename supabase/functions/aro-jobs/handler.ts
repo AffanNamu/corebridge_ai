@@ -5,8 +5,9 @@
 //   plan_get      { plan_id }                  → { plan }     (also nudges its jobs forward)
 //   plan_approve  { plan_id }                  → { plan }     (reserves credits, starts the jobs)
 //   plan_cancel   { plan_id }                  → { plan }
-//   job_submit    { engine, title?, input, project_id?, conversation_id?, github_token? }  → { plan }  (started at once;
-//                 github_token only for code.project: sealed with ARO_SECRETS_KEY, never stored in the job)
+//   job_submit    { engine, title?, input, project_id?, conversation_id?, connection_id? }  → { plan }  (started at once;
+//                 connection_id only for code.project: the job gets its own sealed copy of that connection's key, never
+//                 stored in the job; older apps send github_token instead)
 //   job_reply     { id, reply: { approve?, choice?, note? } }  → { job }  (answers a job waiting for you)
 //   audit_list    { job_id?, limit? }          → { entries }  (your audit log: builds, keys, answers, commits, blocks)
 //
@@ -44,6 +45,7 @@ import { type JobContext, type JobEngine, LIVE_ENGINES } from './engines.ts';
 import { BENCH_ENGINE_ID } from './bench_engine.ts';
 import { CODE_ENGINE_ID } from './code_engine.ts';
 import { seal, secretKey } from '../_shared/secret_box.ts';
+import { isConnectionId, openConnection } from '../_shared/integrations/connections.ts';
 import { runJobs } from './runner.ts';
 import { remakeJob } from './video_engine.ts';
 import { model3dFromEnv } from './model3d_engine.ts';
@@ -277,12 +279,21 @@ export async function handleRequest(req: Request, deps: JobsDeps): Promise<Respo
         const busy = await gpuProblem([engine.id]);
         if (busy) return busy;
         if (body.project_id) uuid(body.project_id, 'project id');
-        // A background build works with the user's GitHub token: sealed for this one job, never in its input.
-        const githubToken = typeof body.github_token === 'string' ? body.github_token.trim() : '';
+        // A background build works with the user's GitHub connection: the key is sealed again for this one job, never
+        // in its input. Older apps send the token itself.
+        const connectionId = isConnectionId(body.connection_id) ? body.connection_id : null;
+        let githubToken = typeof body.github_token === 'string' ? body.github_token.trim() : '';
         const secretsKey = engine.id === CODE_ENGINE_ID ? await secretKey(env) : null;
         if (engine.id === CODE_ENGINE_ID) {
           if (!secretsKey) return errorResponse("Background builds aren't set up on the server yet.", 503);
-          if (!githubToken || githubToken.length > 400 || /\s/.test(githubToken)) throw new BadRequest('Connect GitHub first: Settings → GitHub.');
+          if (connectionId) {
+            const conn = await openConnection(db, env, uid, connectionId);
+            if (!conn) return errorResponse('That connection was removed. Connect GitHub again: Settings → Connections.', 404);
+            if (conn.provider !== 'github') return errorResponse('Background builds work with GitHub repositories for now.', 501);
+            if (conn.status === 'needs_reauth') return errorResponse('GitHub refused the saved key. Connect GitHub again: Settings → Connections.', 401);
+            githubToken = conn.credential;
+          }
+          if (!githubToken || githubToken.length > 400 || /\s/.test(githubToken)) throw new BadRequest('Connect GitHub first: Settings → Connections.');
         }
         // The same request again (a double tap, a retry after a lost answer): the first result, nothing new started.
         const earlier = key ? await db.rpc<any>('aro_job_request_get', { p_user: uid, p_key: key }) : null;
@@ -296,7 +307,12 @@ export async function handleRequest(req: Request, deps: JobsDeps): Promise<Respo
           if ((active?.total ?? 0) >= MAX_BUILDS) return errorResponse(`You have ${MAX_BUILDS} builds going. Wait for one to finish.`, 429);
           // Permission check before anything is stored: the token can see the repository and push to it.
           const access = await githubAccessProblem(githubToken, input.repo.owner, input.repo.name, deps.fetchImpl ?? fetch);
-          if (access) return errorResponse(access.error, access.status);
+          if (access) {
+            if (access.status === 401 && connectionId) {
+              await db.rpc('aro_connection_mark', { p_user: uid, p_id: connectionId, p_status: 'needs_reauth' }).catch(() => {});
+            }
+            return errorResponse(access.error, access.status);
+          }
         }
         const limits = await gate(db, uid, true, isAdmin(uid, env));
         if (!limits.allowed) return errorResponse('Too many requests right now. Try again in a minute.', 429);
@@ -314,12 +330,16 @@ export async function handleRequest(req: Request, deps: JobsDeps): Promise<Respo
         if (out?.replayed) return jsonResponse({ plan: out.plan, replayed: true });
         if (secretsKey && out?.plan) {
           const jobId = String(out.plan.jobs?.[0]?.id ?? '');
-          const saved = jobId && await db.rpc<boolean>('aro_job_secret_put', { p_user: uid, p_job: jobId, p_sealed: await seal(secretsKey, githubToken, jobId) });
+          const saved = jobId && await db.rpc<boolean>('aro_job_secret_put', {
+            p_user: uid, p_job: jobId, p_sealed: await seal(secretsKey, githubToken, jobId), p_connection: connectionId,
+          });
           if (!saved) {
             if (jobId) await db.rpc('aro_job_cancel', { p_user: uid, p_job: jobId }).catch(() => {});
             return errorResponse("Couldn't start the background build. Try again.", 500);
           }
-          await audit('build.started', jobId, `${input.repo.owner}/${input.repo.name}`, { new_project: input.new_project === true, base_branch: input.base_branch ?? null });
+          await audit('build.started', jobId, `${input.repo.owner}/${input.repo.name}`, {
+            new_project: input.new_project === true, base_branch: input.base_branch ?? null, via: connectionId ? 'connection' : 'token',
+          });
         }
         if (out?.plan) kick(out.plan.jobs ?? []);
         return result(out);

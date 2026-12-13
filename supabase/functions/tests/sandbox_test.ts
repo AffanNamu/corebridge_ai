@@ -6,7 +6,7 @@ import { assert, assertEquals, assertStringIncludes } from 'jsr:@std/assert@1';
 import { handleRequest, MAX_TEST_ROUNDS } from '../aro-agent/handler.ts';
 import { ToolRunner } from '../aro-agent/tools.ts';
 import { createState } from '../aro-agent/state.ts';
-import { GitHubClient } from '../_shared/github.ts';
+import { GitHubSource } from '../_shared/integrations/source/github.ts';
 import { toolchainsFor } from '../_shared/sandbox.ts';
 import { base, events, fakeRepo, githubFetch, PLAN, request, scriptedModel, verify } from './agent_harness.ts';
 import { testDb } from './pg.ts';
@@ -186,7 +186,7 @@ Deno.test('test detection: npm, yarn, pnpm, pytest and go', async () => {
     const repo = fakeRepo(files);
     const state = createState('acme', 'app', 'main', 'branch', 'x');
     state.pending = pending;
-    const runner = new ToolRunner(new GitHubClient('t', 'acme', 'app', githubFetch(repo, () => ({}))), state, () => {});
+    const runner = new ToolRunner(GitHubSource.fromToken('t', 'acme', 'app', githubFetch(repo, () => ({}))), state, () => {});
     return (await runner.detectTests())?.label ?? null;
   };
   assertEquals(await detect({ 'package.json': PKG, 'yarn.lock': '' }), 'yarn test');

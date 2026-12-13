@@ -6,7 +6,8 @@
 // Request body (POST, JSON):
 //   {
 //     provider, model?, apiKey?,         // which model drives the agent
-//     githubToken,                       // user's fine-grained PAT
+//     connectionId,                      // the user's GitHub connection (aro-connect); the key stays on the server
+//     githubToken?,                      // older apps: the token itself, used when there is no connectionId
 //     repo: { owner, name }, baseBranch?, pushMode?: 'branch' | 'direct',
 //     message?: string,                  // the user's instruction
 //     continue?: boolean,                // resume a paused run
@@ -35,7 +36,12 @@ import { aroContextTokens, gate, GateError, type GateResult, logUsage, type Usag
 import { type Db, dbFromEnv } from '../_shared/db.ts';
 import { isAdmin, refund } from '../_shared/entitlements.ts';
 import type { VerifiedUser } from '../_shared/firebase-auth.ts';
-import { GitHubClient, GitHubError } from '../_shared/github.ts';
+import { isConnectionId, openConnection, sourceFor } from '../_shared/integrations/connections.ts';
+import { ProviderError as SourceError } from '../_shared/integrations/errors.ts';
+import { GitHubSource } from '../_shared/integrations/source/github.ts';
+import type { SourceProvider } from '../_shared/integrations/source/provider.ts';
+import { type Capability, type CapabilityReport, capabilityNotes, mayTry } from '../_shared/integrations/types.ts';
+import { providerInfo } from '../_shared/integrations/registry.ts';
 import { unifiedDiff } from '../_shared/diff.ts';
 import { CORS_HEADERS, errorResponse, SSE_DONE, SSE_HEADERS, sseFrame } from '../_shared/http.ts';
 import { resolveEndpoints } from '../_shared/llm/providers.ts';
@@ -82,6 +88,25 @@ export interface AgentDeps {
   endpoints?: Endpoint[];
   /** Usage is logged under this id (a background build uses its job id, so a build's cost adds up). */
   traceId?: string;
+  /** Wraps the repository access (a background build adds its write rules and stop checks: integrations/guarded_source.ts). */
+  wrapSource?: (source: SourceProvider) => SourceProvider;
+}
+
+/** Tools that only make sense when the connection can do something: hidden from the model when it can't. */
+const TOOL_CAPABILITY: Record<string, Capability> = {
+  write_file: 'commit.push',
+  edit_file: 'commit.push',
+  delete_file: 'commit.push',
+  commit_and_push: 'commit.push',
+  create_pull_request: 'change_request.open',
+  get_ci_status: 'ci.read',
+  search_code: 'code.search',
+};
+
+/** The tools the model is offered, given what the connection can do on this repository. */
+export function toolsAllowed<T extends { name: string }>(tools: T[], report: CapabilityReport | undefined): T[] {
+  if (!report) return tools;
+  return tools.filter((t) => !(t.name in TOOL_CAPABILITY) || mayTry(report, TOOL_CAPABILITY[t.name]));
 }
 
 const MAX_STEPS_PER_REQUEST = 25;
@@ -107,7 +132,11 @@ const LESSONS_PER_RUN = 8;
 export const MAX_TEST_ROUNDS = 2;
 const TEST_TIMEOUT_SECONDS = 240;
 
-export function systemPrompt(state: AgentState, lessons: string[] = [], sandbox = false, skills: Skill[] = [], docs = false, mcpTools: McpTool[] = [], experts: Expert[] = []): string {
+export function systemPrompt(
+  state: AgentState, lessons: string[] = [], sandbox = false, skills: Skill[] = [], docs = false, mcpTools: McpTool[] = [], experts: Expert[] = [],
+  capabilities?: CapabilityReport, platform = 'GitHub',
+): string {
+  const limits = capabilities ? capabilityNotes(capabilities, platform) : [];
   const push = state.pushMode === 'direct'
     ? `Commits are pushed DIRECTLY to "${state.baseBranch}". Be careful: this is the branch people use.`
     : `Commits go to the working branch "${state.workBranch}" (created from "${state.baseBranch}"). ` +
@@ -176,6 +205,10 @@ export function systemPrompt(state: AgentState, lessons: string[] = [], sandbox 
       ? ['SPEC MODE is on: follow the "Spec first" skill: write docs/specs/<name>.md, get the user\'s approval with ask_user before ' +
         'building, plan from the requirements (R1…), and check every requirement and acceptance check before committing.']
       : []),
+    ...(limits.length
+      ? ['What this connection can and can\'t do (never say you did something it can\'t do; when an action that wasn\'t known in ' +
+        'advance is refused, tell the user why and what would fix it):', ...limits.map((l) => `- ${l}`)]
+      : []),
     'If the request is unclear or a decision is genuinely the user\'s (scope, a trade-off, which behaviour they want), call ask_user ' +
     'with 2–4 options, your recommendation first — do not guess, and do not ask about things you can find out from the code.',
     ...(state.plan
@@ -220,8 +253,9 @@ export async function handleRequest(req: Request, deps: AgentDeps): Promise<Resp
   }
 
   if (!isProviderId(body?.provider)) return errorResponse('provider must be one of: aro, claude, openai, gemini, qwen', 400);
+  const connectionId = isConnectionId(body.connectionId) ? body.connectionId : undefined;
   const githubToken = typeof body.githubToken === 'string' ? body.githubToken.trim() : '';
-  if (!githubToken) return errorResponse('Connect GitHub first: Settings → GitHub.', 400);
+  if (!connectionId && !githubToken) return errorResponse('Connect GitHub first: Settings → Connections.', 400);
 
   const owner = body.repo?.owner;
   const name = body.repo?.name;
@@ -301,7 +335,29 @@ export async function handleRequest(req: Request, deps: AgentDeps): Promise<Resp
     );
   }
 
-  const github = new GitHubClient(githubToken, owner, name, deps.fetchImpl);
+  let source: SourceProvider;
+  if (connectionId) {
+    if (!db) return errorResponse("Connections aren't set up on the server yet.", 503);
+    let conn;
+    try {
+      conn = await openConnection(db, env, user.uid, connectionId);
+    } catch (err) {
+      console.error('aro-agent: connection failed', err instanceof Error ? err.message : err);
+      return errorResponse("ARO couldn't open your connection. Try again shortly.", 503);
+    }
+    if (!conn) return errorResponse('That connection was removed. Connect again: Settings → Connections.', 404);
+    if (conn.status === 'needs_reauth') return errorResponse(`${providerInfo(conn.provider)?.label ?? conn.provider} refused the saved key. Connect again: Settings → Connections.`, 401);
+    try {
+      source = sourceFor(conn, owner, name, deps.fetchImpl ?? fetch);
+    } catch (err) {
+      return errorResponse(err instanceof Error ? err.message : 'Unsupported connection', 501);
+    }
+  } else {
+    source = GitHubSource.fromToken(githubToken, owner, name, deps.fetchImpl ?? fetch);
+  }
+  if (deps.wrapSource) source = deps.wrapSource(source);
+  const platform = providerInfo(source.provider)?.label ?? source.provider;
+  let capabilities: CapabilityReport | undefined;
 
   const repoKey = `${owner}/${name}`;
   let recovered = false;
@@ -339,13 +395,16 @@ export async function handleRequest(req: Request, deps: AgentDeps): Promise<Resp
     const pushMode: PushMode = body.pushMode === 'direct' && !ci ? 'direct' : 'branch';
     let baseBranch = body.baseBranch;
     try {
-      const info = await github.getRepo();
-      if (info.canPush === false) return errorResponse(`Your GitHub token can't push to ${owner}/${name}. Give it "Contents: Read and write" access.`, 403);
+      const info = await source.getRepo();
+      capabilities = await source.capabilities(info);
+      if (info.canPush === false) return errorResponse(`Your ${platform} token can't push to ${owner}/${name}. Give it "Contents: Read and write" access.`, 403);
+      const push = capabilities['commit.push'];
+      if (push?.status === 'no') return errorResponse(`ARO can't push to ${owner}/${name}: ${push.reason ?? 'not allowed'}.${push.fix ? ` ${push.fix}` : ''}`, 403);
       baseBranch = isValidBranch(baseBranch) ? baseBranch : info.defaultBranch;
       // A brand-new repository has no commits, so there is no branch to work from: add a one-line README to the
       // default branch first (the only write GitHub accepts on an empty repository), then work as usual.
-      if (!ci && await github.isEmpty(info.defaultBranch)) {
-        await github.createFile(info.defaultBranch, 'README.md', `# ${name}\n`, 'Initial commit');
+      if (!ci && await source.isEmpty(info.defaultBranch)) {
+        await source.initialize(info.defaultBranch, 'README.md', `# ${name}\n`, 'Initial commit');
         baseBranch = info.defaultBranch;
         startedEmpty = true;
         startNotice = `${owner}/${name} was empty, so ARO added a first commit (README.md) to ${info.defaultBranch} to have a branch to build from.`;
@@ -356,11 +415,18 @@ export async function handleRequest(req: Request, deps: AgentDeps): Promise<Resp
         state = createState(owner, name, body.ci.baseBranch, 'branch', message);
         state.workBranch = head;
         state.branchCreated = true;
-        state.pullRequest = { number: ci.number, url: `https://github.com/${owner}/${name}/pull/${ci.number}` };
+        state.pullRequest = { number: ci.number, url: `${source.webUrl}/pull/${ci.number}` };
       }
     } catch (err) {
-      const status = err instanceof GitHubError ? err.status : 502;
-      const hint = status === 401 ? 'Your GitHub token is invalid or expired.' : status === 404 ? `Repository ${owner}/${name} not found, or your token can't see it.` : (err as Error).message;
+      const status = err instanceof SourceError ? err.status ?? 502 : 502;
+      if (status === 401 && connectionId && db) {
+        await db.rpc('aro_connection_mark', { p_user: user.uid, p_id: connectionId, p_status: 'needs_reauth' }).catch(() => {});
+      }
+      const hint = status === 401
+        ? `Your ${platform} token is invalid or expired.`
+        : status === 404
+        ? `Repository ${owner}/${name} not found, or your token can't see it.`
+        : (err as Error).message;
       return errorResponse(hint, status === 401 || status === 404 ? status : 502);
     }
     state ??= createState(owner, name, baseBranch, pushMode, message);
@@ -369,6 +435,7 @@ export async function handleRequest(req: Request, deps: AgentDeps): Promise<Resp
     if (isSessionId(body.sessionId)) state.sessionId = body.sessionId;
     if (ci) state.ci = ci;
   }
+  capabilities ??= await source.capabilities().catch(() => undefined);
   const decision: Decision | undefined = body.confirm && typeof body.confirm.id === 'string'
     ? { id: body.confirm.id, approve: body.confirm.approve === true, note: typeof body.confirm.note === 'string' ? body.confirm.note.slice(0, 2_000) : undefined }
     : undefined;
@@ -444,7 +511,8 @@ export async function handleRequest(req: Request, deps: AgentDeps): Promise<Resp
       }
       try {
         const storage = deps.storage === undefined ? storageFromEnv(env, deps.fetchImpl) : deps.storage;
-        status = await runAgent(agentState, endpoints, github, send, {
+        status = await runAgent(agentState, endpoints, source, send, {
+          capabilities, platform,
           mcp,
           saveScreenshots: storage ? screenshotSaver(storage, user.uid) : undefined,
           fetchImpl: deps.fetchImpl, deadline: now() + budgetMs, now, progress, caps, log,
@@ -538,6 +606,10 @@ interface RunOptions {
   verify?: boolean;
   /** Code execution (RunPod sandbox); undefined = not configured, no sandbox tools offered. */
   sandbox?: SandboxDeps;
+  /** What the connection can do on this repository: tools it can't use are hidden, and the prompt says what's limited. */
+  capabilities?: CapabilityReport;
+  /** "GitHub", "GitLab"… for the prompt. */
+  platform?: string;
   log?: (event: Omit<UsageEvent, 'traceId' | 'userId' | 'surface' | 'provider' | 'aroModel'>) => Promise<unknown>;
 }
 
@@ -575,15 +647,18 @@ export interface Answer {
 export async function runAgent(
   state: AgentState,
   endpoints: Endpoint[],
-  github: GitHubClient,
+  source: SourceProvider,
   send: (payload: Record<string, unknown>) => void,
   options: RunOptions,
 ): Promise<RunStatus> {
-  const runner = new ToolRunner(github, state, (event) => send(event), options.web,
+  const runner = new ToolRunner(source, state, (event) => send(event), options.web,
     options.sandbox ? { ...options.sandbox, now: options.now, deadline: () => options.deadline } : undefined);
   runner.mcp = options.mcp;
   runner.saveScreenshots = options.saveScreenshots;
-  const tools = [...toolDefinitions({ sandbox: runner.sandboxEnabled, docs: runner.docsEnabled }), ...(options.mcp?.definitions() ?? [])];
+  const tools = [
+    ...toolsAllowed(toolDefinitions({ sandbox: runner.sandboxEnabled, docs: runner.docsEnabled }), options.capabilities),
+    ...(options.mcp?.definitions() ?? []),
+  ];
   const caps = options.caps ?? { maxSteps: MAX_STEPS_PER_REQUEST, maxTokens: DEFAULT_MAX_RUN_TOKENS };
   const sleep = options.sleep ?? ((ms: number) => new Promise((r) => setTimeout(r, ms)));
   const save = async (status: 'running' | RunStatus) => {
@@ -699,7 +774,7 @@ export async function runAgent(
         for (let attempt = 1; ; attempt++) {
           const started = options.now();
           try {
-            turn = await callWithFallback(endpoints, systemPrompt(state, options.lessons, runner.sandboxEnabled, options.skills, runner.docsEnabled, runner.mcp?.tools, experts), compactTranscript(state.transcript, caps.transcriptChars), tools, options.fetchImpl, caps.turnTokens);
+            turn = await callWithFallback(endpoints, systemPrompt(state, options.lessons, runner.sandboxEnabled, options.skills, runner.docsEnabled, runner.mcp?.tools, experts, options.capabilities, options.platform), compactTranscript(state.transcript, caps.transcriptChars), tools, options.fetchImpl, caps.turnTokens);
             const used = turn.usage ?? {
               input: Math.ceil(JSON.stringify(state.transcript).length / 3),
               output: Math.ceil((turn.text.length + JSON.stringify(turn.toolCalls).length) / 3),

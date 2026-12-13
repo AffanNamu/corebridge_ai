@@ -15,6 +15,7 @@ import { readSseData } from '../_shared/http.ts';
 import type { Endpoint } from '../_shared/llm/types.ts';
 import { openAny, seal, secretKey } from '../_shared/secret_box.ts';
 import { guardedFetch } from './github_guard.ts';
+import { guardSource } from '../_shared/integrations/guarded_source.ts';
 import { handleRequest } from '../aro-agent/handler.ts';
 import type { JobContext, JobEngine, JobInput, StepResult } from './engines.ts';
 
@@ -364,6 +365,12 @@ export function codeProject(opts: CodeEngineOptions = {}): JobEngine {
             state: () => db.rpc<string | null>('aro_job_state', { p_job: job.id }).catch(() => null),
             audit: (action, target, why) => audit(action, target, { why }),
           }),
+          // The same rules at the provider level, for every code host (integrations/guarded_source.ts).
+          wrapSource: (source) =>
+            guardSource(source, {
+              state: () => db.rpc<string | null>('aro_job_state', { p_job: job.id }).catch(() => null),
+              audit: (action, target, why) => audit(action, target, { why }),
+            }),
           traceId: job.id,
           ...(opts.endpoints ? { endpoints: opts.endpoints } : {}),
         },
