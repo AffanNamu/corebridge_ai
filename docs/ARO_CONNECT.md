@@ -1,0 +1,533 @@
+# ARO Connect: universal service connectivity
+
+Status: design for review. Nothing in this document is built yet, except the parts listed under "What exists" in section 2.
+
+ARO Connect is how ARO links to outside services for a user. It builds on the integration layer that already runs GitHub, GitLab, Supabase and Firebase (see [DEVELOPER_PLATFORM_INTEGRATIONS.md](DEVELOPER_PLATFORM_INTEGRATIONS.md), [SERVICE_CONNECTIONS.md](SERVICE_CONNECTIONS.md) and [GITHUB_APP.md](GITHUB_APP.md)). It does not replace that layer, and the GitHub connection keeps working unchanged through every phase below.
+
+## 1. What "connect to any service" can honestly mean
+
+ARO can only connect to a service that offers a usable interface. There are six ways a service can be connected, from best to weakest:
+
+| Way in | What ARO needs | What ARO learns automatically | Example |
+|---|---|---|---|
+| **Official integration** | An adapter we wrote and test | Everything; we wrote the tools | GitHub, GitLab, Supabase, Firebase |
+| **Remote MCP server** | The server's URL; sign-in by OAuth or a key | Tool names, input schemas, sometimes output schemas | Cloudflare, Supabase, GitLab, AWS MCP servers |
+| **OpenAPI description** | The description file (URL or upload) and a key or OAuth | Operations, parameters, auth methods | Most modern REST APIs |
+| **GraphQL endpoint** | The endpoint and a key or OAuth | Queries and mutations, if introspection is on | Many developer platforms |
+| **Custom connector** | The user describes base URL, auth and a few calls | Nothing; the user defines it | Internal company APIs |
+| **Through the user's computer** | The ARO bridge running on a machine that can reach the service | Whatever tools the bridge exposes | Self-hosted services on a private network |
+
+If none of these exist (no API, no MCP server, no description, nothing reachable), ARO says so plainly and suggests what the user could do instead, such as exporting data or asking the vendor for API access. ARO never claims it connected a service it can't call, and never guesses endpoints from a website.
+
+Two kinds of integration, as you asked:
+
+- **Official integrations**: we built and test them. They have hand-written tools, known permissions, contract tests and fixed risk classes. Today: GitHub, GitLab, Supabase, Firebase. Planned: RunPod, Bitbucket, Cloudflare, AWS (by role).
+- **Dynamic integrations**: MCP servers, OpenAPI or GraphQL descriptions, and custom connectors. ARO discovers their operations at connect time, but ARO decides the risk class of each operation (section 5). A dynamic integration never gets more trust because the service describes itself as safe.
+
+## 2. Audit: what we already have
+
+### What exists and can be reused
+
+| Piece | Where | How ARO Connect uses it |
+|---|---|---|
+| Connections table with sealed credentials, per-user rows, 20 per user, `needs_reauth`, refresh lease | `aro_connections`, `_shared/integrations/connections.ts` | Becomes the single credential store for every kind of connection, dynamic ones included |
+| AES-GCM sealing bound to `connection:<id>`, key rotation | `_shared/secret_box.ts` | Unchanged |
+| OAuth state rows, callback pattern, token refresh under a lease | `aro_oauth_states`, `aro-connect`, `github_app.ts` | Generalised into one OAuth client for any authorization server |
+| Provider registry and capability words | `registry.ts`, `types.ts` | Extended into the integration registry (section 4.1) |
+| Policy decisions (allow, confirm, refuse), plan gate, CI refusal, approvals | `policy.ts`, aro-agent `needsConfirmation`, `precheck`, `ciDecision` | Becomes the policy engine, keyed by operation class |
+| Service tools pattern (definitions, prompt lines, precheck, call, audit) | `_shared/integrations/service/tools.ts` | The shape of the connector adapter interface |
+| MCP client (streamable HTTP, size caps, timeouts, results framed as outside information) | `_shared/mcp.ts` | Kept as the transport; trust and auth logic move out of it |
+| Strict JSON Schema validation of tool arguments | `_shared/schema.ts` | Validates every dynamic tool call before it runs |
+| Error kinds and secret redaction | `errors.ts` (`ProviderError`, `redact`) | Shared by all adapters |
+| Audit log | `aro_audit_add` RPC | Every connector call is logged |
+| Connect cards in chat and the `check_connection` tool | `connect_check.ts`, `ConnectCard` (app and web) | Works for any registry entry, not just four providers |
+| Computer bridge | `_shared/bridge.ts`, `aro-bridge` | The way to reach private and self-hosted services |
+| Public-address checks | `web.ts` `assertPublicUrl`, `connections.ts` `resolvesPublic` | Starting point for the egress guard (section 7) |
+| Snapshot storage so the sandbox never sees tokens | `stash.ts` | Unchanged; connectors never run inside the sandbox |
+
+### Gaps and risks found
+
+1. **MCP keys are stored on the device and in Firestore.** The app keeps MCP servers, including the auth header value, in the `users/{uid}` Firestore document (`mcp_server.dart` writes `headers: {name: value}`), and sends them with every ARO Code request. This breaks our own rule that credentials live only on the server. Fixing this is the first job.
+2. **MCP approval trusts the server.** `mcp.ts` sets `readOnly` from the server's `readOnlyHint`. The MCP authors say clients must treat annotations as untrusted unless the server is trusted, and a server can claim read-only and still delete data. A hostile server could skip ARO's approval step this way.
+3. **No MCP sign-in.** There is no OAuth for MCP: no protected-resource discovery (RFC 9728), no authorization-server discovery (RFC 8414), no client registration (CIMD or DCR), no resource indicators (RFC 8707). Users can only paste keys.
+4. **Server-side request forgery.** `assertPublicUrl` checks the host name text only and does no DNS lookup. `resolvesPublic` resolves first and fetches later, so DNS rebinding can slip through.
+5. **Narrow MCP reach.** At most 3 servers and 24 tools. MCP is used only by ARO Code and Workspace, not Chat or Research. There is no output-schema check, and no detection when a server changes a tool's description after the user approved it (a "rug pull").
+6. **Capabilities don't separate risk.** The capability words (repo.read, env.write, ...) don't say whether an action is read, write, admin, destructive or costs money.
+7. **No OpenAPI, GraphQL or custom REST adapters.**
+8. **Database checks are too narrow.** `aro_connections.kind` allows only `source`, `deploy`, `service`; `auth` allows only `token`, `oauth`.
+9. **MCP protocol version.** Our client speaks MCP 2025-06-18. The 2025-11-25 revision changed authorization, and the 2026-07-28 revision removes the `initialize` handshake and session ids. Newer servers may not accept our client.
+
+## 3. Requirements
+
+These come from your message, and each one maps to a section below:
+
+| Requirement | Section |
+|---|---|
+| Central integration registry | 4.1 |
+| Reusable connector adapters | 4.2 |
+| Discover and validate tools dynamically | 4.3, 6 |
+| Credentials only on the server, never in prompts or clients | 7.1 |
+| Least privilege | 5.3, 7.2 |
+| Separate read, write, admin and financial operations | 5 |
+| Confirmation for sensitive, destructive or billable actions | 5.2 |
+| Inspect, disconnect and revoke | 8.3 |
+| Isolate each user's credentials and sessions | 7.4 |
+| Validate external schemas and responses | 6 |
+| Protection from hostile descriptions, prompt injection, SSRF, unauthorised access | 6, 7 |
+| Health checks, errors, audit | 8 |
+| Usable from Chat, Code, Research and other Studios | 9 |
+
+## 4. Architecture
+
+```
+ App / web                     Edge functions                                  Outside services
+ ─────────                     ──────────────                                  ────────────────
+ Connections screen ──► aro-connect ──► registry ──► connection store (sealed)
+ Connect card in chat     (sign-in,      (official +    aro_connections
+                          key form,       dynamic)      aro_connectors / tools
+                          discovery)
+                                 │
+ Chat, Code, Workspace,          ▼
+ Research, other Studios ──► Connect runtime ──► policy engine ──► adapter ──► egress guard ──► service
+                             (per user,          (class →          (official,     (DNS check,
+                              per request)        allow/confirm/    MCP, OpenAPI,  no redirects,
+                                                  refuse)           GraphQL, REST, size caps)
+                                                                    bridge)
+                                 │
+                                 ▼
+                         tool firewall: sanitise descriptions, validate inputs and outputs,
+                         pin definitions, frame results as untrusted, redact secrets, audit
+```
+
+### 4.1 Integration registry
+
+One catalogue, extended from today's `PROVIDERS` list. Each entry says how a service can be connected:
+
+```ts
+interface ConnectorEntry {
+  id: string;                      // 'github', 'cloudflare', or 'user:<uuid>' for a user's own
+  label: string;
+  tier: 'official' | 'curated' | 'user';
+  ways: Array<                     // in order of preference
+    | { type: 'official' }
+    | { type: 'mcp'; url: string }
+    | { type: 'openapi'; specUrl: string }
+    | { type: 'graphql'; url: string }
+    | { type: 'rest' }
+    | { type: 'bridge' }>;
+  auth: AuthMethod[];              // see section 7.2
+  scopesHint?: string;             // the least-privilege setting we recommend, in plain words
+  keyHelp?: string;                // where to create a restricted key
+  reviewedAt?: string;             // when we last checked the entry against the vendor's docs
+}
+```
+
+Three tiers:
+
+- **Official**: built and tested by us (today's `PROVIDERS` with `status: 'available'`).
+- **Curated**: services we have not built adapters for, but whose MCP server or API description we checked and listed with a known-good URL. This stops ARO from guessing URLs, and it covers the "use Cloudflare" case without a custom adapter. Curated entries are still dynamic: their tools are discovered, and ARO assigns their risk classes.
+- **User**: a connector the user added (an MCP URL, an OpenAPI file, a custom REST definition). Visible only to that user.
+
+The registry lives in code for official and curated entries, so changes go through review. User entries live in a new table (4.4).
+
+### 4.2 Connector adapters
+
+Every way in implements the same interface, shaped like today's `ServiceTools`:
+
+```ts
+interface ConnectorAdapter {
+  discover(conn: OpenConnection): Promise<Operation[]>;          // list what the service can do
+  call(conn: OpenConnection, op: Operation, args: unknown,
+       ctx: CallContext): Promise<CallResult>;                     // run one approved operation
+  health(conn: OpenConnection): Promise<HealthResult>;            // cheap identity or ping call
+  revoke?(conn: OpenConnection): Promise<void>;                   // tell the provider to drop the grant
+}
+```
+
+Adapters:
+
+| Adapter | Built from | Notes |
+|---|---|---|
+| `official` | Today's source providers (`github.ts`, `gitlab.ts`) and service tools (`supabase.ts`, `firebase.ts`) | Wrapped, not rewritten. GitHub code paths don't change. |
+| `mcp` | `_shared/mcp.ts` | Adds OAuth, version negotiation, pinning, server-side credentials |
+| `openapi` | New | Reads OpenAPI 3.0, 3.1 and 3.2. Each operation the user enables becomes a tool. |
+| `graphql` | New | Uses introspection when it's allowed, or a schema file the user uploads. Queries and mutations the user picks become tools; no free-form queries in the first version. |
+| `rest` | New | The user defines base URL, auth and a short list of calls with a method, path template and parameters. |
+| `bridge` | `_shared/bridge.ts` | Unchanged; for services only reachable from the user's computer |
+
+### 4.3 Operations
+
+Everything a connector can do becomes an `Operation`:
+
+```ts
+interface Operation {
+  id: string;                  // stable: connector id + tool or operationId
+  name: string;                // what the model sees, e.g. cf_list_workers
+  description: string;         // cleaned and shortened (section 6)
+  input: JsonSchema;           // converted to the subset schema.ts can check
+  output?: JsonSchema;         // when the service publishes one
+  cls: 'read' | 'write' | 'admin' | 'destructive' | 'financial';
+  clsSource: 'official' | 'aro_rules' | 'user';   // never 'server'
+  enabled: boolean;            // the user can switch any operation off
+  defHash: string;             // SHA-256 of the full definition the user approved
+}
+```
+
+### 4.4 Data model changes
+
+All changes are additions, so existing rows and GitHub keep working:
+
+- `aro_connections`:
+  - `kind` gains `mcp` and `api`.
+  - `auth` gains `api_key`, `basic`, `aws_role`.
+  - New nullable `connector_id` column (null for today's rows).
+  - New `last_checked_at` and `last_error` columns.
+- New `aro_connectors` table (user-tier entries): id, user_id, label, way, base URL or spec URL, spec snapshot (stored, hashed), created_at. Row-level security on; service role only, like `aro_connections`.
+- New `aro_connector_ops` table: connection_id, operation id, class, enabled, def_hash, approved_at. This is where pinned definitions live.
+- New `aro_oauth_clients` table: authorization-server issuer, client_id, how it was obtained (preregistered, CIMD, DCR), sealed client secret if any, registered_at. Shared across users per issuer, because a DCR registration belongs to ARO, not to one user. No user tokens in it.
+
+## 5. Risk classes and approvals
+
+### 5.1 Classes
+
+| Class | Meaning | Examples |
+|---|---|---|
+| `read` | Reads data, changes nothing | List repositories, read a table, get a pod's status |
+| `write` | Creates or changes the user's content, can be undone | Open a pull request, update a row, add a DNS record |
+| `admin` | Changes who or what can access something | Add a member, create an API key, change auth settings, edit firewall rules |
+| `destructive` | Hard or impossible to undo | Delete a repository, drop a table, delete a volume, purge a queue |
+| `financial` | Spends money or changes billing | Start a GPU pod, scale an endpoint up, buy a domain, change a plan |
+
+An operation can be in two classes (deleting a paid volume is destructive and financial). The stricter rule applies.
+
+### 5.2 Default rules
+
+| Class | Chat, Code, Workspace | Background runs and @aro | Research |
+|---|---|---|---|
+| `read` | Run | Run | Run |
+| `write` | Ask once per operation per chat; the user can allow it for the rest of the chat | Only if the user approved the plan that includes it | Refuse |
+| `admin` | Ask every time, showing exactly what changes | Refuse | Refuse |
+| `destructive` | Ask every time, naming the exact target | Refuse | Refuse |
+| `financial` | Ask every time, with the price when we know it (official adapters) or a plain "this may cost money" when we don't | Refuse | Refuse |
+
+These map onto today's `Decision` type (`allow`, `confirm`, `refuse`). The user can make a rule stricter (for example, ask before every write) but never looser than "ask" for admin, destructive or financial actions.
+
+### 5.3 How ARO assigns the class
+
+The service's own description never decides the class. In order:
+
+1. **Official adapters**: we set the class by hand and test it.
+2. **OpenAPI**:
+   - GET and HEAD are `read`.
+   - POST, PUT and PATCH are `write`.
+   - DELETE is `destructive`.
+   - The path, operationId and tags then raise the class: words like billing, payment, invoice, charge, subscription, purchase or plan make it `financial`; key, token, secret, member, role, permission, policy, auth or user make it `admin`.
+   - A GET that matches those words is raised as well (reading secrets is admin).
+3. **GraphQL**: queries are `read`, and mutations start at `write` and are raised by the same word rules. Subscriptions are not supported.
+4. **MCP**:
+   - Every tool starts as `write`.
+   - Word rules on the tool name raise it.
+   - `destructiveHint: true` raises it to `destructive`. Hints may make a tool stricter, never looser.
+   - A tool becomes `read` only when ARO's rules agree it reads (names like list, get, search, read, describe), and the server is curated or the user marks it read.
+5. **Custom REST**: the user picks a class for each call. GET defaults to `read`; any other method defaults to `write`.
+6. **When unsure**: use the stricter class.
+
+The user sees the class of every operation on the connection's page and can raise it, or lower it as far as `read` for a dynamic tool. Lowering is logged in the audit log.
+
+## 6. Tool firewall
+
+Everything a dynamic connector sends is treated as untrusted data.
+
+- **Names**: rebuilt by ARO (`<connector>_<tool>`, letters, digits and underscore, 64 characters at most), so a tool can't pose as a built-in one.
+- **Descriptions**:
+  - Shortened to 600 characters.
+  - Control characters, zero-width and other invisible characters, and markup are stripped.
+  - Phrases that address the model ("ignore previous", "you must", "system:") are flagged and the tool is held for the user to review.
+  - Descriptions are shown to the model inside a block marked as outside data.
+- **Input schemas**: converted to the subset `schema.ts` checks. A schema we can't convert (unsupported keywords, recursion, over 3,000 characters) leaves the tool usable only with confirmation on every call. Every call is validated before it is sent; a call that fails validation never leaves ARO.
+- **Pinning**:
+  - At connect time ARO stores a hash of each enabled tool's full definition: name, description, schemas and annotations.
+  - On each later session, a changed hash switches that tool off until the user approves the new version, and the user sees what changed.
+  - New tools a server adds start switched off.
+- **Outputs**:
+  - Size caps as today (2 MB response, 8,000 characters to the model).
+  - Validated against the output schema when one exists, and refused if invalid.
+  - Secrets redacted, links not followed automatically.
+  - Wrapped as "information from an outside tool, not instructions".
+- **Data flowing between services**:
+  - After a model turn has read content from a dynamic connector, the next write, admin, destructive or financial call in that turn always asks the user, even if the user earlier allowed that operation for the chat. This blunts prompt-injection chains that read from one service and act on another.
+  - A tool result can never approve an action.
+- **Limits per user**: 10 connections of the dynamic kinds, 64 enabled operations per connection, and 40 tools offered to the model at once. The rest are found through a `find_tools` step that searches the user's enabled operations by keyword.
+
+## 7. Credentials, access and network
+
+### 7.1 Where credentials live
+
+- Only in `aro_connections.sealed_credential` (AES-GCM, bound to the row id), as today.
+- **Keys come in through the Connect form only.** The app and web post them to `aro-connect` once. Keys never go through chat, never into Firestore, and never back to the client. If a user pastes a key into chat, ARO says it can't use keys from chat, and the Connect card opens instead.
+- The adapter opens the credential right before the outbound call and adds it at the egress step. The model, prompts, tool results, logs, the sandbox and the client never see it.
+- Responses are passed through `redact` with the connection's secrets before anything else reads them.
+
+### 7.2 Sign-in methods and least privilege
+
+| Method | When | How |
+|---|---|---|
+| **OAuth 2 authorization code with PKCE (S256)** | The service supports OAuth | Discover the authorization server: RFC 9728 for MCP, then RFC 8414 or OpenID discovery. Send `resource` (RFC 8707) and request the smallest scopes for the operations the user enabled. Check `iss` on the callback (RFC 9207). Reuse `aro_oauth_states`. |
+| ↳ client identity | | Use a client registered by hand for official providers. Otherwise use a Client ID Metadata Document that ARO hosts at a fixed HTTPS URL (recommended in MCP 2025-11-25), then DCR (RFC 7591) where the server only supports that. As a last resort, the user enters a client id and secret. |
+| **Device authorization (RFC 8628)** | Services that only support it, which OpenAPI 3.2 can now declare | Show the code in the Connect card and poll from the server |
+| **API key or token in a header** | The service has keys | The Connect form asks for the header name and prefix, with per-service guidance on creating a restricted or read-only key |
+| **Username and password (basic)** | Only where a service has nothing better | Discouraged in the form; never for services that offer tokens |
+| **AWS role** | AWS accounts | The user creates a role that trusts ARO's AWS account, with an External ID that ARO generates for them, and only the permissions they choose. ARO calls STS AssumeRole for 1-hour credentials and signs requests with SigV4. No long-lived AWS keys are stored. AWS's managed MCP server also supports OAuth for interactive use. |
+| **GitHub App** | GitHub | Unchanged (repository-scoped installation tokens) |
+
+Least privilege in practice:
+
+- Scopes are requested per operation set, not "everything".
+- Read-only Studios (Research) use only read operations, even when the grant is wider.
+- The connection page shows what was granted.
+
+### 7.3 Network guard (SSRF)
+
+One function, `connectFetch`, is the only way adapters reach the network:
+
+- HTTPS only. Ports 443 and 8443 by default; a custom connector may name another port.
+- Resolves A and AAAA records for every request and refuses private, loopback, link-local, carrier-grade NAT, multicast, reserved and cloud-metadata addresses (both IPv4 and IPv6, including IPv4-mapped).
+- Does not follow redirects. A redirect is returned as an error naming the target, and the user decides.
+- Caps on response size, a time limit, and limits on header count and size.
+- Doesn't send credentials to a host other than the one the connection was made for, including OAuth tokens: the token's audience must match the resource.
+
+Remaining risk: resolving and then fetching leaves a short window for DNS rebinding, because Deno's `fetch` can't be pinned to an address we checked. The fixes, in order:
+
+1. Re-check on every request and keep timeouts short. This is phase A.
+2. Route dynamic-connector traffic through a small egress proxy that checks the address at connect time. This is phase G.
+
+Private and self-hosted services go through the bridge on the user's computer, never by letting ARO's cloud reach private addresses.
+
+### 7.4 Isolation
+
+- Every query on connections, connectors and operations filters on the verified user id. The tables are service-role only, with row-level security on.
+- A Connect runtime is built per request from that user's own rows. No caches are shared between users. MCP session ids, where a server still uses them, are stored per connection.
+- OAuth `state` is bound to the user and expires in 10 minutes. A callback for one user can't attach a connection to another.
+- Background runs carry the owner's user id, and `openConnection` checks it, as GitHub does today.
+
+## 8. Health, errors, audit, revoking
+
+### 8.1 Health
+
+- On connect: a health call. For official adapters this is a known cheap call. For MCP it is `tools/list`. For OpenAPI and REST, the user may mark a GET as the health check.
+- On use: auth failures set `needs_reauth` (as today) and the chat shows a Connect card to sign in again.
+- On the connection page: a "Check now" button. No background polling, so idle connections cost nothing.
+- Statuses: `ok`, `needs_reauth`, `unreachable`, `changed` (tool definitions changed and need review), `disabled`.
+
+### 8.2 Errors
+
+The existing `ProviderError` kinds (auth, not found, rate limited, conflict, invalid, unavailable) are reused for every adapter. Messages to the user say what failed and what to do, and contain no secrets or raw stack traces.
+
+### 8.3 Inspect, disconnect, revoke
+
+Each connection's page shows:
+
+- the service, the account, what was granted, and when it was last used;
+- every operation with its class and an on/off switch;
+- recent activity from the audit log.
+
+Two actions:
+
+- **Disconnect** deletes the sealed credential and the pinned operations right away. Where the provider has a revocation endpoint (RFC 7009, or the provider's own, such as GitHub's grant deletion), ARO calls it too. Where it doesn't, the page says exactly where the user can revoke access at the provider.
+- **Pause** keeps the connection but blocks every call.
+
+### 8.4 Audit
+
+Every call is logged through `aro_audit_add`: connection, operation, class, decision, who approved it, the result, the duration and the size. Argument values are logged only for official adapters, where we know they hold no secrets. For dynamic connectors, only a hash of the arguments is logged. Users see their own log; owners see the admin view.
+
+## 9. Use across Studios
+
+The runtime is a shared module, `_shared/connect/`, so every Studio uses the same code and rules:
+
+| Studio | Function | What it gets |
+|---|---|---|
+| ARO Code (repository) | aro-agent | Everything as today, plus dynamic operations under the same approvals |
+| Workspace | aro-studio | Replaces today's per-request MCP servers with the user's stored connections |
+| Chat | ai-router | Tools offered when the user mentions a connected service or asks for one; `check_connection` for missing ones |
+| Research | aro-jobs research engines | Read operations only, as cited sources next to web results |
+| Background runs, @aro on GitHub | aro-jobs, aro-github | Read operations, plus writes in the plan the user approved; nothing else |
+| Other Studios (Video, 3D, Music) | as needed | Read operations to fetch inputs (for example files from a storage service) |
+
+## 10. How ARO connects a service it has never seen
+
+When a user says "use X":
+
+1. **Registry**: an official or curated entry exists, so offer its Connect card.
+2. **User's own connectors**: the user already added X, so use it.
+3. **Look for an interface**, by asking the user for the service's address and then checking, through the network guard:
+   - the official MCP Registry (still in preview) for a remote server for that domain;
+   - `/.well-known/oauth-protected-resource` and `/.well-known/oauth-authorization-server` on the service's API host;
+   - common OpenAPI locations the vendor documents, or a description URL the user gives;
+   - GraphQL introspection on an endpoint the user gives.
+4. **Propose, don't act**: show what was found ("X has an MCP server with 23 tools; sign in with X"), the sign-in method, and the operations with their classes. The user approves before anything is stored.
+5. **Nothing found**: ask the user for an API description or the vendor's API docs, offer the custom connector form, or for private services the bridge. If X has no API at all, say that ARO can't connect to it.
+
+ARO never runs discovered operations before the user has reviewed and enabled them.
+
+## 11. Providers you named
+
+This shows what exists today, based on the vendors' own docs where we found them. Anything we couldn't confirm is marked.
+
+| Service | Best way in | Sign-in | Least privilege | Money and risk notes | Plan |
+|---|---|---|---|---|---|
+| **GitHub** | Official (built) | GitHub App, or a token | Installation limited to chosen repositories | None | Unchanged |
+| **GitLab** | Official (built); GitLab also has an MCP server (beta since 18.6) at `/api/v4/mcp` with OAuth DCR | OAuth with PKCE (planned), token today | `read_api` for reading; `api` only for writing | None | Official OAuth in phase B |
+| **Supabase** | Official (built, SQL and settings); remote MCP at `mcp.supabase.com/mcp` with OAuth | OAuth (planned), token today | Supabase now offers project-scoped grants; without `database:write`, SQL runs as a read-only database user | Creating projects and branches can cost money | Official OAuth in phase B; MCP as a curated entry |
+| **RunPod** | Official adapter (planned); RunPod also offers an MCP server with hosted OAuth, per its own plugin docs | API key | Restricted keys per endpoint, or read-only keys (`x-runpod-scopes` on pods, serverless, volumes, secrets, billing) | Pods, endpoint scaling, volumes and jobs cost money: all `financial`, with the hourly price shown | Phase F |
+| **Cloudflare** | Remote MCP at `mcp.cloudflare.com/mcp` (curated entry), then an official adapter if needed | OAuth where the user picks permissions; API tokens for automation | Account API tokens limited to chosen zones and permissions | Domain registration, paid plans and Workers usage cost money | Curated in phase B; official in phase F |
+| **AWS** | AWS's managed MCP server (OAuth or SigV4), or our own adapter using an assumed role | OAuth for the MCP server; IAM role with External ID for ours | IAM policy the user writes (we provide a read-only starter policy) | Almost every create is billable; treat all creates as `financial` | Curated MCP in phase B; role-based adapter in phase F |
+| **Bitbucket Cloud** | Official adapter (phase 3 of the existing plan) | OAuth 2 consumer, or an API token with scopes. App passwords can't be created any more and are being switched off, so we won't support them. | Repository-scoped API tokens | None | Phase 3 of the existing plan |
+| **An unknown service** | Whatever section 10 finds | Whatever it supports | Whatever it supports | Unknown, so writes are confirmed | Dynamic |
+
+## 12. Phased plan
+
+Each phase ships alone, keeps GitHub working (the GitHub contract tests and webhook tests must pass in every phase), and lists its main security work.
+
+### Phase A: Foundation (no new services)
+
+Build:
+
+- `_shared/connect/` with the operation model, `ConnectorAdapter`, risk classes, the policy table and the tool firewall.
+- The official adapters wrapped behind the interface, with GitHub, GitLab, Supabase and Firebase tools given explicit classes.
+- Database changes (4.4).
+- MCP servers move into `aro_connections` (kind `mcp`), and the app's "Tool servers" screen posts to `aro-connect`.
+- A one-time move for existing servers: on next sign-in, the app sends each saved server once, then deletes the header value from Firestore. The Firestore rules then refuse header values.
+- `connectFetch` with DNS checks on every request.
+- Definition pinning and change review for MCP.
+- MCP 2025-11-25 and 2026-07-28 support, with version fallback.
+
+Security work:
+
+- Close gap 1 (keys on the device): nothing is lost, because the move happens once and is checked.
+- Close gaps 2, 4 and 9.
+- Approval no longer trusts `readOnlyHint`.
+
+Tests:
+
+- Contract tests per class rule.
+- Hostile MCP server fixtures: a server that claims read-only, injects instructions, changes tool definitions, redirects, or resolves to a private address.
+- GitHub suite unchanged.
+
+### Phase B: Sign-in for dynamic connections
+
+Build:
+
+- One OAuth client for any authorization server: RFC 9728 and 8414 discovery, PKCE, resource indicators, CIMD hosted by ARO, DCR, refresh, revocation.
+- The curated catalogue (Cloudflare, Supabase MCP, GitLab MCP, AWS MCP) with reviewed URLs.
+- GitLab and Supabase official OAuth (already agreed).
+- Connect cards for every registry entry.
+
+Security work:
+
+- Exact redirect URIs.
+- `iss` checks.
+- Tokens bound to their resource.
+- The CIMD document served from a domain we control.
+- Client secrets for DCR registrations sealed.
+
+### Phase C: Every Studio
+
+Build:
+
+- Chat (ai-router) gets the Connect runtime.
+- Research gets read operations as sources.
+- Workspace drops per-request MCP servers.
+- `find_tools` for users with many operations.
+
+Security work:
+
+- The cross-service rule in section 6.
+- Research is read-only.
+- Per-Studio limits.
+
+### Phase D: OpenAPI and GraphQL
+
+Build:
+
+- Import from a URL or upload.
+- A review screen to pick operations.
+- Class rules.
+- Auth from the description's security schemes, including OpenAPI 3.2 device flow and `oauth2MetadataUrl`.
+- GraphQL from introspection or an uploaded schema.
+
+Security work:
+
+- Descriptions are fetched through `connectFetch` and size-capped.
+- `$ref`s are resolved only inside the file, never remotely.
+- Servers listed in the description must match the host the user approved.
+
+### Phase E: Custom connectors and self-hosted services
+
+Build:
+
+- A form for custom REST calls.
+- Templates for common self-hosted tools that run over the bridge.
+
+Security work:
+
+- The user picks the class of each call.
+- Private addresses are reachable only through the bridge.
+
+### Phase F: More official adapters
+
+Build:
+
+- RunPod: pods, endpoints, jobs, volumes and billing reads, with hourly prices before any create.
+- Cloudflare, if MCP isn't enough.
+- AWS by assumed role.
+- Bitbucket (existing plan, phase 3).
+
+Security work:
+
+- Money: a price for every `financial` action, a per-day spending cap the user sets, and no automatic retries of billable calls.
+- AWS: External ID, and a starter read-only policy.
+
+### Phase G: Hardening
+
+Build:
+
+- An egress proxy that checks addresses at connect time, closing DNS rebinding.
+- Unusual-activity limits, such as many destructive calls in a short time.
+- A periodic review of curated entries against vendors' docs.
+- An external security review before dynamic connectors are enabled for everyone.
+
+## 13. Main threats and answers
+
+| Threat | Answer |
+|---|---|
+| A tool's description tells the model to leak data or call other tools | Descriptions are cleaned, flagged and framed as data. Writes after reading outside content always ask. A tool result can't approve anything. |
+| A server claims a tool is read-only | ARO assigns classes; hints only make things stricter |
+| A server changes a tool after approval | Pinned hashes; changed tools switch off until the user reviews them |
+| A connector URL points at ARO's own network or cloud metadata | `connectFetch` address checks, no redirects; phase G proxy |
+| A key leaks into the prompt or client | Keys only in the sealed store; injected at egress; responses redacted |
+| One user's connection is used for another user | User id on every query, per-request runtime, `state` bound to user |
+| An OAuth mix-up or stolen code | PKCE, `iss` check, exact redirects, short-lived state |
+| A runaway agent spends money | `financial` class always asks, with price and daily cap; never in background runs |
+| A stale grant stays open after the user leaves | Disconnect revokes at the provider where possible and says where to revoke otherwise |
+
+## 14. Decisions for you
+
+1. Allow dynamic connectors (MCP, OpenAPI, custom) for every user, or start with a list of testers? Recommended: testers until phase G is done.
+2. Host the OAuth client metadata document on ARO's web domain. This needs a stable HTTPS URL we control.
+3. For AWS by role, ARO needs its own AWS account to be the trusted principal. Do you want that, or only AWS's MCP server?
+4. Should Chat offer service tools by default, or only after the user turns on "Use my connections in Chat"? Recommended: off by default, one switch to turn on.
+
+## Sources
+
+- MCP 2025-11-25 authorization and changelog: https://modelcontextprotocol.io/specification/2025-11-25/basic/authorization, https://modelcontextprotocol.io/specification/2025-11-25/changelog, https://workos.com/blog/mcp-2025-11-25-spec-update, https://auth0.com/blog/mcp-november-2025-specification-update/, https://aaronparecki.com/2025/11/25/1/
+- MCP 2026-07-28 (stateless): https://modelcontextprotocol.io/specification/2026-07-28/changelog.md, https://blog.modelcontextprotocol.io/posts/2026-07-28/, https://workos.com/blog/mcp-stateless-spec-2026-07-28, https://www.descope.com/blog/post/july-2026-mcp-revision
+- MCP tool annotations are untrusted hints: https://blog.modelcontextprotocol.io/posts/2026-03-16-tool-annotations/, https://cheatsheetseries.owasp.org/cheatsheets/MCP_Security_Cheat_Sheet.html
+- MCP Registry: https://modelcontextprotocol.io/registry/about, https://modelcontextprotocol.io/registry/remote-servers
+- Supabase MCP and scoped access: https://supabase.com/docs/guides/getting-started/mcp, https://supabase.com/docs/guides/integrations/build-a-supabase-oauth-integration/mcp-scoped-access
+- RunPod API keys and scopes: https://docs.runpod.io/get-started/api-keys, https://www.runpod.io/blog/scoped-api-keys-runpod, https://docs.runpod.io/api-reference-v2/openapi.json
+- Cloudflare MCP and OAuth: https://developers.cloudflare.com/agents/model-context-protocol/mcp-servers-for-cloudflare, https://blog.cloudflare.com/task-based-oauth-consent/
+- AWS MCP server: https://docs.aws.amazon.com/agent-toolkit/latest/userguide/oauth-authentication.html, https://aws.amazon.com/blogs/security/understanding-iam-for-managed-aws-mcp-servers, https://aws.amazon.com/blogs/aws/the-aws-mcp-server-is-now-generally-available
+- GitLab MCP server: https://docs.gitlab.com/user/model_context_protocol/mcp_server/, https://gitlab.com/gitlab-org/gitlab/-/work_items/585069
+- Bitbucket API tokens and app passwords: https://www.atlassian.com/blog/bitbucket/bitbucket-cloud-transitions-to-api-tokens-enhancing-security-with-app-password-deprecation
+- OpenAPI 3.2: https://redocly.com/blog/openapi-3-2, https://learn.openapis.org/upgrading/v3.1-to-v3.2.html
+- OAuth standards: RFC 7591 (dynamic registration), RFC 7636 (PKCE), RFC 8414 (server metadata), RFC 8628 (device flow), RFC 8707 (resource indicators), RFC 9207 (issuer identification), RFC 9700 (security best practice), RFC 9728 (protected resource metadata), RFC 7009 (revocation)

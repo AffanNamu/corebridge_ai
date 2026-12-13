@@ -10,6 +10,9 @@ Provider facts in this document come from the platforms' public APIs as we know 
 So each adapter phase starts by checking the live API documentation, and the facts marked *(to confirm)* must be
 checked before we rely on them.
 
+The next step beyond named providers, connecting services through MCP servers, OpenAPI or GraphQL descriptions and
+custom connectors, is designed in [ARO_CONNECT.md](ARO_CONNECT.md). It extends this layer rather than replacing it.
+
 ---
 
 ## 1. Audit of the current GitHub integration
