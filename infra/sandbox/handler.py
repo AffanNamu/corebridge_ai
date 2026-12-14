@@ -11,6 +11,14 @@ Input (job["input"]):
   code:            Python source (mode "python")
   toolchains:      ["node", "go"] to install before running
   timeout_seconds: 10..300
+  keep_changes:    true, or a list of paths, folders or globs (mode "repo"): after the command, the text files it
+                   created, changed or deleted come back as `kept` {changes, skipped, outside, outside_count, note}
+                   so ARO can stage them (formatters, code generators, scripted edits)
+
+In mode "repo" the repository is a real git checkout with two commits: "Working branch" (the snapshot) and "ARO's
+staged changes" on top, so `git diff HEAD~1` shows ARO's staged edits, `git diff` / `git status` show what the command
+changed, and `git apply --check` works. Git runs as the unprivileged user; if setting it up fails the command still runs
+(the result's `setup` says so).
 
 Browser checks (mode "browser"): the repository is set up with `setup` (e.g. "npm ci && npm run build"),
 served on 127.0.0.1 by `serve` (a command that listens on `port`) or as static files from `static_dir`,
@@ -52,6 +60,7 @@ import os
 import pwd
 import re
 import socket
+import stat
 import sys
 import shutil
 import signal
@@ -242,6 +251,210 @@ def _run(args: list, cwd: str, timeout: int, extra_env: dict = None) -> dict:
         "duration_ms": int((time.time() - started) * 1000),
     }
 
+
+
+# ── Git checkout and kept changes (mode "repo") ────────────────────────────────────────────────────────────────────
+# Folders never walked for kept changes: dependencies and caches a command makes as a side effect. Build output folders
+# (OUTPUT_DIRS) are walked only when the repository already had files in them, i.e. they are source, not output.
+KEEP_SKIP_DIRS = frozenset({
+    ".git", "node_modules", ".dart_tool", "__pycache__", ".venv", "venv", ".tox", ".nox", ".mypy_cache", ".pytest_cache",
+    ".ruff_cache", ".gradle", ".next", ".nuxt", ".svelte-kit", ".turbo", ".parcel-cache", ".cache", ".pub-cache", ".eggs",
+})
+OUTPUT_DIRS = frozenset({"build", "dist", "target", "coverage", "out"})
+MAX_KEPT_FILES = 300
+MAX_KEPT_FILE_BYTES = 1024 * 1024
+MAX_KEPT_BYTES = 4 * 1024 * 1024      # all kept texts together (the job result has to carry them)
+MAX_SNAPSHOT_FILES = 60_000
+MAX_OUTSIDE_LISTED = 50
+GIT_SECONDS = 60
+GIT_IDENTITY = {"GIT_AUTHOR_NAME": "ARO", "GIT_AUTHOR_EMAIL": "aro@sandbox.invalid",
+                "GIT_COMMITTER_NAME": "ARO", "GIT_COMMITTER_EMAIL": "aro@sandbox.invalid"}
+
+
+def _as_user() -> dict:
+    user = pwd.getpwnam(USER)
+    return {"user": user.pw_uid, "group": user.pw_gid, "extra_groups": []}
+
+
+def _git(args: list, repo: str, timeout: int = GIT_SECONDS) -> None:
+    """Runs git in the checkout as the unprivileged user (never as root: the command can rewrite .git/config)."""
+    env = {**_env(), "GIT_CONFIG_NOSYSTEM": "1", "GIT_TERMINAL_PROMPT": "0", **GIT_IDENTITY}
+    subprocess.run(["git", "-c", "core.autocrlf=false", "-c", "gc.auto=0", "-c", "init.defaultBranch=aro", *args],
+                   cwd=repo, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=timeout, check=True,
+                   **_as_user())
+
+
+def git_commit_all(repo: str, message: str, first: bool = False) -> None:
+    if first:
+        _git(["init", "-q"], repo)
+        _git(["config", "user.name", "ARO"], repo)
+        _git(["config", "user.email", GIT_IDENTITY["GIT_AUTHOR_EMAIL"]], repo)
+    _git(["add", "-A", "-f"], repo)
+    _git(["commit", "-q", "--no-verify", "--allow-empty", "--no-gpg-sign", "-m", message], repo)
+
+
+def _glob_regex(pattern: str) -> str:
+    """A path pattern as a regex: `**` any folders, `*` anything but '/', `?` one character but '/'. Same as aro-agent."""
+    out, i = "", 0
+    while i < len(pattern):
+        if pattern.startswith("**/", i):
+            out, i = out + "(?:.*/)?", i + 3
+        elif pattern.startswith("**", i):
+            out, i = out + ".*", i + 2
+        elif pattern[i] == "*":
+            out, i = out + "[^/]*", i + 1
+        elif pattern[i] == "?":
+            out, i = out + "[^/]", i + 1
+        else:
+            out, i = out + re.escape(pattern[i]), i + 1
+    return out
+
+
+def kept_by(path: str, patterns) -> bool:
+    """None keeps every path. Otherwise a path is kept when a pattern names it, a folder holding it, or a glob matching it."""
+    if patterns is None:
+        return True
+    for raw in patterns:
+        p = str(raw).strip().replace("\\", "/")
+        while p.startswith("./"):
+            p = p[2:]
+        if not p:
+            continue
+        if any(c in p for c in "*?"):
+            if re.fullmatch(_glob_regex(p), path):
+                return True
+        else:
+            p = p.rstrip("/")
+            if path == p or path.startswith(p + "/"):
+                return True
+    return False
+
+
+def _source_output_dirs(files: dict) -> set:
+    """Output-named folders (build/, dist/ …) that already held files: those are walked again after the command."""
+    out = set()
+    for path in files:
+        parts = path.split("/")[:-1]
+        for i, name in enumerate(parts):
+            if name in OUTPUT_DIRS:
+                out.add("/".join(parts[: i + 1]))
+    return out
+
+
+def snapshot_files(root: str, outputs=None) -> dict:
+    """{path: ("file", size, sha256) | ("link", target)} outside KEEP_SKIP_DIRS, never following a symlink. `outputs`:
+    the output-named folders to walk (None walks them all: before the command, everything there is the repository's)."""
+    out = {}
+    for dirpath, dirnames, filenames in os.walk(root):
+        rel_dir = os.path.relpath(dirpath, root).replace(os.sep, "/")
+        rel_dir = "" if rel_dir == "." else rel_dir + "/"
+        walk = []
+        for d in dirnames:
+            if os.path.islink(os.path.join(dirpath, d)):
+                filenames.append(d)  # recorded as a link, never followed
+            elif d not in KEEP_SKIP_DIRS and (outputs is None or d not in OUTPUT_DIRS or rel_dir + d in outputs):
+                walk.append(d)
+        dirnames[:] = walk
+        for name in filenames:
+            full = os.path.join(dirpath, name)
+            st = os.lstat(full)
+            if stat.S_ISLNK(st.st_mode):
+                out[rel_dir + name] = ("link", os.readlink(full))
+            elif stat.S_ISREG(st.st_mode):
+                out[rel_dir + name] = ("file", st.st_size, _sha256_file(full))
+            if len(out) > MAX_SNAPSHOT_FILES:
+                raise ValueError(f"more than {MAX_SNAPSHOT_FILES} files")
+    return out
+
+
+def _read_no_follow(path: str) -> bytes:
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise ValueError("not a regular file")
+        with os.fdopen(fd, "rb", closefd=False) as f:
+            return f.read(MAX_KEPT_FILE_BYTES + 1)
+    finally:
+        os.close(fd)
+
+
+def _sha256_file(path: str) -> str:
+    h = hashlib.sha256()
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+    with os.fdopen(fd, "rb") as f:
+        while chunk := f.read(1 << 20):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def stop_user_processes() -> int:
+    """Kills whatever the command left running (as the unprivileged user) so nothing changes files while they are read."""
+    uid = pwd.getpwnam(USER).pw_uid
+    if uid in (0, os.getuid()):
+        return 0  # never this process's own user (local tests run as it)
+    killed = 0
+    for pid in os.listdir("/proc"):
+        if not pid.isdigit():
+            continue
+        try:
+            if os.stat(f"/proc/{pid}").st_uid == uid:
+                os.kill(int(pid), signal.SIGKILL)
+                killed += 1
+        except (OSError, ProcessLookupError):
+            pass
+    return killed
+
+
+def collect_changes(root: str, before: dict, patterns=None) -> dict:
+    """The text files the command created, changed or deleted, as {path: text | None}, with what was left out and why."""
+    after = snapshot_files(root, _source_output_dirs(before))
+    changes, skipped, outside = {}, [], []
+    total = 0
+    for path in sorted(set(before) | set(after)):
+        prev, cur = before.get(path), after.get(path)
+        if prev == cur:
+            continue
+        if not kept_by(path, patterns):
+            outside.append(path)
+            continue
+        try:
+            path.encode("utf-8")
+        except UnicodeEncodeError:
+            skipped.append({"path": path.encode("utf-8", "replace").decode(), "reason": "file name is not UTF-8"})
+            continue
+        if cur is None:
+            if prev[0] == "file":
+                changes[path] = None
+            else:
+                skipped.append({"path": path, "reason": "symlink removed (symlinks are not kept)"})
+            continue
+        if cur[0] == "link" or (prev is not None and prev[0] != cur[0]):
+            skipped.append({"path": path, "reason": "symlink (symlinks are not kept)"})
+            continue
+        if len(changes) >= MAX_KEPT_FILES:
+            skipped.append({"path": path, "reason": f"over {MAX_KEPT_FILES} files"})
+            continue
+        if cur[1] > MAX_KEPT_FILE_BYTES:
+            skipped.append({"path": path, "reason": "larger than 1 MB"})
+            continue
+        try:
+            data = _read_no_follow(os.path.join(root, path))
+            text = data.decode("utf-8")
+        except UnicodeDecodeError:
+            skipped.append({"path": path, "reason": "binary or not UTF-8 text"})
+            continue
+        except (OSError, ValueError) as err:
+            skipped.append({"path": path, "reason": f"could not be read ({type(err).__name__})"})
+            continue
+        if "\0" in text:
+            skipped.append({"path": path, "reason": "binary or not UTF-8 text"})
+            continue
+        if total + len(data) > MAX_KEPT_BYTES:
+            skipped.append({"path": path, "reason": "over the 4 MB total for kept files"})
+            continue
+        total += len(data)
+        changes[path] = text
+    return {"changes": changes, "skipped": skipped, "outside": outside[:MAX_OUTSIDE_LISTED], "outside_count": len(outside)}
 
 CHECK_SCRIPT = r"""
 import base64, json, sys
@@ -3171,6 +3384,19 @@ def run_job(inp: dict, progress=None) -> dict:
         files = inp.get("files") or {}
         if sum(len(v or "") for v in files.values()) > MAX_FILES_BYTES:
             return {"error": "Staged changes are too large for the sandbox."}
+        keep = inp.get("keep_changes")
+        if keep not in (None, False, True) and not (isinstance(keep, list) and all(isinstance(k, str) for k in keep)):
+            return {"error": "keep_changes must be true or a list of paths."}
+        keep = None if keep is True else keep if isinstance(keep, list) else False
+        git_ok = mode == "repo"
+        if git_ok:
+            subprocess.run(["chown", "-R", f"{USER}:{USER}", work], check=True)
+            try:
+                git_commit_all(repo, "Working branch", first=True)
+            except (subprocess.SubprocessError, OSError) as err:
+                git_ok = False
+                shutil.rmtree(f"{repo}/.git", ignore_errors=True)
+                setup.append(f"no git checkout ({type(err).__name__})")
         for rel, content in files.items():
             path = _safe_join(repo, rel)
             if content is None:
@@ -3178,15 +3404,35 @@ def run_job(inp: dict, progress=None) -> dict:
                     os.remove(path)
             else:
                 os.makedirs(os.path.dirname(path), exist_ok=True)
-                with open(path, "w", encoding="utf-8") as f:
+                with open(path, "w", encoding="utf-8", newline="") as f:
                     f.write(content)
         subprocess.run(["chown", "-R", f"{USER}:{USER}", work], check=True)
+        if git_ok:
+            try:
+                git_commit_all(repo, "ARO's staged changes")
+            except (subprocess.SubprocessError, OSError) as err:
+                shutil.rmtree(f"{repo}/.git", ignore_errors=True)
+                setup.append(f"no git checkout ({type(err).__name__})")
         if mode == "browser":
             started = time.time()
             result = browser_check(inp, repo, work, started + timeout)
             return {**result, "setup": ", ".join(s for s in setup if s)}
+        before = None
+        if keep is not False:
+            try:
+                before = snapshot_files(repo)
+            except (OSError, ValueError) as err:
+                setup.append(f"changes can't be kept: {err}")
         # Not a login shell: /etc/profile would reset PATH and hide the installed toolchains.
-        return {**_run(["bash", "-c", command], repo, timeout), "setup": ", ".join(s for s in setup if s)}
+        result = {**_run(["bash", "-c", command], repo, timeout), "setup": ", ".join(s for s in setup if s)}
+        if before is not None:
+            stop_user_processes()
+            try:
+                result["kept"] = collect_changes(repo, before, keep)
+            except (OSError, ValueError) as err:
+                result["kept"] = {"changes": {}, "skipped": [], "outside": [], "outside_count": 0,
+                                  "note": f"the changed files couldn't be collected: {err}"}
+        return result
     except Exception as err:  # noqa: BLE001 - reported back to the agent as a tool error
         return {"error": f"{type(err).__name__}: {err}"}
     finally:

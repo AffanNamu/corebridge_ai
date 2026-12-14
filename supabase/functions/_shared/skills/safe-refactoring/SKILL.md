@@ -16,5 +16,8 @@ The behaviour must stay exactly the same. Prove it.
 3. **Change in small steps**: rename or move one thing, update all its uses, then the next. Don't mix refactoring with new features or fixes.
    Use `apply_patch` for changes in several places (one diff, all applied or none) and `edit_file` for one spot; don't
    rewrite whole files. Check `show_changes`: every changed line should be part of the refactoring.
+   A mechanical change across many files (an import path, a renamed call) can be a small Python script run with
+   `run_in_sandbox` and `keep_paths` for the files it should touch: its edits are staged, and anything else it
+   changed is reported, not staged.
 4. **Run the tests again** after the change. Same results as before = done.
 5. In the summary, list what moved or was renamed, so the user can update anything outside the repo.

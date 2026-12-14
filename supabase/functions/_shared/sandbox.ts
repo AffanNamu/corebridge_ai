@@ -15,6 +15,9 @@ export interface SandboxInput {
   code?: string;
   toolchains?: ('node' | 'go' | 'flutter')[];
   timeout_seconds: number;
+  /** Mode repo: return the text files the command created, changed or deleted (true: any; a list: only these paths,
+   *  folders or globs) as `kept`, so they can be staged. */
+  keep_changes?: boolean | string[];
   /** Browser checks: build with `setup`, serve with `serve` (listening on `port`) or from `static_dir`, open `paths`. */
   setup?: string;
   serve?: string;
@@ -149,12 +152,23 @@ export interface FrameCheck {
   error?: string;
 }
 
+export interface KeptChanges {
+  changes: Record<string, string | null>;
+  skipped: { path: string; reason: string }[];
+  /** Changed files the keep list didn't name (up to 50), and how many there were. */
+  outside: string[];
+  outside_count: number;
+  note?: string;
+}
+
 export interface SandboxResult {
   exit_code: number;
   timed_out: boolean;
   output: string;
   duration_ms: number;
   setup?: string;
+  /** keep_changes: the files the command changed (null = deleted), what was left out and why. */
+  kept?: KeptChanges;
   /** Browser checks: page screenshots (JPEG, base64); stored by aro-agent, never shown to the model. */
   screenshots?: { path: string; view: string; jpeg: string }[];
   /** Videos: what was rendered and uploaded. */

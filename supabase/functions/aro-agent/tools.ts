@@ -20,11 +20,11 @@ import type { Db } from '../_shared/db.ts';
 import type { ScreenshotSaver } from '../_shared/screenshots.ts';
 import { findFiles, grep, loadSnapshot, type Snapshot } from '../_shared/repo_snapshot.ts';
 import {
-  formatResult, isJobId, runSandbox, runWorkspace, workspaceConfigured, type SandboxDeps, SandboxError, type SandboxInput, type SandboxOutcome, sandboxResult, toolchainsFor,
+  formatResult, isJobId, runSandbox, runWorkspace, workspaceConfigured, type SandboxDeps, SandboxError, type SandboxInput, type SandboxOutcome, type SandboxResult, sandboxResult, toolchainsFor,
 } from '../_shared/sandbox.ts';
 import { ASK_TOOL, PLAN_TOOL, planFromArgs } from './plan.ts';
 import { SKILLS, skillByName } from '../_shared/skills/index.ts';
-import { type AgentState, type FileBase, MAX_FILE_BASES } from './state.ts';
+import { type AgentState, type FileBase, type KeepJob, MAX_FILE_BASES, MAX_KEEP_JOBS } from './state.ts';
 import {
   applyPatch, editableText, fromLogical, gitDiff, lineCounts, merge3, PatchError, revertHunk, scopeProblem, splitLines, toLogical,
 } from '../_shared/patch.ts';
@@ -260,7 +260,12 @@ export const SANDBOX_TOOLS: ToolDefinition[] = [
       'changes (Python 3.12, pip, git, gcc/make; Node 22 and Go are installed automatically when the command uses them). ' +
       'Use it to run tests, linters, type checkers or a build before committing, e.g. "npm ci && npm test" or ' +
       '"pip install -r requirements.txt && pytest -q". Returns the exit code and output. No secrets are available; ' +
-      'internet access is for installing packages.',
+      'internet access is for installing packages. The copy is a git checkout: `git diff HEAD~1` shows your staged ' +
+      'changes and `git diff` / `git status` what the command changed (`git apply --check` works too). To KEEP what a ' +
+      'command changes - a formatter on the files you touched (e.g. "dart format lib/a.dart", "npx prettier --write src/a.ts", ' +
+      '"ruff format app.py"), a code generator, or a Python script that edits files - pass keep_paths with those files ' +
+      '(or keep_changes: true for every file it changed): the text files it created, changed or deleted are staged like ' +
+      'your own edits, and then show_changes. Never run a formatter on the whole repository.',
     parameters: {
       type: 'object',
       properties: {
@@ -270,6 +275,13 @@ export const SANDBOX_TOOLS: ToolDefinition[] = [
           description: 'Several commands run one after another in ONE sandbox job (one start-up wait instead of several); each output is labelled.',
         },
         timeout_seconds: { type: 'integer', minimum: 10, maximum: 300 },
+        keep_changes: { type: 'boolean', description: 'Stage the text files the command changed (all of them; at most 30 unless keep_paths names them).' },
+        keep_paths: {
+          type: 'array', minItems: 1, maxItems: 20, items: { type: 'string', minLength: 1, maxLength: 200 },
+          description: 'Stage only changes to these files, folders or globs ("lib/a.dart", "src/", "src/**/*.ts"); other changes are reported, not staged.',
+        },
+        rewrite: { type: 'boolean', description: 'Allow a kept change that rewrites most of a large file (e.g. a formatter run on purpose). Give a reason.' },
+        reason: { type: 'string', maxLength: 300 },
       },
       additionalProperties: false,
     },
@@ -721,7 +733,10 @@ export class ToolRunner {
         const commands = Array.isArray(args.commands) ? (args.commands as string[]) : [];
         if (!commands.length && typeof args.command !== 'string') throw new Error('Send command or commands.');
         const script = commands.length ? batchScript(commands) : String(args.command);
-        return (await this.runCommand(script, optionalInt(args.timeout_seconds) ?? 120, commands.length ? `The ${commands.length} commands` : 'The command')).text;
+        const label = commands.length ? `The ${commands.length} commands` : 'The command';
+        const keep = keepOptions(args);
+        if (keep) return await this.runAndKeep(script, optionalInt(args.timeout_seconds) ?? 120, label, keep);
+        return (await this.runCommand(script, optionalInt(args.timeout_seconds) ?? 120, label)).text;
       }
       case 'grep':
         return grep(await this.files(), {
@@ -790,6 +805,107 @@ export class ToolRunner {
     );
   }
 
+  /**
+   * Runs a command in a fresh sandbox job (never the persistent workspace) at the pinned head plus the staged changes,
+   * and stages the text files it changed (see stageKept). A job still running is staged when sandbox_result collects it.
+   */
+  private async runAndKeep(command: string, timeoutSeconds: number, label: string, keep: KeepOptions): Promise<string> {
+    if (!this.sandbox?.env('SANDBOX_URL')?.trim()) {
+      throw new Error('Keeping a command\'s file changes needs the sandbox, which is not set up here. Make the edits with edit_file or apply_patch.');
+    }
+    const files = { ...this.state.pending };
+    if (Object.values(files).reduce((n, c) => n + (c?.length ?? 0), 0) > MAX_SANDBOX_FILE_BYTES) {
+      throw new Error('The staged changes are too large to send to the sandbox (6 MB max). Commit some first.');
+    }
+    const ref = await this.pinnedRef();
+    const job: KeepJob = { jobId: '', ref, pendingHash: await pendingHash(this.state.pending), ...keep };
+    const run = await this.runSandboxJob({
+      mode: 'repo', repo_url: await this.source.snapshotUrl(ref), files, command, toolchains: toolchainsFor(command),
+      timeout_seconds: Math.min(Math.max(timeoutSeconds, 10), 300), keep_changes: keep.paths ?? true,
+    }, label);
+    if (run.outcome.state !== 'done') {
+      this.state.keepJobs = [...(this.state.keepJobs ?? []), { ...job, jobId: run.outcome.jobId }].slice(-MAX_KEEP_JOBS);
+      return `${run.text} The files it changes are staged when you collect it, if your staged changes are the same by then.`;
+    }
+    return `${run.text}\n\n${await this.stageKept(run.outcome.result, job)}`;
+  }
+
+  /**
+   * Stages the files a sandbox command changed, all or nothing: refused when the staged changes moved on while it ran,
+   * when it changed many files nobody named, when a file is out of bounds (CI files on GitHub), or when a change rewrites
+   * most of a large file without `rewrite`. Files not staged before get their base at the commit the sandbox copied.
+   */
+  private async stageKept(result: SandboxResult, job: KeepJob): Promise<string> {
+    const kept = result.kept;
+    if (!kept) return 'No file changes came back: this sandbox version can\'t return them yet. Make the edits with edit_file or apply_patch.';
+    if (result.timed_out) return 'Nothing staged: the command timed out, so its file changes may be incomplete.';
+    if ((await pendingHash(this.state.pending)) !== job.pendingHash) {
+      return 'Nothing staged: your staged changes changed while the job ran, so its results may be out of date. Run it again.';
+    }
+    const notes: string[] = [];
+    if (kept.note) notes.push(`Note: ${kept.note}`);
+    if (kept.skipped.length) {
+      notes.push(`Not kept (${kept.skipped.length}): ${kept.skipped.slice(0, 20).map((s) => `${s.path} (${s.reason})`).join(', ')}` +
+        (kept.skipped.length > 20 ? ' …' : ''));
+    }
+    if (kept.outside_count) {
+      notes.push(`${kept.outside_count} other changed file(s) were not named in keep_paths, so they were left out: ` +
+        `${kept.outside.slice(0, 20).join(', ')}${kept.outside_count > 20 ? ' …' : ''}`);
+    }
+    const entries = Object.entries(kept.changes).sort(([a], [b]) => a.localeCompare(b));
+    if (!job.paths && entries.length > MAX_KEEP_UNNAMED) {
+      return [`Nothing staged: the command changed ${entries.length} files (${entries.slice(0, 15).map(([p]) => p).join(', ')} …). ` +
+        'Name the files to keep with keep_paths, or run the command on fewer files.', ...notes].join('\n');
+    }
+    const problems: string[] = [];
+    const staged: { path: string; before: string | null; after: string | null }[] = [];
+    for (const [rawPath, after] of entries) {
+      let path: string;
+      try {
+        path = safePath(rawPath);
+        this.ciGuard(path);
+      } catch (err) {
+        problems.push(err instanceof Error ? err.message : String(err));
+        continue;
+      }
+      if (job.paths && !keptBy(path, job.paths)) {
+        problems.push(`${path} is not in keep_paths.`);
+        continue;
+      }
+      const before = path in this.state.pending ? this.state.pending[path] : await this.readAt(path, job.ref);
+      if (before === after) continue;
+      if (after !== null && !editableText(after)) {
+        problems.push(`${path} came back as binary or not valid UTF-8 text.`);
+        continue;
+      }
+      if (!job.rewrite) {
+        const problem = scopeProblem(path, before, after);
+        if (problem) problems.push(problem);
+      }
+      staged.push({ path, before, after });
+    }
+    if (problems.length) {
+      return [`Nothing staged (all or nothing): ${problems.join('\n')}`,
+        'If a whole-file rewrite is right (a formatter run on purpose), run it again with rewrite: true and a reason.', ...notes].join('\n');
+    }
+    if (!staged.length) return ['The command changed no files that could be kept, so nothing was staged.', ...notes].join('\n');
+    const rows: string[] = [];
+    let added = 0, removed = 0;
+    for (const { path, before, after } of staged) {
+      await this.noteBase(path, before, job.ref);
+      const changed = await this.put(path, after);
+      const c = lineCounts(before, after);
+      added += c.added, removed += c.removed;
+      const status = before === null ? 'new' : after === null ? 'deleted' : 'modified';
+      rows.push(`  ${path} (${status}, +${c.added} −${c.removed})${changed ? '' : ' - back to the version you started from, nothing staged'}`);
+    }
+    return [
+      `Staged ${staged.length} file(s) changed by the command (+${added} −${removed} lines)` +
+        `${job.rewrite ? `; rewrite: ${job.reason ?? 'no reason given'}` : ''}:`,
+      ...rows, ...notes, 'Check them with show_changes before commit_and_push.',
+    ].join('\n');
+  }
+
   private async runInWorkspace(input: import('../_shared/sandbox.ts').WorkspaceRun, label: string): Promise<SandboxRun> {
     if (this.sandboxRuns >= MAX_SANDBOX_RUNS * 3) throw new Error('Command limit reached for this run. Continue in the next step if more are needed.');
     this.sandboxRuns++;
@@ -831,6 +947,11 @@ export class ToolRunner {
       if (outcome.state === 'done' && this.state.verified?.jobId === jobId) {
         const passed = outcome.result.exit_code === 0 && !outcome.result.timed_out;
         this.state.verified = passed ? { hash: this.state.verified.hash, passed: true } : undefined;
+      }
+      const keep = (this.state.keepJobs ?? []).find((j) => j.jobId === jobId);
+      if (outcome.state === 'done' && keep) {
+        this.state.keepJobs = (this.state.keepJobs ?? []).filter((j) => j !== keep);
+        return { outcome, text: `${this.describe(outcome, 'The job')}\n\n${await this.stageKept(outcome.result, keep)}` };
       }
       return await this.showScreenshots({ outcome, text: this.describe(outcome, 'The job') });
     } catch (err) {
@@ -1568,4 +1689,52 @@ export { GitHubError, ProviderError };
 async function textHash(text: string): Promise<string> {
   const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
   return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, '0')).join('').slice(0, 40);
+}
+
+/** One hash for all the staged changes (a kept job's result is staged only if they didn't change meanwhile). */
+function pendingHash(pending: Record<string, string | null>): Promise<string> {
+  return textHash(JSON.stringify(Object.entries(pending).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))));
+}
+
+/** Without keep_paths, a command that changed more files than this stages nothing. */
+export const MAX_KEEP_UNNAMED = 30;
+
+type KeepOptions = Pick<KeepJob, 'paths' | 'rewrite' | 'reason'>;
+
+/** run_in_sandbox's keep_changes / keep_paths / rewrite, or null when the command's changes aren't kept. */
+function keepOptions(args: Record<string, unknown>): KeepOptions | null {
+  const paths = Array.isArray(args.keep_paths)
+    ? args.keep_paths.map((p) => String(p).trim().replace(/\\/g, '/').replace(/^(\.\/)+/, '')).filter(Boolean)
+    : [];
+  if (args.keep_changes !== true && !paths.length) return null;
+  for (const p of paths) {
+    if (p.length > 200 || p.startsWith('/') || p.split('/').some((part) => part === '..' || part === '.git')) {
+      throw new Error(`keep_paths: "${p}" must be a path inside the repository.`);
+    }
+  }
+  if (paths.length > 20) throw new Error('keep_paths: at most 20 entries.');
+  const reason = typeof args.reason === 'string' && args.reason.trim() ? args.reason.trim().slice(0, 300) : undefined;
+  return { paths: paths.length ? paths : null, rewrite: args.rewrite === true, ...(reason ? { reason } : {}) };
+}
+
+/** A path pattern as a regex: `**` any folders, `*` anything but '/', `?` one character but '/' (as the sandbox). */
+function globRegex(pattern: string): RegExp {
+  let out = '';
+  for (let i = 0; i < pattern.length;) {
+    if (pattern.startsWith('**/', i)) out += '(?:.*/)?', i += 3;
+    else if (pattern.startsWith('**', i)) out += '.*', i += 2;
+    else if (pattern[i] === '*') out += '[^/]*', i++;
+    else if (pattern[i] === '?') out += '[^/]', i++;
+    else out += pattern[i].replace(/[.+^${}()|[\]\\]/g, '\\$&'), i++;
+  }
+  return new RegExp(`^${out}$`, 's');
+}
+
+/** Whether keep_paths names this path: the file itself, a folder holding it, or a matching glob. */
+export function keptBy(path: string, patterns: string[]): boolean {
+  return patterns.some((p) => {
+    if (/[*?]/.test(p)) return globRegex(p).test(path);
+    const dir = p.replace(/\/+$/, '');
+    return !!dir && (path === dir || path.startsWith(`${dir}/`));
+  });
 }

@@ -47,10 +47,39 @@ export interface AgentState {
   reviewRejections?: number;
   /** Sandbox jobs this session started (sandbox_result only collects these). */
   sandboxJobs?: string[];
+  /** run_in_sandbox jobs with keep_changes still running: their file changes are staged when collected. */
+  keepJobs?: KeepJob[];
   /** Commits held back because the tests failed, since the last successful commit. */
   testFailures?: number;
   /** The staged changes whose tests passed (hash), or a test job still running for them. */
   verified?: { hash: string; jobId?: string; passed: boolean };
+}
+
+export interface KeepJob {
+  jobId: string;
+  /** The commit the sandbox's copy was made from (bases of the files it changes). */
+  ref: string;
+  /** Hash of the staged changes sent with the job: the result is staged only if they are still the same. */
+  pendingHash: string;
+  /** keep_paths, or null for every changed file. */
+  paths: string[] | null;
+  rewrite: boolean;
+  reason?: string;
+}
+
+export const MAX_KEEP_JOBS = 5;
+
+function parseKeepJobs(v: unknown): KeepJob[] {
+  if (!Array.isArray(v)) return [];
+  const str = (x: unknown, max: number) => typeof x === 'string' && x.length > 0 && x.length <= max;
+  return v.filter((j): j is KeepJob =>
+    !!j && typeof j === 'object' && str(j.jobId, 200) && str(j.ref, 300) && str(j.pendingHash, 64) &&
+    (j.paths === null || (Array.isArray(j.paths) && j.paths.length <= 20 && j.paths.every((p: unknown) => str(p, 200)))) &&
+    typeof j.rewrite === 'boolean' && (j.reason === undefined || typeof j.reason === 'string')
+  ).slice(-MAX_KEEP_JOBS).map((j) => ({
+    jobId: j.jobId, ref: j.ref, pendingHash: j.pendingHash, paths: j.paths, rewrite: j.rewrite,
+    ...(j.reason !== undefined ? { reason: j.reason.slice(0, 500) } : {}),
+  }));
 }
 
 export interface FileBase {
@@ -215,6 +244,7 @@ export function parseState(raw: unknown): AgentState | string {
     approvedScope: typeof s.approvedScope === 'string' ? s.approvedScope.slice(0, 20_000) : undefined,
     reviewRejections: Number.isInteger(s.reviewRejections) && (s.reviewRejections as number) >= 0 ? s.reviewRejections : 0,
     sandboxJobs: Array.isArray(s.sandboxJobs) ? s.sandboxJobs.filter((j) => typeof j === 'string').slice(-20) : [],
+    keepJobs: parseKeepJobs(s.keepJobs),
     testFailures: Number.isInteger(s.testFailures) && (s.testFailures as number) >= 0 ? s.testFailures : 0,
     verified: s.verified && typeof s.verified.hash === 'string'
       ? { hash: s.verified.hash, passed: s.verified.passed === true, ...(typeof s.verified.jobId === 'string' ? { jobId: s.verified.jobId } : {}) }

@@ -130,6 +130,12 @@ export const CHANGING_TOOLS = new Set([
   'supabase_apply_sql', 'supabase_update_auth_settings', 'firebase_deploy_rules',
 ]);
 
+/** Whether this call changes the repository (run_in_sandbox stages what its command changed with keep_changes). */
+export function changesRepo(call: { name: string; args: Record<string, unknown> }): boolean {
+  return CHANGING_TOOLS.has(call.name) ||
+    (call.name === 'run_in_sandbox' && (call.args.keep_changes === true || (Array.isArray(call.args.keep_paths) && call.args.keep_paths.length > 0)));
+}
+
 /** After this many refusals for a missing plan, a minimal plan is made from the task so the run never stalls. */
 export const MAX_PLAN_REFUSALS = 2;
 

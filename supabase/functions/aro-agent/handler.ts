@@ -55,7 +55,7 @@ import {
 import { type Endpoint, isProviderId, ProviderError } from '../_shared/llm/types.ts';
 import { CODE_REVIEW_CHECKLIST, formatIssues, type Review, REVIEW_RULES, runReview } from '../_shared/review.ts';
 import { type SandboxDeps, sandboxConfigured } from '../_shared/sandbox.ts';
-import { APPROVE, approvalQuestion, CHANGING_TOOLS, planFromArgs, fallbackPlan, formatPlan, MAX_PLAN_REFUSALS, needsApproval, planScope } from './plan.ts';
+import { APPROVE, approvalQuestion, changesRepo, planFromArgs, fallbackPlan, formatPlan, MAX_PLAN_REFUSALS, needsApproval, planScope } from './plan.ts';
 import { screenshotSaver, type ScreenshotSaver } from '../_shared/screenshots.ts';
 import { type StorageApi, storageFromEnv } from '../_shared/storage.ts';
 import { type McpRegistry, type McpTool, parseMcpServers, toolsPromptList } from '../_shared/mcp.ts';
@@ -181,7 +181,8 @@ export function systemPrompt(
     'A reviewer checks the diff first; if it reports blocking problems, fix them and commit again.',
     sandbox
       ? '5. You can run code: use run_in_sandbox to run the tests, linter or build on your staged changes before committing, ' +
-        'and run_python for heavy data or maths. When the repo has a standard test command, the system also runs it ' +
+        'and run_python for heavy data or maths. To format the files you changed with the project\'s own formatter, or to make ' +
+        'a mechanical edit with a script, run it with run_in_sandbox keep_paths (those files only): its changes are staged. When the repo has a standard test command, the system also runs it ' +
         'before every commit and holds the commit back if the tests fail. Use get_ci_status after pushing if the repo has CI.'
       : '5. You cannot run code. Say what you could not verify, and use get_ci_status after pushing if the repo has CI.',
     '   When the user asks you to look something up online, or you need current docs or a fix for an error message, ' +
@@ -921,7 +922,7 @@ export async function runAgent(
             return 'awaiting_input';
           }
           // 2. Plan before acting: no change without a plan for the current request.
-          if (CHANGING_TOOLS.has(call.name) && (!state.plan || state.planStale)) {
+          if (changesRepo(call) && (!state.plan || state.planStale)) {
             planRefusals++;
             if (planRefusals <= MAX_PLAN_REFUSALS) {
               send({ type: 'tool', id: call.id, name: call.name, input: summarizeArgs(call), detail: argsDetail(call) });
@@ -937,7 +938,7 @@ export async function runAgent(
             send({ type: 'plan', plan: state.plan });
           }
           // 2b. A large or high-risk plan waits for the user's approval (not in GitHub mode: no one approves live).
-          if (CHANGING_TOOLS.has(call.name) && planAwaitsApproval(state)) {
+          if (changesRepo(call) && planAwaitsApproval(state)) {
             send({ type: 'tool', id: call.id, name: call.name, input: summarizeArgs(call), detail: argsDetail(call) });
             report({
               id: call.id, name: call.name, isError: true,
@@ -1298,8 +1299,11 @@ export function summarizeArgs(call: ToolCall): string {
       return str(a.goal).slice(0, 120);
     case 'ask_user':
       return str(a.question).slice(0, 160);
-    case 'run_in_sandbox':
-      return str(a.command).slice(0, 160);
+    case 'run_in_sandbox': {
+      const cmd = str(a.command) || (Array.isArray(a.commands) ? a.commands.map(str).join(' && ') : '');
+      const keep = a.keep_changes === true || (Array.isArray(a.keep_paths) && a.keep_paths.length > 0);
+      return `${cmd.slice(0, 160)}${keep ? ' (keeping its file changes)' : ''}`;
+    }
     case 'run_python':
       return str(a.code).split('\n')[0].slice(0, 120);
     case 'sandbox_result':

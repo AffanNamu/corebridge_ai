@@ -3,8 +3,8 @@
 Goal: ARO changes the code that needs to change, keeps everything else as it was, checks the result, and leaves a
 record of what changed and why. This document is the audit of what ARO Code did, the plan, and what is built.
 
-**Status:** phase P1 is built (section 6). P2 (sandbox edits come back), P3 (AST-aware edits) and P4 (the user's computer)
-are not built yet: ARO doesn't claim AST editing or scripted sandbox edits for any language until they are.
+**Status:** phases P1 (section 6) and P2 (section 7) are built. P3 (AST-aware edits) and P4 (the user's computer) are not
+built yet: ARO doesn't claim AST editing for any language until it is.
 
 ## 1. How ARO Code edits today (audit, December 2026)
 
@@ -218,3 +218,28 @@ and BOM through a commit, a Python file's indentation), and a new source contrac
 What P1 doesn't do: plan-file scope (a file the plan doesn't mention isn't refused automatically; the reviewer sees the plan next to the diff); checkpoints before a
 rewrite are the agent state's own saves, not an extra snapshot; scripted edits, formatters and AST tools come back from
 the sandbox only in P2 and P3.
+
+## 7. Phase P2: what was built
+
+| Piece | Where |
+|---|---|
+| The sandbox copy is a git checkout with two commits, "Working branch" (the snapshot) and "ARO's staged changes", so `git diff HEAD~1` shows ARO's staged edits, `git diff` / `git status` what a command changed, and `git apply --check` works. Git runs as the unprivileged user, never as root (a command can rewrite `.git/config`); if setting it up fails the command still runs and `setup` says so | `infra/sandbox/handler.py` (`git_commit_all`, `run_job`) |
+| `keep_changes` input: after the command, everything left running as the sandbox user is killed, the files are compared with a snapshot taken just before it (size and SHA-256, never following a symlink), and the text files it created, changed or deleted come back as `kept` | `snapshot_files`, `collect_changes`, `stop_user_processes` |
+| Left out, with the reason: binary or non-UTF-8 files, files containing NUL, symlinks, files over 1 MB, more than 300 files or 4 MB in total; dependency and cache folders are never walked (`node_modules`, `.dart_tool`, `__pycache__`, `.venv`, …); `build/`, `dist/`, `target/`, `coverage/`, `out/` only when the repository already had files there. File mode changes (chmod) are not kept | `KEEP_SKIP_DIRS`, `OUTPUT_DIRS` |
+| `run_in_sandbox {keep_paths, keep_changes, rewrite, reason}`: `keep_paths` (files, folders or globs, at most 20, inside the repository) stages only those; other changed files are listed, not staged. `keep_changes: true` stages every changed file, but nothing when more than 30 changed | `aro-agent/tools.ts` (`runAndKeep`, `stageKept`, `keptBy`) |
+| Staged all or nothing with the same rules as the agent's own edits: CI and secret files on GitHub refused, the scope check (more than 40% of a file over 200 lines needs `rewrite: true` and a reason), a file back to its original stages nothing. Each file's base is the commit the sandbox copied, so a later push to the branch is merged or refused at commit time like any edit | `stageKept`, `ToolRunner.put`, P1's `reconcile` |
+| Always a fresh serverless job at the request's pinned commit, never the persistent workspace. A job still running is staged when `sandbox_result` collects it, only if the staged changes are the same as when it started (`state.keepJobs`, hash of the staged changes) | `runAndKeep`, `collect` |
+| Keeping a command's changes counts as a change: it needs a plan (and the plan's approval when required), like `edit_file` | `plan.ts` `changesRepo`, `handler.ts` |
+| Prompt rule 5, the git-workflow and safe-refactoring skills: format only the files you changed with the repo's own formatter via `keep_paths`; mechanical edits across files as a small Python script; never reformat the whole repository | `handler.ts`, `_shared/skills/` |
+
+Tests: `infra/sandbox/tests/test_keep_changes.py` (10, real git: the two commits and what `git diff` shows; created,
+changed, deleted, binary, non-UTF-8, NUL, symlink, dependency and new output folders; BOM and CRLF byte for byte;
+keep lists and globs; size and count limits; a whole repo-mode job keeping a scripted edit) and
+`supabase/functions/tests/agent_kept_changes_test.ts` (8, against the fake GitHub and a fake sandbox that does what the
+handler does: a formatter on one staged file with other touched files left out, a Python script that renames, edits and
+deletes files never read, a push meanwhile merged at commit, too many unnamed files, the scope check and `rewrite`, a
+slow job staged on collect and refused when the staged changes moved on, no sandbox, an older sandbox, unsafe paths).
+
+What P2 doesn't do: the formatter must be one the command can run in the sandbox (Python, Node 22, Go and Flutter are
+installed there on demand; others with pip or npm); it does not decide which formatter a repository uses, the agent
+reads that from the repository; kept changes are text only.

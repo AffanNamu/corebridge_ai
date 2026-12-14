@@ -10,6 +10,8 @@ metadata:
 
 ## Commits
 - One logical change per commit; tests and code together. Don't mix formatting-only changes with behaviour changes.
+- To format only the files you changed with the repo's own formatter, run it in `run_in_sandbox` with `keep_paths`
+  naming those files (e.g. `dart format lib/a.dart`): its changes are staged. Never reformat the whole repository.
 - Message: a short subject in the imperative, under about 70 characters ("Fix crash when cart is empty"), then a
   blank line and why the change was needed. Follow the repo's convention if `git_history` shows one (for example
   Conventional Commits `fix:` / `feat:`).
