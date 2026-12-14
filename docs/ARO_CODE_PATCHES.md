@@ -240,6 +240,11 @@ handler does: a formatter on one staged file with other touched files left out, 
 deletes files never read, a push meanwhile merged at commit, too many unnamed files, the scope check and `rewrite`, a
 slow job staged on collect and refused when the staged changes moved on, no sandbox, an older sandbox, unsafe paths).
 
+Live status (2026-12-14): aro-agent is deployed with P2. The sandbox endpoint (aro-sandbox-cpu) still runs the P1
+handler until its env is updated from `infra/runpod/backup/sandbox_env.py` (SHA-256 `8ac90a33…`); until then a
+command with `keep_paths` runs normally and the agent says the sandbox can't return changes yet, and there is no git
+checkout in the sandbox.
+
 What P2 doesn't do: the formatter must be one the command can run in the sandbox (Python, Node 22, Go and Flutter are
 installed there on demand; others with pip or npm); it does not decide which formatter a repository uses, the agent
 reads that from the repository; kept changes are text only.
