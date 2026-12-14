@@ -8,7 +8,7 @@ or with the RunPod API. Settings only: no secrets, no account balance, and no da
 | `endpoint-aro-worker.json` | 3D worker (GPU, queue). Image pinned by digest. |
 | `endpoint-aro-models.json` | ARO 1.5 chat model (vLLM on Qwen3-4B with the aro-research LoRA), on volume `hft1uhuh4z`. |
 | `endpoint-aro-embed-vllm.json` | Embeddings (bge-m3, load balancer). |
-| `endpoint-aro-sandbox-cpu.json` | Sandbox (CPU, queue), endpoint version 10. Image pinned by digest. |
+| `endpoint-aro-sandbox-cpu.json` | Sandbox (CPU, queue), endpoint version 12 (handler at 8cfcd0e: tool catalogue, `provision`, mode `inspect`). Image pinned by digest. |
 | `pods.json` | The two training pods (both stopped) with their start command. |
 | `network-volumes.json` | Volume `aro-training`, 80 GB in EU-RO-1. |
 | `account.json` | Notes: no custom templates or registry logins. |

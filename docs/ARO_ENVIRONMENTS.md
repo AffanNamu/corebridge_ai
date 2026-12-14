@@ -2,7 +2,8 @@
 
 Goal: ARO isn't limited to what happens to be installed where it runs. For each task it looks at the environment,
 works out what's missing, gets it from a trusted source, sets it up, checks that it works, uses it, and reports what
-it did. This document is the audit of what exists and the plan. Nothing here is built yet.
+it did. This document is the audit of what exists and the plan. **Phase E1 is built and live (December 2026, see
+"E1: what was built" in section 3); E2 to E6 are not.**
 
 ## 1. What we already have (audit, December 2026)
 
@@ -188,6 +189,38 @@ The planner picks from the inspection and the project's needs and says why; the 
   with no change in behaviour; `provision {tool, version}` for the agent.
 - `aro_env_installs` and audit entries; the report and the app's Environment step.
 - Tests: inspection output on the real image; each catalogue entry installs, verifies, and fails on a wrong checksum.
+
+#### E1: what was built
+
+| Part | Where |
+|---|---|
+| Catalogue (data): Node 22.11.0 (default) / 20.20.2 / 24.23.0, Go 1.23.3 (default) / 1.27.4, Flutter 3.50.1, Blender 4.2.23, uv 0.13.10, CMake 4.4.5, Temurin Java 21.0.13.1. Each version: vendor URL, the vendor's published SHA-256, size, how to unpack, PATH and variables, a check command | `supabase/functions/_shared/tooling/catalog.json`, `catalog.ts` |
+| Project needs from the repository's own files: `.nvmrc`, `.node-version`, `package.json` engines/volta, lockfiles, `.python-version`, `pyproject.toml`, `runtime.txt`, `uv.lock`, `go.mod` (go/toolchain), `pubspec.yaml`, `Cargo.toml`, `rust-toolchain`, `CMakeLists.txt`, `pom.xml`, Gradle toolchains, `.java-version`, `.sdkmanrc`, `.tool-versions`, Dockerfile/compose (root and two folders down, at most 24 files read) | `_shared/tooling/needs.ts` |
+| Sandbox: `provision` (at most 4 entries a job) checks https, the vendor host allowlist, the size, the SHA-256 (a mismatch installs nothing), unpacks under `/opt/aro-tools/<id>/<version>` without owners, runs the check as the unprivileged user and puts the tool first on PATH. The built-in Node/Go/Flutter/Blender installs go through the same code, so Node and Go downloads are now checksum-checked (gap 3). Mode `inspect` returns OS, kernel, arch, the container's CPU and memory limits, free disk, GPU and 17 tool versions | `infra/sandbox/handler.py`, `tests/test_tooling.py` |
+| ARO Code: `inspect_environment` (project needs plus an inspect job) and `provision_tool {tool, version, reason}` (catalogue only, one short install-and-check job; later sandbox jobs of the session get it). The session stores only id and version; the download, checksum and check always come from the catalogue, so a tampered session can't point at another file | `aro-agent/tools.ts`, `state.ts` |
+| Records: every install or failure in `aro_env_installs` (tool, version, status, checked, source, SHA-256, job, session) and an `env.install` audit entry; removed with the account | migration `20270102000000_aro_env_installs.sql` |
+| Environment step in the ARO Code timeline (sandbox, needs, installs with "checksum checked") | app `widgets/environment_card.dart`, web `components/EnvironmentStep.tsx` |
+
+Live results on the sandbox endpoint (CPU jobs, under a cent each):
+
+- One inspect job installed and checked Node 20.20.2, Java 21.0.13.1 (`openjdk version "21.0.13.1"`), Go 1.27.4 and
+  CMake 4.4.5 in 16.9 s; inspection then listed all four.
+- A Python job installed uv 0.13.10 from PyPI and used it; in the same job Node 24.23.0 with a wrong checksum was
+  refused ("did not match its SHA-256 … nothing was installed") and the script fell back to the image's Node 22.
+- That first inspect reported the host (256 CPUs, about 1 TB of memory) instead of the 4-vCPU worker; fixed to read
+  the cgroup limits (endpoint version 12). Checked live: 4 CPUs, 15,258 MB.
+
+Limits, said plainly:
+
+- Every serverless job starts clean, so provisioned tools download again each job (a few seconds each; Java and
+  Flutter are the largest). Caches are E4.
+- Checksums only: no vendor signatures are checked yet (records say `signature: false`). A download may follow the
+  vendor's redirect (GitHub releases do); the checksum is what decides.
+- Linux x86_64 only. Only Node 22 is in the image; Go, Flutter and Blender are installed on demand (now checksum-checked).
+- The persistent workspace (not running) ignores `provision`.
+- Tools not in the catalogue (Rust, Docker, Java 17, Node 18 …) are reported as not available; ARO doesn't install them
+  another way.
+- While RunPod rolls out a new endpoint version, a job can still land on an old worker for a minute or two.
 
 ### Phase E2: dependency resolution and supply-chain checks
 
