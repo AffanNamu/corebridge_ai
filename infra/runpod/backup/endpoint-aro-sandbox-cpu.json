@@ -1,7 +1,7 @@
 {
-  "args": "{\"cmd\":[\"set -e; id sandbox \\u003e/dev/null 2\\u003e\\u00261 || useradd -m sandbox; pip install -q --no-cache-dir --root-user-action=ignore runpod==1.12.0; python3 -c \\\"import base64,hashlib,os,sys,zlib; s=zlib.decompress(base64.b64decode(os.environ['SANDBOX_HANDLER'])); h=hashlib.sha256(s).hexdigest(); sys.exit('handler hash mismatch: '+h) if h!=os.environ['SANDBOX_HANDLER_SHA256'] else open('/sandbox.py','wb').write(s)\\\"; exec python3 -u /sandbox.py\"],\"entrypoint\":[\"/bin/bash\",\"-c\"]}",
+  "args": "{\"cmd\": [\"set -e; id sandbox >/dev/null 2>&1 || useradd -m sandbox; pip install -q --no-cache-dir --root-user-action=ignore runpod==1.12.0; python3 -c \\\"import base64,hashlib,os,sys,time,urllib.request,zlib\\ne=os.environ\\ns=None\\nif e.get('SANDBOX_HANDLER'):\\n    s=zlib.decompress(base64.b64decode(e['SANDBOX_HANDLER']))\\nelse:\\n    for i in range(5):\\n        try:\\n            s=urllib.request.urlopen(e['SANDBOX_HANDLER_URL'],timeout=60).read()\\n            break\\n        except Exception as err:\\n            print('handler download failed:',err,file=sys.stderr)\\n            time.sleep(2*i+1)\\nif s is None:\\n    sys.exit('handler download failed')\\nh=hashlib.sha256(s).hexdigest()\\nif h!=e['SANDBOX_HANDLER_SHA256']:\\n    sys.exit('handler hash mismatch: '+h)\\nopen('/sandbox.py','wb').write(s)\\\"; exec python3 -u /sandbox.py\"], \"entrypoint\": [\"/bin/bash\", \"-c\"]}",
   "cmd": [
-    "set -e; id sandbox >/dev/null 2>&1 || useradd -m sandbox; pip install -q --no-cache-dir --root-user-action=ignore runpod==1.12.0; python3 -c \"import base64,hashlib,os,sys,zlib; s=zlib.decompress(base64.b64decode(os.environ['SANDBOX_HANDLER'])); h=hashlib.sha256(s).hexdigest(); sys.exit('handler hash mismatch: '+h) if h!=os.environ['SANDBOX_HANDLER_SHA256'] else open('/sandbox.py','wb').write(s)\"; exec python3 -u /sandbox.py"
+    "set -e; id sandbox >/dev/null 2>&1 || useradd -m sandbox; pip install -q --no-cache-dir --root-user-action=ignore runpod==1.12.0; python3 -c \"import base64,hashlib,os,sys,time,urllib.request,zlib\ne=os.environ\ns=None\nif e.get('SANDBOX_HANDLER'):\n    s=zlib.decompress(base64.b64decode(e['SANDBOX_HANDLER']))\nelse:\n    for i in range(5):\n        try:\n            s=urllib.request.urlopen(e['SANDBOX_HANDLER_URL'],timeout=60).read()\n            break\n        except Exception as err:\n            print('handler download failed:',err,file=sys.stderr)\n            time.sleep(2*i+1)\nif s is None:\n    sys.exit('handler download failed')\nh=hashlib.sha256(s).hexdigest()\nif h!=e['SANDBOX_HANDLER_SHA256']:\n    sys.exit('handler hash mismatch: '+h)\nopen('/sandbox.py','wb').write(s)\"; exec python3 -u /sandbox.py"
   ],
   "cpu": [
     {
@@ -23,8 +23,8 @@
     "-c"
   ],
   "env": {
-    "SANDBOX_HANDLER": "<70652 chars: base64(zlib level 9) of infra/sandbox/handler.py at sha256 42aec9bc3e6a6f00c1cada0ecb510d0efc58e2b000c2b0b8245a809260571c34; rebuild with infra/runpod/backup/sandbox_env.py>",
-    "SANDBOX_HANDLER_SHA256": "42aec9bc3e6a6f00c1cada0ecb510d0efc58e2b000c2b0b8245a809260571c34"
+    "SANDBOX_HANDLER_URL": "https://raw.githubusercontent.com/AffanNamu/corebridge_ai/420deb8cfc2e33bd37a8724f2b101f9816a2da77/infra/sandbox/handler.py",
+    "SANDBOX_HANDLER_SHA256": "8ac90a333be97c266a6c0934076bd64a857c7fb75f11646bbfad20b202ba7fee"
   },
   "flashboot": "OFF",
   "id": "d1900mbmdmr09b",
@@ -43,7 +43,7 @@
   "tags": [],
   "timeout": 600000,
   "type": "QUEUE",
-  "version": 9,
+  "version": 10,
   "workers": {
     "idleTimeout": 5,
     "initTimeout": null,
