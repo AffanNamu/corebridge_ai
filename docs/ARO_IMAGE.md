@@ -16,10 +16,24 @@ Until `ARO_IMAGE_ENDPOINT_ID` is set, chat never proposes image plans and Image 
 | FLUX.2 [klein] 4B Base | Apache-2.0 | No (allowed, not needed) |
 | FLUX.2 [klein] 9B, 9B KV | FLUX non-commercial licence | **No: non-commercial** |
 | FLUX.2 [dev] | FLUX non-commercial licence | **No: non-commercial** |
+| FLUX 3 Image Klein (5.6B) and Klein Base | FLUX Kommunity License v1.0 (gated) | **No, not now** (see below) |
 
 The worker refuses to start with any other model id (`NON_COMMERCIAL` guard in `infra/image_worker/handler.py`).
 Apache-2.0 asks for the licence and notices to be kept with copies of the model; ARO does not ship the model, it
 downloads it from Hugging Face at the pinned revision. The model is not gated, so no Hugging Face token is needed.
+
+**FLUX 3 Image Klein (checked December 2026).** It is a real step up (up to 4K, up to 10 reference photos, layout
+boxes), but it does not replace the 4B model yet:
+
+- Licence: the FLUX Kommunity License allows commercial use only while the business and its affiliates make under
+  US$5M a year. The grant is personal and non-sublicensable and does not mention hosting the model as a paid service
+  for other people. Above US$5M, or for commercial fine-tuning, a licence from BFL is needed. BFL can end the licence
+  at any time by notice, and outputs may not be used to improve a similar model. Before using it, ask BFL
+  (bfl.ai/licensing) in writing whether a public paid app fits the free terms.
+- Hardware: about 31 GB in bf16 plus a required 9B prompt upsampler, so it needs an 80 GB GPU (roughly 4 to 5 times the
+  hourly price of the 24 GB pool). FP8 needs an Ada, Hopper or Blackwell GPU.
+- Supply chain: the diffusers pipeline needs diffusers from git main (no release to pin yet), and the weights are
+  gated behind a Hugging Face login.
 
 ## What people can do
 
@@ -81,6 +95,15 @@ Supply chain: the base image is `runpod/pytorch:1.0.2-cu1281-torch280-ubuntu2404
 endpoint's settings (`infra/runpod/backup/image_env.py`). Python packages install with `--require-hashes --no-deps`
 (122 packages, every one hash-pinned; torch comes from the base image).
 
+## Prompt rules
+
+The request check rewrites every allowed request as an English prompt following Black Forest Labs' published FLUX
+prompting guide ([black-forest-labs/skills](https://github.com/black-forest-labs/skills), MIT,
+`flux-image-best-practices`): flowing sentences in the order subject, action, style, setting, lighting, camera; always
+describe the lighting; no negative wording (FLUX ignores "no X", so the prompt says what should be there); exact text in
+double quotes; colours as hex codes with a name; photos named by number for edits. The rules are paraphrased in
+`REQUEST_PROMPT` (`supabase/functions/_shared/image_safety.ts`).
+
 ## Price
 
 - **10 credits per image** (`aro_engines`, migration `20270103000000_aro_image_engine.sql`). Shown before every start.
@@ -89,6 +112,12 @@ endpoint's settings (`infra/runpod/backup/image_env.py`). Python packages instal
   about $0.005 together.
 
 ## Switching it on (owner)
+
+Status (December 2026): steps 1 to 3 are done. The endpoint is `aro-image` (`zfatfwxr4hymi5`). The first test image
+(1024x1024, sent straight to the endpoint with `"inline": true`) waited 44 s for a cold worker, loaded the model in
+45 s and drew the picture in 3.7 s on an RTX A5000; its labels and watermark read back correctly (0.97 on the PNG,
+0.87 after JPEG quality 88). Steps 4 and 5 are left: until `ARO_IMAGE_ENDPOINT_ID` is set, chat does not offer
+images and an Image Studio request fails with its credits returned.
 
 1. Commit and push (done with this change), then run `python3 infra/runpod/backup/image_env.py <commit>` to get the
    endpoint's image, start command and env.

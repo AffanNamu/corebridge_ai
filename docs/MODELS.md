@@ -54,7 +54,7 @@ The planned Vision, Voice and Creative capabilities need different architectures
 | Voice (planned) | speech-to-text | `openai/whisper-large-v3-turbo` | MIT |
 | Voice (ARO Voice 1.0, docs/ARO_VOICE.md) | text-to-speech | `hexgrad/Kokoro-82M` (ONNX) + AudioSeal watermark | Apache-2.0 + MIT |
 | Creative: **ARO 3D 1.0 (preview, deployed)** | photo → 3D model | `VAST-AI/TripoSG` on the `aro-worker` endpoint, run as the `3d.from_image` job engine (see [ARO_3D.md](ARO_3D.md)) | MIT repository with Tencent community-licensed parts: not offered in the EU, UK or South Korea ([terms](legal/ARO_3D_TERMS.md)) |
-| Creative: **ARO Image 1.0 (preview, built; endpoint not created yet)** | text → image, photo edits | `black-forest-labs/FLUX.2-klein-4B` (not gated), revision `e7b7dc27f91deacad38e78976d1f2b499d76a294`, run as the `image.generate` job engine (see [ARO_IMAGE.md](ARO_IMAGE.md)) | Apache-2.0. **Only the 4B klein models are commercial-use**: FLUX.2 [klein] 9B, 9B KV and FLUX.2 [dev] are non-commercial and must not be used |
+| Creative: **ARO Image 1.0 (preview, built; endpoint `aro-image` created, waiting for the Supabase secret)** | text → image, photo edits | `black-forest-labs/FLUX.2-klein-4B` (not gated), revision `e7b7dc27f91deacad38e78976d1f2b499d76a294`, run as the `image.generate` job engine (see [ARO_IMAGE.md](ARO_IMAGE.md)) | Apache-2.0. **Only the 4B klein models are commercial-use**: FLUX.2 [klein] 9B, 9B KV and FLUX.2 [dev] are non-commercial and must not be used |
 | Creative (planned) | video | `Wan-AI/Wan2.1-T2V-1.3B` | Apache-2.0 |
 | Creative (planned) | music | `ACE-Step/ACE-Step-v1-3.5B` | Apache-2.0 |
 | ARO 1.5 · Translate | baseline to beat | `google/madlad400-3b-mt` | Apache-2.0 |
@@ -72,6 +72,7 @@ All licenses below were read from each model's Hugging Face page on 2026-11-22.
 | `facebook/musicgen-small` | CC-BY-NC-4.0 | Non-commercial. |
 | `black-forest-labs/FLUX.1-dev` | FLUX.1-dev license | Non-commercial. |
 | `black-forest-labs/FLUX.2-klein-9B`, `FLUX.2-klein-9B-KV`, `FLUX.2-dev` | FLUX non-commercial licence | Non-commercial: ARO uses FLUX.2 [klein] **4B** only (the worker refuses any other model id). |
+| `black-forest-labs/flux-3-image-klein`, `flux-3-image-klein-base` | FLUX Kommunity License v1.0 (gated) | Commercial only under US$5M yearly revenue; hosting for others not addressed; needs an 80 GB GPU. Not used: ask BFL first (see [ARO_IMAGE.md](ARO_IMAGE.md)). |
 | `stabilityai/stable-audio-open-1.0` | Stability community license | Revenue cap; needs legal review. |
 | `Lightricks/LTX-Video` | Custom | Needs legal review. |
 | `stabilityai/stable-diffusion-xl-base-1.0` | OpenRAIL++ | Allowed with use restrictions. Kept as a fallback only. |
