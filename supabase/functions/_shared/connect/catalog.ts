@@ -19,13 +19,15 @@ export interface CatalogEntry {
   /** Scopes for a read-only sign-in, where the sign-in server offers them. */
   readScopes?: string[];
   note?: string;
+  /** Other names people use for it in a message (Chat suggests connecting it when one is mentioned). */
+  aliases?: string[];
 }
 
 export const CATALOG: CatalogEntry[] = [
   { id: 'linear', label: 'Linear', name: 'Linear', url: 'https://mcp.linear.app/mcp', auth: 'oauth', category: 'work', what: 'Issues, projects and cycles.', readScopes: ['read'] },
   { id: 'notion', label: 'Notion', name: 'Notion', url: 'https://mcp.notion.com/mcp', auth: 'oauth', category: 'work', what: 'Pages, databases and search in your workspace.' },
   {
-    id: 'atlassian', label: 'Atlassian (Jira, Confluence)', name: 'Atlassian', url: 'https://mcp.atlassian.com/v1/mcp', auth: 'oauth', category: 'work',
+    id: 'atlassian', label: 'Atlassian (Jira, Confluence)', name: 'Atlassian', url: 'https://mcp.atlassian.com/v1/mcp', auth: 'oauth', category: 'work', aliases: ['Jira', 'Confluence'],
     what: 'Jira issues and Confluence pages.',
   },
   { id: 'sentry', label: 'Sentry', name: 'Sentry', url: 'https://mcp.sentry.dev/mcp', auth: 'oauth', category: 'developer', what: 'Errors, issues and releases.' },

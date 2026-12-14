@@ -15,6 +15,7 @@ import '../widgets/geo_mesh_background.dart';
 import '../widgets/chat_composer.dart';
 import '../widgets/model_selector_bar.dart';
 import '../widgets/chat_message_bubble.dart';
+import 'connected_tools_screen.dart';
 
 class ChatScreen extends ConsumerStatefulWidget {
   const ChatScreen({super.key});
@@ -253,6 +254,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
               );
             });
             _showRouterNotice(event);
+            _offerConnect(event);
             continue;
           case AiStreamEventType.step:
             setState(() {
@@ -310,6 +312,20 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
 
   /// Tells the user when the ARO router had to change models, or when
   /// they're about to run out of today's requests.
+  /// The message named a popular tool server that isn't connected: one tap to connect it.
+  void _offerConnect(AiStreamEvent event) {
+    if (event.connect.isEmpty || !mounted) return;
+    final c = event.connect.first;
+    final label = c['label'] as String? ?? 'it';
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text('$label isn\'t connected to ARO yet.'),
+        duration: const Duration(seconds: 10),
+        action: SnackBarAction(label: 'Connect $label', onPressed: () => connectCatalogById(context, ref, c['catalog'] as String? ?? '')),
+      ),
+    );
+  }
+
   void _showRouterNotice(AiStreamEvent event) {
     final remaining = event.remaining;
     final message = event.notice ??

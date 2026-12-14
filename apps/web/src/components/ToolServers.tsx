@@ -54,7 +54,8 @@ export function ToolsButton({ disabled }: { disabled?: boolean }) {
 
 type View = { kind: 'list' } | { kind: 'add'; preset?: CatalogEntry } | { kind: 'server'; server: ToolServer } | { kind: 'signin'; entry: CatalogEntry };
 
-export function ToolsDialog({ onClose }: { onClose: () => void }) {
+/** `startWith`: a popular tool server's id (from a Connect button in a chat) opens its sign-in or form straight away. */
+export function ToolsDialog({ onClose, startWith }: { onClose: () => void; startWith?: string }) {
   const [view, setView] = useState<View>({ kind: 'list' });
   const [servers, setServers] = useState<ToolServer[] | undefined>(undefined);
   const [catalog, setCatalog] = useState<CatalogEntry[]>([]);
@@ -73,8 +74,12 @@ export function ToolsDialog({ onClose }: { onClose: () => void }) {
 
   useEffect(() => {
     load();
-    toolCatalog().then(setCatalog).catch(() => setCatalog([]));
-  }, [load]);
+    toolCatalog().then((all) => {
+      setCatalog(all);
+      const e = startWith ? all.find((x) => x.id === startWith) : undefined;
+      if (e) setView(e.auth === 'oauth' ? { kind: 'signin', entry: e } : { kind: 'add', preset: e });
+    }).catch(() => setCatalog([]));
+  }, [load, startWith]);
 
   // Back from the sign-in tab: the server shows up once the sign-in finished.
   useEffect(() => {

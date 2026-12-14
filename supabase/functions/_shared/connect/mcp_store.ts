@@ -96,8 +96,8 @@ export async function listMcpConnections(db: Db, user: string): Promise<Connecti
  * The stored servers ready to use, with their address and headers opened (server side only). Signed-in servers get a
  * fresh access token; one whose sign-in ended is left out (and marked "needs sign-in").
  */
-export async function openMcpServers(db: Db, env: Env, user: string, net: NetDeps = {}): Promise<McpServerConfig[]> {
-  const listed = (await listMcpConnections(db, user)).filter((c) => c.status === 'ok').slice(0, MAX_MCP_CONNECTIONS);
+export async function openMcpServers(db: Db, env: Env, user: string, net: NetDeps = {}, only?: string[]): Promise<McpServerConfig[]> {
+  const listed = (await listMcpConnections(db, user)).filter((c) => c.status === 'ok' && (!only || only.includes(c.id))).slice(0, MAX_MCP_CONNECTIONS);
   const opened = await Promise.all(listed.map(async (c) => {
     const conn = await openConnection(db, env, user, c.id).catch(() => null);
     if (!conn?.credential) return null;
@@ -227,20 +227,40 @@ export async function reviewOps(db: Db, user: string, id: string, choices: OpCho
 }
 
 /**
- * The tool servers for one live request: the user's stored servers, plus any an older app version sent with the request
- * (those get ARO's classes and are never stored). Undefined when there are none.
+ * The tool servers for one live request: the user's stored servers. Servers an older app version still sends with the
+ * request are first moved to the stored ones (with ARO's proposals, as the app's own move does) and used from there;
+ * they are used per request only when there is no database. Undefined when there are none.
  */
 export async function loadMcp(opts: {
   db?: Db | null; env: Env; user: string; legacy: McpServerConfig[]; net: NetDeps; stored: boolean;
+  /** Only these stored servers (Chat and Research use the ones the user mentioned). */
+  only?: string[];
 }): Promise<McpRegistry | undefined> {
-  const stored = opts.db && opts.stored ? await openMcpServers(opts.db, opts.env, opts.user, opts.net).catch((e) => {
+  const { db, env, user, net } = opts;
+  const open = () => db && opts.stored ? openMcpServers(db, env, user, net, opts.only).catch((e) => {
     console.error('tool servers: loading failed', e instanceof Error ? e.message : e);
     return [] as McpServerConfig[];
-  }) : [];
-  const legacy = opts.legacy.filter((l) => !stored.some((s) => serverSlug(s.name) === serverSlug(l.name)));
-  if (!stored.length && !legacy.length) return undefined;
-  const reg = await McpRegistry.connect([...stored, ...legacy], opts.net, { pin: opts.db ? pinWith(opts.db, opts.user) : undefined });
-  if (opts.db) await recordHealth(opts.db, opts.user, reg.report, new Set(stored.filter((s) => s.oauth && s.id).map((s) => s.id!)));
+  }) : Promise.resolve([] as McpServerConfig[]);
+  let stored = await open();
+  let legacy = opts.legacy.filter((l) => !stored.some((s) => serverSlug(s.name) === serverSlug(l.name) || s.url === l.url));
+  const moveFailed: ServerReport[] = [];
+  if (db && opts.stored && legacy.length) {
+    const known = await listMcpConnections(db, user).catch(() => [] as Connection[]);
+    for (const l of legacy) {
+      if (known.some((c) => serverSlug(c.login) === serverSlug(l.name))) continue; // stored, but signed out or failing
+      try {
+        await saveMcpServer(db, env, user, { name: l.name, url: l.url, headers: l.headers }, 'proposed', net);
+      } catch (e) {
+        moveFailed.push({ server: l.name, ok: false, error: `Couldn't move it to your Connected tools: ${e instanceof Error ? e.message : 'error'}` });
+      }
+    }
+    stored = await open();
+    legacy = [];
+  }
+  if (!stored.length && !legacy.length && !moveFailed.length) return undefined;
+  const reg = stored.length || legacy.length ? await McpRegistry.connect([...stored, ...legacy], net, { pin: db ? pinWith(db, user) : undefined }) : new McpRegistry();
+  reg.report.push(...moveFailed);
+  if (db) await recordHealth(db, user, reg.report, new Set(stored.filter((s) => s.oauth && s.id).map((s) => s.id!)));
   return reg;
 }
 

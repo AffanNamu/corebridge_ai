@@ -19,6 +19,8 @@ IconData workStepIcon(String kind) => switch (kind) {
       'continue' => Icons.notes_rounded,
       'plan' => Icons.checklist_rounded,
       'think' => Icons.psychology_outlined,
+      'tools' => Icons.extension_outlined,
+      'connect' => Icons.link_rounded,
       _ => Icons.bolt_rounded,
     };
 

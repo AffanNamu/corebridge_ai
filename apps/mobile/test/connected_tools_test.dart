@@ -6,6 +6,7 @@ import 'package:corebridge_mobile/data/repositories_impl/mcp_servers_repository.
 import 'package:corebridge_mobile/domain/entities/mcp_server.dart';
 import 'package:corebridge_mobile/domain/entities/tool_server.dart';
 import 'package:corebridge_mobile/presentation/screens/connected_tools_screen.dart';
+import 'package:corebridge_mobile/presentation/widgets/connect_card.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -362,5 +363,60 @@ void main() {
       'definition': _def('y', 'Y'),
     });
     expect(off.enabled, isFalse, reason: 'a decision the user made stays');
+  });
+
+  testWidgets('a Connect card for a popular tool server signs in right there, and shows it connected when the user comes back', (tester) async {
+    tester.view.physicalSize = const Size(900, 1600);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    opened.clear();
+    final connect = FakeConnect();
+    final item = connectItem({
+      'provider': 'mcp',
+      'catalog': 'linear',
+      'host': 'mcp.linear.app',
+      'auth': 'oauth',
+      'label': 'Linear',
+      'status': 'missing',
+      'oneTap': false,
+      'reason': 'to read your issues',
+    }, DateTime(2026, 12, 14));
+    await tester.pumpWidget(ProviderScope(
+      overrides: [
+        connectClientProvider.overrideWithValue(connect),
+        toolServersClientProvider.overrideWithValue(ToolServersClient(connect)),
+        openInBrowserProvider.overrideWithValue((uri) async {
+          opened.add(uri);
+          return true;
+        }),
+      ],
+      child: MaterialApp(theme: AppTheme.dark(), home: Scaffold(body: ConnectCard(item: item))),
+    ));
+    await tester.pumpAndSettle();
+    expect(find.text('Connect Linear'), findsWidgets);
+    expect(find.textContaining('Sign in to Linear in your browser'), findsOneWidget);
+
+    await tester.tap(find.widgetWithText(FilledButton, 'Connect Linear'));
+    await tester.pumpAndSettle();
+    expect(find.text('Read only'), findsOneWidget);
+    await tester.tap(find.widgetWithText(FilledButton, 'Sign in'));
+    await tester.pumpAndSettle();
+    expect(connect.calls.lastWhere((c) => c.$1 == 'mcp_sign_in').$2, {'catalog': 'linear', 'read_only': true});
+    expect(opened.single.host, 'auth.example');
+
+    // Signed in on the browser; back in the app the card checks again.
+    connect.servers['s1'] = {
+      'id': 's1',
+      'provider': 'mcp',
+      'kind': 'mcp',
+      'login': 'Work',
+      'host': 'mcp.linear.app',
+      'auth': 'oauth',
+      'status': 'ok'
+    };
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pumpAndSettle();
+    expect(find.text('Linear connected as "Work"'), findsOneWidget);
   });
 }

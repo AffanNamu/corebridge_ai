@@ -102,6 +102,7 @@ class AiRouterClient {
                 aroModel: meta['aroModel'] as String?,
                 notice: meta['notice'] as String?,
                 remaining: usage is Map ? (usage['remaining'] as num?)?.toInt() : null,
+                connect: [for (final c in (meta['connect'] as List? ?? const [])) if (c is Map) Map<String, dynamic>.from(c)],
               );
               continue;
             }

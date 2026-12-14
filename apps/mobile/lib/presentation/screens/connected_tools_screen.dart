@@ -16,6 +16,35 @@ String _message(Object e) => '$e'.replaceFirst(RegExp(r'^\w*(Exception|Error): '
 /// Opens a sign-in page in the user's browser (tests replace it).
 final openInBrowserProvider = Provider<Future<bool> Function(Uri)>((ref) => (uri) => launchUrl(uri, mode: LaunchMode.externalApplication));
 
+enum CatalogConnect { cancelled, added, signingIn }
+
+/// Connects a popular tool server: the sign-in (with "Read only") for one that signs in, or the add form for one that
+/// needs no account. Used by the Popular tools cards and by Connect buttons in chats.
+Future<CatalogConnect> connectCatalogEntry(BuildContext context, WidgetRef ref, CatalogEntry e) async {
+  if (e.auth != 'oauth') {
+    final added = await Navigator.of(context).push<bool>(MaterialPageRoute(builder: (_) => AddToolServerScreen(preset: e)));
+    return added == true ? CatalogConnect.added : CatalogConnect.cancelled;
+  }
+  final readOnly = await showDialog<bool>(context: context, builder: (_) => _SignInDialog(entry: e));
+  if (readOnly == null || !context.mounted) return CatalogConnect.cancelled;
+  final opened = await startToolSignIn(context, ref, () => ref.read(toolServersClientProvider).signIn(catalog: e.id, readOnly: readOnly));
+  return opened ? CatalogConnect.signingIn : CatalogConnect.cancelled;
+}
+
+/// [connectCatalogEntry] by the entry's id (from a chat); opens Connected tools when ARO doesn't list it.
+Future<CatalogConnect> connectCatalogById(BuildContext context, WidgetRef ref, String id) async {
+  CatalogEntry? entry;
+  try {
+    entry = (await ref.read(toolServersClientProvider).catalog()).where((e) => e.id == id).firstOrNull;
+  } catch (_) {}
+  if (!context.mounted) return CatalogConnect.cancelled;
+  if (entry == null) {
+    await Navigator.of(context).push(MaterialPageRoute(builder: (_) => const ConnectedToolsScreen()));
+    return CatalogConnect.cancelled;
+  }
+  return connectCatalogEntry(context, ref, entry);
+}
+
 /// Starts a sign-in and opens it in the browser. True when the browser opened.
 Future<bool> startToolSignIn(BuildContext context, WidgetRef ref, Future<({String url, String signInHost})> Function() start) async {
   final messenger = ScaffoldMessenger.of(context);
@@ -81,15 +110,10 @@ class _ConnectedToolsScreenState extends ConsumerState<ConnectedToolsScreen> wit
   }
 
   Future<void> _connectFromCatalog(CatalogEntry e) async {
-    if (e.auth != 'oauth') {
-      final added = await Navigator.of(context).push<bool>(MaterialPageRoute(builder: (_) => AddToolServerScreen(preset: e)));
-      if (added == true && mounted) await _load();
-      return;
-    }
-    final readOnly = await showDialog<bool>(context: context, builder: (_) => _SignInDialog(entry: e));
-    if (readOnly == null || !mounted) return;
-    final opened = await startToolSignIn(context, ref, () => _client.signIn(catalog: e.id, readOnly: readOnly));
-    if (opened && mounted) setState(() => _waitingForSignIn = true);
+    final out = await connectCatalogEntry(context, ref, e);
+    if (!mounted) return;
+    if (out == CatalogConnect.added) await _load();
+    if (out == CatalogConnect.signingIn) setState(() => _waitingForSignIn = true);
   }
 
   Future<void> _load({bool move = false}) async {

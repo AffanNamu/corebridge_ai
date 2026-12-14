@@ -516,6 +516,66 @@ Security work:
 - Research is read-only.
 - Per-Studio limits.
 
+### Phase C: what was built
+
+Built in December 2026 (no migration; `ai-router`, `aro-jobs`, `aro-studio`, `aro-agent` and `aro-connect` redeployed with the shared code).
+
+- **Which servers a Studio opens** (`_shared/connect/read_tools.ts`). Chat and Research open only the servers a message names:
+  - the name the user gave the server, written as they wrote it;
+  - or the service's own name with its capital after a word like "my", "in" or "from" ("my Linear issues", "in Notion"). "linear algebra" is not Linear.
+  - "my tools" or "connected tools" means all of them, up to the Studio's limit.
+
+  A server whose sign-in ended is never opened.
+- **Chat** (`ai-router`) reads before it answers:
+  - It opens the named servers (at most 3) and offers a model only the tools in the `read` class. It makes at most 2 rounds and 4 calls, then passes the results to the answer model. They go in a block marked as outside data, with the rule that chat only reads: to change something, the user goes to Workspace, where ARO asks first.
+  - A failure becomes a sentence the model passes on.
+  - The chat shows a "Read from Notes" step, and the answer is never cached.
+- **Research** (`research.report`):
+  - A question that names connected servers gets a `tools` step before the web search. It allows 3 servers, 3 rounds and 6 calls. Only `read` tools are offered, and `decide()` refuses every other class on the research surface anyway.
+  - What the tools return becomes numbered sources next to the web pages, marked "(your connected tool)" in the report's source list.
+  - When nothing could be read, the report says so.
+- **`find_tools`** (`_shared/mcp.ts`):
+  - The registry now keeps every approved tool; before, tools after the 40th were dropped without a word. With more than 40, the model is offered `find_tools` and the tools found so far, at most 40 at once, with the oldest dropping off.
+  - The search scores the words of a tool's name, server and description.
+  - Tools the model already used in the conversation stay offered on later requests.
+  - The prompt lists each server with how many tools it has instead of every name.
+  - Workspace and ARO Code both handle it. `find_tools` never runs anything, and found tools keep their class and approvals.
+- **Workspace and ARO Code no longer use per-request servers.**
+  - A server an older app version still sends is saved as a stored server the first time: ARO's proposals are applied, as the app's own move does, and its tools are pinned. From then on it is used from the stored copy.
+  - A server that can't be saved (for example at the 10-server limit) is reported and not used.
+  - Servers sent with a request are used per request only when there is no database.
+- **Connect cards for popular tool servers.**
+  - `check_connection` now takes the catalogue ids (Linear, Notion, Sentry and the rest). GitLab and Supabase still mean ARO's own connections.
+  - When a server at that address isn't connected, the chat shows a Connect card. The app and website open the sign-in with "Read only", or the add form for servers that need no account.
+  - The card checks again when the user comes back.
+  - In Chat, naming a popular service that isn't connected ("any errors in Sentry?") shows a Connect button: a snackbar in the app, a button under the answer on the website. The model is told not to guess its contents.
+- **Per-Studio limits** (`STUDIO_LIMITS`):
+
+  | Studio | Servers | Rounds | Calls | Result characters |
+  |---|---|---|---|---|
+  | Chat | 3 | 2 | 4 | 12,000 |
+  | Research | 3 | 3 | 6 | 18,000 |
+
+  Workspace and ARO Code keep their step, token and time limits.
+- **Tests:**
+  - `tests/connect_phase_c_test.ts`:
+    - which servers a message names;
+    - `find_tools`, both on the registry and in a Workspace run with 45 tools;
+    - the server-side move;
+    - Chat reading only with `read` tools;
+    - the Connect hint;
+    - Research sources, with a changing tool never offered;
+    - `check_connection` for catalogue servers.
+  - The app has a widget test for the catalogue Connect card.
+
+Different from the plan above:
+
+- The cross-service rule is unchanged. It already applied in Workspace. ARO Code asks before every change made with a connected tool. Chat and Research only read, so there is nothing for it to stop there.
+- GitHub, GitLab, Supabase and Firebase are still not wrapped behind `ConnectorAdapter`. Their own approvals stay as they are. This moves to Phase F, with the other official adapters.
+- Background runs and @aro on GitHub still get no connected tools.
+- Other Studios (Video, 3D, Music) don't read from connected tools yet.
+- Chat uses the chosen chat model to pick the reads. With a model that can't call tools (or fails), nothing is read and the step says "nothing to read for this".
+
 ### Phase D: OpenAPI and GraphQL
 
 Build:

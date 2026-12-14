@@ -9,6 +9,7 @@ import '../../core/di/providers.dart';
 import '../../core/network/connect_client.dart';
 import '../../core/theme/app_theme.dart';
 import '../../domain/entities/agent_session.dart';
+import '../screens/connected_tools_screen.dart';
 
 /// The chat item for a "connect" event: ARO checked an account (check_connection) and it isn't connected.
 AgentTimelineItem connectItem(Map<String, dynamic> data, DateTime at) => AgentTimelineItem(
@@ -21,6 +22,9 @@ AgentTimelineItem connectItem(Map<String, dynamic> data, DateTime at) => AgentTi
         'status': data['status'],
         'reason': data['reason'],
         'oneTap': data['oneTap'] == true,
+        if (data['catalog'] != null) 'catalog': data['catalog'],
+        if (data['host'] != null) 'host': data['host'],
+        if (data['auth'] != null) 'auth': data['auth'],
       }),
       at: at,
     );
@@ -74,7 +78,8 @@ class _ConnectCardState extends ConsumerState<ConnectCard> with WidgetsBindingOb
   Future<void> _check() async {
     try {
       final all = await ref.read(connectClientProvider).list();
-      final ok = all.where((c) => c.provider == _provider && !c.needsReauth).toList();
+      final host = _data['host'] as String?;
+      final ok = all.where((c) => c.provider == _provider && !c.needsReauth && (_provider != 'mcp' || c.host == host)).toList();
       if (ok.isNotEmpty && mounted) setState(() => (_connectedAs = ok.first.login, _waiting = false));
     } catch (_) {
       // Offline or signed out: the button stays.
@@ -82,6 +87,13 @@ class _ConnectCardState extends ConsumerState<ConnectCard> with WidgetsBindingOb
   }
 
   Future<void> _connect() async {
+    // A popular tool server: its sign-in (or the add form) right here.
+    if (_provider == 'mcp') {
+      final out = await connectCatalogById(context, ref, _data['catalog'] as String? ?? '');
+      if (out == CatalogConnect.signingIn) _waiting = true;
+      if (out == CatalogConnect.added && mounted) _check();
+      return;
+    }
     if (_provider == 'github' && _data['oneTap'] == true) {
       setState(() => (_busy = true, _error = null));
       try {
@@ -122,7 +134,9 @@ class _ConnectCardState extends ConsumerState<ConnectCard> with WidgetsBindingOb
           const SizedBox(width: 8),
           Expanded(
             child: Text(
-              connected ? '$label connected as @$_connectedAs' : (again ? 'Connect $label again' : 'Connect $label'),
+              connected
+                  ? (_provider == 'mcp' ? '$label connected as "$_connectedAs"' : '$label connected as @$_connectedAs')
+                  : (again ? (_provider == 'mcp' ? 'Sign in to $label again' : 'Connect $label again') : 'Connect $label'),
               style: TextStyle(color: AppColors.textPrimary, fontWeight: FontWeight.w600),
             ),
           ),
@@ -138,9 +152,13 @@ class _ConnectCardState extends ConsumerState<ConnectCard> with WidgetsBindingOb
                   oneTap
                       ? 'GitHub opens in your browser: choose the repositories ARO may use and tap Install & Authorize, then come back. '
                           'Nothing to copy or paste.'
-                      : again
-                          ? '$label stopped accepting ARO\'s key. Connect it again.'
-                          : 'Opens Connections, where you connect $label.',
+                      : _provider == 'mcp'
+                          ? (_data['auth'] == 'oauth'
+                              ? 'Sign in to $label in your browser and choose which of its tools ARO may use. ARO asks before anything that changes things.'
+                              : 'No account needed. Choose which of its tools ARO may use.')
+                          : again
+                              ? '$label stopped accepting ARO\'s key. Connect it again.'
+                              : 'Opens Connections, where you connect $label.',
                 ].join(' '),
           style: TextStyle(color: AppColors.textSecondary, fontSize: 13),
         ),

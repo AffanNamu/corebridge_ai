@@ -12,7 +12,7 @@ import { CALC_TOOLS, runCalcTool } from '../_shared/calc.ts';
 import { type JsonSchema, validate } from '../_shared/schema.ts';
 import { readPage, type WebDeps, webSearch } from '../_shared/web.ts';
 import { DocsError, docsLookupConfigured, lookupDocs } from '../_shared/docs_lookup.ts';
-import { isMcpToolName, type McpRegistry } from '../_shared/mcp.ts';
+import { FIND_TOOLS, isMcpToolName, type McpRegistry } from '../_shared/mcp.ts';
 import { classLine, decide } from '../_shared/connect/classes.ts';
 import { SERVICE_CHANGING_TOOLS, type ServiceTools } from '../_shared/integrations/service/tools.ts';
 import { checkConnection, CONNECT_TOOL, type ConnectEvent } from '../_shared/integrations/connect_check.ts';
@@ -462,7 +462,8 @@ export class ToolRunner {
         ? { id: call.id, name: call.name, isError: true, invalid: true, content: `Invalid arguments for ${call.name}, so it was not run:\n- ${problems.join('\n- ')}\nFix them and call it again.` }
         : null;
     }
-    const def = TOOLS_BY_NAME.get(call.name) ?? this.services?.definition(call.name) ?? (this.accounts && call.name === CONNECT_TOOL.name ? CONNECT_TOOL : undefined);
+    const def = TOOLS_BY_NAME.get(call.name) ?? this.services?.definition(call.name) ?? (this.accounts && call.name === CONNECT_TOOL.name ? CONNECT_TOOL : undefined) ??
+      (this.mcp?.searchable && call.name === FIND_TOOLS.name ? FIND_TOOLS : undefined);
     if (!def) return { id: call.id, name: call.name, content: `Unknown tool "${call.name}".`, isError: true, invalid: true };
     if ('_invalid_json' in call.args) {
       return { id: call.id, name: call.name, content: 'The arguments were not valid JSON. Send a JSON object that matches the tool schema.', isError: true, invalid: true };
@@ -523,6 +524,7 @@ export class ToolRunner {
 
   private async dispatch(call: ToolCall): Promise<string> {
     const args = call.args;
+    if (call.name === FIND_TOOLS.name && this.mcp?.searchable) return this.mcp.findTools(args);
     if (isMcpToolName(call.name) && this.mcp?.get(call.name)) {
       this.emit({ type: 'status', text: `Using ${this.mcp.get(call.name)!.server}…` });
       return await this.mcp.call(call.name, args);

@@ -31,8 +31,37 @@ export const MODERN_VERSION = '2026-07-28';
 export const MAX_SERVERS = 3;
 /** Tools read from one server. */
 export const MAX_TOOLS_PER_SERVER = 64;
-/** Tools offered to the model at once. */
+/** Tools offered to the model at once. With more, the model searches them with find_tools (section 6). */
 export const MAX_TOOLS = 40;
+/** Tools find_tools returns (and makes callable) per search. */
+export const FOUND_PER_SEARCH = 8;
+
+/** Lets the model search the user's tools when there are too many to offer at once. Never runs anything. */
+export const FIND_TOOLS: ToolDefinition = {
+  name: 'find_tools',
+  description: "Search the user's connected tools by what you need (for example \"list issues\", \"query the database\" or " +
+    '"create a page"). The tools that match become available to call. Use it when the tool you need is not in your list.',
+  parameters: {
+    type: 'object',
+    properties: { query: { type: 'string', description: 'What the tool should do, in a few words.', maxLength: 200 } },
+    required: ['query'],
+    additionalProperties: false,
+  },
+};
+
+const searchWords = (text: string) =>
+  text.replace(/([a-z])([A-Z])/g, '$1 $2').toLowerCase().split(/[^a-z0-9]+/).filter((w) => w.length > 1).map((w) => w.length > 3 ? w.replace(/(ies|es|s)$/, (m) => (m === 'ies' ? 'y' : '')) : w);
+
+/**
+ * The tools for a system prompt: each server with its tool names, or, when there are too many to offer at once, each
+ * server with how many it has and a pointer to find_tools.
+ */
+export function toolsPromptList(tools: Pick<McpTool, 'server' | 'remoteName'>[], searchable = tools.length > MAX_TOOLS): string {
+  const servers = [...new Set(tools.map((t) => t.server))];
+  if (!searchable) return servers.map((s) => `${s} (${tools.filter((t) => t.server === s).map((t) => t.remoteName).join(', ')})`).join('; ');
+  return `${servers.map((s) => `${s} (${tools.filter((t) => t.server === s).length} tools)`).join('; ')}. There are too many to list: ` +
+    'search them with find_tools, then call the tools it finds';
+}
 const MAX_RESPONSE_BYTES = 2_000_000;
 const MAX_RESULT_CHARS = 8_000;
 const MAX_SCHEMA_CHARS = 6_000;
@@ -469,6 +498,8 @@ export class McpRegistry {
   private readonly clients = new Map<string, McpClient>();
   /** What happened per server, for the status line. */
   readonly report: ServerReport[] = [];
+  /** With more than MAX_TOOLS tools: the ones found (or used) so far, offered next to find_tools, newest last. */
+  private readonly active: string[] = [];
 
   static async connect(configs: McpServerConfig[], net: NetDeps | typeof fetch = {}, opts: { pin?: PinFn } = {}): Promise<McpRegistry> {
     const reg = new McpRegistry();
@@ -502,8 +533,7 @@ export class McpRegistry {
           ...(t.outputSchema && t.outputExact ? { outputSchema: t.outputSchema } : {}),
         });
       }
-      const room = Math.max(MAX_TOOLS - reg.tools.length, 0);
-      const tools = usable.filter((t) => !reg.tools.some((o) => o.name === t.name)).slice(0, room);
+      const tools = usable.filter((t) => !reg.tools.some((o) => o.name === t.name));
       reg.clients.set(r.config.name, r.client!);
       reg.tools.push(...tools);
       reg.report.push({ server: r.config.name, ok: true, tools: tools.length, held: r.found.length - usable.length, ...(r.config.id ? { connectionId: r.config.id } : {}) });
@@ -515,8 +545,63 @@ export class McpRegistry {
     return this.tools.find((t) => t.name === name);
   }
 
+  /** More tools than can be offered at once: the model finds them with find_tools. */
+  get searchable(): boolean {
+    return this.tools.length > MAX_TOOLS;
+  }
+
+  /** What the model is offered now: every tool, or find_tools and the tools found so far. */
   definitions(): ToolDefinition[] {
-    return this.tools.map((t) => ({ name: t.name, description: t.description, parameters: t.inputSchema as ToolDefinition['parameters'] }));
+    const offered = this.searchable ? this.active.map((n) => this.get(n)!).filter(Boolean) : this.tools;
+    return [
+      ...(this.searchable ? [FIND_TOOLS] : []),
+      ...offered.map((t) => ({ name: t.name, description: t.description, parameters: t.inputSchema as ToolDefinition['parameters'] })),
+    ];
+  }
+
+  /** Offers these tools from now on (found earlier, or used earlier in the conversation). The oldest drop off. */
+  activate(names: Iterable<string>): void {
+    if (!this.searchable) return;
+    for (const name of names) {
+      if (!this.get(name)) continue;
+      const at = this.active.indexOf(name);
+      if (at >= 0) this.active.splice(at, 1);
+      this.active.push(name);
+    }
+    while (this.active.length > MAX_TOOLS - 1) this.active.shift();
+  }
+
+  /** Offers the tools the model already called in this conversation (they are in its transcript). */
+  activateUsed(transcript: readonly { role: string; toolCalls?: { name: string }[] }[]): void {
+    this.activate(transcript.flatMap((m) => m.role === 'assistant' ? (m.toolCalls ?? []).map((c) => c.name) : []));
+  }
+
+  /** find_tools: the best matches for a search, by the words in their names, server and description. */
+  find(query: string, limit = FOUND_PER_SEARCH): McpTool[] {
+    const want = [...new Set(searchWords(query))];
+    if (!want.length) return [];
+    const scored = this.tools.map((t) => {
+      const name = new Set(searchWords(t.remoteName));
+      const server = new Set(searchWords(t.server));
+      const text = new Set(searchWords(t.description));
+      const score = want.reduce((n, w) => n + (name.has(w) ? 3 : server.has(w) ? 2 : text.has(w) ? 1 : 0), 0);
+      return { t, score };
+    }).filter((x) => x.score > 0);
+    scored.sort((a, b) => b.score - a.score || a.t.name.localeCompare(b.t.name));
+    return scored.slice(0, limit).map((x) => x.t);
+  }
+
+  /** Runs find_tools: makes the matches callable and says what they are. */
+  findTools(args: Record<string, unknown>): string {
+    const query = typeof args.query === 'string' ? args.query.trim().slice(0, 200) : '';
+    if (!query) return 'Say what the tool should do, in a few words.';
+    const found = this.find(query);
+    if (!found.length) {
+      const servers = [...new Set(this.tools.map((t) => t.server))].join(', ');
+      return `No connected tool matches "${query}". Try other words. The user's tools are on: ${servers}.`;
+    }
+    this.activate(found.map((t) => t.name));
+    return `These tools are now available to call:\n${found.map((t) => `- ${t.name} (${t.server}): ${t.description.replace(/^\[[^\]]*\]\s*/, '').slice(0, 160)}`).join('\n')}`;
   }
 
   /** Problems with the arguments for a tool, checked before anything is sent. Empty when they are fine. */

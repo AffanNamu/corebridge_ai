@@ -75,6 +75,11 @@ import {
 import { isAdmin, overview, refund } from '../_shared/entitlements.ts';
 import type { VerifiedUser } from '../_shared/firebase-auth.ts';
 import { CHAT_MODES, parseChatMode } from '../_shared/chat_modes.ts';
+import { listMcpConnections, loadMcp, reportLine } from '../_shared/connect/mcp_store.ts';
+import type { Resolver } from '../_shared/connect/net.ts';
+import { CHAT_READ_NOTE, connectHint, gatherReads, mentionedServers, notConnected, readsBlock, STUDIO_LIMITS } from '../_shared/connect/read_tools.ts';
+import type { CatalogEntry } from '../_shared/connect/catalog.ts';
+import type { Connection } from '../_shared/integrations/connections.ts';
 import { CORS_HEADERS, jsonResponse, SSE_DONE, SSE_HEADERS, sseFrame } from '../_shared/http.ts';
 import { plural, siteOf, StepTracker } from '../_shared/steps.ts';
 import { streamChat } from '../_shared/llm/chat_stream.ts';
@@ -91,6 +96,48 @@ export interface RouterDeps {
   db?: Db | null;
   /** File storage for photos sent to ARO 3D (tests pass a fake). Undefined = from env; null = none. */
   storage?: StorageApi | null;
+  /** DNS for the network guard when reading from connected tools (tests pass a fake). */
+  resolveDns?: Resolver;
+}
+
+/**
+ * Reads from the connected tools the user named (Chat's limits, reading only) and returns what the answer model is
+ * told. Never throws: failures become a note the model passes on.
+ */
+async function readConnectedTools(
+  db: Db, env: (name: string) => string | undefined, user: string, servers: Connection[], text: string, endpoints: Endpoint[],
+  deps: RouterDeps, steps: StepTracker, meta: Record<string, unknown>,
+): Promise<string> {
+  const names = servers.map((c) => c.login).join(', ');
+  const step = steps.start('tools', `Reading from ${names}`);
+  const limits = STUDIO_LIMITS.chat;
+  try {
+    const registry = await loadMcp({
+      db, env, user, legacy: [], stored: true, only: servers.map((c) => c.id), net: { fetchImpl: deps.fetchImpl, resolve: deps.resolveDns },
+    });
+    const problems = (registry?.report ?? []).filter((r) => !r.ok).map(reportLine);
+    if (!registry?.tools.length) {
+      steps.fail(step, { title: `Couldn't read from ${names}` });
+      return [`The user asked about ${names}, but ARO couldn't read from it now.`, ...problems, 'Tell the user what happened in one sentence; don\'t guess its contents.'].join('\n');
+    }
+    const { results, tools } = await gatherReads({
+      endpoints, text, registry, surface: 'live', limits, fetchImpl: deps.fetchImpl, deadline: Date.now() + 40_000,
+    });
+    meta.tools = { servers: servers.map((c) => c.login), calls: results.length };
+    if (!tools) {
+      steps.done(step, { title: `${names}: no reading tools are switched on` });
+      return `None of the tools the user switched on for ${names} only read, and chat only reads. ${CHAT_READ_NOTE}`;
+    }
+    steps.done(step, {
+      title: results.length ? `Read from ${names} · ${plural(results.length, 'call')}` : `Checked ${names} · nothing to read for this`,
+      items: results.map((r) => ({ title: `${r.server} · ${r.tool}${r.ok ? '' : ' (failed)'}` })),
+    });
+    return results.length ? readsBlock(results, limits, [...problems, CHAT_READ_NOTE].join('\n')) : [...problems, CHAT_READ_NOTE].join('\n');
+  } catch (e) {
+    console.warn('ai-router: reading connected tools failed', e instanceof Error ? e.message : e);
+    steps.fail(step, { title: `Couldn't read from ${names}` });
+    return `ARO couldn't read from ${names} this time. Say so in one sentence; don't guess its contents.`;
+  }
 }
 
 /** A short orchestrator answer as the chat stream the app expects (optionally with a plan card). */
@@ -325,6 +372,16 @@ export async function handleRequest(req: Request, deps: RouterDeps): Promise<Res
       .catch((e) => (console.warn('knowledge retrieval failed', e), kb));
   }
   const kbMs = Date.now() - kbStarted;
+
+  // Connected tools (docs/ARO_CONNECT.md, phase C): servers the user names are read from (reading only); a popular
+  // service they name that isn't connected gets a Connect button.
+  let toolServers: Connection[] = [];
+  let missing: CatalogEntry[] = [];
+  if (db && lastUserText.trim()) {
+    const conns = await listMcpConnections(db, user.uid).catch(() => [] as Connection[]);
+    toolServers = mentionedServers(lastUserText, conns, STUDIO_LIMITS.chat.servers);
+    missing = notConnected(lastUserText, conns);
+  }
   const passages = kb.passages;
   const strict = knowledgeMode === 'strict';
   if (passages.length) finalMessages = withSystemBlock(finalMessages, knowledgeBlock(passages, strict));
@@ -426,7 +483,7 @@ export async function handleRequest(req: Request, deps: RouterDeps): Promise<Res
   // ARO Verified: the user asked for the answer to be fact-checked.
   const verify = body.verify === true;
   if (verify) metaExtra.verify = true;
-  const useCache = aro !== undefined && !web && !verify && !mentionsDate(lastUserText) && !passages.length && !remembered.length && !command && !liveHelp &&
+  const useCache = aro !== undefined && !web && !verify && !toolServers.length && !missing.length && !mentionsDate(lastUserText) && !passages.length && !remembered.length && !command && !liveHelp &&
     body.cache !== false && cacheable(finalMessages, thinking);
   const key = useCache ? await cacheKey(`${aro!.aroModel}\n${aro!.systemPrompt}`, finalMessages) : '';
   const logBase = {
@@ -522,6 +579,17 @@ export async function handleRequest(req: Request, deps: RouterDeps): Promise<Res
           }
           metaExtra.computed = computed.results;
           finalMessages = withSystemBlock(finalMessages, computed.block);
+        }
+
+        if (toolServers.length) {
+          const names = toolServers.map((c) => c.login).join(', ');
+          controller.enqueue(sseFrame({ status: `Reading from ${names}…` }));
+          finalMessages = withSystemBlock(finalMessages, await readConnectedTools(db!, env, user.uid, toolServers, lastUserText, endpoints, deps, steps, metaExtra));
+        }
+        if (missing.length) {
+          for (const e of missing) steps.record('connect', `${e.label.replace(/\s*\(.*\)$/, '')} isn't connected`);
+          metaExtra.connect = missing.map((e) => ({ catalog: e.id, label: e.label.replace(/\s*\(.*\)$/, ''), auth: e.auth }));
+          finalMessages = withSystemBlock(finalMessages, connectHint(missing));
         }
 
         let sources: SearchResult[] = [];

@@ -46,6 +46,10 @@ class AiStreamEvent {
   /// For [AiStreamEventType.step].
   final WorkStep? step;
 
+  /// For [AiStreamEventType.meta]: popular tool servers the message named that aren't connected
+  /// ({catalog, label, auth}); the chat offers a Connect button.
+  final List<Map<String, dynamic>> connect;
+
   const AiStreamEvent({
     required this.type,
     this.text = '',
@@ -56,5 +60,6 @@ class AiStreamEvent {
     this.notice,
     this.remaining,
     this.step,
+    this.connect = const [],
   });
 }

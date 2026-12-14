@@ -38,7 +38,7 @@ import {
   type AgentMessage, type AssistantTurn, chatWithTools, dropImages, seesImages, type ToolCall, type ToolDefinition, type ToolResult, withoutImages,
 } from '../_shared/llm/tool_chat.ts';
 import { type Endpoint, isProviderId, ProviderError } from '../_shared/llm/types.ts';
-import { McpError, type McpRegistry, type McpTool, parseMcpServers } from '../_shared/mcp.ts';
+import { FIND_TOOLS, McpError, type McpRegistry, type McpTool, parseMcpServers, toolsPromptList } from '../_shared/mcp.ts';
 import { classLine, decide, mayAllowForChat } from '../_shared/connect/classes.ts';
 import { loadMcp } from '../_shared/connect/mcp_store.ts';
 import type { Resolver } from '../_shared/connect/net.ts';
@@ -92,9 +92,9 @@ export const CHECK_CALL_TOOL: ToolDefinition = {
   parameters: { type: 'object', properties: { call_id: { type: 'string' } }, required: ['call_id'], additionalProperties: false },
 };
 
-export function systemPrompt(tools: McpTool[], bridgeNames: string[], cloud = false, vision = false, accounts = false): string {
+export function systemPrompt(tools: McpTool[], bridgeNames: string[], cloud = false, vision = false, accounts = false, searchable = false): string {
   const servers = [...new Set(tools.map((t) => t.server))];
-  const list = servers.map((s) => `${s} (${tools.filter((t) => t.server === s).map((t) => t.remoteName).join(', ')})`).join('; ');
+  const list = toolsPromptList(tools, searchable);
   const localBlender = servers.some((s) => /blender/i.test(s));
   const blenderTools = [...(localBlender ? ["execute_blender_code (on the user's computer)"] : []), ...(cloud ? ['cloud_blender'] : [])];
   return [
@@ -286,12 +286,14 @@ async function runStudioInner(
   const { send } = run;
   const find = (name: string) => run.bridge?.get(name) ?? run.mcp?.get(name);
   const allTools = [...(run.mcp?.tools ?? []), ...(run.bridge?.tools ?? [])];
-  const definitions = [
+  // Found tools stay offered: the ones the model already used in this conversation, and those find_tools returns.
+  run.mcp?.activateUsed(state.transcript);
+  const definitions = () => [
     ...(run.mcp?.definitions() ?? []), ...(run.bridge?.definitions() ?? []), ...(run.bridge?.tools.length ? [CHECK_CALL_TOOL] : []),
     ...(run.cloud ? [CLOUD_BLENDER_TOOL, CLOUD_ANIMATION_TOOL, CLOUD_BLENDER_RESULT_TOOL] : []),
     ...(run.accounts ? [CONNECT_TOOL] : []),
   ];
-  const system = systemPrompt(allTools, run.bridge?.bridges.map((b) => b.name) ?? [], !!run.cloud, !!run.vision, !!run.accounts);
+  const system = systemPrompt(allTools, run.bridge?.bridges.map((b) => b.name) ?? [], !!run.cloud, !!run.vision, !!run.accounts, !!run.mcp?.searchable);
   let cloudBuilds = 0;
   // Progress notes: several tool-call replies in a row without a note get a reminder in the next results.
   const silence = new SilenceCounter();
@@ -337,6 +339,8 @@ async function runStudioInner(
         const out = await checkConnection(run.accounts.db, run.accounts.user, call.args, { githubApp: run.accounts.githubApp });
         if (out.event) send({ ...out.event });
         result = { id: call.id, name: call.name, content: out.content };
+      } else if (call.name === FIND_TOOLS.name && run.mcp?.searchable) {
+        result = { id: call.id, name: call.name, content: run.mcp.findTools(call.args) };
       } else if (call.name === CHECK_CALL_TOOL.name) {
         const id = String(call.args.call_id ?? '');
         if (!/^[0-9a-f-]{36}$/.test(id) || !run.bridge) throw new McpError('Give the call_id you were told.');
@@ -441,7 +445,7 @@ async function runStudioInner(
     const started = run.now();
     let turn: AssistantTurn & { endpoint: Endpoint };
     try {
-      turn = await callWithFallback(run.endpoints, system, compactTranscript(state.transcript, run.transcriptChars), definitions, run.fetchImpl, run.turnTokens);
+      turn = await callWithFallback(run.endpoints, system, compactTranscript(state.transcript, run.transcriptChars), definitions(), run.fetchImpl, run.turnTokens);
     } catch (err) {
       const failed = (err as { endpoint?: Endpoint }).endpoint ?? run.endpoints[0];
       await run.log?.({ model: failed.model, servedBy: failed.servedBy, latencyMs: run.now() - started, status: 'error' });

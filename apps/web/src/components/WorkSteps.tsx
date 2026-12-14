@@ -10,7 +10,7 @@ import { siteOf, stepDuration, type WorkStep } from '@/lib/steps';
 
 const ICONS: Record<string, LucideIcon> = {
   search: Globe, read: FileText, docs: FolderOpen, memory: Bookmark, help: HelpCircle, compute: Calculator, verify: BadgeCheck,
-  review: FileSearch, continue: AlignLeft, plan: ListChecks, think: Brain,
+  review: FileSearch, continue: AlignLeft, plan: ListChecks, think: Brain, tools: Puzzle, connect: Link2,
   // ARO Code tools (lib/steps.ts toolIconKind)
   find: Search, file: FileText, edit: Pencil, delete: Trash2, run: Terminal, git: GitCommitHorizontal, model: Box, image: ImageIcon, tool: Puzzle,
 };

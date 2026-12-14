@@ -61,7 +61,10 @@ export type ChatEvent =
   | { type: 'delta'; text: string }
   | { type: 'status'; text: string }
   | { type: 'step'; step: WorkStep }
-  | { type: 'meta'; model?: string; servedBy?: string; notice?: string };
+  | { type: 'meta'; model?: string; servedBy?: string; notice?: string; connect?: ConnectHint[] };
+
+/** A popular tool server the message named that isn't connected (Chat offers a Connect button). */
+export interface ConnectHint { catalog: string; label: string; auth: string }
 
 /** Streams an ARO answer through ai-router. */
 export type ChatMode = 'brainstorm' | 'teach' | 'short';
@@ -121,7 +124,12 @@ export async function* streamChat(params: {
       if (event.error) throw new Error(event.error);
       const step = event.step ? parseStep(event.step) : null;
       if (step) yield { type: 'step', step };
-      else if (event.meta) yield { type: 'meta', model: event.meta.model, servedBy: event.meta.servedBy, notice: event.meta.notice };
+      else if (event.meta) {
+        yield {
+          type: 'meta', model: event.meta.model, servedBy: event.meta.servedBy, notice: event.meta.notice,
+          ...(Array.isArray(event.meta.connect) ? { connect: event.meta.connect as ConnectHint[] } : {}),
+        };
+      }
       else if (typeof event.delta === 'string') yield { type: 'delta', text: event.delta };
       else if (typeof event.status === 'string') yield { type: 'status', text: event.status };
     }

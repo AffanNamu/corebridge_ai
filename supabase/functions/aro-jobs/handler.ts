@@ -73,6 +73,8 @@ export interface JobsDeps {
   /** File storage (tests pass a fake; null = none). */
   storage?: import('../_shared/storage.ts').StorageApi | null;
   now?: () => number;
+  /** DNS for the network guard when Research reads from connected tools (tests pass a fake). */
+  resolveDns?: import('../_shared/connect/net.ts').Resolver;
   /** When this worker started: the runtime stops a worker this long after it boots, whatever request it is serving. */
   bootedAt?: number;
 }
@@ -184,6 +186,7 @@ export async function handleRequest(req: Request, deps: JobsDeps): Promise<Respo
         timeLeft,
         db,
         env,
+        resolveDns: deps.resolveDns,
         onOutage: (service, reason, detail) => pauseService(db, env, deps.fetchImpl ?? fetch, service, reason, detail),
         onUsage: (u) => {
           logUsage(db, {

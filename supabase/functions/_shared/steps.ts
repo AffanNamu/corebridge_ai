@@ -15,7 +15,9 @@ export type StepKind =
   | 'verify' // fact check against sources
   | 'review' // second check of code in the answer
   | 'continue' // a long answer continued past the length cap
-  | 'plan'; // made a plan of background jobs
+  | 'plan' // made a plan of background jobs
+  | 'tools' // read from the user's connected tools
+  | 'connect'; // a service the user named isn't connected
 
 export type StepState = 'running' | 'done' | 'error';
 

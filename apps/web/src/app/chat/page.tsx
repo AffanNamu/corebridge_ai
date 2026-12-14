@@ -11,11 +11,12 @@ import { Markdown } from '@/components/Markdown';
 import { WorkSteps } from '@/components/WorkSteps';
 import { ReadAloud } from '@/components/ReadAloud';
 import { Shell } from '@/components/Shell';
-import { CHAT_MODES, type ChatMode, streamChat } from '@/lib/api';
+import { CHAT_MODES, type ChatMode, type ConnectHint, streamChat } from '@/lib/api';
+import { ToolsDialog } from '@/components/ToolServers';
 import { RequireAuth, useAuth } from '@/lib/auth';
 import { firebase } from '@/lib/firebase';
 import { parseSteps, settleSteps, stepDuration, THINK_STEP_MIN_MS, upsertStep, type WorkStep } from '@/lib/steps';
-import { Globe, SendHorizontal, ShieldCheck, Sparkles, Zap } from 'lucide-react';
+import { Globe, Link2, SendHorizontal, ShieldCheck, Sparkles, Zap } from 'lucide-react';
 
 // Same Firestore layout as the app: conversations/{id} and conversations/{id}/items/{id}.
 interface Conversation { id: string; title: string; updatedAt: number }
@@ -31,6 +32,9 @@ function Chat() {
   const [draft, setDraft] = useState('');
   const [sending, setSending] = useState(false);
   const [status, setStatus] = useState<string | null>(null);
+  /** Services the last message named that aren't connected, and the one being connected. */
+  const [hints, setHints] = useState<ConnectHint[]>([]);
+  const [connecting, setConnecting] = useState<string | null>(null);
   const [web, setWeb] = useState(false);
   const [verify, setVerify] = useState(false);
   const [mode, setMode] = useState<ChatMode | ''>('');
@@ -62,6 +66,7 @@ function Chat() {
     if (!user || !text.trim() || sending) return;
     setSending(true);
     setStatus(null);
+    setHints([]);
     const db = firebase().db;
     const now = Date.now();
     let cid = conversationId;
@@ -95,7 +100,7 @@ function Chat() {
           waitingSince = Date.now();
           setLive((l) => (l ? { ...l, steps } : l));
         } else if (ev.type === 'status') setStatus(ev.text);
-        else { model = ev.model; servedBy = ev.servedBy; if (ev.notice) setStatus(ev.notice); }
+        else { model = ev.model; servedBy = ev.servedBy; if (ev.notice) setStatus(ev.notice); if (ev.connect?.length) setHints(ev.connect); }
       }
       if (answer) {
         const saved = settleSteps(steps);
@@ -173,6 +178,16 @@ function Chat() {
               )
             ))}
             {status && live?.content && !live.steps?.some((s) => s.state === 'running') && <p className="text-xs text-text-muted">{status}</p>}
+            {hints.length > 0 && !sending && (
+              <div className="ml-8 flex flex-wrap gap-2">
+                {hints.map((h) => (
+                  <button key={h.catalog} className="btn-primary inline-flex items-center gap-2 text-sm" onClick={() => setConnecting(h.catalog)}>
+                    <Link2 size={16} aria-hidden />Connect {h.label}
+                  </button>
+                ))}
+              </div>
+            )}
+            {connecting && <ToolsDialog startWith={connecting} onClose={() => setConnecting(null)} />}
             <div ref={bottom} />
           </div>
         </div>

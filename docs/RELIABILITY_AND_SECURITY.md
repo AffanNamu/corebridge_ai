@@ -141,6 +141,9 @@ Entries never hold keys or file contents. They are kept for a year and deleted w
   (`resource`), and the sign-in server's `issuer` and `iss` are checked. A client secret from dynamic registration is
   sealed. Tokens are refreshed only by one request at a time. A refused refresh or a 401 or 403 stops ARO using the
   server until the user signs in again. Removing the server revokes the sign-in where the server allows it.
+- Chat and Research only read from tool servers: they open only the servers a message names, offer only tools in the
+  `read` class, and stop after a few calls (2 rounds and 4 calls in Chat, 3 and 6 in Research). What comes back is
+  marked as outside data. Changes are made only in Workspace and ARO Code, where ARO asks first.
 - A build gets its own copy of the connection's key (older apps send the token once, next to the request). It is
   never put in the job's input or output. It is encrypted with AES-256-GCM, with the job id bound into the encryption, and stored in
   `aro_job_secrets` (no access for app users). The database deletes it when the build ends in any way, and when the user disconnects the connection.
