@@ -52,10 +52,26 @@ class ToolServer {
   final String? lastError;
   final DateTime? lastCheckedAt;
 
-  const ToolServer(
-      {required this.id, required this.name, required this.host, this.auth = 'none', this.status = 'ok', this.lastError, this.lastCheckedAt});
+  /// 'mcp' (a tool server) or 'api' (a web API connected from its OpenAPI description or GraphQL schema).
+  final String kind;
 
-  factory ToolServer.fromMap(Map<String, dynamic> m) => ToolServer(
+  /// Web APIs: 'openapi' or 'graphql', the description's title, and how many operations ARO may use.
+  final String? apiWay;
+  final String? apiTitle;
+  final int? apiOps;
+  const ToolServer(
+      {required this.id,
+      required this.name,
+      required this.host,
+      this.auth = 'none',
+      this.status = 'ok',
+      this.lastError,
+      this.lastCheckedAt,
+      this.kind = 'mcp',
+      this.apiWay,
+      this.apiTitle,
+      this.apiOps});
+  factory ToolServer.fromMap(Map<String, dynamic> m, {Map<String, dynamic>? api}) => ToolServer(
         id: m['id'] as String,
         name: m['login'] as String? ?? '',
         host: m['host'] as String? ?? '',
@@ -63,7 +79,27 @@ class ToolServer {
         status: m['status'] as String? ?? 'ok',
         lastError: (m['last_error'] as String?)?.trim().isNotEmpty == true ? m['last_error'] as String : null,
         lastCheckedAt: DateTime.tryParse(m['last_checked_at'] as String? ?? ''),
+        kind: m['kind'] as String? ?? 'mcp',
+        apiWay: api?['way'] as String?,
+        apiTitle: api?['title'] as String?,
+        apiOps: (api?['ops'] as num?)?.toInt(),
       );
+
+  bool get isApi => kind == 'api';
+
+  /// Keeps what the list said about an API (replies about one connection leave it out).
+  ToolServer withApiFrom(ToolServer other) => ToolServer(
+      id: id,
+      name: name,
+      host: host,
+      auth: auth,
+      status: status,
+      lastError: lastError,
+      lastCheckedAt: lastCheckedAt,
+      kind: kind,
+      apiWay: apiWay ?? other.apiWay,
+      apiTitle: apiTitle ?? other.apiTitle,
+      apiOps: apiOps ?? other.apiOps);
 
   bool get signedIn => auth == 'oauth';
 
@@ -111,6 +147,9 @@ class ToolOp {
   final String? flag;
   final bool suggestRead;
 
+  /// Web APIs: what it calls, e.g. "GET /pets/{petId}" or "query issues".
+  final String? call;
+
   const ToolOp({
     required this.op,
     required this.defHash,
@@ -124,6 +163,7 @@ class ToolOp {
     this.reason = '',
     this.flag,
     this.suggestRead = false,
+    this.call,
   });
 
   static ToolOp _from(Map<String, dynamic> m, Map<String, dynamic> d,
@@ -141,6 +181,7 @@ class ToolOp {
         reason: d['reason'] as String? ?? '',
         flag: d['flag'] as String?,
         suggestRead: d['suggest_read'] == true,
+        call: d['call'] as String?,
       );
 
   /// A tool as stored on ARO's server. A new tool the user hasn't decided on yet shows ARO's proposal (on unless its
@@ -182,10 +223,86 @@ class ToolOp {
         reason: reason,
         flag: flag,
         suggestRead: suggestRead,
+        call: call,
       );
 
   /// The user's decision, bound to the version they looked at.
   Map<String, dynamic> toChoice() => {'op': op, 'def_hash': defHash, 'enabled': enabled, 'cls': cls};
 
   bool get needsReview => state != 'approved';
+}
+
+/// A way to sign in to a web API: from its description, or one the user picks when it says nothing.
+class ApiAuthOption {
+  final String id;
+
+  /// 'none', 'api_key', 'bearer', 'basic' or 'oauth2'.
+  final String type;
+
+  /// api_key: 'header' or 'query', and the key's name.
+  final String? place;
+  final String? name;
+  final String? description;
+
+  /// OAuth: the access it asks for.
+  final List<String> scopes;
+
+  /// Why ARO can't use it yet, if it can't.
+  final String? unsupported;
+  const ApiAuthOption({required this.id, required this.type, this.place, this.name, this.description, this.scopes = const [], this.unsupported});
+  factory ApiAuthOption.fromMap(Map<String, dynamic> m) => ApiAuthOption(
+        id: m['id'] as String? ?? m['type'] as String? ?? 'none',
+        type: m['type'] as String? ?? 'none',
+        place: m['in'] as String?,
+        name: m['name'] as String?,
+        description: m['description'] as String?,
+        scopes: [for (final s in (m['oauth'] as Map?)?['scopes'] as List? ?? const []) (s as Map)['name'] as String],
+        unsupported: m['unsupported'] as String?,
+      );
+
+  String get label => switch (type) {
+        'none' => 'No sign-in',
+        'bearer' => 'Token',
+        'basic' => 'User name and password',
+        'oauth2' => 'Sign in with your account (OAuth)',
+        'api_key' => place == 'query' ? 'Key in the address${name != null ? ' ($name)' : ''}' : 'Key in a header${name != null ? ' ($name)' : ''}',
+        _ => type,
+      };
+}
+
+/// What ARO read from an API's description: nothing is saved until the user picks operations and connects it.
+class ApiImport {
+  final String way;
+  final String title;
+  final List<String> servers;
+  final List<ApiAuthOption> auth;
+  final List<ToolOp> ops;
+  final int total;
+  final List<String> warnings;
+  final int maxOps;
+
+  /// The return address to register when the API needs the user's own app for signing in.
+  final String redirectUri;
+  const ApiImport({
+    required this.way,
+    required this.title,
+    required this.servers,
+    required this.auth,
+    required this.ops,
+    this.total = 0,
+    this.warnings = const [],
+    this.maxOps = 64,
+    this.redirectUri = '',
+  });
+  factory ApiImport.fromMap(Map<String, dynamic> m) => ApiImport(
+        way: m['way'] as String? ?? 'openapi',
+        title: m['title'] as String? ?? 'API',
+        servers: [for (final s in m['servers'] as List? ?? const []) s as String],
+        auth: [for (final a in m['auth'] as List? ?? const []) ApiAuthOption.fromMap(Map<String, dynamic>.from(a as Map))],
+        ops: [for (final o in m['ops'] as List? ?? const []) ToolOp.fromProposal(Map<String, dynamic>.from(o as Map))],
+        total: (m['total'] as num?)?.toInt() ?? 0,
+        warnings: [for (final w in m['warnings'] as List? ?? const []) w as String],
+        maxOps: (m['max_ops'] as num?)?.toInt() ?? 64,
+        redirectUri: m['redirect_uri'] as String? ?? '',
+      );
 }

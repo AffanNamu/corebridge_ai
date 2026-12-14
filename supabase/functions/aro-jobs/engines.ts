@@ -12,7 +12,7 @@ import type { StorageApi } from '../_shared/storage.ts';
 import { type JsonSchema, validate } from '../_shared/schema.ts';
 import { verificationMarkdown, verifyAnswer } from '../_shared/verify.ts';
 import { readPage, type WebDeps, webSearch } from '../_shared/web.ts';
-import { listMcpConnections, loadMcp } from '../_shared/connect/mcp_store.ts';
+import { listToolConnections, loadMcp } from '../_shared/connect/mcp_store.ts';
 import { gatherReads, mentionedServers, STUDIO_LIMITS } from '../_shared/connect/read_tools.ts';
 import type { Resolver } from '../_shared/connect/net.ts';
 import { videoMotion } from './video_engine.ts';
@@ -83,7 +83,7 @@ interface ReportSource {
 /** The user's connected tool servers a research question names (read only, docs/ARO_CONNECT.md phase C). */
 async function researchServers(job: JobInput, ctx: JobContext, question: string): Promise<{ id: string; name: string; host: string }[]> {
   if (!ctx.db) return [];
-  const conns = await listMcpConnections(ctx.db, job.userId).catch(() => []);
+  const conns = await listToolConnections(ctx.db, job.userId).catch(() => []);
   return mentionedServers(question, conns, STUDIO_LIMITS.research.servers).map((c) => ({ id: c.id, name: c.login, host: c.host }));
 }
 

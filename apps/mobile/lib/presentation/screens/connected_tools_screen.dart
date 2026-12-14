@@ -10,6 +10,7 @@ import '../../core/network/tool_servers_client.dart';
 import '../../core/theme/app_theme.dart';
 import '../../domain/entities/mcp_server.dart';
 import '../../domain/entities/tool_server.dart';
+import 'add_api_screen.dart';
 
 String _message(Object e) => '$e'.replaceFirst(RegExp(r'^\w*(Exception|Error): '), '');
 
@@ -148,6 +149,13 @@ class _ConnectedToolsScreenState extends ConsumerState<ConnectedToolsScreen> wit
     if (added == true && mounted) setState(() => _waitingForSignIn = true);
   }
 
+  Future<void> _addApi() async {
+    final out = await Navigator.of(context).push<CatalogConnect>(MaterialPageRoute(builder: (_) => const AddApiScreen()));
+    if (out == null || out == CatalogConnect.cancelled || !mounted) return;
+    await _load();
+    if (out == CatalogConnect.signingIn && mounted) setState(() => _waitingForSignIn = true);
+  }
+
   Future<void> _open(ToolServer s) async {
     await Navigator.of(context).push(MaterialPageRoute(builder: (_) => ToolServerScreen(server: s)));
     if (mounted) await _load();
@@ -167,9 +175,9 @@ class _ConnectedToolsScreenState extends ConsumerState<ConnectedToolsScreen> wit
           padding: const EdgeInsets.fromLTRB(16, 8, 16, 96),
           children: [
             Text(
-              'Connect your own tools to ARO with an MCP server address (for example Notion, Linear, Sentry, a database '
-              'or your own API). You choose which of its tools ARO may use. ARO asks you before anything that changes, '
-              'deletes or costs something.',
+              'Connect your own tools to ARO with an MCP server address (for example Notion, Linear, Sentry or a database), '
+              'or a web API from its OpenAPI description or GraphQL endpoint. You choose which of its tools ARO may use. '
+              'ARO asks you before anything that changes, deletes or costs something.',
               style: TextStyle(color: AppColors.textSecondary, height: 1.4),
             ),
             const SizedBox(height: 6),
@@ -189,6 +197,17 @@ class _ConnectedToolsScreenState extends ConsumerState<ConnectedToolsScreen> wit
                 onTap: () => context.push('/code/workspace'),
               ),
             ),
+            if (servers != null && servers.length < ToolServersClient.maxServers)
+              Card(
+                child: ListTile(
+                  key: const ValueKey('connect-api'),
+                  leading: Icon(Icons.api_rounded, color: AppColors.accentText),
+                  title: const Text('Connect a web API'),
+                  subtitle: Text('From its OpenAPI description or GraphQL endpoint', style: TextStyle(color: AppColors.textMuted, fontSize: 12)),
+                  trailing: Icon(Icons.chevron_right_rounded, color: AppColors.textMuted),
+                  onTap: _addApi,
+                ),
+              ),
             if (_moveNote != null)
               Padding(padding: const EdgeInsets.only(top: 12), child: Text(_moveNote!, style: TextStyle(color: AppColors.textSecondary))),
             const SizedBox(height: 16),
@@ -205,11 +224,13 @@ class _ConnectedToolsScreenState extends ConsumerState<ConnectedToolsScreen> wit
                 Card(
                   color: AppColors.surface,
                   child: ListTile(
-                    leading: Icon(Icons.extension_outlined, color: AppColors.accentText),
+                    leading: Icon(s.isApi ? Icons.api_rounded : Icons.extension_outlined, color: AppColors.accentText),
                     title: Text(s.name),
                     subtitle: Text(
                       [
                         s.host,
+                        if (s.isApi)
+                          '${s.apiWay == 'graphql' ? 'GraphQL' : 'API'}${s.apiOps != null ? ', ${s.apiOps} operation${s.apiOps == 1 ? '' : 's'}' : ''}',
                         if (s.signedIn) 'signed in' else if (s.auth == 'header') 'key saved',
                         if (s.needsSignIn) 'sign in again' else if (s.lastError != null) 'needs attention',
                       ].join('  ·  '),
@@ -224,7 +245,7 @@ class _ConnectedToolsScreenState extends ConsumerState<ConnectedToolsScreen> wit
                 padding: const EdgeInsets.only(top: 8),
                 child: Row(children: [
                   Expanded(
-                      child: Text('Finish signing in in your browser. The server shows up here when you come back.',
+                      child: Text('Finish signing in in your browser. ARO can use it once you come back.',
                           style: TextStyle(color: AppColors.textSecondary))),
                   TextButton(onPressed: () => _load(), child: const Text('Refresh')),
                 ]),
@@ -254,7 +275,8 @@ class _ConnectedToolsScreenState extends ConsumerState<ConnectedToolsScreen> wit
             if (servers != null && servers.length >= ToolServersClient.maxServers)
               Padding(
                 padding: const EdgeInsets.only(top: 8),
-                child: Text('You can connect up to ${ToolServersClient.maxServers} tool servers.', style: TextStyle(color: AppColors.textMuted)),
+                child: Text('You can connect up to ${ToolServersClient.maxServers} tool servers and APIs.',
+                    style: TextStyle(color: AppColors.textMuted)),
               ),
           ],
         ),
@@ -296,6 +318,11 @@ class ToolOpTile extends StatelessWidget {
               ),
               Switch(value: op.enabled, onChanged: (v) => onChanged(op.copyWith(enabled: v))),
             ]),
+            if (op.call case final call?)
+              Padding(
+                padding: const EdgeInsets.only(right: 8, bottom: 2),
+                child: Text(call, style: TextStyle(color: AppColors.textSecondary, fontSize: 12, fontFamily: 'monospace')),
+              ),
             if (op.description.isNotEmpty)
               Padding(
                   padding: const EdgeInsets.only(right: 8), child: Text(op.description, maxLines: 4, overflow: TextOverflow.ellipsis, style: muted)),
@@ -558,7 +585,7 @@ class _ToolServerScreenState extends ConsumerState<ToolServerScreen> {
     setState(() => (_busy = true, _error = null));
     try {
       final out = await _client.tools(_server.id);
-      if (mounted) setState(() => (_server = out.server, _tools = out.tools, _serverError = out.error, _dirty = false));
+      if (mounted) setState(() => (_server = out.server.withApiFrom(_server), _tools = out.tools, _serverError = out.error, _dirty = false));
     } catch (e) {
       if (mounted) setState(() => _error = _message(e));
     } finally {
@@ -584,6 +611,12 @@ class _ToolServerScreenState extends ConsumerState<ToolServerScreen> {
     } finally {
       if (mounted) setState(() => _busy = false);
     }
+  }
+
+  /// APIs: pick other operations from the description.
+  Future<void> _changeOps() async {
+    final out = await Navigator.of(context).push<CatalogConnect>(MaterialPageRoute(builder: (_) => AddApiScreen(existing: _server)));
+    if (out != null && out != CatalogConnect.cancelled && mounted) await _refresh();
   }
 
   Future<void> _remove() async {
@@ -621,7 +654,12 @@ class _ToolServerScreenState extends ConsumerState<ToolServerScreen> {
       body: ListView(
         padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
         children: [
-          Text([_server.host, if (_server.signedIn) 'signed in' else if (_server.auth == 'header') 'key saved'].join('  ·  '),
+          Text(
+              [
+                _server.host,
+                if (_server.isApi) _server.apiWay == 'graphql' ? 'GraphQL API' : 'web API',
+                if (_server.signedIn) 'signed in' else if (_server.auth == 'header') 'key saved',
+              ].join('  ·  '),
               style: TextStyle(color: AppColors.textMuted)),
           if (_server.needsSignIn || (_server.signedIn && (_serverError ?? '').contains('sign')))
             Padding(
@@ -637,7 +675,9 @@ class _ToolServerScreenState extends ConsumerState<ToolServerScreen> {
                     FilledButton.icon(
                       icon: const Icon(Icons.login_rounded),
                       label: const Text('Sign in again'),
-                      onPressed: _busy ? null : () => startToolSignIn(context, ref, () => _client.signIn(id: _server.id)),
+                      onPressed: _busy
+                          ? null
+                          : () => startToolSignIn(context, ref, () => _server.isApi ? _client.apiSignIn(_server.id) : _client.signIn(id: _server.id)),
                     ),
                   ]),
                 ),
@@ -657,7 +697,18 @@ class _ToolServerScreenState extends ConsumerState<ToolServerScreen> {
           if (tools == null && _error == null)
             const Center(child: Padding(padding: EdgeInsets.all(24), child: CircularProgressIndicator()))
           else if (tools != null) ...[
-            if (tools.isEmpty) Text('This server has no tools.', style: TextStyle(color: AppColors.textMuted)),
+            if (_server.isApi)
+              Align(
+                alignment: Alignment.centerLeft,
+                child: OutlinedButton.icon(
+                  key: const ValueKey('change-ops'),
+                  icon: const Icon(Icons.checklist_rounded),
+                  label: const Text('Change operations'),
+                  onPressed: _busy ? null : _changeOps,
+                ),
+              ),
+            if (tools.isEmpty)
+              Text(_server.isApi ? 'No operations picked.' : 'This server has no tools.', style: TextStyle(color: AppColors.textMuted)),
             for (var i = 0; i < tools.length; i++)
               ToolOpTile(op: tools[i], onChanged: (next) => setState(() => (_tools = [...tools]..[i] = next, _dirty = true))),
             const SizedBox(height: 12),

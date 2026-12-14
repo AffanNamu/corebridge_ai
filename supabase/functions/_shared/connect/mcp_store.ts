@@ -11,6 +11,8 @@ import {
 import { isOpClass, type OpClass } from './classes.ts';
 import type { NetDeps } from './net.ts';
 import { serverConfigOf } from './mcp_oauth.ts';
+import { apiClientFactory } from './api_client.ts';
+import type { ApiOp, ApiWay } from './api_spec.ts';
 
 export const MAX_MCP_CONNECTIONS = 10;
 
@@ -39,6 +41,8 @@ export interface OpDefinition {
   exact: boolean;
   hints: { readOnly?: boolean; destructive?: boolean };
   params: string[];
+  /** Web APIs: what it calls, e.g. "GET /pets/{petId}" or "query issues". */
+  call?: string;
 }
 
 /** The user's choice for one tool, bound to the version they looked at. */
@@ -92,16 +96,32 @@ export async function listMcpConnections(db: Db, user: string): Promise<Connecti
   return await listConnections(db, user, 'mcp');
 }
 
+/** Every connection whose tools the user picks: tool servers and web APIs (phase D). */
+export async function listToolConnections(db: Db, user: string): Promise<Connection[]> {
+  const [mcp, api] = await Promise.all([listConnections(db, user, 'mcp'), listConnections(db, user, 'api')]);
+  return [...mcp, ...api];
+}
+
+/** A web API's stored operations. */
+export async function apiOpsOf(db: Db, user: string, id: string): Promise<{ way: ApiWay; ops: ApiOp[] } | null> {
+  const row = await db.rpc<{ way: ApiWay; spec: { ops?: ApiOp[] } } | null>('aro_connector_get', { p_user: user, p_connection: id });
+  return row && Array.isArray(row.spec?.ops) ? { way: row.way, ops: row.spec.ops } : null;
+}
+
 /**
  * The stored servers ready to use, with their address and headers opened (server side only). Signed-in servers get a
  * fresh access token; one whose sign-in ended is left out (and marked "needs sign-in").
  */
 export async function openMcpServers(db: Db, env: Env, user: string, net: NetDeps = {}, only?: string[]): Promise<McpServerConfig[]> {
-  const listed = (await listMcpConnections(db, user)).filter((c) => c.status === 'ok' && (!only || only.includes(c.id))).slice(0, MAX_MCP_CONNECTIONS);
+  const listed = (await listToolConnections(db, user)).filter((c) => c.status === 'ok' && (!only || only.includes(c.id))).slice(0, MAX_MCP_CONNECTIONS);
   const opened = await Promise.all(listed.map(async (c) => {
     const conn = await openConnection(db, env, user, c.id).catch(() => null);
     if (!conn?.credential) return null;
-    return await serverConfigOf(db, env, user, conn, net).catch(() => null);
+    const config = await serverConfigOf(db, env, user, conn, net).catch(() => null);
+    if (!config || conn.kind !== 'api') return config;
+    // A web API: its operations as the user picked them.
+    const api = await apiOpsOf(db, user, conn.id).catch(() => null);
+    return api ? { ...config, api } : null;
   }));
   return opened.filter((c): c is McpServerConfig & { id: string } => !!c?.id);
 }
@@ -110,16 +130,16 @@ export async function openMcpServers(db: Db, env: Env, user: string, net: NetDep
  * Checks a server can be added: no other server with the same name, at most MAX_MCP_CONNECTIONS. Returns the id of the
  * stored server with the same address, if any (it is updated in place).
  */
-export async function checkCanAdd(db: Db, user: string, config: McpServerConfig): Promise<string | null> {
+export async function checkCanAdd(db: Db, user: string, config: McpServerConfig, provider: 'mcp' | 'api' = 'mcp'): Promise<string | null> {
   const accountId = await accountIdOf(config.url);
-  const existing = await listMcpConnections(db, user);
+  const existing = await listToolConnections(db, user);
   // The same address again keeps its connection; a name used by another server would mix up their tools.
-  const sameAddress = await db.rpc<string | null>('aro_connection_find', { p_user: user, p_provider: 'mcp', p_host: new URL(config.url).hostname, p_account_id: accountId });
+  const sameAddress = await db.rpc<string | null>('aro_connection_find', { p_user: user, p_provider: provider, p_host: new URL(config.url).hostname, p_account_id: accountId });
   if (existing.some((c) => c.id !== sameAddress && serverSlug(c.login) === serverSlug(config.name))) {
-    throw new ProviderError(`You already have a tool server called "${config.name}". Pick another name.`, { provider: 'mcp', kind: 'invalid', status: 400 });
+    throw new ProviderError(`You already have a connected tool called "${config.name}". Pick another name.`, { provider, kind: 'invalid', status: 400 });
   }
   if (!sameAddress && existing.length >= MAX_MCP_CONNECTIONS) {
-    throw new ProviderError(`You have ${MAX_MCP_CONNECTIONS} tool servers. Remove one first.`, { provider: 'mcp', kind: 'invalid', status: 400 });
+    throw new ProviderError(`You have ${MAX_MCP_CONNECTIONS} tool servers and APIs connected. Remove one first.`, { provider, kind: 'invalid', status: 400 });
   }
   return sameAddress;
 }
@@ -258,7 +278,9 @@ export async function loadMcp(opts: {
     legacy = [];
   }
   if (!stored.length && !legacy.length && !moveFailed.length) return undefined;
-  const reg = stored.length || legacy.length ? await McpRegistry.connect([...stored, ...legacy], net, { pin: db ? pinWith(db, user) : undefined }) : new McpRegistry();
+  const reg = stored.length || legacy.length
+    ? await McpRegistry.connect([...stored, ...legacy], net, { pin: db ? pinWith(db, user) : undefined, client: apiClientFactory })
+    : new McpRegistry();
   reg.report.push(...moveFailed);
   if (db) await recordHealth(db, user, reg.report, new Set(stored.filter((s) => s.oauth && s.id).map((s) => s.id!)));
   return reg;

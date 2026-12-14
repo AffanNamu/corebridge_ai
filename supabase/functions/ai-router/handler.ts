@@ -75,7 +75,7 @@ import {
 import { isAdmin, overview, refund } from '../_shared/entitlements.ts';
 import type { VerifiedUser } from '../_shared/firebase-auth.ts';
 import { CHAT_MODES, parseChatMode } from '../_shared/chat_modes.ts';
-import { listMcpConnections, loadMcp, reportLine } from '../_shared/connect/mcp_store.ts';
+import { listToolConnections, loadMcp, reportLine } from '../_shared/connect/mcp_store.ts';
 import type { Resolver } from '../_shared/connect/net.ts';
 import { CHAT_READ_NOTE, connectHint, gatherReads, mentionedServers, notConnected, readsBlock, STUDIO_LIMITS } from '../_shared/connect/read_tools.ts';
 import type { CatalogEntry } from '../_shared/connect/catalog.ts';
@@ -378,7 +378,7 @@ export async function handleRequest(req: Request, deps: RouterDeps): Promise<Res
   let toolServers: Connection[] = [];
   let missing: CatalogEntry[] = [];
   if (db && lastUserText.trim()) {
-    const conns = await listMcpConnections(db, user.uid).catch(() => [] as Connection[]);
+    const conns = await listToolConnections(db, user.uid).catch(() => [] as Connection[]);
     toolServers = mentionedServers(lastUserText, conns, STUDIO_LIMITS.chat.servers);
     missing = notConnected(lastUserText, conns);
   }

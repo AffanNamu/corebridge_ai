@@ -44,6 +44,19 @@
 //                                                the tools the user approved.
 //   catalog                                    → { catalog }  tool servers whose addresses ARO has checked
 //
+// Web APIs (OpenAPI or GraphQL, docs/ARO_CONNECT.md phase D): kept like tool servers, kind 'api'.
+//   list { kind: 'api' }                       → { connections, apis: [{ id, way, title, source_url, ops, auth }] }
+//   api_import { source: { kind: 'openapi', url | text } | { kind: 'graphql', endpoint, text? }, auth? }
+//                                              → { way, title, servers, auth, ops: [{ op, def_hash, cls, proposed,
+//                                                definition }], total, warnings, max_ops, redirect_uri }  nothing saved
+//   api_import { id, text? }                   → the same for a stored API, its operations marked (to change them)
+//   api_add { name, source, base_url, auth: { type, in?, name?, value?, username?, password?, scheme?, client_id?,
+//             client_secret? }, ops }          → { connection, ops, stale, signIn? }  ops: the user's ticks (at most 64);
+//                                                with OAuth, signIn.url is opened in a browser
+//   api_add { id, source?, auth?, ops }        → changes a stored API's operations (and sign-in, when given)
+//   api_sign_in { id }                         → { url, expiresInSeconds, signInHost }  sign in again (OAuth APIs)
+//   mcp_tools / test { id } on an API          → reads its description again; changed operations wait for review
+//
 // GET (opened by sign-in servers and browsers):
 //   /aro-connect/mcp/callback?code&state[&iss]  finishes a tool server sign-in (plain text page)
 //   /aro-connect/oauth/client                  ARO's OAuth client metadata document (its client_id is this address)
@@ -57,6 +70,7 @@ import {
 } from '../_shared/connect/mcp_store.ts';
 import { McpAuthError, McpError, parseMcpServer, serverSecrets } from '../_shared/mcp.ts';
 import { clientDocument, finishSignIn, revokeSignIn, SignInEnded, startSignIn } from '../_shared/connect/mcp_oauth.ts';
+import { apiSignIn, importApi, importOut, listApiInfo, parseSource, refreshApi, reimportApi, saveApi } from '../_shared/connect/api_store.ts';
 import { catalogEntry, CATALOG } from '../_shared/connect/catalog.ts';
 import {
   accountFor, hostProblem, isConnectionId, listConnections, openConnection, resolvesPublic, saveConnection, serviceAccountFor, sourceFor,
@@ -151,6 +165,10 @@ export async function handleRequest(req: Request, deps: ConnectDeps): Promise<Re
     switch (body?.action) {
       case 'list': {
         if (body.kind === 'mcp') return jsonResponse({ connections: await listMcpConnections(db, uid) });
+        if (body.kind === 'api') {
+          const [connections, apis] = await Promise.all([listConnections(db, uid, 'api'), listApiInfo(db, uid)]);
+          return jsonResponse({ connections, apis });
+        }
         const kind = body.kind === 'source' || body.kind === 'deploy' || body.kind === 'service' ? body.kind : undefined;
         return jsonResponse({ connections: await listConnections(db, uid, kind) });
       }
@@ -208,7 +226,47 @@ export async function handleRequest(req: Request, deps: ConnectDeps): Promise<Re
 
       case 'mcp_tools': {
         if (!isConnectionId(body.id)) return errorResponse('Invalid id.', 400);
+        const conn = await open(body.id);
+        if (conn?.kind === 'api') return jsonResponse(await refreshApi(db, env, uid, conn, net));
         return jsonResponse(await refreshMcpServer(db, env, uid, body.id, net));
+      }
+
+      case 'api_import': {
+        if (body.id !== undefined) {
+          if (!isConnectionId(body.id)) return errorResponse('Invalid id.', 400);
+          const text = typeof body.text === 'string' && body.text.trim() ? body.text : undefined;
+          return jsonResponse(await reimportApi(db, env, uid, body.id, text, net));
+        }
+        const src = parseSource(body.source);
+        if (typeof src === 'string') return errorResponse(src, 400);
+        // A GraphQL endpoint may want the sign-in before it shows its schema: only a token or key header is used here.
+        const headers: Record<string, string> = {};
+        const a = body.auth;
+        if (a?.type === 'bearer' && typeof a.value === 'string' && a.value.trim() && !/[\r\n]/.test(a.value)) headers.Authorization = `Bearer ${a.value.trim()}`;
+        if (a?.type === 'api_key' && a.in !== 'query' && typeof a.name === 'string' && /^[A-Za-z0-9_.-]{1,64}$/.test(a.name) && typeof a.value === 'string' && a.value.trim() && !/[\r\n]/.test(a.value)) {
+          headers[a.name] = a.value.trim();
+        }
+        secrets = Object.values(headers);
+        return jsonResponse(importOut(await importApi(src, net, headers), env));
+      }
+
+      case 'api_add': {
+        const choices = parseChoices(body.ops);
+        if (typeof choices === 'string') return errorResponse(choices, 400);
+        const a = body.auth ?? {};
+        secrets = [a.value, a.password, a.client_secret].filter((v): v is string => typeof v === 'string' && v.length >= 4);
+        const out = await saveApi(db, env, uid, { id: body.id, name: body.name, source: body.source, base_url: body.base_url, auth: body.auth, ops: body.ops }, choices, net);
+        await audit(body.id ? 'connection.api_changed' : 'connection.api_added', `api:${out.connection.host}`, {
+          ops: out.ops.length, auth: out.connection.auth, way: body.source?.kind ?? null,
+        });
+        return jsonResponse(out);
+      }
+
+      case 'api_sign_in': {
+        if (!isConnectionId(body.id)) return errorResponse('Invalid id.', 400);
+        const out = await apiSignIn(db, env, uid, body.id, net);
+        await audit('connection.sign_in_started', `api:${body.id}`, {});
+        return jsonResponse(out);
       }
 
       case 'mcp_review': {
@@ -286,6 +344,7 @@ export async function handleRequest(req: Request, deps: ConnectDeps): Promise<Re
         if (!conn) return errorResponse('Connection not found.', 404);
         secret = conn.credential;
         if (conn.kind === 'mcp') return jsonResponse(await refreshMcpServer(db, env, uid, conn.id, net));
+        if (conn.kind === 'api') return jsonResponse(await refreshApi(db, env, uid, conn, net));
         try {
           const viewer = conn.kind === 'service'
             ? await serviceAccountFor(conn.provider, conn.credential, fetchImpl).viewer()
@@ -511,6 +570,13 @@ async function mcpCallback(url: URL, deps: ConnectDeps, env: (name: string) => s
   if (!db) return page("Connections aren't set up on the server yet.", 503);
   try {
     const done = await finishSignIn(db, env, url.searchParams, { fetchImpl, resolve: deps.resolveDns });
+    if (done.api) {
+      return page(`
+Signed in to ${done.name}. ARO can now use the ${done.tools} operation${done.tools === 1 ? '' : 's'} you picked.
+
+Go back to ARO. You can close this page.
+`);
+    }
     return page(`
 Signed in to ${done.name}. ARO found ${done.tools} tool${done.tools === 1 ? '' : 's'}.
 

@@ -233,29 +233,72 @@ export async function discoverAuthServer(issuer: string, net: NetDeps): Promise<
     if (typeof m.issuer !== 'string' || noSlash(m.issuer) !== noSlash(issuer)) {
       throw new OAuthError("The sign-in server's details don't match its address, so ARO won't use it.", 'discovery');
     }
-    const authorizationEndpoint = httpsUrl(m.authorization_endpoint);
-    const tokenEndpoint = httpsUrl(m.token_endpoint);
-    if (!authorizationEndpoint || !tokenEndpoint) throw new OAuthError("The sign-in server's details are incomplete.", 'discovery');
-    const methods = Array.isArray(m.code_challenge_methods_supported) ? m.code_challenge_methods_supported : [];
-    if (!methods.includes('S256')) {
-      throw new OAuthError("The sign-in server doesn't support PKCE (S256), which ARO requires to sign in safely.", 'unsupported');
-    }
-    if (Array.isArray(m.response_types_supported) && !m.response_types_supported.includes('code')) {
-      throw new OAuthError("The sign-in server doesn't support the sign-in flow ARO uses.", 'unsupported');
-    }
-    return {
-      issuer: m.issuer,
-      authorizationEndpoint,
-      tokenEndpoint,
-      registrationEndpoint: httpsUrl(m.registration_endpoint) ?? undefined,
-      revocationEndpoint: httpsUrl(m.revocation_endpoint) ?? undefined,
-      cimd: m.client_id_metadata_document_supported === true,
-      issParameter: m.authorization_response_iss_parameter_supported === true,
-      // RFC 8414: client_secret_basic when not listed.
-      authMethods: Array.isArray(m.token_endpoint_auth_methods_supported) ? m.token_endpoint_auth_methods_supported.filter((x: unknown) => typeof x === 'string') : ['client_secret_basic'],
-    };
+    return authServerFrom(m);
   }
   throw new OAuthError("Couldn't find the sign-in server's details.", 'discovery');
+}
+
+/** A sign-in server's metadata, checked: https endpoints, PKCE with S256 and the code flow. */
+// deno-lint-ignore no-explicit-any
+function authServerFrom(m: any): AuthServer {
+  const authorizationEndpoint = httpsUrl(m.authorization_endpoint);
+  const tokenEndpoint = httpsUrl(m.token_endpoint);
+  if (!authorizationEndpoint || !tokenEndpoint) throw new OAuthError("The sign-in server's details are incomplete.", 'discovery');
+  const methods = Array.isArray(m.code_challenge_methods_supported) ? m.code_challenge_methods_supported : [];
+  if (!methods.includes('S256')) {
+    throw new OAuthError("The sign-in server doesn't support PKCE (S256), which ARO requires to sign in safely.", 'unsupported');
+  }
+  if (Array.isArray(m.response_types_supported) && !m.response_types_supported.includes('code')) {
+    throw new OAuthError("The sign-in server doesn't support the sign-in flow ARO uses.", 'unsupported');
+  }
+  return {
+    issuer: m.issuer,
+    authorizationEndpoint,
+    tokenEndpoint,
+    registrationEndpoint: httpsUrl(m.registration_endpoint) ?? undefined,
+    revocationEndpoint: httpsUrl(m.revocation_endpoint) ?? undefined,
+    cimd: m.client_id_metadata_document_supported === true,
+    issParameter: m.authorization_response_iss_parameter_supported === true,
+    // RFC 8414: client_secret_basic when not listed.
+    authMethods: Array.isArray(m.token_endpoint_auth_methods_supported) ? m.token_endpoint_auth_methods_supported.filter((x: unknown) => typeof x === 'string') : ['client_secret_basic'],
+  };
+}
+
+/**
+ * The sign-in server of a web API (phase D), from what its description says: a metadata address (OpenAPI 3.2
+ * oauth2MetadataUrl, or OpenID Connect discovery), else the sign-in and token addresses it lists. Those are checked
+ * against the server's own metadata when it publishes some; otherwise they are used as given (the user approved them).
+ */
+export async function apiAuthServer(
+  o: { metadataUrl?: string; authorizationUrl?: string; tokenUrl?: string }, net: NetDeps,
+): Promise<AuthServer> {
+  if (o.metadataUrl) {
+    const url = httpsUrl(o.metadataUrl);
+    if (!url) throw new OAuthError("The API's sign-in details address isn't usable.", 'discovery');
+    const got = await getJson(url, net);
+    const m = got.json;
+    if (got.status !== 200 || !m || typeof m !== 'object' || typeof m.issuer !== 'string') {
+      throw new OAuthError("Couldn't read the API's sign-in details.", 'discovery');
+    }
+    // The details must be about a sign-in server on the address they were published at.
+    const iss = httpsUrl(m.issuer);
+    if (!iss || new URL(iss).origin !== new URL(url).origin) {
+      throw new OAuthError("The API's sign-in details name a different server, so ARO won't use them.", 'discovery');
+    }
+    return authServerFrom(m);
+  }
+  const authorizationEndpoint = httpsUrl(o.authorizationUrl);
+  const tokenEndpoint = httpsUrl(o.tokenUrl);
+  if (!authorizationEndpoint || !tokenEndpoint) throw new OAuthError("The API's description doesn't say where to sign in.", 'discovery');
+  const origin = new URL(authorizationEndpoint).origin;
+  try {
+    const found = await discoverAuthServer(origin, net);
+    if (found.authorizationEndpoint === authorizationEndpoint && found.tokenEndpoint === tokenEndpoint) return found;
+  } catch { /* no published metadata: use the description's addresses */ }
+  return {
+    issuer: origin, authorizationEndpoint, tokenEndpoint, cimd: false, issParameter: false,
+    authMethods: ['client_secret_basic', 'client_secret_post'],
+  };
 }
 
 // ------------------------------------------------------------------ ARO's client
@@ -310,7 +353,8 @@ export function authorizeUrl(
   url.searchParams.set('state', p.state);
   url.searchParams.set('code_challenge', p.challenge);
   url.searchParams.set('code_challenge_method', 'S256');
-  url.searchParams.set('resource', p.resource);
+  // Web APIs (phase D) have no resource indicator: an empty one is left out.
+  if (p.resource) url.searchParams.set('resource', p.resource);
   if (p.scope) url.searchParams.set('scope', p.scope);
   return url.toString();
 }
@@ -352,7 +396,7 @@ export function exchangeCode(
   tokenEndpoint: string, client: OAuthClient, p: { code: string; verifier: string; redirectUri: string; resource: string }, net: NetDeps,
 ): Promise<Tokens> {
   return tokenRequest(tokenEndpoint, client, {
-    grant_type: 'authorization_code', code: p.code, code_verifier: p.verifier, redirect_uri: p.redirectUri, resource: p.resource,
+    grant_type: 'authorization_code', code: p.code, code_verifier: p.verifier, redirect_uri: p.redirectUri, ...(p.resource ? { resource: p.resource } : {}),
   }, net);
 }
 
@@ -360,7 +404,7 @@ export async function refreshTokens(
   tokenEndpoint: string, client: OAuthClient, p: { refresh: string; resource: string; scope?: string }, net: NetDeps,
 ): Promise<Tokens> {
   const next = await tokenRequest(tokenEndpoint, client, {
-    grant_type: 'refresh_token', refresh_token: p.refresh, resource: p.resource, ...(p.scope ? { scope: p.scope } : {}),
+    grant_type: 'refresh_token', refresh_token: p.refresh, ...(p.resource ? { resource: p.resource } : {}), ...(p.scope ? { scope: p.scope } : {}),
   }, net);
   // A server that doesn't rotate refresh tokens keeps the old one valid.
   return next.refresh ? next : { ...next, refresh: p.refresh };

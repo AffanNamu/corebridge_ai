@@ -20,9 +20,10 @@ import { cleanText } from './firewall.ts';
 import { accountIdOf, checkCanAdd, pinWith } from './mcp_store.ts';
 import type { NetDeps } from './net.ts';
 import {
-  type AuthServer, authorizeUrl, discoverAuthServer, discoverResource, exchangeCode, type OAuthClient, OAuthError, pkce, randomToken,
-  refreshTokens, registerClient, revokeToken, scopeList, sha256Hex, type Tokens,
+  apiAuthServer, type AuthServer, authorizeUrl, discoverAuthServer, discoverResource, exchangeCode, type OAuthClient, OAuthError, pkce,
+  randomToken, refreshTokens, registerClient, revokeToken, scopeList, sha256Hex, type Tokens,
 } from './oauth.ts';
+import type { AuthOption } from './api_spec.ts';
 
 type Env = (name: string) => string | undefined;
 
@@ -59,6 +60,15 @@ interface StoredSignIn {
   expires_at?: number;
 }
 
+/** The user's own app at an API's sign-in server (phase D), kept sealed with the connection. */
+export interface AppClient {
+  client_id: string;
+  client_secret?: string;
+  auth_method: 'none' | 'client_secret_basic' | 'client_secret_post';
+}
+
+const appOAuthClient = (a: AppClient): OAuthClient => ({ clientId: a.client_id, secret: a.client_secret, authMethod: a.auth_method, method: 'preregistered' });
+
 /** What a sign-in in progress keeps, sealed with its state. */
 interface Pending {
   name: string;
@@ -71,6 +81,9 @@ interface Pending {
   scope?: string;
   verifier: string;
   redirect: string;
+  /** Signing in to a web API (phase D): the stored connection, and the user's own app if they gave one. */
+  api_id?: string;
+  app?: AppClient;
 }
 
 const clientContext = (issuer: string, redirect: string) => `oauth-client:${issuer} ${redirect}`;
@@ -179,7 +192,7 @@ export class SignInEnded extends Error {}
 /** Finishes a sign-in from the callback's query. Throws SignInEnded with a message for the page. */
 export async function finishSignIn(
   db: Db, env: Env, params: URLSearchParams, net: NetDeps,
-): Promise<{ user: string; name: string; connection: Connection; tools: number }> {
+): Promise<{ user: string; name: string; connection: Connection; tools: number; api?: boolean }> {
   const state = params.get('state') ?? '';
   const taken = state ? await db.rpc<{ user_id: string; detail: string | null } | null>('aro_oauth_state_take_detail', { p_state: state, p_provider: SIGN_IN_PROVIDER }) : null;
   if (!taken?.detail) throw new SignInEnded('This sign-in link has expired or was already used. In ARO, start the sign-in again.');
@@ -203,16 +216,17 @@ export async function finishSignIn(
   const code = params.get('code') ?? '';
   if (!/^[\x21-\x7e]{1,2000}$/.test(code)) throw new SignInEnded('The sign-in server sent no sign-in code. In ARO, start the sign-in again.');
 
-  const client = await storedClient(db, env, p.issuer);
+  const client = p.app ? appOAuthClient(p.app) : await storedClient(db, env, p.issuer);
   if (!client) throw new SignInEnded('ARO lost its registration with the sign-in server. In ARO, start the sign-in again.');
   let tokens: Tokens;
   try {
     tokens = await exchangeCode(p.token_endpoint, client, { code, verifier: p.verifier, redirectUri: p.redirect, resource: p.resource }, net);
   } catch (err) {
-    if (err instanceof OAuthError && err.kind === 'invalid_client') await db.rpc('aro_oauth_client_forget', { p_issuer: p.issuer, p_redirect: p.redirect }).catch(() => {});
+    if (err instanceof OAuthError && err.kind === 'invalid_client' && !p.app) await db.rpc('aro_oauth_client_forget', { p_issuer: p.issuer, p_redirect: p.redirect }).catch(() => {});
     throw new SignInEnded(`Signing in to ${p.name} didn't work: ${err instanceof OAuthError ? err.message : 'the sign-in server didn\'t answer'}. In ARO, try again.`);
   }
 
+  if (p.api_id) return await finishApiSignIn(db, env, user, p, tokens);
   const config: McpServerConfig = { name: p.name, url: p.url, headers: { Authorization: `Bearer ${tokens.access}` } };
   try {
     await checkCanAdd(db, user, config);
@@ -245,7 +259,16 @@ export async function finishSignIn(
 
 // ------------------------------------------------------------------ use
 
-function parseStored(credential: string): { url: string; headers: Record<string, string>; oauth?: StoredSignIn } | null {
+interface StoredCredential {
+  url: string;
+  headers: Record<string, string>;
+  /** Web APIs: a key in the query string. */
+  query?: Record<string, string>;
+  oauth?: StoredSignIn;
+  app?: AppClient;
+}
+
+function parseStored(credential: string): StoredCredential | null {
   try {
     const c = JSON.parse(credential);
     return c && typeof c.url === 'string' ? c : null;
@@ -269,14 +292,17 @@ export async function serverConfigOf(
 ): Promise<McpServerConfig | null> {
   const c = parseStored(conn.credential);
   if (!c) return null;
+  const query = c.query && typeof c.query === 'object' ? Object.fromEntries(Object.entries(c.query).filter(([k, v]) => /^[A-Za-z0-9_.-]{1,64}$/.test(k) && typeof v === 'string')) : {};
+  const extras = Object.keys(query).length ? { query } : {};
   if (!c.oauth) {
+    if (conn.kind === 'api' && conn.auth === 'oauth') return null; // not signed in yet
     const parsed = parseMcpServer({ name: conn.login, url: c.url, headers: c.headers });
-    return typeof parsed === 'string' ? null : { ...parsed, id: conn.id };
+    return typeof parsed === 'string' ? null : { ...parsed, ...extras, id: conn.id };
   }
   const s = c.oauth;
   const ready = (access: string): McpServerConfig | null => {
     const parsed = parseMcpServer({ name: conn.login, url: c.url, headers: { Authorization: `Bearer ${access}` } });
-    return typeof parsed === 'string' ? null : { ...parsed, id: conn.id, oauth: true };
+    return typeof parsed === 'string' ? null : { ...parsed, ...extras, id: conn.id, oauth: true };
   };
   if (!s.expires_at || s.expires_at - EARLY_MS > now) return ready(s.access);
   if (!s.refresh) return s.expires_at > now ? ready(s.access) : markSignInEnded(db, user, conn.id, 'The sign-in has ended. Sign in again.');
@@ -289,7 +315,7 @@ export async function serverConfigOf(
     return again ? serverConfigOf(db, env, user, again, net, Date.now(), true) : null;
   }
   try {
-    const client = await storedClient(db, env, s.issuer);
+    const client = c.app ? appOAuthClient(c.app) : await storedClient(db, env, s.issuer);
     if (!client) throw new OAuthError("ARO's registration with the sign-in server ended.", 'invalid_client');
     const t = await refreshTokens(s.token_endpoint, client, { refresh: s.refresh, resource: s.resource, scope: s.scope }, net);
     const next: StoredSignIn = { ...s, access: t.access, refresh: t.refresh, ...(t.expiresAt ? { expires_at: t.expiresAt } : { expires_at: undefined }) };
@@ -307,12 +333,85 @@ export async function serverConfigOf(
 /** Before a signed-in server is removed: asks its sign-in server to forget ARO's tokens. Best effort. */
 export async function revokeSignIn(db: Db, env: Env, user: string, id: string, net: NetDeps): Promise<boolean> {
   const conn = await openConnection(db, env, user, id).catch(() => null);
-  if (!conn || conn.provider !== 'mcp' || conn.auth !== 'oauth') return false;
-  const s = parseStored(conn.credential)?.oauth;
+  if (!conn || (conn.provider !== 'mcp' && conn.provider !== 'api') || conn.auth !== 'oauth') return false;
+  const stored = parseStored(conn.credential);
+  const s = stored?.oauth;
   if (!s?.revocation_endpoint) return false;
-  const client = await storedClient(db, env, s.issuer);
+  const client = stored?.app ? appOAuthClient(stored.app) : await storedClient(db, env, s.issuer);
   if (!client) return false;
   return s.refresh
     ? await revokeToken(s.revocation_endpoint, client, s.refresh, 'refresh_token', net)
     : await revokeToken(s.revocation_endpoint, client, s.access, 'access_token', net);
+}
+
+// ------------------------------------------------------------------ web APIs (phase D)
+
+/**
+ * Starts signing in to a stored web API whose description offers OAuth. ARO's own client is used where the sign-in
+ * server accepts it (metadata document or registration); otherwise the user's own app (client ID, and secret if it has
+ * one) that they entered when connecting the API. No resource indicator: web APIs don't use one.
+ */
+export async function startApiSignIn(
+  db: Db, env: Env, user: string, conn: Connection & { credential: string }, auth: AuthOption, net: NetDeps,
+): Promise<{ url: string; expiresInSeconds: number; signInHost: string }> {
+  const c = parseStored(conn.credential);
+  if (!c || auth.type !== 'oauth2' || !auth.oauth) throw new ProviderError("This API doesn't sign in with OAuth.", { provider: 'api', kind: 'invalid', status: 400 });
+  try {
+    const as = await apiAuthServer(auth.oauth, net);
+    let app = c.app;
+    if (app && app.client_secret && app.auth_method === 'client_secret_basic' && !as.authMethods.includes('client_secret_basic') && as.authMethods.includes('client_secret_post')) {
+      app = { ...app, auth_method: 'client_secret_post' };
+    }
+    let client: OAuthClient;
+    if (app) client = appOAuthClient(app);
+    else {
+      try {
+        client = await clientFor(db, env, as, net);
+      } catch (err) {
+        if (err instanceof OAuthError && err.kind === 'unsupported') {
+          throw new OAuthError(`${new URL(as.authorizationEndpoint).host} needs an app registered with them. Register one, then connect the API again with its client ID (and secret), using ARO's return address ${redirectUri(env)}.`, 'unsupported');
+        }
+        throw err;
+      }
+    }
+    const scope = scopeList(auth.oauth.scopes.map((x) => x.name)).join(' ') || undefined;
+    const { verifier, challenge } = await pkce();
+    const state = randomToken(32);
+    const pending: Pending = {
+      name: conn.login, url: c.url, issuer: as.issuer, token_endpoint: as.tokenEndpoint, iss_param: as.issParameter, resource: '', verifier,
+      redirect: redirectUri(env), api_id: conn.id, ...(app ? { app } : {}),
+      ...(as.revocationEndpoint ? { revocation_endpoint: as.revocationEndpoint } : {}), ...(scope ? { scope } : {}),
+    };
+    const key = await secretKey(env);
+    if (!key) throw new ProviderError("Connections aren't set up on the server yet.", { provider: 'api', kind: 'unavailable', status: 503 });
+    const sealed = await seal(key, JSON.stringify(pending), stateContext(await sha256Hex(state)));
+    const ok = await db.rpc<boolean>('aro_oauth_state_put', { p_user: user, p_provider: SIGN_IN_PROVIDER, p_state: state, p_detail: sealed });
+    if (!ok) throw new ProviderError("Couldn't start the sign-in. Try again.", { provider: 'api', kind: 'unavailable', status: 503 });
+    const url = authorizeUrl(as, client, { redirectUri: pending.redirect, state, challenge, resource: '', scope });
+    return { url, expiresInSeconds: 900, signInHost: new URL(as.authorizationEndpoint).host };
+  } catch (err) {
+    if (err instanceof OAuthError) {
+      throw new ProviderError(err.message, { provider: 'api', kind: err.kind === 'unsupported' ? 'unsupported' : 'unavailable', status: err.kind === 'unsupported' ? 501 : 502 });
+    }
+    throw err;
+  }
+}
+
+/** The browser came back for a web API: the tokens are sealed into the stored connection, which is ready again. */
+async function finishApiSignIn(db: Db, env: Env, user: string, p: Pending, tokens: Tokens) {
+  const conn = await openConnection(db, env, user, p.api_id!).catch(() => null);
+  const c = conn ? parseStored(conn.credential) : null;
+  if (!conn || conn.kind !== 'api' || !c || c.url !== p.url) throw new SignInEnded('That API is no longer connected in ARO. Connect it again.');
+  const stored: StoredSignIn = {
+    issuer: p.issuer, token_endpoint: p.token_endpoint, resource: '', access: tokens.access,
+    ...(p.revocation_endpoint ? { revocation_endpoint: p.revocation_endpoint } : {}),
+    ...(tokens.scope ?? p.scope ? { scope: tokens.scope ?? p.scope } : {}),
+    ...(tokens.refresh ? { refresh: tokens.refresh } : {}), ...(tokens.expiresAt ? { expires_at: tokens.expiresAt } : {}),
+  };
+  const next: StoredCredential = { url: c.url, headers: {}, oauth: stored, ...(p.app ? { app: p.app } : {}) };
+  await resealConnection(db, env, user, conn.id, JSON.stringify(next));
+  await db.rpc('aro_connection_checked', { p_user: user, p_id: conn.id, p_error: null }).catch(() => {});
+  const ops = await db.rpc<unknown[]>('aro_connector_ops_list', { p_user: user, p_connection: conn.id }).catch(() => []);
+  const { credential: _secret, ...plain } = conn;
+  return { user, name: p.name, connection: { ...plain, status: 'ok' as const }, tools: Array.isArray(ops) ? ops.length : 0, api: true };
 }

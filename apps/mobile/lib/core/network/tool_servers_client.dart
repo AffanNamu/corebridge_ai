@@ -11,9 +11,65 @@ class ToolServersClient {
 
   static const maxServers = 10;
 
-  Future<List<ToolServer>> list() async => ((await connect.call('list', {'kind': 'mcp'}))['connections'] as List? ?? const [])
-      .map((c) => ToolServer.fromMap(Map<String, dynamic>.from(c as Map)))
-      .toList();
+  /// Tool servers and web APIs.
+  Future<List<ToolServer>> list() async {
+    final results = await Future.wait([
+      connect.call('list', {'kind': 'mcp'}),
+      connect.call('list', {'kind': 'api'})
+    ]);
+    final apis = {
+      for (final a in results[1]['apis'] as List? ?? const []) (a as Map)['id'] as String: Map<String, dynamic>.from(a),
+    };
+    return [
+      for (final out in results)
+        for (final c in out['connections'] as List? ?? const []) ToolServer.fromMap(Map<String, dynamic>.from(c as Map), api: apis[(c)['id']]),
+    ];
+  }
+
+  /// Reads an API's description (OpenAPI address or file, or a GraphQL endpoint with an optional schema file). Nothing
+  /// is saved. `auth`: a token or key for GraphQL endpoints that only show their schema to signed-in callers.
+  Future<ApiImport> importApi(Map<String, dynamic> source, {Map<String, dynamic>? auth}) async =>
+      ApiImport.fromMap(await connect.call('api_import', {'source': source, if (auth != null) 'auth': auth}));
+
+  /// The description again for a connected API, with its operations ticked (to change them).
+  Future<ApiImport> importStoredApi(String id, {String? text}) async =>
+      ApiImport.fromMap(await connect.call('api_import', {'id': id, if (text != null) 'text': text}));
+
+  /// Connects an API (or, with `id`, changes a connected one). For OAuth, `signInUrl` is opened in the browser.
+  Future<({ToolServer server, List<ToolOp> tools, int stale, String? signInUrl, String signInHost})> addApi({
+    String? id,
+    String? name,
+    Map<String, dynamic>? source,
+    String? baseUrl,
+    Map<String, dynamic>? auth,
+    required List<ToolOp> ops,
+  }) async {
+    final out = await connect.call('api_add', {
+      if (id != null) 'id': id,
+      if (name != null) 'name': name,
+      if (source != null) 'source': source,
+      if (baseUrl != null) 'base_url': baseUrl,
+      if (auth != null) 'auth': auth,
+      'ops': [
+        for (final o in ops)
+          if (o.enabled) o.toChoice()
+      ],
+    });
+    final signIn = out['signIn'] as Map?;
+    return (
+      server: ToolServer.fromMap(Map<String, dynamic>.from(out['connection'] as Map)),
+      tools: _ops(out['ops']),
+      stale: (out['stale'] as num?)?.toInt() ?? 0,
+      signInUrl: signIn?['url'] as String?,
+      signInHost: signIn?['signInHost'] as String? ?? '',
+    );
+  }
+
+  /// Signs in again to an API that uses OAuth.
+  Future<({String url, String signInHost})> apiSignIn(String id) async {
+    final out = await connect.call('api_sign_in', {'id': id});
+    return (url: out['url'] as String, signInHost: out['signInHost'] as String? ?? '');
+  }
 
   /// Connects to a server and lists its tools with ARO's proposals. Nothing is saved.
   Future<({String serverName, String protocol, List<ToolOp> tools})> probe(McpServer server) async {

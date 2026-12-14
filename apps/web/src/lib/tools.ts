@@ -1,4 +1,4 @@
-// The user's tool servers (MCP), through aro-connect, like the app (docs/ARO_CONNECT.md). Addresses, keys and sign-ins
+// The user's tool servers (MCP) and web APIs (OpenAPI or GraphQL), through aro-connect, like the app (docs/ARO_CONNECT.md). Addresses, keys and sign-ins
 // are kept encrypted on ARO's server; nothing secret comes back to the browser.
 import { callFn } from './api';
 
@@ -10,6 +10,11 @@ export interface ToolServer {
   auth: string;
   status: string;
   lastError: string | null;
+  /** 'mcp' (a tool server) or 'api' (a web API connected from its description). */
+  kind: string;
+  /** Web APIs: 'openapi' or 'graphql', and how many operations ARO may use. */
+  apiWay?: string;
+  apiOps?: number;
 }
 
 export interface ToolOp {
@@ -28,6 +33,8 @@ export interface ToolOp {
   /** Why its text looks aimed at ARO instead of describing the tool, if it does. */
   flag?: string;
   suggestRead: boolean;
+  /** Web APIs: what it calls, e.g. "GET /pets/{petId}" or "query issues". */
+  call?: string;
 }
 
 export interface CatalogEntry {
@@ -68,7 +75,9 @@ export const hostOf = (url: string) => { try { return new URL(url).host; } catch
 type Raw = Record<string, unknown>;
 const str = (v: unknown, d = '') => (typeof v === 'string' ? v : d);
 
-const serverOf = (m: Raw): ToolServer => ({
+const serverOf = (m: Raw, api?: Raw): ToolServer => ({
+  kind: str(m.kind, 'mcp'),
+  ...(api ? { apiWay: str(api.way, 'openapi'), apiOps: typeof api.ops === 'number' ? api.ops : undefined } : {}),
   id: str(m.id),
   name: str(m.login),
   host: str(m.host),
@@ -85,6 +94,7 @@ const base = (m: Raw, d: Raw) => ({
   reason: str(d.reason),
   flag: typeof d.flag === 'string' ? d.flag : undefined,
   suggestRead: d.suggest_read === true,
+  call: typeof d.call === 'string' ? d.call : undefined,
 });
 
 /** A tool as stored. A new tool the user hasn't decided on yet shows ARO's proposal; it is used only once the user saves. */
@@ -121,8 +131,14 @@ export function requestOf(s: NewServer): Raw {
 
 const ops = (raw: unknown) => ((raw ?? []) as Raw[]).map(storedOp);
 
+/** Tool servers and web APIs. */
 export async function listToolServers(): Promise<ToolServer[]> {
-  return ((await callFn<{ connections: Raw[] }>('aro-connect', 'list', { kind: 'mcp' })).connections ?? []).map(serverOf);
+  const [mcp, api] = await Promise.all([
+    callFn<{ connections: Raw[] }>('aro-connect', 'list', { kind: 'mcp' }),
+    callFn<{ connections: Raw[]; apis?: Raw[] }>('aro-connect', 'list', { kind: 'api' }),
+  ]);
+  const info = new Map((api.apis ?? []).map((a) => [str(a.id), a]));
+  return [...(mcp.connections ?? []).map((c) => serverOf(c)), ...(api.connections ?? []).map((c) => serverOf(c, info.get(str(c.id))))];
 }
 
 /** Connects to a server and lists its tools with ARO's proposals. Nothing is saved. */
@@ -176,5 +192,122 @@ export async function startToolSignIn(start: { server?: NewServer; catalog?: str
     ...(start.id ? { id: start.id } : {}),
     ...(start.readOnly ? { read_only: true } : {}),
   });
+  return { url: out.url, signInHost: out.signInHost ?? '' };
+}
+
+// ---- Web APIs (OpenAPI descriptions and GraphQL endpoints) ----
+
+/** A way to sign in to a web API: from its description, or one the user picks when it says nothing. */
+export interface ApiAuthOption {
+  id: string;
+  /** 'none', 'api_key', 'bearer', 'basic' or 'oauth2'. */
+  type: string;
+  /** api_key: 'header' or 'query', and the key's name. */
+  place?: string;
+  name?: string;
+  description?: string;
+  /** OAuth: the access it asks for. */
+  scopes: string[];
+  /** Why ARO can't use it yet, if it can't. */
+  unsupported?: string;
+}
+
+/** What ARO read from an API's description: nothing is saved until the user picks operations and connects it. */
+export interface ApiImport {
+  way: string;
+  title: string;
+  servers: string[];
+  auth: ApiAuthOption[];
+  ops: ToolOp[];
+  total: number;
+  warnings: string[];
+  maxOps: number;
+  /** The return address to register when the API needs the user's own app for signing in. */
+  redirectUri: string;
+}
+
+/** What the user gives: an OpenAPI description (address or text), or a GraphQL endpoint (and its schema, optionally). */
+export type ApiSource = { kind: 'openapi'; url?: string; text?: string } | { kind: 'graphql'; endpoint: string; text?: string };
+
+/** The sign-in as aro-connect takes it. Secrets are sent once and kept encrypted on ARO's server. */
+export interface ApiAuthInput {
+  type: string;
+  scheme?: string;
+  in?: string;
+  name?: string;
+  value?: string;
+  username?: string;
+  password?: string;
+  client_id?: string;
+  client_secret?: string;
+}
+
+export const authLabel = (a: ApiAuthOption) =>
+  ({
+    none: 'No sign-in',
+    bearer: 'Token',
+    basic: 'User name and password',
+    oauth2: 'Sign in with your account (OAuth)',
+    api_key: `${a.place === 'query' ? 'Key in the address' : 'Key in a header'}${a.name ? ` (${a.name})` : ''}`,
+  })[a.type] ?? a.type;
+
+const authOptionOf = (m: Raw): ApiAuthOption => ({
+  id: str(m.id) || str(m.type, 'none'),
+  type: str(m.type, 'none'),
+  place: typeof m.in === 'string' ? m.in : undefined,
+  name: typeof m.name === 'string' ? m.name : undefined,
+  description: typeof m.description === 'string' ? m.description : undefined,
+  scopes: (((m.oauth as Raw | undefined)?.scopes ?? []) as Raw[]).map((x) => str(x.name)).filter(Boolean),
+  unsupported: typeof m.unsupported === 'string' ? m.unsupported : undefined,
+});
+
+const importOf = (m: Raw): ApiImport => ({
+  way: str(m.way, 'openapi'),
+  title: str(m.title, 'API'),
+  servers: ((m.servers ?? []) as unknown[]).filter((x): x is string => typeof x === 'string'),
+  auth: ((m.auth ?? []) as Raw[]).map(authOptionOf),
+  ops: ((m.ops ?? []) as Raw[]).map(proposedOp),
+  total: typeof m.total === 'number' ? m.total : 0,
+  warnings: ((m.warnings ?? []) as unknown[]).filter((x): x is string => typeof x === 'string'),
+  maxOps: typeof m.max_ops === 'number' ? m.max_ops : 64,
+  redirectUri: str(m.redirect_uri),
+});
+
+/**
+ * Reads an API's description. Nothing is saved. `auth`: a token or key for GraphQL endpoints that only show their schema
+ * to signed-in callers.
+ */
+export async function importApi(source: ApiSource, auth?: ApiAuthInput): Promise<ApiImport> {
+  return importOf(await callFn<Raw>('aro-connect', 'api_import', { source, ...(auth ? { auth } : {}) }));
+}
+
+/** The description again for a connected API, with its operations ticked (to change them). */
+export async function importStoredApi(id: string, text?: string): Promise<ApiImport> {
+  return importOf(await callFn<Raw>('aro-connect', 'api_import', { id, ...(text ? { text } : {}) }));
+}
+
+/** Connects an API (or, with `id`, changes a connected one's operations). For OAuth, `signIn.url` is opened in a tab. */
+export async function addApi(input: { id?: string; name?: string; source?: ApiSource; baseUrl?: string; auth?: ApiAuthInput; ops: ToolOp[] }): Promise<{
+  server: ToolServer; tools: ToolOp[]; stale: number; signIn?: { url: string; signInHost: string };
+}> {
+  const out = await callFn<{ connection: Raw; ops: Raw[]; stale?: number; signIn?: { url: string; signInHost?: string } }>('aro-connect', 'api_add', {
+    ...(input.id ? { id: input.id } : {}),
+    ...(input.name ? { name: input.name } : {}),
+    ...(input.source ? { source: input.source } : {}),
+    ...(input.baseUrl ? { base_url: input.baseUrl } : {}),
+    ...(input.auth ? { auth: input.auth } : {}),
+    ops: input.ops.filter((o) => o.enabled).map(choiceOf),
+  });
+  return {
+    server: serverOf(out.connection),
+    tools: ops(out.ops),
+    stale: out.stale ?? 0,
+    ...(out.signIn ? { signIn: { url: out.signIn.url, signInHost: out.signIn.signInHost ?? '' } } : {}),
+  };
+}
+
+/** Signs in again to an API that uses OAuth: open `url` in a new tab. */
+export async function apiSignIn(id: string): Promise<{ url: string; signInHost: string }> {
+  const out = await callFn<{ url: string; signInHost?: string }>('aro-connect', 'api_sign_in', { id });
   return { url: out.url, signInHost: out.signInHost ?? '' };
 }

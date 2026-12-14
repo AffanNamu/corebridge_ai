@@ -54,7 +54,7 @@ const hostLabel = (host: string) => {
  * after a word like "my" or "in". "My tools" or "connected tools" means all of them (up to the Studio's limit).
  */
 export function mentionedServers(text: string, connections: Connection[], limit: number): Connection[] {
-  const working = connections.filter((c) => c.kind === 'mcp' && c.status === 'ok');
+  const working = connections.filter((c) => (c.kind === 'mcp' || c.kind === 'api') && c.status === 'ok');
   if (/\b(?:my|connected)\s+tools?\b/i.test(text)) return working.slice(0, limit);
   return working.filter((c) => {
     if (written(text, c.login)) return true;
@@ -65,7 +65,7 @@ export function mentionedServers(text: string, connections: Connection[], limit:
 
 /** Popular tool servers a message names that the user hasn't connected (ARO suggests connecting them). */
 export function notConnected(text: string, connections: Connection[]): CatalogEntry[] {
-  const hosts = new Set(connections.filter((c) => c.kind === 'mcp').map((c) => c.host));
+  const hosts = new Set(connections.filter((c) => c.kind === 'mcp' || c.kind === 'api').map((c) => c.host));
   return CATALOG.filter((e) => !hosts.has(new URL(e.url).hostname) && [e.label.replace(/\s*\(.*\)$/, ''), ...(e.aliases ?? [])].some((w) => cued(text, w)))
     .slice(0, 2);
 }

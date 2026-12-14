@@ -127,3 +127,35 @@ export function classLine(cls: OpClass, service: string): string {
 
 /** Only write may be allowed for the rest of a chat; the others ask every time. */
 export const mayAllowForChat = (cls: OpClass) => cls === 'write';
+
+/** Extra admin words for web APIs: reading or changing user accounts is about access. */
+const API_ADMIN = new Set(['user', 'users', 'account', 'accounts', 'org_members', 'teams', 'team', 'webhook', 'webhooks', 'hook', 'hooks', 'deploy_keys', 'ssh']);
+
+/**
+ * The class of a web API operation (docs/ARO_CONNECT.md, section 5.3): the HTTP method (or GraphQL query/mutation)
+ * gives the start, and the words of its path, operation id and tags can only raise it. `base`: 'read' for GET, HEAD
+ * and GraphQL queries; 'write' for POST, PUT, PATCH and mutations; 'delete' for DELETE.
+ */
+export function classifyApi(base: 'read' | 'write' | 'delete', words: string[], opts: { creates?: boolean } = {}): Classification {
+  let cls: OpClass = base === 'read' ? 'read' : base === 'delete' ? 'destructive' : 'write';
+  let reason = base === 'read' ? 'It only reads (by its method).' : base === 'delete' ? 'It deletes, and that may not be undoable.' : 'It may change things in the service.';
+  const raise = (to: OpClass, why: string) => {
+    if (RANK[to] > RANK[cls]) {
+      cls = to;
+      reason = why;
+    }
+  };
+  const has = (set: Set<string>) => words.some((w) => set.has(w));
+  if (has(SECRET)) raise('admin', 'It handles keys, tokens or other secrets.');
+  if (has(ADMIN) || has(API_ADMIN)) raise('admin', base === 'read' ? 'It reads who or what can access something.' : 'It may change who or what can access something.');
+  if (has(FINANCIAL)) raise('financial', base === 'read' ? 'It is about billing or payments.' : 'It may spend money or change billing.');
+  if (base !== 'read') {
+    if ((opts.creates || has(COST_VERBS)) && has(COMPUTE)) raise('financial', 'Starting or growing resources can cost money.');
+    if (has(EXECUTE)) raise('destructive', 'It runs code, commands or queries, which can change or delete anything.');
+    if (has(DESTRUCTIVE)) raise('destructive', 'It may delete data, and that may not be undoable.');
+  }
+  return { cls, reason, suggestRead: false };
+}
+
+/** A field or property name that looks like it holds a secret (apiKey, access_token, password, …). */
+export const isSecretName = (name: string) => nameWords(name).some((w) => SECRET.has(w));

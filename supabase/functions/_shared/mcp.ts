@@ -23,6 +23,7 @@ import { cleanText, convertSchema, definitionHash, injectionFlag, stripInvisible
 import { guardedFetch, NetError, type NetDeps, urlProblem } from './connect/net.ts';
 import { type Challenge, parseChallenge } from './connect/oauth.ts';
 import { redact } from './integrations/errors.ts';
+import type { ApiOp, ApiWay } from './connect/api_spec.ts';
 
 export const MCP_PROTOCOL_VERSION = '2025-11-25';
 export const LEGACY_VERSIONS = ['2025-11-25', '2025-06-18', '2025-03-26'];
@@ -78,6 +79,10 @@ export interface McpServerConfig {
   id?: string;
   /** Signed in with OAuth (the Authorization header holds a token ARO refreshes). */
   oauth?: boolean;
+  /** A web API (OpenAPI or GraphQL, phase D) instead of an MCP server: the operations the user picked. */
+  api?: { way: ApiWay; ops: ApiOp[] };
+  /** Web APIs only: a key sent in the query string (name → value). */
+  query?: Record<string, string>;
 }
 
 /** A tool as a server described it, after the firewall. */
@@ -177,7 +182,7 @@ export function parseMcpServers(raw: unknown): McpServerConfig[] | string {
 
 /** Values that must never reach the model or a log: header values and secret-looking parts of the address. */
 export function serverSecrets(config: McpServerConfig): string[] {
-  const out = [...Object.values(config.headers)];
+  const out = [...Object.values(config.headers), ...Object.values(config.query ?? {})];
   for (const v of Object.values(config.headers)) {
     const token = v.replace(/^(bearer|token|basic|key|apikey)\s+/i, '');
     if (token !== v) out.push(token);
@@ -477,6 +482,16 @@ export interface PinnedTool {
   usable: boolean;
 }
 
+/** What the registry needs from a connection: an MCP server, or a web API (connect/api_client.ts). */
+export interface ToolClient {
+  initialize(): Promise<void>;
+  listTools(): Promise<DiscoveredTool[]>;
+  callTool(remoteName: string, args: Record<string, unknown>, outputSchema?: JsonSchema): Promise<string>;
+}
+
+/** Makes the client for a connection; MCP when it returns nothing. */
+export type ClientFactory = (config: McpServerConfig, net: NetDeps) => ToolClient | undefined;
+
 /** Compares what a stored server offers now with what the user approved. Null when there is nothing stored. */
 export type PinFn = (config: McpServerConfig, tools: DiscoveredTool[]) => Promise<Map<string, PinnedTool> | null>;
 
@@ -495,16 +510,17 @@ export interface ServerReport {
 /** The user's connected servers for one request: their tools, and how to call them. */
 export class McpRegistry {
   readonly tools: McpTool[] = [];
-  private readonly clients = new Map<string, McpClient>();
+  private readonly clients = new Map<string, ToolClient>();
   /** What happened per server, for the status line. */
   readonly report: ServerReport[] = [];
   /** With more than MAX_TOOLS tools: the ones found (or used) so far, offered next to find_tools, newest last. */
   private readonly active: string[] = [];
 
-  static async connect(configs: McpServerConfig[], net: NetDeps | typeof fetch = {}, opts: { pin?: PinFn } = {}): Promise<McpRegistry> {
+  static async connect(configs: McpServerConfig[], net: NetDeps | typeof fetch = {}, opts: { pin?: PinFn; client?: ClientFactory } = {}): Promise<McpRegistry> {
     const reg = new McpRegistry();
+    const deps: NetDeps = typeof net === 'function' ? { fetchImpl: net } : net;
     const results = await Promise.all(configs.map(async (config) => {
-      const client = new McpClient(config, net);
+      const client: ToolClient = opts.client?.(config, deps) ?? new McpClient(config, deps);
       try {
         await client.initialize();
         const found = await client.listTools();

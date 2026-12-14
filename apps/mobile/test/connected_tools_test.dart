@@ -34,6 +34,53 @@ class FakeConnect extends ConnectClient {
   final ops = <String, List<Map<String, dynamic>>>{};
   final failFor = <String>{};
 
+  /// Web APIs: what the list says about each.
+  final apis = <String, Map<String, dynamic>>{};
+
+  static final _apiDefs = {
+    'listPets': {..._def('listPets', 'List pets'), 'call': 'GET /pets'},
+    'deletePet': {..._def('deletePet', 'Delete a pet'), 'call': 'DELETE /pets/{petId}'},
+  };
+
+  Map<String, dynamic> _apiImport({Set<String>? picked}) => {
+        'way': 'openapi',
+        'title': 'Pet Store',
+        'servers': ['https://api.pets.example/v1', 'https://sandbox.pets.example/v1'],
+        'auth': [
+          {'id': 'petKey', 'type': 'api_key', 'in': 'header', 'name': 'X-Pet-Key'},
+          {
+            'id': 'petAuth',
+            'type': 'oauth2',
+            'oauth': {
+              'scopes': [
+                {'name': 'pets:read'}
+              ]
+            }
+          },
+          {'id': 'device', 'type': 'oauth2', 'unsupported': 'ARO does not support the device sign-in.'},
+        ],
+        'total': 2,
+        'warnings': <String>[],
+        'max_ops': 64,
+        'redirect_uri': 'https://x.supabase.co/functions/v1/aro-connect/mcp/callback',
+        'ops': [
+          {
+            'op': 'listPets',
+            'def_hash': _hashA,
+            'cls': 'read',
+            'proposed': {'op': 'listPets', 'def_hash': _hashA, 'enabled': picked == null || picked.contains('listPets'), 'cls': 'read'},
+            'definition': _apiDefs['listPets']
+          },
+          {
+            'op': 'deletePet',
+            'def_hash': _hashB,
+            'cls': 'destructive',
+            'proposed': {'op': 'deletePet', 'def_hash': _hashB, 'enabled': picked?.contains('deletePet') ?? false, 'cls': 'destructive'},
+            'definition': _apiDefs['deletePet']
+          },
+        ],
+      };
+
   /// Servers that want a sign-in instead of a key.
   final signInFor = <String>{};
 
@@ -76,7 +123,66 @@ class FakeConnect extends ConnectClient {
     calls.add((action, payload));
     switch (action) {
       case 'list':
-        return {'connections': servers.values.toList()};
+        final kind = payload['kind'] ?? 'mcp';
+        return {
+          'connections': servers.values.where((c) => (c['kind'] ?? 'mcp') == kind).toList(),
+          if (kind == 'api')
+            'apis': [
+              for (final e in apis.entries) {'id': e.key, ...e.value}
+            ],
+        };
+      case 'api_import':
+        if (payload['id'] != null) {
+          return _apiImport(picked: {
+            for (final o in ops[payload['id']] ?? const [])
+              if (o['enabled'] == true) o['op'] as String
+          });
+        }
+        final src = Map<String, dynamic>.from(payload['source'] as Map);
+        if (src['kind'] == 'openapi' && src['url'] == null && src['text'] == null) throw const ConnectException(400, 'Give the description.');
+        return _apiImport();
+      case 'api_add':
+        final auth = Map<String, dynamic>.from(payload['auth'] as Map? ?? const {});
+        final existing = payload['id'] as String?;
+        final id = existing ?? '00000000-0000-4000-8000-00000000000${servers.length + 1}';
+        final oauth = auth['type'] == 'oauth2';
+        if (existing == null) {
+          servers[id] = {
+            'id': id,
+            'kind': 'api',
+            'provider': 'api',
+            'login': payload['name'],
+            'host': Uri.parse(payload['base_url'] as String).host,
+            'auth': oauth ? 'oauth' : (auth['type'] == 'none' ? 'none' : 'header'),
+            'status': oauth ? 'needs_reauth' : 'ok',
+          };
+        }
+        final chosen = [
+          for (final c in (payload['ops'] as List).cast<Map>())
+            if (c['enabled'] == true) c
+        ];
+        ops[id] = [
+          for (final c in chosen)
+            {
+              'op': c['op'],
+              'def_hash': c['def_hash'],
+              'cls': c['cls'],
+              'aro_cls': c['cls'],
+              'enabled': true,
+              'state': 'approved',
+              'usable': true,
+              'definition': _apiDefs[c['op']]
+            }
+        ];
+        apis[id] = {'way': 'openapi', 'title': 'Pet Store', 'ops': chosen.length, 'source_url': null, 'auth': auth['type']};
+        return {
+          'connection': servers[id],
+          'ops': ops[id],
+          'stale': 0,
+          if (oauth) 'signIn': {'url': 'https://auth.pets.example/authorize?state=s', 'expiresInSeconds': 900, 'signInHost': 'auth.pets.example'},
+        };
+      case 'api_sign_in':
+        return {'url': 'https://auth.pets.example/authorize?state=again', 'expiresInSeconds': 900, 'signInHost': 'auth.pets.example'};
       case 'catalog':
         return {
           'catalog': [
@@ -418,5 +524,104 @@ void main() {
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
     await tester.pumpAndSettle();
     expect(find.text('Linear connected as "Work"'), findsOneWidget);
+  });
+
+  testWidgets('connect a web API: read its description, pick a key and operations; change them later', (tester) async {
+    tester.view.physicalSize = const Size(900, 3000);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final connect = FakeConnect();
+    await tester.pumpWidget(_app(MemoryStore(), connect));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byKey(const ValueKey('connect-api')));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const ValueKey('api-address')), 'http://api.pets.example/openapi.json');
+    await tester.tap(find.byKey(const ValueKey('api-read')));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('https:// address'), findsOneWidget);
+    expect(connect.calls.where((c) => c.$1 == 'api_import'), isEmpty, reason: 'nothing is sent for an http address');
+
+    await tester.enterText(find.byKey(const ValueKey('api-address')), 'https://api.pets.example/openapi.json');
+    await tester.tap(find.byKey(const ValueKey('api-read')));
+    await tester.pumpAndSettle();
+    expect((connect.calls.lastWhere((c) => c.$1 == 'api_import').$2['source'] as Map),
+        {'kind': 'openapi', 'url': 'https://api.pets.example/openapi.json'});
+    expect(find.text('Pet Store  ·  OpenAPI'), findsOneWidget);
+    expect(find.text('GET /pets'), findsOneWidget);
+    expect(find.text('DELETE /pets/{petId}'), findsOneWidget);
+    expect(find.text('Operations: 1 of 64 picked'), findsOneWidget, reason: 'reads are proposed on; deleting is not');
+    expect(find.text('Key in a header (X-Pet-Key)'), findsOneWidget, reason: "the description's own sign-in is picked");
+    await tester.enterText(find.byKey(const ValueKey('api-secret')), 'pet-secret');
+    await tester.tap(find.byKey(const ValueKey('api-connect')));
+    await tester.pumpAndSettle();
+
+    final add = connect.calls.firstWhere((c) => c.$1 == 'api_add').$2;
+    expect(add['name'], 'Pet Store');
+    expect(add['base_url'], 'https://api.pets.example/v1');
+    expect(add['auth'], {'type': 'api_key', 'scheme': 'petKey', 'in': 'header', 'name': 'X-Pet-Key', 'value': 'pet-secret'});
+    expect(add['ops'], [
+      {'op': 'listPets', 'def_hash': _hashA, 'enabled': true, 'cls': 'read'}
+    ]);
+    expect(find.textContaining('api.pets.example  ·  API, 1 operation  ·  key saved'), findsOneWidget);
+
+    // Open it and switch on deleting too.
+    await tester.tap(find.text('Pet Store'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('web API'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('change-ops')));
+    await tester.pumpAndSettle();
+    expect(connect.calls.last.$2, {'id': connect.servers.keys.single});
+    await tester.tap(find.descendant(of: find.byKey(const ValueKey('op-deletePet')), matching: find.byType(Switch)));
+    await tester.pumpAndSettle();
+    expect(find.text('Operations: 2 of 64 picked'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('api-connect')));
+    await tester.pumpAndSettle();
+    final change = connect.calls.lastWhere((c) => c.$1 == 'api_add').$2;
+    expect(change.keys.toSet(), {'id', 'ops'}, reason: 'the key and description stay as they were');
+    expect((change['ops'] as List).length, 2);
+    expect(find.byKey(const ValueKey('op-deletePet')), findsOneWidget);
+    expect(find.text('Asks every time'), findsOneWidget);
+  });
+
+  testWidgets('a web API that signs in with OAuth through the user\'s own app; signing in again', (tester) async {
+    tester.view.physicalSize = const Size(900, 3000);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    opened.clear();
+    final connect = FakeConnect();
+    await tester.pumpWidget(_app(MemoryStore(), connect));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byKey(const ValueKey('connect-api')));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const ValueKey('api-address')), 'https://api.pets.example/openapi.json');
+    await tester.tap(find.byKey(const ValueKey('api-read')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('api-auth')));
+    await tester.pumpAndSettle();
+    expect(find.text('Sign in with your account (OAuth) (not supported)'), findsWidgets, reason: 'the device sign-in is listed but off');
+    await tester.tap(find.text('Sign in with your account (OAuth)').last);
+    await tester.pumpAndSettle();
+    expect(find.textContaining('It asks for: pets:read.'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('api-own-app')));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('aro-connect/mcp/callback'), findsOneWidget);
+    await tester.enterText(find.byKey(const ValueKey('api-client-id')), 'my-pets-app');
+    await tester.tap(find.text('Connect and sign in'));
+    await tester.pumpAndSettle();
+
+    final add = connect.calls.firstWhere((c) => c.$1 == 'api_add').$2;
+    expect(add['auth'], {'type': 'oauth2', 'scheme': 'petAuth', 'client_id': 'my-pets-app'});
+    expect(opened.single.host, 'auth.pets.example');
+    expect(find.textContaining('ARO can use it once you come back'), findsOneWidget);
+    expect(find.textContaining('sign in again'), findsOneWidget);
+
+    await tester.tap(find.text('Pet Store'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Sign in again'));
+    await tester.pumpAndSettle();
+    expect(connect.calls.last.$1, 'api_sign_in');
+    expect(opened.last.query, 'state=again');
   });
 }

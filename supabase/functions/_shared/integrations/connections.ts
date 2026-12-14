@@ -16,8 +16,9 @@ import { type ServiceViewer, SupabaseService } from './service/supabase.ts';
 
 export interface Connection {
   id: string;
-  /** A platform from the registry, or 'mcp' for a tool server the user connected by address (ARO Connect). */
-  provider: ProviderId | 'mcp';
+  /** A platform from the registry, 'mcp' for a tool server the user connected by address, or 'api' for a web API
+   * connected from its description (ARO Connect). */
+  provider: ProviderId | 'mcp' | 'api';
   kind: 'source' | 'deploy' | 'service' | 'mcp' | 'api';
   host: string;
   auth: 'token' | 'oauth' | 'header' | 'none';

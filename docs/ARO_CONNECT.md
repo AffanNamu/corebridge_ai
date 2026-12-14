@@ -592,6 +592,66 @@ Security work:
 - `$ref`s are resolved only inside the file, never remotely.
 - Servers listed in the description must match the host the user approved.
 
+### Phase D: what was built
+
+Built in December 2026. Migration `20261228000000_aro_connect_api.sql`. `ai-router`, `aro-jobs`, `aro-studio`, `aro-agent`, `aro-connect`, `aro-mcp`, `aro-github` and `aro-bridge` were redeployed with the shared code.
+
+- **Web APIs are connections like tool servers.** A web API is stored in `aro_connections` with kind `api`, and its operations are pinned in `aro_connector_ops`, as tools are. Tool servers and APIs share one limit of 10 per user.
+  - The operations the user picked (at most 64) are kept in the new table `aro_connectors`, as compiled operations plus the sign-in scheme. No secret is stored there. Only the service role can read it, and it is included when an account is exported or deleted.
+  - `ApiClient` (`_shared/connect/api_client.ts`) speaks the same interface as the MCP client. So Workspace, ARO Code, Chat and Research use an API's operations exactly like a tool server's tools, with the same classes, approvals, `find_tools` and per-Studio limits. Tool names are `mcp_<name>_<operation>`.
+- **OpenAPI** (`_shared/connect/openapi.ts`):
+  - Reads OpenAPI 3.0, 3.1 and 3.2, as JSON (up to 8 MB) or YAML (up to 2 MB). Swagger 2.0 is refused with a message to convert it.
+  - From an address, an uploaded file or pasted text. An address is fetched through the network guard, with a size cap and a 20-second limit.
+  - `$ref`s are resolved only inside the file. External references are never fetched. Cycles are cut, and there is a cap on depth and on the number of nodes.
+  - Only `https://` servers from the description are kept, and the address ARO calls must be one of them. Server variables take their defaults.
+  - Parameters in the path, query and headers, and JSON or form bodies. Cookies, multipart uploads and headers like `Host` or `Content-Type` are refused. An operation that uses them is left out, with a warning.
+  - At most 400 operations are listed for the user to pick from.
+- **GraphQL** (`_shared/connect/graphql.ts`):
+  - The schema comes from the endpoint (introspection, with the user's token or key when the endpoint wants one), or from an uploaded SDL or introspection file.
+  - ARO writes each query, and the model only fills in variables. No free-form queries are sent. Names are checked against GraphQL's name rules.
+  - Results are selected two levels deep. Fields with secret-looking names (`apiKey`, `token`, `password`) are never selected, and neither are fields that need their own arguments.
+- **Classes** (`classifyApi` in `classes.ts`):
+  - The method sets the start: GET and GraphQL queries read, POST, PUT and PATCH write, DELETE is destructive.
+  - Words in the path, name and description can only raise it: keys, users, teams and webhooks make it admin; billing and payments make it financial; running code or deleting makes it destructive. A POST that creates servers or other compute is financial.
+  - A description that looks aimed at ARO is flagged and proposed off.
+- **Calls:**
+  - Path values are encoded. `.` and `..` are refused, and a request may never leave the base address's host and path.
+  - Keys and tokens are added at call time and blanked out of results. Responses are capped at 2 MB, and results at 8,000 characters, marked as outside data.
+  - A 401 or 403 ends the sign-in the same way a tool server's does.
+- **Sign-in:**
+  - From the description's security schemes: an API key in a header or the query, a bearer token, basic auth, OAuth 2 authorization code (including `oauth2MetadataUrl`) and OpenID Connect. When the description lists none, the user picks one.
+  - OAuth uses ARO's own client (a client metadata document or dynamic registration) when the sign-in server accepts it. Otherwise the user registers their own app and enters its client ID (and secret, if it has one), which is sealed with the connection. PKCE S256 always. The return address is the one tool servers use.
+  - The sign-in server must come from the same site as its metadata address.
+- **Keeping it current:** "Check again" (and `test`) reads the description again from its address. Changed operations wait for review, and removed ones are dropped with a note. An API added from a file needs the file again to change its operations.
+- **App and website:** Connected tools has "Connect a web API":
+  - pick OpenAPI or GraphQL;
+  - give an address, or upload or paste the description;
+  - Read;
+  - choose the address ARO calls and the sign-in;
+  - pick operations, with search and a count against 64;
+  - Connect. For OAuth, the browser opens the sign-in.
+
+  A connected API shows its operation count. Its page has "Change operations" and, for OAuth, "Sign in again". Each operation shows what it calls, for example `GET /pets/{petId}`.
+- **aro-connect actions:** `api_import`, `api_add`, `api_sign_in`, `list {kind:'api'}`. `mcp_tools` and `test` work for APIs too. Adding or changing an API is audited.
+- **Tests:**
+  - `tests/connect_phase_d_test.ts`:
+    - OpenAPI compiling;
+    - classes;
+    - GraphQL;
+    - building requests;
+    - connecting an OpenAPI API and using it in Workspace;
+    - reading it again;
+    - OAuth with the user's own app;
+    - GraphQL introspection used from Chat.
+  - The app has widget tests for adding an API with a key, changing its operations, and OAuth with the user's own app.
+
+Different from the plan above:
+
+- The OAuth device flow (OpenAPI 3.2) is not supported. It is listed as not supported, with the reason, because it needs a client ID registered for the device flow.
+- Cookie sign-in, cookie parameters and multipart uploads are not supported.
+- Large request bodies are simplified to a loose object when their schema would be longer than 8,000 characters, so the model sees less detail for them.
+- These are the first npm and JSR imports in function code: `npm:graphql@16.9.0` and `jsr:@std/yaml@1.3.0`. Both bundle with `--use-api` deploys.
+
 ### Phase E: Custom connectors and self-hosted services
 
 Build:
