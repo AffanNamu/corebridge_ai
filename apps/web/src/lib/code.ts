@@ -8,7 +8,7 @@ import { firebase } from './firebase';
 // tasks (Firestore agentSessions) as the app, so a task started on one continues on the other.
 
 export interface Repo {
-  /** 'github' (the default) or 'gitlab'; on GitLab the owner can be a nested group path (group/subgroup). */
+  /** 'github' (the default), 'gitlab' or 'bitbucket'; on GitLab the owner can be a nested group path (group/subgroup). */
   provider?: string; host?: string;
   /** The connection it was listed with (aro-connect). */
   connectionId?: string;
@@ -17,9 +17,11 @@ export interface Repo {
   isNew?: boolean;
 }
 export const repoName = (r: Pick<Repo, 'owner' | 'name'>) => `${r.owner}/${r.name}`;
-/** GitHub, GitLab, or a company's own GitLab by its address. */
+/** GitHub, GitLab, Bitbucket, or a company's own GitLab by its address. */
 export const platformOf = (r: Pick<Repo, 'provider' | 'host'>) =>
-  r.provider === 'gitlab' ? (r.host && r.host !== 'gitlab.com' ? `GitLab (${r.host})` : 'GitLab') : 'GitHub';
+  r.provider === 'gitlab' ? (r.host && r.host !== 'gitlab.com' ? `GitLab (${r.host})` : 'GitLab') : r.provider === 'bitbucket' ? 'Bitbucket' : 'GitHub';
+/** GitLab calls a pull request a merge request. */
+export const changeRequestWord = (r: Pick<Repo, 'provider'> | null | undefined) => (r?.provider === 'gitlab' ? 'Merge request' : 'Pull request');
 export const connectionLabel = (c: Pick<Connection, 'provider' | 'host'>) => platformOf(c);
 const sameRepo = (a: Repo, b: Repo) => repoName(a) === repoName(b) && (a.provider ?? 'github') === (b.provider ?? 'github');
 export { sameRepo };
@@ -54,7 +56,7 @@ export async function getGitHub(uid: string): Promise<Connection | null> {
   }
 }
 
-/** Every code-host connection (GitHub and GitLab accounts). */
+/** Every code-host connection (GitHub, GitLab and Bitbucket accounts). */
 export async function sourceConnections(): Promise<Connection[]> {
   return (await callFn<{ connections: Connection[] }>('aro-connect', 'list', { kind: 'source' })).connections;
 }
@@ -63,6 +65,11 @@ export async function sourceConnections(): Promise<Connection[]> {
 export async function connectGitLab(token: string, host?: string): Promise<Connection> {
   const h = (host ?? '').trim().toLowerCase().replace(/^https?:\/\//, '').split('/')[0];
   return (await callFn<{ connection: Connection }>('aro-connect', 'connect', { provider: 'gitlab', token: token.trim(), ...(h ? { host: h } : {}) })).connection;
+}
+
+/** Bitbucket Cloud: an Atlassian API token as email:token, or a workspace, project or repository access token. */
+export async function connectBitbucket(token: string): Promise<Connection> {
+  return (await callFn<{ connection: Connection }>('aro-connect', 'connect', { provider: 'bitbucket', token: token.trim() })).connection;
 }
 
 /** The user's services (Supabase accounts, Firebase projects): where ARO applies SQL, settings and security rules. */

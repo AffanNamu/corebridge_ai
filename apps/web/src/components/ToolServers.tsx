@@ -6,7 +6,8 @@ import { ApiError } from '@/lib/api';
 import {
   addApi, addToolServer, type ApiAuthInput, type ApiAuthOption, type ApiImport, apiSignIn, type ApiSource, authLabel, bridgeAddCommand, bridgeStatusLabel,
   callProblem, callRequest, type CatalogEntry, connectorTemplates, type ConnectorTemplate, CUSTOM_METHODS, type CustomCall, FIELD_TYPES, hasBody, hostOf,
-  importApi, importStoredApi, SERVICE_NAME, listToolServers, type NewServer, needsReview, needsSignIn, OP_CLASSES, opClassLabel, opClassRule, probeToolServer,
+  importApi, importStoredApi, SERVICE_NAME, listToolServers, type AwsSetup, awsSetup, type OfficialConnector, officialConnectors, setSpendLimit,
+  type SpendStatus, spendStatus, usd, type NewServer, needsReview, needsSignIn, OP_CLASSES, opClassLabel, opClassRule, probeToolServer,
   removeToolServer, reviewToolServer, signedIn, startToolSignIn, toolCatalog, type ToolOp, type ToolServer, toolServerTools,
 } from '@/lib/tools';
 
@@ -62,17 +63,22 @@ type View =
   | { kind: 'server'; server: ToolServer }
   | { kind: 'signin'; entry: CatalogEntry }
   | { kind: 'api'; existing?: ToolServer }
-  | { kind: 'custom'; existing?: ToolServer };
+  | { kind: 'custom'; existing?: ToolServer }
+  | { kind: 'official'; connector: OfficialConnector; existing?: ToolServer };
 
 /** What kind of API a connection is, for lists. */
 const apiLabel = (s: ToolServer) =>
-  s.apiWay === 'custom' ? (s.apiVia === 'bridge' ? 'custom, through ARO Bridge' : 'custom API') : s.apiWay === 'graphql' ? 'GraphQL API' : 'web API';
+  s.apiWay === 'custom' ? (s.apiVia === 'bridge' ? 'custom, through ARO Bridge' : 'custom API') : s.apiWay === 'graphql' ? 'GraphQL API'
+    : s.apiWay === 'official' ? 'official connector' : 'web API';
 
 /** `startWith`: a popular tool server's id (from a Connect button in a chat) opens its sign-in or form straight away. */
 export function ToolsDialog({ onClose, startWith }: { onClose: () => void; startWith?: string }) {
   const [view, setView] = useState<View>({ kind: 'list' });
   const [servers, setServers] = useState<ToolServer[] | undefined>(undefined);
   const [catalog, setCatalog] = useState<CatalogEntry[]>([]);
+  const [official, setOfficial] = useState<OfficialConnector[]>([]);
+  const [spend, setSpend] = useState<SpendStatus | null>(null);
+  const [capText, setCapText] = useState<string | null>(null);
   const [note, setNote] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const waiting = useRef(false);
@@ -93,7 +99,19 @@ export function ToolsDialog({ onClose, startWith }: { onClose: () => void; start
       const e = startWith ? all.find((x) => x.id === startWith) : undefined;
       if (e) setView(e.auth === 'oauth' ? { kind: 'signin', entry: e } : { kind: 'add', preset: e });
     }).catch(() => setCatalog([]));
+    officialConnectors().then(setOfficial).catch(() => setOfficial([]));
+    spendStatus().then(setSpend).catch(() => setSpend(null));
   }, [load, startWith]);
+
+  const saveCap = async (cap: number | null) => {
+    setError(null);
+    try {
+      setSpend(await setSpendLimit(cap));
+      setCapText(null);
+    } catch (e) {
+      setError(errorText(e));
+    }
+  };
 
   // Back from the sign-in tab: the server shows up once the sign-in finished.
   useEffect(() => {
@@ -150,7 +168,9 @@ export function ToolsDialog({ onClose, startWith }: { onClose: () => void; start
                     ? (view.existing?.name ?? 'Connect a web API')
                     : view.kind === 'custom'
                       ? (view.existing?.name ?? 'Custom API')
-                      : 'Connected tools'}
+                      : view.kind === 'official'
+                        ? (view.existing?.name ?? `Connect ${view.connector.title}`)
+                        : 'Connected tools'}
           </h2>
           <button aria-label="Close" className="rounded-lg p-1 text-text-muted hover:text-text-primary" onClick={onClose}><X size={18} aria-hidden /></button>
         </div>
@@ -174,7 +194,7 @@ export function ToolsDialog({ onClose, startWith }: { onClose: () => void; start
                     {[
                       s.host,
                       s.kind === 'api'
-                        ? `${s.apiWay === 'custom' ? (s.apiVia === 'bridge' ? 'through ARO Bridge' : 'custom API') : s.apiWay === 'graphql' ? 'GraphQL' : 'API'}${
+                        ? `${s.apiWay === 'custom' ? (s.apiVia === 'bridge' ? 'through ARO Bridge' : 'custom API') : s.apiWay === 'graphql' ? 'GraphQL' : s.apiWay === 'official' ? 'official' : 'API'}${
                           s.apiOps !== undefined ? `, ${s.apiOps} ${s.apiWay === 'custom' ? 'call' : 'operation'}${s.apiOps === 1 ? '' : 's'}` : ''}`
                         : '',
                       signedIn(s) ? 'signed in' : s.auth === 'header' ? 'key saved' : '',
@@ -212,6 +232,60 @@ export function ToolsDialog({ onClose, startWith }: { onClose: () => void; start
               </div>
             )}
             {full && <p className="mt-1 text-xs text-text-muted">You can connect up to {MAX_SERVERS} tool servers and APIs. Remove one to add another.</p>}
+            {servers !== undefined && official.some((c) => !servers.some((s) => s.apiOfficial === c.id)) && (
+              <section className="mt-4 border-t border-border pt-3">
+                <h3 className="mb-2 font-semibold">Official connectors</h3>
+                <div className="grid gap-2 sm:grid-cols-2">
+                  {official.filter((c) => !servers.some((s) => s.apiOfficial === c.id)).map((c) => (
+                    <button
+                      key={c.id}
+                      data-official={c.id}
+                      disabled={full}
+                      className="rounded-xl border border-border bg-surface p-3 text-left text-sm hover:bg-raised disabled:opacity-60"
+                      onClick={() => { setError(null); setView({ kind: 'official', connector: c }); }}
+                    >
+                      <span className="block font-semibold">{c.title}</span>
+                      <span className="block text-text-muted">
+                        {[c.auth === 'aws_role' ? 'Through a role you create in AWS' : 'With your API key', c.ops.some((o) => o.priced) ? 'shows prices first' : ''].filter(Boolean).join('  ·  ')}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              </section>
+            )}
+            <section className="mt-4 border-t border-border pt-3 text-sm" data-spend-limit>
+              <h3 className="mb-1 font-semibold">Daily spending limit</h3>
+              <p className="text-text-muted">
+                {spend === null
+                  ? 'For calls that cost money, like starting a GPU pod.'
+                  : spend.cap === null
+                    ? `No limit set. ${usd(spend.spentToday)} spent through ARO today.`
+                    : `${usd(spend.spentToday)} of ${usd(spend.cap)} spent through ARO today.`}
+                {' '}ARO won&apos;t run a paid call that would pass the limit, and with a limit set it won&apos;t run one it can&apos;t price. Days are counted in UTC.
+              </p>
+              {capText === null ? (
+                <div className="mt-2 flex gap-3">
+                  <button className="text-accent-text" onClick={() => setCapText(spend?.cap != null ? spend.cap.toFixed(2) : '')}>{spend?.cap != null ? 'Change limit' : 'Set a limit'}</button>
+                  {spend?.cap != null && <button className="text-text-muted hover:text-text-primary" onClick={() => saveCap(null)}>Remove limit</button>}
+                </div>
+              ) : (
+                <form
+                  className="mt-2 flex items-center gap-2"
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    const v = Number(capText.trim().replace(',', '.'));
+                    if (!capText.trim() || !Number.isFinite(v) || v < 0 || v > 100000) return setError('Enter an amount in US dollars, like 10.');
+                    saveCap(v);
+                  }}
+                >
+                  <span className="text-text-muted">$</span>
+                  <input className="input w-28" inputMode="decimal" aria-label="US dollars per day" value={capText} onChange={(e) => setCapText(e.target.value)} autoFocus />
+                  <span className="text-text-muted">per day</span>
+                  <button type="submit" className="btn-primary px-3 py-1">Save</button>
+                  <button type="button" className="btn-ghost px-3 py-1" onClick={() => setCapText(null)}>Cancel</button>
+                </form>
+              )}
+            </section>
             {popular.length > 0 && (
               <section className="mt-4 border-t border-border pt-3">
                 <h3 className="mb-2 font-semibold">Popular tools</h3>
@@ -259,12 +333,24 @@ export function ToolsDialog({ onClose, startWith }: { onClose: () => void; start
           />
         )}
 
+        {view.kind === 'official' && (
+          <OfficialView
+            connector={view.connector}
+            existing={view.existing}
+            onSaved={async (s) => { setNote(`${view.existing ? 'Saved' : 'Connected'} ${s.name}.`); await load(); setView({ kind: 'list' }); }}
+          />
+        )}
+
         {view.kind === 'server' && (
           <ServerView
             key={view.server.id}
             server={view.server}
             onSignIn={() => signIn(view.server.kind === 'api' ? () => apiSignIn(view.server.id) : { id: view.server.id })}
-            onChangeOps={() => setView({ kind: view.server.apiWay === 'custom' ? 'custom' : 'api', existing: view.server })}
+            onChangeOps={() => {
+              const c = view.server.apiWay === 'official' ? official.find((o) => o.id === view.server.apiOfficial) : undefined;
+              if (view.server.apiWay === 'official' && !c) return setError("Couldn't load this connector's operations. Try again.");
+              setView(c ? { kind: 'official', connector: c, existing: view.server } : { kind: view.server.apiWay === 'custom' ? 'custom' : 'api', existing: view.server });
+            }}
             onRemoved={async (s) => { setNote(`Removed ${s.name}.`); await load(); setView({ kind: 'list' }); }}
             onChanged={load}
           />
@@ -1214,6 +1300,122 @@ function CallEditor({ call: first, taken, onDone, onCancel }: { call: CustomCall
         <button onClick={done} className="rounded-full bg-accent px-4 py-1.5 font-semibold text-on-accent">Done</button>
         <button onClick={onCancel} className="rounded-full border border-border px-4 py-1.5 font-semibold hover:bg-surface">Cancel</button>
       </div>
+    </div>
+  );
+}
+
+/**
+ * An official connector: RunPod with an API key, AWS through a role the user creates for ARO (External ID and policies to
+ * copy). The operations and their classes come from ARO; the user can switch them off or make them stricter, never looser.
+ */
+function OfficialView({ connector: c, existing, onSaved }: { connector: OfficialConnector; existing?: ToolServer; onSaved: (s: ToolServer) => Promise<void> }) {
+  const byRole = c.auth === 'aws_role';
+  const [ops, setOps] = useState<ToolOp[] | null>(null);
+  const [aws, setAws] = useState<AwsSetup | null>(null);
+  const [awsProblem, setAwsProblem] = useState<string | null>(null);
+  const [key, setKey] = useState('');
+  const [roleArn, setRoleArn] = useState('');
+  const [region, setRegion] = useState('us-east-1');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [copied, setCopied] = useState<string | null>(null);
+
+  useEffect(() => {
+    (existing ? importStoredApi(existing.id) : importApi({ kind: 'official', provider: c.id }))
+      .then((imp) => setOps(imp.ops))
+      .catch((e) => { setOps([]); setError(errorText(e)); });
+    if (byRole) awsSetup().then(setAws).catch((e) => setAwsProblem(errorText(e)));
+  }, [c.id, byRole, existing]);
+
+  const copy = async (label: string, text: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopied(label);
+    } catch {
+      setCopied(null);
+    }
+  };
+
+  const save = async () => {
+    if (!ops) return;
+    if (!byRole && !existing && !key.trim()) return setError(`Paste your ${c.title} API key.`);
+    if (byRole && !existing && !roleArn.trim()) return setError("Paste the role's ARN.");
+    if (!ops.some((o) => o.enabled)) return setError('Switch on at least one operation.');
+    setBusy(true);
+    setError(null);
+    try {
+      const out = await addApi({
+        ...(existing ? { id: existing.id } : { name: c.title }),
+        source: { kind: 'official', provider: c.id },
+        ...(!byRole && key.trim() ? { auth: { type: 'bearer', value: key.trim() } as ApiAuthInput } : {}),
+        ...(byRole && roleArn.trim() ? { aws: { role_arn: roleArn.trim(), region: region.trim() } } : {}),
+        ops,
+      });
+      setKey('');
+      await onSaved(out.server);
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const policy = (label: string, text: string, id: string) => (
+    <details className="rounded-xl border border-border bg-surface p-2" data-policy={id}>
+      <summary className="flex cursor-pointer items-center gap-2">
+        <span className="flex-1">{label}</span>
+        <button type="button" className="inline-flex items-center gap-1 text-xs text-accent-text" onClick={(e) => { e.preventDefault(); copy(label, text); }}>
+          <Copy size={13} aria-hidden />{copied === label ? 'Copied' : 'Copy'}
+        </button>
+      </summary>
+      <pre className="mt-2 overflow-x-auto whitespace-pre text-xs text-text-secondary">{text}</pre>
+    </details>
+  );
+
+  return (
+    <div className="space-y-3 text-sm">
+      <p className="text-text-secondary">{c.description}</p>
+      <p className="text-xs text-text-muted">
+        ARO shows the price on the approval card before anything that costs money, never retries a paid call by itself, and keeps to your daily
+        spending limit.
+      </p>
+      {byRole ? (
+        aws ? (
+          <>
+            <p className="text-text-secondary">
+              ARO reaches your AWS account through a role you create for it. You decide what the role may do, and you can delete it at any time. ARO
+              never sees your own AWS keys.
+            </p>
+            <ol className="list-decimal space-y-1 pl-5 text-text-secondary">{aws.steps.map((step) => <li key={step}>{step}</li>)}</ol>
+            <div className="flex items-center gap-2 rounded-xl border border-border bg-surface p-2" data-external-id>
+              <span className="flex-1"><span className="block text-xs text-text-muted">Your External ID</span><span className="font-mono">{aws.externalId}</span></span>
+              <button type="button" className="inline-flex items-center gap-1 text-xs text-accent-text" onClick={() => copy('External ID', aws.externalId)}>
+                <Copy size={13} aria-hidden />{copied === 'External ID' ? 'Copied' : 'Copy'}
+              </button>
+            </div>
+            {policy('Trust policy', aws.trustPolicy, 'trust')}
+            {policy('Read-only policy (start here)', aws.readPolicy, 'read')}
+            {policy('Start/stop policy (optional)', aws.writePolicy, 'write')}
+            <input className="input w-full" aria-label="Role ARN" placeholder={existing ? 'Role ARN (leave empty to keep it)' : 'arn:aws:iam::123456789012:role/aro-ai'} value={roleArn} onChange={(e) => setRoleArn(e.target.value)} />
+            <input className="input w-full" aria-label="Region" placeholder="us-east-1" value={region} onChange={(e) => setRegion(e.target.value)} />
+            <p className="text-xs text-text-muted">ARO tries the role once before saving it.</p>
+          </>
+        ) : (
+          <p className={awsProblem ? 'text-warning' : 'text-text-muted'}>{awsProblem ?? 'Loading…'}</p>
+        )
+      ) : (
+        <>
+          {c.keyHelp && <p className="text-text-secondary">{c.keyHelp}</p>}
+          <input className="input w-full" type="password" aria-label={`${c.title} API key`} placeholder={existing ? 'New API key (leave empty to keep it)' : `${c.title} API key`} value={key} onChange={(e) => setKey(e.target.value)} />
+          <p className="text-xs text-text-muted">The key is kept encrypted on ARO&apos;s server; it never comes back to this browser.</p>
+        </>
+      )}
+      <h3 className="font-semibold">Operations</h3>
+      {ops === null ? <p className="text-text-muted">Loading…</p> : <ToolList tools={ops} onChange={setOps} />}
+      {error && <p className="text-error">{error}</p>}
+      <button className="btn-primary w-full" data-official-connect disabled={busy || !ops || (byRole && !aws)} onClick={save}>
+        {busy ? 'Saving…' : existing ? 'Save' : `Connect ${c.title}`}
+      </button>
     </div>
   );
 }

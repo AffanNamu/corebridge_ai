@@ -84,7 +84,7 @@ export function ConnectCard({ step, onOpenForm }: { step: Step; onOpenForm: (pro
     }
   };
 
-  const source = info.provider === 'github' || info.provider === 'gitlab';
+  const source = info.provider === 'github' || info.provider === 'gitlab' || info.provider === 'bitbucket';
   const server = info.provider === 'mcp';
   return (
     <div className={`ml-8 rounded-2xl border bg-surface p-4 text-sm ${connectedAs ? 'border-success' : 'border-accent/50'}`}>

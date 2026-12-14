@@ -4,7 +4,7 @@ import { CheckCircle2, Circle, CircleDashed, Cloud, ExternalLink, GitCommitHoriz
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { callFn, type Job } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
-import { connectionFor, platformOf, type Repo, repoName } from '@/lib/code';
+import { changeRequestWord, connectionFor, platformOf, type Repo, repoName } from '@/lib/code';
 import { Markdown } from './Markdown';
 
 /** A background build's live output (supabase/functions/aro-jobs/code_engine.ts). */
@@ -311,7 +311,7 @@ function BuildCard({ build: b, repo, onReply, onStop, onReport, onActivity }: {
       {o.usage && o.usage.calls > 0 && <p className="mt-2 text-xs text-text-muted">{usageText(o.usage)}</p>}
       {b.state === 'completed' && o.summary && <p className="mt-2 line-clamp-6 text-sm text-text-secondary">{o.summary}</p>}
       <div className="mt-2 flex flex-wrap gap-3 text-sm">
-        {o.pull_request?.url && <a className="flex items-center gap-1 text-accent-text" href={o.pull_request.url} target="_blank" rel="noreferrer"><GitPullRequest size={15} aria-hidden />{repo.provider === 'gitlab' ? 'Merge request' : 'Pull request'}</a>}
+        {o.pull_request?.url && <a className="flex items-center gap-1 text-accent-text" href={o.pull_request.url} target="_blank" rel="noreferrer"><GitPullRequest size={15} aria-hidden />{changeRequestWord(repo)}</a>}
         {o.report && <button className="text-accent-text" onClick={() => onReport(o.report!)}>Report</button>}
         <button className="text-text-secondary" onClick={onActivity}>Activity</button>
         <a className="flex items-center gap-1 text-text-secondary" href={`https://${repo.host ?? 'github.com'}/${repoName(repo)}`} target="_blank" rel="noreferrer"><ExternalLink size={14} aria-hidden />Open on {platformOf(repo)}</a>

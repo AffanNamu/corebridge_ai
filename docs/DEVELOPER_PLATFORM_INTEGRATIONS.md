@@ -515,6 +515,8 @@ Firebase (it needs Google's app verification; the key file stays as the fallback
 ### Phase 3: Bitbucket and Azure DevOps
 
 - Bitbucket Cloud: OAuth and API tokens, workspaces, `src` commits, pull requests, Pipelines logs, commit statuses.
+  - *Built in December 2026 (ARO Connect phase F):* API tokens (`email:token`) and access tokens, workspaces, `src`
+    commits, pull requests and merge with approval. OAuth, Pipelines logs and commit statuses are still to come.
 - Azure DevOps: Entra ID OAuth and personal access tokens, organization/project/repository, the pushes API, pull
   requests with branch-policy checks, build logs, zip snapshots.
 

@@ -378,10 +378,10 @@ This shows what exists today, based on the vendors' own docs where we found them
 | **GitHub** | Official (built) | GitHub App, or a token | Installation limited to chosen repositories | None | Unchanged |
 | **GitLab** | Official (built); GitLab also has an MCP server (beta since 18.6) at `/api/v4/mcp` with OAuth DCR | OAuth with PKCE (planned), token today | `read_api` for reading; `api` only for writing | None | Official OAuth in phase B |
 | **Supabase** | Official (built, SQL and settings); remote MCP at `mcp.supabase.com/mcp` with OAuth | OAuth (planned), token today | Supabase now offers project-scoped grants; without `database:write`, SQL runs as a read-only database user | Creating projects and branches can cost money | Official OAuth in phase B; MCP as a curated entry |
-| **RunPod** | Official adapter (planned); RunPod also offers an MCP server with hosted OAuth, per its own plugin docs | API key | Restricted keys per endpoint, or read-only keys (`x-runpod-scopes` on pods, serverless, volumes, secrets, billing) | Pods, endpoint scaling, volumes and jobs cost money: all `financial`, with the hourly price shown | Phase F |
-| **Cloudflare** | Remote MCP at `mcp.cloudflare.com/mcp` (curated entry), then an official adapter if needed | OAuth where the user picks permissions; API tokens for automation | Account API tokens limited to chosen zones and permissions | Domain registration, paid plans and Workers usage cost money | Curated in phase B; official in phase F |
-| **AWS** | AWS's managed MCP server (OAuth or SigV4), or our own adapter using an assumed role | OAuth for the MCP server; IAM role with External ID for ours | IAM policy the user writes (we provide a read-only starter policy) | Almost every create is billable; treat all creates as `financial` | Curated MCP in phase B; role-based adapter in phase F |
-| **Bitbucket Cloud** | Official adapter (phase 3 of the existing plan) | OAuth 2 consumer, or an API token with scopes. App passwords can't be created any more and are being switched off, so we won't support them. | Repository-scoped API tokens | None | Phase 3 of the existing plan |
+| **RunPod** | Official adapter (built in phase F); RunPod also offers an MCP server with hosted OAuth, per its own plugin docs | API key | Restricted keys per endpoint, or read-only keys (`x-runpod-scopes` on pods, serverless, volumes, secrets, billing) | Pods, endpoint scaling, volumes and jobs cost money: all `financial`, with the hourly price shown | Built (phase F) |
+| **Cloudflare** | Remote MCP at `mcp.cloudflare.com/mcp` (curated entry), then an official adapter if needed | OAuth where the user picks permissions; API tokens for automation | Account API tokens limited to chosen zones and permissions | Domain registration, paid plans and Workers usage cost money | Curated MCP entries; no official adapter needed (phase F decision) |
+| **AWS** | AWS's managed MCP server (OAuth or SigV4), or our own adapter using an assumed role | OAuth for the MCP server; IAM role with External ID for ours | IAM policy the user writes (we provide a read-only starter policy) | Almost every create is billable; treat all creates as `financial` | Role-based adapter built (phase F) |
+| **Bitbucket Cloud** | Official adapter (built in phase F) | OAuth 2 consumer, or an API token with scopes. App passwords can't be created any more and are being switched off, so we won't support them. | Repository-scoped API tokens | None | Built (phase F) |
 | **An unknown service** | Whatever section 10 finds | Whatever it supports | Whatever it supports | Unknown, so writes are confirmed | Dynamic |
 
 ## 12. Phased plan
@@ -719,6 +719,53 @@ Security work:
 
 - Money: a price for every `financial` action, a per-day spending cap the user sets, and no automatic retries of billable calls.
 - AWS: External ID, and a starter read-only policy.
+
+### Phase F: what was built
+
+Built in December 2026. Migration `20261231000000_aro_connect_spend.sql`. All eight functions were redeployed.
+
+- **Official connectors.** A new API way, `official`: ARO defines the operations in code (`_shared/connect/official/`), each with a fixed class and a short reason. They are stored like any Phase D API (kind `api`, way `official`, ops pinned in `aro_connector_ops`), so approvals, pinning, "Check again", the limit of 10 and every Studio work the same way.
+  - The user can switch operations off, or make one stricter (for example `write` to `destructive`). A class can never be made looser than ARO's: `api_add` and `mcp_review` clamp it.
+  - `OfficialClient` only sends to the provider's own hosts, adds an `Idempotency-Key` to creates, caps answers at 8,000 characters and blanks out the key.
+- **RunPod** (API key; `api.runpod.io`, jobs on `api.runpod.ai`):
+  - read: balance, billing, pods, one pod, endpoints, one endpoint, network volumes, GPU prices, job status;
+  - financial: create a pod, start a pod, create an endpoint, change an endpoint's workers, run a job, create a network volume;
+  - write: stop a pod, cancel a job;
+  - destructive: delete a pod, an endpoint or a network volume.
+
+  Every financial operation is priced from RunPod's own catalogue before it runs. Creating a pod needs `hours` (0.25 to 72), which becomes the pod's stop time, so a pod can't run on by mistake. Prices: GPU price × GPUs × hours; a restarted pod's own rate × hours; an endpoint's always-on workers for 24 hours; a job's worst case at `max_seconds` (default 300); a volume per day, with the monthly figure in the label.
+- **AWS by assumed role.** ARO never holds the user's AWS keys.
+  - ARO's own AWS principal comes from Supabase secrets (`ARO_AWS_ACCESS_KEY_ID`, `ARO_AWS_SECRET_ACCESS_KEY`, and `ARO_AWS_ACCOUNT_ID` or `ARO_AWS_PRINCIPAL_ARN`). Until they are set, `aws_setup` answers 503 and the app says AWS isn't set up yet.
+  - Each user gets their own External ID (`aro-` + an HMAC of their id under `ARO_SECRETS_KEY`), so one user's role can't be used for another.
+  - `aws_setup` returns a trust policy, a read-only starter policy (Cost Explorer costs, EC2 instances, S3 buckets, Lambda functions) and an optional start/stop policy for EC2, with the steps.
+  - On save, ARO validates the ARN and region and assumes the role once (STS `AssumeRole`, 15-minute credentials, cached until a minute before they end). Requests are signed with SigV4 (`sigv4.ts`, checked against AWS's own test vector).
+  - Operations: who am I, list instances, list buckets, list functions (read); costs ($0.01 per Cost Explorer call) and start instances (price unknown, so a daily limit blocks it) (financial); stop instances (write).
+- **Money controls** (`_shared/connect/spend.ts`):
+  - Every financial call is quoted first. The approval card shows "Cost: about $X (…)" or "ARO can't tell what this costs", today's total, and what the call would leave of the daily limit.
+  - A daily limit the user sets in Connected tools (`spend_get`, `spend_set`; `aro_spend_limits`). Days are UTC.
+  - Before a financial call runs, `aro_spend_reserve` reserves its price under an advisory lock. It refuses when the call would pass the limit, or when a limit is set and the price is unknown. The reservation is kept when the call succeeds and released when it fails (`aro_spend_finish`).
+  - No automatic retries of billable calls: the call is made once, and a failure goes back to the user.
+- **Bitbucket Cloud** as a code host (`_shared/integrations/source/bitbucket.ts`):
+  - An Atlassian API token as `email:token` (Basic), or a workspace, project or repository access token (Bearer). App passwords aren't supported.
+  - Read, branch, commit (multipart `/src` with the head as `parents`; file contents as file parts so line endings stay as they are), pull requests, and merge with approval. A commit that comes back with the old head is reported as a conflict.
+  - The app and website list it next to GitHub and GitLab in Code, the repository picker, the in-chat Connect card and the labels ("pull request", not "merge request").
+- **Cloudflare: MCP is enough.** The catalogue already has Cloudflare Workers, Cloudflare Observability and the Cloudflare docs as curated MCP entries with Cloudflare's own sign-in, where the user picks permissions. An official adapter would add nothing for now.
+- **App and website:** Connected tools lists RunPod and AWS under official connectors:
+  - RunPod: the key, then the operations;
+  - AWS: the External ID and the three policies to copy, the steps, then the role's ARN and region;
+  - a "Daily spending limit" row: today's spend, and set, change or remove the limit.
+- **aro-connect actions:** `official`, `aws_setup`, `spend_get`, `spend_set {daily_usd}`; `api_import` and `api_add` take `source: {kind: 'official', provider}`, and `api_add` takes `aws: {role_arn, region}` for AWS.
+- **Tests:**
+  - `tests/connect_phase_f_test.ts`: RunPod operations and prices, the daily limit, the registry's reserve and release, and a full connect-to-Workspace flow;
+  - `tests/connect_phase_f_aws_test.ts`: the SigV4 test vector, the XML reader, External IDs, and a full AWS flow against fake STS, EC2 and Cost Explorer;
+  - `tests/bitbucket_test.ts`: the shared source contract and Bitbucket's own cases;
+  - the app has a widget test for RunPod, AWS (before and after ARO's principal is set up) and the daily limit.
+
+Different from the plan above:
+
+- GitHub, GitLab, Supabase and Firebase are still not wrapped behind `ConnectorAdapter`. Their own approvals already ask first, and none of them is billable through ARO. This moves to Phase G.
+- AWS uses ARO's own small set of operations, not AWS's managed MCP server. The managed server can still be added as an MCP connection.
+- An AWS start has no price ARO can read, so with a daily limit set ARO won't run it. Remove the limit to allow it (the approval card says so).
 
 ### Phase G: Hardening
 

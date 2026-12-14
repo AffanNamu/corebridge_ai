@@ -4,12 +4,14 @@ import { Check, ChevronDown, FolderGit2, FolderX, Globe, Lock, PlusCircle, Searc
 import { useEffect, useState } from 'react';
 import { useAuth } from '@/lib/auth';
 import {
-  type Connection, connectedRepos, connectGitHub, connectGitLab, connectionLabel, createRepoOn, disconnectGitHub, getGitHub, githubAppInfo, githubStart, type PlatformInfo, platformOf,
+  type Connection, connectedRepos, connectBitbucket, connectGitHub, connectGitLab, connectionLabel, createRepoOn, disconnectGitHub, getGitHub, githubAppInfo, githubStart, type PlatformInfo, platformOf,
   platforms, type Repo, repoName, sameRepo, sourceConnections,
 } from '@/lib/code';
 
 /** The repository a code chat works in, at the top of the chat like the model picker. Choosing another one (or none)
  *  calls onChange; while ARO works it is disabled. */
+const hostName = { github: 'GitHub', gitlab: 'GitLab', bitbucket: 'Bitbucket' } as const;
+
 export function RepoPicker({ repo, onChange, disabled, open: openProp, onOpenChange }: {
   repo: Repo | null; onChange: (repo: Repo | null) => void; disabled?: boolean;
   /** Controlled from outside (a Connect card in the chat opens it). */
@@ -39,13 +41,13 @@ const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 function RepoDialog({ current, onClose, onPick }: { current: Repo | null; onClose: () => void; onPick: (r: Repo | null) => void }) {
   const { user } = useAuth();
-  /** undefined while loading. GitHub first, then GitLab accounts. */
+  /** undefined while loading. GitHub first, then GitLab and Bitbucket accounts. */
   const [connections, setConnections] = useState<Connection[] | undefined>(undefined);
   const [repos, setRepos] = useState<Repo[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [query, setQuery] = useState('');
-  /** Which connect form is open: GitHub's or GitLab's. */
-  const [adding, setAdding] = useState<'github' | 'gitlab' | null>(null);
+  /** Which connect form is open: GitHub's, GitLab's or Bitbucket's. */
+  const [adding, setAdding] = useState<'github' | 'gitlab' | 'bitbucket' | null>(null);
   const [token, setToken] = useState('');
   const [host, setHost] = useState('');
   /** Platforms ARO can't connect to yet, so nobody expects them to work today. */
@@ -138,6 +140,7 @@ function RepoDialog({ current, onClose, onPick }: { current: Repo | null; onClos
     setError(null);
     try {
       if (adding === 'github') await connectGitHub(token);
+      else if (adding === 'bitbucket') await connectBitbucket(token);
       else await connectGitLab(token, host);
       setToken('');
       setHost('');
@@ -198,6 +201,7 @@ function RepoDialog({ current, onClose, onPick }: { current: Repo | null; onClos
             ))}
             {!hasGitHub && <button className="text-accent-text" onClick={() => setAdding('github')}>+ GitHub</button>}
             <button className="text-accent-text" onClick={() => setAdding('gitlab')}>+ GitLab</button>
+            <button className="text-accent-text" onClick={() => setAdding('bitbucket')}>+ Bitbucket</button>
           </div>
         )}
         <button className={row(current === null)} onClick={() => onPick(null)}>
@@ -211,9 +215,9 @@ function RepoDialog({ current, onClose, onPick }: { current: Repo | null; onClos
         {adding && (
           <div className="space-y-3 overflow-y-auto p-2 text-sm">
             <div className="flex gap-2" role="tablist" aria-label="Code host">
-              {(['github', 'gitlab'] as const).filter((p) => p === 'gitlab' || !hasGitHub).map((p) => (
+              {(['github', 'gitlab', 'bitbucket'] as const).filter((p) => p !== 'github' || !hasGitHub).map((p) => (
                 <button key={p} role="tab" aria-selected={adding === p} className={`rounded-full px-3 py-1 ${adding === p ? 'bg-surface font-semibold' : 'text-text-muted'}`} onClick={() => setAdding(p)}>
-                  {p === 'github' ? 'GitHub' : 'GitLab'}
+                  {hostName[p]}
                 </button>
               ))}
             </div>
@@ -242,6 +246,16 @@ function RepoDialog({ current, onClose, onPick }: { current: Repo | null; onClos
                 </ol>
                 <input className="input w-full" type="password" placeholder="Paste your token (github_pat_…)" value={token} onChange={(e) => setToken(e.target.value)} />
               </>
+            ) : adding === 'bitbucket' ? (
+              <>
+                <p className="text-text-secondary">Connect Bitbucket Cloud. ARO works on its own branch and opens a pull request.</p>
+                <ol className="list-decimal space-y-1 pl-5 text-text-secondary">
+                  <li>At Atlassian: <a className="text-accent-text underline" href="https://id.atlassian.com/manage-profile/security/api-tokens" target="_blank" rel="noreferrer">API tokens</a> → Create API token with scopes → Bitbucket.</li>
+                  <li>Allow reading and writing repositories and pull requests, and reading your account (read-only scopes only let ARO read).</li>
+                  <li>Paste it as your Atlassian email, a colon, then the token. A workspace, project or repository access token works too: paste just the token.</li>
+                </ol>
+                <input className="input w-full" type="password" placeholder="you@example.com:ATATT…" aria-label="Bitbucket token" value={token} onChange={(e) => setToken(e.target.value)} />
+              </>
             ) : (
               <>
                 <p className="text-text-secondary">Connect GitLab (gitlab.com or your company&apos;s own GitLab). ARO works on its own branch and opens a merge request.</p>
@@ -256,7 +270,7 @@ function RepoDialog({ current, onClose, onPick }: { current: Repo | null; onClos
             )}
             <div className="flex gap-2">
               {list.length > 0 && <button className="btn-ghost flex-1" disabled={busy} onClick={() => { setAdding(null); setToken(''); }}>Cancel</button>}
-              {!oneTap && <button className="btn-primary flex-1" disabled={busy || !token.trim()} onClick={connect}>{busy ? 'Connecting…' : `Connect ${adding === 'github' ? 'GitHub' : 'GitLab'}`}</button>}
+              {!oneTap && <button className="btn-primary flex-1" disabled={busy || !token.trim()} onClick={connect}>{busy ? 'Connecting…' : `Connect ${hostName[adding]}`}</button>}
             </div>
             {!oneTap && <p className="text-xs text-text-muted">ARO checks the token, then keeps it encrypted on its server: it never comes back to this browser. Disconnect here, or revoke the token, at any time.</p>}
             {planned.length > 0 && (

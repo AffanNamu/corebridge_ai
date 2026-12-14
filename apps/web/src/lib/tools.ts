@@ -18,6 +18,8 @@ export interface ToolServer {
   /** Custom connectors: 'cloud' or 'bridge', and the ARO Bridge service. */
   apiVia?: string;
   apiService?: string;
+  /** Official connectors: the service ('runpod', 'aws'). */
+  apiOfficial?: string;
 }
 
 export interface ToolOp {
@@ -86,6 +88,7 @@ const serverOf = (m: Raw, api?: Raw): ToolServer => ({
       apiOps: typeof api.ops === 'number' ? api.ops : undefined,
       ...(typeof api.via === 'string' ? { apiVia: api.via } : {}),
       ...(typeof api.service === 'string' ? { apiService: api.service } : {}),
+      ...(typeof api.official === 'string' ? { apiOfficial: api.official } : {}),
     }
     : {}),
   id: str(m.id),
@@ -244,7 +247,8 @@ export interface ApiImport {
 export type ApiSource =
   | { kind: 'openapi'; url?: string; text?: string }
   | { kind: 'graphql'; endpoint: string; text?: string }
-  | { kind: 'custom'; via: 'cloud' | 'bridge'; base_url?: string; service?: string; template?: string; calls: CustomCall[] };
+  | { kind: 'custom'; via: 'cloud' | 'bridge'; base_url?: string; service?: string; template?: string; calls: CustomCall[] }
+  | { kind: 'official'; provider: string };
 
 /** The sign-in as aro-connect takes it. Secrets are sent once and kept encrypted on ARO's server. */
 export interface ApiAuthInput {
@@ -310,7 +314,9 @@ export async function importStoredApi(id: string, text?: string): Promise<ApiImp
 }
 
 /** Connects an API (or, with `id`, changes a connected one's operations). For OAuth, `signIn.url` is opened in a tab. */
-export async function addApi(input: { id?: string; name?: string; source?: ApiSource; baseUrl?: string; auth?: ApiAuthInput; ops: ToolOp[] }): Promise<{
+export async function addApi(input: {
+  id?: string; name?: string; source?: ApiSource; baseUrl?: string; auth?: ApiAuthInput; aws?: { role_arn: string; region: string }; ops: ToolOp[];
+}): Promise<{
   server: ToolServer; tools: ToolOp[]; stale: number; signIn?: { url: string; signInHost: string };
 }> {
   const out = await callFn<{ connection: Raw; ops: Raw[]; stale?: number; signIn?: { url: string; signInHost?: string } }>('aro-connect', 'api_add', {
@@ -319,6 +325,7 @@ export async function addApi(input: { id?: string; name?: string; source?: ApiSo
     ...(input.source ? { source: input.source } : {}),
     ...(input.baseUrl ? { base_url: input.baseUrl } : {}),
     ...(input.auth ? { auth: input.auth } : {}),
+    ...(input.aws ? { aws: input.aws } : {}),
     ops: input.ops.filter((o) => o.enabled).map(choiceOf),
   });
   return {
@@ -459,3 +466,48 @@ export async function connectorTemplates(): Promise<ConnectorTemplate[]> {
     calls: ((t.calls ?? []) as Raw[]).map(callOf),
   }));
 }
+
+// ---- Official connectors (phase F): RunPod and AWS, with ARO's own operations, and the daily spending limit ----
+
+export interface OfficialConnector {
+  id: string; title: string; description: string;
+  /** 'bearer' (an API key) or 'aws_role' (an IAM role ARO assumes). */
+  auth: string; keyHelp: string;
+  ops: { op: string; summary: string; cls: string; priced: boolean }[];
+}
+
+export async function officialConnectors(): Promise<OfficialConnector[]> {
+  const { official } = await callFn<{ official: Raw[] }>('aro-connect', 'official');
+  return (official ?? []).map((o) => ({
+    id: str(o.id), title: str(o.title, str(o.id)), description: str(o.description), auth: str(o.auth, 'bearer'), keyHelp: str(o.key_help),
+    ops: ((o.ops ?? []) as Raw[]).map((x) => ({ op: str(x.op), summary: str(x.summary), cls: str(x.cls, 'read'), priced: x.priced === true })),
+  }));
+}
+
+/** What to create in AWS: a role that trusts ARO's principal with the user's own External ID, and policies to attach. */
+export interface AwsSetup { externalId: string; principal: string; trustPolicy: string; readPolicy: string; writePolicy: string; steps: string[] }
+
+export async function awsSetup(): Promise<AwsSetup> {
+  const m = await callFn<Raw>('aro-connect', 'aws_setup');
+  const json = (v: unknown) => JSON.stringify(v ?? {}, null, 2);
+  return {
+    externalId: str(m.external_id), principal: str(m.principal),
+    trustPolicy: json(m.trust_policy), readPolicy: json(m.read_policy), writePolicy: json(m.write_policy),
+    steps: ((m.steps ?? []) as unknown[]).filter((x): x is string => typeof x === 'string'),
+  };
+}
+
+/** Today's spending through ARO on calls that cost money (UTC day), and the daily limit (null: none). */
+export interface SpendStatus { cap: number | null; spentToday: number }
+const spendOf = (m: Raw): SpendStatus => ({ cap: typeof m.cap === 'number' ? m.cap : null, spentToday: typeof m.spent_today === 'number' ? m.spent_today : 0 });
+
+export async function spendStatus(): Promise<SpendStatus> {
+  return spendOf(await callFn<Raw>('aro-connect', 'spend_get'));
+}
+
+/** Sets the daily limit in US dollars (null removes it). */
+export async function setSpendLimit(dailyUsd: number | null): Promise<SpendStatus> {
+  return spendOf(await callFn<Raw>('aro-connect', 'spend_set', { daily_usd: dailyUsd }));
+}
+
+export const usd = (v: number) => (v >= 100 ? `$${v.toFixed(0)}` : `$${v.toFixed(2)}`);

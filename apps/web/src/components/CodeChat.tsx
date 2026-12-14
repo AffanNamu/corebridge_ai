@@ -3,7 +3,7 @@
 import { AlertCircle, CheckCircle2, CircleDashed, FileText, GitCommitHorizontal, GitPullRequest, ListChecks, MessageCircleQuestion, Paperclip, SendHorizontal, Sparkles, Square, X, XCircle } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useAuth } from '@/lib/auth';
-import { type AgentEvent, connectionFor, eventText, loadSession, platformOf, type Repo, runCode, saveSession, type Session, type Step } from '@/lib/code';
+import { type AgentEvent, changeRequestWord, connectionFor, eventText, loadSession, platformOf, type Repo, runCode, saveSession, type Session, type Step } from '@/lib/code';
 import { ChatResult } from './ChatResult';
 import { Markdown } from './Markdown';
 import { Spinner, stepIcon } from './WorkSteps';
@@ -43,7 +43,7 @@ function questionFrom(d: Record<string, unknown>, idKey = 'id'): Question {
 
 const toolName = (n: unknown) => String(n ?? 'tool').replace(/^mcp_/, '').replace(/_/g, ' ');
 
-/** One code chat: ARO works in the chosen GitHub or GitLab repository (or with your tools when there is none). The repository is
+/** One code chat: ARO works in the chosen GitHub, GitLab or Bitbucket repository (or with your tools when there is none). The repository is
  *  picked at the top, like the model. Saved with the app's tasks, so it continues on either. */
 export function CodeChat({ sessionId, repo, onRepoChange, onSaved }: {
   sessionId: string | null;
@@ -56,7 +56,7 @@ export function CodeChat({ sessionId, repo, onRepoChange, onSaved }: {
   const [steps, setSteps] = useState<Step[]>([]);
   const [draft, setDraft] = useState('');
   const [running, setRunning] = useState(false);
-  /** The connect form a Connect card opened: 'source' (GitHub, GitLab) or 'services' (Supabase, Firebase). */
+  /** The connect form a Connect card opened: 'source' (GitHub, GitLab, Bitbucket) or 'services' (Supabase, Firebase). */
   const [form, setForm] = useState<'source' | 'services' | null>(null);
   const [live, setLive] = useState<string | null>(null);
   const [approval, setApproval] = useState<Approval | null>(null);
@@ -179,7 +179,7 @@ export function CodeChat({ sessionId, repo, onRepoChange, onSaved }: {
           break;
         case 'pull_request':
           s = { ...s, pullRequestUrl: (e.url as string) ?? s.pullRequestUrl };
-          push({ kind: 'pr', text: `${activeRepo?.provider === 'gitlab' ? 'Merge request' : 'Pull request'} #${e.number}`, url: e.url as string | undefined, ok: true, at });
+          push({ kind: 'pr', text: `${changeRequestWord(activeRepo)} #${e.number}`, url: e.url as string | undefined, ok: true, at });
           break;
         case 'merged':
           push({ kind: 'pr', text: `Merged #${e.number} into ${activeRepo?.defaultBranch ?? 'the base branch'}`, url: e.url as string | undefined, ok: true, at });
@@ -261,7 +261,7 @@ export function CodeChat({ sessionId, repo, onRepoChange, onSaved }: {
         <RepoPicker repo={activeRepo} disabled={running} onChange={onRepoChange} open={form === 'source'} onOpenChange={(o) => setForm(o ? 'source' : null)} />
         <ServicesButton disabled={running} open={form === 'services'} onOpenChange={(o) => setForm(o ? 'services' : null)} />
         <ToolsButton disabled={running} />
-        {session?.pullRequestUrl && <a className="ml-auto flex items-center gap-1 text-sm text-accent-text" href={session.pullRequestUrl} target="_blank" rel="noreferrer"><GitPullRequest size={16} aria-hidden />{activeRepo?.provider === 'gitlab' ? 'Merge request' : 'Pull request'}</a>}
+        {session?.pullRequestUrl && <a className="ml-auto flex items-center gap-1 text-sm text-accent-text" href={session.pullRequestUrl} target="_blank" rel="noreferrer"><GitPullRequest size={16} aria-hidden />{changeRequestWord(activeRepo)}</a>}
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto px-4 py-6">
         <div className="mx-auto max-w-3xl space-y-4">
@@ -274,7 +274,7 @@ export function CodeChat({ sessionId, repo, onRepoChange, onSaved }: {
                   ? 'Describe your idea: what it does, who it is for, and any technology you want. ARO writes README.md and PLAN.md first, then builds it step by step and pushes a branch.'
                   : activeRepo
                   ? 'ARO reads the code, makes the change, checks it and pushes a branch. It asks before anything risky.'
-                  : 'No repository is connected. Pick one at the top to work in your GitHub or GitLab code, or start here: ARO works with your connected tools.'}
+                  : 'No repository is connected. Pick one at the top to work in your GitHub, GitLab or Bitbucket code, or start here: ARO works with your connected tools.'}
               </p>
               {activeRepo && !session && <div className="mx-auto mt-6 max-w-xl"><BackgroundBuilds repo={activeRepo} /></div>}
             </div>
