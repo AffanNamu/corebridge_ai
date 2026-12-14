@@ -22,6 +22,17 @@ export function Markdown({ text, onOpenAsset, onAnswerInChat }: { text: string; 
         remarkPlugins={[remarkGfm]}
         components={{
           a: ({ node: _n, ...props }) => <a {...props} target="_blank" rel="noreferrer" />,
+          // A plan card is a block of its own: keep it out of the code-block box and font.
+          pre({ node, children, ...props }) {
+            const first = node?.children?.[0];
+            const cls = first && first.type === 'element' ? first.properties?.className : undefined;
+            const isPlan = Array.isArray(cls) && cls.includes('language-aro-plan');
+            if (isPlan && first && first.type === 'element') {
+              const raw = first.children.map((c) => (c.type === 'text' ? c.value : '')).join('');
+              if (planIdFrom(raw)) return <>{children}</>;
+            }
+            return <pre {...props}>{children}</pre>;
+          },
           code({ className, children, ...props }) {
             const lang = /language-([\w-]+)/.exec(className ?? '')?.[1];
             if (lang === 'aro-plan') {
