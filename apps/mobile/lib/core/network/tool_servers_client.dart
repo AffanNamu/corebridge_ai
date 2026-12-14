@@ -65,6 +65,11 @@ class ToolServersClient {
     );
   }
 
+  /// Ready-made calls for common self-hosted tools, each with the ARO Bridge command that adds it on a computer.
+  Future<List<ConnectorTemplate>> templates() async => ((await connect.call('templates'))['templates'] as List? ?? const [])
+      .map((t) => ConnectorTemplate.fromMap(Map<String, dynamic>.from(t as Map)))
+      .toList();
+
   /// Signs in again to an API that uses OAuth.
   Future<({String url, String signInHost})> apiSignIn(String id) async {
     final out = await connect.call('api_sign_in', {'id': id});

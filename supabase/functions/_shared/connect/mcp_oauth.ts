@@ -266,6 +266,8 @@ interface StoredCredential {
   query?: Record<string, string>;
   oauth?: StoredSignIn;
   app?: AppClient;
+  /** Custom connectors via ARO Bridge: the local service's name (the computer keeps its address and key). */
+  bridge?: string;
 }
 
 function parseStored(credential: string): StoredCredential | null {
@@ -294,6 +296,10 @@ export async function serverConfigOf(
   if (!c) return null;
   const query = c.query && typeof c.query === 'object' ? Object.fromEntries(Object.entries(c.query).filter(([k, v]) => /^[A-Za-z0-9_.-]{1,64}$/.test(k) && typeof v === 'string')) : {};
   const extras = Object.keys(query).length ? { query } : {};
+  // A custom connector that runs through ARO Bridge: nothing secret here (the computer keeps the address and key).
+  if (conn.kind === 'api' && typeof c.bridge === 'string' && /^[a-z0-9][a-z0-9_-]{0,39}$/.test(c.bridge)) {
+    return { name: conn.login, url: `bridge://${c.bridge}`, headers: {}, id: conn.id, bridge: c.bridge };
+  }
   if (!c.oauth) {
     if (conn.kind === 'api' && conn.auth === 'oauth') return null; // not signed in yet
     const parsed = parseMcpServer({ name: conn.login, url: c.url, headers: c.headers });

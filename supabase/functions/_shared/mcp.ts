@@ -83,6 +83,11 @@ export interface McpServerConfig {
   api?: { way: ApiWay; ops: ApiOp[] };
   /** Web APIs only: a key sent in the query string (name → value). */
   query?: Record<string, string>;
+  /**
+   * Custom connectors run through ARO Bridge (phase E): the local HTTP service's name on the user's computer. The
+   * address and the key stay on the computer; `url` is then only a label (bridge://name) and is never fetched.
+   */
+  bridge?: string;
 }
 
 /** A tool as a server described it, after the firewall. */

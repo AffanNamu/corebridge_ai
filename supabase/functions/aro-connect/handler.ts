@@ -56,6 +56,12 @@
 //   api_add { id, source?, auth?, ops }        → changes a stored API's operations (and sign-in, when given)
 //   api_sign_in { id }                         → { url, expiresInSeconds, signInHost }  sign in again (OAuth APIs)
 //   mcp_tools / test { id } on an API          → reads its description again; changed operations wait for review
+//   templates                                  → { templates: [{ id, label, what, address, auth, docs, calls, bridge_command }] }
+//                                                ready-made custom connectors for self-hosted tools (phase E)
+//   api_import { source: { kind: 'custom', calls, via: 'cloud', base_url } | { kind: 'custom', calls, via: 'bridge',
+//                service } }                   → the calls compiled, ARO's rating next to the user's pick of each,
+//                                                and (via bridge) whether a computer offers the service
+//   api_add { name, source: { kind: 'custom', … }, auth?, ops }  saves a custom connector; via bridge, no key here
 //
 // GET (opened by sign-in servers and browsers):
 //   /aro-connect/mcp/callback?code&state[&iss]  finishes a tool server sign-in (plain text page)
@@ -70,7 +76,8 @@ import {
 } from '../_shared/connect/mcp_store.ts';
 import { McpAuthError, McpError, parseMcpServer, serverSecrets } from '../_shared/mcp.ts';
 import { clientDocument, finishSignIn, revokeSignIn, SignInEnded, startSignIn } from '../_shared/connect/mcp_oauth.ts';
-import { apiSignIn, importApi, importOut, listApiInfo, parseSource, refreshApi, reimportApi, saveApi } from '../_shared/connect/api_store.ts';
+import { apiSignIn, customImport, importApi, importOut, listApiInfo, parseSource, refreshApi, reimportApi, saveApi } from '../_shared/connect/api_store.ts';
+import { bridgeCommand, TEMPLATES } from '../_shared/connect/custom.ts';
 import { catalogEntry, CATALOG } from '../_shared/connect/catalog.ts';
 import {
   accountFor, hostProblem, isConnectionId, listConnections, openConnection, resolvesPublic, saveConnection, serviceAccountFor, sourceFor,
@@ -239,6 +246,7 @@ export async function handleRequest(req: Request, deps: ConnectDeps): Promise<Re
         }
         const src = parseSource(body.source);
         if (typeof src === 'string') return errorResponse(src, 400);
+        if (src.kind === 'custom') return jsonResponse(await customImport(db, uid, src, env));
         // A GraphQL endpoint may want the sign-in before it shows its schema: only a token or key header is used here.
         const headers: Record<string, string> = {};
         const a = body.auth;
@@ -261,6 +269,11 @@ export async function handleRequest(req: Request, deps: ConnectDeps): Promise<Re
         });
         return jsonResponse(out);
       }
+
+      case 'templates':
+        return jsonResponse({
+          templates: TEMPLATES.map((t) => ({ ...t, bridge_command: bridgeCommand(t.id, t.address, t.auth) })),
+        });
 
       case 'api_sign_in': {
         if (!isConnectionId(body.id)) return errorResponse('Invalid id.', 400);

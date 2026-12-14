@@ -664,6 +664,48 @@ Security work:
 - The user picks the class of each call.
 - Private addresses are reachable only through the bridge.
 
+### Phase E: what was built
+
+Built in December 2026. Migration `20261230000000_aro_connect_custom.sql`. All eight functions were redeployed; `aro-bridge` now serves ARO Bridge 1.1.0.
+
+- **Custom connectors are API connections.** A custom connector is stored like a Phase D API: kind `api` in `aro_connections`, way `custom` in `aro_connectors`, and its calls pinned in `aro_connector_ops`. So approvals, pinning, "Check again", the limit of 10, and every Studio work the same way.
+  - The user's calls are kept in the connector's spec (`custom`: where it runs, the service, the template, and the calls). No secret is stored there.
+  - `compileCustom` (`_shared/connect/custom.ts`) turns each call into the same operation an OpenAPI description gives. Values in the path (`{name}`) are required strings, query parameters keep their types, and the JSON body is either the listed fields (nothing else allowed) or any JSON object.
+  - Calls are checked before anything is saved: 1 to 64 calls with unique names; GET, POST, PUT, PATCH or DELETE; a path that starts with `/` with no spaces, `?`, `#`, `\`, `.` or `..` parts; at most 30 query parameters and 30 body fields; a body only for POST, PUT and PATCH.
+- **The user picks each call's class.** A call can't be saved until the user says what it does. ARO still rates every call (`classifyApi`, as in Phase D) and shows its rating next to the user's pick when they differ; the pick is what the approval rules use. Changing a call's text means it is checked and approved again.
+- **Two ways to run:**
+  - *On the internet:* ARO's cloud calls a public `https://` address through the network guard. The key (token, a key in a header with an optional word before it such as `token `, or user name and password) is sealed on ARO's server as in Phase D. Changing the address of a connector with a key needs the key again.
+  - *On my computer (through ARO Bridge):* for a private, local or `http://` address. ARO's cloud refuses these and says to choose this instead. ARO keeps only the service's name (`bridge://<service>`); the address and the key stay on the computer, and a key sent with such a connector is refused.
+- **ARO Bridge 1.1.0** (`tools/aro-bridge/aro-bridge.mjs`):
+  - `node aro-bridge.mjs add-http <name> <address> [--key-header <Header>] [--key-prefix "<word> "] [--key-env <VAR>]` adds a local service. It asks for the key with hidden typing and saves it in its config file (mode 600), or, with `--key-env`, reads it from that environment variable each time. `list` never shows a key; `remove <name>` removes the service.
+  - It reports each service to ARO by name only. ARO never offers a service as a raw tool to the model; only the user's calls reach it.
+  - For each call it gets just the method, the path with its query, `Content-Type`/`Accept` and the body. It adds the address and the key itself, refuses paths that leave the service's address, never follows redirects, caps bodies (1 MB out, 2 MB back) and time (30 s), and blanks the key out of answers. With `--confirm`, it asks on the computer before anything other than GET.
+  - When a computer that offers the service is offline or gone, the call fails with a clear message, and "Check again" records it.
+- **Templates** for self-hosted tools with stable REST APIs, each with its calls, classes, key hint and the ARO Bridge command: Home Assistant, Gitea or Forgejo, Grafana, Prometheus, n8n and Paperless-ngx. The user can change every call before connecting.
+- **App and website:** Connected tools has "Custom API or self-hosted tool":
+  - pick a template, or start empty;
+  - name it, and choose "On the internet" (address and key) or "On my computer" (the service name, with the command to run on the computer, ready to copy);
+  - add or edit calls: name, what it does, method, path, query parameters, body fields or any JSON, and the class;
+  - Check: ARO shows its own rating where it differs and, for ARO Bridge, whether a computer offers the service and is online;
+  - Connect.
+
+  A connected custom connector shows where it runs and its number of calls. Its page has "Edit calls", which brings the form back with the classes in use.
+- **aro-connect actions:** `templates`; `api_import` and `api_add` take `source: {kind: 'custom', via, base_url | service, template?, calls}`; `api_import {id}` returns the stored calls for editing. `list {kind:'api'}` now returns `via`, `service` and `template`.
+- **Tests:**
+  - `tests/connect_phase_e_test.ts`:
+    - checking and compiling calls;
+    - every template;
+    - a cloud connector with a key and a word before it, where the user's classes decide what asks first;
+    - a connector through ARO Bridge, answered by a fake computer, with no key sent and no raw tool offered;
+    - editing, and a moved address needing the key again.
+  - `tools/aro-bridge/test/http.test.mjs`: the bridge side of local services.
+  - The app has widget tests for a template through ARO Bridge (and editing it) and for a cloud connector with a key.
+
+Different from the plan above:
+
+- The local address of a service through ARO Bridge is never sent to ARO, not even to show it. The form uses it only to write the command.
+- Calls take query parameters and JSON bodies only: no custom headers, form bodies or file uploads.
+
 ### Phase F: More official adapters
 
 Build:

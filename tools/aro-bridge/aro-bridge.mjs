@@ -4,6 +4,8 @@
 //   node aro-bridge.mjs pair <CODE>          connect this computer to your ARO account (code from the ARO app)
 //   node aro-bridge.mjs add blender          add Blender (needs Blender with the blender-mcp add-on, and uv)
 //   node aro-bridge.mjs add <name> -- <command> [args...]   add any MCP server that runs over stdio
+//   node aro-bridge.mjs add-http <name> <address> [--key-header <Header>] [--key-prefix "<word> "] [--key-env <VAR>]
+//                                            let a custom connector in ARO reach a service on your network
 //   node aro-bridge.mjs remove <name> | list | unpair
 //   node aro-bridge.mjs [run] [--confirm] [--verbose]
 //
@@ -11,6 +13,11 @@
 // work (outbound HTTPS only: nothing listens on your computer, no ports are opened). ARO can call the tools of the
 // servers you added here; it can never add servers or run other commands. With --confirm, you approve every call
 // that can change something, here in the terminal. Settings live in ~/.aro-bridge/config.json.
+//
+// A service added with add-http (Home Assistant, Gitea, Grafana… at an address only your network reaches) is used by
+// a custom connector you set up in ARO "on my computer". ARO sends only the method, the path and the body of each of
+// that connector's calls; this program adds the address and the key, which never leave this computer, and refuses
+// anything outside the address you gave. With --confirm, every call except GET asks you first.
 //
 // Needs Node.js 18 or newer. No installs.
 
@@ -21,12 +28,19 @@ import { dirname, join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { pathToFileURL } from 'node:url';
 
-export const VERSION = '1.0.0';
+export const VERSION = '1.1.0';
 const DEFAULT_URL = '__ARO_BRIDGE_URL__';
 const PROTOCOL = '2025-06-18';
 const CALL_TIMEOUT_MS = 120_000;
 const MAX_IMAGE_CHARS = 3_000_000;
 const MAX_TEXT_CHARS = 200_000;
+/** Local HTTP services (add-http): the tool name ARO uses for their calls, and limits. */
+export const HTTP_TOOL = '__http__';
+const HTTP_TIMEOUT_MS = 30_000;
+const MAX_HTTP_BODY = 1_000_000;
+const MAX_HTTP_ANSWER = 2_000_000;
+const HTTP_NAME = /^[a-z0-9][a-z0-9_-]{0,39}$/;
+const HTTP_METHODS = new Set(['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE']);
 
 /** Ready-made servers: `add blender`. */
 export const PRESETS = {
@@ -51,9 +65,10 @@ export function configPath(home = homedir()) {
 export function loadConfig(path = configPath()) {
   try {
     const c = JSON.parse(readFileSync(path, 'utf8'));
-    return { url: c.url || '', token: c.token || '', id: c.id || '', servers: c.servers && typeof c.servers === 'object' ? c.servers : {} };
+    const obj = (v) => (v && typeof v === 'object' && !Array.isArray(v) ? v : {});
+    return { url: c.url || '', token: c.token || '', id: c.id || '', servers: obj(c.servers), http: obj(c.http) };
   } catch {
-    return { url: '', token: '', id: '', servers: {} };
+    return { url: '', token: '', id: '', servers: {}, http: {} };
   }
 }
 
@@ -85,6 +100,107 @@ export function serverFromArgs(args) {
   if (preset.readOnly) server.readOnly = preset.readOnly;
   return { name, server, help: preset.help };
 }
+
+/**
+ * Parses `add-http` arguments: <name> <address> [--key-header H] [--key-prefix P] [--key-env VAR].
+ * Returns { name, service, needsKey } or an error message.
+ */
+export function httpServiceFromArgs(argv) {
+  const opts = {};
+  const words = [];
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i];
+    if (a === '--key-header' || a === '--key-prefix' || a === '--key-env') {
+      if (argv[i + 1] === undefined) return `Write a value after ${a}.`;
+      opts[a.slice(2)] = argv[++i];
+    } else if (a.startsWith('--')) {
+      return `Unknown option ${a}. Options: --key-header, --key-prefix, --key-env.`;
+    } else {
+      words.push(a);
+    }
+  }
+  const [name, address] = words;
+  if (!name || !HTTP_NAME.test(name)) return 'Give the service a short name (lowercase letters, numbers, - or _), e.g. add-http homeassistant http://homeassistant.local:8123';
+  let url;
+  try {
+    url = new URL(address ?? '');
+  } catch {
+    return `Write the service's address after its name, e.g. add-http ${name} http://192.168.1.20:8123`;
+  }
+  if (url.protocol !== 'http:' && url.protocol !== 'https:') return 'The address must start with http:// or https://';
+  if (url.username || url.password) return 'Leave the user name and password out of the address; use --key-header instead.';
+  if (url.search || url.hash) return 'Give only the address (and a base path), without ? or #.';
+  const service = { url: `${url.origin}${url.pathname.replace(/\/+$/, '')}` };
+  if (opts['key-header']) {
+    if (!/^[A-Za-z0-9-]{1,64}$/.test(opts['key-header'])) return 'The key header is a name like Authorization or X-Api-Key.';
+    service.keyHeader = opts['key-header'];
+    if (opts['key-prefix']) {
+      if (!/^[A-Za-z-]{1,16} ?$/.test(opts['key-prefix'])) return 'The key prefix is a word like "Bearer " or "token ".';
+      service.keyPrefix = opts['key-prefix'].endsWith(' ') ? opts['key-prefix'] : `${opts['key-prefix']} `;
+    }
+    if (opts['key-env']) {
+      if (!/^[A-Za-z_][A-Za-z0-9_]{0,63}$/.test(opts['key-env'])) return 'The key variable is a name like HA_TOKEN.';
+      service.keyEnv = opts['key-env'];
+    }
+  } else if (opts['key-prefix'] || opts['key-env']) {
+    return 'Name the header the key goes in with --key-header (e.g. --key-header Authorization).';
+  }
+  return { name, service, needsKey: !!service.keyHeader && !service.keyEnv };
+}
+
+/** The key of a local service: from its environment variable, or as saved here. Null when it has none. */
+function keyOf(service) {
+  if (!service.keyHeader) return null;
+  const raw = service.keyEnv ? process.env[service.keyEnv] : service.key;
+  if (!raw) throw new Error(service.keyEnv ? `Set ${service.keyEnv} to the key before starting aro-bridge.` : 'Its key is missing. Add the service again.');
+  return `${service.keyPrefix ?? ''}${raw}`;
+}
+
+/**
+ * One call of a custom connector to a local service. Only the path under the service's address, the method, the
+ * Content-Type and Accept headers and the body come from ARO; the key is added here and blanked out of the answer.
+ */
+export async function httpCall(name, service, args, fetchImpl = fetch) {
+  const method = String(args?.method ?? '').toUpperCase();
+  if (!HTTP_METHODS.has(method)) throw new Error(`${name}: ${args?.method} is not a method ARO may use.`);
+  const path = String(args?.path ?? '');
+  if (!path.startsWith('/') || path.startsWith('//') || path.length > 4_000 || /[\\#\s]/.test(path)) throw new Error(`${name}: that path isn't usable.`);
+  const base = new URL(service.url);
+  const basePath = base.pathname.replace(/\/+$/, '');
+  const url = new URL(`${basePath}${path}`, base.origin);
+  if (url.origin !== base.origin || !(url.pathname === basePath || url.pathname.startsWith(`${basePath}/`) || !basePath)) {
+    throw new Error(`${name}: that request would leave ${service.url}.`);
+  }
+  const headers = {};
+  for (const [k, v] of Object.entries(args?.headers ?? {})) {
+    if (/^(content-type|accept)$/i.test(k) && typeof v === 'string' && v.length < 200 && !/[\r\n]/.test(v)) headers[k] = v;
+  }
+  const key = keyOf(service);
+  if (key) headers[service.keyHeader] = key;
+  const body = typeof args?.body === 'string' ? args.body : undefined;
+  if (body !== undefined && (method === 'GET' || method === 'HEAD')) throw new Error(`${name}: a ${method} request has no body.`);
+  if (body && body.length > MAX_HTTP_BODY) throw new Error(`${name}: the body is too large.`);
+  let res;
+  try {
+    res = await fetchImpl(url, { method, headers, ...(body !== undefined ? { body } : {}), redirect: 'manual', signal: AbortSignal.timeout(HTTP_TIMEOUT_MS) });
+  } catch (err) {
+    throw new Error(err?.name === 'TimeoutError' ? `${name} took too long to answer.` : `Couldn't reach ${name} at ${service.url} from this computer (${err?.cause?.code ?? err?.message ?? 'error'}).`);
+  }
+  let text = '';
+  if (res.status >= 300 && res.status < 400) {
+    text = `It answered with a redirect${res.headers.get('location') ? ` to ${res.headers.get('location')}` : ''}, which ARO Bridge doesn't follow. Check the address.`;
+    await res.body?.cancel?.().catch(() => {});
+  } else if (method !== 'HEAD') {
+    text = await res.text();
+    if (text.length > MAX_HTTP_ANSWER) text = `${text.slice(0, MAX_HTTP_ANSWER)}\n… (cut)`;
+  }
+  const secret = key ? key.slice((service.keyPrefix ?? '').length) : '';
+  if (secret.length >= 4) text = text.split(secret).join('[hidden]');
+  return { status: res.status, contentType: res.headers.get('content-type') ?? '', text };
+}
+
+/** What the bridge tells ARO about a local service: only its name. */
+export const httpServiceTool = (name) => ({ server: name, name: HTTP_TOOL, http: true, description: '', inputSchema: { type: 'object', properties: {} }, readOnly: false });
 
 /** One MCP server over stdio (newline-delimited JSON-RPC). */
 export class StdioServer {
@@ -251,6 +367,20 @@ async function api(url, body, token, fetchImpl = fetch) {
   return json;
 }
 
+/** Asks for a key without showing it as it is typed (where the terminal allows). */
+function askKey(question) {
+  return new Promise((resolve) => {
+    const rl = createInterface({ input: process.stdin, output: process.stdout, terminal: true });
+    const write = rl._writeToOutput?.bind(rl);
+    rl.question(question, (a) => {
+      rl.close();
+      process.stdout.write('\n');
+      resolve(a);
+    });
+    if (write) rl._writeToOutput = (text) => write(text.startsWith(question) ? question : '');
+  });
+}
+
 const ask = (question) => new Promise((resolve) => {
   const rl = createInterface({ input: process.stdin, output: process.stdout });
   rl.question(question, (a) => {
@@ -263,9 +393,14 @@ const ask = (question) => new Promise((resolve) => {
 export async function run(config, { confirm = false, verbose = false, fetchImpl = fetch, log = console.log, once = false, spawnImpl } = {}) {
   if (!config.token) throw new Error('Pair this computer first: node aro-bridge.mjs pair <CODE> (get a code in ARO: Connected tools → Connect your computer).');
   const names = Object.keys(config.servers);
-  if (!names.length) log('No tools added yet. Add Blender with: node aro-bridge.mjs add blender');
+  const httpNames = Object.keys(config.http ?? {}).filter((n) => HTTP_NAME.test(n));
+  if (!names.length && !httpNames.length) log('No tools added yet. Add Blender with: node aro-bridge.mjs add blender');
   const servers = new Map();
   let tools = [];
+  for (const n of httpNames) {
+    tools.push(httpServiceTool(n));
+    log(`✓ ${n}: ${config.http[n].url} (for a custom connector in ARO)`);
+  }
   for (const name of names) {
     const s = new StdioServer(name, config.servers[name], { verbose, spawnImpl });
     try {
@@ -296,7 +431,30 @@ export async function run(config, { confirm = false, verbose = false, fetchImpl 
       await new Promise((r) => setTimeout(r, wait));
       continue;
     }
-    if (call) {
+    if (call && call.tool === HTTP_TOOL) {
+      const service = config.http?.[call.server];
+      log(`→ ${call.server} ${call.args?.method ?? ''} ${String(call.args?.path ?? '').split('?')[0]}`);
+      let ok = false;
+      let result;
+      try {
+        if (!service) throw new Error(`${call.server} is not added on this computer.`);
+        if (confirm && !['GET', 'HEAD'].includes(String(call.args?.method).toUpperCase())) {
+          log(`${call.args?.method} ${service.url}${call.args?.path}\n${String(call.args?.body ?? '').slice(0, 4_000)}`);
+          const a = await ask(`Allow this request to ${call.server}? [y/N] `);
+          if (a !== 'y' && a !== 'yes') throw new Error('The user declined this call on their computer.');
+        }
+        result = await httpCall(call.server, service, call.args, fetchImpl);
+        ok = true;
+      } catch (err) {
+        result = { error: err.message };
+        log(`  ✗ ${err.message}`);
+      }
+      try {
+        await api(config.url, { action: 'result', id: call.id, ok, result }, config.token, fetchImpl);
+      } catch (err) {
+        log(`  Couldn't send the result to ARO: ${err.message}`);
+      }
+    } else if (call) {
       const server = servers.get(call.server);
       const tool = tools.find((t) => t.server === call.server && t.name === call.tool);
       log(`→ ${call.server}.${call.tool}`);
@@ -328,13 +486,29 @@ export async function run(config, { confirm = false, verbose = false, fetchImpl 
   for (const s of servers.values()) s.stop();
 }
 
-export async function main(argv = process.argv.slice(2), { log = console.log, fetchImpl = fetch } = {}) {
+export async function main(argv = process.argv.slice(2), { log = console.log, fetchImpl = fetch, readKey = askKey } = {}) {
   const flags = new Set(argv.filter((a) => a.startsWith('--') && a !== '--'));
   const dashAt = argv.indexOf('--');
   const words = argv.filter((a, i) => !(a.startsWith('--') && a !== '--') || (dashAt >= 0 && i > dashAt));
   const [command = 'run', ...args] = words;
   const config = loadConfig();
   const url = process.env.ARO_BRIDGE_URL || config.url || (DEFAULT_URL.startsWith('http') ? DEFAULT_URL : '');
+  if (command === 'add-http') {
+    const parsed = httpServiceFromArgs(argv.slice(argv.indexOf('add-http') + 1));
+    if (typeof parsed === 'string') throw new Error(parsed);
+    if (config.servers[parsed.name]) throw new Error(`"${parsed.name}" is already a tool server here. Pick another name.`);
+    const service = { ...parsed.service };
+    if (parsed.needsKey) {
+      const key = String(await readKey(`Paste the key for ${parsed.name} (kept only on this computer, in ${configPath()}): `)).trim();
+      if (!key || /[\r\n]/.test(key)) throw new Error('No key was given. Or use --key-env with the name of a variable that holds it.');
+      service.key = key;
+    }
+    saveConfig({ ...config, url: url || config.url, http: { ...config.http, [parsed.name]: service } });
+    log(`✓ Added ${parsed.name}: ${service.url}${service.keyHeader ? ` (key in ${service.keyHeader}${service.keyEnv ? ` from $${service.keyEnv}` : ''})` : ''}`);
+    log(`In ARO, set up a custom connector "On my computer" with the service name ${parsed.name}.`);
+    log('Start (or restart) the bridge with:  node aro-bridge.mjs');
+    return;
+  }
   switch (command) {
     case 'pair': {
       if (!args[0]) throw new Error('Write the code from the ARO app: node aro-bridge.mjs pair K7QM-29XD');
@@ -357,8 +531,9 @@ export async function main(argv = process.argv.slice(2), { log = console.log, fe
       return;
     }
     case 'remove': {
-      if (!config.servers[args[0]]) throw new Error(`There is no "${args[0] ?? ''}". See: node aro-bridge.mjs list`);
+      if (!config.servers[args[0]] && !config.http[args[0]]) throw new Error(`There is no "${args[0] ?? ''}". See: node aro-bridge.mjs list`);
       delete config.servers[args[0]];
+      delete config.http[args[0]];
       saveConfig(config);
       log(`✓ Removed ${args[0]}.`);
       return;
@@ -368,6 +543,7 @@ export async function main(argv = process.argv.slice(2), { log = console.log, fe
       const names = Object.keys(config.servers);
       if (!names.length) log('No tools added. Ready-made: ' + Object.keys(PRESETS).join(', '));
       for (const n of names) log(`  ${n}: ${[config.servers[n].command, ...(config.servers[n].args ?? [])].join(' ')}`);
+      for (const [n, h] of Object.entries(config.http)) log(`  ${n}: ${h.url}${h.keyHeader ? ` (key in ${h.keyHeader})` : ''}  [service for a custom connector]`);
       return;
     }
     case 'unpair': {
@@ -380,7 +556,7 @@ export async function main(argv = process.argv.slice(2), { log = console.log, fe
     case 'version':
       return log(VERSION);
     default:
-      throw new Error(`Unknown command "${command}". Commands: pair, add, remove, list, unpair, run`);
+      throw new Error(`Unknown command "${command}". Commands: pair, add, add-http, remove, list, unpair, run`);
   }
 }
 

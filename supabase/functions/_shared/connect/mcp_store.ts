@@ -11,7 +11,7 @@ import {
 import { isOpClass, type OpClass } from './classes.ts';
 import type { NetDeps } from './net.ts';
 import { serverConfigOf } from './mcp_oauth.ts';
-import { apiClientFactory } from './api_client.ts';
+import { apiClientFactoryFor } from './api_client.ts';
 import type { ApiOp, ApiWay } from './api_spec.ts';
 
 export const MAX_MCP_CONNECTIONS = 10;
@@ -279,7 +279,7 @@ export async function loadMcp(opts: {
   }
   if (!stored.length && !legacy.length && !moveFailed.length) return undefined;
   const reg = stored.length || legacy.length
-    ? await McpRegistry.connect([...stored, ...legacy], net, { pin: db ? pinWith(db, user) : undefined, client: apiClientFactory })
+    ? await McpRegistry.connect([...stored, ...legacy], net, { pin: db ? pinWith(db, user) : undefined, client: apiClientFactoryFor(db ? { db, user } : undefined) })
     : new McpRegistry();
   reg.report.push(...moveFailed);
   if (db) await recordHealth(db, user, reg.report, new Set(stored.filter((s) => s.oauth && s.id).map((s) => s.id!)));

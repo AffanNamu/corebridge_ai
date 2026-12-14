@@ -81,6 +81,41 @@ class FakeConnect extends ConnectClient {
         ],
       };
 
+  /// Custom connectors: the stored source of each.
+  final customs = <String, Map<String, dynamic>>{};
+
+  /// Computers offering services through ARO Bridge.
+  final bridgeServices = <String>{};
+
+  static String _aroRating(Map c) => switch (c['method']) { 'GET' => 'read', 'DELETE' => 'destructive', _ => 'write' };
+
+  Map<String, dynamic> _customImport(Map<String, dynamic> src) => {
+        'way': 'custom',
+        'title': src['template'] == 'homeassistant' ? 'Home Assistant' : 'Custom API',
+        'servers': [src['via'] == 'bridge' ? 'bridge://${src['service']}' : src['base_url']],
+        'auth': <Map>[],
+        'total': (src['calls'] as List).length,
+        'warnings': <String>[],
+        'max_ops': 64,
+        'ops': [
+          for (final c in (src['calls'] as List).cast<Map>())
+            {
+              'op': c['name'],
+              'def_hash': _hashA,
+              'cls': _aroRating(c),
+              'proposed': {'op': c['name'], 'def_hash': _hashA, 'enabled': true, 'cls': c['cls']},
+              'definition': {..._def(c['name'] as String, c['description'] as String? ?? ''), 'call': '${c['method']} ${c['path']}'},
+            }
+        ],
+        if (src['via'] == 'bridge')
+          'bridge': {
+            'service': src['service'],
+            'found': bridgeServices.contains(src['service']),
+            'online': bridgeServices.contains(src['service']),
+            if (bridgeServices.contains(src['service'])) 'computer': 'Home server',
+          },
+      };
+
   /// Servers that want a sign-in instead of a key.
   final signInFor = <String>{};
 
@@ -131,7 +166,60 @@ class FakeConnect extends ConnectClient {
               for (final e in apis.entries) {'id': e.key, ...e.value}
             ],
         };
+      case 'templates':
+        return {
+          'templates': [
+            {
+              'id': 'homeassistant',
+              'label': 'Home Assistant',
+              'what': 'Your devices.',
+              'address': 'http://homeassistant.local:8123',
+              'auth': {'type': 'bearer', 'help': 'Profile, Security, Long-lived access tokens.'},
+              'docs': 'https://developers.home-assistant.io/docs/api/rest/',
+              'bridge_command':
+                  'node aro-bridge.mjs add-http homeassistant http://homeassistant.local:8123 --key-header Authorization --key-prefix "Bearer "',
+              'calls': [
+                {
+                  'name': 'get_state',
+                  'description': 'One entity.',
+                  'method': 'GET',
+                  'path': '/api/states/{entity_id}',
+                  'query': [],
+                  'body': [],
+                  'bodyAny': false,
+                  'cls': 'read'
+                },
+                {
+                  'name': 'call_service',
+                  'description': 'Switch.',
+                  'method': 'POST',
+                  'path': '/api/services/{domain}/{service}',
+                  'query': [],
+                  'body': [],
+                  'bodyAny': true,
+                  'cls': 'write'
+                },
+              ],
+            }
+          ]
+        };
       case 'api_import':
+        if (customs[payload['id']] case final src?) {
+          final current = {for (final o in ops[payload['id']] ?? const <Map<String, dynamic>>[]) o['op']: o['cls']};
+          final calls = [
+            for (final c in (src['calls'] as List).cast<Map>()) {...c, 'cls': current[c['name']] ?? c['cls']}
+          ];
+          return {
+            ..._customImport({...src, 'calls': calls}),
+            'custom': {
+              'via': src['via'],
+              if (src['service'] != null) 'service': src['service'],
+              if (src['base_url'] != null) 'base_url': src['base_url'],
+              if (src['template'] != null) 'template': src['template'],
+              'calls': calls
+            },
+          };
+        }
         if (payload['id'] != null) {
           return _apiImport(picked: {
             for (final o in ops[payload['id']] ?? const [])
@@ -139,6 +227,12 @@ class FakeConnect extends ConnectClient {
           });
         }
         final src = Map<String, dynamic>.from(payload['source'] as Map);
+        if (src['kind'] == 'custom') {
+          if (src['via'] == 'cloud' && !(src['base_url'] as String).startsWith('https://')) {
+            throw const ConnectException(400, "ARO's cloud can't call it. Choose \"On my computer\".");
+          }
+          return _customImport(src);
+        }
         if (src['kind'] == 'openapi' && src['url'] == null && src['text'] == null) throw const ConnectException(400, 'Give the description.');
         return _apiImport();
       case 'api_add':
@@ -146,6 +240,41 @@ class FakeConnect extends ConnectClient {
         final existing = payload['id'] as String?;
         final id = existing ?? '00000000-0000-4000-8000-00000000000${servers.length + 1}';
         final oauth = auth['type'] == 'oauth2';
+        final custom =
+            payload['source'] is Map && (payload['source'] as Map)['kind'] == 'custom' ? Map<String, dynamic>.from(payload['source'] as Map) : null;
+        if (custom != null) {
+          customs[id] = custom;
+          servers[id] ??= {
+            'id': id,
+            'kind': 'api',
+            'provider': 'api',
+            'login': payload['name'],
+            'host': custom['via'] == 'bridge' ? custom['service'] : Uri.parse(custom['base_url'] as String).host,
+            'auth': auth.isEmpty || auth['type'] == 'none' ? 'none' : 'header',
+            'status': 'ok',
+          };
+          ops[id] = [
+            for (final c in (payload['ops'] as List).cast<Map>())
+              {
+                'op': c['op'],
+                'def_hash': c['def_hash'],
+                'cls': c['cls'],
+                'aro_cls': c['cls'],
+                'enabled': true,
+                'state': 'approved',
+                'usable': true,
+                'definition': _def(c['op'] as String, '')
+              }
+          ];
+          apis[id] = {
+            'way': 'custom',
+            'title': 'Custom',
+            'ops': ops[id]!.length,
+            'via': custom['via'],
+            if (custom['service'] != null) 'service': custom['service'],
+          };
+          return {'connection': servers[id], 'ops': ops[id], 'stale': 0};
+        }
         if (existing == null) {
           servers[id] = {
             'id': id,
@@ -623,5 +752,150 @@ void main() {
     await tester.pumpAndSettle();
     expect(connect.calls.last.$1, 'api_sign_in');
     expect(opened.last.query, 'state=again');
+  });
+
+  testWidgets('a self-hosted tool from a template, through ARO Bridge: no key leaves the computer; the user picks classes', (tester) async {
+    tester.view.physicalSize = const Size(900, 3000);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final connect = FakeConnect();
+    await tester.pumpWidget(_app(MemoryStore(), connect));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byKey(const ValueKey('connect-custom')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('custom-template-homeassistant')));
+    await tester.pumpAndSettle();
+    expect(find.text('GET /api/states/{entity_id}'), findsOneWidget);
+    expect(find.byKey(const ValueKey('custom-secret')), findsNothing, reason: 'through ARO Bridge the key is typed on the computer');
+    expect(tester.widget<SelectableText>(find.byKey(const ValueKey('custom-bridge-command'))).data,
+        'node aro-bridge.mjs add-http homeassistant http://homeassistant.local:8123 --key-header Authorization --key-prefix "Bearer "');
+
+    // Check: no computer offers it yet.
+    await tester.tap(find.byKey(const ValueKey('custom-check')));
+    await tester.pumpAndSettle();
+    final source = connect.calls.lastWhere((c) => c.$1 == 'api_import').$2['source'] as Map;
+    expect((source['kind'], source['via'], source['service'], source['template']), ('custom', 'bridge', 'homeassistant', 'homeassistant'));
+    expect(source.containsKey('base_url'), isFalse, reason: 'the local address stays on the computer');
+    expect(find.textContaining('No computer offers "homeassistant" yet'), findsOneWidget);
+
+    // A call of the user's own; it must say what it does before it can be saved.
+    await tester.tap(find.byKey(const ValueKey('custom-add-call')));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const ValueKey('call-name')), 'get_config');
+    await tester.enterText(find.byKey(const ValueKey('call-path')), '/api/config');
+    await tester.tap(find.byKey(const ValueKey('call-add-query')));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const ValueKey('field-name-query-0')), 'section');
+    await tester.tap(find.byKey(const ValueKey('call-done')));
+    await tester.pumpAndSettle();
+    expect(find.text('get_config: pick what the call does.'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('call-cls')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Changes things  ·  Asks first; you can allow it for a chat').last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('call-done')));
+    await tester.pumpAndSettle();
+    expect(find.text('GET /api/config'), findsOneWidget);
+    expect(tester.widget<FilledButton>(find.byKey(const ValueKey('custom-connect'))).onPressed, isNull, reason: 'changed since the check');
+
+    connect.bridgeServices.add('homeassistant');
+    await tester.tap(find.byKey(const ValueKey('custom-check')));
+    await tester.pumpAndSettle();
+    expect(find.text('Home server offers "homeassistant".'), findsOneWidget);
+    expect(find.text('ARO rates it: Only reads'), findsOneWidget, reason: "the user's pick differs from ARO's rating");
+    await tester.tap(find.byKey(const ValueKey('custom-connect')));
+    await tester.pumpAndSettle();
+
+    final add = connect.calls.lastWhere((c) => c.$1 == 'api_add').$2;
+    expect(add['name'], 'Home Assistant');
+    expect(add.containsKey('auth'), isFalse, reason: 'no key is sent for a bridge connector');
+    expect(
+        [for (final o in (add['ops'] as List).cast<Map>()) '${o['op']}:${o['cls']}'], ['get_state:read', 'call_service:write', 'get_config:write']);
+    final calls = ((add['source'] as Map)['calls'] as List).cast<Map>();
+    expect(calls.last['query'], [
+      {'name': 'section', 'type': 'string', 'required': false}
+    ]);
+    expect(find.textContaining('homeassistant  ·  through ARO Bridge, 3 calls'), findsOneWidget);
+
+    // Edit it: the calls come back with the classes in use.
+    await tester.tap(find.text('Home Assistant'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('custom, through ARO Bridge'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('change-ops')));
+    await tester.pumpAndSettle();
+    expect(find.text('GET /api/config'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('custom-call-0')));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const ValueKey('call-description')), 'One entity, like light.kitchen.');
+    await tester.tap(find.byKey(const ValueKey('call-done')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('custom-check')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('custom-connect')));
+    await tester.pumpAndSettle();
+    final change = connect.calls.lastWhere((c) => c.$1 == 'api_add').$2;
+    expect(change['id'], connect.servers.keys.single);
+    expect(change.containsKey('auth'), isFalse);
+    expect((((change['source'] as Map)['calls'] as List).first as Map)['description'], 'One entity, like light.kitchen.');
+  });
+
+  testWidgets('a custom API on the internet: https only, a key with a word before it', (tester) async {
+    tester.view.physicalSize = const Size(900, 3000);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final connect = FakeConnect();
+    await tester.pumpWidget(_app(MemoryStore(), connect));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byKey(const ValueKey('connect-custom')));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const ValueKey('custom-name')), 'Forge');
+    await tester.enterText(find.byKey(const ValueKey('custom-address')), 'http://192.168.1.20:3000');
+    await tester.tap(find.byKey(const ValueKey('custom-add-call')));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const ValueKey('call-name')), 'create_issue');
+    await tester.enterText(find.byKey(const ValueKey('call-path')), '/api/v1/repos/{owner}/{repo}/issues');
+    await tester.tap(find.byKey(const ValueKey('call-method')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('POST').last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('call-add-body')));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const ValueKey('field-name-body-0')), 'title');
+    await tester.tap(find.byKey(const ValueKey('call-cls')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Changes things  ·  Asks first; you can allow it for a chat').last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('call-done')));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byKey(const ValueKey('custom-check')));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('choose "On my computer"'), findsOneWidget);
+    expect(connect.calls.where((c) => c.$1 == 'api_import'), isEmpty, reason: 'nothing is sent for a private http address');
+
+    await tester.enterText(find.byKey(const ValueKey('custom-address')), 'https://git.example.com');
+    await tester.tap(find.byKey(const ValueKey('custom-auth')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Key in a header').last);
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const ValueKey('custom-key-name')), 'Authorization');
+    await tester.enterText(find.byKey(const ValueKey('custom-prefix')), 'token');
+    await tester.enterText(find.byKey(const ValueKey('custom-secret')), 'gitea-key');
+    await tester.tap(find.byKey(const ValueKey('custom-check')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('custom-connect')));
+    await tester.pumpAndSettle();
+
+    final add = connect.calls.lastWhere((c) => c.$1 == 'api_add').$2;
+    expect(add['auth'], {'type': 'api_key', 'in': 'header', 'name': 'Authorization', 'prefix': 'token ', 'value': 'gitea-key'});
+    final call = (((add['source'] as Map)['calls'] as List).single as Map);
+    expect((call['method'], call['bodyAny'], call['cls']), ('POST', false, 'write'));
+    expect(call['body'], [
+      {'name': 'title', 'type': 'string', 'required': false}
+    ]);
+    expect((add['source'] as Map)['base_url'], 'https://git.example.com');
+    expect(find.textContaining('git.example.com  ·  custom API, 1 call  ·  key saved'), findsOneWidget);
   });
 }

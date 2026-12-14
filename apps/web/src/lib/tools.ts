@@ -12,9 +12,12 @@ export interface ToolServer {
   lastError: string | null;
   /** 'mcp' (a tool server) or 'api' (a web API connected from its description). */
   kind: string;
-  /** Web APIs: 'openapi' or 'graphql', and how many operations ARO may use. */
+  /** Web APIs: 'openapi', 'graphql' or 'custom', and how many operations ARO may use. */
   apiWay?: string;
   apiOps?: number;
+  /** Custom connectors: 'cloud' or 'bridge', and the ARO Bridge service. */
+  apiVia?: string;
+  apiService?: string;
 }
 
 export interface ToolOp {
@@ -77,7 +80,14 @@ const str = (v: unknown, d = '') => (typeof v === 'string' ? v : d);
 
 const serverOf = (m: Raw, api?: Raw): ToolServer => ({
   kind: str(m.kind, 'mcp'),
-  ...(api ? { apiWay: str(api.way, 'openapi'), apiOps: typeof api.ops === 'number' ? api.ops : undefined } : {}),
+  ...(api
+    ? {
+      apiWay: str(api.way, 'openapi'),
+      apiOps: typeof api.ops === 'number' ? api.ops : undefined,
+      ...(typeof api.via === 'string' ? { apiVia: api.via } : {}),
+      ...(typeof api.service === 'string' ? { apiService: api.service } : {}),
+    }
+    : {}),
   id: str(m.id),
   name: str(m.login),
   host: str(m.host),
@@ -224,10 +234,17 @@ export interface ApiImport {
   maxOps: number;
   /** The return address to register when the API needs the user's own app for signing in. */
   redirectUri: string;
+  /** Custom connectors through ARO Bridge: whether a computer offers the service. */
+  bridge?: BridgeServiceStatus;
+  /** A stored custom connector: its calls, with the classes in use. */
+  custom?: CustomConnector;
 }
 
 /** What the user gives: an OpenAPI description (address or text), or a GraphQL endpoint (and its schema, optionally). */
-export type ApiSource = { kind: 'openapi'; url?: string; text?: string } | { kind: 'graphql'; endpoint: string; text?: string };
+export type ApiSource =
+  | { kind: 'openapi'; url?: string; text?: string }
+  | { kind: 'graphql'; endpoint: string; text?: string }
+  | { kind: 'custom'; via: 'cloud' | 'bridge'; base_url?: string; service?: string; template?: string; calls: CustomCall[] };
 
 /** The sign-in as aro-connect takes it. Secrets are sent once and kept encrypted on ARO's server. */
 export interface ApiAuthInput {
@@ -240,6 +257,8 @@ export interface ApiAuthInput {
   password?: string;
   client_id?: string;
   client_secret?: string;
+  /** api_key: a word before the key, e.g. "token ". */
+  prefix?: string;
 }
 
 export const authLabel = (a: ApiAuthOption) =>
@@ -271,6 +290,10 @@ const importOf = (m: Raw): ApiImport => ({
   warnings: ((m.warnings ?? []) as unknown[]).filter((x): x is string => typeof x === 'string'),
   maxOps: typeof m.max_ops === 'number' ? m.max_ops : 64,
   redirectUri: str(m.redirect_uri),
+  ...(m.bridge && typeof m.bridge === 'object'
+    ? { bridge: { service: str((m.bridge as Raw).service), found: (m.bridge as Raw).found === true, online: (m.bridge as Raw).online === true, computer: typeof (m.bridge as Raw).computer === 'string' ? (m.bridge as Raw).computer as string : undefined } }
+    : {}),
+  ...(m.custom && typeof m.custom === 'object' ? { custom: customOf(m.custom as Raw) } : {}),
 });
 
 /**
@@ -310,4 +333,129 @@ export async function addApi(input: { id?: string; name?: string; source?: ApiSo
 export async function apiSignIn(id: string): Promise<{ url: string; signInHost: string }> {
   const out = await callFn<{ url: string; signInHost?: string }>('aro-connect', 'api_sign_in', { id });
   return { url: out.url, signInHost: out.signInHost ?? '' };
+}
+
+// ---- Custom connectors (phase E): calls the user writes, and templates for self-hosted tools ----
+
+export const CUSTOM_METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'] as const;
+export const FIELD_TYPES = ['string', 'number', 'integer', 'boolean'] as const;
+export const CALL_NAME = /^[A-Za-z][A-Za-z0-9_]{0,47}$/;
+export const SERVICE_NAME = /^[a-z0-9][a-z0-9_-]{0,39}$/;
+export const hasBody = (method: string) => method === 'POST' || method === 'PUT' || method === 'PATCH';
+
+export interface CustomField {
+  name: string;
+  type: string;
+  required: boolean;
+  description?: string;
+}
+
+/** One call. `cls` is the user's pick (what ARO's approval rules use); empty until they pick. */
+export interface CustomCall {
+  name: string;
+  description: string;
+  method: string;
+  path: string;
+  query: CustomField[];
+  body: CustomField[];
+  bodyAny: boolean;
+  cls: string;
+}
+
+export interface TemplateAuth { type: 'none' | 'bearer' | 'api_key' | string; name?: string; prefix?: string; help: string }
+
+export interface ConnectorTemplate {
+  id: string;
+  label: string;
+  what: string;
+  address: string;
+  auth: TemplateAuth;
+  docs: string;
+  bridgeCommand: string;
+  calls: CustomCall[];
+}
+
+export interface BridgeServiceStatus { service: string; found: boolean; online: boolean; computer?: string }
+
+export interface CustomConnector { via: 'cloud' | 'bridge'; service?: string; baseUrl?: string; template?: string; calls: CustomCall[] }
+
+const fieldOf = (m: Raw): CustomField => ({
+  name: str(m.name),
+  type: (FIELD_TYPES as readonly string[]).includes(str(m.type)) ? str(m.type) : 'string',
+  required: m.required === true,
+  ...(typeof m.description === 'string' ? { description: m.description } : {}),
+});
+
+export const callOf = (m: Raw): CustomCall => ({
+  name: str(m.name),
+  description: str(m.description),
+  method: (CUSTOM_METHODS as readonly string[]).includes(str(m.method)) ? str(m.method) : 'GET',
+  path: str(m.path, '/'),
+  query: ((m.query ?? []) as Raw[]).map(fieldOf),
+  body: ((m.body ?? []) as Raw[]).map(fieldOf),
+  bodyAny: m.bodyAny === true,
+  cls: str(m.cls),
+});
+
+const customOf = (m: Raw): CustomConnector => ({
+  via: m.via === 'bridge' ? 'bridge' : 'cloud',
+  ...(typeof m.service === 'string' ? { service: m.service } : {}),
+  ...(typeof m.base_url === 'string' ? { baseUrl: m.base_url } : {}),
+  ...(typeof m.template === 'string' ? { template: m.template } : {}),
+  calls: ((m.calls ?? []) as Raw[]).map(callOf),
+});
+
+/** A call as aro-connect takes it (a body only for POST, PUT and PATCH). */
+export const callRequest = (c: CustomCall): CustomCall => ({
+  name: c.name.trim(),
+  description: c.description.trim(),
+  method: c.method,
+  path: c.path.trim(),
+  query: c.query.filter((f) => f.name.trim()).map((f) => ({ ...f, name: f.name.trim() })),
+  body: hasBody(c.method) && !c.bodyAny ? c.body.filter((f) => f.name.trim()).map((f) => ({ ...f, name: f.name.trim() })) : [],
+  bodyAny: hasBody(c.method) && c.bodyAny,
+  cls: c.cls,
+});
+
+/** What's wrong with a call, for the form (the server checks everything again). */
+export function callProblem(c: CustomCall): string | null {
+  const label = c.name.trim() || 'A call';
+  if (!CALL_NAME.test(c.name.trim())) return `${label}: the name starts with a letter and has only letters, digits and _.`;
+  if (!c.path.trim().startsWith('/') || /[\s?#\\]/.test(c.path.trim())) return `${label}: the path starts with / and has no spaces, ? or #.`;
+  if (!c.cls) return `${label}: pick what the call does.`;
+  return null;
+}
+
+export const bridgeStatusLabel = (b: BridgeServiceStatus) =>
+  !b.found
+    ? `No computer offers "${b.service}" yet. Run the command below on the computer that can reach it.`
+    : b.online
+    ? `${b.computer ?? 'Your computer'} offers "${b.service}".`
+    : `${b.computer ?? 'The computer'} that offers "${b.service}" is offline. Start ARO Bridge there.`;
+
+/** The command that adds a local service to ARO Bridge (the key is typed there, on the computer). */
+export function bridgeAddCommand(service: string, address: string, keyType = 'none', keyName?: string, prefix?: string): string {
+  const svc = service.trim() || 'myservice';
+  const addr = address.trim() || 'http://localhost:8080';
+  const key = keyType === 'bearer'
+    ? ' --key-header Authorization --key-prefix "Bearer "'
+    : keyType === 'api_key'
+    ? ` --key-header ${keyName?.trim() || 'X-Api-Key'}${prefix ? ` --key-prefix "${prefix}"` : ''}`
+    : '';
+  return `node aro-bridge.mjs add-http ${svc} ${addr}${key}`;
+}
+
+/** Ready-made calls for common self-hosted tools. */
+export async function connectorTemplates(): Promise<ConnectorTemplate[]> {
+  const out = await callFn<{ templates?: Raw[] }>('aro-connect', 'templates', {});
+  return (out.templates ?? []).map((t) => ({
+    id: str(t.id),
+    label: str(t.label, str(t.id)),
+    what: str(t.what),
+    address: str(t.address),
+    auth: { type: str((t.auth as Raw | undefined)?.type, 'none'), name: (t.auth as Raw | undefined)?.name as string | undefined, prefix: (t.auth as Raw | undefined)?.prefix as string | undefined, help: str((t.auth as Raw | undefined)?.help) },
+    docs: str(t.docs),
+    bridgeCommand: str(t.bridge_command),
+    calls: ((t.calls ?? []) as Raw[]).map(callOf),
+  }));
 }

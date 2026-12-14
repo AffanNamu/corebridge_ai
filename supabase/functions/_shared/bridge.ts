@@ -4,6 +4,10 @@
 // blender-mcp, and any other stdio server they add) and asks ARO for work. Agents see those tools like any other MCP
 // tool (named mcp_<server>_<tool>, so the same approval rules apply); a call is queued in Postgres, the bridge claims
 // it, runs it and sends the result back, and the agent waits for it here.
+//
+// A bridge can also offer local HTTP services (`add-http`, docs/ARO_CONNECT.md phase E): a service on the user's network
+// that ARO's cloud may not reach (Home Assistant, Gitea, …). Those are never offered to agents as tools: only a custom
+// connector the user set up "via bridge" calls them, with its fixed calls, and the bridge keeps the address and the key.
 
 import type { Db } from './db.ts';
 import type { ToolDefinition } from './llm/tool_chat.ts';
@@ -53,7 +57,12 @@ export interface BridgeTool {
   description: string;
   inputSchema: Record<string, unknown>;
   readOnly: boolean;
+  /** A local HTTP service (add-http): used only by custom connectors, never offered as a tool. */
+  http?: boolean;
 }
+
+/** The tool name a bridge reports for a local HTTP service, and the call ARO sends it. */
+export const HTTP_TOOL = '__http__';
 
 const SERVER = /^[A-Za-z0-9][A-Za-z0-9 _-]{0,39}$/;
 const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '');
@@ -66,6 +75,13 @@ export function parseBridgeTools(raw: unknown): BridgeTool[] {
     if (out.length >= MAX_BRIDGE_TOOLS) break;
     const server = typeof t?.server === 'string' ? t.server.trim() : '';
     const name = typeof t?.name === 'string' ? t.name.trim() : '';
+    if (t?.http === true || name === HTTP_TOOL) {
+      // A local HTTP service: only its name is kept.
+      if (/^[a-z0-9][a-z0-9_-]{0,39}$/.test(server) && !out.some((o) => o.http && o.server === server)) {
+        out.push({ server, name: HTTP_TOOL, description: 'A service on your network, reached through ARO Bridge.', inputSchema: { type: 'object', properties: {} }, readOnly: false, http: true });
+      }
+      continue;
+    }
     if (!SERVER.test(server) || !/^[A-Za-z0-9_.\-\/]{1,128}$/.test(name)) continue;
     if (out.some((o) => o.server === server && o.name === name)) continue;
     let schema: Record<string, unknown> = t.inputSchema && typeof t.inputSchema === 'object' && !Array.isArray(t.inputSchema) ? t.inputSchema : {};
@@ -147,6 +163,7 @@ export class BridgeRegistry {
       const tools = parseBridgeTools(b.tools);
       reg.bridges.push({ ...b, tools });
       for (const t of tools) {
+        if (t.http) continue; // reached only through a custom connector's own calls
         if (reg.tools.length >= max) break;
         const name = `mcp_${slug(t.server)}_${slug(t.name)}`.slice(0, 64);
         if (taken.has(name) || reg.where.has(name)) continue;
@@ -183,22 +200,66 @@ export class BridgeRegistry {
 
   /** Waits for a queued call. Throws BridgeStillRunning when the wait runs out first. */
   async result(callId: string, wait: BridgeWait = {}, label = 'The tool'): Promise<ToolOutput> {
-    const now = wait.now ?? Date.now;
-    const sleep = wait.sleep ?? ((ms: number) => new Promise((r) => setTimeout(r, ms)));
-    const until = Math.min(now() + (wait.maxMs ?? 90_000), wait.deadline ?? Infinity);
-    let delay = 400;
-    while (true) {
-      const row = await this.db.rpc<{ status: string; result: any; server: string } | null>('aro_bridge_call_get', { p_user: this.user, p_call: callId });
-      if (!row) throw new McpError('That tool call was not found.');
-      if (row.status === 'done' || row.status === 'failed') {
-        const r = row.result ?? {};
-        if (row.status === 'failed' && !Array.isArray(r.content)) throw new McpError(`${row.server}: ${String(r.error ?? 'the tool failed').slice(0, 1_500)}`);
-        return { text: resultText(row.server, r), images: resultImages(r) };
-      }
-      if (row.status === 'expired') throw new McpError('Your computer did not answer in time (is aro-bridge still running?).');
-      if (now() + delay > until) throw new BridgeStillRunning(callId, label);
-      await sleep(delay);
-      delay = Math.min(delay * 1.5, 2_000);
-    }
+    const row = await waitForCall(this.db, this.user, callId, wait, label);
+    const r = row.result ?? {};
+    if (row.status === 'failed' && !Array.isArray(r.content)) throw new McpError(`${row.server}: ${String(r.error ?? 'the tool failed').slice(0, 1_500)}`);
+    return { text: resultText(row.server, r), images: resultImages(r) };
   }
+}
+
+/** Waits until a queued call is done or failed. Throws BridgeStillRunning when the wait runs out first. */
+export async function waitForCall(db: Db, user: string, callId: string, wait: BridgeWait = {}, label = 'The tool'): Promise<{ status: string; result: any; server: string }> {
+  const now = wait.now ?? Date.now;
+  const sleep = wait.sleep ?? ((ms: number) => new Promise((r) => setTimeout(r, ms)));
+  const until = Math.min(now() + (wait.maxMs ?? 90_000), wait.deadline ?? Infinity);
+  let delay = 400;
+  while (true) {
+    const row = await db.rpc<{ status: string; result: any; server: string } | null>('aro_bridge_call_get', { p_user: user, p_call: callId });
+    if (!row) throw new McpError('That tool call was not found.');
+    if (row.status === 'done' || row.status === 'failed') return row;
+    if (row.status === 'expired') throw new McpError('Your computer did not answer in time (is aro-bridge still running?).');
+    if (now() + delay > until) throw new BridgeStillRunning(callId, label);
+    await sleep(delay);
+    delay = Math.min(delay * 1.5, 2_000);
+  }
+}
+
+/** A request for a local HTTP service. The bridge adds the service's address and key; ARO never sees either. */
+export interface BridgeHttpRequest {
+  method: string;
+  /** Path and query, relative to the service's address (e.g. /api/states?x=1). */
+  path: string;
+  headers: Record<string, string>;
+  body?: string;
+}
+
+export interface BridgeHttpResponse {
+  status: number;
+  contentType: string;
+  text: string;
+}
+
+/** Which of the user's online computers offers a local HTTP service, if any (newest first). */
+export async function bridgeForService(db: Db, user: string, service: string): Promise<{ id: string; name: string; online: boolean } | null> {
+  const list = (await db.rpc<BridgeInfo[] | null>('aro_bridge_list', { p_user: user })) ?? [];
+  const offering = list.filter((b) => parseBridgeTools(b.tools).some((t) => t.http && t.server === service));
+  const b = offering.find((x) => x.online) ?? offering[0];
+  return b ? { id: b.id, name: b.name, online: b.online } : null;
+}
+
+/** Sends one request to a local HTTP service through the user's bridge and waits for the answer. */
+export async function bridgeHttp(db: Db, user: string, service: string, req: BridgeHttpRequest, wait: BridgeWait = {}): Promise<BridgeHttpResponse> {
+  const b = await bridgeForService(db, user, service);
+  if (!b) {
+    throw new McpError(`No computer offers "${service}" through ARO Bridge. On the computer that can reach it, run: node aro-bridge.mjs add-http ${service} <address>`);
+  }
+  if (!b.online) throw new McpError(`${b.name} is offline. Start aro-bridge on it and try again.`);
+  const queued = await db.rpc<{ id?: string; error?: string }>('aro_bridge_enqueue', {
+    p_user: user, p_bridge: b.id, p_server: service, p_tool: HTTP_TOOL, p_args: req,
+  });
+  if (!queued?.id) throw new McpError(queued?.error ?? "Couldn't send the request to your computer.");
+  const row = await waitForCall(db, user, queued.id, { maxMs: 60_000, ...wait }, service);
+  const r = row.result ?? {};
+  if (row.status === 'failed' || typeof r.status !== 'number') throw new McpError(`${service}: ${String(r.error ?? 'the request failed').slice(0, 1_500)}`);
+  return { status: r.status, contentType: String(r.contentType ?? ''), text: typeof r.text === 'string' ? r.text : '' };
 }

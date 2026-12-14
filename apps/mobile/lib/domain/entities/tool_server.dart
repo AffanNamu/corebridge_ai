@@ -1,3 +1,7 @@
+import 'custom_connector.dart';
+
+export 'custom_connector.dart';
+
 /// A tool server (MCP) the user connected. Its address and key are kept encrypted on ARO's server
 /// (docs/ARO_CONNECT.md); the app only sees its name, host and tools.
 /// A tool server whose address ARO has checked (aro-connect `catalog`).
@@ -55,10 +59,15 @@ class ToolServer {
   /// 'mcp' (a tool server) or 'api' (a web API connected from its OpenAPI description or GraphQL schema).
   final String kind;
 
-  /// Web APIs: 'openapi' or 'graphql', the description's title, and how many operations ARO may use.
+  /// Web APIs: 'openapi', 'graphql' or 'custom', the description's title, and how many operations ARO may use.
   final String? apiWay;
   final String? apiTitle;
   final int? apiOps;
+
+  /// Custom connectors: 'cloud' or 'bridge', the ARO Bridge service, and the template it started from.
+  final String? apiVia;
+  final String? apiService;
+  final String? apiTemplate;
   const ToolServer(
       {required this.id,
       required this.name,
@@ -70,7 +79,10 @@ class ToolServer {
       this.kind = 'mcp',
       this.apiWay,
       this.apiTitle,
-      this.apiOps});
+      this.apiOps,
+      this.apiVia,
+      this.apiService,
+      this.apiTemplate});
   factory ToolServer.fromMap(Map<String, dynamic> m, {Map<String, dynamic>? api}) => ToolServer(
         id: m['id'] as String,
         name: m['login'] as String? ?? '',
@@ -83,9 +95,21 @@ class ToolServer {
         apiWay: api?['way'] as String?,
         apiTitle: api?['title'] as String?,
         apiOps: (api?['ops'] as num?)?.toInt(),
+        apiVia: api?['via'] as String?,
+        apiService: api?['service'] as String?,
+        apiTemplate: api?['template'] as String?,
       );
 
   bool get isApi => kind == 'api';
+  bool get isCustom => isApi && apiWay == 'custom';
+  bool get viaBridge => apiVia == 'bridge';
+
+  /// What kind of API it is, for lists.
+  String get apiLabel => switch (apiWay) {
+        'graphql' => 'GraphQL API',
+        'custom' => viaBridge ? 'custom, through ARO Bridge' : 'custom API',
+        _ => 'web API',
+      };
 
   /// Keeps what the list said about an API (replies about one connection leave it out).
   ToolServer withApiFrom(ToolServer other) => ToolServer(
@@ -99,7 +123,10 @@ class ToolServer {
       kind: kind,
       apiWay: apiWay ?? other.apiWay,
       apiTitle: apiTitle ?? other.apiTitle,
-      apiOps: apiOps ?? other.apiOps);
+      apiOps: apiOps ?? other.apiOps,
+      apiVia: apiVia ?? other.apiVia,
+      apiService: apiService ?? other.apiService,
+      apiTemplate: apiTemplate ?? other.apiTemplate);
 
   bool get signedIn => auth == 'oauth';
 
@@ -283,6 +310,12 @@ class ApiImport {
 
   /// The return address to register when the API needs the user's own app for signing in.
   final String redirectUri;
+
+  /// Custom connectors through ARO Bridge: whether a computer offers the service.
+  final BridgeServiceStatus? bridge;
+
+  /// A stored custom connector: its calls, with the classes in use.
+  final CustomConnector? custom;
   const ApiImport({
     required this.way,
     required this.title,
@@ -293,6 +326,8 @@ class ApiImport {
     this.warnings = const [],
     this.maxOps = 64,
     this.redirectUri = '',
+    this.bridge,
+    this.custom,
   });
   factory ApiImport.fromMap(Map<String, dynamic> m) => ApiImport(
         way: m['way'] as String? ?? 'openapi',
@@ -304,5 +339,7 @@ class ApiImport {
         warnings: [for (final w in m['warnings'] as List? ?? const []) w as String],
         maxOps: (m['max_ops'] as num?)?.toInt() ?? 64,
         redirectUri: m['redirect_uri'] as String? ?? '',
+        bridge: m['bridge'] is Map ? BridgeServiceStatus.fromMap(Map<String, dynamic>.from(m['bridge'] as Map)) : null,
+        custom: m['custom'] is Map ? CustomConnector.fromMap(Map<String, dynamic>.from(m['custom'] as Map)) : null,
       );
 }

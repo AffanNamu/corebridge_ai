@@ -6,6 +6,10 @@
 // is the one the user saw, seals the key, stores the compiled operations and pins them like tool-server tools.
 // Refresh: the description is read again; an operation that changed waits for the user's review, one that disappeared
 // is dropped.
+//
+// Custom connectors (phase E, custom.ts) take the same path with calls the user wrote instead of a description. They
+// run from ARO's cloud (a public https address) or through ARO Bridge on the user's computer (any address it can reach;
+// the computer keeps the address and the key, and ARO stores only the service's name).
 
 import type { Db } from '../db.ts';
 import { type Connection, openConnection, saveSealedConnection } from '../integrations/connections.ts';
@@ -14,7 +18,9 @@ import { parseMcpServer } from '../mcp.ts';
 import {
   type ApiImport, type ApiOp, ApiSpecError, type ApiWay, type AuthOption, fetchDescription, MAX_KEPT_OPS,
 } from './api_spec.ts';
+import { bridgeForService } from '../bridge.ts';
 import { isOpClass } from './classes.ts';
+import { compileCustom, type CustomCall, type CustomSpec, type CustomVia, parseCustomCalls, SERVICE_NAME, templateById } from './custom.ts';
 import { cleanText } from './firewall.ts';
 import { compileGraphql, introspect, schemaFromFile } from './graphql.ts';
 import { type AppClient, redirectUri, serverConfigOf, startApiSignIn } from './mcp_oauth.ts';
@@ -35,6 +41,8 @@ export interface ApiSource {
   text?: string;
   /** GraphQL: the endpoint ARO calls (and asks for its schema when no file is given). */
   endpoint?: string;
+  /** Custom: the calls the user wrote, and where they run. */
+  custom?: { calls: CustomCall[]; via: CustomVia; base?: string; service?: string; template?: string };
 }
 
 /** The sign-in the user picked, with the secret they typed (only ever sent to aro-connect, then sealed). */
@@ -47,6 +55,8 @@ export interface ApiAuthInput {
   value?: string;
   username?: string;
   password?: string;
+  /** api_key: a word before the key in its header (e.g. "token "), as some services want. */
+  prefix?: string;
   /** OAuth: the user's own app, for sign-in servers that don't accept ARO's. */
   client_id?: string;
   client_secret?: string;
@@ -55,8 +65,32 @@ export interface ApiAuthInput {
 /** What the connector row keeps about the sign-in: never a secret. */
 type StoredAuth = Omit<AuthOption, 'description' | 'unsupported'>;
 
+/** Private and local addresses are reached only through ARO Bridge. */
+const PRIVATE_HINT = 'ARO can only reach it through ARO Bridge on a computer on the same network: choose "On my computer".';
+
+function parseCustomSource(raw: any): ApiSource | string {
+  const calls = parseCustomCalls(raw.calls);
+  if (typeof calls === 'string') return calls;
+  const template = typeof raw.template === 'string' && templateById(raw.template) ? raw.template : undefined;
+  if (raw.via === 'bridge') {
+    const service = typeof raw.service === 'string' ? raw.service.trim() : '';
+    if (!SERVICE_NAME.test(service)) return 'Give the service a short name, as you add it in ARO Bridge (lowercase letters, digits, - or _).';
+    return { kind: 'custom', custom: { calls, via: 'bridge', service, ...(template ? { template } : {}) } };
+  }
+  const base = typeof raw.base_url === 'string' ? raw.base_url.trim().replace(/\/+$/, '') : '';
+  if (!base) return "Give the API's address.";
+  const problem = base.length > 500 ? 'too long' : urlProblem(base);
+  if (problem) {
+    return problem === 'The address must start with https://' && !/^http:\/\//i.test(base)
+      ? `The address isn't usable: ${problem}`
+      : `ARO's cloud can't call ${base}: ${problem.replace(/\.$/, '')}. ${PRIVATE_HINT}`;
+  }
+  return { kind: 'custom', custom: { calls, via: 'cloud', base: new URL(base).toString().replace(/\/+$/, ''), ...(template ? { template } : {}) } };
+}
+
 export function parseSource(raw: any): ApiSource | string {
   const kind = raw?.kind;
+  if (kind === 'custom') return parseCustomSource(raw);
   if (kind !== 'openapi' && kind !== 'graphql') return 'Say whether it is an OpenAPI description or a GraphQL API.';
   const url = typeof raw.url === 'string' && raw.url.trim() ? raw.url.trim() : undefined;
   const text = typeof raw.text === 'string' && raw.text.trim() ? raw.text : undefined;
@@ -94,8 +128,12 @@ function keysOf(auth: ApiAuthInput): { headers: Record<string, string>; query?: 
     case 'api_key': {
       const name = typeof auth.name === 'string' ? auth.name.trim() : '';
       if (!/^[A-Za-z0-9_.-]{1,64}$/.test(name)) throw invalid("Enter the key's name (for example X-Api-Key).");
-      const key = value(auth.value, 'key');
+      let key = value(auth.value, 'key');
       if (auth.in === 'query') return { headers: {}, query: { [name]: key } };
+      if (typeof auth.prefix === 'string' && auth.prefix) {
+        if (!/^[A-Za-z-]{1,16} $/.test(auth.prefix)) throw invalid("The key's prefix isn't valid.");
+        if (!key.toLowerCase().startsWith(auth.prefix.toLowerCase())) key = `${auth.prefix}${key}`;
+      }
       if (/^(host|cookie|content-type|content-length|accept|connection|transfer-encoding|user-agent|origin)$/i.test(name)) {
         throw invalid(`"${name}" can't carry a key.`);
       }
@@ -106,6 +144,13 @@ function keysOf(auth: ApiAuthInput): { headers: Record<string, string>; query?: 
 
 /** Reads a description and compiles it. `headers`: a sign-in for GraphQL endpoints that want one before showing the schema. */
 export async function importApi(src: ApiSource, net: NetDeps, headers: Record<string, string> = {}): Promise<ApiImport> {
+  if (src.kind === 'custom') {
+    const c = src.custom!;
+    return {
+      way: 'custom', title: templateById(c.template)?.label ?? 'Custom API', version: '', description: '',
+      servers: [c.via === 'bridge' ? `bridge://${c.service}` : c.base!], auth: [], ops: await compileCustom(c.calls), total: c.calls.length, warnings: [],
+    };
+  }
   try {
     if (src.kind === 'graphql') {
       const schema = src.text ? schemaFromFile(src.text) : await introspect(src.endpoint!, headers, net);
@@ -139,13 +184,15 @@ export function apiProposal(op: ApiOp, proposeOn: boolean) {
 }
 
 /** The import as the app shows it: no secrets, every listed operation, the address to register for an own app. */
-export function importOut(imp: ApiImport, env: Env, picked?: Set<string>) {
+export function importOut(imp: ApiImport, env: Env, picked?: Set<string>, classes?: Map<string, string>) {
   const proposeOn = imp.ops.length <= MAX_KEPT_OPS;
   return {
     way: imp.way, title: imp.title, version: imp.version, description: imp.description, servers: imp.servers, auth: imp.auth,
     total: imp.total, warnings: imp.warnings, max_ops: MAX_KEPT_OPS, redirect_uri: redirectUri(env),
     ops: imp.ops.map((op) => {
       const p = apiProposal(op, proposeOn);
+      // Custom calls: every call is used, with the class the user picked.
+      if (classes) return { ...p, proposed: { ...p.proposed, enabled: true, cls: classes.get(op.id) ?? p.proposed.cls } };
       return picked ? { ...p, proposed: { ...p.proposed, enabled: picked.has(op.id) } } : p;
     }),
   };
@@ -182,7 +229,7 @@ async function syncAndReview(db: Db, user: string, id: string, ops: ApiOp[], cho
 
 /** The stored source of an API connection, and its row. */
 async function storedRow(db: Db, user: string, id: string) {
-  return await db.rpc<{ way: ApiWay; source_url: string | null; title: string; spec: { ops: ApiOp[]; auth: StoredAuth } } | null>('aro_connector_get', { p_user: user, p_connection: id });
+  return await db.rpc<{ way: ApiWay; source_url: string | null; title: string; spec: { ops: ApiOp[]; auth: StoredAuth; custom?: CustomSpec } } | null>('aro_connector_get', { p_user: user, p_connection: id });
 }
 
 /** The import again for a stored API (to change its operations): its picked operations are marked. */
@@ -191,6 +238,7 @@ export async function reimportApi(db: Db, env: Env, user: string, id: string, te
   const row = conn?.kind === 'api' ? await storedRow(db, user, id) : null;
   if (!conn || !row) throw new ProviderError('API not found.', { provider: 'api', kind: 'not_found', status: 404 });
   const base = JSON.parse(conn.credential).url as string;
+  if (row.way === 'custom') return await customOut(db, env, user, id, row);
   const src: ApiSource = row.way === 'graphql' ? { kind: 'graphql', endpoint: base, ...(text ? { text } : {}) } : { kind: 'openapi', ...(text ? { text } : { url: row.source_url ?? undefined }) };
   if (src.kind === 'openapi' && !src.url && !src.text) throw invalid('This API was added from a file. Upload the file again to change its operations.');
   const config = await serverConfigOf(db, env, user, conn, net).catch(() => null);
@@ -214,9 +262,9 @@ export async function saveApi(
     row = existing?.kind === 'api' ? await storedRow(db, user, existing.id) : null;
     if (!existing || !row) throw new ProviderError('API not found.', { provider: 'api', kind: 'not_found', status: 404 });
   }
-  const oldCredential = existing ? JSON.parse(existing.credential) as { url: string; headers: Record<string, string>; query?: Record<string, string> } : null;
+  const oldCredential = existing ? JSON.parse(existing.credential) as { url: string; headers: Record<string, string>; query?: Record<string, string>; bridge?: string } : null;
   const name = existing ? existing.login : typeof input.name === 'string' ? input.name.trim() : '';
-  const baseRaw = existing ? oldCredential!.url : typeof input.base_url === 'string' ? input.base_url.trim().replace(/\/+$/, '') : '';
+  let baseRaw = existing ? oldCredential!.url : typeof input.base_url === 'string' ? input.base_url.trim().replace(/\/+$/, '') : '';
   const authInput = (input.auth && typeof input.auth === 'object' ? input.auth : (existing ? null : { type: 'none' })) as ApiAuthInput | null;
   if (authInput && !['none', 'api_key', 'bearer', 'basic', 'oauth2'].includes(authInput.type)) throw invalid('Pick how ARO signs in to the API.');
 
@@ -226,6 +274,10 @@ export async function saveApi(
     const parsed = parseSource(input.source);
     if (typeof parsed === 'string') throw invalid(parsed);
     src = parsed;
+  } else if (row?.way === 'custom') {
+    const spec = row.spec.custom;
+    if (!spec) throw invalid('This connector has no stored calls. Add it again.');
+    src = { kind: 'custom', custom: { calls: spec.calls, via: spec.via, ...(spec.via === 'bridge' ? { service: spec.service } : { base: baseRaw }), template: spec.template } };
   } else if (row) {
     src = row.way === 'graphql' ? { kind: 'graphql', endpoint: baseRaw } : { kind: 'openapi', url: row.source_url ?? undefined };
     if (src.kind === 'openapi' && !src.url) throw invalid('This API was added from a file. Upload the file again.');
@@ -233,10 +285,27 @@ export async function saveApi(
     throw invalid("Give the API's description.");
   }
   if (src.kind === 'graphql' && baseRaw && src.endpoint!.replace(/\/+$/, '') !== baseRaw.replace(/\/+$/, '')) throw invalid('For GraphQL, the address ARO calls is the endpoint.');
+  if (existing && row && (src.kind === 'custom') !== (row.way === 'custom')) throw invalid("A connector's kind can't change. Add it again.");
+  const custom = src.kind === 'custom' ? src.custom! : null;
+  const viaBridge = custom?.via === 'bridge';
+  if (custom) {
+    const next = viaBridge ? `bridge://${custom.service}` : custom.base!;
+    // A key is never sent to an address the user didn't enter it for.
+    if (existing && next !== baseRaw && !authInput && (Object.keys(oldCredential!.headers ?? {}).length || oldCredential!.query)) {
+      throw invalid('The address changed: enter the key again.');
+    }
+    baseRaw = next;
+  }
+  if (viaBridge && authInput && authInput.type !== 'none') {
+    throw invalid('On your computer, ARO Bridge keeps the key: add it with --key-header when you add the service there.');
+  }
 
-  const keys = authInput ? keysOf(authInput) : { headers: oldCredential!.headers ?? {}, query: oldCredential!.query };
-  const config = parseMcpServer({ name, url: src.kind === 'graphql' ? src.endpoint : baseRaw, headers: keys.headers });
+  const keys = viaBridge ? { headers: {} as Record<string, string>, query: undefined } : authInput ? keysOf(authInput) : { headers: oldCredential!.headers ?? {}, query: oldCredential!.query };
+  const config = viaBridge
+    ? { name, url: baseRaw, headers: {} }
+    : parseMcpServer({ name, url: src.kind === 'graphql' ? src.endpoint : baseRaw, headers: keys.headers });
   if (typeof config === 'string') throw invalid(config.replace('tool server', 'API'));
+  if (viaBridge && !/^[\p{L}\p{N} _-]{2,40}$/u.test(name)) throw invalid('Give it a short name (letters, numbers, spaces, - or _).');
   const imp = await importApi(src, net, keys.headers);
   // The address ARO calls must be one the description lists (the user picked it from that list).
   const base = config.url.replace(/\/+$/, '');
@@ -257,7 +326,7 @@ export async function saveApi(
   }
   if (!kept.length) throw invalid('The description changed while you were choosing. Load it again.', 409);
 
-  const auth = authInput ? storedAuth(authInput, imp) : row!.spec.auth;
+  const auth = viaBridge ? { id: 'none', type: 'none' as const } : authInput ? storedAuth(authInput, imp) : row!.spec.auth;
   const app = authInput ? appOf(authInput) : undefined;
   const provider = 'api' as const;
   const accountId = await accountIdOf(base);
@@ -265,14 +334,15 @@ export async function saveApi(
   const keepOAuth = !authInput && existing?.auth === 'oauth';
   const credential = keepOAuth
     ? existing!.credential
-    : JSON.stringify({ url: base, headers: keys.headers, ...(keys.query ? { query: keys.query } : {}), ...(app ? { app } : {}) });
+    : JSON.stringify({ url: base, headers: keys.headers, ...(keys.query ? { query: keys.query } : {}), ...(app ? { app } : {}), ...(viaBridge ? { bridge: custom!.service } : {}) });
   const connection = await saveSealedConnection(db, env, user, {
     provider, kind: 'api', host: new URL(base).hostname, auth: auth.type === 'oauth2' ? 'oauth' : auth.type === 'none' ? 'none' : 'header',
     login: name, accountId, scopes: auth.type === 'oauth2' ? (auth.oauth?.scopes ?? []).map((x) => x.name).slice(0, 20) : [], credential,
   });
   const saved = await db.rpc<boolean>('aro_connector_put', {
-    p_user: user, p_connection: connection.id, p_way: imp.way, p_source: src.kind === 'openapi' ? (src.url ?? null) : (src.text ? null : src.endpoint),
-    p_title: imp.title, p_spec: { ops: kept, auth },
+    p_user: user, p_connection: connection.id, p_way: imp.way,
+    p_source: src.kind === 'custom' ? null : src.kind === 'openapi' ? (src.url ?? null) : (src.text ? null : src.endpoint),
+    p_title: imp.title, p_spec: { ops: kept, auth, ...(custom ? { custom: customSpec(custom) } : {}) },
   });
   if (!saved) throw invalid("Couldn't save the API.");
   const keptChoices = choices.filter((c) => kept.some((o) => o.id === c.op && o.hash === c.def_hash));
@@ -304,6 +374,15 @@ export async function refreshApi(db: Db, env: Env, user: string, conn: Connectio
   const row = await storedRow(db, user, conn.id);
   const { credential: _secret, ...plain } = conn;
   if (!row) return { connection: plain, ops: await listOps(db, user, conn.id), error: 'This API has no stored operations. Connect it again.' };
+  if (row.way === 'custom' && row.spec.custom?.via === 'bridge') {
+    // Nothing to read again: check that a computer offers the service.
+    const service = row.spec.custom.service ?? '';
+    const b = await bridgeForService(db, user, service).catch(() => null);
+    const error = !b ? `No computer offers "${service}" through ARO Bridge. Add it there: node aro-bridge.mjs add-http ${service} <address>`
+      : !b.online ? `${b.name} is offline. Start aro-bridge on it.` : undefined;
+    await db.rpc('aro_connection_checked', { p_user: user, p_id: conn.id, p_error: error ?? null }).catch(() => {});
+    return { connection: plain, ops: await listOps(db, user, conn.id), ...(error ? { error } : {}) };
+  }
   if (!row.source_url) return { connection: plain, ops: await listOps(db, user, conn.id) };
   const config = await serverConfigOf(db, env, user, conn, net).catch(() => null);
   try {
@@ -324,7 +403,44 @@ export async function refreshApi(db: Db, env: Env, user: string, conn: Connectio
 
 /** What the app shows next to each API connection. */
 export async function listApiInfo(db: Db, user: string) {
-  return (await db.rpc<{ id: string; way: ApiWay; source_url: string | null; title: string; ops: number; auth: string }[]>('aro_connector_list', { p_user: user })) ?? [];
+  return (await db.rpc<{ id: string; way: ApiWay; source_url: string | null; title: string; ops: number; auth: string; via?: string; service?: string }[]>('aro_connector_list', { p_user: user })) ?? [];
+}
+
+/** Custom calls checked before saving: ARO's rating next to the user's pick, and whether a computer offers the service. */
+export async function customImport(db: Db | null, user: string, src: ApiSource, env: Env) {
+  const c = src.custom!;
+  const imp = await importApi(src, {});
+  return {
+    ...importOut(imp, env, undefined, new Map(c.calls.map((x) => [x.name, x.cls]))),
+    ...(c.via === 'bridge' && db ? { bridge: await bridgeStatus(db, user, c.service!) } : {}),
+  };
+}
+
+/** Whether one of the user's computers offers a local service through ARO Bridge. */
+async function bridgeStatus(db: Db, user: string, service: string) {
+  const b = await bridgeForService(db, user, service).catch(() => null);
+  return { service, found: !!b, online: b?.online ?? false, ...(b ? { computer: b.name } : {}) };
+}
+
+/** What is kept about a custom connector's calls (the classes the user picked are kept with the operations). */
+function customSpec(c: NonNullable<ApiSource['custom']>): CustomSpec {
+  return { via: c.via, ...(c.via === 'bridge' ? { service: c.service } : {}), ...(c.template ? { template: c.template } : {}), calls: c.calls };
+}
+
+/** A stored custom connector for its edit form: the calls, with the classes in use now. */
+async function customOut(db: Db, env: Env, user: string, id: string, row: NonNullable<Awaited<ReturnType<typeof storedRow>>>) {
+  const spec = row.spec.custom;
+  if (!spec) throw invalid('This connector has no stored calls. Add it again.');
+  const now = new Map((await listOps(db, user, id)).map((o) => [o.op, o.cls]));
+  const calls = spec.calls.map((c) => ({ ...c, cls: (now.get(c.name) ?? c.cls) as CustomCall['cls'] }));
+  const conn = await openConnection(db, env, user, id);
+  const base = spec.via === 'bridge' ? undefined : (JSON.parse(conn!.credential).url as string);
+  const ops = await compileCustom(calls);
+  return {
+    ...importOut({ way: 'custom', title: row.title, version: '', description: '', servers: [base ?? `bridge://${spec.service}`], auth: [], ops, total: ops.length, warnings: [] }, env, undefined, new Map(calls.map((c) => [c.name, c.cls]))),
+    ...(spec.via === 'bridge' ? { bridge: await bridgeStatus(db, user, spec.service ?? '') } : {}),
+    custom: { via: spec.via, ...(spec.service ? { service: spec.service } : {}), ...(base ? { base_url: base } : {}), ...(spec.template ? { template: spec.template } : {}), calls },
+  };
 }
 
 /** Choices the app sent, with classes checked. */

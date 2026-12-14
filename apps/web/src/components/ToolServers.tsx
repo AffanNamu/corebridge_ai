@@ -1,11 +1,12 @@
 'use client';
 
-import { AlertTriangle, ArrowLeft, CheckCircle2, ListChecks, LogIn, Plug, Upload, X, XCircle } from 'lucide-react';
+import { AlertTriangle, ArrowLeft, CheckCircle2, Copy, ListChecks, LogIn, Plug, Plus, Upload, X, XCircle } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ApiError } from '@/lib/api';
 import {
-  addApi, addToolServer, type ApiAuthInput, type ApiAuthOption, type ApiImport, apiSignIn, type ApiSource, authLabel, type CatalogEntry, hostOf,
-  importApi, importStoredApi, listToolServers, type NewServer, needsReview, needsSignIn, OP_CLASSES, opClassLabel, opClassRule, probeToolServer,
+  addApi, addToolServer, type ApiAuthInput, type ApiAuthOption, type ApiImport, apiSignIn, type ApiSource, authLabel, bridgeAddCommand, bridgeStatusLabel,
+  callProblem, callRequest, type CatalogEntry, connectorTemplates, type ConnectorTemplate, CUSTOM_METHODS, type CustomCall, FIELD_TYPES, hasBody, hostOf,
+  importApi, importStoredApi, SERVICE_NAME, listToolServers, type NewServer, needsReview, needsSignIn, OP_CLASSES, opClassLabel, opClassRule, probeToolServer,
   removeToolServer, reviewToolServer, signedIn, startToolSignIn, toolCatalog, type ToolOp, type ToolServer, toolServerTools,
 } from '@/lib/tools';
 
@@ -60,7 +61,12 @@ type View =
   | { kind: 'add'; preset?: CatalogEntry }
   | { kind: 'server'; server: ToolServer }
   | { kind: 'signin'; entry: CatalogEntry }
-  | { kind: 'api'; existing?: ToolServer };
+  | { kind: 'api'; existing?: ToolServer }
+  | { kind: 'custom'; existing?: ToolServer };
+
+/** What kind of API a connection is, for lists. */
+const apiLabel = (s: ToolServer) =>
+  s.apiWay === 'custom' ? (s.apiVia === 'bridge' ? 'custom, through ARO Bridge' : 'custom API') : s.apiWay === 'graphql' ? 'GraphQL API' : 'web API';
 
 /** `startWith`: a popular tool server's id (from a Connect button in a chat) opens its sign-in or form straight away. */
 export function ToolsDialog({ onClose, startWith }: { onClose: () => void; startWith?: string }) {
@@ -142,7 +148,9 @@ export function ToolsDialog({ onClose, startWith }: { onClose: () => void; start
                   ? view.entry.label
                   : view.kind === 'api'
                     ? (view.existing?.name ?? 'Connect a web API')
-                    : 'Connected tools'}
+                    : view.kind === 'custom'
+                      ? (view.existing?.name ?? 'Custom API')
+                      : 'Connected tools'}
           </h2>
           <button aria-label="Close" className="rounded-lg p-1 text-text-muted hover:text-text-primary" onClick={onClose}><X size={18} aria-hidden /></button>
         </div>
@@ -165,7 +173,10 @@ export function ToolsDialog({ onClose, startWith }: { onClose: () => void; start
                   <span className="block truncate text-text-muted">
                     {[
                       s.host,
-                      s.kind === 'api' ? `${s.apiWay === 'graphql' ? 'GraphQL' : 'API'}${s.apiOps !== undefined ? `, ${s.apiOps} operation${s.apiOps === 1 ? '' : 's'}` : ''}` : '',
+                      s.kind === 'api'
+                        ? `${s.apiWay === 'custom' ? (s.apiVia === 'bridge' ? 'through ARO Bridge' : 'custom API') : s.apiWay === 'graphql' ? 'GraphQL' : 'API'}${
+                          s.apiOps !== undefined ? `, ${s.apiOps} ${s.apiWay === 'custom' ? 'call' : 'operation'}${s.apiOps === 1 ? '' : 's'}` : ''}`
+                        : '',
                       signedIn(s) ? 'signed in' : s.auth === 'header' ? 'key saved' : '',
                       needsSignIn(s) ? 'sign in again' : s.lastError ? 'needs attention' : '',
                     ].filter(Boolean).join('  ·  ')}
@@ -189,6 +200,14 @@ export function ToolsDialog({ onClose, startWith }: { onClose: () => void; start
                   onClick={() => { setError(null); setView({ kind: 'api' }); }}
                 >
                   Connect a web API
+                </button>
+                <button
+                  disabled={full}
+                  data-connect-custom
+                  className="rounded-full border border-border px-4 py-1.5 text-sm font-semibold hover:bg-surface disabled:opacity-60"
+                  onClick={() => { setError(null); setView({ kind: 'custom' }); }}
+                >
+                  Custom API or self-hosted tool
                 </button>
               </div>
             )}
@@ -233,12 +252,19 @@ export function ToolsDialog({ onClose, startWith }: { onClose: () => void; start
           />
         )}
 
+        {view.kind === 'custom' && (
+          <CustomView
+            existing={view.existing}
+            onSaved={async (s) => { setNote(`${view.existing ? 'Saved' : 'Connected'} ${s.name}.`); await load(); setView({ kind: 'list' }); }}
+          />
+        )}
+
         {view.kind === 'server' && (
           <ServerView
             key={view.server.id}
             server={view.server}
             onSignIn={() => signIn(view.server.kind === 'api' ? () => apiSignIn(view.server.id) : { id: view.server.id })}
-            onChangeOps={() => setView({ kind: 'api', existing: view.server })}
+            onChangeOps={() => setView({ kind: view.server.apiWay === 'custom' ? 'custom' : 'api', existing: view.server })}
             onRemoved={async (s) => { setNote(`Removed ${s.name}.`); await load(); setView({ kind: 'list' }); }}
             onChanged={load}
           />
@@ -384,7 +410,11 @@ function ServerView({ server: first, onSignIn, onChangeOps, onRemoved, onChanged
 
   useEffect(() => {
     toolServerTools(first.id)
-      .then((out) => { setServer({ ...first, ...out.server, apiWay: first.apiWay, apiOps: first.apiOps }); setTools(out.tools); setProblem(out.error); })
+      .then((out) => {
+        setServer({ ...first, ...out.server, apiWay: first.apiWay, apiOps: first.apiOps, apiVia: first.apiVia, apiService: first.apiService });
+        setTools(out.tools);
+        setProblem(out.error);
+      })
       .catch((e) => { setTools([]); setError(errorText(e)); });
   }, [first.id]);
 
@@ -422,12 +452,12 @@ function ServerView({ server: first, onSignIn, onChangeOps, onRemoved, onChanged
   return (
     <div className="space-y-3 text-sm">
       <p className="text-text-muted">
-        {[server.host, server.kind === 'api' ? (server.apiWay === 'graphql' ? 'GraphQL API' : 'web API') : '', signedIn(server) ? 'signed in' : server.auth === 'header' ? 'key saved' : '']
+        {[server.host, server.kind === 'api' ? apiLabel(server) : '', signedIn(server) ? 'signed in' : server.auth === 'header' ? 'key saved' : '']
           .filter(Boolean).join('  ·  ')}
       </p>
       {server.kind === 'api' && (
         <button disabled={busy} data-change-ops onClick={onChangeOps} className="inline-flex items-center gap-2 rounded-full border border-border px-4 py-1.5 font-semibold hover:bg-surface disabled:opacity-60">
-          <ListChecks size={16} aria-hidden />Change operations
+          <ListChecks size={16} aria-hidden />{server.apiWay === 'custom' ? 'Edit calls' : 'Change operations'}
         </button>
       )}
       {needsSignIn(server) && (
@@ -778,6 +808,412 @@ function ApiView({ existing, onSignIn, onSaved }: {
           </button>
         </>
       )}
+    </div>
+  );
+}
+
+const emptyCall = (): CustomCall => ({ name: '', description: '', method: 'GET', path: '/', query: [], body: [], bodyAny: false, cls: '' });
+
+/**
+ * A custom connector: calls the user writes, or a template for a self-hosted tool. From ARO's cloud for a public https
+ * address, or through ARO Bridge on the user's computer for anything else (that computer keeps the address and the
+ * key). The user picks what each call does; ARO shows its own rating where it differs. With `existing`, edits one.
+ */
+function CustomView({ existing, onSaved }: { existing?: ToolServer; onSaved: (s: ToolServer) => Promise<void> }) {
+  const [templates, setTemplates] = useState<ConnectorTemplate[]>([]);
+  const [template, setTemplate] = useState<string | undefined>(undefined);
+  const [help, setHelp] = useState('');
+  const [name, setName] = useState('');
+  const [via, setVia] = useState<'cloud' | 'bridge'>('cloud');
+  const [address, setAddress] = useState('');
+  const [service, setService] = useState('');
+  const [localAddress, setLocalAddress] = useState('');
+  const [authType, setAuthType] = useState('none');
+  const [keyName, setKeyName] = useState('X-Api-Key');
+  const [prefix, setPrefix] = useState('');
+  const [secret, setSecret] = useState('');
+  const [username, setUsername] = useState('');
+  const [calls, setCalls] = useState<CustomCall[]>([]);
+  const [editing, setEditing] = useState<{ index: number | null; call: CustomCall } | null>(null);
+  const [imp, setImp] = useState<ApiImport | null>(null);
+  const [checkedFor, setCheckedFor] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const field = 'w-full rounded-xl border border-border bg-surface p-2';
+  const word = prefix.trim() ? `${prefix.trim()} ` : '';
+
+  const source = (): ApiSource => ({
+    kind: 'custom',
+    via,
+    ...(via === 'bridge' ? { service: service.trim() } : { base_url: address.trim() }),
+    ...(template ? { template } : {}),
+    calls: calls.map(callRequest),
+  });
+  const fingerprint = JSON.stringify(source());
+  const checked = imp !== null && checkedFor === fingerprint;
+
+  useEffect(() => {
+    if (!existing) {
+      connectorTemplates().then(setTemplates).catch(() => setTemplates([]));
+      return;
+    }
+    setBusy(true);
+    importStoredApi(existing.id)
+      .then((out) => {
+        const c = out.custom;
+        setImp(out);
+        if (c) {
+          setVia(c.via);
+          setService(c.service ?? '');
+          setAddress(c.baseUrl ?? '');
+          setTemplate(c.template);
+          setCalls(c.calls);
+          setCheckedFor(JSON.stringify({
+            kind: 'custom', via: c.via, ...(c.via === 'bridge' ? { service: c.service ?? '' } : { base_url: c.baseUrl ?? '' }),
+            ...(c.template ? { template: c.template } : {}), calls: c.calls.map(callRequest),
+          }));
+        }
+      })
+      .catch((e) => setError(errorText(e)))
+      .finally(() => setBusy(false));
+  }, [existing?.id]);
+
+  const applyTemplate = (t: ConnectorTemplate) => {
+    setTemplate(t.id);
+    setHelp(t.auth.help);
+    setName(t.label.slice(0, 40));
+    setVia('bridge');
+    setService(t.id);
+    setLocalAddress(t.address);
+    setAuthType(t.auth.type);
+    setKeyName(t.auth.name ?? 'X-Api-Key');
+    setPrefix((t.auth.prefix ?? '').trim());
+    setCalls(t.calls);
+    setImp(null);
+    setError(null);
+  };
+
+  const problem = (): string | null => {
+    if (!calls.length) return 'Add at least one call.';
+    for (const c of calls) {
+      const p = callProblem(c);
+      if (p) return p;
+    }
+    if (via === 'bridge' && !SERVICE_NAME.test(service.trim())) return 'Give the service a short name (lowercase letters, digits, - or _), the same as in ARO Bridge.';
+    if (via === 'cloud' && !address.trim().startsWith('https://')) return 'ARO\'s cloud only calls public https:// addresses. For a local or private one, choose "On my computer".';
+    return null;
+  };
+
+  const check = async () => {
+    const p = problem();
+    if (p) return setError(p);
+    setBusy(true);
+    setError(null);
+    try {
+      setImp(await importApi(source()));
+      setCheckedFor(fingerprint);
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  /** The key for a cloud connector, sent once and kept encrypted on ARO's server. Editing: kept unless a new one is typed. */
+  const authInput = (): ApiAuthInput | undefined => {
+    if (via === 'bridge') return undefined;
+    if (existing && !secret.trim()) return undefined;
+    if (authType === 'bearer') return { type: 'bearer', value: secret.trim() };
+    if (authType === 'api_key') return { type: 'api_key', in: 'header', name: keyName.trim(), ...(word ? { prefix: word } : {}), value: secret.trim() };
+    if (authType === 'basic') return { type: 'basic', username: username.trim(), password: secret };
+    return { type: 'none' };
+  };
+
+  const connect = async () => {
+    if (!imp) return;
+    if (!existing && name.trim().length < 2) return setError('Give it a short name.');
+    if (!existing && via === 'cloud' && authType !== 'none' && !secret.trim()) return setError(authType === 'basic' ? 'Enter the password.' : 'Enter the key.');
+    setBusy(true);
+    setError(null);
+    try {
+      const auth = authInput();
+      const out = await addApi({
+        ...(existing ? { id: existing.id } : { name: name.trim() }),
+        source: source(),
+        ...(auth ? { auth } : {}),
+        ops: imp.ops.map((o) => ({ ...o, enabled: true })),
+      });
+      await onSaved(out.server);
+    } catch (e) {
+      setError(errorText(e));
+      setBusy(false);
+    }
+  };
+
+  if (editing) {
+    return (
+      <CallEditor
+        call={editing.call}
+        taken={calls.filter((_, i) => i !== editing.index).map((c) => c.name)}
+        onDone={(c) => { setCalls(editing.index === null ? [...calls, c] : calls.map((x, i) => (i === editing.index ? c : x))); setEditing(null); }}
+        onCancel={() => setEditing(null)}
+      />
+    );
+  }
+
+  const aroCls = new Map((imp?.ops ?? []).map((o) => [o.op, o.aroCls]));
+  const command = bridgeAddCommand(service, localAddress, authType === 'basic' ? 'none' : authType, keyName, word);
+  return (
+    <div className="space-y-3 text-sm">
+      {!existing && (
+        <>
+          <p className="text-text-muted">
+            Describe the calls ARO may make to an API, or start from a self-hosted tool. You pick what each call does; ARO asks you before anything that
+            changes, deletes or costs something.
+          </p>
+          {templates.length > 0 && (
+            <div>
+              <h3 className="mb-1 font-semibold">Self-hosted tools</h3>
+              <div className="flex flex-wrap gap-2">
+                {templates.map((t) => (
+                  <button
+                    key={t.id}
+                    data-template={t.id}
+                    title={t.what}
+                    disabled={busy}
+                    onClick={() => applyTemplate(t)}
+                    className={`rounded-full border px-3 py-1 ${template === t.id ? 'border-accent bg-surface font-semibold' : 'border-border hover:bg-surface'}`}
+                  >
+                    {t.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+          <label className="block">
+            <span className="mb-1 block text-text-muted">Name</span>
+            <input value={name} onChange={(e) => setName(e.target.value)} className={field} />
+          </label>
+          <div className="flex gap-2" role="radiogroup" aria-label="Where it runs">
+            {(['cloud', 'bridge'] as const).map((v) => (
+              <button
+                key={v}
+                role="radio"
+                aria-checked={via === v}
+                disabled={busy}
+                onClick={() => { setVia(v); if (v === 'bridge' && authType === 'basic') setAuthType('none'); }}
+                className={`rounded-full border px-4 py-1.5 ${via === v ? 'border-accent bg-surface font-semibold' : 'border-border hover:bg-surface'}`}
+              >
+                {v === 'cloud' ? 'On the internet' : 'On my computer'}
+              </button>
+            ))}
+          </div>
+          <p className="text-xs text-text-muted">
+            {via === 'cloud'
+              ? "ARO's cloud calls a public https:// address."
+              : 'For something on your network (a home server, a NAS, localhost): ARO Bridge on your computer makes the calls.'}
+          </p>
+        </>
+      )}
+      {existing && <p className="text-text-muted">{[existing.host, apiLabel(existing)].join('  ·  ')}</p>}
+      {via === 'cloud' ? (
+        <label className="block">
+          <span className="mb-1 block text-text-muted">Address</span>
+          <input value={address} onChange={(e) => setAddress(e.target.value)} placeholder="https://api.example.com" spellCheck={false} className={field} />
+        </label>
+      ) : (
+        <>
+          <label className="block">
+            <span className="mb-1 block text-text-muted">Service name in ARO Bridge</span>
+            <input value={service} onChange={(e) => setService(e.target.value)} placeholder="homeassistant" spellCheck={false} className={field} />
+          </label>
+          <label className="block">
+            <span className="mb-1 block text-text-muted">Its address on your network (only used in the command below)</span>
+            <input value={localAddress} onChange={(e) => setLocalAddress(e.target.value)} spellCheck={false} className={field} />
+          </label>
+        </>
+      )}
+      <label className="block">
+        <span className="mb-1 block text-text-muted">Key</span>
+        <select value={authType} onChange={(e) => setAuthType(e.target.value)} className={field}>
+          <option value="none">No key</option>
+          <option value="bearer">Token (Authorization: Bearer)</option>
+          <option value="api_key">Key in a header</option>
+          {via === 'cloud' && <option value="basic">User name and password</option>}
+        </select>
+      </label>
+      {authType === 'api_key' && (
+        <div className="grid gap-2 sm:grid-cols-2">
+          <label className="block">
+            <span className="mb-1 block text-text-muted">Header name</span>
+            <input value={keyName} onChange={(e) => setKeyName(e.target.value)} spellCheck={false} className={field} />
+          </label>
+          <label className="block">
+            <span className="mb-1 block text-text-muted">Word before the key (if any)</span>
+            <input value={prefix} onChange={(e) => setPrefix(e.target.value)} placeholder="for example token" spellCheck={false} className={field} />
+          </label>
+        </div>
+      )}
+      {via === 'cloud' && authType === 'basic' && (
+        <label className="block">
+          <span className="mb-1 block text-text-muted">User name</span>
+          <input value={username} onChange={(e) => setUsername(e.target.value)} autoComplete="off" className={field} />
+        </label>
+      )}
+      {via === 'cloud' && authType !== 'none' && (
+        <label className="block">
+          <span className="mb-1 block text-text-muted">{authType === 'bearer' ? 'Token' : authType === 'basic' ? 'Password' : 'Key'}</span>
+          <input type="password" value={secret} onChange={(e) => setSecret(e.target.value)} autoComplete="off" className={field} />
+          <span className="mt-1 block text-xs text-text-muted">
+            {existing && existing.auth === 'header' ? 'A key is saved. Leave this empty to keep it.' : "Kept encrypted on ARO's server, never in this browser."}
+          </span>
+        </label>
+      )}
+      {help && <p className="text-xs text-text-muted">{help}</p>}
+      {via === 'bridge' && (
+        <div className="space-y-2 rounded-xl bg-surface p-3">
+          <p>
+            On the computer that can reach it, run this in the ARO Bridge folder. ARO Bridge asks for the key there and keeps it, with the address, on
+            that computer; ARO never sees either. Then restart ARO Bridge.
+          </p>
+          <div className="flex items-start gap-2">
+            <code className="flex-1 break-all text-xs" data-bridge-command>{command}</code>
+            <button aria-label="Copy" className="rounded-lg p-1 text-text-muted hover:text-text-primary" onClick={() => navigator.clipboard?.writeText(command)}>
+              <Copy size={16} aria-hidden />
+            </button>
+          </div>
+          {checked && imp?.bridge && (
+            <p className={imp.bridge.found && imp.bridge.online ? '' : 'text-error'} data-bridge-status>{bridgeStatusLabel(imp.bridge)}</p>
+          )}
+        </div>
+      )}
+      <div className="flex items-center">
+        <h3 className="flex-1 font-semibold">Calls ({calls.length})</h3>
+        <button
+          disabled={busy || calls.length >= 64}
+          onClick={() => setEditing({ index: null, call: emptyCall() })}
+          className="inline-flex items-center gap-1 rounded-full px-3 py-1 font-semibold hover:bg-surface disabled:opacity-60"
+        >
+          <Plus size={16} aria-hidden />Add a call
+        </button>
+      </div>
+      {calls.length === 0 && <p className="text-text-muted">No calls yet.</p>}
+      {calls.map((c, i) => {
+        const aro = checked ? aroCls.get(c.name) : undefined;
+        return (
+          <div key={`${c.name}-${i}`} className="flex items-start gap-2 rounded-xl bg-surface p-2">
+            <button className="min-w-0 flex-1 text-left" onClick={() => setEditing({ index: i, call: c })} disabled={busy}>
+              <span className="block font-mono text-xs">{c.method} {c.path}</span>
+              <span className={`block text-xs ${c.cls ? 'text-text-muted' : 'text-error'}`}>{c.name}  ·  {c.cls ? opClassLabel(c.cls) : 'pick what it does'}</span>
+              {aro && aro !== c.cls && <span className="block text-xs text-error">ARO rates it: {opClassLabel(aro)}</span>}
+            </button>
+            <button aria-label={`Remove ${c.name}`} disabled={busy} className="rounded-lg p-1 text-text-muted hover:text-text-primary" onClick={() => setCalls(calls.filter((_, j) => j !== i))}>
+              <X size={16} aria-hidden />
+            </button>
+          </div>
+        );
+      })}
+      {error && <p className="text-error">{error}</p>}
+      {checked && <p className="text-xs text-text-muted">Checked. ARO uses the class you picked for each call; where its own rating differs, it is shown above.</p>}
+      <div className="flex flex-wrap gap-2">
+        <button disabled={busy || !calls.length} onClick={check} data-custom-check className="rounded-full border border-border px-4 py-1.5 font-semibold hover:bg-surface disabled:opacity-60">
+          {busy && !checked ? 'Checking…' : checked ? 'Check again' : 'Check'}
+        </button>
+        <button disabled={busy || !checked} onClick={connect} data-custom-connect className="rounded-full bg-accent px-4 py-1.5 font-semibold text-on-accent disabled:opacity-60">
+          {busy && checked ? 'Saving…' : existing ? 'Save' : 'Connect'}
+        </button>
+      </div>
+    </div>
+  );
+}
+
+/** One call: name, method, path, query parameters, body fields (or any JSON), and what it does. */
+function CallEditor({ call: first, taken, onDone, onCancel }: { call: CustomCall; taken: string[]; onDone: (c: CustomCall) => void; onCancel: () => void }) {
+  const [c, setC] = useState<CustomCall>(first);
+  const [error, setError] = useState<string | null>(null);
+  const field = 'w-full rounded-xl border border-border bg-surface p-2';
+  const set = (patch: Partial<CustomCall>) => setC((x) => ({ ...x, ...patch }));
+
+  const done = () => {
+    const out = callRequest(c);
+    const p = callProblem(out);
+    if (p) return setError(p);
+    if (taken.some((n) => n.toLowerCase() === out.name.toLowerCase())) return setError(`Another call is called ${out.name}.`);
+    const inPath = new Set([...out.path.matchAll(/\{([A-Za-z_][A-Za-z0-9_]{0,47})\}/g)].map((m) => m[1]));
+    if (out.query.some((q) => inPath.has(q.name))) return setError('A query parameter has the same name as a value in the path.');
+    onDone(out);
+  };
+
+  const fields = (kind: 'query' | 'body') => {
+    const rows = c[kind];
+    const update = (i: number, patch: Partial<CustomCall['query'][number]>) => set({ [kind]: rows.map((r, j) => (j === i ? { ...r, ...patch } : r)) });
+    return (
+      <div className="space-y-1">
+        {rows.map((r, i) => (
+          <div key={i} className="flex items-center gap-2">
+            <input aria-label="Name" value={r.name} onChange={(e) => update(i, { name: e.target.value })} placeholder="Name" spellCheck={false} className={`${field} flex-1`} />
+            <select aria-label="Type" value={r.type} onChange={(e) => update(i, { type: e.target.value })} className="rounded-xl border border-border bg-surface p-2">
+              {FIELD_TYPES.map((t) => <option key={t} value={t}>{t}</option>)}
+            </select>
+            <label className="flex items-center gap-1 text-xs"><input type="checkbox" checked={r.required} onChange={(e) => update(i, { required: e.target.checked })} />required</label>
+            <button aria-label="Remove" className="rounded-lg p-1 text-text-muted hover:text-text-primary" onClick={() => set({ [kind]: rows.filter((_, j) => j !== i) })}>
+              <X size={14} aria-hidden />
+            </button>
+          </div>
+        ))}
+        <button
+          disabled={rows.length >= 30}
+          onClick={() => set({ [kind]: [...rows, { name: '', type: 'string', required: false }] })}
+          className="inline-flex items-center gap-1 text-sm font-semibold hover:underline disabled:opacity-60"
+        >
+          <Plus size={14} aria-hidden />{kind === 'query' ? 'Add a query parameter' : 'Add a body field'}
+        </button>
+      </div>
+    );
+  };
+
+  return (
+    <div className="space-y-3 text-sm">
+      <label className="block">
+        <span className="mb-1 block text-text-muted">Name (letters, digits and _)</span>
+        <input value={c.name} onChange={(e) => set({ name: e.target.value })} placeholder="get_state" spellCheck={false} className={field} />
+      </label>
+      <label className="block">
+        <span className="mb-1 block text-text-muted">What it does (ARO reads this to know when to use it)</span>
+        <textarea value={c.description} onChange={(e) => set({ description: e.target.value })} rows={2} className={field} />
+      </label>
+      <div className="flex gap-2">
+        <select aria-label="Method" value={c.method} onChange={(e) => set({ method: e.target.value })} className="rounded-xl border border-border bg-surface p-2">
+          {CUSTOM_METHODS.map((m) => <option key={m} value={m}>{m}</option>)}
+        </select>
+        <input aria-label="Path" value={c.path} onChange={(e) => set({ path: e.target.value })} placeholder="/api/states/{entity_id}" spellCheck={false} className={`${field} flex-1 font-mono`} />
+      </div>
+      <p className="text-xs text-text-muted">Write a value in the path as {'{name}'}; ARO fills it in.</p>
+      <h3 className="font-semibold">Query parameters</h3>
+      {fields('query')}
+      {hasBody(c.method) && (
+        <>
+          <h3 className="font-semibold">JSON body</h3>
+          <label className="flex items-start gap-2">
+            <input type="checkbox" className="mt-1" checked={c.bodyAny} onChange={(e) => set({ bodyAny: e.target.checked })} />
+            <span>Any JSON object <span className="block text-xs text-text-muted">When the body has no fixed fields. ARO can then check less about it.</span></span>
+          </label>
+          {!c.bodyAny && fields('body')}
+        </>
+      )}
+      <label className="block">
+        <span className="mb-1 block text-text-muted">What it does</span>
+        <select value={c.cls} onChange={(e) => set({ cls: e.target.value })} className={field}>
+          <option value="" disabled>Pick one</option>
+          {OP_CLASSES.map((x) => <option key={x} value={x}>{opClassLabel(x)}  ·  {opClassRule(x)}</option>)}
+        </select>
+        <span className="mt-1 block text-xs text-text-muted">ARO follows your pick. After Check, it shows its own rating where it differs.</span>
+      </label>
+      {error && <p className="text-error">{error}</p>}
+      <div className="flex gap-2">
+        <button onClick={done} className="rounded-full bg-accent px-4 py-1.5 font-semibold text-on-accent">Done</button>
+        <button onClick={onCancel} className="rounded-full border border-border px-4 py-1.5 font-semibold hover:bg-surface">Cancel</button>
+      </div>
     </div>
   );
 }

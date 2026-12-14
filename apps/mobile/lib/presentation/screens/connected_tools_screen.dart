@@ -11,6 +11,7 @@ import '../../core/theme/app_theme.dart';
 import '../../domain/entities/mcp_server.dart';
 import '../../domain/entities/tool_server.dart';
 import 'add_api_screen.dart';
+import 'custom_api_screen.dart';
 
 String _message(Object e) => '$e'.replaceFirst(RegExp(r'^\w*(Exception|Error): '), '');
 
@@ -149,8 +150,9 @@ class _ConnectedToolsScreenState extends ConsumerState<ConnectedToolsScreen> wit
     if (added == true && mounted) setState(() => _waitingForSignIn = true);
   }
 
-  Future<void> _addApi() async {
-    final out = await Navigator.of(context).push<CatalogConnect>(MaterialPageRoute(builder: (_) => const AddApiScreen()));
+  Future<void> _addApi({bool custom = false}) async {
+    final out =
+        await Navigator.of(context).push<CatalogConnect>(MaterialPageRoute(builder: (_) => custom ? const CustomApiScreen() : const AddApiScreen()));
     if (out == null || out == CatalogConnect.cancelled || !mounted) return;
     await _load();
     if (out == CatalogConnect.signingIn && mounted) setState(() => _waitingForSignIn = true);
@@ -208,6 +210,18 @@ class _ConnectedToolsScreenState extends ConsumerState<ConnectedToolsScreen> wit
                   onTap: _addApi,
                 ),
               ),
+            if (servers != null && servers.length < ToolServersClient.maxServers)
+              Card(
+                child: ListTile(
+                  key: const ValueKey('connect-custom'),
+                  leading: Icon(Icons.dns_rounded, color: AppColors.accentText),
+                  title: const Text('Custom API or self-hosted tool'),
+                  subtitle: Text('Write the calls yourself, or start from Home Assistant, Gitea, Grafana and others',
+                      style: TextStyle(color: AppColors.textMuted, fontSize: 12)),
+                  trailing: Icon(Icons.chevron_right_rounded, color: AppColors.textMuted),
+                  onTap: () => _addApi(custom: true),
+                ),
+              ),
             if (_moveNote != null)
               Padding(padding: const EdgeInsets.only(top: 12), child: Text(_moveNote!, style: TextStyle(color: AppColors.textSecondary))),
             const SizedBox(height: 16),
@@ -224,13 +238,20 @@ class _ConnectedToolsScreenState extends ConsumerState<ConnectedToolsScreen> wit
                 Card(
                   color: AppColors.surface,
                   child: ListTile(
-                    leading: Icon(s.isApi ? Icons.api_rounded : Icons.extension_outlined, color: AppColors.accentText),
+                    leading: Icon(
+                        s.isCustom
+                            ? (s.viaBridge ? Icons.computer_rounded : Icons.dns_rounded)
+                            : s.isApi
+                                ? Icons.api_rounded
+                                : Icons.extension_outlined,
+                        color: AppColors.accentText),
                     title: Text(s.name),
                     subtitle: Text(
                       [
                         s.host,
                         if (s.isApi)
-                          '${s.apiWay == 'graphql' ? 'GraphQL' : 'API'}${s.apiOps != null ? ', ${s.apiOps} operation${s.apiOps == 1 ? '' : 's'}' : ''}',
+                          '${s.isCustom ? (s.viaBridge ? 'through ARO Bridge' : 'custom API') : s.apiWay == 'graphql' ? 'GraphQL' : 'API'}'
+                              '${s.apiOps != null ? ', ${s.apiOps} ${s.isCustom ? 'call' : 'operation'}${s.apiOps == 1 ? '' : 's'}' : ''}',
                         if (s.signedIn) 'signed in' else if (s.auth == 'header') 'key saved',
                         if (s.needsSignIn) 'sign in again' else if (s.lastError != null) 'needs attention',
                       ].join('  ·  '),
@@ -615,7 +636,8 @@ class _ToolServerScreenState extends ConsumerState<ToolServerScreen> {
 
   /// APIs: pick other operations from the description.
   Future<void> _changeOps() async {
-    final out = await Navigator.of(context).push<CatalogConnect>(MaterialPageRoute(builder: (_) => AddApiScreen(existing: _server)));
+    final out = await Navigator.of(context).push<CatalogConnect>(
+        MaterialPageRoute(builder: (_) => _server.isCustom ? CustomApiScreen(existing: _server) : AddApiScreen(existing: _server)));
     if (out != null && out != CatalogConnect.cancelled && mounted) await _refresh();
   }
 
@@ -657,7 +679,7 @@ class _ToolServerScreenState extends ConsumerState<ToolServerScreen> {
           Text(
               [
                 _server.host,
-                if (_server.isApi) _server.apiWay == 'graphql' ? 'GraphQL API' : 'web API',
+                if (_server.isApi) _server.apiLabel,
                 if (_server.signedIn) 'signed in' else if (_server.auth == 'header') 'key saved',
               ].join('  ·  '),
               style: TextStyle(color: AppColors.textMuted)),
@@ -703,7 +725,7 @@ class _ToolServerScreenState extends ConsumerState<ToolServerScreen> {
                 child: OutlinedButton.icon(
                   key: const ValueKey('change-ops'),
                   icon: const Icon(Icons.checklist_rounded),
-                  label: const Text('Change operations'),
+                  label: Text(_server.isCustom ? 'Edit calls' : 'Change operations'),
                   onPressed: _busy ? null : _changeOps,
                 ),
               ),
