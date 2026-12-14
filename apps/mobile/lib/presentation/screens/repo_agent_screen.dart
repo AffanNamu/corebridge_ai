@@ -1250,79 +1250,83 @@ class _PlanCard extends StatelessWidget {
         borderRadius: BorderRadius.circular(AppRadii.md),
         border: Border.all(color: AppColors.accent.withValues(alpha: 0.3)),
       ),
-      child: Theme(
-        data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
-        child: ExpansionTile(
-          key: ValueKey(expanded),
-          initiallyExpanded: expanded,
-          dense: true,
-          leading: Icon(Icons.checklist_rounded, color: AppColors.accentText, size: 20),
-          title: Text(
-            'Plan · ${plan.done}/${plan.steps.length} done${plan.complexity != null ? ' · ${plan.complexity}' : ''}',
-            style: TextStyle(color: AppColors.textPrimary, fontWeight: FontWeight.w600, fontSize: 14),
-          ),
-          subtitle: Text(plan.goal, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: AppColors.textMuted, fontSize: 12)),
-          childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
-          children: [
-            for (final step in plan.steps)
-              Padding(
-                padding: const EdgeInsets.symmetric(vertical: 3),
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Icon(
-                      _icons[step.status]?.$1 ?? Icons.radio_button_unchecked_rounded,
-                      size: 16,
-                      color: _icons[step.status]?.$2 ?? AppColors.textMuted,
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            step.title,
-                            style: TextStyle(
-                              color: step.status == 'done' ? AppColors.textMuted : AppColors.textPrimary,
-                              decoration: step.status == 'skipped' ? TextDecoration.lineThrough : null,
-                              fontSize: 13,
-                            ),
-                          ),
-                          if (step.files.isNotEmpty)
-                            Text(step.files.join(', '), style: TextStyle(color: AppColors.textMuted, fontSize: 11, fontFamily: 'monospace')),
-                        ],
-                      ),
-                    ),
-                    if (step.risk == 'high' || step.risk == 'medium')
-                      Padding(
-                        padding: const EdgeInsets.only(left: 6),
-                        child: Text(
-                          '${step.risk} risk',
-                          style:
-                              TextStyle(color: step.risk == 'high' ? AppColors.error : AppColors.warning, fontSize: 11, fontWeight: FontWeight.w600),
-                        ),
-                      ),
-                  ],
-                ),
-              ),
-            for (final (title, items) in [
-              ('Requirements', plan.requirements),
-              ('Risks', plan.risks),
-              ('Testing', [if (plan.testing != null) plan.testing!]),
-              ('Done when', plan.successCriteria),
-            ])
-              if (items.isNotEmpty)
+      // A see-through Material so the tile's tap ripple paints above the card's colour (and debug builds don't assert).
+      child: Material(
+        type: MaterialType.transparency,
+          child: Theme(
+          data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
+          child: ExpansionTile(
+            key: ValueKey(expanded),
+            initiallyExpanded: expanded,
+            dense: true,
+            leading: Icon(Icons.checklist_rounded, color: AppColors.accentText, size: 20),
+            title: Text(
+              'Plan · ${plan.done}/${plan.steps.length} done${plan.complexity != null ? ' · ${plan.complexity}' : ''}',
+              style: TextStyle(color: AppColors.textPrimary, fontWeight: FontWeight.w600, fontSize: 14),
+            ),
+            subtitle: Text(plan.goal, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: AppColors.textMuted, fontSize: 12)),
+            childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+            children: [
+              for (final step in plan.steps)
                 Padding(
-                  padding: const EdgeInsets.only(top: 8),
-                  child: Column(
+                  padding: const EdgeInsets.symmetric(vertical: 3),
+                  child: Row(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text(title, style: TextStyle(color: AppColors.textSecondary, fontSize: 12, fontWeight: FontWeight.w600)),
-                      for (final item in items) Text('• $item', style: TextStyle(color: AppColors.textPrimary, fontSize: 12)),
+                      Icon(
+                        _icons[step.status]?.$1 ?? Icons.radio_button_unchecked_rounded,
+                        size: 16,
+                        color: _icons[step.status]?.$2 ?? AppColors.textMuted,
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              step.title,
+                              style: TextStyle(
+                                color: step.status == 'done' ? AppColors.textMuted : AppColors.textPrimary,
+                                decoration: step.status == 'skipped' ? TextDecoration.lineThrough : null,
+                                fontSize: 13,
+                              ),
+                            ),
+                            if (step.files.isNotEmpty)
+                              Text(step.files.join(', '), style: TextStyle(color: AppColors.textMuted, fontSize: 11, fontFamily: 'monospace')),
+                          ],
+                        ),
+                      ),
+                      if (step.risk == 'high' || step.risk == 'medium')
+                        Padding(
+                          padding: const EdgeInsets.only(left: 6),
+                          child: Text(
+                            '${step.risk} risk',
+                            style:
+                                TextStyle(color: step.risk == 'high' ? AppColors.error : AppColors.warning, fontSize: 11, fontWeight: FontWeight.w600),
+                          ),
+                        ),
                     ],
                   ),
                 ),
-          ],
+              for (final (title, items) in [
+                ('Requirements', plan.requirements),
+                ('Risks', plan.risks),
+                ('Testing', [if (plan.testing != null) plan.testing!]),
+                ('Done when', plan.successCriteria),
+              ])
+                if (items.isNotEmpty)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 8),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(title, style: TextStyle(color: AppColors.textSecondary, fontSize: 12, fontWeight: FontWeight.w600)),
+                        for (final item in items) Text('• $item', style: TextStyle(color: AppColors.textPrimary, fontSize: 12)),
+                      ],
+                    ),
+                  ),
+            ],
+          ),
         ),
       ),
     );
