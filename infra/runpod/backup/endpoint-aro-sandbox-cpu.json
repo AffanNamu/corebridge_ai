@@ -23,8 +23,8 @@
     "-c"
   ],
   "env": {
-    "SANDBOX_HANDLER_URL": "https://raw.githubusercontent.com/AffanNamu/corebridge_ai/8cfcd0ed842db9fd1a9ebe4b9aa704f5b6367e02/infra/sandbox/handler.py",
-    "SANDBOX_HANDLER_SHA256": "ac22f72605911dd099ea6aedd4315ed400531d8b5485ecaea0de59e54fc487dc"
+    "SANDBOX_HANDLER_URL": "https://raw.githubusercontent.com/AffanNamu/corebridge_ai/a14c4a0c87ed33606e6929bf8d737f5a27c11dd7/infra/sandbox/handler.py",
+    "SANDBOX_HANDLER_SHA256": "8684ece214cb68633d7c6efa5720ad9a4d207b1259fc8da2f569deb80136552b"
   },
   "flashboot": "OFF",
   "id": "d1900mbmdmr09b",
@@ -43,7 +43,7 @@
   "tags": [],
   "timeout": 600000,
   "type": "QUEUE",
-  "version": 12,
+  "version": 13,
   "workers": {
     "idleTimeout": 5,
     "initTimeout": null,

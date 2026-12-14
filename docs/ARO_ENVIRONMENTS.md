@@ -276,7 +276,17 @@ own registry.
 | Tests with a fake registry (every ecosystem; look-alikes stopped; lockfiles respected; refusals; the card; GitHub mode; the setting) | `supabase/functions/tests/package_check_test.ts` |
 | Setting | app `repo_agent_screen.dart`, `user_settings_repository*.dart`; web `CodeChat.tsx`, `lib/code.ts` |
 
-LIVE_RESULTS_PLACEHOLDER
+Live results (14 December 2026):
+
+- The sandbox endpoint runs the new handler (version 13, handler at a14c4a0). Six functions were redeployed: aro-agent, ai-router, aro-jobs, aro-studio, aro-github and aro-voice. The usual live checks pass: 401 without sign-in, 503 on aro-github, 200 on the OAuth client.
+- The test project had a local dependency with a `postinstall` and a root `postinstall`, and the job ran `npm install` on the real worker:
+  - **Scripts off:** `npm` resolved to the wrapper (`/tmp/aro-shims-…/npm`) and the setup said "install scripts off". The dependency's script did not run. The project's own script ran.
+  - **Scripts allowed:** `npm` was the normal one (`/opt/node/bin/npm`) and the setup said "install scripts allowed". Both scripts ran.
+  - Each job took under a second of work on the CPU endpoint.
+- Registry checks, run with the same code against the real registries (from the build machine, not from the deployed function):
+  - `left-pad` and `is-odd` ask first;
+  - a made-up npm name and `requets` (a look-alike of `requests`) are refused;
+  - `react` and `pytest` go ahead.
 
 Limits, said plainly:
 
