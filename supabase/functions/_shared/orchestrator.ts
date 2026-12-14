@@ -164,7 +164,7 @@ const IMAGE = new RegExp(
 /** With a photo attached: "remove the background", "make it look like a painting", "put a hat on my dog". */
 const IMAGE_EDIT = /\b(edit|change|turn|make|put|add|remove|replace|restyle|transform|retouch|enhance|redraw|repaint|swap|colou?ri[sz]e|restore|blur|erase)\b[^.?!\n]{0,60}\b(this|it|the (photo|picture|image|pic|background|sky|colou?rs?)|my (photo|picture|image|pic)|background|into a (painting|drawing|cartoon|sketch|watercolou?r|poster)|look like)\b/i;
 /** Things that are not pictures, even when "image" is said ("a report with images", "a website with a logo"). */
-const NOT_IMAGE = /\b(report|document|essay|article|website|web ?page|landing page|app|presentation|slides?|code|html|css|svg|spreadsheet|excel|chart|graph|table|caption|alt text|prompt for|describe (this|the) (image|photo|picture))\b/i;
+const NOT_IMAGE = /\b(report|document|essay|article|website|web ?page|landing page|app|presentation|slides?|code|html|css|svg|spreadsheet|excel|chart|graph|data table|table of (contents|data|results)|caption|alt text|prompt for|describe (this|the) (image|photo|picture))\b/i;
 const COUNT_WORDS: Record<string, number> = { two: 2, three: 3, four: 4, five: 5, six: 6, several: 3, 'a few': 3, multiple: 3 };
 const COUNT = /\b(\d{1,2}|two|three|four|five|six|several|a few|multiple)\s+([a-z-]+\s+){0,2}?(images|pictures|pics|photos|versions|options|variations|variants|logos|designs|ideas|posters|flyers|icons|stickers|drawings|takes)\b/i;
 export const MAX_IMAGES_PER_REQUEST = 4;

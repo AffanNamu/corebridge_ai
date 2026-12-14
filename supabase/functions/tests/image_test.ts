@@ -316,11 +316,13 @@ Deno.test('image safety: unclear answers fail closed', () => {
 
 Deno.test('orchestrator: image requests, edits, counts and shapes', () => {
   for (const t of ['Draw a lion reading a newspaper', 'make me a logo for my bakery called Mama Put', 'generate 3 poster ideas for a jazz night',
-    'Design a flyer for my car wash', 'I need a wallpaper of the Sahara at night', 'image of a red bicycle on a beach']) {
+    'Design a flyer for my car wash', 'I need a wallpaper of the Sahara at night', 'image of a red bicycle on a beach',
+    'Draw a lion reading a newspaper at a café table at sunrise, oil painting']) {
     assert(isImageRequest(t, 0), t);
   }
   for (const t of ['how do I make a logo?', 'make a video about lions', 'turn this into a 3D model', 'write a report with images about solar power',
-    'create a website with a logo', 'draw conclusions from this data', 'what is in this picture?']) {
+    'create a website with a logo', 'draw conclusions from this data', 'what is in this picture?',
+    'make a data table of images per month']) {
     assertEquals(isImageRequest(t, 0), false, t);
   }
   assertEquals(isImageRequest('remove the background', 0), false, 'an edit needs a photo');
