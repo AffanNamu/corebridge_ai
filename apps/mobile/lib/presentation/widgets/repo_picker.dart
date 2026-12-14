@@ -8,7 +8,7 @@ import '../../data/remote/github/github_api.dart';
 import '../../domain/entities/aro_connection.dart';
 import '../../domain/entities/github_repo.dart';
 
-/// What the user picked in the repository sheet: a repository on GitHub or GitLab, or none (work with tools only).
+/// What the user picked in the repository sheet: a repository on GitHub, GitLab or Bitbucket, or none (work with tools only).
 class RepoChoice {
   final GitHubRepo? repo;
 
@@ -79,7 +79,7 @@ class RepoPickerChip extends ConsumerWidget {
   }
 }
 
-/// A sheet to choose the repository: "No repository", then the user's GitHub and GitLab repositories with search.
+/// A sheet to choose the repository: "No repository", then the user's GitHub, GitLab and Bitbucket repositories with search.
 /// Without a code host connected it offers to connect. Returns null when dismissed.
 Future<RepoChoice?> showRepoPicker(BuildContext context, WidgetRef ref, {GitHubRepo? current}) {
   return showModalBottomSheet<RepoChoice>(
@@ -104,7 +104,7 @@ class _RepoSheetState extends ConsumerState<_RepoSheet> {
   String? _error;
   String _query = '';
 
-  /// The user's code-host connections (aro-connect): GitHub first, then GitLab accounts.
+  /// The user's code-host connections (aro-connect): GitHub first, then GitLab and Bitbucket accounts.
   List<AroConnection> _connections = const [];
 
   bool get _connected => _connections.isNotEmpty;
@@ -148,7 +148,11 @@ class _RepoSheetState extends ConsumerState<_RepoSheet> {
     });
   }
 
-  static String _label(AroConnection c) => c.provider == 'github' ? 'GitHub' : (c.host == 'gitlab.com' ? 'GitLab' : 'GitLab (${c.host})');
+  static String _label(AroConnection c) => switch (c.provider) {
+        'github' => 'GitHub',
+        'bitbucket' => 'Bitbucket',
+        _ => c.host == 'gitlab.com' ? 'GitLab' : 'GitLab (${c.host})',
+      };
 
   Future<void> _createRepo(AroConnection connection) async {
     final created = await showDialog<GitHubRepo>(
@@ -229,7 +233,7 @@ class _RepoSheetState extends ConsumerState<_RepoSheet> {
                 Padding(
                   padding: const EdgeInsets.all(20),
                   child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                    Text('Connect GitHub or GitLab to let ARO read, fix and push code in your repositories.',
+                    Text('Connect GitHub, GitLab or Bitbucket to let ARO read, fix and push code in your repositories.',
                         style: TextStyle(color: AppColors.textSecondary)),
                     const SizedBox(height: 12),
                     FilledButton.icon(

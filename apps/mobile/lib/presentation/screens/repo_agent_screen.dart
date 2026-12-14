@@ -24,7 +24,7 @@ import '../widgets/repo_picker.dart';
 import '../widgets/screenshot_strip.dart';
 import 'background_tasks_screen.dart';
 
-/// Works inside one repository (GitHub or GitLab) with the ARO coding agent: the user
+/// Works inside one repository (GitHub, GitLab or Bitbucket) with the ARO coding agent: the user
 /// describes a task, ARO explores the code, edits it and pushes commits.
 class RepoAgentScreen extends ConsumerStatefulWidget {
   final GitHubRepo repo;
@@ -377,7 +377,7 @@ class _RepoAgentScreenState extends ConsumerState<RepoAgentScreen> {
               prUrl = event.data['url'] as String?;
               _prUrl = prUrl;
               _timeline.add(AgentTimelineItem(
-                  kind: 'pr', text: '${widget.repo.isGitHub ? 'Pull request' : 'Merge request'} #${event.data['number']}', url: prUrl, at: at));
+                  kind: 'pr', text: '${widget.repo.provider == 'gitlab' ? 'Merge request' : 'Pull request'} #${event.data['number']}', url: prUrl, at: at));
             case 'merged':
               _timeline.add(AgentTimelineItem(
                 kind: 'pr',

@@ -73,6 +73,22 @@ void main() {
     expect(gh == r, isFalse);
   });
 
+  test('a Bitbucket repository from aro-connect: a workspace, pull requests', () {
+    final r = GitHubRepo.fromConnect(const {
+      'provider': 'bitbucket',
+      'host': 'bitbucket.org',
+      'owner': 'acme',
+      'name': 'web',
+      'defaultBranch': 'main',
+      'private': true,
+      'canPush': true,
+    }, connectionId: 'c2');
+    expect(r.isGitHub, isFalse);
+    expect(r.platform, 'Bitbucket');
+    expect(r.changeRequestWord, 'pull request');
+    expect(r.webUrl, 'https://bitbucket.org/acme/web');
+  });
+
   test('a saved session remembers its code host; older sessions are GitHub', () {
     final now = DateTime(2026, 12, 1);
     final s = AgentSession(

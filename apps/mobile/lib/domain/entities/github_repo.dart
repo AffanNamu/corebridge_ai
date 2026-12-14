@@ -1,9 +1,9 @@
 import 'package:equatable/equatable.dart';
 
-/// A repository on a connected code host (GitHub, GitLab) that the user's key can see.
+/// A repository on a connected code host (GitHub, GitLab, Bitbucket) that the user's key can see.
 /// On GitLab, [owner] is the group path and can be nested ("group/subgroup").
 class GitHubRepo extends Equatable {
-  /// 'github' or 'gitlab'.
+  /// 'github', 'gitlab' or 'bitbucket'.
   final String provider;
   final String host;
 
@@ -34,11 +34,15 @@ class GitHubRepo extends Equatable {
 
   bool get isGitHub => provider == 'github';
 
-  /// The host's name for people: GitHub, GitLab, or the self-managed GitLab's address.
-  String get platform => isGitHub ? 'GitHub' : (host == 'gitlab.com' ? 'GitLab' : 'GitLab ($host)');
+  /// The host's name for people: GitHub, GitLab, Bitbucket, or the self-managed GitLab's address.
+  String get platform => switch (provider) {
+        'github' => 'GitHub',
+        'bitbucket' => 'Bitbucket',
+        _ => host == 'gitlab.com' ? 'GitLab' : 'GitLab ($host)',
+      };
 
   /// GitLab calls a pull request a merge request.
-  String get changeRequestWord => isGitHub ? 'pull request' : 'merge request';
+  String get changeRequestWord => provider == 'gitlab' ? 'merge request' : 'pull request';
 
   String get webUrl => 'https://$host/$owner/$name';
 

@@ -9,7 +9,7 @@ import type { ProviderId } from './types.ts';
 import type { ToolDefinition } from '../llm/tool_chat.ts';
 import { CATALOG, catalogEntry } from '../connect/catalog.ts';
 
-export const CONNECTABLE = ['github', 'gitlab', 'supabase', 'firebase'] as const;
+export const CONNECTABLE = ['github', 'gitlab', 'bitbucket', 'supabase', 'firebase'] as const;
 export type Connectable = typeof CONNECTABLE[number];
 
 /** Popular tool servers (MCP) the user can connect from a card. GitLab and Supabase mean ARO's own connections. */
@@ -17,7 +17,7 @@ const TOOL_SERVERS = CATALOG.map((e) => e.id).filter((id) => !(CONNECTABLE as re
 
 export const CONNECT_TOOL: ToolDefinition = {
   name: 'check_connection',
-  description: "Check whether the user's account on a platform (github, gitlab, supabase, firebase) or a popular tool server " +
+  description: "Check whether the user's account on a platform (github, gitlab, bitbucket, supabase, firebase) or a popular tool server " +
     `(${TOOL_SERVERS.join(', ')}) is connected to ARO. ` +
     'Call it before work that needs that account (creating a repository, pushing code, reading or changing their database, ' +
     'rules or settings) and before telling the user you cannot reach it. When it is not connected, the user is shown a ' +
@@ -81,7 +81,7 @@ export async function checkConnection(
   const working = all.filter((c) => c.status === 'ok');
   if (working.length) {
     const who = working.map((c) => `@${c.login}${c.host && c.host !== providerInfo(provider as ProviderId)?.defaultHost ? ` on ${c.host}` : ''}`).join(', ');
-    const how = provider === 'github' || provider === 'gitlab'
+    const how = provider === 'github' || provider === 'gitlab' || provider === 'bitbucket'
       ? 'To work in one of their repositories (or a new one), the user picks it in "Work in" at the top of the chat.'
       : 'Its tools are available when the user works in a repository chat.';
     return { content: `${label} is connected (${who}). ${how}` };

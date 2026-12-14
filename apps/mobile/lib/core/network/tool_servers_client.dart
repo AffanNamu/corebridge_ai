@@ -42,6 +42,7 @@ class ToolServersClient {
     Map<String, dynamic>? source,
     String? baseUrl,
     Map<String, dynamic>? auth,
+    Map<String, dynamic>? aws,
     required List<ToolOp> ops,
   }) async {
     final out = await connect.call('api_add', {
@@ -50,6 +51,7 @@ class ToolServersClient {
       if (source != null) 'source': source,
       if (baseUrl != null) 'base_url': baseUrl,
       if (auth != null) 'auth': auth,
+      if (aws != null) 'aws': aws,
       'ops': [
         for (final o in ops)
           if (o.enabled) o.toChoice()
@@ -64,6 +66,20 @@ class ToolServersClient {
       signInHost: signIn?['signInHost'] as String? ?? '',
     );
   }
+
+  /// Services with ARO's own built-in operations (RunPod, AWS).
+  Future<List<OfficialConnector>> official() async => ((await connect.call('official'))['official'] as List? ?? const [])
+      .map((o) => OfficialConnector.fromMap(Map<String, dynamic>.from(o as Map)))
+      .toList();
+
+  /// The role to create in AWS (External ID and policies). Fails until ARO's own AWS principal is set up.
+  Future<AwsSetup> awsSetup() async => AwsSetup.fromMap(await connect.call('aws_setup'));
+
+  /// Today's spending through ARO and the daily limit.
+  Future<SpendStatus> spend() async => SpendStatus.fromMap(await connect.call('spend_get'));
+
+  /// Sets the daily limit for calls that cost money (null removes it).
+  Future<SpendStatus> setSpendLimit(double? dailyUsd) async => SpendStatus.fromMap(await connect.call('spend_set', {'daily_usd': dailyUsd}));
 
   /// Ready-made calls for common self-hosted tools, each with the ARO Bridge command that adds it on a computer.
   Future<List<ConnectorTemplate>> templates() async => ((await connect.call('templates'))['templates'] as List? ?? const [])

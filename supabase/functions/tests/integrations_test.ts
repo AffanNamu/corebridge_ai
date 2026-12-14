@@ -63,10 +63,9 @@ Deno.test('provider errors: kinds, transient, redaction', () => {
   assertEquals(redact(`failed for ${TOKEN}!`, [TOKEN]), 'failed for [hidden]!');
 });
 
-Deno.test('the registry: GitHub and GitLab available, the rest planned with a phase', () => {
-  assertEquals(PROVIDERS.find((p) => p.id === 'github')?.status, 'available');
-  assertEquals(PROVIDERS.find((p) => p.id === 'gitlab')?.status, 'available');
-  for (const id of ['bitbucket', 'azure_devops', 'render', 'railway', 'vercel']) {
+Deno.test('the registry: GitHub, GitLab and Bitbucket available, the rest planned with a phase', () => {
+  for (const id of ['github', 'gitlab', 'bitbucket']) assertEquals(PROVIDERS.find((p) => p.id === id)?.status, 'available');
+  for (const id of ['azure_devops', 'render', 'railway', 'vercel']) {
     const p = PROVIDERS.find((x) => x.id === id);
     assert(p, id);
     assertEquals(p.status, 'planned');
@@ -212,9 +211,9 @@ Deno.test('aro-connect: refused tokens, planned platforms, no server key', pg, a
   assertStringIncludes(bad.error, 'refused this token');
   assertFalse(JSON.stringify(bad).includes(TOKEN));
 
-  const planned = await connectCall(db, 'u1', { action: 'connect', provider: 'bitbucket', token: TOKEN }, refusing);
+  const planned = await connectCall(db, 'u1', { action: 'connect', provider: 'azure_devops', token: TOKEN }, refusing);
   assertEquals(planned.status, 501);
-  assertStringIncludes(planned.error, "can't connect to Bitbucket yet");
+  assertStringIncludes(planned.error, "can't connect to Azure DevOps Repos yet");
   assertEquals((await connectCall(db, 'u1', { action: 'connect', provider: 'github', host: 'evil.example', token: TOKEN }, refusing)).status, 400);
 
   const noKey = await connectCall(db, 'u1', { action: 'connect', provider: 'github', token: TOKEN }, fakeGitHubFetch(fakeRepo({}), noNetwork), () => undefined);

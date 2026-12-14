@@ -12,6 +12,7 @@ import '../../domain/entities/mcp_server.dart';
 import '../../domain/entities/tool_server.dart';
 import 'add_api_screen.dart';
 import 'custom_api_screen.dart';
+import 'official_connector_screen.dart';
 
 String _message(Object e) => '$e'.replaceFirst(RegExp(r'^\w*(Exception|Error): '), '');
 
@@ -79,6 +80,8 @@ class ConnectedToolsScreen extends ConsumerStatefulWidget {
 class _ConnectedToolsScreenState extends ConsumerState<ConnectedToolsScreen> with WidgetsBindingObserver {
   List<ToolServer>? _servers;
   List<CatalogEntry> _catalog = const [];
+  List<OfficialConnector> _official = const [];
+  SpendStatus? _spend;
   String? _error;
   String? _moveNote;
   bool _waitingForSignIn = false;
@@ -94,6 +97,35 @@ class _ConnectedToolsScreenState extends ConsumerState<ConnectedToolsScreen> wit
     _client.catalog().then((c) {
       if (mounted) setState(() => _catalog = c);
     }).catchError((_) {});
+    _client.official().then((o) {
+      if (mounted) setState(() => _official = o);
+    }).catchError((_) {});
+    _loadSpend();
+  }
+
+  Future<void> _loadSpend() async {
+    try {
+      final s = await _client.spend();
+      if (mounted) setState(() => _spend = s);
+    } catch (_) {}
+  }
+
+  /// The daily limit for calls that cost money: a number in US dollars, or none.
+  Future<void> _editSpendLimit() async {
+    final current = _spend?.cap;
+    final picked = await showDialog<({double? cap})>(context: context, builder: (_) => _SpendLimitDialog(current: current));
+    if (picked == null || !mounted) return;
+    try {
+      final s = await _client.setSpendLimit(picked.cap);
+      if (mounted) setState(() => _spend = s);
+    } catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(_message(e))));
+    }
+  }
+
+  Future<void> _addOfficial(OfficialConnector c) async {
+    final out = await Navigator.of(context).push<CatalogConnect>(MaterialPageRoute(builder: (_) => OfficialConnectorScreen(connector: c)));
+    if (out == CatalogConnect.added && mounted) await _load();
   }
 
   @override
@@ -222,6 +254,24 @@ class _ConnectedToolsScreenState extends ConsumerState<ConnectedToolsScreen> wit
                   onTap: () => _addApi(custom: true),
                 ),
               ),
+            if (servers != null && servers.length < ToolServersClient.maxServers)
+              for (final c in _official)
+                if (!servers.any((s) => s.apiOfficial == c.id))
+                  Card(
+                    child: ListTile(
+                      key: ValueKey('official-${c.id}'),
+                      leading: Icon(c.byRole ? Icons.cloud_rounded : Icons.memory_rounded, color: AppColors.accentText),
+                      title: Text('Connect ${c.title}'),
+                      subtitle: Text(
+                          c.byRole
+                              ? 'Official connector, through a role you create in AWS'
+                              : 'Official connector, with your API key'
+                                  '${c.pricedOps > 0 ? ' · shows prices before anything that costs money' : ''}',
+                          style: TextStyle(color: AppColors.textMuted, fontSize: 12)),
+                      trailing: Icon(Icons.chevron_right_rounded, color: AppColors.textMuted),
+                      onTap: () => _addOfficial(c),
+                    ),
+                  ),
             if (_moveNote != null)
               Padding(padding: const EdgeInsets.only(top: 12), child: Text(_moveNote!, style: TextStyle(color: AppColors.textSecondary))),
             const SizedBox(height: 16),
@@ -261,6 +311,23 @@ class _ConnectedToolsScreenState extends ConsumerState<ConnectedToolsScreen> wit
                     onTap: () => _open(s),
                   ),
                 ),
+            const SizedBox(height: 8),
+            Card(
+              child: ListTile(
+                key: const ValueKey('spend-limit'),
+                leading: Icon(Icons.savings_rounded, color: AppColors.accentText),
+                title: const Text('Daily spending limit'),
+                subtitle: Text(
+                    _spend == null
+                        ? 'For calls that cost money, like starting a GPU pod'
+                        : _spend!.cap == null
+                            ? 'No limit set · ${SpendStatus.usd(_spend!.spentToday)} spent through ARO today'
+                            : '${SpendStatus.usd(_spend!.spentToday)} of ${SpendStatus.usd(_spend!.cap!)} spent through ARO today',
+                    style: TextStyle(color: AppColors.textMuted, fontSize: 12)),
+                trailing: Icon(Icons.edit_rounded, color: AppColors.textMuted, size: 18),
+                onTap: _editSpendLimit,
+              ),
+            ),
             if (_waitingForSignIn)
               Padding(
                 padding: const EdgeInsets.only(top: 8),
@@ -636,8 +703,22 @@ class _ToolServerScreenState extends ConsumerState<ToolServerScreen> {
 
   /// APIs: pick other operations from the description.
   Future<void> _changeOps() async {
-    final out = await Navigator.of(context).push<CatalogConnect>(
-        MaterialPageRoute(builder: (_) => _server.isCustom ? CustomApiScreen(existing: _server) : AddApiScreen(existing: _server)));
+    OfficialConnector? official;
+    if (_server.isOfficial) {
+      try {
+        official = (await _client.official()).where((c) => c.id == _server.apiOfficial).firstOrNull;
+      } catch (e) {
+        if (mounted) setState(() => _error = _message(e));
+        return;
+      }
+      if (official == null || !mounted) return;
+    }
+    final out = await Navigator.of(context).push<CatalogConnect>(MaterialPageRoute(
+        builder: (_) => official != null
+            ? OfficialConnectorScreen(connector: official, existing: _server)
+            : _server.isCustom
+                ? CustomApiScreen(existing: _server)
+                : AddApiScreen(existing: _server)));
     if (out != null && out != CatalogConnect.cancelled && mounted) await _refresh();
   }
 
@@ -740,4 +821,54 @@ class _ToolServerScreenState extends ConsumerState<ToolServerScreen> {
       ),
     );
   }
+}
+
+/// Sets the daily limit for calls that cost money (US dollars), or removes it.
+class _SpendLimitDialog extends StatefulWidget {
+  final double? current;
+  const _SpendLimitDialog({this.current});
+
+  @override
+  State<_SpendLimitDialog> createState() => _SpendLimitDialogState();
+}
+
+class _SpendLimitDialogState extends State<_SpendLimitDialog> {
+  late final _field = TextEditingController(text: widget.current == null ? '' : widget.current!.toStringAsFixed(2));
+  String? _error;
+
+  @override
+  void dispose() {
+    _field.dispose();
+    super.dispose();
+  }
+
+  void _save() {
+    final v = double.tryParse(_field.text.trim().replaceAll(',', '.'));
+    if (v == null || v < 0 || v > 100000) return setState(() => _error = 'Enter an amount in US dollars, like 10.');
+    Navigator.pop(context, (cap: v));
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+        backgroundColor: AppColors.surfaceRaised,
+        title: const Text('Daily spending limit'),
+        content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+          const Text('ARO won\'t run a call that costs money (a GPU pod, a job) if it would take today\'s total past this. '
+              'With a limit set, ARO also won\'t run a paid call it can\'t price. Days are counted in UTC.'),
+          const SizedBox(height: 12),
+          TextField(
+            key: const ValueKey('spend-limit-field'),
+            controller: _field,
+            autofocus: true,
+            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+            onSubmitted: (_) => _save(),
+            decoration: InputDecoration(labelText: 'US dollars per day', prefixText: '\$ ', errorText: _error),
+          ),
+        ]),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
+          if (widget.current != null) TextButton(onPressed: () => Navigator.pop(context, (cap: null)), child: const Text('Remove limit')),
+          FilledButton(onPressed: _save, child: const Text('Save')),
+        ],
+      );
 }

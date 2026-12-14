@@ -128,6 +128,7 @@ class _GitHubConnectScreenState extends ConsumerState<GitHubConnectScreen> with 
 
   AroConnection? _github;
   List<AroConnection> _gitlab = const [];
+  List<AroConnection> _bitbucket = const [];
   List<AroConnection> _services = const [];
   Map<String, CapabilityEntry> _capabilities = const {};
   List<PlatformInfo> _platforms = const [];
@@ -220,6 +221,7 @@ class _GitHubConnectScreenState extends ConsumerState<GitHubConnectScreen> with 
       final github = await _client.github(uid, ref.read(userSettingsRepositoryProvider));
       final all = await _client.list().catchError((_) => const <AroConnection>[]);
       _gitlab = all.where((c) => c.provider == 'gitlab').toList();
+      _bitbucket = all.where((c) => c.provider == 'bitbucket').toList();
       _services = all.where((c) => c.kind == 'service').toList();
       final caps = github == null
           ? const <String, CapabilityEntry>{}
@@ -344,6 +346,7 @@ class _GitHubConnectScreenState extends ConsumerState<GitHubConnectScreen> with 
     if (mounted) {
       setState(() {
         _gitlab = all.where((c) => c.provider == 'gitlab').toList();
+        _bitbucket = all.where((c) => c.provider == 'bitbucket').toList();
         _services = all.where((c) => c.kind == 'service').toList();
       });
     }
@@ -417,7 +420,9 @@ class _GitHubConnectScreenState extends ConsumerState<GitHubConnectScreen> with 
                   onOpenTokenPage: () => launchUrl(_tokenPage, mode: LaunchMode.externalApplication),
                 ),
               const Padding(padding: EdgeInsets.symmetric(vertical: 20), child: Divider(height: 1)),
-              _GitLabSection(connections: _gitlab, client: _client, onChanged: _reload),
+              _CodeHostSection(host: _CodeHost.gitlab, connections: _gitlab, client: _client, onChanged: _reload),
+              const Padding(padding: EdgeInsets.symmetric(vertical: 20), child: Divider(height: 1)),
+              _CodeHostSection(host: _CodeHost.bitbucket, connections: _bitbucket, client: _client, onChanged: _reload),
               const Padding(padding: EdgeInsets.symmetric(vertical: 20), child: Divider(height: 1)),
               ServiceConnectionsSection(connections: _services, client: _client, onChanged: _reload),
               _comingNext(),
@@ -576,20 +581,87 @@ class _ConnectGitHubCardState extends State<_ConnectGitHubCard> {
   }
 }
 
-/// GitLab accounts (gitlab.com or a company's own GitLab): the connected ones, and a form to connect another.
-class _GitLabSection extends StatefulWidget {
+/// A code host connected with a pasted token (GitLab, Bitbucket): its name, where to make the token, and the steps.
+class _CodeHost {
+  final String id;
+  final String name;
+  final Uri tokenPage;
+  final String tokenPageLabel;
+  final List<String> steps;
+  final String intro;
+  final String tokenLabel;
+  final String tokenHint;
+
+  /// GitLab can be a company's own server; Bitbucket Cloud is only at bitbucket.org.
+  final bool selfHosted;
+
+  /// The token scope that lets ARO push, when the host reports scopes (GitLab's "api").
+  final String? pushScope;
+
+  const _CodeHost({
+    required this.id,
+    required this.name,
+    required this.tokenPage,
+    required this.tokenPageLabel,
+    required this.steps,
+    required this.intro,
+    required this.tokenLabel,
+    required this.tokenHint,
+    this.selfHosted = false,
+    this.pushScope,
+  });
+
+  static final gitlab = _CodeHost(
+    id: 'gitlab',
+    name: 'GitLab',
+    tokenPage: Uri.parse('https://gitlab.com/-/user_settings/personal_access_tokens'),
+    tokenPageLabel: 'Create a token on gitlab.com',
+    steps: const [
+      'In GitLab: your avatar → Preferences (Edit profile) → Access tokens → Add new token.',
+      'Give it a name (e.g. ARO) and an expiry date, and tick the "api" scope. ("read_api" only lets ARO read.)',
+      'Create it, copy the token (glpat-…), and paste it below.',
+      'On your company\'s own GitLab, do the same there and enter its address (e.g. gitlab.example.com). '
+          'It must be reachable from the internet.',
+    ],
+    intro: 'ARO works in your GitLab projects the same way: it reads the code, pushes to its own branch and opens a merge request.',
+    tokenLabel: 'Token',
+    tokenHint: 'glpat-…',
+    selfHosted: true,
+    pushScope: 'api',
+  );
+
+  static final bitbucket = _CodeHost(
+    id: 'bitbucket',
+    name: 'Bitbucket',
+    tokenPage: Uri.parse('https://id.atlassian.com/manage-profile/security/api-tokens'),
+    tokenPageLabel: 'Create an API token at Atlassian',
+    steps: const [
+      'At id.atlassian.com: Security → API tokens → Create API token with scopes, and choose Bitbucket.',
+      'Allow reading and writing repositories and pull requests, and reading your account. (Read-only scopes only let ARO read.)',
+      'Create it, copy the token, and paste it below as your Atlassian email, a colon, then the token (you@example.com:ATATT…).',
+      'A workspace, project or repository access token from Bitbucket\'s own settings works too: paste just the token.',
+    ],
+    intro: 'ARO works in your Bitbucket repositories the same way: it reads the code, pushes to its own branch and opens a pull request.',
+    tokenLabel: 'Email:token, or an access token',
+    tokenHint: 'you@example.com:ATATT…',
+  );
+}
+
+/// Accounts on one code host (GitLab, Bitbucket): the connected ones, and a form to connect another.
+class _CodeHostSection extends StatefulWidget {
+  final _CodeHost host;
   final List<AroConnection> connections;
   final ConnectClient client;
   final Future<void> Function() onChanged;
 
-  const _GitLabSection({required this.connections, required this.client, required this.onChanged});
+  const _CodeHostSection({required this.host, required this.connections, required this.client, required this.onChanged});
 
   @override
-  State<_GitLabSection> createState() => _GitLabSectionState();
+  State<_CodeHostSection> createState() => _CodeHostSectionState();
 }
 
-class _GitLabSectionState extends State<_GitLabSection> {
-  static final _tokenPage = Uri.parse('https://gitlab.com/-/user_settings/personal_access_tokens');
+class _CodeHostSectionState extends State<_CodeHostSection> {
+  _CodeHost get _h => widget.host;
   final _host = TextEditingController();
   final _token = TextEditingController();
   late bool _open = widget.connections.isEmpty;
@@ -617,12 +689,13 @@ class _GitLabSectionState extends State<_GitLabSection> {
     final host = cleanHost(_host.text);
     setState(() => (_busy = true, _error = null));
     try {
-      final made = await widget.client.connect('gitlab', token, host: host.isEmpty ? null : host);
+      final made = await widget.client.connect(_h.id, token, host: !_h.selfHosted || host.isEmpty ? null : host);
       if (!mounted) return;
       _token.clear();
       _host.clear();
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-          content: Text('Connected to GitLab (${made.connection.host}) as @${made.connection.login}. Pick a project at the top of a code chat.')));
+          content:
+              Text('Connected to ${_h.name} (${made.connection.host}) as @${made.connection.login}. Pick a repository at the top of a code chat.')));
       setState(() => _open = false);
       await widget.onChanged();
     } on ConnectException catch (e) {
@@ -636,8 +709,8 @@ class _GitLabSectionState extends State<_GitLabSection> {
     try {
       final ok = await widget.client.test(c.id);
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(ok ? 'GitLab still accepts the key.' : 'GitLab refused the key. Disconnect, then connect again with a new token.')));
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text(ok ? '${_h.name} still accepts the key.' : '${_h.name} refused the key. Disconnect, then connect again with a new token.')));
       if (!ok) await widget.onChanged();
     } catch (e) {
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$e')));
@@ -649,9 +722,9 @@ class _GitLabSectionState extends State<_GitLabSection> {
       context: context,
       builder: (dialogContext) => AlertDialog(
         backgroundColor: AppColors.surfaceRaised,
-        title: Text('Disconnect GitLab (${c.host})?'),
-        content: const Text('ARO deletes the saved key and can no longer read or push to your projects there. '
-            'Builds running on ARO\'s servers lose access too. You can also revoke the token in GitLab.'),
+        title: Text('Disconnect ${_h.name} (${c.host})?'),
+        content: Text('ARO deletes the saved key and can no longer read or push to your repositories there. '
+            'Builds running on ARO\'s servers lose access too. You can also revoke the token in ${_h.name}.'),
         actions: [
           TextButton(onPressed: () => Navigator.pop(dialogContext, false), child: const Text('Cancel')),
           TextButton(onPressed: () => Navigator.pop(dialogContext, true), child: Text('Disconnect', style: TextStyle(color: AppColors.error))),
@@ -669,15 +742,9 @@ class _GitLabSectionState extends State<_GitLabSection> {
 
   @override
   Widget build(BuildContext context) {
-    const steps = [
-      'In GitLab: your avatar → Preferences (Edit profile) → Access tokens → Add new token.',
-      'Give it a name (e.g. ARO) and an expiry date, and tick the "api" scope. ("read_api" only lets ARO read.)',
-      'Create it, copy the token (glpat-…), and paste it below.',
-      'On your company\'s own GitLab, do the same there and enter its address (e.g. gitlab.example.com). '
-          'It must be reachable from the internet.',
-    ];
+    final steps = _h.steps;
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      Text('GitLab', style: TextStyle(color: AppColors.textPrimary, fontWeight: FontWeight.w600, fontSize: 16)),
+      Text(_h.name, style: TextStyle(color: AppColors.textPrimary, fontWeight: FontWeight.w600, fontSize: 16)),
       const SizedBox(height: 6),
       for (final c in widget.connections)
         Padding(
@@ -688,12 +755,12 @@ class _GitLabSectionState extends State<_GitLabSection> {
                   color: c.needsReauth ? AppColors.error : AppColors.success, size: 18),
               const SizedBox(width: 8),
               Expanded(
-                child: Text(c.needsReauth ? 'GitLab (${c.host}) refused the key for @${c.login}' : '${c.host} · connected as @${c.login}',
+                child: Text(c.needsReauth ? '${_h.name} (${c.host}) refused the key for @${c.login}' : '${c.host} · connected as @${c.login}',
                     style: TextStyle(color: AppColors.textPrimary)),
               ),
             ]),
-            if (c.scopes.isNotEmpty && !c.scopes.contains('api'))
-              Text('This token can only read. Make one with the api scope to let ARO push.',
+            if (_h.pushScope != null && c.scopes.isNotEmpty && !c.scopes.contains(_h.pushScope))
+              Text('This token can only read. Make one with the ${_h.pushScope} scope to let ARO push.',
                   style: TextStyle(color: AppColors.textMuted, fontSize: 12)),
             Row(children: [
               TextButton(onPressed: () => _test(c), child: const Text('Check')),
@@ -705,15 +772,14 @@ class _GitLabSectionState extends State<_GitLabSection> {
         Align(
           alignment: Alignment.centerLeft,
           child: OutlinedButton.icon(
-            key: const ValueKey('gitlab-add'),
+            key: ValueKey('${_h.id}-add'),
             onPressed: () => setState(() => _open = true),
             icon: const Icon(Icons.add_link_rounded, size: 18),
-            label: Text(widget.connections.isEmpty ? 'Connect GitLab' : 'Connect another GitLab'),
+            label: Text(widget.connections.isEmpty ? 'Connect ${_h.name}' : 'Connect another ${_h.name}'),
           ),
         )
       else ...[
-        Text('ARO works in your GitLab projects the same way: it reads the code, pushes to its own branch and opens a merge request.',
-            style: TextStyle(color: AppColors.textSecondary)),
+        Text(_h.intro, style: TextStyle(color: AppColors.textSecondary)),
         const SizedBox(height: 12),
         for (final (index, step) in steps.indexed)
           Padding(
@@ -731,34 +797,36 @@ class _GitLabSectionState extends State<_GitLabSection> {
         Align(
           alignment: Alignment.centerLeft,
           child: OutlinedButton.icon(
-            onPressed: () => launchUrl(_tokenPage, mode: LaunchMode.externalApplication),
+            onPressed: () => launchUrl(_h.tokenPage, mode: LaunchMode.externalApplication),
             icon: const Icon(Icons.open_in_new_rounded, size: 18),
-            label: const Text('Create a token on gitlab.com'),
+            label: Text(_h.tokenPageLabel),
           ),
         ),
         const SizedBox(height: 12),
+        if (_h.selfHosted) ...[
+          TextField(
+            key: ValueKey('${_h.id}-host'),
+            controller: _host,
+            keyboardType: TextInputType.url,
+            style: TextStyle(color: AppColors.textPrimary),
+            decoration: const InputDecoration(labelText: 'GitLab address (leave empty for gitlab.com)', hintText: 'gitlab.example.com'),
+          ),
+          const SizedBox(height: 8),
+        ],
         TextField(
-          key: const ValueKey('gitlab-host'),
-          controller: _host,
-          keyboardType: TextInputType.url,
-          style: TextStyle(color: AppColors.textPrimary),
-          decoration: const InputDecoration(labelText: 'GitLab address (leave empty for gitlab.com)', hintText: 'gitlab.example.com'),
-        ),
-        const SizedBox(height: 8),
-        TextField(
-          key: const ValueKey('gitlab-token'),
+          key: ValueKey('${_h.id}-token'),
           controller: _token,
           obscureText: true,
           style: TextStyle(color: AppColors.textPrimary),
-          decoration: const InputDecoration(labelText: 'Token', hintText: 'glpat-…'),
+          decoration: InputDecoration(labelText: _h.tokenLabel, hintText: _h.tokenHint),
         ),
         if (_error != null) Padding(padding: const EdgeInsets.only(top: 8), child: Text(_error!, style: TextStyle(color: AppColors.error))),
         const SizedBox(height: 12),
         Row(children: [
           FilledButton(
-            key: const ValueKey('gitlab-connect'),
+            key: ValueKey('${_h.id}-connect'),
             onPressed: _busy ? null : _connect,
-            child: _busy ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2)) : const Text('Connect GitLab'),
+            child: _busy ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2)) : Text('Connect ${_h.name}'),
           ),
           if (widget.connections.isNotEmpty) ...[
             const SizedBox(width: 12),
@@ -766,7 +834,7 @@ class _GitLabSectionState extends State<_GitLabSection> {
           ],
         ]),
         const SizedBox(height: 8),
-        Text('ARO checks the token with GitLab, then keeps it encrypted on its server; it never comes back to this device.',
+        Text('ARO checks the token with ${_h.name}, then keeps it encrypted on its server; it never comes back to this device.',
             style: TextStyle(color: AppColors.textMuted, fontSize: 12)),
       ],
     ]);

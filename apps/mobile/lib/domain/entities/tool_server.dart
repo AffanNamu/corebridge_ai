@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'custom_connector.dart';
 
 export 'custom_connector.dart';
@@ -68,6 +70,9 @@ class ToolServer {
   final String? apiVia;
   final String? apiService;
   final String? apiTemplate;
+
+  /// Official connectors: the service ('runpod', 'aws').
+  final String? apiOfficial;
   const ToolServer(
       {required this.id,
       required this.name,
@@ -82,7 +87,8 @@ class ToolServer {
       this.apiOps,
       this.apiVia,
       this.apiService,
-      this.apiTemplate});
+      this.apiTemplate,
+      this.apiOfficial});
   factory ToolServer.fromMap(Map<String, dynamic> m, {Map<String, dynamic>? api}) => ToolServer(
         id: m['id'] as String,
         name: m['login'] as String? ?? '',
@@ -98,16 +104,19 @@ class ToolServer {
         apiVia: api?['via'] as String?,
         apiService: api?['service'] as String?,
         apiTemplate: api?['template'] as String?,
+        apiOfficial: api?['official'] as String?,
       );
 
   bool get isApi => kind == 'api';
   bool get isCustom => isApi && apiWay == 'custom';
+  bool get isOfficial => isApi && apiWay == 'official';
   bool get viaBridge => apiVia == 'bridge';
 
   /// What kind of API it is, for lists.
   String get apiLabel => switch (apiWay) {
         'graphql' => 'GraphQL API',
         'custom' => viaBridge ? 'custom, through ARO Bridge' : 'custom API',
+        'official' => 'official connector',
         _ => 'web API',
       };
 
@@ -126,7 +135,8 @@ class ToolServer {
       apiOps: apiOps ?? other.apiOps,
       apiVia: apiVia ?? other.apiVia,
       apiService: apiService ?? other.apiService,
-      apiTemplate: apiTemplate ?? other.apiTemplate);
+      apiTemplate: apiTemplate ?? other.apiTemplate,
+      apiOfficial: apiOfficial ?? other.apiOfficial);
 
   bool get signedIn => auth == 'oauth';
 
@@ -342,4 +352,75 @@ class ApiImport {
         bridge: m['bridge'] is Map ? BridgeServiceStatus.fromMap(Map<String, dynamic>.from(m['bridge'] as Map)) : null,
         custom: m['custom'] is Map ? CustomConnector.fromMap(Map<String, dynamic>.from(m['custom'] as Map)) : null,
       );
+}
+
+/// A service ARO connects to with its own built-in operations (RunPod, AWS), each with a fixed class; ARO shows the
+/// price before anything that costs money.
+class OfficialConnector {
+  final String id;
+  final String title;
+  final String description;
+
+  /// 'bearer' (an API key) or 'aws_role' (an IAM role ARO assumes).
+  final String auth;
+  final String keyHelp;
+  final List<({String op, String summary, String cls, bool priced})> ops;
+  const OfficialConnector(
+      {required this.id, required this.title, required this.description, required this.auth, this.keyHelp = '', this.ops = const []});
+  factory OfficialConnector.fromMap(Map<String, dynamic> m) => OfficialConnector(
+        id: m['id'] as String,
+        title: m['title'] as String? ?? m['id'] as String,
+        description: m['description'] as String? ?? '',
+        auth: m['auth'] as String? ?? 'bearer',
+        keyHelp: m['key_help'] as String? ?? '',
+        ops: [
+          for (final o in m['ops'] as List? ?? const [])
+            (
+              op: (o as Map)['op'] as String? ?? '',
+              summary: o['summary'] as String? ?? '',
+              cls: o['cls'] as String? ?? 'read',
+              priced: o['priced'] == true,
+            ),
+        ],
+      );
+  bool get byRole => auth == 'aws_role';
+  int get pricedOps => ops.where((o) => o.priced).length;
+}
+
+/// What the user puts in AWS to let ARO in: a role that trusts ARO's principal with the user's own External ID.
+class AwsSetup {
+  final String externalId;
+  final String principal;
+  final String trustPolicy;
+  final String readPolicy;
+  final String writePolicy;
+  final List<String> steps;
+  const AwsSetup(
+      {required this.externalId,
+      required this.principal,
+      required this.trustPolicy,
+      required this.readPolicy,
+      required this.writePolicy,
+      this.steps = const []});
+  static String _json(Object? v) => const JsonEncoder.withIndent('  ').convert(v ?? const {});
+  factory AwsSetup.fromMap(Map<String, dynamic> m) => AwsSetup(
+        externalId: m['external_id'] as String? ?? '',
+        principal: m['principal'] as String? ?? '',
+        trustPolicy: _json(m['trust_policy']),
+        readPolicy: _json(m['read_policy']),
+        writePolicy: _json(m['write_policy']),
+        steps: [for (final s in m['steps'] as List? ?? const []) s as String],
+      );
+}
+
+/// Today's spending through ARO on calls that cost money (UTC day), and the user's daily limit (null: none).
+class SpendStatus {
+  final double? cap;
+  final double spentToday;
+  final String? day;
+  const SpendStatus({this.cap, this.spentToday = 0, this.day});
+  factory SpendStatus.fromMap(Map<String, dynamic> m) =>
+      SpendStatus(cap: (m['cap'] as num?)?.toDouble(), spentToday: (m['spent_today'] as num?)?.toDouble() ?? 0, day: m['day'] as String?);
+
+  static String usd(double v) => v >= 100 ? '\$${v.toStringAsFixed(0)}' : '\$${v.toStringAsFixed(2)}';
 }

@@ -9,6 +9,7 @@ import { type AppCredential, githubAppConfig, needsRefresh, parseAppCredential, 
 import { providerInfo } from './registry.ts';
 import { GitHubAccount, GitHubSource } from './source/github.ts';
 import { GitLabAccount, GitLabSource, type SnapshotStash } from './source/gitlab.ts';
+import { BitbucketAccount, BitbucketSource } from './source/bitbucket.ts';
 import type { SourceAccount, SourceProvider } from './source/provider.ts';
 import type { CapabilityReport, ProviderId } from './types.ts';
 import { FirebaseService, parseServiceAccount } from './service/firebase.ts';
@@ -179,6 +180,9 @@ export function sourceFromCredential(
       return GitHubSource.fromToken(credential, owner, name, fetchImpl, scopes);
     case 'gitlab':
       return new GitLabSource(host, credential, owner, name, fetchImpl, scopes, stash);
+    case 'bitbucket':
+      if (owner.includes('/')) throw new ProviderError('Bitbucket repositories are workspace/name.', { provider, kind: 'invalid', status: 400 });
+      return new BitbucketSource(credential, owner, name, fetchImpl, stash);
     default:
       throw new ProviderError(`ARO can't work with ${providerInfo(provider)?.label ?? provider} repositories yet.`, {
         provider, kind: 'unsupported', status: 501,
@@ -193,6 +197,8 @@ export function accountFor(provider: string, credential: string, fetchImpl: type
       return new GitHubAccount(credential, fetchImpl);
     case 'gitlab':
       return new GitLabAccount(host || 'gitlab.com', credential, fetchImpl);
+    case 'bitbucket':
+      return new BitbucketAccount(credential, fetchImpl);
     default:
       throw new ProviderError(`ARO can't connect to ${providerInfo(provider)?.label ?? provider} yet.`, { provider, kind: 'unsupported', status: 501 });
   }

@@ -70,13 +70,13 @@ class AgentTimelineItem extends Equatable {
   List<Object?> get props => [kind, text, detail, ok, url, at, input, output];
 }
 
-/// A coding-agent session in one repository (GitHub or GitLab). [stateJson] is the opaque
+/// A coding-agent session in one repository (GitHub, GitLab or Bitbucket). [stateJson] is the opaque
 /// state the aro-agent function returns; it's sent back to continue.
 class AgentSession extends Equatable {
   final String id;
   final String ownerId;
 
-  /// The code host: 'github' (older sessions) or 'gitlab', and its address.
+  /// The code host: 'github' (older sessions), 'gitlab' or 'bitbucket', and its address.
   final String provider;
   final String host;
   final String repoOwner;

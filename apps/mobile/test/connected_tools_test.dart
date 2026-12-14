@@ -366,6 +366,98 @@ class FakeConnect extends ConnectClient {
   }
 }
 
+/// aro-connect with the official connectors (RunPod, AWS) and the daily spending limit.
+class OfficialFake extends FakeConnect {
+  double? cap;
+  bool awsReady = false;
+
+  static Map<String, dynamic> _op(String op, String cls) => {
+        'op': op,
+        'def_hash': _hashA,
+        'cls': cls,
+        'proposed': {'op': op, 'def_hash': _hashA, 'enabled': true, 'cls': cls},
+        'definition': {..._def(op, op), 'call': 'official'},
+      };
+
+  static Map<String, dynamic> _import(String provider) => {
+        'way': 'official',
+        'title': provider == 'aws' ? 'AWS' : 'RunPod',
+        'servers': [provider == 'aws' ? 'https://sts.amazonaws.com' : 'https://api.runpod.io'],
+        'auth': <Map>[],
+        'total': 2,
+        'max_ops': 64,
+        'official': provider,
+        'ops': provider == 'aws'
+            ? [_op('list_instances', 'read'), _op('start_instances', 'financial')]
+            : [_op('get_balance', 'read'), _op('create_pod', 'financial')],
+      };
+
+  @override
+  Future<Map<String, dynamic>> call(String action, [Map<String, dynamic> payload = const {}]) async {
+    switch (action) {
+      case 'official':
+        calls.add((action, payload));
+        return {
+          'official': [
+            {
+              'id': 'runpod',
+              'title': 'RunPod',
+              'description': 'GPU pods.',
+              'auth': 'bearer',
+              'key_help': 'RunPod → Settings → API Keys.',
+              'ops': [
+                {'op': 'create_pod', 'summary': 'Start a GPU pod', 'cls': 'financial', 'priced': true}
+              ]
+            },
+            {'id': 'aws', 'title': 'AWS', 'description': 'Your AWS account.', 'auth': 'aws_role', 'key_help': '', 'ops': <Map>[]},
+          ]
+        };
+      case 'spend_get':
+      case 'spend_set':
+        calls.add((action, payload));
+        if (action == 'spend_set') cap = (payload['daily_usd'] as num?)?.toDouble();
+        return {'cap': cap, 'spent_today': 1.5, 'day': '2026-12-14', 'entries': <Map>[]};
+      case 'aws_setup':
+        calls.add((action, payload));
+        if (!awsReady) throw const ConnectException(503, "ARO isn't set up for AWS yet: its AWS principal is missing.");
+        return {
+          'external_id': 'aro-0123456789abcdef0123456789abcdef',
+          'principal': 'arn:aws:iam::111122223333:root',
+          'trust_policy': {'Version': '2012-10-17'},
+          'read_policy': {'Version': '2012-10-17'},
+          'write_policy': {'Version': '2012-10-17'},
+          'steps': ['Create the role.', 'Attach the read-only policy.', 'Paste its ARN.'],
+        };
+      case 'api_import':
+        final src = payload['source'] as Map?;
+        if (src?['kind'] == 'official') {
+          calls.add((action, payload));
+          return _import(src!['provider'] as String);
+        }
+      case 'api_add':
+        final src = payload['source'] as Map?;
+        if (src?['kind'] == 'official') {
+          calls.add((action, payload));
+          final provider = src!['provider'] as String;
+          final id = '00000000-0000-4000-8000-00000000000${servers.length + 1}';
+          servers[id] = {
+            'id': id,
+            'kind': 'api',
+            'provider': 'api',
+            'login': payload['name'],
+            'host': provider == 'aws' ? 'sts.amazonaws.com' : 'api.runpod.io',
+            'auth': provider == 'aws' ? 'none' : 'header',
+            'status': 'ok'
+          };
+          apis[id] = {'way': 'official', 'title': payload['name'], 'ops': (payload['ops'] as List).length, 'official': provider};
+          ops[id] = <Map<String, dynamic>>[];
+          return {'connection': servers[id], 'ops': ops[id], 'stale': 0};
+        }
+    }
+    return super.call(action, payload);
+  }
+}
+
 final opened = <Uri>[];
 
 Widget _app(MemoryStore store, FakeConnect connect) => ProviderScope(
@@ -897,5 +989,78 @@ void main() {
     ]);
     expect((add['source'] as Map)['base_url'], 'https://git.example.com');
     expect(find.textContaining('git.example.com  ·  custom API, 1 call  ·  key saved'), findsOneWidget);
+  });
+
+  testWidgets('official connectors: RunPod with a key, AWS by role, and the daily spending limit', (tester) async {
+    tester.view.physicalSize = const Size(900, 3000);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final connect = OfficialFake();
+    await tester.pumpWidget(_app(MemoryStore(), connect));
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const ValueKey('official-runpod')), findsOneWidget);
+    expect(find.byKey(const ValueKey('official-aws')), findsOneWidget);
+    expect(find.textContaining('No limit set · \$1.50 spent through ARO today'), findsOneWidget);
+
+    // The daily limit.
+    await tester.tap(find.byKey(const ValueKey('spend-limit')));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const ValueKey('spend-limit-field')), '5');
+    await tester.tap(find.text('Save'));
+    await tester.pumpAndSettle();
+    expect(connect.calls.lastWhere((c) => c.$1 == 'spend_set').$2, {'daily_usd': 5.0});
+    expect(find.textContaining('\$1.50 of \$5.00 spent through ARO today'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('spend-limit')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Remove limit'));
+    await tester.pumpAndSettle();
+    expect(connect.calls.lastWhere((c) => c.$1 == 'spend_set').$2, {'daily_usd': null});
+
+    // RunPod: a key, and its operations as ARO defines them.
+    await tester.tap(find.byKey(const ValueKey('official-runpod')));
+    await tester.pumpAndSettle();
+    expect(connect.calls.lastWhere((c) => c.$1 == 'api_import').$2['source'], {'kind': 'official', 'provider': 'runpod'});
+    expect(find.byKey(const ValueKey('op-create_pod')), findsOneWidget);
+    expect(find.textContaining('shows the price on the approval card'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('official-connect')));
+    await tester.pumpAndSettle();
+    expect(find.text('Paste your RunPod API key.'), findsOneWidget);
+    expect(connect.calls.where((c) => c.$1 == 'api_add'), isEmpty);
+    await tester.enterText(find.byKey(const ValueKey('official-key')), 'rpa_secret');
+    await tester.tap(find.byKey(const ValueKey('official-connect')));
+    await tester.pumpAndSettle();
+    final add = connect.calls.lastWhere((c) => c.$1 == 'api_add').$2;
+    expect(add['source'], {'kind': 'official', 'provider': 'runpod'});
+    expect(add['auth'], {'type': 'bearer', 'value': 'rpa_secret'});
+    expect(add.containsKey('aws'), isFalse);
+    expect((add['ops'] as List).length, 2);
+    expect(find.byKey(const ValueKey('official-runpod')), findsNothing, reason: 'connected, so not offered again');
+
+    // AWS before ARO's own principal is set up: said plainly, nothing to send.
+    await tester.tap(find.byKey(const ValueKey('official-aws')));
+    await tester.pumpAndSettle();
+    expect(find.textContaining("isn't set up for AWS yet"), findsOneWidget);
+    expect(tester.widget<FilledButton>(find.byKey(const ValueKey('official-connect'))).onPressed, isNull);
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+
+    // Then with it: the External ID and policies to copy, and the role's ARN.
+    connect.awsReady = true;
+    await tester.tap(find.byKey(const ValueKey('official-aws')));
+    await tester.pumpAndSettle();
+    expect(find.text('aro-0123456789abcdef0123456789abcdef'), findsOneWidget);
+    expect(find.byKey(const ValueKey('aws-trust')), findsOneWidget);
+    expect(find.byKey(const ValueKey('aws-read')), findsOneWidget);
+    expect(find.byKey(const ValueKey('official-key')), findsNothing, reason: 'no keys for AWS');
+    await tester.enterText(find.byKey(const ValueKey('aws-role-arn')), 'arn:aws:iam::123456789012:role/aro-ai');
+    await tester.enterText(find.byKey(const ValueKey('aws-region')), 'eu-west-1');
+    await tester.tap(find.byKey(const ValueKey('official-connect')));
+    await tester.pumpAndSettle();
+    final aws = connect.calls.lastWhere((c) => c.$1 == 'api_add').$2;
+    expect(aws['source'], {'kind': 'official', 'provider': 'aws'});
+    expect(aws['aws'], {'role_arn': 'arn:aws:iam::123456789012:role/aro-ai', 'region': 'eu-west-1'});
+    expect(aws.containsKey('auth'), isFalse);
+    expect(find.byKey(const ValueKey('official-aws')), findsNothing);
   });
 }

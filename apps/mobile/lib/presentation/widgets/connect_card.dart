@@ -107,7 +107,7 @@ class _ConnectCardState extends ConsumerState<ConnectCard> with WidgetsBindingOb
       }
       return;
     }
-    // GitLab, Supabase, Firebase (and GitHub without the app): the form in Connections.
+    // GitLab, Bitbucket, Supabase, Firebase (and GitHub without the app): the form in Connections.
     _waiting = true;
     await context.push('/code/connect');
     if (mounted) _check();
@@ -144,7 +144,7 @@ class _ConnectCardState extends ConsumerState<ConnectCard> with WidgetsBindingOb
         const SizedBox(height: 6),
         Text(
           connected
-              ? (_provider == 'github' || _provider == 'gitlab'
+              ? (_provider == 'github' || _provider == 'gitlab' || _provider == 'bitbucket'
                   ? 'Pick a repository in "Work in" at the top, or tell ARO to go on.'
                   : 'Tell ARO to go on.')
               : [

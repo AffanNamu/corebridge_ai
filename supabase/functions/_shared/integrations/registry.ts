@@ -48,7 +48,16 @@ export const PROVIDERS: ProviderInfo[] = [
     },
     supports: [...SOURCE_BASICS, 'code.search', 'change_request.merge', 'commit.push_default'],
   },
-  { id: 'bitbucket', label: 'Bitbucket', kind: 'source', status: 'planned', phase: 3, defaultHost: 'bitbucket.org', auth: ['oauth', 'token'], changeRequest: 'pull request', supports: SOURCE_BASICS },
+  {
+    id: 'bitbucket', label: 'Bitbucket', kind: 'source', status: 'available', phase: 3, defaultHost: 'bitbucket.org', auth: ['token'],
+    changeRequest: 'pull request',
+    tokenHelp: {
+      url: 'https://id.atlassian.com/manage-profile/security/api-tokens',
+      text: 'Create an API token with scopes for Bitbucket (repositories: read and write; pull requests: read and write), then paste ' +
+        'your Atlassian email and the token as email:token. A repository, project or workspace access token also works: paste it on its own.',
+    },
+    supports: [...SOURCE_BASICS, 'change_request.merge'],
+  },
   { id: 'azure_devops', label: 'Azure DevOps Repos', kind: 'source', status: 'planned', phase: 3, defaultHost: 'dev.azure.com', auth: ['oauth', 'token'], changeRequest: 'pull request', supports: SOURCE_BASICS },
   { id: 'gitea', label: 'Gitea', kind: 'source', status: 'planned', phase: 5, selfHosted: true, auth: ['token', 'oauth'], changeRequest: 'pull request', supports: SOURCE_BASICS },
   { id: 'forgejo', label: 'Forgejo', kind: 'source', status: 'planned', phase: 5, selfHosted: true, auth: ['token', 'oauth'], changeRequest: 'pull request', supports: SOURCE_BASICS },
