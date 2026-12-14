@@ -2,6 +2,8 @@
 // with the connection id bound into the encryption, opened only inside a server function for its owner, and never
 // returned to a client.
 
+import { hostPinnedFetch, pinnedEgressAvailable } from '../connect/egress.ts';
+import { isPrivateAddress } from '../connect/net.ts';
 import type { Db } from '../db.ts';
 import { openAny, seal, secretKey } from '../secret_box.ts';
 import { ProviderError } from './errors.ts';
@@ -179,7 +181,7 @@ export function sourceFromCredential(
       if (owner.includes('/')) throw new ProviderError('GitHub repositories are owner/name.', { provider, kind: 'invalid', status: 400 });
       return GitHubSource.fromToken(credential, owner, name, fetchImpl, scopes);
     case 'gitlab':
-      return new GitLabSource(host, credential, owner, name, fetchImpl, scopes, stash);
+      return new GitLabSource(host, credential, owner, name, ownHostFetch(host, fetchImpl), scopes, stash);
     case 'bitbucket':
       if (owner.includes('/')) throw new ProviderError('Bitbucket repositories are workspace/name.', { provider, kind: 'invalid', status: 400 });
       return new BitbucketSource(credential, owner, name, fetchImpl, stash);
@@ -196,7 +198,7 @@ export function accountFor(provider: string, credential: string, fetchImpl: type
     case 'github':
       return new GitHubAccount(credential, fetchImpl);
     case 'gitlab':
-      return new GitLabAccount(host || 'gitlab.com', credential, fetchImpl);
+      return new GitLabAccount(host || 'gitlab.com', credential, ownHostFetch(host || 'gitlab.com', fetchImpl));
     case 'bitbucket':
       return new BitbucketAccount(credential, fetchImpl);
     default:
@@ -240,16 +242,20 @@ export function hostProblem(host: string): string | null {
   return null;
 }
 
-const PRIVATE_V4 = [/^10\./, /^127\./, /^0\./, /^169\.254\./, /^172\.(1[6-9]|2\d|3[01])\./, /^192\.168\./, /^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./];
-
-/** True when the name resolves only to public addresses (checked when connecting; DNS can't be resolved in tests). */
+/** True when the name resolves only to public addresses (the same rules as connectors: net.ts). */
 export async function resolvesPublic(host: string, resolve: (h: string, t: 'A' | 'AAAA') => Promise<string[]> = Deno.resolveDns as never): Promise<boolean> {
   const addrs = [
     ...await resolve(host, 'A').catch(() => [] as string[]),
     ...await resolve(host, 'AAAA').catch(() => [] as string[]),
   ];
-  if (!addrs.length) return false;
-  return addrs.every((a) =>
-    a.includes(':') ? !/^(::1?$|f[cd]|fe[89ab]|::ffff:)/i.test(a) : !PRIVATE_V4.some((r) => r.test(a))
-  );
+  return addrs.length > 0 && !addrs.some(isPrivateAddress);
+}
+
+/**
+ * A company's own GitLab is an address the user typed, so in production every request to it is pinned to a checked
+ * public address (egress.ts), not only the first check when connecting. gitlab.com and tests keep their fetch.
+ */
+export function ownHostFetch(host: string, fetchImpl: typeof fetch): typeof fetch {
+  if (!host || host === 'gitlab.com' || fetchImpl !== globalThis.fetch || !pinnedEgressAvailable()) return fetchImpl;
+  return hostPinnedFetch(host);
 }

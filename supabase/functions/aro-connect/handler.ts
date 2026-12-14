@@ -78,6 +78,7 @@
 // GET (opened by sign-in servers and browsers):
 //   /aro-connect/mcp/callback?code&state[&iss]  finishes a tool server sign-in (plain text page)
 //   /aro-connect/oauth/client                  ARO's OAuth client metadata document (its client_id is this address)
+//   /aro-connect/egress/check                  self-check of pinned egress: one GET to a fixed public address, at most once a minute
 
 import type { Db } from '../_shared/db.ts';
 import { dbFromEnv } from '../_shared/db.ts';
@@ -94,6 +95,8 @@ import {
 import { officialList } from '../_shared/connect/official/index.ts';
 import { awsSetup } from '../_shared/connect/official/aws.ts';
 import { parseCap, SpendGuard } from '../_shared/connect/spend.ts';
+import { pinnedEgressAvailable } from '../_shared/connect/egress.ts';
+import { guardedFetch } from '../_shared/connect/net.ts';
 import { bridgeCommand, TEMPLATES } from '../_shared/connect/custom.ts';
 import { catalogEntry, CATALOG } from '../_shared/connect/catalog.ts';
 import {
@@ -107,6 +110,9 @@ import { PROVIDERS, providerInfo } from '../_shared/integrations/registry.ts';
 import { appManifest, exchangeCode, githubAppConfig, userInstallations } from '../_shared/integrations/github_app.ts';
 import { GitHubAccount } from '../_shared/integrations/source/github.ts';
 import type { CapabilityReport } from '../_shared/integrations/types.ts';
+
+/** A fixed public address for the egress self-check (Cloudflare's small trace page). */
+const EGRESS_CHECK_URL = 'https://www.cloudflare.com/cdn-cgi/trace';
 
 export interface ConnectDeps {
   verify: (req: Request) => Promise<VerifiedUser | null>;
@@ -613,7 +619,35 @@ Then in ARO: Settings → Connections → Connect GitHub. It now opens GitHub in
     });
   }
   if (route === '/mcp/callback') return await mcpCallback(url, deps, env, fetchImpl);
+  if (route === '/egress/check') return await egressCheck(deps);
   return page('Not found.', 404);
+}
+
+/** The last egress self-check, kept for a minute so the check can't be used to make ARO send many requests. */
+let lastEgressCheck: { at: number; body: Record<string, unknown> } | null = null;
+
+/**
+ * A self-check of pinned egress: one GET to a fixed public address, through the same path connectors use. Answers
+ * only whether it worked (no body from the other side). Nothing about any user is involved.
+ */
+async function egressCheck(deps: ConnectDeps): Promise<Response> {
+  const now = Date.now();
+  if (!lastEgressCheck || now - lastEgressCheck.at > 60_000) {
+    const pinned = !deps.fetchImpl && pinnedEgressAvailable();
+    const started = Date.now();
+    let body: Record<string, unknown>;
+    try {
+      const res = await guardedFetch(EGRESS_CHECK_URL, { signal: AbortSignal.timeout(10_000) }, { fetchImpl: deps.fetchImpl, resolve: deps.resolveDns });
+      await res.body?.cancel().catch(() => {});
+      body = { pinned, ok: res.ok, status: res.status, ms: Date.now() - started };
+    } catch (err) {
+      body = { pinned, ok: false, error: (err instanceof Error ? err.message : String(err)).replace(/\s+/g, ' ').slice(0, 200), ms: Date.now() - started };
+    }
+    lastEgressCheck = { at: now, body };
+  }
+  return new Response(JSON.stringify({ ...lastEgressCheck.body, checked_at: new Date(lastEgressCheck.at).toISOString() }), {
+    headers: { 'content-type': 'application/json', 'cache-control': 'no-store' },
+  });
 }
 
 async function mcpCallback(url: URL, deps: ConnectDeps, env: (name: string) => string | undefined, fetchImpl: typeof fetch): Promise<Response> {

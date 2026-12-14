@@ -1,9 +1,11 @@
 // The network guard for connected services (docs/ARO_CONNECT.md, section 7.3). It is the only way connectors reach the
 // network: https to a public host name, every address that name resolves to checked on every request, no redirects.
 //
-// Remaining risk: the address is checked just before fetch() resolves the name again, so a DNS server that answers
-// differently within that moment (DNS rebinding) is not fully stopped here. Phase G routes this traffic through an
-// egress proxy that checks the address it actually connects to.
+// In production the request goes through pinned egress (egress.ts): the connection is opened to exactly the address
+// that was checked, so a DNS server that answers differently a moment later (DNS rebinding) can't steer it elsewhere.
+// Tests pass their own fetch, which keeps the older check-then-fetch path.
+
+import { type EgressDeps, pinnedEgressAvailable, pinnedFetch } from './egress.ts';
 
 export type Resolver = (host: string, type: 'A' | 'AAAA') => Promise<string[]>;
 
@@ -11,6 +13,8 @@ export interface NetDeps {
   fetchImpl?: typeof fetch;
   /** Looks up a host's addresses. Defaults to Deno.resolveDns; tests pass their own. */
   resolve?: Resolver;
+  /** Pinned egress with these settings, even when `fetchImpl` is given (tests of the pinned path). */
+  egress?: EgressDeps;
 }
 
 export class NetError extends Error {}
@@ -115,8 +119,8 @@ export function isPrivateAddress(ip: string): boolean {
 
 const defaultResolve: Resolver = (host, type) => Deno.resolveDns(host, type);
 
-/** Resolves a host and refuses it unless every address is public. */
-export async function checkHost(host: string, resolve: Resolver = defaultResolve): Promise<void> {
+/** Resolves a host and refuses it unless every address is public. Returns the addresses it checked. */
+export async function checkHost(host: string, resolve: Resolver = defaultResolve): Promise<string[]> {
   const lookup = async (type: 'A' | 'AAAA') => {
     try {
       return await resolve(host, type);
@@ -133,6 +137,14 @@ export async function checkHost(host: string, resolve: Resolver = defaultResolve
   if (addrs.some(isPrivateAddress)) {
     throw new NetError(`${host} points to a private network address, which ARO's servers don't connect to. Connect it through your computer instead.`);
   }
+  return addrs;
+}
+
+/** Whether this call goes out through pinned egress: always in production, never with a test's own fetch. */
+function pinned(deps: NetDeps): EgressDeps | null {
+  if (deps.egress) return { resolve: deps.resolve, ...deps.egress };
+  if (deps.fetchImpl && deps.fetchImpl !== globalThis.fetch) return null;
+  return pinnedEgressAvailable() ? { resolve: deps.resolve } : null;
 }
 
 /** fetch() for connectors: checked URL, checked addresses on every call, redirects refused. */
@@ -140,8 +152,14 @@ export async function guardedFetch(raw: string, init: RequestInit, deps: NetDeps
   const problem = urlProblem(raw);
   if (problem) throw new NetError(problem);
   const url = new URL(raw);
-  await checkHost(url.hostname.toLowerCase(), deps.resolve);
-  const res = await (deps.fetchImpl ?? fetch)(url.toString(), { ...init, redirect: 'manual' });
+  const egress = pinned(deps);
+  let res: Response;
+  if (egress) {
+    res = await pinnedFetch(url, init, egress);
+  } else {
+    await checkHost(url.hostname.toLowerCase(), deps.resolve);
+    res = await (deps.fetchImpl ?? fetch)(url.toString(), { ...init, redirect: 'manual' });
+  }
   if (res.status >= 300 && res.status < 400) {
     await res.body?.cancel().catch(() => {});
     const to = res.headers.get('location') ?? '';
