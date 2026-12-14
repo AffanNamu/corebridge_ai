@@ -1,0 +1,92 @@
+{
+  "about": "ARO's managed tool catalogue (docs/ARO_ENVIRONMENTS.md 2.2). Every file is on the vendor's own host and its SHA-256 is the one the vendor publishes (or PyPI/Adoptium record). The sandbox refuses a download that doesn't match. Add a version only after it installs and verifies in the sandbox image.",
+  "updated": "2026-12-14",
+  "tools": [
+    {
+      "id": "node", "name": "Node.js", "licence": "MIT", "homepage": "https://nodejs.org",
+      "checksum_from": "nodejs.org SHASUMS256.txt",
+      "kind": "tar", "strip": 1, "bin": ["bin"],
+      "verify": { "args": ["node", "--version"], "expect": "v{version}" },
+      "versions": [
+        { "version": "22.11.0", "default": true, "path": "/opt/node",
+          "url": "https://nodejs.org/dist/v22.11.0/node-v22.11.0-linux-x64.tar.xz",
+          "sha256": "83bf07dd343002a26211cf1fcd46a9d9534219aad42ee02847816940bf610a72", "size": 29235364 },
+        { "version": "20.20.2",
+          "url": "https://nodejs.org/dist/v20.20.2/node-v20.20.2-linux-x64.tar.xz",
+          "sha256": "df770b2a6f130ed8627c9782c988fda9669fa23898329a61a871e32f965e007d", "size": 26169540 },
+        { "version": "24.23.0",
+          "url": "https://nodejs.org/dist/v24.23.0/node-v24.23.0-linux-x64.tar.xz",
+          "sha256": "2fc22187ff0f84142061112bb34fa8e1f5161172f0735b8aa98ba45917fa2369", "size": 32290768 }
+      ]
+    },
+    {
+      "id": "go", "name": "Go", "licence": "BSD-3-Clause", "homepage": "https://go.dev",
+      "checksum_from": "go.dev/dl (JSON release list)",
+      "kind": "tar", "strip": 1, "bin": ["bin"],
+      "verify": { "args": ["go", "version"], "expect": "go{version}" },
+      "versions": [
+        { "version": "1.23.3", "default": true, "path": "/opt/go",
+          "url": "https://go.dev/dl/go1.23.3.linux-amd64.tar.gz",
+          "sha256": "a0afb9744c00648bafb1b90b4aba5bdb86f424f02f9275399ce0c20b93a2c3a8", "size": 73629129 },
+        { "version": "1.27.4",
+          "url": "https://go.dev/dl/go1.27.4.linux-amd64.tar.gz",
+          "sha256": "7226736c2339719cda28fbf3a54d71aa63bcefe376e98cef00034268dab24840", "size": 70680823 }
+      ]
+    },
+    {
+      "id": "flutter", "name": "Flutter (with Dart)", "licence": "BSD-3-Clause", "homepage": "https://flutter.dev",
+      "checksum_from": "Flutter's releases_linux.json",
+      "kind": "tar", "strip": 1, "bin": ["bin"], "owner": "sandbox",
+      "verify": { "args": ["cat", "{root}/version"], "expect": "{version}" },
+      "versions": [
+        { "version": "3.50.1", "default": true, "path": "/opt/flutter",
+          "url": "https://storage.googleapis.com/flutter_infra_release/releases/stable/linux/flutter_linux_3.50.1-stable.tar.xz",
+          "sha256": "4ad17fc8462fbcef2ba19ff4a78c0a16b7147fde1add8578e267ea62cdb92678", "size": 1518418752 }
+      ]
+    },
+    {
+      "id": "blender", "name": "Blender", "licence": "GPL-3.0-or-later", "homepage": "https://www.blender.org",
+      "checksum_from": "download.blender.org sha256 list",
+      "kind": "tar", "strip": 1, "bin": [""],
+      "verify": { "args": ["{root}/blender", "--version"], "expect": "Blender {version}" },
+      "versions": [
+        { "version": "4.2.23", "default": true, "path": "/opt/blender",
+          "url": "https://download.blender.org/release/Blender4.2/blender-4.2.23-linux-x64.tar.xz",
+          "sha256": "bea0eb3146be13eae6225409a117b215184f41b7f79e799f97cb3abb8f6dc404", "size": 350707672 }
+      ]
+    },
+    {
+      "id": "uv", "name": "uv (Python package and project manager)", "licence": "MIT OR Apache-2.0", "homepage": "https://docs.astral.sh/uv/",
+      "checksum_from": "PyPI (the wheel's recorded SHA-256)",
+      "kind": "wheel", "bin": ["bin"],
+      "verify": { "args": ["uv", "--version"], "expect": "uv {version}" },
+      "versions": [
+        { "version": "0.13.10", "default": true,
+          "url": "https://files.pythonhosted.org/packages/8b/99/fad906311e48fce22e4db71ee4c3df29bdb17b29eb36878f52b8dcd79237/uv-0.13.10-py3-none-manylinux_2_17_x86_64.manylinux2014_x86_64.whl",
+          "sha256": "7cc9c41b43d583e34c781fd3446405b06e9c5fa2db468ce2a534d353db6429e5", "size": 17653768 }
+      ]
+    },
+    {
+      "id": "cmake", "name": "CMake", "licence": "BSD-3-Clause", "homepage": "https://cmake.org",
+      "checksum_from": "cmake.org cmake-<version>-SHA-256.txt",
+      "kind": "tar", "strip": 1, "bin": ["bin"],
+      "verify": { "args": ["cmake", "--version"], "expect": "cmake version {version}" },
+      "versions": [
+        { "version": "4.4.5", "default": true,
+          "url": "https://cmake.org/files/v4.4/cmake-4.4.5-linux-x86_64.tar.gz",
+          "sha256": "ed85135c5a5135b45e50423cb406dea04ca3338da0b8ef3c9ede963559680be0", "size": 64865573 }
+      ]
+    },
+    {
+      "id": "java", "name": "Java (Eclipse Temurin JDK)", "licence": "GPL-2.0 WITH Classpath-exception-2.0", "homepage": "https://adoptium.net",
+      "checksum_from": "api.adoptium.net (the release's own checksum)",
+      "kind": "tar", "strip": 1, "bin": ["bin"], "env": { "JAVA_HOME": "{root}" },
+      "verify": { "args": ["java", "-version"], "expect": "{version}" },
+      "versions": [
+        { "version": "21.0.13.1", "default": true,
+          "url": "https://github.com/adoptium/temurin21-binaries/releases/download/jdk-21.0.13.1%2B2/OpenJDK21U-jdk_x64_linux_hotspot_21.0.13.1_2.tar.gz",
+          "sha256": "bb8a93f9ae6e7a693b2b721e85dbeff26ae1a77447985a8d7afcdd9c7cf6222e", "size": 207869899 }
+      ]
+    }
+  ]
+}

@@ -7,13 +7,18 @@
 // SANDBOX_API_KEY (falls back to ARO_MODEL_API_KEY, the RunPod key ARO uses).
 // Without SANDBOX_URL the agent's sandbox tools are not offered.
 
+import type { InstallRecord, ProvisionEntry } from './tooling/catalog.ts';
+
 export interface SandboxInput {
-  mode: 'repo' | 'python' | 'browser' | 'video' | 'blender' | 'join_video' | 'speech' | 'detect_voice' | 'showcase';
+  mode: 'repo' | 'python' | 'browser' | 'video' | 'blender' | 'join_video' | 'speech' | 'detect_voice' | 'showcase' | 'inspect';
   repo_url?: string;
   files?: Record<string, string | null>;
   command?: string;
   code?: string;
   toolchains?: ('node' | 'go' | 'flutter')[];
+  /** Modes repo, python, browser and inspect: catalogue versions (_shared/tooling) the sandbox downloads from the
+   *  vendor, checks against their SHA-256, verifies and puts first on PATH before the command runs. */
+  provision?: ProvisionEntry[];
   timeout_seconds: number;
   /** Mode repo: return the text files the command created, changed or deleted (true: any; a list: only these paths,
    *  folders or globs) as `kept`, so they can be staged. */
@@ -161,12 +166,32 @@ export interface KeptChanges {
   note?: string;
 }
 
+/** Mode inspect: what the sandbox machine is and which tool versions it has. */
+export interface SandboxEnvironment {
+  os: string;
+  kernel?: string;
+  arch: string;
+  cpus: number;
+  memory_mb: number;
+  disk_free_mb: number;
+  gpu: string | null;
+  /** Tool name → the first line of its version output. */
+  tools: Record<string, string>;
+  missing: string[];
+  browser?: boolean;
+  place: 'sandbox';
+}
+
 export interface SandboxResult {
   exit_code: number;
   timed_out: boolean;
   output: string;
   duration_ms: number;
   setup?: string;
+  /** Every tool the job installed or found (provision, and the built-in toolchains): source, checksum, check. */
+  installs?: InstallRecord[];
+  /** Mode inspect. */
+  environment?: SandboxEnvironment;
   /** keep_changes: the files the command changed (null = deleted), what was left out and why. */
   kept?: KeptChanges;
   /** Browser checks: page screenshots (JPEG, base64); stored by aro-agent, never shown to the model. */
@@ -326,7 +351,11 @@ export function formatResult(result: SandboxResult, what: string): string {
   const head = result.timed_out
     ? `${what} timed out after ${secs}s and was stopped.`
     : `${what} finished with exit code ${result.exit_code} in ${secs}s${result.exit_code === 0 ? ' (success)' : ' (failed)'}.`;
-  return `${head}${result.setup ? ` Installed: ${result.setup}.` : ''}\n--- output ---\n${result.output || '(no output)'}`;
+  const failed = (result.installs ?? []).filter((i) => i.status === 'failed');
+  const notInstalled = failed.length
+    ? `\nNot installed: ${failed.map((i) => `${i.id} ${i.version} (${i.error ?? 'failed'})`).join('; ')}.`
+    : '';
+  return `${head}${result.setup ? ` Installed: ${result.setup}.` : ''}${notInstalled}\n--- output ---\n${result.output || '(no output)'}`;
 }
 
 /** Which toolchains a shell command needs beyond the image's Python, git and C compiler. */

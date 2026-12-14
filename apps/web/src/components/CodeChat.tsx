@@ -10,6 +10,7 @@ import { Spinner, stepIcon } from './WorkSteps';
 import { TOOL_LABELS, toolIconKind } from '@/lib/steps';
 import { RepoPicker } from './RepoPicker';
 import { ConnectCard, connectStep } from './ConnectCard';
+import { EnvironmentStep, environmentStep } from './EnvironmentStep';
 import { ServicesButton } from './ServiceConnections';
 import { ToolsButton } from './ToolServers';
 import { BackgroundBuilds } from './BackgroundBuilds';
@@ -162,6 +163,8 @@ export function CodeChat({ sessionId, repo, onRepoChange, onSaved }: {
         case 'text': push({ kind: 'text', text: eventText(e), ok: true, at }); break;
         // check_connection: an account ARO needs isn't connected; the card has the Connect button.
         case 'connect': push(connectStep(e, at)); break;
+        // What the project needs, what the sandbox has, and tools installed from ARO's catalogue.
+        case 'environment': push(environmentStep(e, at)); break;
         case 'tool':
           tools.set(String(e.id ?? ''), timeline.length);
           push({ kind: 'tool', text: String(e.input ?? toolName(e.name)), detail: String(e.name ?? ''), ok: true, at });
@@ -428,6 +431,8 @@ function StepView({ step: t, running }: { step: Step; running: boolean }) {
       return <div className="flex gap-3"><MessageCircleQuestion size={18} aria-hidden className="mt-1 shrink-0 text-accent-text" /><div className="max-w-[85%] rounded-2xl rounded-tl-sm border border-border bg-surface px-4 py-2 text-sm">{t.text}</div></div>;
     case 'confirm':
       return <p className="ml-8 text-sm italic text-text-muted">{t.text}</p>;
+    case 'environment':
+      return <EnvironmentStep step={t} />;
     case 'error':
       return <p className="ml-8 flex items-center gap-2 text-sm text-error"><AlertCircle size={14} aria-hidden />{t.text}</p>;
     default:

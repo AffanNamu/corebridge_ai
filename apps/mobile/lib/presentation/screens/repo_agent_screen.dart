@@ -21,6 +21,7 @@ import '../widgets/composer_attachments.dart';
 import '../widgets/connect_card.dart';
 import '../widgets/model_picker_chip.dart';
 import '../widgets/repo_picker.dart';
+import '../widgets/environment_card.dart';
 import '../widgets/screenshot_strip.dart';
 import 'background_tasks_screen.dart';
 
@@ -408,6 +409,10 @@ class _RepoAgentScreenState extends ConsumerState<RepoAgentScreen> {
                   at: at,
                 ));
               }
+            case 'environment':
+              // What the project needs, what the sandbox has, and tools installed from ARO's catalogue.
+              final env = AgentEnvironment.fromEvent(event.data);
+              _timeline.add(AgentTimelineItem(kind: 'environment', text: env.summary, detail: jsonEncode(event.data), ok: !env.anyFailed, at: at));
             case 'experts':
               // The specialist ARO is working as, chosen from the files it is touching (Flutter, database…).
               final titles = ((event.data['experts'] as List?) ?? const []).whereType<Map>().map((s) => '${s['title']}').toList();
@@ -950,6 +955,8 @@ class _TimelineTile extends StatelessWidget {
     'git_history': ('Checked history', Icons.history_rounded),
     'read_skill': ('Read the method', Icons.auto_awesome_outlined),
     'ask_user': ('Asked', Icons.help_outline_rounded),
+    'inspect_environment': ('Checked the environment', Icons.construction_rounded),
+    'provision_tool': ('Installed', Icons.download_for_offline_outlined),
   };
 
   Future<void> _open(String? url) async {
@@ -1043,6 +1050,8 @@ class _TimelineTile extends StatelessWidget {
         return _ToolTile(item: item);
       case 'screenshots':
         return ScreenshotStrip(item: item);
+      case 'environment':
+        return EnvironmentCard(item: item);
       case 'connect':
         return ConnectCard(item: item);
       case 'experts':

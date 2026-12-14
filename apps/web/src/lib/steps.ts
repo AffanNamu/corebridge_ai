@@ -81,6 +81,7 @@ export const TOOL_LABELS: Record<string, string> = {
   check_in_browser: 'Checked in a browser', read_webpage: 'Read', calculate: 'Calculated', date_math: 'Worked out dates',
   run_in_sandbox: 'Ran', run_python: 'Ran Python', sandbox_result: 'Collected output of', grep: 'Searched for',
   find_files: 'Found files', git_history: 'Checked history', read_skill: 'Read the method', ask_user: 'Asked',
+  inspect_environment: 'Checked the environment', provision_tool: 'Installed',
   cloud_blender: 'Built in Cloud Blender', cloud_blender_animation: 'Started a 3D animation', cloud_blender_result: 'Collected the Blender result',
 };
 

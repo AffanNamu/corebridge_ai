@@ -18,13 +18,15 @@ import { SERVICE_CHANGING_TOOLS, type ServiceTools } from '../_shared/integratio
 import { checkConnection, CONNECT_TOOL, type ConnectEvent } from '../_shared/integrations/connect_check.ts';
 import type { Db } from '../_shared/db.ts';
 import type { ScreenshotSaver } from '../_shared/screenshots.ts';
+import { catalogLines, type InstallRecord, type ProvisionEntry, resolveTool } from '../_shared/tooling/catalog.ts';
+import { planNeeds, projectNeeds, type NeedPlan } from '../_shared/tooling/needs.ts';
 import { findFiles, grep, loadSnapshot, type Snapshot } from '../_shared/repo_snapshot.ts';
 import {
   formatResult, isJobId, runSandbox, runWorkspace, workspaceConfigured, type SandboxDeps, SandboxError, type SandboxInput, type SandboxOutcome, type SandboxResult, sandboxResult, toolchainsFor,
 } from '../_shared/sandbox.ts';
 import { ASK_TOOL, PLAN_TOOL, planFromArgs } from './plan.ts';
 import { SKILLS, skillByName } from '../_shared/skills/index.ts';
-import { type AgentState, type FileBase, type KeepJob, MAX_FILE_BASES, MAX_KEEP_JOBS } from './state.ts';
+import { type AgentState, type FileBase, type KeepJob, MAX_ENV_TOOLS, MAX_FILE_BASES, MAX_KEEP_JOBS } from './state.ts';
 import {
   applyPatch, editableText, fromLogical, gitDiff, lineCounts, merge3, PatchError, revertHunk, scopeProblem, splitLines, toLogical,
 } from '../_shared/patch.ts';
@@ -257,7 +259,8 @@ export const SANDBOX_TOOLS: ToolDefinition[] = [
     name: 'run_in_sandbox',
     description:
       'Run a shell command in an isolated Linux sandbox containing this repository at the working branch PLUS your staged ' +
-      'changes (Python 3.12, pip, git, gcc/make; Node 22 and Go are installed automatically when the command uses them). ' +
+      'changes (Python 3.12, pip, git, gcc/make; Node 22 and Go 1.23 are installed automatically when the command uses them; ' +
+      'other versions and tools come from provision_tool). ' +
       'Use it to run tests, linters, type checkers or a build before committing, e.g. "npm ci && npm test" or ' +
       '"pip install -r requirements.txt && pytest -q". Returns the exit code and output. No secrets are available; ' +
       'internet access is for installing packages. The copy is a git checkout: `git diff HEAD~1` shows your staged ' +
@@ -349,6 +352,42 @@ export const SANDBOX_TOOLS: ToolDefinition[] = [
       additionalProperties: false,
     },
   },
+  {
+    name: 'inspect_environment',
+    description:
+      'Find out what this project needs to build and run (read from its own files: .nvmrc, package.json engines, go.mod, ' +
+      'pyproject.toml, pubspec.yaml, pom.xml, build.gradle, CMakeLists.txt, .tool-versions, ...) and what the sandbox ' +
+      'has (OS, CPUs, memory, disk, tool versions). Says for each need whether ARO\'s tool catalogue has a fitting ' +
+      'version (then call provision_tool), the sandbox already has it, or ARO can\'t provide it. Use it before the first ' +
+      'build or test run of an unfamiliar project, or when a command fails with "command not found" or a version error.',
+    parameters: {
+      type: 'object',
+      properties: {
+        sandbox: { type: 'boolean', description: 'Also start a short sandbox job to list its tools (default true; false: project files only).' },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'provision_tool',
+    description:
+      'Install a tool version from ARO\'s vetted catalogue in the sandbox for the rest of this session: every later ' +
+      'sandbox job (run_in_sandbox, tests, browser checks) gets it first on PATH. The download comes from the vendor and ' +
+      'is checked against its published SHA-256 before anything is installed. Only catalogue tools and versions can be ' +
+      'installed (never a script from a website). A version like "20" or "1.27" takes the newest one in the catalogue. ' +
+      'It runs one short sandbox job to install and check it. remove: true stops installing it.\nCatalogue:\n' + catalogLines(),
+    parameters: {
+      type: 'object',
+      properties: {
+        tool: { type: 'string', minLength: 1, maxLength: 40, description: 'Catalogue id, e.g. "node", "java", "go".' },
+        version: { type: 'string', maxLength: 40, description: 'Version or prefix ("20", "21", "1.27"); default: the catalogue default.' },
+        reason: { type: 'string', maxLength: 300, description: 'Why the project needs it, e.g. ".nvmrc asks for Node 20".' },
+        remove: { type: 'boolean' },
+      },
+      required: ['tool', 'reason'],
+      additionalProperties: false,
+    },
+  },
 ];
 
 /** Current library documentation (Context7). Offered only when the CONTEXT7_API_KEY secret is set. */
@@ -437,7 +476,41 @@ export type ToolEvent =
   | { type: 'status'; text: string }
   | { type: 'skills'; skills: { name: string; title: string }[] }
   | { type: 'screenshots'; items: { path: string; view: 'desktop' | 'phone'; url: string }[] }
+  | { type: 'environment'; environment?: EnvironmentSummary; needs?: NeedSummary[]; tools: { id: string; version: string }[];
+      installs?: InstallSummary[] }
   | ConnectEvent;
+
+/** The environment step the app shows: the sandbox, the project's needs and what was installed (no URLs or paths). */
+export interface EnvironmentSummary {
+  os: string;
+  arch: string;
+  cpus: number;
+  memory_mb: number;
+  disk_free_mb: number;
+  gpu: string | null;
+  tools: Record<string, string>;
+  missing: string[];
+}
+export interface NeedSummary {
+  tool: string;
+  version?: string;
+  from: string;
+  status: NeedPlan['status'];
+  message: string;
+}
+export interface InstallSummary {
+  id: string;
+  version: string;
+  name?: string;
+  status: InstallRecord['status'];
+  verified: boolean;
+  check?: string;
+  error?: string;
+  seconds?: number;
+}
+
+/** Stores a finished job's install records (aro_env_installs + audit); never throws into the run. */
+export type InstallSaver = (records: InstallRecord[], jobId: string) => Promise<void>;
 
 export type SandboxRun = { outcome: SandboxOutcome; text: string };
 
@@ -493,6 +566,9 @@ export class ToolRunner {
 
   /** Stores browser-check screenshots and returns links for the app (none: not stored). */
   saveScreenshots?: ScreenshotSaver;
+
+  /** Records the tools a sandbox job installed (none: not recorded). */
+  saveInstalls?: InstallSaver;
 
   /** Shows a finished browser check's screenshots to the user; returns a note for the model. */
   private async showScreenshots(run: SandboxRun): Promise<SandboxRun> {
@@ -763,6 +839,10 @@ export class ToolRunner {
       }
       case 'sandbox_result':
         return (await this.collect(requireString(args, 'job_id'))).text;
+      case 'inspect_environment':
+        return await this.inspectEnvironment(args.sandbox !== false);
+      case 'provision_tool':
+        return await this.provisionTool(requireString(args, 'tool'), optionalString(args.version), args.remove === true);
       case 'check_in_browser':
         return (await this.checkInBrowser(args)).text;
       case 'read_skill': {
@@ -928,9 +1008,12 @@ export class ToolRunner {
       throw new Error(`Sandbox limit reached for this run (${MAX_SANDBOX_RUNS} jobs). Continue in the next step if more are needed.`);
     }
     this.sandboxRuns++;
+    const provision = input.provision ?? (['repo', 'python', 'browser'].includes(input.mode) ? this.provisionList() : []);
+    if (provision.length) input = { ...input, provision };
     try {
       const outcome = await runSandbox(input, this.sandbox, this.remainingWait());
       this.state.sandboxJobs = [...(this.state.sandboxJobs ?? []), outcome.jobId].slice(-20);
+      await this.noteInstalls(outcome, input.mode !== 'inspect');
       return { outcome, text: this.describe(outcome, label) };
     } catch (err) {
       throw err instanceof SandboxError ? new Error(err.message) : err;
@@ -943,6 +1026,7 @@ export class ToolRunner {
     if (!isJobId(jobId) || !(this.state.sandboxJobs ?? []).includes(jobId)) throw new Error(`Unknown sandbox job "${jobId}".`);
     try {
       const outcome = await sandboxResult(jobId, this.sandbox, this.remainingWait());
+      await this.noteInstalls(outcome);
       // The pre-commit test job finished: remember whether these changes passed.
       if (outcome.state === 'done' && this.state.verified?.jobId === jobId) {
         const passed = outcome.result.exit_code === 0 && !outcome.result.timed_out;
@@ -963,6 +1047,132 @@ export class ToolRunner {
     return outcome.state === 'done'
       ? formatResult(outcome.result, label)
       : `${label} is still running in the sandbox (job ${outcome.jobId}). Call sandbox_result with job_id "${outcome.jobId}" to get the output.`;
+  }
+
+  /** The session's provisioned tools as catalogue entries (a version no longer in the catalogue is dropped). */
+  private provisionList(): ProvisionEntry[] {
+    const out: ProvisionEntry[] = [];
+    for (const t of this.state.envTools ?? []) {
+      const r = resolveTool(t.id, t.version);
+      if ('entry' in r && r.entry.version === t.version) out.push(r.entry);
+    }
+    return out;
+  }
+
+  /** A finished job's install records: stored, and shown to the user when something was installed or failed. */
+  private async noteInstalls(outcome: SandboxOutcome, show = true): Promise<InstallSummary[]> {
+    if (outcome.state !== 'done') return [];
+    const records = (outcome.result.installs ?? []).filter((r) => r && typeof r.id === 'string');
+    if (!records.length) return [];
+    if (this.saveInstalls) {
+      try {
+        await this.saveInstalls(records, outcome.jobId);
+      } catch (err) {
+        console.error('saving install records failed', err instanceof Error ? err.message : err);
+      }
+    }
+    const installs: InstallSummary[] = records.slice(0, 12).map((r) => ({
+      id: String(r.id).slice(0, 32), version: String(r.version).slice(0, 40), ...(r.name ? { name: String(r.name).slice(0, 80) } : {}),
+      status: r.status, verified: r.verified === true, ...(r.check ? { check: String(r.check).slice(0, 160) } : {}),
+      ...(r.error ? { error: String(r.error).slice(0, 300) } : {}), ...(typeof r.seconds === 'number' ? { seconds: r.seconds } : {}),
+    }));
+    if (show && installs.some((i) => i.status !== 'present')) {
+      this.emit({ type: 'environment', tools: [...(this.state.envTools ?? [])], installs });
+    }
+    return installs;
+  }
+
+  /** The project's needs from its files (staged changes included). */
+  private async needPlans(): Promise<NeedPlan[]> {
+    const files = new Set((await this.loadTree()).filter((e) => e.type === 'blob').map((e) => e.path));
+    for (const [path, content] of Object.entries(this.state.pending)) content === null ? files.delete(path) : files.add(path);
+    return planNeeds(await projectNeeds([...files], (path) => this.currentText(path)));
+  }
+
+  private async inspectEnvironment(withSandbox: boolean): Promise<string> {
+    const needs = await this.needPlans();
+    const lines: string[] = [];
+    let environment: EnvironmentSummary | undefined;
+    let installs: InstallSummary[] = [];
+    if (withSandbox && this.sandbox?.env('SANDBOX_URL')?.trim()) {
+      const provision = this.provisionList();
+      const run = await this.runSandboxJob({ mode: 'inspect', timeout_seconds: 120, ...(provision.length ? { provision } : {}) }, 'The inspection');
+      if (run.outcome.state !== 'done') return `${run.text}\n(Project needs are below once it finishes; call inspect_environment again with sandbox: false to see them now.)`;
+      const env = run.outcome.result.environment;
+      installs = (run.outcome.result.installs ?? []).map((r) => ({ id: r.id, version: r.version, status: r.status, verified: r.verified === true, ...(r.error ? { error: r.error } : {}) }));
+      if (env) {
+        environment = {
+          os: String(env.os ?? '').slice(0, 80), arch: String(env.arch ?? '').slice(0, 20), cpus: Number(env.cpus) || 0,
+          memory_mb: Number(env.memory_mb) || 0, disk_free_mb: Number(env.disk_free_mb) || 0, gpu: env.gpu ? String(env.gpu).slice(0, 120) : null,
+          tools: Object.fromEntries(Object.entries(env.tools ?? {}).slice(0, 30).map(([k, v]) => [k.slice(0, 20), String(v).slice(0, 120)])),
+          missing: (env.missing ?? []).slice(0, 30).map((m) => String(m).slice(0, 20)),
+        };
+        lines.push(
+          `Sandbox: ${environment.os}, ${environment.arch}, ${environment.cpus} CPUs, ${Math.round(environment.memory_mb / 1024)} GB memory, ` +
+            `${Math.round(environment.disk_free_mb / 1024)} GB free disk, ${environment.gpu ?? 'no GPU'}. A fresh machine for every job: ` +
+            'nothing installed by one command is there for the next, except tools from provision_tool.',
+          `Has: ${Object.entries(environment.tools).map(([k, v]) => `${k} (${v})`).join('; ')}`,
+          `Not installed: ${environment.missing.join(', ') || 'nothing ARO checks for'}`,
+        );
+      }
+    } else if (withSandbox) {
+      lines.push('The sandbox is not set up here, so only the project files were read.');
+    }
+    lines.push(needs.length ? 'Project needs (from its files):' : 'The project files name no particular tools or versions.');
+    for (const n of needs) {
+      const call = n.status === 'provision' && n.entry
+        ? ` → provision_tool {"tool":"${n.entry.id}","version":"${n.entry.version}"}${(this.state.envTools ?? []).some((t) => t.id === n.entry!.id && t.version === n.entry!.version) ? ' (already provisioned)' : ''}`
+        : '';
+      lines.push(`- ${n.tool}${n.version ? ` ${n.version}` : ''} (${n.from}): ${n.message}${call}`);
+    }
+    if (this.state.envTools?.length) lines.push(`Provisioned this session: ${this.state.envTools.map((t) => `${t.id} ${t.version}`).join(', ')}`);
+    lines.push('Defaults already in every job when a command uses them: Node 22.11.0, Go 1.23.3, Flutter 3.50.1 (browser checks). ' +
+      'Only provision a different version or a tool the sandbox lacks.');
+    this.emit({
+      type: 'environment', ...(environment ? { environment } : {}), tools: [...(this.state.envTools ?? [])],
+      needs: needs.slice(0, 20).map((n) => ({ tool: n.tool, ...(n.version ? { version: n.version.slice(0, 40) } : {}), from: n.from.slice(0, 200), status: n.status, message: n.message.slice(0, 200) })),
+      ...(installs.length ? { installs } : {}),
+    });
+    return lines.join('\n');
+  }
+
+  private async provisionTool(tool: string, version: string | undefined, remove: boolean): Promise<string> {
+    if (remove) {
+      const before = this.state.envTools ?? [];
+      const id = resolveTool(tool, version);
+      const key = 'entry' in id ? id.entry.id : tool;
+      this.state.envTools = before.filter((t) => t.id !== key);
+      this.emit({ type: 'environment', tools: [...this.state.envTools] });
+      return before.length === this.state.envTools.length ? `${tool} wasn't provisioned.` : `${key} will no longer be installed in sandbox jobs.`;
+    }
+    const r = resolveTool(tool, version);
+    if ('error' in r) return r.error;
+    const entry = r.entry;
+    const others = (this.state.envTools ?? []).filter((t) => t.id !== entry.id);
+    if (others.length >= MAX_ENV_TOOLS) {
+      return `At most ${MAX_ENV_TOOLS} tools can be provisioned in a session (${others.map((t) => `${t.id} ${t.version}`).join(', ')}). Remove one first.`;
+    }
+    if (!this.sandbox?.env('SANDBOX_URL')?.trim()) return 'Tools can only be installed in the sandbox, which is not set up here.';
+    const run = await this.runSandboxJob({ mode: 'inspect', timeout_seconds: 300, provision: [entry] }, `Installing ${entry.name} ${entry.version}`);
+    if (run.outcome.state !== 'done') {
+      // Assume it will install: the next job installs it again (and reports if it fails).
+      this.state.envTools = [...others, { id: entry.id, version: entry.version }];
+      return `${run.text}\n${entry.name} ${entry.version} will also be installed in later sandbox jobs.`;
+    }
+    const record = (run.outcome.result.installs ?? []).find((i) => i.id === entry.id);
+    if (!record || record.status === 'failed') {
+      this.emit({ type: 'environment', tools: [...(this.state.envTools ?? [])] });
+      return `${entry.name} ${entry.version} could not be installed: ${record?.error ?? 'the sandbox reported nothing'}. It was not added. ` +
+        'Tell the user rather than working around it with an install script.';
+    }
+    this.state.envTools = [...others, { id: entry.id, version: entry.version }];
+    this.emit({ type: 'environment', tools: [...this.state.envTools], installs: [{
+      id: record.id, version: record.version, name: entry.name, status: record.status, verified: record.verified === true,
+      ...(record.check ? { check: record.check.slice(0, 160) } : {}), ...(typeof record.seconds === 'number' ? { seconds: record.seconds } : {}),
+    }] });
+    return `${entry.name} ${entry.version} is ${record.status === 'present' ? 'ready' : 'installed'} (download checked against its SHA-256; ` +
+      `check: ${record.check ?? 'passed'}). Every later sandbox job in this session installs it first on PATH` +
+      `${entry.env ? ` with ${Object.keys(entry.env).join(', ')} set` : ''}. Installing it takes about ${Math.max(1, Math.round(record.seconds ?? 1))}s per job.`;
   }
 
   /**

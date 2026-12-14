@@ -57,6 +57,7 @@ import { CODE_REVIEW_CHECKLIST, formatIssues, type Review, REVIEW_RULES, runRevi
 import { type SandboxDeps, sandboxConfigured } from '../_shared/sandbox.ts';
 import { APPROVE, approvalQuestion, changesRepo, planFromArgs, fallbackPlan, formatPlan, MAX_PLAN_REFUSALS, needsApproval, planScope } from './plan.ts';
 import { screenshotSaver, type ScreenshotSaver } from '../_shared/screenshots.ts';
+import { installSaver } from '../_shared/tooling/installs.ts';
 import { type StorageApi, storageFromEnv } from '../_shared/storage.ts';
 import { type McpRegistry, type McpTool, parseMcpServers, toolsPromptList } from '../_shared/mcp.ts';
 import { loadMcp, reportLine } from '../_shared/connect/mcp_store.ts';
@@ -78,7 +79,7 @@ import {
   parseCi,
   type PushMode,
 } from './state.ts';
-import { ciDecision, type SandboxRun, toolDefinitions, ToolRunner } from './tools.ts';
+import { ciDecision, type InstallSaver, type SandboxRun, toolDefinitions, ToolRunner } from './tools.ts';
 import { PROGRESS_NOTES_RULE, SilenceCounter, withNudge } from '../_shared/progress_notes.ts';
 import { ARO_OFFLINE_MESSAGE, pauseService, withoutUnfundedRunpod } from '../_shared/gpu_status.ts';
 
@@ -183,7 +184,10 @@ export function systemPrompt(
       ? '5. You can run code: use run_in_sandbox to run the tests, linter or build on your staged changes before committing, ' +
         'and run_python for heavy data or maths. To format the files you changed with the project\'s own formatter, or to make ' +
         'a mechanical edit with a script, run it with run_in_sandbox keep_paths (those files only): its changes are staged. When the repo has a standard test command, the system also runs it ' +
-        'before every commit and holds the commit back if the tests fail. Use get_ci_status after pushing if the repo has CI.'
+        'before every commit and holds the commit back if the tests fail. Use get_ci_status after pushing if the repo has CI. ' +
+        'Before the first build or test of an unfamiliar project, or after "command not found" or a version error, call ' +
+        'inspect_environment; install a version the project needs with provision_tool (vetted catalogue only). Never install ' +
+        'toolchains with curl | sh or scripts from websites.'
       : '5. You cannot run code. Say what you could not verify, and use get_ci_status after pushing if the repo has CI.',
     '   When the user asks you to look something up online, or you need current docs or a fix for an error message, ' +
     'use web_search and read_webpage, base the fix on what you read, and list the URLs you used in your summary. ' +
@@ -574,6 +578,7 @@ export async function handleRequest(req: Request, deps: AgentDeps): Promise<Resp
           services,
           accounts: db && !deps.wrapSource ? { db, user: user.uid, githubApp: !!githubAppConfig(env) } : undefined,
           saveScreenshots: storage ? screenshotSaver(storage, user.uid) : undefined,
+          saveInstalls: db ? installSaver(db, user.uid, () => agentState.sessionId) : undefined,
           fetchImpl: deps.fetchImpl, deadline: now() + budgetMs, now, progress, caps, log,
           web: { env, fetchImpl: deps.fetchImpl },
           decision,
@@ -660,6 +665,8 @@ interface RunOptions {
   accounts?: { db: Db; user: string; githubApp: boolean };
   /** Stores browser-check screenshots for the app. */
   saveScreenshots?: ScreenshotSaver;
+  /** Records the tools sandbox jobs installed (aro_env_installs + audit). */
+  saveInstalls?: InstallSaver;
   /** Lessons from earlier runs on this repository (episodic log), shown in the system prompt. */
   lessons?: string[];
   /** Adds an entry to the episodic log. */
@@ -721,6 +728,7 @@ export async function runAgent(
   runner.services = options.services;
   if (!state.ci) runner.accounts = options.accounts;
   runner.saveScreenshots = options.saveScreenshots;
+  runner.saveInstalls = options.saveInstalls;
   // Found tools stay offered: the ones already used in this session, and those find_tools returns.
   options.mcp?.activateUsed(state.transcript);
   const tools = () => [
@@ -1308,6 +1316,10 @@ export function summarizeArgs(call: ToolCall): string {
       return str(a.code).split('\n')[0].slice(0, 120);
     case 'sandbox_result':
       return str(a.job_id);
+    case 'provision_tool':
+      return `${a.remove === true ? 'remove ' : ''}${str(a.tool)}${str(a.version) ? ` ${str(a.version)}` : ''}`.slice(0, 80);
+    case 'inspect_environment':
+      return a.sandbox === false ? 'project files' : 'project files and sandbox';
     default:
       return '';
   }

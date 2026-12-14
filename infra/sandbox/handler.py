@@ -9,7 +9,11 @@ Input (job["input"]):
   files:           {path: content | null} staged edits applied on top (null = delete)
   command:         shell command, run in the repository root (mode "repo")
   code:            Python source (mode "python")
-  toolchains:      ["node", "go"] to install before running
+  toolchains:      ["node", "go", "flutter"] to install before running (the catalogue's default versions)
+  provision:       catalogue entries (docs/ARO_ENVIRONMENTS.md 2.2, sent by the Edge Function from
+                   supabase/functions/_shared/tooling/catalog.json) to install before running, each downloaded from the
+                   vendor's host, checked against its SHA-256 (a mismatch is refused), unpacked under /opt/aro-tools,
+                   verified as the unprivileged user and put first on PATH; the result's `installs` records each one
   timeout_seconds: 10..300
   keep_changes:    true, or a list of paths, folders or globs (mode "repo"): after the command, the text files it
                    created, changed or deleted come back as `kept` {changes, skipped, outside, outside_count, note}
@@ -48,6 +52,10 @@ adds ARO's AudioSeal watermark, encodes AAC (.m4a), checks the mark is readable 
 `upload_url`. Mode "detect_voice" reports whether ARO's mark is in the file at `source_url`. Modes "video" and
 "join_video" take `voiceover` {text, voice, speed}: the speech is fitted to the video's length and added as its sound.
 The voice models run in this (root) process on text ARO wrote or the user typed; no user code runs.
+
+Inspection (mode "inspect"): returns `environment` {os, arch, cpus, memory_mb, disk_free_mb, gpu, tools}: what this
+machine is and which tool versions it has (each probed as the unprivileged user, after any `provision`). No
+repository, no command.
 
 Isolation: the command runs as an unprivileged user with a minimal environment
 (no RunPod or other credentials), in a fresh directory, with a time limit and
@@ -145,32 +153,216 @@ def _extract_repo(archive: str, dest: str) -> None:
         tar.extractall(dest, members=members, filter="data")
 
 
+# ── Managed tool catalogue (docs/ARO_ENVIRONMENTS.md 2.2) ──────────────────────────────────────────────────────────
+# Entries come from supabase/functions/_shared/tooling/catalog.json (the Edge Function sends the ones a job needs, with
+# "{version}" already filled in). BUILTIN_TOOLS are the catalogue's default versions of the four toolchains this handler
+# installed before the catalogue existed; tests/test_tooling.py checks they match catalog.json.
+TOOLS_ROOT = "/opt/aro-tools"
+LEGACY_TOOL_PATHS = frozenset({"/opt/node", "/opt/go", "/opt/flutter", "/opt/blender"})
+TOOL_HOSTS = frozenset({"nodejs.org", "go.dev", "dl.google.com", "storage.googleapis.com", "download.blender.org",
+                        "files.pythonhosted.org", "cmake.org", "github.com"})
+MAX_PROVISION = 4
+MAX_TOOL_BYTES = 2 * 1024 * 1024 * 1024
+TOOL_VERIFY_SECONDS = 60
+_TOOL_ID = re.compile(r"^[a-z][a-z0-9-]{0,31}$")
+_TOOL_VERSION = re.compile(r"^[0-9A-Za-z][0-9A-Za-z.+_-]{0,39}$")
+_SHA256 = re.compile(r"^[0-9a-f]{64}$")
+BUILTIN_TOOLS = {
+    "node": {"id": "node", "name": "Node.js", "version": "22.11.0", "path": "/opt/node", "kind": "tar", "strip": 1,
+             "url": NODE_URL, "sha256": "83bf07dd343002a26211cf1fcd46a9d9534219aad42ee02847816940bf610a72",
+             "size": 29235364, "bin": ["bin"], "env": {}, "verify": {"args": ["node", "--version"], "expect": "v22.11.0"}},
+    "go": {"id": "go", "name": "Go", "version": "1.23.3", "path": "/opt/go", "kind": "tar", "strip": 1,
+           "url": GO_URL, "sha256": "a0afb9744c00648bafb1b90b4aba5bdb86f424f02f9275399ce0c20b93a2c3a8",
+           "size": 73629129, "bin": ["bin"], "env": {}, "verify": {"args": ["go", "version"], "expect": "go1.23.3"}},
+    "flutter": {"id": "flutter", "name": "Flutter (with Dart)", "version": FLUTTER_VERSION, "path": "/opt/flutter",
+                "kind": "tar", "strip": 1, "owner": "sandbox", "url": FLUTTER_URL, "sha256": FLUTTER_SHA256,
+                "size": 1518418752, "bin": ["bin"], "env": {},
+                "verify": {"args": ["cat", "{root}/version"], "expect": FLUTTER_VERSION}},
+    "blender": {"id": "blender", "name": "Blender", "version": BLENDER_VERSION, "path": BLENDER_DIR, "kind": "tar",
+                "strip": 1, "url": BLENDER_URL, "sha256": BLENDER_SHA256, "size": 350707672, "bin": [""], "env": {},
+                "verify": {"args": ["{root}/blender", "--version"], "expect": f"Blender {BLENDER_VERSION}"}},
+}
+# What this job installed (reset by run_job) and the PATH entries and variables provisioned tools add to commands.
+_JOB_INSTALLS: list = []
+_TOOL_PATHS: list = []
+_TOOL_ENV: dict = {}
+
+
+def tool_root(entry: dict) -> str:
+    return entry.get("path") or f"{TOOLS_ROOT}/{entry['id']}/{entry['version']}"
+
+
+def check_tool_entry(entry) -> dict:
+    """The entry is well formed and points at an allowed vendor host and install folder; raises ValueError if not."""
+    if not isinstance(entry, dict):
+        raise ValueError("a tool entry must be an object")
+    tid, ver = entry.get("id"), entry.get("version")
+    if not isinstance(tid, str) or not _TOOL_ID.match(tid) or not isinstance(ver, str) or not _TOOL_VERSION.match(ver):
+        raise ValueError("a tool entry needs a valid id and version")
+    url = entry.get("url")
+    if not isinstance(url, str) or not url.startswith("https://"):
+        raise ValueError(f"{tid} {ver}: the download must be https")
+    host = url[len("https://"):].split("/", 1)[0].lower()
+    if host not in TOOL_HOSTS:
+        raise ValueError(f"{tid} {ver}: {host} is not one of the catalogue's vendor hosts")
+    if not isinstance(entry.get("sha256"), str) or not _SHA256.match(entry["sha256"]):
+        raise ValueError(f"{tid} {ver}: no SHA-256 to check the download against")
+    if entry.get("kind") not in ("tar", "wheel"):
+        raise ValueError(f"{tid} {ver}: unknown install kind")
+    size = entry.get("size")
+    if not isinstance(size, int) or not 0 < size <= MAX_TOOL_BYTES:
+        raise ValueError(f"{tid} {ver}: missing or too large a size")
+    root = tool_root(entry)
+    if root not in LEGACY_TOOL_PATHS and not (root.startswith(f"{TOOLS_ROOT}/") and ".." not in root.split("/")):
+        raise ValueError(f"{tid} {ver}: can't install to {root}")
+    bins = entry.get("bin") or []
+    if not isinstance(bins, list) or any(not isinstance(b, str) or b.startswith("/") or ".." in b.split("/") for b in bins):
+        raise ValueError(f"{tid} {ver}: bad bin folders")
+    env = entry.get("env") or {}
+    if not isinstance(env, dict) or any(not re.match(r"^[A-Z][A-Z0-9_]{0,40}$", str(k)) or k in ("PATH", "HOME", "LD_PRELOAD")
+                                        for k in env):
+        raise ValueError(f"{tid} {ver}: bad variables")
+    verify = entry.get("verify") or {}
+    if not isinstance(verify.get("args"), list) or not verify["args"] or not isinstance(verify.get("expect"), str):
+        raise ValueError(f"{tid} {ver}: no check command")
+    return entry
+
+
+def _sha256_of(path: str) -> str:
+    digest = hashlib.sha256()
+    with open(path, "rb") as f:
+        while chunk := f.read(1 << 20):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _unpack_tool(entry: dict, archive: str, root: str) -> None:
+    os.makedirs(root, exist_ok=True)
+    if entry["kind"] == "tar":
+        args = ["tar", "-xf", archive, "-C", root, "--no-same-owner"]
+        if entry.get("strip"):
+            args.append(f"--strip-components={int(entry['strip'])}")
+        subprocess.run(args, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+        return
+    # A wheel (a zip): only its scripts (the program itself) go to <root>/bin.
+    import zipfile
+    os.makedirs(f"{root}/bin", exist_ok=True)
+    found = 0
+    with zipfile.ZipFile(archive) as z:
+        for info in z.infolist():
+            parts = info.filename.split("/")
+            if len(parts) == 3 and parts[0].endswith(".data") and parts[1] == "scripts" and parts[2] and not info.is_dir():
+                if not re.match(r"^[A-Za-z0-9._-]+$", parts[2]):
+                    continue
+                with z.open(info) as src, open(f"{root}/bin/{parts[2]}", "wb") as out:
+                    shutil.copyfileobj(src, out)
+                os.chmod(f"{root}/bin/{parts[2]}", 0o755)
+                found += 1
+    if not found:
+        raise ValueError("the wheel has no program in it")
+
+
+def _tool_path(entry: dict, root: str) -> list:
+    return [f"{root}/{b}".rstrip("/") for b in (entry.get("bin") or [])]
+
+
+def verify_tool(entry: dict, root: str) -> tuple:
+    """Runs the entry's check as the unprivileged user with the tool first on PATH: (passed, first line of output)."""
+    args = [a.replace("{root}", root) for a in entry["verify"]["args"]]
+    env = _env({k: str(v).replace("{root}", root) for k, v in (entry.get("env") or {}).items()})
+    env["PATH"] = ":".join(_tool_path(entry, root) + [env["PATH"]])
+    user = pwd.getpwnam(USER)
+    try:
+        out = subprocess.run(args, env=env, cwd="/tmp", user=user.pw_uid, group=user.pw_gid, extra_groups=[],
+                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=TOOL_VERIFY_SECONDS)
+        text = out.stdout.decode("utf-8", "replace").strip()
+        ok = out.returncode == 0 and entry["verify"]["expect"] in text
+    except (OSError, subprocess.SubprocessError) as err:
+        text, ok = f"{type(err).__name__}: {err}", False
+    first = next((line for line in text.splitlines() if entry["verify"]["expect"] in line), text.splitlines()[0] if text else "")
+    return ok, first[:200]
+
+
+def provision_tool(entry: dict, put_on_path: bool = True) -> dict:
+    """Installs one catalogue entry (or finds it already there), verifies it and records what happened."""
+    started = time.time()
+    record = {"id": str(entry.get("id", "?"))[:32], "version": str(entry.get("version", "?"))[:40]}
+    tmp = None
+    try:
+        check_tool_entry(entry)
+        root = tool_root(entry)
+        record.update({"name": str(entry.get("name") or entry["id"])[:80], "source": entry["url"], "sha256": entry["sha256"],
+                       "path": root, "signature": False})
+        marker = f"{root}/.aro-tool"
+        present = False
+        if os.path.isfile(marker):
+            with open(marker, encoding="utf-8") as f:
+                present = f.read().strip() == entry["sha256"]
+        elif root in LEGACY_TOOL_PATHS and os.path.isdir(root):
+            present = verify_tool(entry, root)[0]  # baked into the image (checked when the image was built)
+        if present:
+            record["status"] = "present"
+        else:
+            shutil.rmtree(root, ignore_errors=True)
+            tmp = tempfile.mkdtemp(prefix="tool-")
+            archive = f"{tmp}/download"
+            _download(entry["url"], archive, limit=int(entry["size"] * 1.05) + (1 << 20))
+            got = _sha256_of(archive)
+            record["bytes"] = os.path.getsize(archive)
+            if got != entry["sha256"]:
+                raise ValueError(f"the download did not match its SHA-256 (expected {entry['sha256'][:16]}…, got {got[:16]}…); "
+                                 "nothing was installed")
+            _unpack_tool(entry, archive, root)
+            if entry.get("owner") == "sandbox":
+                subprocess.run(["chown", "-R", f"{USER}:{USER}", root], check=True)
+            else:
+                subprocess.run(["chmod", "-R", "a+rX", root], check=True)
+            with open(marker, "w", encoding="utf-8") as f:
+                f.write(entry["sha256"])
+            record["status"] = "installed"
+        ok, line = verify_tool(entry, root)
+        record["verified"] = ok
+        record["check"] = line
+        if not ok:
+            record["status"] = "failed"
+            record["error"] = f"installed, but its check didn't pass: {line or 'no output'}"
+        elif put_on_path:
+            for p in reversed(_tool_path(entry, root)):
+                if p not in _TOOL_PATHS:
+                    _TOOL_PATHS.insert(0, p)
+            _TOOL_ENV.update({k: str(v).replace("{root}", root) for k, v in (entry.get("env") or {}).items()})
+    except Exception as err:  # noqa: BLE001 - reported in the record; the job carries on
+        record.update({"status": "failed", "verified": False, "error": f"{err}"[:300]})
+    finally:
+        if tmp:
+            shutil.rmtree(tmp, ignore_errors=True)
+    record["seconds"] = round(time.time() - started, 1)
+    _JOB_INSTALLS.append(record)
+    return record
+
+
+def provision_tools(entries) -> str:
+    """The job's `provision` list: each entry installed and checked; returns the setup note."""
+    if not isinstance(entries, list):
+        raise ValueError("provision must be a list of catalogue entries")
+    notes = []
+    for entry in entries[:MAX_PROVISION]:
+        r = provision_tool(entry)
+        word = {"present": "ready", "installed": "installed, checksum checked"}.get(r["status"], "FAILED")
+        notes.append(f"{r['id']} {r['version']} ({word})")
+    return ", ".join(notes)
+
+
 def _install(toolchains: list) -> str:
     notes = []
     tmp = tempfile.mkdtemp()
-    if "node" in toolchains and not os.path.exists("/opt/node/bin/node"):
-        _download(NODE_URL, f"{tmp}/node.tar.xz")
-        os.makedirs("/opt/node", exist_ok=True)
-        subprocess.run(["tar", "-xJf", f"{tmp}/node.tar.xz", "-C", "/opt/node", "--strip-components=1"], check=True)
-        notes.append("node 22")
-    if "go" in toolchains and not os.path.exists("/opt/go/bin/go"):
-        _download(GO_URL, f"{tmp}/go.tar.gz")
-        subprocess.run(["tar", "-xzf", f"{tmp}/go.tar.gz", "-C", "/opt"], check=True)
-        notes.append("go 1.23")
-    if "flutter" in toolchains and not os.path.exists("/opt/flutter/bin/flutter"):
-        archive = f"{tmp}/flutter.tar.xz"
-        _download(FLUTTER_URL, archive, limit=2 * 1024 * 1024 * 1024)
-        digest = hashlib.sha256()
-        with open(archive, "rb") as f:
-            while chunk := f.read(1 << 20):
-                digest.update(chunk)
-        if digest.hexdigest() != FLUTTER_SHA256:
-            raise ValueError("the Flutter download did not match its checksum")
-        subprocess.run(["tar", "-xJf", archive, "-C", "/opt"], check=True)
-        os.remove(archive)
-        # The sandbox user runs Flutter, which writes its own cache.
-        subprocess.run(["chown", "-R", f"{USER}:{USER}", "/opt/flutter"], check=True)
-        notes.append(f"flutter {FLUTTER_VERSION}")
+    for name in ("node", "go", "flutter"):
+        entry = BUILTIN_TOOLS[name]
+        if name in toolchains and not os.path.exists(f"{entry['path']}/bin/{'flutter' if name == 'flutter' else name}"):
+            r = provision_tool(entry, put_on_path=False)  # /opt/node, /opt/go and /opt/flutter are always on PATH
+            if r["status"] == "failed":
+                raise ValueError(f"{entry['name']} {entry['version']} couldn't be set up: {r.get('error')}")
+            notes.append(f"{name} {entry['version']}")
     if "browser" in toolchains and not os.path.exists(f"{BROWSERS}/.ready"):
         pip = [sys.executable, "-m", "pip", "install", "-q", "--no-cache-dir", "--root-user-action=ignore", f"playwright=={PLAYWRIGHT_VERSION}"]
         subprocess.run(pip, check=True, stdout=subprocess.DEVNULL)
@@ -194,17 +386,9 @@ def _install(toolchains: list) -> str:
         subprocess.run(["chmod", "-R", "a+rX", HYPERFRAMES_DIR], check=True)
         notes.append(f"hyperframes {HYPERFRAMES_VERSION}")
     if "blender" in toolchains and not os.path.exists(f"{BLENDER_DIR}/blender"):
-        archive = f"{tmp}/blender.tar.xz"
-        _download(BLENDER_URL, archive, limit=1024 * 1024 * 1024)
-        digest = hashlib.sha256()
-        with open(archive, "rb") as f:
-            while chunk := f.read(1 << 20):
-                digest.update(chunk)
-        if digest.hexdigest() != BLENDER_SHA256:
-            raise ValueError("the Blender download did not match its checksum")
-        os.makedirs(BLENDER_DIR, exist_ok=True)
-        subprocess.run(["tar", "-xJf", archive, "-C", BLENDER_DIR, "--strip-components=1"], check=True)
-        os.remove(archive)
+        r = provision_tool(BUILTIN_TOOLS["blender"], put_on_path=False)
+        if r["status"] == "failed":
+            raise ValueError(f"Blender {BLENDER_VERSION} couldn't be set up: {r.get('error')}")
         notes.append(f"blender {BLENDER_VERSION}")
     shutil.rmtree(tmp, ignore_errors=True)
     return ", ".join(notes)
@@ -213,7 +397,8 @@ def _install(toolchains: list) -> str:
 def _env(extra: dict = None) -> dict:
     user = pwd.getpwnam(USER)
     return {
-        "PATH": "/opt/flutter/bin:/opt/node/bin:/opt/go/bin:/home/sandbox/.local/bin:/usr/local/bin:/usr/bin:/bin",
+        **_TOOL_ENV,
+        "PATH": ":".join(_TOOL_PATHS + ["/opt/flutter/bin:/opt/node/bin:/opt/go/bin:/home/sandbox/.local/bin:/usr/local/bin:/usr/bin:/bin"]),
         "FLUTTER_SUPPRESS_ANALYTICS": "true",
         "PUB_CACHE": f"{user.pw_dir}/.pub-cache",
         "HOME": user.pw_dir,
@@ -251,6 +436,92 @@ def _run(args: list, cwd: str, timeout: int, extra_env: dict = None) -> dict:
         "duration_ms": int((time.time() - started) * 1000),
     }
 
+
+
+# ── Inspection (mode "inspect") ───────────────────────────────────────────────────────────────────────────────────
+# Tools ARO knows how to ask for their version. Each runs as the unprivileged user with the job's PATH; a tool that
+# isn't on PATH is reported as missing without running anything.
+PROBES = (
+    ("python", ["python3", "--version"]), ("pip", ["pip3", "--version"]), ("uv", ["uv", "--version"]),
+    ("node", ["node", "--version"]), ("npm", ["npm", "--version"]), ("go", ["go", "version"]),
+    ("flutter", ["cat", "/opt/flutter/version"]), ("java", ["java", "-version"]), ("rustc", ["rustc", "--version"]),
+    ("cargo", ["cargo", "--version"]), ("cmake", ["cmake", "--version"]), ("gcc", ["gcc", "--version"]),
+    ("make", ["make", "--version"]), ("git", ["git", "--version"]), ("docker", ["docker", "--version"]),
+    ("ffmpeg", ["ffmpeg", "-version"]), ("blender", ["/opt/blender/blender", "--version"]),
+)
+
+
+def _first_line(text: str) -> str:
+    return next((line.strip() for line in text.splitlines() if line.strip()), "")[:160]
+
+
+def _probe_version(args: list, env: dict) -> str:
+    exe = args[0] if args[0].startswith("/") else shutil.which(args[0], path=env["PATH"])
+    if args[0] == "cat":
+        exe = shutil.which("cat") if os.path.exists(args[1]) else None
+    if not exe or not os.path.exists(exe):
+        return None
+    user = pwd.getpwnam(USER)
+    try:
+        out = subprocess.run([exe, *args[1:]], env=env, cwd="/tmp", user=user.pw_uid, group=user.pw_gid, extra_groups=[],
+                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=20)
+        return _first_line(out.stdout.decode("utf-8", "replace")) or "(no version output)"
+    except (OSError, subprocess.SubprocessError) as err:
+        return f"(didn't answer: {type(err).__name__})"
+
+
+def _os_release() -> str:
+    try:
+        with open("/etc/os-release", encoding="utf-8") as f:
+            info = dict(line.rstrip("\n").split("=", 1) for line in f if "=" in line)
+        return info.get("PRETTY_NAME", "").strip('"') or "Linux"
+    except OSError:
+        return "Linux"
+
+
+def _memory_mb() -> int:
+    try:
+        with open("/proc/meminfo", encoding="utf-8") as f:
+            for line in f:
+                if line.startswith("MemTotal:"):
+                    return int(line.split()[1]) // 1024
+    except (OSError, ValueError):
+        pass
+    return 0
+
+
+def _gpu() -> dict:
+    smi = shutil.which("nvidia-smi")
+    if not smi:
+        return None
+    try:
+        q = subprocess.run([smi, "--query-gpu=name,driver_version,memory.total", "--format=csv,noheader"],
+                           stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=20, check=True).stdout.decode()
+        head = subprocess.run([smi], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=20).stdout.decode()
+    except (OSError, subprocess.SubprocessError):
+        return {"error": "nvidia-smi didn't answer"}
+    cuda = re.search(r"CUDA Version:\s*([0-9.]+)", head)
+    gpus = [dict(zip(("name", "driver", "memory"), [p.strip() for p in line.split(",")])) for line in q.splitlines() if line.strip()]
+    return {"count": len(gpus), "gpus": gpus[:8], "cuda": cuda.group(1) if cuda else None}
+
+
+def inspect_environment() -> dict:
+    env = _env()
+    disk = shutil.disk_usage(tempfile.gettempdir())
+    tools = {name: _probe_version(args, env) for name, args in PROBES}
+    return {
+        "os": _os_release(),
+        "kernel": os.uname().release,
+        "arch": os.uname().machine,
+        "cpus": os.cpu_count() or 0,
+        "memory_mb": _memory_mb(),
+        "disk_free_mb": disk.free // (1024 * 1024),
+        "gpu": _gpu(),
+        "tools": {k: v for k, v in tools.items() if v},
+        "missing": sorted(k for k, v in tools.items() if not v),
+        "browser": os.path.exists(f"{BROWSERS}/.ready") or os.path.isdir(BROWSERS),
+        "place": "sandbox",
+    }
 
 
 # ── Git checkout and kept changes (mode "repo") ────────────────────────────────────────────────────────────────────
@@ -3324,6 +3595,16 @@ def _stage(progress, stage: str) -> None:
 
 
 def run_job(inp: dict, progress=None) -> dict:
+    _JOB_INSTALLS.clear()
+    _TOOL_PATHS.clear()
+    _TOOL_ENV.clear()
+    result = _run_job(inp, progress)
+    if _JOB_INSTALLS and isinstance(result, dict):
+        result["installs"] = list(_JOB_INSTALLS)
+    return result
+
+
+def _run_job(inp: dict, progress=None) -> dict:
     mode = inp.get("mode", "repo")
     timeout = max(10, min(int(inp.get("timeout_seconds") or 120), 540 if mode in ("browser", "video", "blender", "join_video", "showcase") else 300))
     work = tempfile.mkdtemp(prefix="job-")
@@ -3334,6 +3615,12 @@ def run_job(inp: dict, progress=None) -> dict:
             toolchains.append("browser")
         if toolchains:
             setup.append(_install(toolchains))
+        if inp.get("provision") and mode in ("repo", "python", "browser", "inspect"):
+            setup.append(provision_tools(inp["provision"]))
+        if mode == "inspect":
+            started = time.time()
+            return {"exit_code": 0, "timed_out": False, "output": "", "environment": inspect_environment(),
+                    "duration_ms": int((time.time() - started) * 1000), "setup": ", ".join(s for s in setup if s)}
         if mode == "video":
             started = time.time()
             _stage(progress, "setting up")

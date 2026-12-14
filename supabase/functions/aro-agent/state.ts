@@ -53,6 +53,25 @@ export interface AgentState {
   testFailures?: number;
   /** The staged changes whose tests passed (hash), or a test job still running for them. */
   verified?: { hash: string; jobId?: string; passed: boolean };
+  /** Tools chosen with provision_tool (catalogue id and version, at most 4): installed in every sandbox job after. */
+  envTools?: EnvTool[];
+}
+
+export interface EnvTool {
+  id: string;
+  version: string;
+}
+
+export const MAX_ENV_TOOLS = 4;
+
+/** Only ids and versions are kept; the download, checksum and checks always come from the catalogue. */
+function parseEnvTools(v: unknown): EnvTool[] {
+  if (!Array.isArray(v)) return [];
+  return v
+    .filter((t): t is EnvTool => !!t && typeof t.id === 'string' && /^[a-z][a-z0-9-]{0,31}$/.test(t.id) &&
+      typeof t.version === 'string' && /^[0-9A-Za-z.+_-]{1,40}$/.test(t.version))
+    .map((t) => ({ id: t.id, version: t.version }))
+    .slice(0, MAX_ENV_TOOLS);
 }
 
 export interface KeepJob {
@@ -249,6 +268,7 @@ export function parseState(raw: unknown): AgentState | string {
     verified: s.verified && typeof s.verified.hash === 'string'
       ? { hash: s.verified.hash, passed: s.verified.passed === true, ...(typeof s.verified.jobId === 'string' ? { jobId: s.verified.jobId } : {}) }
       : undefined,
+    envTools: parseEnvTools(s.envTools),
   };
 }
 
