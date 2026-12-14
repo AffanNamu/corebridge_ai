@@ -14,12 +14,15 @@
 import type { Db } from '../db.ts';
 import { type Connection, openConnection, saveSealedConnection } from '../integrations/connections.ts';
 import { ProviderError } from '../integrations/errors.ts';
-import { parseMcpServer } from '../mcp.ts';
+import { McpError, parseMcpServer } from '../mcp.ts';
 import {
   type ApiImport, type ApiOp, ApiSpecError, type ApiWay, type AuthOption, fetchDescription, MAX_KEPT_OPS,
 } from './api_spec.ts';
 import { bridgeForService } from '../bridge.ts';
-import { isOpClass } from './classes.ts';
+import { isOpClass, type OpClass, stricter } from './classes.ts';
+import { officialById } from './official/index.ts';
+import { AWS_REGION, awsExternalId, checkRole, ROLE_ARN } from './official/aws.ts';
+import { compileOfficial } from './official/provider.ts';
 import { compileCustom, type CustomCall, type CustomSpec, type CustomVia, parseCustomCalls, SERVICE_NAME, templateById } from './custom.ts';
 import { cleanText } from './firewall.ts';
 import { compileGraphql, introspect, schemaFromFile } from './graphql.ts';
@@ -41,6 +44,8 @@ export interface ApiSource {
   text?: string;
   /** GraphQL: the endpoint ARO calls (and asks for its schema when no file is given). */
   endpoint?: string;
+  /** Official connectors (phase F): the provider, e.g. runpod. */
+  official?: string;
   /** Custom: the calls the user wrote, and where they run. */
   custom?: { calls: CustomCall[]; via: CustomVia; base?: string; service?: string; template?: string };
 }
@@ -60,6 +65,13 @@ export interface ApiAuthInput {
   /** OAuth: the user's own app, for sign-in servers that don't accept ARO's. */
   client_id?: string;
   client_secret?: string;
+}
+
+/** AWS: the role ARO assumes (no AWS key of the user's is kept). */
+interface StoredAws {
+  role_arn: string;
+  region: string;
+  external_id: string;
 }
 
 /** What the connector row keeps about the sign-in: never a secret. */
@@ -91,6 +103,10 @@ function parseCustomSource(raw: any): ApiSource | string {
 export function parseSource(raw: any): ApiSource | string {
   const kind = raw?.kind;
   if (kind === 'custom') return parseCustomSource(raw);
+  if (kind === 'official') {
+    const p = officialById(raw.provider);
+    return p ? { kind, official: p.id } : 'ARO has no official connector for that service.';
+  }
   if (kind !== 'openapi' && kind !== 'graphql') return 'Say whether it is an OpenAPI description or a GraphQL API.';
   const url = typeof raw.url === 'string' && raw.url.trim() ? raw.url.trim() : undefined;
   const text = typeof raw.text === 'string' && raw.text.trim() ? raw.text : undefined;
@@ -144,6 +160,15 @@ function keysOf(auth: ApiAuthInput): { headers: Record<string, string>; query?: 
 
 /** Reads a description and compiles it. `headers`: a sign-in for GraphQL endpoints that want one before showing the schema. */
 export async function importApi(src: ApiSource, net: NetDeps, headers: Record<string, string> = {}): Promise<ApiImport> {
+  if (src.kind === 'official') {
+    const p = officialById(src.official);
+    if (!p) throw invalid('ARO has no official connector for that service.');
+    const ops = await compileOfficial(p);
+    return {
+      way: 'official', title: p.title, version: '', description: p.description, servers: [p.base],
+      auth: p.auth === 'bearer' ? [{ id: 'bearer', type: 'bearer', description: p.keyHelp }] : [], ops, total: ops.length, warnings: [],
+    };
+  }
   if (src.kind === 'custom') {
     const c = src.custom!;
     return {
@@ -229,7 +254,23 @@ async function syncAndReview(db: Db, user: string, id: string, ops: ApiOp[], cho
 
 /** The stored source of an API connection, and its row. */
 async function storedRow(db: Db, user: string, id: string) {
-  return await db.rpc<{ way: ApiWay; source_url: string | null; title: string; spec: { ops: ApiOp[]; auth: StoredAuth; custom?: CustomSpec } } | null>('aro_connector_get', { p_user: user, p_connection: id });
+  return await db.rpc<{ way: ApiWay; source_url: string | null; title: string; spec: { ops: ApiOp[]; auth: StoredAuth; custom?: CustomSpec; official?: { provider: string } } } | null>('aro_connector_get', { p_user: user, p_connection: id });
+}
+
+/** Official connectors: ARO fixes each operation's class, and the user may only make it stricter. */
+export function clampChoices(choices: OpChoice[], ops: { id: string; cls: OpClass }[]): OpChoice[] {
+  return choices.map((c) => {
+    const op = ops.find((o) => o.id === c.op);
+    return op ? { ...c, cls: stricter(c.cls as OpClass, op.cls) } : c;
+  });
+}
+
+/** The same for a stored connection: unchanged unless it is an official connector. */
+export async function clampStored(db: Db, user: string, id: string, choices: OpChoice[]): Promise<OpChoice[]> {
+  const row = await storedRow(db, user, id).catch(() => null);
+  if (row?.way !== 'official') return choices;
+  const p = officialById(row.spec.official?.provider);
+  return clampChoices(choices, p ? p.ops : row.spec.ops);
 }
 
 /** The import again for a stored API (to change its operations): its picked operations are marked. */
@@ -239,6 +280,10 @@ export async function reimportApi(db: Db, env: Env, user: string, id: string, te
   if (!conn || !row) throw new ProviderError('API not found.', { provider: 'api', kind: 'not_found', status: 404 });
   const base = JSON.parse(conn.credential).url as string;
   if (row.way === 'custom') return await customOut(db, env, user, id, row);
+  if (row.way === 'official') {
+    const imp = await importApi({ kind: 'official', official: row.spec.official?.provider }, net);
+    return { ...importOut(imp, env, new Set(row.spec.ops.map((o) => o.id))), official: row.spec.official?.provider };
+  }
   const src: ApiSource = row.way === 'graphql' ? { kind: 'graphql', endpoint: base, ...(text ? { text } : {}) } : { kind: 'openapi', ...(text ? { text } : { url: row.source_url ?? undefined }) };
   if (src.kind === 'openapi' && !src.url && !src.text) throw invalid('This API was added from a file. Upload the file again to change its operations.');
   const config = await serverConfigOf(db, env, user, conn, net).catch(() => null);
@@ -252,7 +297,7 @@ export async function reimportApi(db: Db, env: Env, user: string, id: string, te
  */
 export async function saveApi(
   db: Db, env: Env, user: string,
-  input: { id?: string; name?: unknown; source?: unknown; base_url?: unknown; auth?: unknown; ops?: unknown },
+  input: { id?: string; name?: unknown; source?: unknown; base_url?: unknown; auth?: unknown; ops?: unknown; aws?: unknown },
   choices: OpChoice[], net: NetDeps,
 ): Promise<{ connection: Connection; ops: StoredOp[]; stale: number; signIn?: { url: string; expiresInSeconds: number; signInHost: string } }> {
   let existing: (Connection & { credential: string }) | null = null;
@@ -262,7 +307,9 @@ export async function saveApi(
     row = existing?.kind === 'api' ? await storedRow(db, user, existing.id) : null;
     if (!existing || !row) throw new ProviderError('API not found.', { provider: 'api', kind: 'not_found', status: 404 });
   }
-  const oldCredential = existing ? JSON.parse(existing.credential) as { url: string; headers: Record<string, string>; query?: Record<string, string>; bridge?: string } : null;
+  const oldCredential = existing
+    ? JSON.parse(existing.credential) as { url: string; headers: Record<string, string>; query?: Record<string, string>; bridge?: string; aws?: StoredAws }
+    : null;
   const name = existing ? existing.login : typeof input.name === 'string' ? input.name.trim() : '';
   let baseRaw = existing ? oldCredential!.url : typeof input.base_url === 'string' ? input.base_url.trim().replace(/\/+$/, '') : '';
   const authInput = (input.auth && typeof input.auth === 'object' ? input.auth : (existing ? null : { type: 'none' })) as ApiAuthInput | null;
@@ -278,6 +325,8 @@ export async function saveApi(
     const spec = row.spec.custom;
     if (!spec) throw invalid('This connector has no stored calls. Add it again.');
     src = { kind: 'custom', custom: { calls: spec.calls, via: spec.via, ...(spec.via === 'bridge' ? { service: spec.service } : { base: baseRaw }), template: spec.template } };
+  } else if (row?.way === 'official') {
+    src = { kind: 'official', official: row.spec.official?.provider };
   } else if (row) {
     src = row.way === 'graphql' ? { kind: 'graphql', endpoint: baseRaw } : { kind: 'openapi', url: row.source_url ?? undefined };
     if (src.kind === 'openapi' && !src.url) throw invalid('This API was added from a file. Upload the file again.');
@@ -285,7 +334,33 @@ export async function saveApi(
     throw invalid("Give the API's description.");
   }
   if (src.kind === 'graphql' && baseRaw && src.endpoint!.replace(/\/+$/, '') !== baseRaw.replace(/\/+$/, '')) throw invalid('For GraphQL, the address ARO calls is the endpoint.');
-  if (existing && row && (src.kind === 'custom') !== (row.way === 'custom')) throw invalid("A connector's kind can't change. Add it again.");
+  if (existing && row && ((src.kind === 'custom') !== (row.way === 'custom') || (src.kind === 'official') !== (row.way === 'official'))) {
+    throw invalid("A connector's kind can't change. Add it again.");
+  }
+  const official = src.kind === 'official' ? officialById(src.official) : undefined;
+  if (src.kind === 'official') {
+    if (!official) throw invalid('ARO has no official connector for that service.');
+    if (existing && row?.spec.official?.provider !== official.id) throw invalid("A connector's kind can't change. Add it again.");
+    // Official connectors always call the provider's own address, with a key.
+    baseRaw = official.base;
+    if (official.auth === 'bearer' && authInput && authInput.type !== 'bearer') throw invalid(`Enter your ${official.title} API key.`);
+  }
+  // AWS: no key, a role in the user's account that trusts ARO with their External ID. Checked before saving.
+  let aws: StoredAws | undefined;
+  if (official?.auth === 'aws_role') {
+    const a = (input.aws && typeof input.aws === 'object' ? input.aws : {}) as Record<string, unknown>;
+    const roleArn = typeof a.role_arn === 'string' ? a.role_arn.trim() : (oldCredential?.aws?.role_arn ?? '');
+    const region = typeof a.region === 'string' ? a.region.trim() : (oldCredential?.aws?.region ?? 'us-east-1');
+    if (!ROLE_ARN.test(roleArn)) throw invalid("Paste the role's ARN, like arn:aws:iam::123456789012:role/aro-ai.");
+    if (!AWS_REGION.test(region)) throw invalid('Pick an AWS region, like eu-west-1.');
+    aws = { role_arn: roleArn, region, external_id: await awsExternalId(env, user) };
+    try {
+      await checkRole(env, { roleArn, region, externalId: aws.external_id }, net);
+    } catch (err) {
+      if (err instanceof McpError && /isn't set up/.test(err.message)) throw new ProviderError(err.message, { provider: 'api', kind: 'unavailable', status: 503 });
+      throw invalid(err instanceof Error ? err.message : "ARO couldn't use the role.");
+    }
+  }
   const custom = src.kind === 'custom' ? src.custom! : null;
   const viaBridge = custom?.via === 'bridge';
   if (custom) {
@@ -300,7 +375,7 @@ export async function saveApi(
     throw invalid('On your computer, ARO Bridge keeps the key: add it with --key-header when you add the service there.');
   }
 
-  const keys = viaBridge ? { headers: {} as Record<string, string>, query: undefined } : authInput ? keysOf(authInput) : { headers: oldCredential!.headers ?? {}, query: oldCredential!.query };
+  const keys = viaBridge || aws ? { headers: {} as Record<string, string>, query: undefined } : authInput ? keysOf(authInput) : { headers: oldCredential!.headers ?? {}, query: oldCredential!.query };
   const config = viaBridge
     ? { name, url: baseRaw, headers: {} }
     : parseMcpServer({ name, url: src.kind === 'graphql' ? src.endpoint : baseRaw, headers: keys.headers });
@@ -314,6 +389,7 @@ export async function saveApi(
   }
 
   // Only the operations the user ticked, in the version they saw.
+  if (official) choices = clampChoices(choices, official.ops);
   const wanted = choices.filter((c) => c.enabled);
   if (!wanted.length) throw invalid('Pick at least one operation.');
   if (wanted.length > MAX_KEPT_OPS) throw invalid(`Pick at most ${MAX_KEPT_OPS} operations.`);
@@ -326,7 +402,7 @@ export async function saveApi(
   }
   if (!kept.length) throw invalid('The description changed while you were choosing. Load it again.', 409);
 
-  const auth = viaBridge ? { id: 'none', type: 'none' as const } : authInput ? storedAuth(authInput, imp) : row!.spec.auth;
+  const auth = viaBridge || aws ? { id: aws ? 'aws_role' : 'none', type: 'none' as const } : authInput ? storedAuth(authInput, imp) : row!.spec.auth;
   const app = authInput ? appOf(authInput) : undefined;
   const provider = 'api' as const;
   const accountId = await accountIdOf(base);
@@ -334,15 +410,15 @@ export async function saveApi(
   const keepOAuth = !authInput && existing?.auth === 'oauth';
   const credential = keepOAuth
     ? existing!.credential
-    : JSON.stringify({ url: base, headers: keys.headers, ...(keys.query ? { query: keys.query } : {}), ...(app ? { app } : {}), ...(viaBridge ? { bridge: custom!.service } : {}) });
+    : JSON.stringify({ url: base, headers: keys.headers, ...(keys.query ? { query: keys.query } : {}), ...(app ? { app } : {}), ...(viaBridge ? { bridge: custom!.service } : {}), ...(aws ? { aws } : {}) });
   const connection = await saveSealedConnection(db, env, user, {
     provider, kind: 'api', host: new URL(base).hostname, auth: auth.type === 'oauth2' ? 'oauth' : auth.type === 'none' ? 'none' : 'header',
     login: name, accountId, scopes: auth.type === 'oauth2' ? (auth.oauth?.scopes ?? []).map((x) => x.name).slice(0, 20) : [], credential,
   });
   const saved = await db.rpc<boolean>('aro_connector_put', {
     p_user: user, p_connection: connection.id, p_way: imp.way,
-    p_source: src.kind === 'custom' ? null : src.kind === 'openapi' ? (src.url ?? null) : (src.text ? null : src.endpoint),
-    p_title: imp.title, p_spec: { ops: kept, auth, ...(custom ? { custom: customSpec(custom) } : {}) },
+    p_source: src.kind === 'custom' || src.kind === 'official' ? null : src.kind === 'openapi' ? (src.url ?? null) : (src.text ? null : src.endpoint),
+    p_title: imp.title, p_spec: { ops: kept, auth, ...(custom ? { custom: customSpec(custom) } : {}), ...(official ? { official: { provider: official.id } } : {}) },
   });
   if (!saved) throw invalid("Couldn't save the API.");
   const keptChoices = choices.filter((c) => kept.some((o) => o.id === c.op && o.hash === c.def_hash));
@@ -382,6 +458,16 @@ export async function refreshApi(db: Db, env: Env, user: string, conn: Connectio
       : !b.online ? `${b.name} is offline. Start aro-bridge on it.` : undefined;
     await db.rpc('aro_connection_checked', { p_user: user, p_id: conn.id, p_error: error ?? null }).catch(() => {});
     return { connection: plain, ops: await listOps(db, user, conn.id), ...(error ? { error } : {}) };
+  }
+  if (row.way === 'official') {
+    // The operations are ARO's own: take this version of each one the user picked.
+    const p = officialById(row.spec.official?.provider);
+    const code = p ? await compileOfficial(p) : [];
+    const next = row.spec.ops.map((old) => code.find((o) => o.id === old.id)).filter((o): o is ApiOp => !!o);
+    await db.rpc('aro_connector_put', { p_user: user, p_connection: conn.id, p_way: 'official', p_source: null, p_title: row.title, p_spec: { ...row.spec, ops: next } });
+    const out = await syncAndReview(db, user, conn.id, next, []);
+    await db.rpc('aro_connection_checked', { p_user: user, p_id: conn.id, p_error: null }).catch(() => {});
+    return { connection: plain, ops: out.ops };
   }
   if (!row.source_url) return { connection: plain, ops: await listOps(db, user, conn.id) };
   const config = await serverConfigOf(db, env, user, conn, net).catch(() => null);

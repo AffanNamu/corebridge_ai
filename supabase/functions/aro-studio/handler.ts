@@ -313,12 +313,17 @@ async function runStudioInner(
       tainted: online && [...readFrom].some((s) => s !== tool.server),
     });
   };
-  const confirmFrame = (call: ToolCall, tool: McpTool, summary?: string) => ({
-    type: 'confirm', id: call.id, tool: tool.remoteName, server: tool.server, cls: tool.cls,
-    always: mayAllowForChat(tool.cls) && tool.exact !== false,
-    summary: summary ?? `${tool.server} wants to run ${tool.remoteName}`,
-    details: [classLine(tool.cls, tool.server), ...(tool.reason && tool.cls !== 'write' ? [tool.reason] : []), ...argsPreview(call.args)],
-  });
+  const confirmFrame = async (call: ToolCall, tool: McpTool, summary?: string) => {
+    // A call that costs money shows its price and how today's spending limit stands (phase F).
+    const cost = run.bridge?.get(call.name) ? [] : await run.mcp?.price(call.name, call.args).catch(() => [] as string[]) ?? [];
+    return {
+      type: 'confirm', id: call.id, tool: tool.remoteName, server: tool.server, cls: tool.cls,
+      always: mayAllowForChat(tool.cls) && tool.exact !== false,
+      summary: summary ?? `${tool.server} wants to run ${tool.remoteName}`,
+      details: [classLine(tool.cls, tool.server), ...cost, ...(tool.reason && tool.cls !== 'write' ? [tool.reason] : []), ...argsPreview(call.args)],
+      ...(cost.length ? { cost } : {}),
+    };
+  };
 
   const execute = async (call: ToolCall): Promise<ToolResult> => {
     const tool = find(call.name);
@@ -378,7 +383,7 @@ async function runStudioInner(
       const tool = find(call.name);
       if (tool && verdict(tool) !== 'allow') {
         state.run = { phase: 'awaiting_confirmation', calls: calls.slice(i), done };
-        send(confirmFrame(call, tool));
+        send(await confirmFrame(call, tool));
         return 'awaiting_confirmation';
       }
       done.push(await execute(call));
@@ -394,7 +399,7 @@ async function runStudioInner(
       const waiting = state.run.calls[0];
       const tool = find(waiting.name);
       send(tool
-        ? confirmFrame(waiting, tool, 'Still waiting for your approval')
+        ? await confirmFrame(waiting, tool, 'Still waiting for your approval')
         : { type: 'confirm', id: waiting.id, tool: waiting.name, server: null, summary: 'Still waiting for your approval', details: argsPreview(waiting.args), cls: 'write', always: false });
       return 'awaiting_confirmation';
     }

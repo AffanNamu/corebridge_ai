@@ -63,6 +63,18 @@
 //                                                and (via bridge) whether a computer offers the service
 //   api_add { name, source: { kind: 'custom', … }, auth?, ops }  saves a custom connector; via bridge, no key here
 //
+// Official connectors and money (phase F):
+//   official                                   → { official: [{ id, title, description, auth, key_help, ops }] }
+//   api_import { source: { kind: 'official', provider } } → the operations ARO defines, with their fixed classes
+//   api_add { name, source: { kind: 'official', provider }, auth: { type: 'bearer', value }, ops }  saves it; a class
+//                                                can only be made stricter than ARO's
+//   aws_setup                                  → { external_id, principal, trust_policy, read_policy, write_policy, steps }
+//                                                503 until ARO's AWS principal is set up
+//   api_add { name, source: { kind: 'official', provider: 'aws' }, aws: { role_arn, region }, ops }  connects AWS by
+//                                                role; ARO assumes it once to check it before saving
+//   spend_get                                  → { cap, spent_today, day, entries }  today's spending through ARO
+//   spend_set { daily_usd: number | null }     → the same; a daily cap for financial calls (null removes it)
+//
 // GET (opened by sign-in servers and browsers):
 //   /aro-connect/mcp/callback?code&state[&iss]  finishes a tool server sign-in (plain text page)
 //   /aro-connect/oauth/client                  ARO's OAuth client metadata document (its client_id is this address)
@@ -76,7 +88,12 @@ import {
 } from '../_shared/connect/mcp_store.ts';
 import { McpAuthError, McpError, parseMcpServer, serverSecrets } from '../_shared/mcp.ts';
 import { clientDocument, finishSignIn, revokeSignIn, SignInEnded, startSignIn } from '../_shared/connect/mcp_oauth.ts';
-import { apiSignIn, customImport, importApi, importOut, listApiInfo, parseSource, refreshApi, reimportApi, saveApi } from '../_shared/connect/api_store.ts';
+import {
+  apiSignIn, clampStored, customImport, importApi, importOut, listApiInfo, parseSource, refreshApi, reimportApi, saveApi,
+} from '../_shared/connect/api_store.ts';
+import { officialList } from '../_shared/connect/official/index.ts';
+import { awsSetup } from '../_shared/connect/official/aws.ts';
+import { parseCap, SpendGuard } from '../_shared/connect/spend.ts';
 import { bridgeCommand, TEMPLATES } from '../_shared/connect/custom.ts';
 import { catalogEntry, CATALOG } from '../_shared/connect/catalog.ts';
 import {
@@ -247,6 +264,7 @@ export async function handleRequest(req: Request, deps: ConnectDeps): Promise<Re
         const src = parseSource(body.source);
         if (typeof src === 'string') return errorResponse(src, 400);
         if (src.kind === 'custom') return jsonResponse(await customImport(db, uid, src, env));
+        if (src.kind === 'official') return jsonResponse({ ...importOut(await importApi(src, net), env), official: src.official });
         // A GraphQL endpoint may want the sign-in before it shows its schema: only a token or key header is used here.
         const headers: Record<string, string> = {};
         const a = body.auth;
@@ -263,11 +281,31 @@ export async function handleRequest(req: Request, deps: ConnectDeps): Promise<Re
         if (typeof choices === 'string') return errorResponse(choices, 400);
         const a = body.auth ?? {};
         secrets = [a.value, a.password, a.client_secret].filter((v): v is string => typeof v === 'string' && v.length >= 4);
-        const out = await saveApi(db, env, uid, { id: body.id, name: body.name, source: body.source, base_url: body.base_url, auth: body.auth, ops: body.ops }, choices, net);
+        const out = await saveApi(db, env, uid, { id: body.id, name: body.name, source: body.source, base_url: body.base_url, auth: body.auth, ops: body.ops, aws: body.aws }, choices, net);
         await audit(body.id ? 'connection.api_changed' : 'connection.api_added', `api:${out.connection.host}`, {
           ops: out.ops.length, auth: out.connection.auth, way: body.source?.kind ?? null,
         });
         return jsonResponse(out);
+      }
+
+      case 'official':
+        return jsonResponse({ official: officialList() });
+
+      case 'aws_setup': {
+        const setup = await awsSetup(env, uid);
+        if (!setup) return errorResponse("ARO isn't set up for AWS yet: its AWS principal is missing.", 503);
+        return jsonResponse(setup);
+      }
+
+      case 'spend_get':
+        return jsonResponse(await new SpendGuard(db, uid).status());
+
+      case 'spend_set': {
+        const cap = parseCap(body.daily_usd ?? null);
+        if (typeof cap === 'string') return errorResponse(cap, 400);
+        await db.rpc('aro_spend_limit_set', { p_user: uid, p_daily: cap });
+        await audit('spend.limit_set', 'spend', { daily_usd: cap });
+        return jsonResponse(await new SpendGuard(db, uid).status());
       }
 
       case 'templates':
@@ -286,7 +324,7 @@ export async function handleRequest(req: Request, deps: ConnectDeps): Promise<Re
         if (!isConnectionId(body.id)) return errorResponse('Invalid id.', 400);
         const choices = parseChoices(body.ops);
         if (typeof choices === 'string') return errorResponse(choices, 400);
-        return jsonResponse(await reviewOps(db, uid, body.id, choices));
+        return jsonResponse(await reviewOps(db, uid, body.id, await clampStored(db, uid, body.id, choices)));
       }
 
       case 'connect': {

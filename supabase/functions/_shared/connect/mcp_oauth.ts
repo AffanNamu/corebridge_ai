@@ -268,6 +268,8 @@ interface StoredCredential {
   app?: AppClient;
   /** Custom connectors via ARO Bridge: the local service's name (the computer keeps its address and key). */
   bridge?: string;
+  /** AWS (phase F): the role ARO assumes. No AWS key of the user's is kept. */
+  aws?: { role_arn?: unknown; region?: unknown; external_id?: unknown };
 }
 
 function parseStored(credential: string): StoredCredential | null {
@@ -303,7 +305,12 @@ export async function serverConfigOf(
   if (!c.oauth) {
     if (conn.kind === 'api' && conn.auth === 'oauth') return null; // not signed in yet
     const parsed = parseMcpServer({ name: conn.login, url: c.url, headers: c.headers });
-    return typeof parsed === 'string' ? null : { ...parsed, ...extras, id: conn.id };
+    if (typeof parsed === 'string') return null;
+    // AWS (phase F): no key, only the role ARO assumes for each request.
+    const a = c.aws;
+    const aws = conn.kind === 'api' && a && typeof a.role_arn === 'string' && typeof a.region === 'string' && typeof a.external_id === 'string'
+      ? { aws: { roleArn: a.role_arn, region: a.region, externalId: a.external_id } } : {};
+    return { ...parsed, ...extras, ...aws, id: conn.id };
   }
   const s = c.oauth;
   const ready = (access: string): McpServerConfig | null => {

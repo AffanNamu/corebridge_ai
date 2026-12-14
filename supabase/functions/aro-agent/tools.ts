@@ -522,6 +522,12 @@ export class ToolRunner {
     });
   }
 
+  /** A connected tool's price and how today's spending limit stands, for its approval card (phase F). */
+  async priceLines(call: ToolCall): Promise<string[]> {
+    if (!isMcpToolName(call.name) || !this.mcp?.get(call.name)) return [];
+    return await this.mcp.price(call.name, call.args).catch(() => []);
+  }
+
   private async dispatch(call: ToolCall): Promise<string> {
     const args = call.args;
     if (call.name === FIND_TOOLS.name && this.mcp?.searchable) return this.mcp.findTools(args);

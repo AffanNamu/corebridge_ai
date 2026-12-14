@@ -8,7 +8,7 @@ import { canonicalJson } from './firewall.ts';
 import { guardedFetch, type NetDeps, NetError } from './net.ts';
 
 /** Where the operations came from: a description, a GraphQL schema, or calls the user wrote (phase E). */
-export type ApiWay = 'openapi' | 'graphql' | 'custom';
+export type ApiWay = 'openapi' | 'graphql' | 'custom' | 'official';
 export type HttpMethod = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE' | 'HEAD';
 
 /** One parameter of an operation: the key the model uses, and where it goes in the request. */

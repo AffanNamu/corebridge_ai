@@ -12,6 +12,7 @@ import { isOpClass, type OpClass } from './classes.ts';
 import type { NetDeps } from './net.ts';
 import { serverConfigOf } from './mcp_oauth.ts';
 import { apiClientFactoryFor } from './api_client.ts';
+import { SpendGuard } from './spend.ts';
 import type { ApiOp, ApiWay } from './api_spec.ts';
 
 export const MAX_MCP_CONNECTIONS = 10;
@@ -103,9 +104,10 @@ export async function listToolConnections(db: Db, user: string): Promise<Connect
 }
 
 /** A web API's stored operations. */
-export async function apiOpsOf(db: Db, user: string, id: string): Promise<{ way: ApiWay; ops: ApiOp[] } | null> {
-  const row = await db.rpc<{ way: ApiWay; spec: { ops?: ApiOp[] } } | null>('aro_connector_get', { p_user: user, p_connection: id });
-  return row && Array.isArray(row.spec?.ops) ? { way: row.way, ops: row.spec.ops } : null;
+export async function apiOpsOf(db: Db, user: string, id: string): Promise<{ way: ApiWay; ops: ApiOp[]; official?: string } | null> {
+  const row = await db.rpc<{ way: ApiWay; spec: { ops?: ApiOp[]; official?: { provider?: string } } } | null>('aro_connector_get', { p_user: user, p_connection: id });
+  if (!row || !Array.isArray(row.spec?.ops)) return null;
+  return { way: row.way, ops: row.spec.ops, ...(row.way === 'official' && row.spec.official?.provider ? { official: row.spec.official.provider } : {}) };
 }
 
 /**
@@ -279,9 +281,11 @@ export async function loadMcp(opts: {
   }
   if (!stored.length && !legacy.length && !moveFailed.length) return undefined;
   const reg = stored.length || legacy.length
-    ? await McpRegistry.connect([...stored, ...legacy], net, { pin: db ? pinWith(db, user) : undefined, client: apiClientFactoryFor(db ? { db, user } : undefined) })
+    ? await McpRegistry.connect([...stored, ...legacy], net, { pin: db ? pinWith(db, user) : undefined, client: apiClientFactoryFor(db ? { db, user } : undefined, env) })
     : new McpRegistry();
   reg.report.push(...moveFailed);
+  // Money controls: financial calls are priced, capped per day and recorded.
+  if (db) reg.spend = new SpendGuard(db, user);
   if (db) await recordHealth(db, user, reg.report, new Set(stored.filter((s) => s.oauth && s.id).map((s) => s.id!)));
   return reg;
 }

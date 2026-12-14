@@ -24,6 +24,7 @@ import { guardedFetch, NetError, type NetDeps, urlProblem } from './connect/net.
 import { type Challenge, parseChallenge } from './connect/oauth.ts';
 import { redact } from './integrations/errors.ts';
 import type { ApiOp, ApiWay } from './connect/api_spec.ts';
+import { type Quote, type SpendGuard, SpendRefused, usd } from './connect/spend.ts';
 
 export const MCP_PROTOCOL_VERSION = '2025-11-25';
 export const LEGACY_VERSIONS = ['2025-11-25', '2025-06-18', '2025-03-26'];
@@ -80,7 +81,7 @@ export interface McpServerConfig {
   /** Signed in with OAuth (the Authorization header holds a token ARO refreshes). */
   oauth?: boolean;
   /** A web API (OpenAPI or GraphQL, phase D) instead of an MCP server: the operations the user picked. */
-  api?: { way: ApiWay; ops: ApiOp[] };
+  api?: { way: ApiWay; ops: ApiOp[]; official?: string };
   /** Web APIs only: a key sent in the query string (name → value). */
   query?: Record<string, string>;
   /**
@@ -88,6 +89,8 @@ export interface McpServerConfig {
    * address and the key stay on the computer; `url` is then only a label (bridge://name) and is never fetched.
    */
   bridge?: string;
+  /** AWS official connector (phase F): the role ARO assumes, its default region, and the user's External ID. */
+  aws?: { roleArn: string; region: string; externalId: string };
 }
 
 /** A tool as a server described it, after the firewall. */
@@ -492,6 +495,8 @@ export interface ToolClient {
   initialize(): Promise<void>;
   listTools(): Promise<DiscoveredTool[]>;
   callTool(remoteName: string, args: Record<string, unknown>, outputSchema?: JsonSchema): Promise<string>;
+  /** What a call is expected to cost (official connectors, phase F). Absent or null: ARO can't tell. */
+  quote?(remoteName: string, args: Record<string, unknown>): Promise<Quote | null>;
 }
 
 /** Makes the client for a connection; MCP when it returns nothing. */
@@ -520,6 +525,8 @@ export class McpRegistry {
   readonly report: ServerReport[] = [];
   /** With more than MAX_TOOLS tools: the ones found (or used) so far, offered next to find_tools, newest last. */
   private readonly active: string[] = [];
+  /** The user's money controls (phase F): set when there is a database. Financial calls are priced and capped. */
+  spend?: SpendGuard;
 
   static async connect(configs: McpServerConfig[], net: NetDeps | typeof fetch = {}, opts: { pin?: PinFn; client?: ClientFactory } = {}): Promise<McpRegistry> {
     const reg = new McpRegistry();
@@ -637,7 +644,46 @@ export class McpRegistry {
     if (!tool) throw new McpError(`Unknown tool "${name}".`);
     const problems = this.check(name, args);
     if (problems.length) throw new McpError(`Invalid arguments for ${name}, so it was not run:\n- ${problems.join('\n- ')}`);
-    return await this.clients.get(tool.server)!.callTool(tool.remoteName, args, tool.outputSchema);
+    const client = this.clients.get(tool.server)!;
+    if (tool.cls !== 'financial' || !this.spend) return await client.callTool(tool.remoteName, args, tool.outputSchema);
+    // A call that costs money: priced, reserved against today's cap, sent once. A failure releases the reservation.
+    const quote = await this.quote(name, args);
+    let entry: string;
+    try {
+      entry = await this.spend.reserve(tool.connectionId, `${tool.server}:${tool.remoteName}`, quote);
+    } catch (err) {
+      if (err instanceof SpendRefused) throw new McpError(err.message);
+      throw new McpError("Not run: ARO couldn't check your spending limit.");
+    }
+    try {
+      const out = await client.callTool(tool.remoteName, args, tool.outputSchema);
+      await this.spend.finish(entry, true);
+      return out;
+    } catch (err) {
+      await this.spend.finish(entry, false);
+      throw err;
+    }
+  }
+
+  /** What a call is expected to cost, from its connector; null when ARO can't tell. */
+  async quote(name: string, args: Record<string, unknown>): Promise<Quote | null> {
+    const tool = this.get(name);
+    const client = tool && this.clients.get(tool.server);
+    if (!tool || !client?.quote) return null;
+    try {
+      return await client.quote(tool.remoteName, args);
+    } catch (err) {
+      return { usd: null, label: err instanceof McpError ? err.message.slice(0, 200) : "The price couldn't be read." };
+    }
+  }
+
+  /** The approval card's lines about money, for a financial tool; empty for any other. */
+  async price(name: string, args: Record<string, unknown>): Promise<string[]> {
+    const tool = this.get(name);
+    if (!tool || tool.cls !== 'financial') return [];
+    const quote = await this.quote(name, args);
+    if (this.spend) return await this.spend.lines(quote);
+    return [quote?.usd != null ? `Cost: about ${usd(quote.usd)}${quote.label ? ` (${quote.label})` : ''}.` : "Cost: ARO can't tell what this costs."];
   }
 }
 

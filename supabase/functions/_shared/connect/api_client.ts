@@ -16,6 +16,10 @@ import { type ApiOp, readLimited } from './api_spec.ts';
 import { cleanText, stripInvisible, toolName } from './firewall.ts';
 import { guardedFetch, type NetDeps, NetError } from './net.ts';
 import { parseChallenge } from './oauth.ts';
+import { officialById } from './official/index.ts';
+import { OfficialClient } from './official/provider.ts';
+
+type Env = (name: string) => string | undefined;
 
 const TIMEOUT_MS = 20_000;
 const MAX_RESPONSE_BYTES = 2_000_000;
@@ -212,9 +216,20 @@ export class ApiClient implements ToolClient {
   }
 }
 
+/** An official connector's client (phase F), when the provider is still offered. */
+function officialClient(config: McpServerConfig, net: NetDeps, env?: Env): ToolClient | undefined {
+  if (config.api?.way !== 'official') return undefined;
+  const p = officialById(config.api.official);
+  if (!p) {
+    const gone = async () => { throw new McpError(`${config.name} is no longer offered.`); };
+    return { initialize: gone, listTools: gone, callTool: gone };
+  }
+  return new OfficialClient(config, p, net, undefined, env);
+}
+
 /** The client for a connection: a web API when it has stored operations; otherwise none (the registry uses MCP). */
-export const apiClientFactory = (config: McpServerConfig, net: NetDeps) => config.api ? new ApiClient(config, net) : undefined;
+export const apiClientFactory = (config: McpServerConfig, net: NetDeps) => officialClient(config, net) ?? (config.api ? new ApiClient(config, net) : undefined);
 
 /** The same, able to reach custom connectors that run through the user's ARO Bridge. */
-export const apiClientFactoryFor = (route?: BridgeRoute) => (config: McpServerConfig, net: NetDeps) =>
-  config.api ? new ApiClient(config, net, route) : undefined;
+export const apiClientFactoryFor = (route?: BridgeRoute, env?: Env) => (config: McpServerConfig, net: NetDeps) =>
+  officialClient(config, net, env) ?? (config.api ? new ApiClient(config, net, route) : undefined);

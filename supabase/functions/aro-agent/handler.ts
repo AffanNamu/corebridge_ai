@@ -1028,6 +1028,11 @@ export async function runAgent(
           const blocked = gate && !state.ci ? await runner.precheck(call).catch((e) => (e instanceof Error ? e.message : 'not possible now')) : null;
           // What the check found (a test run, a diff against what is live) goes on the approval card.
           if (gate && !blocked) gate = runner.needsConfirmation(call) ?? gate;
+          // A call that costs money: its price goes on the card, under the class line.
+          if (gate && !blocked) {
+            const cost = await runner.priceLines(call);
+            if (cost.length) gate = { ...gate, details: [gate.details[0], ...cost, ...gate.details.slice(1)] };
+          }
           if (blocked) {
             send({ type: 'tool', id: call.id, name: call.name, input: summarizeArgs(call), detail: argsDetail(call) });
             report({ id: call.id, name: call.name, isError: true, content: blocked });
