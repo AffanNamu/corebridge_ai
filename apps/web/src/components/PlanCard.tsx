@@ -4,13 +4,17 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { ACTIVE, callFn, type Job, type Plan, TERMINAL } from '@/lib/api';
 import { browserCountry } from '@/lib/model3d';
 import { ChatResult } from './ChatResult';
+import { ImagePlanView, isImagePlan } from './ImagePlan';
 import { JobStateGlyph } from './Icons';
 import { Lock, Sparkles } from 'lucide-react';
 import { useTermsGate } from './TermsDialog';
 
 
-/** A plan ARO proposed (an ```aro-plan block): approve it, watch it run; finished results show here with Download. */
-export function PlanCard({ planId, onOpenAsset, onAnswerInChat }: { planId: string; onOpenAsset?: (assetId: string) => void; onAnswerInChat?: () => void }) {
+/** A plan ARO proposed (an ```aro-plan block): approve it, watch it run; finished results show here with Download.
+ *  In chat (`inChat`), an image plan shows only the pictures: a placeholder while each is made, then the picture. */
+export function PlanCard({ planId, onOpenAsset, onAnswerInChat, inChat = false, kind }: {
+  planId: string; onOpenAsset?: (assetId: string) => void; onAnswerInChat?: () => void; inChat?: boolean; kind?: string;
+}) {
   const [plan, setPlan] = useState<Plan | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -46,6 +50,10 @@ export function PlanCard({ planId, onOpenAsset, onAnswerInChat }: { planId: stri
     }
   };
 
+  const pictures = inChat && (plan ? isImagePlan(plan) : kind === 'image' && !error);
+  if (pictures) {
+    return <>{dialog}<ImagePlanView plan={plan} busy={busy} onApprove={() => act('plan_approve')} onCancel={() => act('plan_cancel')} onOpenAsset={onOpenAsset} /></>;
+  }
   if (!plan) {
     return <div className="card my-2 p-4 text-sm text-text-secondary">{error ? `Couldn't load the plan: ${error}` : 'Loading the plan…'}</div>;
   }

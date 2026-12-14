@@ -8,15 +8,23 @@ import '../../core/theme/app_theme.dart';
 import '../../domain/entities/aro_job.dart';
 import 'asset_widgets.dart';
 import 'chat_result.dart';
+import 'image_plan.dart';
 import 'terms_sheet.dart';
 
 /// A plan ARO proposed in chat (an ```aro-plan block): approve it, watch it run, open the result.
+/// In chat ([inChat]), an image plan shows only the pictures: a placeholder while each is made, then the picture.
 class PlanCard extends ConsumerStatefulWidget {
   final String planId;
 
   /// Cancels the plan and answers the request in chat instead (null: not offered).
   final VoidCallback? onAnswerInChat;
-  const PlanCard({super.key, required this.planId, this.onAnswerInChat});
+
+  /// Shown in a chat message (not in a Studio).
+  final bool inChat;
+
+  /// What the plan block says it is ('image'), so the placeholder shows before the plan loads.
+  final String? kind;
+  const PlanCard({super.key, required this.planId, this.onAnswerInChat, this.inChat = false, this.kind});
 
   @override
   ConsumerState<PlanCard> createState() => _PlanCardState();
@@ -91,6 +99,16 @@ class _PlanCardState extends ConsumerState<PlanCard> {
   @override
   Widget build(BuildContext context) {
     final plan = _plan;
+    final jobs = ref.read(jobsClientProvider);
+    if (widget.inChat && (plan == null ? widget.kind == 'image' && _error == null : isImagePlan(plan))) {
+      return ImagePlanView(
+        plan: plan,
+        busy: _busy,
+        onApprove: plan == null ? null : () => _act(() => jobs.approvePlan(plan.id)),
+        onCancel: plan == null ? null : () => _act(() => jobs.cancelPlan(plan.id)),
+        shotBuilder: (job) => ImageShot(key: ValueKey('shot-${job.assetId}'), assetId: job.assetId!),
+      );
+    }
     if (plan == null) {
       return _Frame(
         child: _error == null
@@ -101,7 +119,6 @@ class _PlanCardState extends ConsumerState<PlanCard> {
               ]),
       );
     }
-    final jobs = ref.read(jobsClientProvider);
     return PlanCardView(
       plan: plan,
       busy: _busy,

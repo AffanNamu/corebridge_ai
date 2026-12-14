@@ -142,12 +142,12 @@ async function readConnectedTools(
 }
 
 /** A short orchestrator answer as the chat stream the app expects (optionally with a plan card). */
-function orchestratorStream(text: string, meta: Record<string, unknown>, plan?: { id: string }): Response {
+function orchestratorStream(text: string, meta: Record<string, unknown>, plan?: { id: string }, kind?: 'image'): Response {
   const stream = new ReadableStream<Uint8Array>({
     start(controller) {
       controller.enqueue(sseFrame({ meta: { servedBy: 'aro', model: 'orchestrator', ...meta } }));
       if (plan) controller.enqueue(sseFrame({ plan }));
-      controller.enqueue(sseFrame({ delta: plan ? text + planBlock(plan.id) : text }));
+      controller.enqueue(sseFrame({ delta: plan ? text + planBlock(plan.id, kind) : text }));
       controller.enqueue(SSE_DONE);
       controller.close();
     },
@@ -310,7 +310,8 @@ export async function handleRequest(req: Request, deps: RouterDeps): Promise<Res
       return orchestratorStream(proposal.intro, { ...meta, plan: created.plan.id }, created.plan);
     }
 
-    // ARO Image: "draw…", "make a logo…", or a photo with "remove the background" becomes a plan to approve.
+    // ARO Image: "draw…", "make a logo…", or a photo with "remove the background" starts a plan at once (the price is in
+    // the reply); chat shows only a placeholder and then the picture.
     const photos = last && Array.isArray(last.content) ? last.content.filter((p) => p.type === 'image') : [];
     const picture = last && imageEnabled(env) ? proposeImage(textOf(last.content), photos.length) : null;
     if (picture) {
@@ -340,10 +341,10 @@ export async function handleRequest(req: Request, deps: RouterDeps): Promise<Res
           title: picture.title, summary: picture.summary, notes: picture.notes, jobs,
           conversation_id: typeof body.conversationId === 'string' ? body.conversationId.slice(0, 128) : null,
         },
-        p_approve: false,
+        p_approve: picture.autoStart === true,
       }).catch((e) => (console.warn('plan creation failed', e), null));
-      if (!created?.plan) return orchestratorStream(created?.error ?? 'I could not prepare the image plan just now. Try again in a moment.', meta);
-      return orchestratorStream(picture.intro, { ...meta, plan: created.plan.id }, created.plan);
+      if (!created?.plan) return orchestratorStream(created?.error ?? 'I could not start the image just now. Try again in a moment.', meta);
+      return orchestratorStream(picture.intro, { ...meta, plan: created.plan.id }, created.plan, 'image');
     }
   }
 

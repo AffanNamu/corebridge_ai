@@ -340,14 +340,17 @@ Deno.test('orchestrator: image requests, edits, counts and shapes', () => {
   assertEquals(shapeFromText('a poster'), 'portrait');
 });
 
-Deno.test('orchestrator: proposeImage makes one job per image, waits for approval, refuses clear abuse for free', () => {
+Deno.test('orchestrator: proposeImage makes one job per image, starts at once with the price in the reply, refuses clear abuse for free', () => {
   const p = proposeImage('generate 3 poster ideas for a jazz night', 0);
   assert(p && 'jobs' in p);
   assertEquals(p.jobs.length, 3);
   assertEquals(p.jobs.map((j) => j.engine), ['image.generate', 'image.generate', 'image.generate']);
   assertEquals(p.jobs[0].input.shape, 'portrait');
-  assertEquals(p.autoStart, undefined, 'paid: approval first');
-  assertStringIncludes(p.intro, '30 credits');
+  assertEquals(p.autoStart, true, 'chat shows only the picture, so it starts at once');
+  assertStringIncludes(p.intro, 'making 3 images now (30 credits)');
+  const many = proposeImage('make 9 logo designs for my bakery', 0);
+  assert(many && 'jobs' in many);
+  assertStringIncludes(many.intro, 'up to 4 at a time');
   const edit = proposeImage('remove the background', 2);
   assert(edit && 'jobs' in edit);
   assertEquals(edit.needsPhoto, true);
@@ -358,7 +361,7 @@ Deno.test('orchestrator: proposeImage makes one job per image, waits for approva
   assertEquals(proposePlan('make a video about lions in the savanna') !== null, true, 'videos still go to ARO Video');
 });
 
-Deno.test({ name: 'chat: "draw…" proposes an image plan (not started); a photo edit stores the photo; off when not configured', ...pg, fn: async () => {
+Deno.test({ name: 'chat: "draw…" starts an image plan tagged as an image; a photo edit stores the photo; off when not configured', ...pg, fn: async () => {
   const db = await testDb();
   const log: string[] = [];
   const { storage } = world({ log });
@@ -378,12 +381,19 @@ Deno.test({ name: 'chat: "draw…" proposes an image plan (not started); a photo
     });
   const on = (k: string) => (k === 'ARO_IMAGE_ENDPOINT_ID' ? 'epimg123' : undefined);
 
+  const broke = await send('Draw two versions of a lion at sunset, wide', false, on);
+  assert(!broke.frames.some((f) => f.plan), 'no plan without the credits');
+  assertStringIncludes(broke.answer, 'do not have enough');
+  await db.rpc('aro_add_credits', { p_user: 'u1', p_amount: 100, p_reason: 'test' });
+
   const out = await send('Draw two versions of a lion at sunset, wide', false, on);
   const planId = out.frames.find((f) => f.plan)?.plan.id;
   assert(planId, out.answer);
   const plan = await db.rpc<any>('aro_job_plan_get', { p_user: 'u1', p_plan: planId });
-  assertEquals(plan.state, 'proposed');
+  assert(plan.state !== 'proposed', `started at once, got ${plan.state}`);
   assertEquals(plan.total_credits, 20);
+  assertStringIncludes(out.answer, '"kind":"image"');
+  assertStringIncludes(out.answer, 'making 2 images now (20 credits)');
   const inputs = (id: string) => db.sql<any>(`select engine, input from aro_jobs where plan_id = '${id}' order by seq`);
   assertEquals((await inputs(planId)).map((j: any) => [j.engine, j.input.shape]), [['image.generate', 'wide'], ['image.generate', 'wide']]);
 

@@ -10,6 +10,16 @@ import 'plan_card.dart';
 import 'read_aloud.dart';
 import 'work_steps.dart';
 
+/// What an ```aro-plan block says it is ('image'), or null.
+String? planKindFrom(String code) {
+  try {
+    final kind = (jsonDecode(code.trim()) as Map)['kind'];
+    return kind == 'image' ? 'image' : null;
+  } catch (_) {
+    return null;
+  }
+}
+
 /// The plan id in an ```aro-plan block, or null.
 String? planIdFrom(String code) {
   try {
@@ -201,7 +211,7 @@ class _ChatMessageBubbleState extends State<ChatMessageBubble> {
       // A plan ARO proposed: shown as a live plan card, not as code.
       final planId = language == 'aro-plan' ? planIdFrom(code) : null;
       if (planId != null) {
-        widgets.add(PlanCard(planId: planId, onAnswerInChat: widget.onAnswerInChat));
+        widgets.add(PlanCard(planId: planId, onAnswerInChat: widget.onAnswerInChat, inChat: true, kind: planKindFrom(code)));
         lastEnd = match.end;
         continue;
       }

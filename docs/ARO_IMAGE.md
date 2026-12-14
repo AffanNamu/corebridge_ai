@@ -3,9 +3,9 @@
 ARO Image makes pictures from a description and edits the user's own photos. It is built on
 **FLUX.2 [klein] 4B** by Black Forest Labs, an open model under the **Apache-2.0** licence.
 
-**Status: built, not switched on.** The worker, the engine, chat routing and the app and web screens are done and tested.
-The GPU endpoint has not been created yet: that costs money and waits for the owner's go (see "Switching it on").
-Until `ARO_IMAGE_ENDPOINT_ID` is set, chat never proposes image plans and Image Studio jobs fail with
+**Status: built, endpoint created, not switched on.** The worker, the engine, chat routing and the app and web screens
+are done and tested, and the GPU endpoint `aro-image` exists (see "Switching it on").
+Until `ARO_IMAGE_ENDPOINT_ID` is set, chat never starts images and Image Studio jobs fail with
 "ARO Image isn't set up on this server yet" before anything is charged.
 
 ## Licence: only the 4B model
@@ -38,8 +38,14 @@ boxes), but it does not replace the 4B model yet:
 ## What people can do
 
 - **Chat.** "Draw a lion reading a newspaper", "make me a logo for my bakery", "generate 3 poster ideas for a jazz night",
-  or a photo with "remove the background". ARO proposes a plan with the price; nothing runs until the user approves.
-  "3 images", "two versions" and similar make one job per image, up to 4.
+  or a photo with "remove the background". ARO starts at once and says the price in its reply ("On it: making your
+  image now (10 credits)."); without enough credits it says so and nothing starts. "3 images", "two versions" and
+  similar make one job per image, up to 4. Chat shows no plan card or steps for images: an image-shaped space with
+  rings spreading from the middle (green in dark mode, white on ARO green in light mode; still when the device asks
+  for less motion) while each picture is made, then just the picture with a Download button. Tapping the picture
+  opens it; a failed picture shows its reason (credits are returned) in the same space. The plan block carries
+  `"kind":"image"` so the space shows before the plan has loaded. Code: `ImagePlan.tsx` (web) and `image_plan.dart`
+  (app).
 - **Image Studio** (app and web): a description, up to 4 photos to edit, a shape and how many images (1 to 4).
 - **Results** show in the chat and the Studio with Download, and are saved to the Library as `image` assets.
 

@@ -156,3 +156,49 @@ progress {
 .prose-aro pre { @apply my-3 overflow-x-auto rounded-xl border border-border bg-canvas-alt p-3; }
 .prose-aro pre code { @apply bg-transparent p-0; }
 .prose-aro hr { @apply my-4 border-border; }
+
+/* ARO Image in chat: the space where a picture is being made. Dark: green rings on the surface. Light: white rings on
+   ARO green. Rings spread from the middle and fade; with reduced motion they stand still at their resting size. */
+.aro-image-making {
+  --ring: rgb(var(--aro-accent));
+  background:
+    radial-gradient(circle at 50% 50%, rgb(var(--aro-accent) / 0.12), transparent 62%),
+    rgb(var(--aro-surface));
+  border: 1px solid rgb(var(--aro-accent) / 0.28);
+}
+:root[data-theme='light'] .aro-image-making {
+  --ring: rgb(255 255 255);
+  background: linear-gradient(135deg, rgb(var(--aro-accent)), rgb(var(--aro-accent-alt)));
+  border-color: transparent;
+}
+:root[data-theme='light'] .aro-image-making.is-still {
+  background: rgb(var(--aro-surface-soft));
+  border: 1px solid rgb(var(--aro-accent) / 0.3);
+}
+.aro-image-making.is-still { background: rgb(var(--aro-surface)); }
+.aro-ring {
+  position: absolute;
+  width: 26%;
+  aspect-ratio: 1;
+  border-radius: 9999px;
+  border: 2px solid var(--ring);
+  opacity: 0.35;
+  animation: aro-ring 2.4s cubic-bezier(0.2, 0.6, 0.3, 1) infinite;
+}
+.aro-ring-core {
+  position: absolute;
+  width: 9%;
+  aspect-ratio: 1;
+  border-radius: 9999px;
+  background: var(--ring);
+  box-shadow: 0 0 24px var(--ring);
+  animation: aro-ring-core 1.2s ease-in-out infinite alternate;
+}
+@keyframes aro-ring {
+  0% { transform: scale(0.35); opacity: 0.95; }
+  100% { transform: scale(3.4); opacity: 0; }
+}
+@keyframes aro-ring-core {
+  0% { transform: scale(0.85); opacity: 0.7; }
+  100% { transform: scale(1.1); opacity: 1; }
+}

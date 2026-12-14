@@ -44,7 +44,9 @@ import { CAR_BRANDS, estimateShowcaseMinutes, MUSIC_VIDEO, OWN_MODEL, OWN_SONG, 
 
 /** The chat block the app shows as a plan card. */
 export const PLAN_BLOCK = /```aro-plan\s*\n[\s\S]*?```/g;
-export const planBlock = (planId: string) => `\n\n\`\`\`aro-plan\n${JSON.stringify({ plan_id: planId })}\n\`\`\``;
+/** The ```aro-plan block the apps turn into a live card. kind 'image' lets chat show the picture placeholder at once. */
+export const planBlock = (planId: string, kind?: 'image') =>
+  `\n\n\`\`\`aro-plan\n${JSON.stringify(kind ? { plan_id: planId, kind } : { plan_id: planId })}\n\`\`\``;
 
 /** Earlier plan cards in the history, as plain words for the model. */
 export const stripPlanBlocks = (text: string) => text.replace(PLAN_BLOCK, '(ARO proposed a background plan here.)');
@@ -217,8 +219,14 @@ export function proposeImage(text: string, photoCount: number): PlanProposal | O
       'Images of real, named people, sexual content and well-known copyrighted characters are refused (nothing is charged).',
     ],
     jobs,
-    intro: `I can ${edit ? 'edit that photo' : count > 1 ? `make ${count} images` : 'make that image'} with ARO Image. It uses ${credits} credits; approve the plan to start:`,
+    // Chat shows only the picture (a placeholder while it is made), so the price and any limits go in this line.
+    intro: [
+      `On it: ${edit ? 'editing your photo' : count > 1 ? `making ${count} images` : 'making your image'} now (${credits} credits).`,
+      ...(capped ? [`ARO Image makes up to ${MAX_IMAGES_PER_REQUEST} at a time.`] : []),
+      ...(photoCount > MAX_REFERENCES ? [`I'm using the first ${MAX_REFERENCES} photos.`] : []),
+    ].join(' '),
     needsPhoto: edit,
+    autoStart: true,
   };
 }
 

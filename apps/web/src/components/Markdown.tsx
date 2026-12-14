@@ -4,6 +4,16 @@ import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { PlanCard } from './PlanCard';
 
+/** What an ```aro-plan block says it is ('image'), or null. */
+export function planKindFrom(code: string): string | null {
+  try {
+    const kind = JSON.parse(code.trim()).kind;
+    return kind === 'image' ? kind : null;
+  } catch {
+    return null;
+  }
+}
+
 /** The plan id in an ```aro-plan block, or null. */
 export function planIdFrom(code: string): string | null {
   try {
@@ -37,7 +47,7 @@ export function Markdown({ text, onOpenAsset, onAnswerInChat }: { text: string; 
             const lang = /language-([\w-]+)/.exec(className ?? '')?.[1];
             if (lang === 'aro-plan') {
               const id = planIdFrom(String(children));
-              if (id) return <PlanCard planId={id} onOpenAsset={onOpenAsset} onAnswerInChat={onAnswerInChat} />;
+              if (id) return <PlanCard planId={id} onOpenAsset={onOpenAsset} onAnswerInChat={onAnswerInChat} inChat kind={planKindFrom(String(children)) ?? undefined} />;
             }
             return <code className={className} {...props}>{children}</code>;
           },
