@@ -65,7 +65,7 @@ Statuses: **Works** = real, in production. **Partly** = real but limited, or bui
 | Blender animation, physics, vehicle showcase films | **Partly** | `video.blender` and `video.showcase`: EEVEE renders, cloth, soft body, rigid body and wind. Built and tested, **switched off** until a live test is paid for. |
 | Operate the user's own Blender | **Works** | Connect your computer (aro-bridge). ARO runs scripts in the user's Blender, saves the .blend, renders and checks the result. |
 | Unreal, Unity, Maya, DaVinci Resolve | **Not yet** | Can be added through the same bridge or MCP servers. |
-| Images (generate, edit, inpaint, upscale) | **Not yet** | Background clean-up exists only inside 3D photo prep. Planned: FLUX.1-schnell (Phase 5). |
+| Images (generate, edit, inpaint, upscale) | **Built, waiting for its GPU endpoint** | ARO Image 1.0 (FLUX.2 [klein] 4B, Apache-2.0): text to image and photo edits (up to 4 photos), checked, watermarked and labelled; chat and Image Studio. Inpainting with a mask and upscaling are not built. See [ARO_IMAGE.md](ARO_IMAGE.md). |
 | Voice | **Works** | ARO Voice (Kokoro): read aloud, voice-overs in videos, watermarked. |
 | Songs, vocals, mixing | **Not yet** | The Music Studio's Release Kit writes lyrics, release copy and a video plan. No music model yet, and licensing must be checked first. |
 | Speech to text | **Partly** | Voice typing on the device. No transcription of uploaded files. |
@@ -107,7 +107,7 @@ Each step ships on its own and is tested. Anything that costs money is approved 
 4. **Finished-project report.** Background builds already end with one (repository, branch, pull request, plan with
    ticks, commits, ARO's summary, problems). Still to do: test results in the report, and the same report for chat runs.
 5. **Turn on Blender video and showcase** after one paid live test, and cloud Blender for users without a computer.
-6. **Image Studio** (FLUX.1-schnell, scale-to-zero): generate, edit, inpaint and background removal.
+6. **Image Studio** (FLUX.2 [klein] 4B, scale-to-zero): generate and edit are built (ARO Image 1.0); masked inpainting and upscaling come later.
 7. **Office files:** Word, Excel and PowerPoint export for documents and research.
 8. **Compare two repositories** and multi-repository projects.
 9. **Connectors** (calendar, email, maps, POS) through MCP, each with explicit user authorisation.

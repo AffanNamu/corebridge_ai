@@ -46,7 +46,8 @@ import { extractMemories, hasMemoryCue, kindOf, memoryBlock, MEMORY_OFF_NOTE, pa
 import { condenseConversation } from '../_shared/summary.ts';
 import { helpBlock, matchHelp, type Overview } from '../_shared/aro_help.ts';
 import { verificationMarkdown, verifyAnswer, worthVerifying } from '../_shared/verify.ts';
-import { type LibraryModel, planBlock, propose3d, proposePlan, stripPlanBlocks } from '../_shared/orchestrator.ts';
+import { type LibraryModel, planBlock, propose3d, proposeImage, proposePlan, stripPlanBlocks } from '../_shared/orchestrator.ts';
+import { imageEnabled, MAX_REFERENCES } from '../aro-jobs/image_engine.ts';
 import { MUSIC_VIDEO, OWN_MODEL, OWN_SONG, showcaseEnabled } from '../_shared/showcase.ts';
 import { cloudBlenderEnabled } from '../aro-studio/cloud_blender.ts';
 import { requestCountry, territoryProblem } from '../_shared/territory.ts';
@@ -307,6 +308,42 @@ export async function handleRequest(req: Request, deps: RouterDeps): Promise<Res
       }).catch((e) => (console.warn('plan creation failed', e), null));
       if (!created?.plan) return orchestratorStream(created?.error ?? 'I could not prepare the 3D plan just now. Try again in a moment.', meta);
       return orchestratorStream(proposal.intro, { ...meta, plan: created.plan.id }, created.plan);
+    }
+
+    // ARO Image: "draw…", "make a logo…", or a photo with "remove the background" becomes a plan to approve.
+    const photos = last && Array.isArray(last.content) ? last.content.filter((p) => p.type === 'image') : [];
+    const picture = last && imageEnabled(env) ? proposeImage(textOf(last.content), photos.length) : null;
+    if (picture) {
+      const meta = { traceId: crypto.randomUUID(), routed: 'aro-image' };
+      if ('reply' in picture) return orchestratorStream(picture.reply, meta);
+      const storage = deps.storage !== undefined ? deps.storage : storageFromEnv(env, deps.fetchImpl);
+      if (!storage) return orchestratorStream("ARO Image isn't set up on this server yet.", meta);
+      const referencePaths: string[] = [];
+      for (const photo of photos.slice(0, MAX_REFERENCES)) {
+        const bytes = photo.type === 'image' ? decodeBase64(photo.data) : null;
+        const type = bytes ? sniffImage(bytes) : null;
+        if (!bytes || !type) return orchestratorStream('I could not read that photo. Send it as a PNG, JPEG or WebP image.', meta);
+        if (bytes.length > MAX_PHOTO_BYTES) return orchestratorStream('That photo is larger than 6 MB. Send a smaller copy (a phone photo at normal quality is fine).', meta);
+        const path = `${user.uid}/images/inputs/${crypto.randomUUID()}.${type.split('/')[1].replace('jpeg', 'jpg')}`;
+        try {
+          await storage.upload('aro-assets', path, bytes, type);
+        } catch (err) {
+          console.error('ai-router: storing the photo to edit failed', err instanceof Error ? err.message : err);
+          return orchestratorStream('I could not store the photo just now. Try again in a moment.', meta);
+        }
+        referencePaths.push(path);
+      }
+      const jobs = picture.jobs.map((j) => (referencePaths.length ? { ...j, input: { ...j.input, reference_paths: referencePaths } } : j));
+      const created = await db.rpc<{ plan?: { id: string }; error?: string }>('aro_job_plan_create', {
+        p_user: user.uid,
+        p_plan: {
+          title: picture.title, summary: picture.summary, notes: picture.notes, jobs,
+          conversation_id: typeof body.conversationId === 'string' ? body.conversationId.slice(0, 128) : null,
+        },
+        p_approve: false,
+      }).catch((e) => (console.warn('plan creation failed', e), null));
+      if (!created?.plan) return orchestratorStream(created?.error ?? 'I could not prepare the image plan just now. Try again in a moment.', meta);
+      return orchestratorStream(picture.intro, { ...meta, plan: created.plan.id }, created.plan);
     }
   }
 

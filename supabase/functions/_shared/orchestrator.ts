@@ -38,6 +38,8 @@ import { lengthFromText } from '../aro-jobs/model3d_engine.ts';
 import { aspectFromBrief, secondsFromBrief } from '../aro-jobs/video_engine.ts';
 import { AD_DEFAULTS, adFacts, adSubject, isAdRequest } from './video/ad.ts';
 import { animationSettings, estimateMinutes } from './animation.ts';
+import { IMAGE_CREDITS, MAX_REFERENCES, SHAPES, shapeFromText } from '../aro-jobs/image_engine.ts';
+import { quickRefusal } from './image_safety.ts';
 import { CAR_BRANDS, estimateShowcaseMinutes, MUSIC_VIDEO, OWN_MODEL, OWN_SONG, SHOWCASE_LIBRARY, showcaseSettings, VEHICLE_FILM } from './showcase.ts';
 
 /** The chat block the app shows as a plan card. */
@@ -147,6 +149,76 @@ export function propose3d(text: string, hasPhoto: boolean): PlanProposal | Orche
     jobs: [{ engine: '3d.from_image', title: 'Build the 3D model', input: { category, ...(length ? { length_m: length } : {}), prompt: t.slice(0, 2000) } }],
     intro: `I can build that as a 3D model (${category.replace(/_/g, ' ')}). It uses credits, shown on the plan; approve it to start:`,
     needsPhoto: true,
+  };
+}
+
+/** "Draw a lion", "make me a logo for my bakery", "generate 3 poster ideas", "design a flyer". */
+const IMAGE = new RegExp(
+  [
+    String.raw`\b(draw|paint|sketch|illustrate|doodle)\s+(me\s+|us\s+)?(a|an|the|some|my|our|\d|two|three|four|this|it)\b`,
+    String.raw`\b(make|create|generate|design|produce|render|give me|i need|i want|can you make)\b[^.?!\n]{0,50}\b(image|images|picture|pictures|pic|pics|photo|photos|illustration|illustrations|artwork|logo|logos|poster|posters|flyer|flyers|wallpaper|banner|icon|icons|sticker|stickers|thumbnail|book cover|album cover|cover art|meme|drawing|painting|digital art|concept art|clip ?art|mockup)\b`,
+    String.raw`^\s*(image|picture|photo|illustration|drawing|painting) of\b`,
+  ].join('|'),
+  'i',
+);
+/** With a photo attached: "remove the background", "make it look like a painting", "put a hat on my dog". */
+const IMAGE_EDIT = /\b(edit|change|turn|make|put|add|remove|replace|restyle|transform|retouch|enhance|redraw|repaint|swap|colou?ri[sz]e|restore|blur|erase)\b[^.?!\n]{0,60}\b(this|it|the (photo|picture|image|pic|background|sky|colou?rs?)|my (photo|picture|image|pic)|background|into a (painting|drawing|cartoon|sketch|watercolou?r|poster)|look like)\b/i;
+/** Things that are not pictures, even when "image" is said ("a report with images", "a website with a logo"). */
+const NOT_IMAGE = /\b(report|document|essay|article|website|web ?page|landing page|app|presentation|slides?|code|html|css|svg|spreadsheet|excel|chart|graph|table|caption|alt text|prompt for|describe (this|the) (image|photo|picture))\b/i;
+const COUNT_WORDS: Record<string, number> = { two: 2, three: 3, four: 4, five: 5, six: 6, several: 3, 'a few': 3, multiple: 3 };
+const COUNT = /\b(\d{1,2}|two|three|four|five|six|several|a few|multiple)\s+([a-z-]+\s+){0,2}?(images|pictures|pics|photos|versions|options|variations|variants|logos|designs|ideas|posters|flyers|icons|stickers|drawings|takes)\b/i;
+export const MAX_IMAGES_PER_REQUEST = 4;
+
+/** How many images the request asks for (1 to 4), and whether it asked for more than 4. */
+export function imageCount(text: string): { count: number; capped: boolean } {
+  const m = text.match(COUNT);
+  if (!m) return { count: 1, capped: false };
+  const word = m[1].toLowerCase();
+  const n = /^\d+$/.test(word) ? Number(word) : COUNT_WORDS[word] ?? 1;
+  return { count: Math.max(1, Math.min(MAX_IMAGES_PER_REQUEST, n)), capped: n > MAX_IMAGES_PER_REQUEST };
+}
+
+/** Is this a request for ARO Image? (An edit needs a photo attached.) */
+export function isImageRequest(text: string, photoCount: number): boolean {
+  const t = text.trim();
+  if (t.length < 4 || t.length > 4_000 || HOW_TO.test(t) || VIDEO.test(t) || MODEL3D.test(t) || FILM_WORDS.test(t) || NOT_IMAGE.test(t)) return false;
+  return IMAGE.test(t) || (photoCount > 0 && IMAGE_EDIT.test(t));
+}
+
+/**
+ * A request for pictures: a plan to approve (images cost credits). One job per image. Attached photos (up to 4) are
+ * edited or combined; ai-router stores them and sets reference_paths. Clear refusals are answered at once, free.
+ */
+export function proposeImage(text: string, photoCount: number): PlanProposal | OrchestratorReply | null {
+  const t = text.trim();
+  if (!isImageRequest(t, photoCount)) return null;
+  const refused = quickRefusal(t);
+  if (refused) return { reply: refused.message };
+  const edit = photoCount > 0;
+  const { count, capped } = imageCount(t);
+  const shape = shapeFromText(t) ?? 'square';
+  const prompt = t.slice(0, 2000);
+  const what = edit ? 'Edit' : 'Image';
+  const jobs: ProposedJob[] = Array.from({ length: count }, (_, i) => ({
+    engine: 'image.generate',
+    title: count > 1 ? `${what} ${i + 1} of ${count}` : edit ? 'Edit the photo' : 'Make the image',
+    input: { prompt, shape },
+  }));
+  const credits = count * IMAGE_CREDITS;
+  return {
+    title: `${edit ? 'Photo edit' : count > 1 ? `${count} images` : 'Image'}: ${topic(t)}`,
+    summary: `ARO Image 1.0 (built on FLUX.2 [klein] 4B, an open model) ${edit ? 'edits your photo' : 'makes the picture'} in ${SHAPES[shape].label.toLowerCase()}, ` +
+      'checks it is safe and saves it to your Library with an invisible ARO watermark and an "AI-generated" label. About 10 seconds an image; ' +
+      'the first one after a quiet spell can take a few minutes.',
+    notes: [
+      ...(capped ? [`ARO Image makes up to ${MAX_IMAGES_PER_REQUEST} images at a time, so this plan has ${MAX_IMAGES_PER_REQUEST}.`] : []),
+      ...(photoCount > MAX_REFERENCES ? [`Only the first ${MAX_REFERENCES} photos are used.`] : []),
+      ...(count > 1 ? ['Each image is a different take on the same request.'] : []),
+      'Images of real, named people, sexual content and well-known copyrighted characters are refused (nothing is charged).',
+    ],
+    jobs,
+    intro: `I can ${edit ? 'edit that photo' : count > 1 ? `make ${count} images` : 'make that image'} with ARO Image. It uses ${credits} credits; approve the plan to start:`,
+    needsPhoto: edit,
   };
 }
 

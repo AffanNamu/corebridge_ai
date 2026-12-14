@@ -51,6 +51,7 @@ import { providerInfo } from '../_shared/integrations/registry.ts';
 import { runJobs } from './runner.ts';
 import { remakeJob } from './video_engine.ts';
 import { model3dFromEnv } from './model3d_engine.ts';
+import { imageFromEnv } from './image_engine.ts';
 import { requestCountry, territoryProblem } from '../_shared/territory.ts';
 import { ACCEPTABLE, legalDoc, termsNeeded } from '../_shared/terms.ts';
 import { pauseService, serviceProblem } from '../_shared/gpu_status.ts';
@@ -70,6 +71,7 @@ export interface JobsDeps {
   endpointsFor?: (engine: JobEngine) => ReturnType<typeof aroEndpoints>;
   /** The ARO 3D worker (tests pass a fake RunPod; null = none). */
   model3d?: import('./model3d_engine.ts').Model3dDeps | null;
+  image?: import('./image_engine.ts').ImageDeps | null;
   /** File storage (tests pass a fake; null = none). */
   storage?: import('../_shared/storage.ts').StorageApi | null;
   now?: () => number;
@@ -163,9 +165,10 @@ export async function handleRequest(req: Request, deps: JobsDeps): Promise<Respo
   const deadlineFrom = (started: number) => Math.min(started + budget, deps.bootedAt !== undefined ? deps.bootedAt + workerWall - 5_000 : Infinity);
 
   const model3dDeps = deps.model3d !== undefined ? deps.model3d ?? undefined : model3dFromEnv(env, deps.fetchImpl);
+  const imageDeps = deps.image !== undefined ? deps.image ?? undefined : imageFromEnv(env, deps.fetchImpl);
   /** Null when these engines' GPU services can take a job now, else a 503 to send back (nothing charged). */
   const gpuProblem = async (engineIds: string[]) => {
-    const p = await serviceProblem(db, engineIds, { env, fetchImpl: deps.fetchImpl, runpodKey: model3dDeps?.key, now });
+    const p = await serviceProblem(db, engineIds, { env, fetchImpl: deps.fetchImpl, runpodKey: model3dDeps?.key ?? imageDeps?.key, now });
     return p ? jsonResponse(p, 503) : null;
   };
 
@@ -183,6 +186,7 @@ export async function handleRequest(req: Request, deps: JobsDeps): Promise<Respo
         sandbox: env('SANDBOX_URL')?.trim() && sandboxConfigured(env) ? { env, fetchImpl: deps.fetchImpl } : undefined,
         storage: deps.storage !== undefined ? deps.storage ?? undefined : storageFromEnv(env, deps.fetchImpl) ?? undefined,
         model3d: model3dDeps,
+        image: imageDeps,
         timeLeft,
         db,
         env,

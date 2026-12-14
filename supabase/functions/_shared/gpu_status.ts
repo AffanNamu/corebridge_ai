@@ -13,17 +13,25 @@ import { sendAlert } from './cost.ts';
 type Env = (name: string) => string | undefined;
 
 export const SERVICE_3D = '3d';
+export const SERVICE_IMAGE = 'image';
 /** Engines that run on a RunPod GPU service, and which one. */
-export const ENGINE_SERVICE: Record<string, string> = { '3d.from_image': SERVICE_3D };
+export const ENGINE_SERVICE: Record<string, string> = { '3d.from_image': SERVICE_3D, 'image.generate': SERVICE_IMAGE };
+/** What each service is called in messages, and what it makes. */
+const SERVICE_NAMES: Record<string, { name: string; thing: string; things: string }> = {
+  [SERVICE_3D]: { name: 'ARO 3D', thing: 'model', things: 'models' },
+  [SERVICE_IMAGE]: { name: 'ARO Image', thing: 'image', things: 'images' },
+};
+const named = (service: string) => SERVICE_NAMES[service] ?? SERVICE_NAMES[SERVICE_3D];
 /** How long a service stays paused after it could not run. */
 export const PAUSE_MINUTES = 15;
 const DEFAULT_MIN_BALANCE_USD = 0.3;
 const BALANCE_URL = 'https://api.runpod.io/v2/billing/balance';
 
-export const PAUSED_MESSAGE = (minutes: number) =>
-  `ARO 3D can't get a GPU right now, so it isn't taking new models. Nothing was charged. Try again in about ${minutes} minute${minutes === 1 ? '' : 's'}.`;
-export const STUCK_MESSAGE =
-  "ARO 3D couldn't get a GPU to start, so this model was stopped before any work began. Your credits were returned; try again later.";
+export const PAUSED_MESSAGE = (minutes: number, service = SERVICE_3D) =>
+  `${named(service).name} can't get a GPU right now, so it isn't taking new ${named(service).things}. Nothing was charged. Try again in about ${minutes} minute${minutes === 1 ? '' : 's'}.`;
+export const stuckMessage = (service: string) =>
+  `${named(service).name} couldn't get a GPU to start, so this ${named(service).thing} was stopped before any work began. Your credits were returned; try again later.`;
+export const STUCK_MESSAGE = stuckMessage(SERVICE_3D);
 
 export interface EndpointHealth {
   workers: { idle: number; initializing: number; ready: number; running: number; throttled: number; unhealthy: number };
@@ -119,9 +127,9 @@ export async function serviceProblem(
     const paused = await db.rpc<{ retry_after_s: number } | null>('aro_service_paused', { p_service: service }).catch(() => null);
     if (paused) {
       const s = Math.max(1, Number(paused.retry_after_s) || 60);
-      return { error: PAUSED_MESSAGE(Math.ceil(s / 60)), code: 'service_paused', service, retry_after_s: s };
+      return { error: PAUSED_MESSAGE(Math.ceil(s / 60), service), code: 'service_paused', service, retry_after_s: s };
     }
-    if (service === SERVICE_3D && opts.runpodKey) {
+    if ((service === SERVICE_3D || service === SERVICE_IMAGE) && opts.runpodKey) {
       if (!balanceCache || now() - balanceCache.at > 120_000) {
         balanceCache = { at: now(), value: await runpodBalance(opts.runpodKey, opts.fetchImpl) };
       }
@@ -129,7 +137,7 @@ export async function serviceProblem(
       const floor = minBalance(opts.env);
       if (bal !== null && bal < floor) {
         await pauseService(db, opts.env, opts.fetchImpl ?? fetch, service, `the RunPod balance ($${bal.toFixed(2)}) is under $${floor.toFixed(2)}`, { balance_usd: bal });
-        return { error: PAUSED_MESSAGE(PAUSE_MINUTES), code: 'service_paused', service, retry_after_s: PAUSE_MINUTES * 60 };
+        return { error: PAUSED_MESSAGE(PAUSE_MINUTES, service), code: 'service_paused', service, retry_after_s: PAUSE_MINUTES * 60 };
       }
     }
   }

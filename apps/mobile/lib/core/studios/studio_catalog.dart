@@ -122,9 +122,16 @@ const studios = <Studio>[
     tagline: 'Create and edit images.',
     icon: Icons.image_rounded,
     tone: 4,
-    status: StudioStatus.comingSoon,
-    capabilities: ['Images from a prompt', 'Variations and edits', 'Covers and thumbnails for your other projects'],
-    engineNote: 'Needs an image model on a GPU (planned: FLUX.1-schnell). A few seconds of GPU per image, paid per use.',
+    status: StudioStatus.preview,
+    capabilities: [
+      'Pictures from a description in any language: art, posters, logos for your business, thumbnails',
+      'Edit your own photos: remove a background, change the style, combine up to 4 photos',
+      'Up to 4 takes at a time, in square, portrait, landscape, wide or tall shapes',
+      'Every image is checked, watermarked and labelled as AI-generated',
+    ],
+    engineNote: 'ARO Image 1.0: built on FLUX.2 [klein] 4B (Black Forest Labs, Apache-2.0). It runs on a GPU, so each image '
+        'costs credits, shown before you start.',
+    route: '/image-studio',
   ),
   Studio(
     id: 'code',

@@ -445,7 +445,7 @@ Studio screen. Its price is shown before every run.
 | Step | Engine | Reuses | Expected cost per use (estimate, measured before launch) |
 |---|---|---|---|
 | **5.1** | **3D from image**: TripoSG worker | `aro-3d-studio` worker image (already ran once on RunPod) | About 3 min on an RTX 4090 when warm. First run after idle adds a cold start of about 5 min |
-| **5.2** | **Image**: FLUX.1-schnell | New small RunPod worker | A few seconds of GPU per image |
+| **5.2** | **Image**: FLUX.2 [klein] 4B (Apache-2.0), built as ARO Image 1.0 | New small RunPod worker (`infra/image_worker`) | A few seconds of GPU per image |
 | **5.3** | **Voice**: Kokoro-82M TTS, Whisper STT | New small worker (Kokoro can run on CPU) | Fractions of a cent per minute of audio |
 | **5.4** | **Music**: Mureka / WaveSpeed API, or ACE-Step on our GPU | `Mic` adapters | The provider's per-song price, or about 1 min of GPU for ACE-Step |
 | **5.5** | **Video generation**: Wan2.1 1.3B (later 14B) | `Wan2.1` fork | Minutes of a 24–80 GB GPU per few-second clip: the most expensive engine, last on purpose |

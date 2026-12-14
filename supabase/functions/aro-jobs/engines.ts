@@ -19,6 +19,7 @@ import { videoMotion } from './video_engine.ts';
 import { animationBlender } from './animation_engine.ts';
 import { showcaseFilm } from './showcase_engine.ts';
 import { type Model3dDeps, model3dFromImage } from './model3d_engine.ts';
+import { type ImageDeps, imageGenerate } from './image_engine.ts';
 import { benchModels } from './bench_engine.ts';
 import { codeProject } from './code_engine.ts';
 
@@ -58,6 +59,8 @@ export interface JobContext {
   storage?: StorageApi;
   /** The ARO 3D worker (RunPod); absent when it is not set up. */
   model3d?: Model3dDeps;
+  /** The ARO Image worker (RunPod); absent when it is not set up. */
+  image?: ImageDeps;
   /** Milliseconds this invocation may still spend. */
   timeLeft(): number;
   /** The jobs database (engines that read server-only data, e.g. a background build's sealed GitHub token). */
@@ -432,6 +435,7 @@ export const LIVE_ENGINES: Record<string, JobEngine> = {
   [animationBlender.id]: animationBlender,
   [showcaseFilm.id]: showcaseFilm,
   [model3dFromImage.id]: model3dFromImage,
+  [imageGenerate.id]: imageGenerate,
   // Admin only (aro-jobs/handler.ts): the model test bench.
   'bench.models': benchModels(),
   // ARO Code background builds (the GitHub token is sealed separately by aro-jobs/handler.ts).

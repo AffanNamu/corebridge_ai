@@ -327,7 +327,9 @@ export function dataUrl(bytes: Uint8Array, mime: string): string {
 }
 
 /** Calls the vision model with images (data URLs). `think` lets it reason first: slower and dearer, but more careful. */
-async function vision(deps: PhotoAiDeps, system: string, images: string[], timeoutMs: number, think = true): Promise<{ json: Record<string, unknown>; cost: number }> {
+export async function vision(
+  deps: PhotoAiDeps, system: string, images: string[], timeoutMs: number, think = true, userText?: string,
+): Promise<{ json: Record<string, unknown>; cost: number }> {
   const res = await (deps.fetchImpl ?? fetch)(`${deps.base}/${VISION_ENDPOINT}/openai/v1/chat/completions`, {
     method: 'POST',
     headers: { 'content-type': 'application/json', Authorization: `Bearer ${deps.key}` },
@@ -342,7 +344,7 @@ async function vision(deps: PhotoAiDeps, system: string, images: string[], timeo
           role: 'user',
           content: [
             ...images.map((url) => ({ type: 'image_url', image_url: { url } })),
-            { type: 'text', text: 'Answer with the JSON object only.' },
+            { type: 'text', text: userText ? `${userText}\n\nAnswer with the JSON object only.` : 'Answer with the JSON object only.' },
           ],
         },
       ],

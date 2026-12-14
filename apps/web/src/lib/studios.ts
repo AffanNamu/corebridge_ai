@@ -36,8 +36,9 @@ export const STUDIOS: Studio[] = [
   },
   {
     id: 'image', name: 'Image Studio', short: 'Image', tagline: 'Create and edit images.', tone: 4,
-    status: 'coming_soon', capabilities: ['Images from a prompt', 'Variations and edits', 'Covers and thumbnails'],
-    note: 'Needs an image model on a GPU (planned: FLUX.1-schnell), paid per use.',
+    status: 'preview', href: '/image-studio/',
+    capabilities: ['Pictures from a description in any language: art, posters, logos for your business, thumbnails', 'Edit your own photos: remove a background, change the style, combine up to 4 photos', 'Up to 4 takes at a time, in five shapes', 'Every image is checked, watermarked and labelled as AI-generated'],
+    note: 'ARO Image 1.0: built on FLUX.2 [klein] 4B (Black Forest Labs, Apache-2.0). It runs on a GPU, so each image costs credits, shown before you start.',
   },
   {
     id: 'code', name: 'Code Studio', short: 'Code', tagline: 'Build, debug and deploy applications.', tone: 1,

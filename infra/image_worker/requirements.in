@@ -1,0 +1,8 @@
+diffusers==0.43.0
+transformers
+accelerate
+runpod==1.12.0
+safetensors
+huggingface_hub
+Pillow
+numpy
