@@ -73,6 +73,8 @@ Image Studio (job_submit)       ─┴─ aro-jobs: image.generate
 Worker: `infra/image_worker/handler.py` on a scale-to-zero RunPod serverless endpoint. It loads `Flux2KleinPipeline`
 (diffusers 0.43.0) in bf16, 4 steps, guidance 1.0, and uploads straight to Supabase Storage. Retryable errors (out of
 memory, a model that failed to load) run once more with a new seed.
+For owner tests from the RunPod console, `"inline": true` (one image, no `upload_urls`) returns the PNG as base64 in
+the reply instead of uploading it.
 
 Supply chain: the base image is `runpod/pytorch:1.0.2-cu1281-torch280-ubuntu2404` pinned by digest. The handler and
 `requirements.txt` are downloaded from this repository at a fixed commit and checked against SHA-256 values in the
@@ -100,7 +102,7 @@ endpoint's settings (`infra/runpod/backup/image_env.py`). Python packages instal
 
 ## Tests
 
-- Worker: `python3 -B -m unittest discover infra/image_worker/tests` (14 tests, including the watermark).
+- Worker: `python3 -B -m unittest discover infra/image_worker/tests` (15 tests, including the watermark).
 - Backend: `deno test -A tests/image_test.ts` (14 tests: the engine against a fake RunPod and fake checker, refusals,
   money rules, the stuck queue, chat routing).
 - App: `flutter test test/image_studio_test.dart`.

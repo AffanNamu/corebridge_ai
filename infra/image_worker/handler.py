@@ -28,6 +28,7 @@ AI, as Black Forest Labs recommend for FLUX.2.
 """
 from __future__ import annotations
 
+import base64
 import hashlib
 import io
 import json
@@ -204,14 +205,20 @@ def parse_input(inp: dict) -> dict:
         raise WorkerError("bad_input", f"At most {MAX_REFS} reference images.")
     refs = [_https(u) for u in refs]
     uploads = inp.get("upload_urls")
-    if not isinstance(uploads, list) or len(uploads) != count:
+    inline = inp.get("inline") is True and uploads is None
+    if inline:
+        # One image returned in the reply (base64) instead of uploaded: for owner tests from the RunPod console.
+        if count != 1:
+            raise WorkerError("bad_input", "Inline replies hold one image.")
+        uploads = []
+    elif not isinstance(uploads, list) or len(uploads) != count:
         raise WorkerError("bad_input", "One upload link per image is needed.")
     uploads = [_https(u) for u in uploads]
     tag = str(inp.get("tag") or "00000000")
     if len(tag) != 8 or any(ch not in "0123456789abcdef" for ch in tag):
         raise WorkerError("bad_input", "The tag must be 8 hex characters.")
     return {"prompt": prompt, "width": width, "height": height, "count": count, "steps": steps, "seed": seed,
-            "refs": refs, "uploads": uploads, "tag": bytes.fromhex(tag)}
+            "refs": refs, "uploads": uploads, "inline": inline, "tag": bytes.fromhex(tag)}
 
 
 # ---------------------------------------------------------------------------------------------------------------------
@@ -346,9 +353,11 @@ def generate(inp: dict) -> dict:
             raise WorkerError("out_of_memory" if oom else "generate_failed", f"The image could not be made ({type(err).__name__}).", retryable=True) from err
         img = embed_mark(img.convert("RGB"), p["tag"])
         body = png_bytes(img, p["tag"], seed)
-        _put(p["uploads"][i], body, "image/png")
+        if not p["inline"]:
+            _put(p["uploads"][i], body, "image/png")
         images.append({"index": i, "seed": seed, "width": img.width, "height": img.height, "bytes": len(body),
-                       "sha256": hashlib.sha256(body).hexdigest()})
+                       "sha256": hashlib.sha256(body).hexdigest(),
+                       **({"png_base64": base64.b64encode(body).decode()} if p["inline"] else {})})
     return {"images": images, "model": MODEL_ID, "revision": m.revision, "load_ms": m.load_ms,
             "gen_ms": int((time.time() - started) * 1000), "gpu": m.gpu}
 

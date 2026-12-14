@@ -3,6 +3,7 @@ The model is a fake that draws a gradient, so no GPU, torch or weights are neede
 
   python3 -B -m unittest discover infra/image_worker/tests
 """
+import base64
 import hashlib
 import io
 import json
@@ -82,6 +83,15 @@ class WorkerTest(unittest.TestCase):
             self.assertIn("FLUX.2 [klein] 4B", img.text["Software"])
             self.assertEqual(H.read_mark(img), {"marked": True, "tag": "0a1b2c3d", "confidence": H.read_mark(img)["confidence"]})
 
+    def test_inline_reply_for_one_image(self):
+        out = self.run_job(prompt="a red bicycle", width=256, height=256, seed=5, inline=True, tag="0a1b2c3d")
+        self.assertEqual(self.puts, {}, "nothing uploaded")
+        body = base64.b64decode(out["images"][0]["png_base64"])
+        self.assertEqual(out["images"][0]["sha256"], hashlib.sha256(body).hexdigest())
+        img = Image.open(io.BytesIO(body))
+        self.assertEqual(img.text["ai_generated"], "true")
+        self.assertTrue(H.read_mark(img)["marked"])
+
     def test_edit_passes_reference_images(self):
         self.gets["https://in/a.png"] = png(picture(800, 600))
         self.gets["https://in/b.png"] = png(picture(300, 300, 2))
@@ -99,6 +109,8 @@ class WorkerTest(unittest.TestCase):
             ({"prompt": "cat", "width": 1536, "height": 1568, "upload_urls": ["https://u"]}, "between"),
             ({"prompt": "cat", "count": 5, "upload_urls": ["https://u"] * 5}, "between 1 and 4"),
             ({"prompt": "cat", "count": 2, "upload_urls": ["https://u"]}, "One upload link per image"),
+            ({"prompt": "cat", "count": 2, "inline": True}, "Inline replies hold one image"),
+            ({"prompt": "cat", "inline": "yes"}, "One upload link per image"),
             ({"prompt": "cat", "upload_urls": ["http://u"]}, "https"),
             ({"prompt": "cat", "reference_urls": ["file:///etc/passwd"], "upload_urls": ["https://u"]}, "https"),
             ({"prompt": "cat", "steps": 9, "upload_urls": ["https://u"]}, "between 1 and 8"),
