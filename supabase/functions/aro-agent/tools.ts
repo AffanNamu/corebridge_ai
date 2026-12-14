@@ -24,8 +24,14 @@ import {
 } from '../_shared/sandbox.ts';
 import { ASK_TOOL, PLAN_TOOL, planFromArgs } from './plan.ts';
 import { SKILLS, skillByName } from '../_shared/skills/index.ts';
-import type { AgentState } from './state.ts';
+import { type AgentState, type FileBase, MAX_FILE_BASES } from './state.ts';
+import {
+  applyPatch, editableText, fromLogical, gitDiff, lineCounts, merge3, PatchError, revertHunk, scopeProblem, splitLines, toLogical,
+} from '../_shared/patch.ts';
 
+
+/** write_file won't replace an existing file longer than this without rewrite: true. */
+export const WRITE_GUARD_LINES = 200;
 
 /** Opens a skill (a proven working method) by name; the ones that fit the request are already in the instructions. */
 export const READ_SKILL_TOOL: ToolDefinition = {
@@ -70,21 +76,77 @@ export const TOOL_DEFINITIONS: ToolDefinition[] = [
   },
   {
     name: 'write_file',
-    description: 'Create or fully overwrite a file with new content (staged until commit_and_push).',
+    description: 'Create a new file, or replace a whole existing file (staged until commit_and_push). To change part of an existing ' +
+      `file use edit_file or apply_patch, so everything else stays exactly as it is: replacing an existing file over ${WRITE_GUARD_LINES} ` +
+      'lines is refused unless you pass rewrite: true and a reason. An existing file keeps its line endings and byte-order mark.',
     parameters: {
       type: 'object',
-      properties: { path: { type: 'string' }, content: { type: 'string' } },
+      properties: {
+        path: { type: 'string' },
+        content: { type: 'string' },
+        rewrite: { type: 'boolean', description: 'Replace a large existing file on purpose (a generated file, or most of it changes).' },
+        reason: { type: 'string', maxLength: 300, description: 'Why the whole file is replaced (with rewrite).' },
+      },
       required: ['path', 'content'],
     },
   },
   {
     name: 'edit_file',
     description:
-      'Replace one exact occurrence of old_text with new_text in a file (staged until commit_and_push). old_text must match exactly once, including whitespace.',
+      'Replace one exact occurrence of old_text with new_text in a file (staged until commit_and_push). old_text must match exactly once, ' +
+      'including whitespace. Best for one small, unique spot; for several changes use apply_patch. Write both with \\n line endings: ' +
+      "a file's CRLF line endings are kept for you.",
     parameters: {
       type: 'object',
       properties: { path: { type: 'string' }, old_text: { type: 'string' }, new_text: { type: 'string' } },
       required: ['path', 'old_text', 'new_text'],
+    },
+  },
+  {
+    name: 'apply_patch',
+    description:
+      'Apply a unified diff (the format of git diff) to one or more files, staged until commit_and_push. Best for several changes in a ' +
+      'file or related changes across files. Like git apply: each hunk\'s context (" ") and removed ("-") lines must match the current ' +
+      'text exactly, with about 3 unchanged lines around each change; @@ line numbers are a hint. All files apply or none do, and a ' +
+      'failure shows the current lines so you can fix the patch. Create a file with "--- /dev/null", delete one with "+++ /dev/null". ' +
+      'Line endings are kept. A patch that changes more than 40% of a file over 200 lines needs rewrite: true and a reason.',
+    parameters: {
+      type: 'object',
+      properties: {
+        patch: { type: 'string', minLength: 1, maxLength: 400_000 },
+        rewrite: { type: 'boolean' },
+        reason: { type: 'string', maxLength: 300 },
+      },
+      required: ['patch'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'show_changes',
+    description: 'Show your staged, uncommitted changes as a diff against the version each file started from, with lines added and ' +
+      'removed per file. Look at it before committing. Hunks are numbered for discard_changes.',
+    parameters: { type: 'object', properties: { path: { type: 'string', maxLength: 400 } }, additionalProperties: false },
+  },
+  {
+    name: 'discard_changes',
+    description: 'Put back staged, uncommitted changes: all of them (no path), one file, or one hunk of a file (numbered as show_changes ' +
+      'shows them). Nothing already committed is touched.',
+    parameters: {
+      type: 'object',
+      properties: { path: { type: 'string', maxLength: 400 }, hunk: { type: 'integer', minimum: 1 } },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'revert_commit',
+    description: 'Undo a commit you made in this session: stages the files as they were before it, then you commit_and_push that like any ' +
+      'change (a new commit; history is never rewritten). Later changes to those files are kept: the undo is merged with them, or ' +
+      'refused where they overlap.',
+    parameters: {
+      type: 'object',
+      properties: { sha: { type: 'string', pattern: '^[0-9A-Za-z]{1,64}$', description: 'The commit id (7 or more characters, or in full).' } },
+      required: ['sha'],
+      additionalProperties: false,
     },
   },
   {
@@ -95,8 +157,17 @@ export const TOOL_DEFINITIONS: ToolDefinition[] = [
   {
     name: 'commit_and_push',
     description:
-      'Commit every staged change as one commit and push it to the working branch on GitHub. Use a clear, specific commit message.',
-    parameters: { type: 'object', properties: { message: { type: 'string' } }, required: ['message'] },
+      'Commit the staged changes as one commit and push it to the working branch. Use a clear, specific commit message. With paths, ' +
+      'only those files are committed and the rest stay staged. If a file changed on the branch after you read it, the changes are ' +
+      "merged when they don't overlap; otherwise nothing is committed and you're shown what changed.",
+    parameters: {
+      type: 'object',
+      properties: {
+        message: { type: 'string' },
+        paths: { type: 'array', items: { type: 'string', maxLength: 400 }, minItems: 1, maxItems: 500, description: 'Only these staged files.' },
+      },
+      required: ['message'],
+    },
   },
   {
     name: 'create_pull_request',
@@ -310,7 +381,9 @@ export interface SandboxSetup extends SandboxDeps {
 }
 
 /** Tools that only read: safe to retry automatically on a transient GitHub/network error. */
-const READ_ONLY = new Set(['list_files', 'read_file', 'search_code', 'get_ci_status', 'web_search', 'read_webpage', 'grep', 'find_files', 'git_history']);
+const READ_ONLY = new Set(['list_files', 'read_file', 'search_code', 'get_ci_status', 'web_search', 'read_webpage', 'grep', 'find_files', 'git_history', 'show_changes']);
+
+const MAX_SHOW_CHARS = 60_000;
 
 const MAX_TOOL_RETRIES = 3;
 
@@ -374,6 +447,10 @@ export class ToolRunner {
   private treeTruncated = false;
   private sandboxRuns = 0;
   private snapshot: Snapshot | null = null;
+  /** The branch head unstaged files are read at in this request (undefined: not fetched yet; reset after a commit). */
+  private head: string | null | undefined;
+  /** File texts read at fixed commits, by `${ref}\0${path}`. */
+  private readonly readCache = new Map<string, string | null>();
 
   constructor(
     private readonly source: SourceProvider,
@@ -478,9 +555,63 @@ export class ToolRunner {
     return null;
   }
 
-  /** The file as it is on GitHub (before staged edits), or null if it doesn't exist there. */
+  /** The version a staged file started from (what show_changes and the reviewer compare with), or null when it was new. */
   async originalText(path: string): Promise<string | null> {
-    return await this.source.readFile(path, this.readRef);
+    const base = this.state.fileBases?.[path];
+    if (base?.hash === null) return null;
+    // Sessions from before file bases were kept: the branch as it is now.
+    return await this.readAt(path, base?.ref ?? this.readRef);
+  }
+
+  private async readAt(path: string, ref: string): Promise<string | null> {
+    const key = `${ref}\0${path}`;
+    if (!this.readCache.has(key)) this.readCache.set(key, await this.source.readFile(path, ref));
+    return this.readCache.get(key)!;
+  }
+
+  /** The commit unstaged files are read at during this request, so every read and edit sees one version. */
+  private async pinnedRef(): Promise<string> {
+    if (this.head === undefined) this.head = await this.source.branchHead(this.readRef).catch(() => null);
+    return this.head ?? this.readRef;
+  }
+
+  /** Remembers the version of a file the agent saw, until it is staged (then the base is frozen until commit). */
+  private async noteBase(path: string, text: string | null, ref: string): Promise<void> {
+    if (path in this.state.pending) return;
+    const bases = (this.state.fileBases ??= {});
+    delete bases[path];
+    bases[path] = { ref, hash: text === null ? null : await textHash(text) };
+    let extra = Object.keys(bases).length - MAX_FILE_BASES;
+    for (const k of Object.keys(bases)) {
+      if (extra <= 0) break;
+      if (!(k in this.state.pending)) delete bases[k], extra--;
+    }
+  }
+
+  /**
+   * The staged changes a commit_and_push call commits: all of them, or only `paths`. With strict, an unknown path is an
+   * error; otherwise (the checks before the commit) it falls back to all of them and the commit itself reports it.
+   */
+  selection(args: Record<string, unknown>, strict = false): FileChanges {
+    const raw = Array.isArray(args.paths) ? args.paths : [];
+    if (!raw.length) return { ...this.state.pending };
+    const out: FileChanges = {};
+    for (const p of raw) {
+      let path: string;
+      try {
+        path = safePath(String(p));
+      } catch (err) {
+        if (strict) throw err;
+        return { ...this.state.pending };
+      }
+      if (!(path in this.state.pending)) {
+        if (!strict) return { ...this.state.pending };
+        const staged = Object.keys(this.state.pending);
+        throw new Error(`${path} has no staged changes. Staged: ${staged.length ? staged.slice(0, 20).join(', ') : 'nothing'}.`);
+      }
+      out[path] = this.state.pending[path];
+    }
+    return out;
   }
 
   /**
@@ -518,7 +649,7 @@ export class ToolRunner {
       pushMode: this.state.pushMode === 'direct' ? 'direct' : 'branch',
       baseBranch: this.state.baseBranch,
       message: String(call.args.message ?? ''),
-      changes: this.state.pending,
+      changes: this.selection(call.args),
     });
   }
 
@@ -552,7 +683,15 @@ export class ToolRunner {
       case 'search_code':
         return await this.searchCode(requireString(args, 'query'));
       case 'write_file':
-        return this.stage(requireString(args, 'path'), requireString(args, 'content', true));
+        return await this.writeFile(requireString(args, 'path'), requireString(args, 'content', true), args.rewrite === true, optionalString(args.reason));
+      case 'apply_patch':
+        return await this.applyPatch(requireString(args, 'patch'), args.rewrite === true, optionalString(args.reason));
+      case 'show_changes':
+        return await this.showChanges(optionalString(args.path));
+      case 'discard_changes':
+        return await this.discardChanges(optionalString(args.path), optionalInt(args.hunk));
+      case 'revert_commit':
+        return await this.revertCommit(requireString(args, 'sha'));
       case 'edit_file':
         return await this.editFile(
           requireString(args, 'path'),
@@ -562,7 +701,7 @@ export class ToolRunner {
       case 'delete_file':
         return await this.deleteFile(requireString(args, 'path'));
       case 'commit_and_push':
-        return await this.commitAndPush(requireString(args, 'message'));
+        return await this.commitAndPush(requireString(args, 'message'), this.selection(args, true));
       case 'create_pull_request':
         return await this.createPullRequest(requireString(args, 'title'), optionalString(args.body) ?? '');
       case 'get_ci_status':
@@ -631,8 +770,8 @@ export class ToolRunner {
   }
 
   /** Runs a command in the sandbox on the working branch plus the staged changes. */
-  async runCommand(command: string, timeoutSeconds: number, label = 'The command'): Promise<SandboxRun> {
-    const files = { ...this.state.pending };
+  async runCommand(command: string, timeoutSeconds: number, label = 'The command', only?: FileChanges): Promise<SandboxRun> {
+    const files = { ...(only ?? this.state.pending) };
     if (Object.values(files).reduce((n, c) => n + (c?.length ?? 0), 0) > MAX_SANDBOX_FILE_BYTES) {
       throw new Error('The staged changes are too large to send to the sandbox (6 MB max). Commit some first.');
     }
@@ -927,7 +1066,10 @@ export class ToolRunner {
 
   private async currentText(path: string): Promise<string | null> {
     if (path in this.state.pending) return this.state.pending[path];
-    return await this.source.readFile(path, this.readRef);
+    const ref = await this.pinnedRef();
+    const text = await this.readAt(path, ref);
+    await this.noteBase(path, text, ref);
+    return text;
   }
 
   private async readFile(rawPath: string, start?: number, end?: number): Promise<string> {
@@ -936,7 +1078,10 @@ export class ToolRunner {
     if (text === null) throw new Error(`File not found: ${path}`);
     if (text.includes('\u0000')) return `${path} looks like a binary file; it can't be shown as text.`;
 
-    const lines = text.split('\n');
+    // Shown with \n line endings; edits keep the file's own (CRLF, byte-order mark).
+    const { text: logical, format } = toLogical(text);
+    const lines = logical.split('\n');
+    const note = format.eol === 'crlf' ? ', CRLF line endings (kept automatically)' : format.eol === 'mixed' ? ', mixed CRLF and LF line endings' : '';
     const from = Math.max(1, start ?? 1);
     const to = Math.min(lines.length, end ?? lines.length);
     let out = '';
@@ -948,7 +1093,7 @@ export class ToolRunner {
       }
       out += line;
     }
-    return `${path} (${lines.length} lines)\n${out}`;
+    return `${path} (${lines.length} lines${note})\n${out}`;
   }
 
   private async searchCode(query: string): Promise<string> {
@@ -967,39 +1112,263 @@ export class ToolRunner {
     }
   }
 
-  private stage(rawPath: string, content: string): string {
+  /**
+   * Stages a file's new raw text. Back to exactly the version it started from: nothing is staged for it. Returns false
+   * in that case.
+   */
+  private async put(path: string, raw: string | null): Promise<boolean> {
+    this.ciGuard(path);
+    const base = this.state.fileBases?.[path];
+    if (base && (raw === null ? base.hash === null : base.hash !== null && base.hash === await textHash(raw))) {
+      delete this.state.pending[path];
+      return false;
+    }
+    this.state.pending[path] = raw;
+    return true;
+  }
+
+  private async deleteFile(rawPath: string): Promise<string> {
     const path = safePath(rawPath);
     this.ciGuard(path);
-    this.state.pending[path] = content;
-    return `Staged ${path} (${content.split('\n').length} lines). Remember to commit_and_push when the change is complete.`;
+    if ((await this.currentText(path)) === null) throw new Error(`File not found: ${path}`);
+    if (!(await this.put(path, null))) return `${path} didn't exist in the version you started from, so nothing is staged for it now.`;
+    return `Deleted ${path} (staged).`;
+  }
+
+  private async writeFile(rawPath: string, content: string, rewrite: boolean, reason?: string): Promise<string> {
+    const path = safePath(rawPath);
+    this.ciGuard(path);
+    const existing = await this.currentText(path);
+    if (existing === null) {
+      await this.put(path, content);
+      return `Created ${path} (${splitLines(content).length} lines, staged). Remember to commit_and_push when the change is complete.`;
+    }
+    const { text, format } = toLogical(existing);
+    const lines = splitLines(text).length;
+    if (!rewrite && lines > WRITE_GUARD_LINES) {
+      throw new Error(
+        `Not changed: ${path} already exists (${lines} lines). Change it with edit_file or apply_patch so everything else stays exactly ` +
+          'as it is. If replacing the whole file is really right (a generated file, or most of it changes), call write_file again with ' +
+          'rewrite: true and a reason.',
+      );
+    }
+    const raw = fromLogical(content, format);
+    if (!(await this.put(path, raw))) return `${path} is now the same as the version you started from, so nothing is staged for it.`;
+    const { added, removed } = lineCounts(existing, raw);
+    return `Replaced ${path} (+${added} −${removed} lines, staged)${rewrite ? `; rewrite: ${reason ?? 'no reason given'}` : ''}. ` +
+      'Remember to commit_and_push when the change is complete.';
   }
 
   private async editFile(rawPath: string, oldText: string, newText: string): Promise<string> {
     const path = safePath(rawPath);
     this.ciGuard(path);
     if (!oldText) throw new Error('old_text must not be empty');
-    const text = await this.currentText(path);
-    if (text === null) throw new Error(`File not found: ${path}`);
-    const count = text.split(oldText).length - 1;
-    if (count === 0) throw new Error(`old_text was not found in ${path}. Read the file again and copy the text exactly.`);
+    const raw = await this.currentText(path);
+    if (raw === null) throw new Error(`File not found: ${path}`);
+    if (!editableText(raw)) throw new Error(`${path} is binary or not valid UTF-8 text, so it can't be edited as text.`);
+    const { text, format } = toLogical(raw);
+    const mixed = format.eol === 'mixed';
+    const norm = (t: string) => (mixed ? t : t.replace(/\r\n/g, '\n'));
+    const o = norm(oldText), n = norm(newText);
+    const count = text.split(o).length - 1;
+    const hint = mixed ? ' This file mixes CRLF and LF line endings: copy the text exactly, or use apply_patch.' : '';
+    if (count === 0) throw new Error(`old_text was not found in ${path}. Read the file again and copy the text exactly.${hint}`);
     if (count > 1) throw new Error(`old_text appears ${count} times in ${path}. Include more surrounding lines so it is unique.`);
-    this.state.pending[path] = text.replace(oldText, () => newText);
-    return `Edited ${path} (staged).`;
+    const next = fromLogical(text.replace(o, () => n), format);
+    if (!(await this.put(path, next))) return `${path} is now the same as the version you started from, so nothing is staged for it.`;
+    const { added, removed } = lineCounts(raw, next);
+    return `Edited ${path} (+${added} −${removed} lines, staged).`;
   }
 
-  private async deleteFile(rawPath: string): Promise<string> {
+  private async applyPatch(patch: string, rewrite: boolean, reason?: string): Promise<string> {
+    const before = new Map<string, string | null>();
+    let result;
+    try {
+      result = await applyPatch(
+        patch,
+        async (p) => {
+          const t = await this.currentText(p);
+          before.set(p, t);
+          return t;
+        },
+        (p) => {
+          const path = safePath(p);
+          this.ciGuard(path);
+          return path;
+        },
+      );
+    } catch (err) {
+      if (err instanceof PatchError) throw new Error(err.message);
+      throw err;
+    }
+    if (!rewrite) {
+      const problems = result.files
+        .map((f) => scopeProblem(f.path, before.get(f.path) ?? null, result.changes[f.path]))
+        .filter((p): p is string => !!p);
+      if (problems.length) throw new Error(`Not applied (nothing changed): ${problems.join('\n')}`);
+    }
+    for (const [path, text] of Object.entries(result.changes)) await this.put(path, text);
+    const added = result.files.reduce((n, f) => n + f.added, 0), removed = result.files.reduce((n, f) => n + f.removed, 0);
+    return [
+      `Patched ${result.files.length} file(s) (+${added} −${removed} lines, staged)${rewrite ? `; rewrite: ${reason ?? 'no reason given'}` : ''}:`,
+      ...result.files.map((f) => `  ${f.path} (${f.status}, +${f.added} −${f.removed})`),
+      ...result.notes.map((n) => `Note: ${n}`),
+      'Check the result with show_changes before commit_and_push.',
+    ].join('\n');
+  }
+
+  private async showChanges(rawPath?: string): Promise<string> {
+    const pending = this.state.pending;
+    const only = rawPath ? safePath(rawPath) : undefined;
+    if (only && !(only in pending)) return `${only} has no staged changes.`;
+    const paths = only ? [only] : Object.keys(pending).sort();
+    if (!paths.length) return 'No staged changes.';
+    const rows: string[] = [];
+    const diffs: string[] = [];
+    let added = 0, removed = 0;
+    for (const path of paths) {
+      const before = await this.originalText(path).catch(() => null);
+      const after = pending[path];
+      const status = before === null ? 'new' : after === null ? 'deleted' : 'modified';
+      if ((before !== null && !editableText(before)) || (after !== null && !editableText(after))) {
+        rows.push(`  ${path} (${status}, binary)`);
+        continue;
+      }
+      const d = gitDiff(path, before, after);
+      const c = lineCounts(before, after);
+      added += c.added, removed += c.removed;
+      rows.push(`  ${path} (${status}, +${c.added} −${c.removed}, ${d.hunks} hunk${d.hunks === 1 ? '' : 's'})`);
+      let n = 0;
+      diffs.push(d.text.replace(/^(@@ [^@]+ @@).*$/gm, (_m, h: string) => `${h} hunk ${++n}`));
+    }
+    let out = `${paths.length} staged file(s), +${added} −${removed} lines:\n${rows.join('\n')}\n\n${diffs.join('\n')}`;
+    if (out.length > MAX_SHOW_CHARS) out = `${out.slice(0, MAX_SHOW_CHARS)}\n… (shortened: call show_changes with a path to see one file)`;
+    return out;
+  }
+
+  private async discardChanges(rawPath?: string, hunk?: number): Promise<string> {
+    if (!rawPath) {
+      if (hunk) throw new Error('Name the file the hunk belongs to (path).');
+      const n = Object.keys(this.state.pending).length;
+      if (!n) return 'No staged changes.';
+      this.state.pending = {};
+      return `Discarded all staged changes (${n} file(s)). The files are back to the version you started from.`;
+    }
     const path = safePath(rawPath);
-    this.ciGuard(path);
-    const exists = path in this.state.pending ? this.state.pending[path] !== null : (await this.source.readFile(path, this.readRef)) !== null;
-    if (!exists) throw new Error(`File not found: ${path}`);
-    this.state.pending[path] = null;
-    return `Deleted ${path} (staged).`;
+    if (!(path in this.state.pending)) throw new Error(`${path} has no staged changes.`);
+    if (!hunk) {
+      delete this.state.pending[path];
+      return `Discarded the staged changes to ${path}.`;
+    }
+    const before = await this.originalText(path);
+    const after = this.state.pending[path];
+    if (before === null || after === null) throw new Error(`${path} is ${before === null ? 'new' : 'deleted'}: discard the whole file (no hunk).`);
+    let next: string;
+    try {
+      next = revertHunk(before, after, hunk);
+    } catch (err) {
+      throw err instanceof PatchError ? new Error(err.message) : err;
+    }
+    if (next === before) delete this.state.pending[path];
+    else this.state.pending[path] = next;
+    const left = gitDiff(path, before, next).hunks;
+    return `Put back hunk ${hunk} of ${path}. ` +
+      (left ? `${left} hunk(s) are still staged (their numbers may have changed: check show_changes).` : 'Nothing is staged for it now.');
   }
 
-  private async commitAndPush(message: string): Promise<string> {
-    const changes: FileChanges = { ...this.state.pending };
+  private async revertCommit(sha: string): Promise<string> {
+    const s = sha.toLowerCase();
+    const c = this.state.commits.find((x) => x.sha.toLowerCase() === s || (s.length >= 7 && x.sha.toLowerCase().startsWith(s)));
+    if (!c) {
+      const mine = this.state.commits.map((x) => x.sha.slice(0, 7)).join(', ');
+      throw new Error(`ARO only undoes commits it made in this session${mine ? ` (${mine})` : ' (none yet)'}.`);
+    }
+    if (!c.parent) throw new Error("This commit was made before ARO recorded what it was made on, so it can't be undone automatically.");
+    const busy = c.files.filter((f) => f in this.state.pending);
+    if (busy.length) throw new Error(`Commit or discard the staged changes to ${busy.join(', ')} first.`);
+    const staged: string[] = [];
+    for (const path of c.files) {
+      this.ciGuard(path);
+      const at = await this.source.readFile(path, c.sha);
+      const prev = await this.source.readFile(path, c.parent);
+      if (at === prev) continue;
+      (this.state.fileBases ??= {})[path] = { ref: c.sha, hash: at === null ? null : await textHash(at) };
+      this.state.pending[path] = prev;
+      staged.push(path);
+    }
+    if (!staged.length) return `Commit ${c.sha.slice(0, 7)} changed nothing that can be undone.`;
+    return `Staged the undo of commit ${c.sha.slice(0, 7)} ("${c.message.split('\n')[0].slice(0, 80)}"): ${staged.join(', ')}. ` +
+      'Check it with show_changes, then commit_and_push. If those files changed after that commit, the undo is merged with the later ' +
+      'changes, or refused where they overlap.';
+  }
+
+  /**
+   * Checks each file against the branch head before committing (docs/ARO_CODE_PATCHES.md, 2.1). Unchanged since the
+   * agent read it: committed as staged. Changed by someone else: merged when the changes don't overlap, otherwise the
+   * whole commit is refused with what changed. `theirs` is each file at the head (for the line counts).
+   */
+  private async reconcile(changes: FileChanges, head: string): Promise<{ final: FileChanges; theirs: Record<string, string | null>; merged: string[]; same: string[] }> {
     const paths = Object.keys(changes);
-    if (paths.length === 0) throw new Error('Nothing to commit — no staged changes.');
+    const theirs: Record<string, string | null> = {};
+    for (let i = 0; i < paths.length; i += 8) {
+      await Promise.all(paths.slice(i, i + 8).map(async (p) => {
+        theirs[p] = await this.source.readFile(p, head);
+      }));
+    }
+    const final: FileChanges = {};
+    const merged: string[] = [], same: string[] = [];
+    const conflicts: string[] = [];
+    for (const path of paths) {
+      const ours = changes[path], now = theirs[path];
+      const base: FileBase | undefined = this.state.fileBases?.[path];
+      if (!base || (now === null ? null : await textHash(now)) === base.hash) {
+        final[path] = ours;
+        continue;
+      }
+      if (ours === now) {
+        same.push(path); // someone already made the same change
+        continue;
+      }
+      let baseText: string | null = null;
+      if (base.hash !== null && ours !== null && now !== null) {
+        const t = await this.source.readFile(path, base.ref).catch(() => null);
+        if (t !== null && (await textHash(t)) === base.hash) baseText = t;
+      }
+      if (baseText !== null && ours !== null && now !== null) {
+        const m = merge3(baseText, ours, now);
+        if (m.ok) {
+          final[path] = m.text;
+          merged.push(path);
+          continue;
+        }
+        const theirDiff = gitDiff(path, baseText, now).text;
+        conflicts.push(
+          `- ${path}: it changed on the branch after you read it, and both changes touch lines near ${m.lines.slice(0, 5).join(', ')}. ` +
+            `What changed on the branch:\n${theirDiff.length > 1_500 ? `${theirDiff.slice(0, 1_500)}\n…` : theirDiff}`,
+        );
+        continue;
+      }
+      conflicts.push(
+        `- ${path}: ${
+          now === null ? 'it was deleted on the branch after you read it'
+          : ours === null ? 'you delete it, but it changed on the branch after you read it'
+          : base.hash === null ? 'someone else created it on the branch meanwhile'
+          : "it changed on the branch after you read it, and the version you started from couldn't be read back"
+        }.`,
+      );
+    }
+    if (conflicts.length) {
+      throw new Error(
+        `Not committed (nothing was committed or lost): ${conflicts.length} file(s) changed on ${this.state.workBranch} after you read ` +
+          `them, and your changes can't be combined with theirs automatically.\n${conflicts.join('\n')}\n` +
+          'For each one: read_file to see the new version, discard_changes with its path, redo your change on top of it, then commit again.',
+      );
+    }
+    return { final, theirs, merged, same };
+  }
+
+  private async commitAndPush(message: string, changes: FileChanges): Promise<string> {
+    if (Object.keys(changes).length === 0) throw new Error('Nothing to commit — no staged changes.');
     if (this.state.workBranch === this.state.baseBranch && this.state.pushMode !== 'direct') {
       throw new Error('Pushing directly to the base branch is turned off for this repo.');
     }
@@ -1021,21 +1390,51 @@ export class ToolRunner {
       this.state.branchCreated = true;
     }
 
-    const modes: Record<string, string> = {};
-    for (const entry of await this.loadTree()) {
-      if (entry.path in changes && entry.mode !== '100644') modes[entry.path] = entry.mode;
+    const head = await this.source.branchHead(this.state.workBranch);
+    if (!head) throw new Error(`Branch ${this.state.workBranch} not found.`);
+    const { final, theirs, merged, same } = await this.reconcile(changes, head);
+    const drop = (p: string) => {
+      delete this.state.pending[p];
+      delete this.state.fileBases?.[p];
+    };
+    const paths = Object.keys(final);
+    if (!paths.length) {
+      same.forEach(drop);
+      return `Nothing to commit: ${this.state.workBranch} already has these changes (${same.join(', ')}).`;
     }
 
-    const commit = await this.source.commit(this.state.workBranch, message, changes, modes);
-    this.state.pending = {};
+    const modes: Record<string, string> = {};
+    for (const entry of await this.loadTree()) {
+      if (entry.path in final && entry.mode !== '100644') modes[entry.path] = entry.mode;
+    }
+
+    // Only on top of the head that was checked: if the branch moves in between, the host refuses and nothing is lost.
+    const commit = await this.source.commit(this.state.workBranch, message, final, modes, { expectedHead: head });
+    [...paths, ...same].forEach(drop);
+    this.head = undefined; // the branch moved: read again at the new head
+    this.readCache.clear();
     this.snapshot = null; // the branch moved: download again next time
     this.state.reviewRejections = 0;
     this.state.testFailures = 0;
     this.state.verified = undefined;
     this.tree = null;
-    this.state.commits.push({ sha: commit.sha, url: commit.url, message, files: paths });
+    this.state.commits.push({ sha: commit.sha, url: commit.url, message, files: paths, parent: head });
     this.emit({ type: 'commit', ...commit, branch: this.state.workBranch, message, files: paths });
-    return `Pushed commit ${commit.sha.slice(0, 7)} to ${this.state.workBranch} (${paths.length} file(s)): ${commit.url}`;
+    let added = 0, removed = 0;
+    for (const p of paths) {
+      const c = lineCounts(theirs[p] ?? null, final[p]);
+      added += c.added, removed += c.removed;
+    }
+    const left = Object.keys(this.state.pending);
+    return [
+      `Pushed commit ${commit.sha.slice(0, 7)} to ${this.state.workBranch} (${paths.length} file(s), +${added} −${removed} lines): ${commit.url}`,
+      ...(merged.length
+        ? [`Merged with changes pushed to the branch after you read them (they didn't overlap with yours): ${merged.join(', ')}. ` +
+          'Tests ran before the merge: run them again if the changes are related.']
+        : []),
+      ...(same.length ? [`Already on the branch (left out): ${same.join(', ')}.`] : []),
+      ...(left.length ? [`Still staged, not in this commit: ${left.slice(0, 20).join(', ')}${left.length > 20 ? ' …' : ''}.`] : []),
+    ].join('\n');
   }
 
   private async createPullRequest(title: string, body: string): Promise<string> {
@@ -1164,3 +1563,9 @@ function optionalInt(value: unknown): number | undefined {
 }
 
 export { GitHubError, ProviderError };
+
+/** SHA-256 of a text (hex, first 40 characters): how file versions are compared. */
+async function textHash(text: string): Promise<string> {
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
+  return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, '0')).join('').slice(0, 40);
+}

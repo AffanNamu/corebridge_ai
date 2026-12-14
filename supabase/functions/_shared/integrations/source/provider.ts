@@ -37,6 +37,10 @@ export interface RepoInfo {
   canPush?: boolean;
 }
 
+export interface CommitOptions {
+  expectedHead?: string;
+}
+
 export interface CommitRef {
   sha: string;
   url: string;
@@ -102,7 +106,11 @@ export interface SourceProvider {
   /** A short-lived link to a .tar.gz of the repository at ref, usable without the credential (for the sandbox). */
   snapshotUrl(ref: string): Promise<string>;
 
-  commit(branch: string, message: string, changes: FileChanges, modes?: Record<string, string>): Promise<CommitRef>;
+  /**
+   * With `expectedHead`, the commit is made only on top of that commit: if the branch moved since, it fails with kind
+   * 'conflict' (GitHub and Bitbucket refuse atomically; GitLab checks just before committing).
+   */
+  commit(branch: string, message: string, changes: FileChanges, modes?: Record<string, string>, opts?: CommitOptions): Promise<CommitRef>;
   history(ref: string, path?: string, limit?: number): Promise<CommitSummary[]>;
   getCommit(sha: string): Promise<CommitDetail>;
 

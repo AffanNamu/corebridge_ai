@@ -60,6 +60,26 @@ export function sourceContract(name: string, host: ContractHost): void {
     assertEquals(await source.ciRuns(commit.sha), []);
   });
 
+  // Precise edits (docs/ARO_CODE_PATCHES.md, 2.1): files are read at a fixed commit, and a commit is made only on top of
+  // the head ARO checked, so nobody's push is overwritten.
+  Deno.test(`${name} contract: reads at a commit id, and refuses a commit when the branch moved`, pg, async () => {
+    const source = host.repo({ ...files, 'bom.txt': '\uFEFFhello\r\n' });
+    const first = (await source.branchHead('main'))!;
+    await source.commit('main', 'Theirs', { 'src/main.ts': 'export const answer = 43;\n' });
+    const second = (await source.branchHead('main'))!;
+    assert(second !== first);
+    assertEquals(await source.readFile('src/main.ts', first), files['src/main.ts'], 'the old version, by commit id');
+    assertEquals(await source.readFile('src/main.ts', second), 'export const answer = 43;\n');
+    assertEquals(await source.readFile('bom.txt', 'main'), '\uFEFFhello\r\n', 'byte-order mark and CRLF kept');
+    const err = await assertRejects(() => source.commit('main', 'Ours', { 'src/main.ts': 'mine\n' }, {}, { expectedHead: first }));
+    assert(err instanceof ProviderError || err instanceof Error);
+    assertStringIncludes((err as Error).message, 'moved');
+    assertEquals(await source.readFile('src/main.ts', 'main'), 'export const answer = 43;\n', 'their change is still there');
+    const ok = await source.commit('main', 'Ours', { 'src/main.ts': 'mine\n' }, {}, { expectedHead: second });
+    assert(ok.sha);
+    assertEquals(await source.readFile('src/main.ts', 'main'), 'mine\n');
+  });
+
   Deno.test(`${name} contract: the snapshot link never carries the credential`, pg, async () => {
     const link = await host.repo(files).snapshotUrl('main');
     assert(link.startsWith('https://'));

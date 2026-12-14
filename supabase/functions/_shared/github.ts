@@ -170,7 +170,7 @@ export class GitHubClient {
         undefined,
         'application/vnd.github.raw+json',
       );
-      return await response.text();
+      return decodeText(await response.arrayBuffer());
     } catch (err) {
       if (err instanceof GitHubError && err.status === 404) return null;
       throw err;
@@ -201,9 +201,11 @@ export class GitHubClient {
     message: string,
     changes: FileChanges,
     modes: Record<string, string> = {},
+    expectedHead?: string,
   ): Promise<{ sha: string; url: string }> {
     const headSha = await this.branchSha(branch);
     if (!headSha) throw new GitHubError(`Branch ${branch} does not exist`, 404);
+    if (expectedHead && headSha !== expectedHead) throw new GitHubError(`The branch ${branch} moved while ARO was committing. Try again.`, 409);
     const head = await this.json('GET', this.repoPath(`/git/commits/${headSha}`));
 
     const tree = Object.entries(changes).map(([path, content]) =>
@@ -272,4 +274,11 @@ function encodePath(path: string): string {
 
 function encodeRef(ref: string): string {
   return ref.split('/').map(encodeURIComponent).join('/');
+}
+
+const keepBom = new TextDecoder('utf-8', { ignoreBOM: true });
+
+/** File bytes as text, keeping a UTF-8 byte-order mark (Response.text() drops it, and the commit would lose it). */
+export function decodeText(bytes: ArrayBuffer | Uint8Array): string {
+  return keepBom.decode(bytes);
 }

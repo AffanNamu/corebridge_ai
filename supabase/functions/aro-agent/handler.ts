@@ -107,6 +107,8 @@ export interface AgentDeps {
 const TOOL_CAPABILITY: Record<string, Capability> = {
   write_file: 'commit.push',
   edit_file: 'commit.push',
+  apply_patch: 'commit.push',
+  revert_commit: 'commit.push',
   delete_file: 'commit.push',
   commit_and_push: 'commit.push',
   create_pull_request: 'change_request.open',
@@ -170,7 +172,10 @@ export function systemPrompt(
     'senior engineer: complexity, requirements, the existing code to mirror (patterns, with file paths), the files and a check for ' +
     'each step, risks with mitigations, testing and success criteria; split big work into phases that each leave the code working. ' +
     'A large plan or a high-risk step is shown to the user for approval: make no changes until they approve.',
-    '2. Make the smallest correct change. Match the existing code style. Prefer edit_file for small edits.',
+    '2. Make the smallest correct change and leave everything else exactly as it is. Match the existing code style. Use edit_file for ' +
+    'one small spot and apply_patch (a unified diff) for several changes in a file or across files; replace a whole existing file ' +
+    '(write_file) only when most of it really changes. Before committing, check show_changes: every changed line should belong to ' +
+    'the task (put back anything else with discard_changes), and commit only the files that belong to it (commit_and_push paths).',
     '3. Never add secrets (API keys, tokens, passwords, signing keys) to the repository.',
     '4. When the change is complete, call commit_and_push once with a clear message describing what and why. ' +
     'A reviewer checks the diff first; if it reports blocking problems, fix them and commit again.',
@@ -942,8 +947,10 @@ export async function runAgent(
           }
           // 3. Verify: run the repo's tests on the staged changes before committing.
           let testNote = '';
-          if (call.name === 'commit_and_push' && runner.sandboxEnabled && options.verify !== false && Object.keys(state.pending).length) {
-            const hash = await pendingHash(state.pending);
+          // The files this commit takes (all staged ones, or commit_and_push's paths): tests and review see exactly these.
+          const selected = call.name === 'commit_and_push' ? runner.selection(call.args) : {};
+          if (call.name === 'commit_and_push' && runner.sandboxEnabled && options.verify !== false && Object.keys(selected).length) {
+            const hash = await pendingHash(selected);
             const test = state.verified?.hash === hash && state.verified.passed ? null : await runner.detectTests().catch(() => null);
             if (state.verified?.hash === hash && state.verified.passed) {
               testNote = 'Tests passed on these changes.';
@@ -956,7 +963,7 @@ export async function runAgent(
               try {
                 run = state.verified?.hash === hash && state.verified.jobId
                   ? await runner.collect(state.verified.jobId)
-                  : await runner.runCommand(test.command, TEST_TIMEOUT_SECONDS, `The tests (${test.label})`);
+                  : await runner.runCommand(test.command, TEST_TIMEOUT_SECONDS, `The tests (${test.label})`, selected);
               } catch (err) {
                 testNote = `Tests could not be run (${(err as Error).message.slice(0, 200)}).`;
                 send({ type: 'verify', ok: null, label: test.label, summary: testNote });
@@ -995,14 +1002,14 @@ export async function runAgent(
           }
           // 4. Review the staged diff before it is committed.
           let reviewNote = '';
-          if (call.name === 'commit_and_push' && options.review !== false && Object.keys(state.pending).length) {
+          if (call.name === 'commit_and_push' && options.review !== false && Object.keys(selected).length) {
             if ((state.reviewRejections ?? 0) >= MAX_REVIEW_ROUNDS) {
               send({ type: 'status', text: `Committing after ${MAX_REVIEW_ROUNDS} review rounds — check the reviewer's notes above.` });
             } else {
               send({ type: 'status', text: 'Reviewing the changes before committing…' });
               const reviewStarted = options.now();
-              const checkers = reviewExperts(lastUserText(state), Object.keys(state.pending));
-              const review = await reviewStaged(state, runner, endpoints, call, options, caps, testNote, checkers);
+              const checkers = reviewExperts(lastUserText(state), Object.keys(selected));
+              const review = await reviewStaged(state, runner, endpoints, call, options, caps, testNote, checkers, selected);
               if (review) {
                 if (review.usage) tokens += review.usage.input + review.usage.output;
                 await options.log?.({ model: review.endpoint.model, servedBy: review.endpoint.servedBy, usage: review.usage, latencyMs: options.now() - reviewStarted });
@@ -1136,9 +1143,10 @@ async function reviewStaged(
   caps: RunCaps,
   testNote = '',
   checkers: Expert[] = [],
+  selected: Record<string, string | null> = state.pending,
 ): Promise<Review | null> {
   const limit = Math.min(MAX_REVIEW_DIFF_CHARS, caps.transcriptChars ? Math.floor(caps.transcriptChars / 2) : MAX_REVIEW_DIFF_CHARS);
-  const paths = Object.keys(state.pending).sort();
+  const paths = Object.keys(selected).sort();
   const diffs: string[] = [];
   let size = 0;
   for (const path of paths) {
@@ -1147,7 +1155,7 @@ async function reviewStaged(
       break;
     }
     const before = await runner.originalText(path).catch(() => null);
-    const after = state.pending[path];
+    const after = selected[path];
     const diff = after !== null && after.includes('\u0000') ? `Binary file ${path} changed` : unifiedDiff(path, before, after);
     const piece = diff.length > limit - size ? `${diff.slice(0, Math.max(0, limit - size))}\n… (diff shortened)` : diff;
     diffs.push(piece);
@@ -1237,7 +1245,9 @@ export function argsDetail(call: ToolCall): string {
     case 'write_file':
       return clip(`${str(a.path)}\n${str(a.content)}`);
     case 'commit_and_push':
-      return clip(str(a.message));
+      return clip(str(a.message) + (Array.isArray(a.paths) && a.paths.length ? `\n\nOnly: ${a.paths.map(String).join(', ')}` : ''));
+    case 'apply_patch':
+      return clip(str(a.patch), 4_000);
     case 'create_pull_request':
       return clip(`${str(a.title)}\n\n${str(a.body)}`);
     case 'set_plan':
@@ -1258,6 +1268,16 @@ export function summarizeArgs(call: ToolCall): string {
     case 'edit_file':
     case 'delete_file':
       return str(a.path);
+    case 'apply_patch': {
+      const files = [...new Set([...str(a.patch).matchAll(/^\+\+\+ (?:b\/)?(\S+)|^--- (?:a\/)?(\S+)/gm)].map((m) => m[1] ?? m[2]).filter((p) => p !== '/dev/null'))];
+      return files.length ? `${files.slice(0, 3).join(', ')}${files.length > 3 ? ` +${files.length - 3} more` : ''}` : '';
+    }
+    case 'show_changes':
+      return str(a.path) || 'all files';
+    case 'discard_changes':
+      return str(a.path) ? `${str(a.path)}${a.hunk ? ` hunk ${a.hunk}` : ''}` : 'all staged changes';
+    case 'revert_commit':
+      return str(a.sha).slice(0, 7);
     case 'list_files':
       return str(a.path) || '/';
     case 'search_code':

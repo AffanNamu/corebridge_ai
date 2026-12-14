@@ -40,7 +40,7 @@ const strings = (max: number, len: number) => ({ type: 'array', maxItems: max, i
 export const PLAN_TOOL: ToolDefinition = {
   name: 'set_plan',
   description:
-    'Record your plan, or update it. Call it after exploring and BEFORE your first change (write_file, edit_file, ' +
+    'Record your plan, or update it. Call it after exploring and BEFORE your first change (write_file, edit_file, apply_patch, ' +
     'delete_file, commit_and_push, create_pull_request). Send the whole plan each time, marking steps done as you go. ' +
     'Concrete steps such as "Fix the null check in src/auth.ts", "Add a test", "Commit and open a PR". For a small fix, goal and ' +
     'steps are enough. For a feature or a change to several files, also give complexity, requirements, patterns (existing code ' +
@@ -125,7 +125,7 @@ export const ASK_TOOL: ToolDefinition = {
 
 /** Tools that change the repository or notify people: they need a plan first. */
 export const CHANGING_TOOLS = new Set([
-  'write_file', 'edit_file', 'delete_file', 'commit_and_push', 'create_pull_request', 'merge_pull_request',
+  'write_file', 'edit_file', 'apply_patch', 'delete_file', 'revert_commit', 'commit_and_push', 'create_pull_request', 'merge_pull_request',
   // The user's services (database, auth settings, security rules).
   'supabase_apply_sql', 'supabase_update_auth_settings', 'firebase_deploy_rules',
 ]);

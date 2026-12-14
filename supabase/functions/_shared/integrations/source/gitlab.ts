@@ -7,9 +7,10 @@
 // branch's protection, so most capabilities are known in advance here.
 
 import { ProviderError, kindFromStatus } from '../errors.ts';
+import { decodeText } from '../../github.ts';
 import type { CapabilityEntry, CapabilityReport, RepoRef } from '../types.ts';
 import type {
-  ChangeRequestRef, CiRun, CommitDetail, CommitRef, CommitSummary, FileChanges, RepoInfo, RepoSummary, SearchHit, SourceAccount,
+  ChangeRequestRef, CiRun, CommitDetail, CommitOptions, CommitRef, CommitSummary, FileChanges, RepoInfo, RepoSummary, SearchHit, SourceAccount,
   SourceProvider, TreeEntry,
 } from './provider.ts';
 
@@ -252,7 +253,7 @@ export class GitLabSource implements SourceProvider {
 
   async readFile(path: string, ref: string): Promise<string | null> {
     try {
-      return await (await this.api.request('GET', this.p(`/repository/files/${enc(path)}/raw?ref=${enc(ref)}`))).text();
+      return decodeText(await (await this.api.request('GET', this.p(`/repository/files/${enc(path)}/raw?ref=${enc(ref)}`))).arrayBuffer());
     } catch (err) {
       if (err instanceof GitLabError && err.status === 404) return null;
       throw err;
@@ -290,7 +291,7 @@ export class GitLabSource implements SourceProvider {
     this.snapshots.clear();
   }
 
-  async commit(branch: string, message: string, changes: FileChanges, modes: Record<string, string> = {}): Promise<CommitRef> {
+  async commit(branch: string, message: string, changes: FileChanges, modes: Record<string, string> = {}, opts: CommitOptions = {}): Promise<CommitRef> {
     // GitLab wants to be told whether each file is created or updated.
     const paths = Object.keys(changes);
     const exists = new Map<string, boolean>();
@@ -316,6 +317,10 @@ export class GitLabSource implements SourceProvider {
       }];
     });
     if (!actions.length) throw new ProviderError('Nothing to commit.', { provider: 'gitlab', kind: 'invalid', status: 400 });
+    // GitLab has no "only on top of this commit" option: check just before (a narrow window remains).
+    if (opts.expectedHead && (await this.branchHead(branch)) !== opts.expectedHead) {
+      throw new ProviderError(`The branch ${branch} moved while ARO was committing. Try again.`, { provider: 'gitlab', kind: 'conflict', status: 409 });
+    }
     const data = await this.api.json('POST', this.p('/repository/commits'), { branch, commit_message: message, actions });
     return { sha: data.id, url: data.web_url ?? `${this.webUrl}/-/commit/${data.id}` };
   }

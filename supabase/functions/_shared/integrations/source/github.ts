@@ -16,6 +16,7 @@ import type {
   SourceAccount,
   SourceProvider,
   TreeEntry,
+  CommitOptions,
 } from './provider.ts';
 
 const API = 'https://api.github.com';
@@ -77,9 +78,9 @@ export class GitHubSource implements SourceProvider {
   snapshotUrl(ref: string): Promise<string> {
     return this.client.tarballUrl(ref);
   }
-  async commit(branch: string, message: string, changes: FileChanges, modes: Record<string, string> = {}): Promise<CommitRef> {
+  async commit(branch: string, message: string, changes: FileChanges, modes: Record<string, string> = {}, opts: CommitOptions = {}): Promise<CommitRef> {
     try {
-      return await this.client.commitChanges(branch, message, changes, modes);
+      return await this.client.commitChanges(branch, message, changes, modes, opts.expectedHead);
     } catch (err) {
       // GitHub refuses a non-fast-forward ref update with 422: the branch moved under us.
       if (err instanceof GitHubError && err.status === 422) throw new GitHubError(`The branch ${branch} moved on GitHub while ARO was working. ${err.message}`, 409);

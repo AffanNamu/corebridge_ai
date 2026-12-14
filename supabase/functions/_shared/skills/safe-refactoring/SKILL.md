@@ -14,5 +14,7 @@ The behaviour must stay exactly the same. Prove it.
    including tests, configs, docs and string references (routes, reflection, JSON keys).
 2. **Run the tests first** (`run_in_sandbox`) so you know they passed before you started.
 3. **Change in small steps**: rename or move one thing, update all its uses, then the next. Don't mix refactoring with new features or fixes.
+   Use `apply_patch` for changes in several places (one diff, all applied or none) and `edit_file` for one spot; don't
+   rewrite whole files. Check `show_changes`: every changed line should be part of the refactoring.
 4. **Run the tests again** after the change. Same results as before = done.
 5. In the summary, list what moved or was renamed, so the user can update anything outside the repo.

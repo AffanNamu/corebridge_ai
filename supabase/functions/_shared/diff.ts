@@ -5,7 +5,7 @@
 
 const MAX_CELLS = 2_000_000;
 
-type Op = { kind: ' ' | '-' | '+'; line: string; a: number; b: number };
+export type Op = { kind: ' ' | '-' | '+'; line: string; a: number; b: number };
 
 function lcsOps(a: string[], b: string[], aStart: number, bStart: number): Op[] {
   const n = a.length, m = b.length;
@@ -42,6 +42,22 @@ function lcsOps(a: string[], b: string[], aStart: number, bStart: number): Op[] 
 }
 
 /**
+ * Line-by-line edit script from `a` to `b`: every line of both, in order, marked kept (' '), removed ('-') or added
+ * ('+'), with its index in a and b. Common leading and trailing lines are matched first.
+ */
+export function diffLines(a: string[], b: string[]): Op[] {
+  let start = 0;
+  while (start < a.length && start < b.length && a[start] === b[start]) start++;
+  let endA = a.length, endB = b.length;
+  while (endA > start && endB > start && a[endA - 1] === b[endB - 1]) endA--, endB--;
+  return [
+    ...a.slice(0, start).map((line, i) => ({ kind: ' ' as const, line, a: i, b: i })),
+    ...lcsOps(a.slice(start, endA), b.slice(start, endB), start, start),
+    ...a.slice(endA).map((line, i) => ({ kind: ' ' as const, line, a: endA + i, b: endB + i })),
+  ];
+}
+
+/**
  * A unified diff of one file. `before` null = new file, `after` null = deleted.
  * At most `maxLines` diff lines; the rest is summarised.
  */
@@ -50,17 +66,7 @@ export function unifiedDiff(path: string, before: string | null, after: string |
   const header = `--- ${before === null ? '/dev/null' : `a/${path}`}\n+++ ${after === null ? '/dev/null' : `b/${path}`}`;
   const a = before === null ? [] : before.split('\n');
   const b = after === null ? [] : after.split('\n');
-
-  let start = 0;
-  while (start < a.length && start < b.length && a[start] === b[start]) start++;
-  let endA = a.length, endB = b.length;
-  while (endA > start && endB > start && a[endA - 1] === b[endB - 1]) endA--, endB--;
-
-  const ops: Op[] = [
-    ...a.slice(0, start).map((line, i) => ({ kind: ' ' as const, line, a: i, b: i })),
-    ...lcsOps(a.slice(start, endA), b.slice(start, endB), start, start),
-    ...a.slice(endA).map((line, i) => ({ kind: ' ' as const, line, a: endA + i, b: endB + i })),
-  ];
+  const ops = diffLines(a, b);
 
   // Group changes into hunks with `context` unchanged lines around them.
   const changed = ops.map((op, i) => (op.kind === ' ' ? -1 : i)).filter((i) => i >= 0);

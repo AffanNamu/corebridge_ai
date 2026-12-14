@@ -75,6 +75,7 @@ export const siteOf = (url: string): string => {
 /** What an ARO Code tool step did, as the app labels it ("Edited", "Ran", "Searched the web"). */
 export const TOOL_LABELS: Record<string, string> = {
   list_files: 'Listed files', read_file: 'Read', search_code: 'Searched', write_file: 'Wrote', edit_file: 'Edited',
+  apply_patch: 'Patched', show_changes: 'Reviewed the changes', discard_changes: 'Put back changes', revert_commit: 'Undid a commit',
   delete_file: 'Deleted', commit_and_push: 'Committed & pushed', create_pull_request: 'Opened pull request',
   get_ci_status: 'Checked CI', set_plan: 'Updated plan', web_search: 'Searched the web', lookup_docs: 'Checked the docs',
   check_in_browser: 'Checked in a browser', read_webpage: 'Read', calculate: 'Calculated', date_math: 'Worked out dates',
@@ -90,7 +91,9 @@ export function toolIconKind(name: string | undefined): string {
   if (n === 'read_webpage') return 'read';
   if (n === 'set_plan') return 'plan';
   if (n === 'calculate' || n === 'date_math') return 'compute';
-  if (n === 'commit_and_push' || n === 'create_pull_request') return 'git';
+  if (n === 'commit_and_push' || n === 'create_pull_request' || n === 'revert_commit') return 'git';
+  if (n === 'apply_patch' || n === 'discard_changes') return 'edit';
+  if (n === 'show_changes') return 'file';
   if (n.includes('blender') || n.includes('model') || n.includes('mesh')) return 'model';
   if (n.includes('search') || n.includes('grep') || n.includes('find')) return 'find';
   if (n.includes('screenshot') || n.includes('render') || n.includes('image') || n.includes('browser')) return 'image';

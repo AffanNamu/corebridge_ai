@@ -17,6 +17,10 @@ Never claim something works without evidence you saw in this task.
 3. Only then say it passed, and quote the result briefly ("42 tests passed").
 4. If it failed, say so and fix it, or explain what is left. Never round "mostly works" up to "works".
 
+## Look at the diff
+Before committing, call `show_changes` and read every hunk. Put back anything the task didn't need with `discard_changes`
+(a file, or one hunk), and commit only the files that belong to the change (`commit_and_push` with `paths`).
+
 ## When you cannot run code
 Say exactly what you did not verify and how the user can check it. After pushing, use `get_ci_status` and report the result.
 

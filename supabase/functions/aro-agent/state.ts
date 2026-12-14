@@ -17,7 +17,13 @@ export interface AgentState {
   transcript: AgentMessage[];
   /** Staged, not yet committed edits: path → new content, or null to delete. */
   pending: Record<string, string | null>;
-  commits: { sha: string; url: string; message: string; files: string[] }[];
+  /**
+   * The version of each file the agent last saw before staging it (frozen once staged): checked at commit so changes
+   * other people pushed meanwhile are merged or refused, never overwritten (docs/ARO_CODE_PATCHES.md, 2.1).
+   */
+  fileBases?: Record<string, FileBase>;
+  /** `parent`: the branch head the commit was made on (lets revert_commit undo it). */
+  commits: { sha: string; url: string; message: string; files: string[]; parent?: string }[];
   pullRequest?: { number: number; url: string };
   /** Server-side checkpoints (aro_agent_checkpoints) are keyed by this id. */
   sessionId?: string;
@@ -45,6 +51,27 @@ export interface AgentState {
   testFailures?: number;
   /** The staged changes whose tests passed (hash), or a test job still running for them. */
   verified?: { hash: string; jobId?: string; passed: boolean };
+}
+
+export interface FileBase {
+  /** Commit the text was read at (or a branch name when the head couldn't be read). */
+  ref: string;
+  /** SHA-256 of the text (hex, 40 characters), or null when the file didn't exist. */
+  hash: string | null;
+}
+
+/** At most this many bases are kept; the oldest unstaged ones go first. */
+export const MAX_FILE_BASES = 300;
+
+function parseFileBases(raw: unknown): Record<string, FileBase> {
+  if (!raw || typeof raw !== 'object') return {};
+  const out: Record<string, FileBase> = {};
+  for (const [path, v] of Object.entries(raw as Record<string, FileBase>).slice(-MAX_FILE_BASES)) {
+    if (path.length > 400 || !v || typeof v.ref !== 'string' || v.ref.length > 250) continue;
+    if (v.hash !== null && !(typeof v.hash === 'string' && /^[0-9a-f]{40}$/.test(v.hash))) continue;
+    out[path] = { ref: v.ref, hash: v.hash };
+  }
+  return out;
 }
 
 export interface CiContext {
@@ -132,6 +159,7 @@ export function createState(
     branchCreated: pushMode === 'direct',
     transcript: [],
     pending: {},
+    fileBases: {},
     commits: [],
     sessionId: crypto.randomUUID(),
     checkpoint: 0,
@@ -177,6 +205,7 @@ export function parseState(raw: unknown): AgentState | string {
   return {
     ...s,
     branchCreated: s.branchCreated === true,
+    fileBases: parseFileBases(s.fileBases),
     sessionId: isSessionId(s.sessionId) ? s.sessionId : crypto.randomUUID(),
     checkpoint: Number.isInteger(s.checkpoint) && (s.checkpoint as number) >= 0 ? s.checkpoint : 0,
     run: parseRun(s.run),

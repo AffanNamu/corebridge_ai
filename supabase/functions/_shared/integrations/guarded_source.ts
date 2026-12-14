@@ -5,7 +5,7 @@
 
 import { ProviderError } from './errors.ts';
 import { backgroundWriteProblem, type BackgroundWrite } from './policy.ts';
-import type { FileChanges, SourceProvider } from './source/provider.ts';
+import type { CommitOptions, FileChanges, SourceProvider } from './source/provider.ts';
 
 export interface SourceGuardOptions {
   /** The job's state now (checked at most every few seconds). */
@@ -43,9 +43,9 @@ export function guardSource(inner: SourceProvider, opts: SourceGuardOptions): So
       await check({ op: 'create_branch', branch }, `${inner.fullName}@${branch}`);
       return inner.createBranch(branch, fromSha);
     },
-    async commit(branch: string, message: string, changes: FileChanges, modes?: Record<string, string>) {
+    async commit(branch: string, message: string, changes: FileChanges, modes?: Record<string, string>, opts?: CommitOptions) {
       await check({ op: 'commit', branch }, `${inner.fullName}@${branch}`);
-      return inner.commit(branch, message, changes, modes);
+      return inner.commit(branch, message, changes, modes, opts);
     },
     async initialize(branch: string, path: string, content: string, message: string) {
       await check({ op: 'initialize', empty: await inner.isEmpty(branch) }, `${inner.fullName}@${branch}`);

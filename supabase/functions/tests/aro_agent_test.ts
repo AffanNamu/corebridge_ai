@@ -60,7 +60,8 @@ function githubFetch(repo: FakeRepo, onModel: (body: any) => any) {
     m = path.match(/^\/contents\/(.+)$/);
     if (m) {
       const ref = url.searchParams.get('ref')!;
-      const content = repo.commits[repo.branches[ref]].tree[decodeURIComponent(m[1])];
+      // Like GitHub: a branch name or a commit id.
+      const content = repo.commits[repo.branches[ref] ?? ref]?.tree[decodeURIComponent(m[1])];
       return content === undefined ? new Response('{"message":"Not Found"}', { status: 404 }) : new Response(content);
     }
     m = path.match(/^\/git\/commits\/(.+)$/);

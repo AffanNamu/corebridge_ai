@@ -1,8 +1,10 @@
 # ARO Code: precise edits and patch management
 
 Goal: ARO changes the code that needs to change, keeps everything else as it was, checks the result, and leaves a
-record of what changed and why. This document is the audit of what ARO Code does today and the plan to get there.
-Nothing here is built yet.
+record of what changed and why. This document is the audit of what ARO Code did, the plan, and what is built.
+
+**Status:** phase P1 is built (section 6). P2 (sandbox edits come back), P3 (AST-aware edits) and P4 (the user's computer)
+are not built yet: ARO doesn't claim AST editing or scripted sandbox edits for any language until they are.
 
 ## 1. How ARO Code edits today (audit, December 2026)
 
@@ -190,3 +192,29 @@ phase E5.
 No database migrations are needed for P1 to P3 (the base SHAs live in the agent state, which is already saved). No API
 or authentication changes. App and website changes are small: the work steps show "Patched 2 files (+14 −3)" and the
 final report's file list.
+
+## 6. Phase P1: what was built
+
+| Piece | Where |
+|---|---|
+| Patch engine: unified diffs parsed and applied like `git apply` (exact context, no fuzz, line numbers as hints, all files or none, every failure reported with the current lines), Git-format diffs with "\ No newline at end of file", undoing one hunk, three-way merge, line counts, the scope check | `_shared/patch.ts` |
+| Line endings and byte-order marks: edits work on `\n` text and the file keeps its CRLF and BOM; files that mix both are left as they are; binary or invalid UTF-8 files are refused for text edits. Reading a file now keeps its BOM on GitHub, GitLab and Bitbucket (it was dropped before) | `_shared/patch.ts`, the three host adapters |
+| Base of every file: the version the agent last saw before staging it (`state.fileBases`: commit and SHA-256), read at one pinned commit per request | `aro-agent/state.ts`, `aro-agent/tools.ts` |
+| Commit-time check: each staged file is compared with the branch head. Unchanged: committed. Changed by someone else on other lines: merged. Same change already there: left out. Overlapping, deleted, or created meanwhile: nothing is committed, and the agent sees what changed | `ToolRunner.reconcile` |
+| Commit only on the checked head (`expectedHead`): GitHub and Bitbucket refuse atomically, GitLab checks just before (GitLab's API has no compare-and-swap; a window of a few milliseconds remains) | `provider.ts`, the three adapters, `guarded_source.ts` |
+| New tools: `apply_patch`, `show_changes` (numbered hunks), `discard_changes` (all, a file, or a hunk), `revert_commit` (undoes ARO's own commit of this session as a new commit, merged with later changes) | `aro-agent/tools.ts` |
+| `commit_and_push {paths}`: commit only some staged files; tests, review and approval cover exactly those files | `aro-agent/tools.ts`, `aro-agent/handler.ts` |
+| `write_file` refuses to replace an existing file over 200 lines without `rewrite: true` and a reason; `apply_patch` refuses a change to more than 40% of a file over 200 lines the same way | `aro-agent/tools.ts`, `_shared/patch.ts` |
+| An edit that puts a file back exactly as it was stages nothing | `ToolRunner.put` |
+| The commit result reports files, lines added and removed, merges, files left out, and what is still staged | `commitAndPush` |
+| Prompt rule 2, the git-workflow, safe-refactoring and verification skills describe the new workflow; app and website label the new steps | `handler.ts`, `_shared/skills/`, `repo_agent_screen.dart`, `apps/web/src/lib/steps.ts` |
+
+Tests: `tests/patch_test.ts` (28, of which 16 run the same fixtures through real `git apply`, `git diff` and
+`git merge-file`), `tests/agent_patches_test.ts` (17: patches, conflicts, stale files merged or refused, files created or
+deleted meanwhile, hunk and file discards, selective commit, undoing a commit, the rewrite guard, the scope check, CRLF
+and BOM through a commit, a Python file's indentation), and a new source contract test run on GitHub, GitLab and Bitbucket
+(read at a commit id, BOM and CRLF kept, a commit refused when the branch moved).
+
+What P1 doesn't do: plan-file scope (a file the plan doesn't mention isn't refused automatically; the reviewer sees the plan next to the diff); checkpoints before a
+rewrite are the agent state's own saves, not an extra snapshot; scripted edits, formatters and AST tools come back from
+the sandbox only in P2 and P3.

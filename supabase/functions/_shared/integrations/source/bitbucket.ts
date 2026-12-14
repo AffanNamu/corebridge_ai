@@ -7,9 +7,10 @@
 // change, on top of the branch (never a force push).
 
 import { ProviderError, kindFromStatus } from '../errors.ts';
+import { decodeText } from '../../github.ts';
 import type { CapabilityEntry, CapabilityReport, RepoRef } from '../types.ts';
 import type {
-  ChangeRequestRef, CiRun, CommitDetail, CommitRef, CommitSummary, FileChanges, RepoInfo, RepoSummary, SearchHit, SourceAccount,
+  ChangeRequestRef, CiRun, CommitDetail, CommitOptions, CommitRef, CommitSummary, FileChanges, RepoInfo, RepoSummary, SearchHit, SourceAccount,
   SourceProvider, TreeEntry,
 } from './provider.ts';
 import type { SnapshotStash } from './gitlab.ts';
@@ -238,7 +239,7 @@ export class BitbucketSource implements SourceProvider {
     if (!sha) return null;
     try {
       const res = await this.api.request('GET', this.r(`/src/${sha}/${encPath(path)}`));
-      const text = await res.text();
+      const text = decodeText(await res.arrayBuffer());
       // A directory answers with a page of entries, not a file.
       if ((res.headers.get('content-type') ?? '').includes('application/json')) {
         try {
@@ -288,11 +289,14 @@ export class BitbucketSource implements SourceProvider {
     this.snapshots.clear();
   }
 
-  async commit(branch: string, message: string, changes: FileChanges, _modes: Record<string, string> = {}): Promise<CommitRef> {
+  async commit(branch: string, message: string, changes: FileChanges, _modes: Record<string, string> = {}, opts: CommitOptions = {}): Promise<CommitRef> {
     const paths = Object.keys(changes);
     if (!paths.length) throw new ProviderError('Nothing to commit.', { provider: 'bitbucket', kind: 'invalid', status: 400 });
     const head = await this.branchHead(branch);
     if (!head) throw new BitbucketError(`Bitbucket has no branch "${branch}".`, 404);
+    if (opts.expectedHead && head !== opts.expectedHead) {
+      throw new ProviderError(`The branch ${branch} moved while ARO was committing. Try again.`, { provider: 'bitbucket', kind: 'conflict', status: 409 });
+    }
     const form = new FormData();
     form.append('message', message);
     form.append('branch', branch);
