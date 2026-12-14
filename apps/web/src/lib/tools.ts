@@ -52,6 +52,8 @@ export interface CatalogEntry {
   category: string;
   hasReadOnly: boolean;
   note?: string;
+  /** ARO's daily check: ok, changed (it now sends sign-ins somewhere else; on hold), unreachable or unchecked. */
+  check: 'ok' | 'changed' | 'unreachable' | 'unchecked' | string;
 }
 
 export interface NewServer {
@@ -179,9 +181,10 @@ export async function removeToolServer(id: string): Promise<void> {
   await callFn('aro-connect', 'disconnect', { id });
 }
 
-/** Tool servers whose addresses ARO has checked. */
+/** Tool servers whose addresses ARO has checked, with ARO's latest daily check of each. */
 export async function toolCatalog(): Promise<CatalogEntry[]> {
-  return ((await callFn<{ catalog: Raw[] }>('aro-connect', 'catalog')).catalog ?? []).map((e) => ({
+  const out = await callFn<{ catalog: Raw[]; checks?: Record<string, Raw> }>('aro-connect', 'catalog');
+  return (out.catalog ?? []).map((e) => ({
     id: str(e.id),
     label: str(e.label) || str(e.id),
     name: str(e.name) || str(e.label),
@@ -191,6 +194,7 @@ export async function toolCatalog(): Promise<CatalogEntry[]> {
     category: str(e.category),
     hasReadOnly: Array.isArray(e.readScopes) && e.readScopes.length > 0,
     note: typeof e.note === 'string' ? e.note : undefined,
+    check: str(out.checks?.[str(e.id)]?.state, 'unchecked'),
   }));
 }
 
@@ -509,5 +513,21 @@ export async function spendStatus(): Promise<SpendStatus> {
 export async function setSpendLimit(dailyUsd: number | null): Promise<SpendStatus> {
   return spendOf(await callFn<Raw>('aro-connect', 'spend_set', { daily_usd: dailyUsd }));
 }
+
+/** A kind of action ARO paused after an unusual burst (for example many deleting actions in a few minutes). */
+export interface ActivityHold { cls: string; until: string; calls: number; minutes: number }
+const holdsOf = (m: Raw): ActivityHold[] =>
+  (Array.isArray(m.holds) ? m.holds : []).map((h: Raw) => ({ cls: str(h.cls), until: str(h.until), calls: Number(h.calls) || 0, minutes: Number(h.minutes) || 0 }));
+
+export async function activityHolds(): Promise<ActivityHold[]> {
+  return holdsOf(await callFn<Raw>('aro-connect', 'activity_get'));
+}
+
+/** Lifts the pause on one kind of action (or all of them with null). */
+export async function resumeActivity(cls: string | null): Promise<ActivityHold[]> {
+  return holdsOf(await callFn<Raw>('aro-connect', 'activity_resume', { cls }));
+}
+
+export const HOLD_WHAT: Record<string, string> = { read: 'Reading', write: 'Changing', admin: 'Settings and access', destructive: 'Deleting', financial: 'Paid' };
 
 export const usd = (v: number) => (v >= 100 ? `$${v.toFixed(0)}` : `$${v.toFixed(2)}`);

@@ -458,6 +458,36 @@ class OfficialFake extends FakeConnect {
   }
 }
 
+/// A user with deleting actions paused, and a catalogue where ARO's daily check flagged two entries.
+class HoldFake extends FakeConnect {
+  var held = true;
+
+  @override
+  Future<Map<String, dynamic>> call(String action, [Map<String, dynamic> payload = const {}]) async {
+    switch (action) {
+      case 'activity_get':
+      case 'activity_resume':
+        calls.add((action, payload));
+        if (action == 'activity_resume') held = false;
+        return {
+          'holds': [
+            if (held)
+              {'cls': 'destructive', 'until': DateTime.now().add(const Duration(minutes: 25)).toUtc().toIso8601String(), 'calls': 6, 'minutes': 10},
+          ],
+        };
+      case 'catalog':
+        return {
+          ...await super.call(action, payload),
+          'checks': {
+            'linear': {'state': 'changed', 'checked_at': '2026-12-14T04:23:00Z', 'detail': ''},
+            'deepwiki': {'state': 'unreachable', 'checked_at': '2026-12-14T04:23:00Z', 'detail': ''},
+          },
+        };
+    }
+    return super.call(action, payload);
+  }
+}
+
 final opened = <Uri>[];
 
 Widget _app(MemoryStore store, FakeConnect connect) => ProviderScope(
@@ -989,6 +1019,31 @@ void main() {
     ]);
     expect((add['source'] as Map)['base_url'], 'https://git.example.com');
     expect(find.textContaining('git.example.com  ·  custom API, 1 call  ·  key saved'), findsOneWidget);
+  });
+
+  testWidgets('a pause after unusual activity shows with Resume; catalogue entries flagged by the daily check', (tester) async {
+    tester.view.physicalSize = const Size(900, 3000);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final connect = HoldFake();
+    await tester.pumpWidget(_app(MemoryStore(), connect));
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const ValueKey('activity-hold-destructive')), findsOneWidget);
+    expect(find.textContaining('Deleting actions paused until'), findsOneWidget);
+    expect(find.textContaining('ARO was asked for 6 deleting actions in 10 minutes'), findsOneWidget);
+
+    // Linear is on hold: no sign-in starts from it. DeepWiki is offered, with a note.
+    expect(find.textContaining('On hold: ARO\'s daily check found that it changed where it sends sign-ins'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('catalog-linear')));
+    await tester.pumpAndSettle();
+    expect(connect.calls.where((c) => c.$1 == 'mcp_sign_in'), isEmpty);
+    expect(find.textContaining("Didn't answer ARO's last check"), findsOneWidget);
+
+    await tester.tap(find.byKey(const ValueKey('activity-resume-destructive')));
+    await tester.pumpAndSettle();
+    expect(connect.calls.where((c) => c.$1 == 'activity_resume').single.$2, {'cls': 'destructive'});
+    expect(find.byKey(const ValueKey('activity-hold-destructive')), findsNothing);
   });
 
   testWidgets('official connectors: RunPod with a key, AWS by role, and the daily spending limit', (tester) async {

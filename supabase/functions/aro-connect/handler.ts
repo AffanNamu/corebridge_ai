@@ -42,7 +42,9 @@
 //                                                want a sign-in (mcp_probe answers code "sign_in"): open url in a browser;
 //                                                it comes back to /mcp/callback. Signing in again keeps the server and
 //                                                the tools the user approved.
-//   catalog                                    → { catalog }  tool servers whose addresses ARO has checked
+//   catalog                                    → { catalog, checks: { [id]: { state, checked_at, detail } } }  tool servers
+//                                                whose addresses ARO has checked; state ok | changed | unreachable | unchecked
+//   catalog_review (header x-aro-tick-token)   → the scheduler's daily look at every catalogue entry (no user)
 //
 // Web APIs (OpenAPI or GraphQL, docs/ARO_CONNECT.md phase D): kept like tool servers, kind 'api'.
 //   list { kind: 'api' }                       → { connections, apis: [{ id, way, title, source_url, ops, auth }] }
@@ -74,6 +76,8 @@
 //                                                role; ARO assumes it once to check it before saving
 //   spend_get                                  → { cap, spent_today, day, entries }  today's spending through ARO
 //   spend_set { daily_usd: number | null }     → the same; a daily cap for financial calls (null removes it)
+//   activity_get                               → { holds: [{ cls, until, calls, minutes }], limits }  unusual-activity holds
+//   activity_resume { cls? }                   → the same after lifting the hold on that class (or all of them)
 //
 // GET (opened by sign-in servers and browsers):
 //   /aro-connect/mcp/callback?code&state[&iss]  finishes a tool server sign-in (plain text page)
@@ -95,10 +99,13 @@ import {
 import { officialList } from '../_shared/connect/official/index.ts';
 import { awsSetup } from '../_shared/connect/official/aws.ts';
 import { parseCap, SpendGuard } from '../_shared/connect/spend.ts';
+import { ActivityGuard } from '../_shared/connect/activity.ts';
 import { pinnedEgressAvailable } from '../_shared/connect/egress.ts';
 import { guardedFetch } from '../_shared/connect/net.ts';
 import { bridgeCommand, TEMPLATES } from '../_shared/connect/custom.ts';
 import { catalogEntry, CATALOG } from '../_shared/connect/catalog.ts';
+import { catalogBaseline, catalogChecks, reviewCatalog } from '../_shared/connect/catalog_review.ts';
+import { dynamicAccess } from '../_shared/connect/dynamic.ts';
 import {
   accountFor, hostProblem, isConnectionId, listConnections, openConnection, resolvesPublic, saveConnection, serviceAccountFor, sourceFor,
 } from '../_shared/integrations/connections.ts';
@@ -121,6 +128,8 @@ export interface ConnectDeps {
   fetchImpl?: typeof fetch;
   /** DNS lookups for self-managed addresses (tests pass a fake: DNS can't be resolved there). */
   resolveDns?: (host: string, type: 'A' | 'AAAA') => Promise<string[]>;
+  /** Keeps work going after the response is sent (the catalogue review). Tests leave it out: the work is awaited. */
+  background?: (p: Promise<unknown>) => void;
 }
 
 const NAME = /^[A-Za-z0-9._-]{1,100}$/;
@@ -173,6 +182,8 @@ export async function handleRequest(req: Request, deps: ConnectDeps): Promise<Re
     });
   }
 
+  if (body?.action === 'catalog_review') return await catalogReview(req, deps);
+
   const user = await deps.verify(req);
   if (!user) return errorResponse('Unauthorized', 401);
   const uid = user.uid;
@@ -190,6 +201,7 @@ export async function handleRequest(req: Request, deps: ConnectDeps): Promise<Re
   let secret: string | undefined;
   let secrets: string[] = [];
   const net = { fetchImpl, resolve: deps.resolveDns };
+  const dyn = dynamicAccess(env, uid);
 
   try {
     switch (body?.action) {
@@ -206,6 +218,7 @@ export async function handleRequest(req: Request, deps: ConnectDeps): Promise<Re
       case 'mcp_probe': {
         const config = parseMcpServer(body.server);
         if (typeof config === 'string') return errorResponse(config, 400);
+        if (!dyn.mcp(config.url)) return errorResponse(dyn.message, 403);
         secrets = serverSecrets(config);
         try {
           const { client, tools } = await probeServer(config, net);
@@ -222,6 +235,7 @@ export async function handleRequest(req: Request, deps: ConnectDeps): Promise<Re
       case 'mcp_add': {
         const config = parseMcpServer(body.server);
         if (typeof config === 'string') return errorResponse(config, 400);
+        if (!dyn.mcp(config.url)) return errorResponse(dyn.message, 403);
         secrets = serverSecrets(config);
         const choices = body.ops === undefined ? 'proposed' as const : parseChoices(body.ops);
         if (typeof choices === 'string' && choices !== 'proposed') return errorResponse(choices, 400);
@@ -229,7 +243,7 @@ export async function handleRequest(req: Request, deps: ConnectDeps): Promise<Re
       }
 
       case 'catalog':
-        return jsonResponse({ catalog: CATALOG });
+        return jsonResponse({ catalog: CATALOG, checks: await catalogChecks(db), dynamic: dyn.mode });
 
       case 'mcp_sign_in': {
         const entry = body.catalog === undefined ? null : catalogEntry(String(body.catalog));
@@ -247,9 +261,18 @@ export async function handleRequest(req: Request, deps: ConnectDeps): Promise<Re
             return errorResponse('Tool server not found.', 404);
           }
         }
+        if (body.id === undefined && !dyn.mcp(String(url ?? ''))) return errorResponse(dyn.message, 403);
         const scopes = entry && body.read_only === true ? entry.readScopes : undefined;
         if (body.read_only === true && !scopes) return errorResponse(`${entry?.label ?? 'This server'} has no read-only sign-in.`, 400);
-        const out = await startSignIn(db, env, uid, { name, url, scopes }, net);
+        let issuer: string | null = null;
+        if (entry && body.id === undefined) {
+          const base = await catalogBaseline(db, entry.id);
+          if (base.held) {
+            return errorResponse(`ARO's daily check found that ${entry.label} changed where it sends sign-ins, so it's on hold until ARO has looked at it.`, 409);
+          }
+          issuer = base.issuer;
+        }
+        const out = await startSignIn(db, env, uid, { name, url, scopes, issuer }, net);
         await audit('connection.sign_in_started', `mcp:${new URL(String(url)).hostname}`, { read_only: !!scopes });
         return jsonResponse(out);
       }
@@ -269,6 +292,7 @@ export async function handleRequest(req: Request, deps: ConnectDeps): Promise<Re
         }
         const src = parseSource(body.source);
         if (typeof src === 'string') return errorResponse(src, 400);
+        if (src.kind !== 'official' && !dyn.api()) return errorResponse(dyn.message, 403);
         if (src.kind === 'custom') return jsonResponse(await customImport(db, uid, src, env));
         if (src.kind === 'official') return jsonResponse({ ...importOut(await importApi(src, net), env), official: src.official });
         // A GraphQL endpoint may want the sign-in before it shows its schema: only a token or key header is used here.
@@ -283,6 +307,7 @@ export async function handleRequest(req: Request, deps: ConnectDeps): Promise<Re
       }
 
       case 'api_add': {
+        if (body.id === undefined && body.source?.kind !== 'official' && !dyn.api()) return errorResponse(dyn.message, 403);
         const choices = parseChoices(body.ops);
         if (typeof choices === 'string') return errorResponse(choices, 400);
         const a = body.auth ?? {};
@@ -312,6 +337,17 @@ export async function handleRequest(req: Request, deps: ConnectDeps): Promise<Re
         await db.rpc('aro_spend_limit_set', { p_user: uid, p_daily: cap });
         await audit('spend.limit_set', 'spend', { daily_usd: cap });
         return jsonResponse(await new SpendGuard(db, uid).status());
+      }
+
+      case 'activity_get':
+        return jsonResponse(await new ActivityGuard(db, uid).status());
+
+      case 'activity_resume': {
+        const cls = body.cls === undefined || body.cls === null ? null : body.cls;
+        if (cls !== null && !['read', 'write', 'admin', 'destructive', 'financial'].includes(cls)) return errorResponse('Unknown kind of action.', 400);
+        const guard = new ActivityGuard(db, uid);
+        await guard.resume(cls);
+        return jsonResponse(await guard.status());
       }
 
       case 'templates':
@@ -572,6 +608,21 @@ function page(text: string, status = 200, extra: Record<string, string> = {}): R
       'x-content-type-options': 'nosniff', ...extra,
     },
   });
+}
+
+/** The scheduler's daily look at the catalogue (x-aro-tick-token, the same token as the jobs tick). */
+async function catalogReview(req: Request, deps: ConnectDeps): Promise<Response> {
+  const env = deps.env ?? ((name: string) => Deno.env.get(name));
+  const db = deps.db === undefined ? dbFromEnv(env) : deps.db;
+  if (!db) return errorResponse("Connections aren't set up on the server yet.", 503);
+  const token = req.headers.get('x-aro-tick-token') ?? '';
+  if (!token || !(await db.rpc<boolean>('aro_jobs_tick_ok', { p_token: token }).catch(() => false))) return errorResponse('Unauthorized', 401);
+  const run = reviewCatalog(db, { fetchImpl: deps.fetchImpl ?? fetch, resolve: deps.resolveDns });
+  if (deps.background) {
+    deps.background(run.catch((e) => console.error('catalogue review failed:', e instanceof Error ? e.message : e)));
+    return jsonResponse({ started: true, entries: CATALOG.length });
+  }
+  return jsonResponse({ states: await run });
 }
 
 async function handleGet(req: Request, deps: ConnectDeps): Promise<Response> {

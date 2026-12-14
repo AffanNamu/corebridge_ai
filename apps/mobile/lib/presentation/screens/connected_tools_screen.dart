@@ -82,6 +82,7 @@ class _ConnectedToolsScreenState extends ConsumerState<ConnectedToolsScreen> wit
   List<CatalogEntry> _catalog = const [];
   List<OfficialConnector> _official = const [];
   SpendStatus? _spend;
+  List<ActivityHold> _holds = const [];
   String? _error;
   String? _moveNote;
   bool _waitingForSignIn = false;
@@ -100,7 +101,6 @@ class _ConnectedToolsScreenState extends ConsumerState<ConnectedToolsScreen> wit
     _client.official().then((o) {
       if (mounted) setState(() => _official = o);
     }).catchError((_) {});
-    _loadSpend();
   }
 
   Future<void> _loadSpend() async {
@@ -108,6 +108,19 @@ class _ConnectedToolsScreenState extends ConsumerState<ConnectedToolsScreen> wit
       final s = await _client.spend();
       if (mounted) setState(() => _spend = s);
     } catch (_) {}
+    try {
+      final h = await _client.activity();
+      if (mounted) setState(() => _holds = h);
+    } catch (_) {}
+  }
+
+  Future<void> _resume(ActivityHold h) async {
+    try {
+      final left = await _client.resumeActivity(h.cls);
+      if (mounted) setState(() => _holds = left);
+    } catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(_message(e))));
+    }
   }
 
   /// The daily limit for calls that cost money: a number in US dollars, or none.
@@ -173,6 +186,7 @@ class _ConnectedToolsScreenState extends ConsumerState<ConnectedToolsScreen> wit
     } catch (e) {
       if (mounted) setState(() => _error = _message(e));
     }
+    await _loadSpend();
   }
 
   Future<void> _add() async {
@@ -220,6 +234,31 @@ class _ConnectedToolsScreenState extends ConsumerState<ConnectedToolsScreen> wit
               'device. When a server asks you to sign in, you do it on the service\'s own page; ARO never sees your password.',
               style: TextStyle(color: AppColors.textMuted, fontSize: 13, height: 1.4),
             ),
+            for (final h in _holds)
+              Card(
+                key: ValueKey('activity-hold-${h.cls}'),
+                color: AppColors.surface,
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 12, 8, 8),
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Row(children: [
+                      Icon(Icons.pause_circle_outline_rounded, color: AppColors.warning),
+                      const SizedBox(width: 8),
+                      Expanded(child: Text('${h.what} actions paused until ${h.untilText}', style: Theme.of(context).textTheme.titleSmall)),
+                    ]),
+                    const SizedBox(height: 6),
+                    Text(
+                      'ARO was asked for ${h.calls} ${h.what.toLowerCase()} actions in ${h.minutes} minutes, which is unusual, so it paused them. '
+                      "If that was you, resume them. If not, check what's connected below.",
+                      style: TextStyle(color: AppColors.textSecondary, fontSize: 13, height: 1.4),
+                    ),
+                    Align(
+                      alignment: Alignment.centerRight,
+                      child: TextButton(key: ValueKey('activity-resume-${h.cls}'), onPressed: () => _resume(h), child: const Text('Resume')),
+                    ),
+                  ]),
+                ),
+              ),
             const SizedBox(height: 12),
             Card(
               child: ListTile(
@@ -352,11 +391,19 @@ class _ConnectedToolsScreenState extends ConsumerState<ConnectedToolsScreen> wit
                   child: ListTile(
                     title: Text(e.label),
                     subtitle: Text(
-                      [e.what, if (e.auth == 'oauth') 'Sign in with your account' else 'No account needed'].join('  ·  '),
-                      style: TextStyle(color: AppColors.textMuted, fontSize: 12),
+                      e.onHold
+                          ? "On hold: ARO's daily check found that it changed where it sends sign-ins. ARO is looking into it."
+                          : [
+                              e.what,
+                              if (e.auth == 'oauth') 'Sign in with your account' else 'No account needed',
+                              if (e.check == 'unreachable') "Didn't answer ARO's last check",
+                            ].join('  ·  '),
+                      style: TextStyle(color: e.onHold ? AppColors.warning : AppColors.textMuted, fontSize: 12),
                     ),
-                    trailing: Icon(e.auth == 'oauth' ? Icons.login_rounded : Icons.add_rounded, color: AppColors.accentText),
-                    onTap: () => _connectFromCatalog(e),
+                    trailing: e.onHold
+                        ? Icon(Icons.pause_circle_outline_rounded, color: AppColors.warning)
+                        : Icon(e.auth == 'oauth' ? Icons.login_rounded : Icons.add_rounded, color: AppColors.accentText),
+                    onTap: e.onHold ? null : () => _connectFromCatalog(e),
                   ),
                 ),
             ],

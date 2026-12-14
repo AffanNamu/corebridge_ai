@@ -296,10 +296,7 @@ One function, `connectFetch`, is the only way adapters reach the network:
 - Caps on response size, a time limit, and limits on header count and size.
 - Doesn't send credentials to a host other than the one the connection was made for, including OAuth tokens: the token's audience must match the resource.
 
-Remaining risk: resolving and then fetching leaves a short window for DNS rebinding, because Deno's `fetch` can't be pinned to an address we checked. The fixes, in order:
-
-1. Re-check on every request and keep timeouts short. This is phase A.
-2. Route dynamic-connector traffic through a small egress proxy that checks the address at connect time. This is phase G.
+DNS rebinding (closed in phase G): Deno's `fetch` resolves the name again after ARO has checked it, so a name could pass the check and then point somewhere private. Connector traffic no longer uses `fetch`. `pinnedFetch` (`_shared/connect/egress.ts`) resolves once, checks every address, opens the TCP connection to the checked address itself, and starts TLS with the original host name, so the certificate is still checked against the name. A small HTTP/1.1 client then sends the request on that connection. Redirects are still refused. `ARO_EGRESS_PINNED=off` is an emergency switch back to the old path (re-check on every request), and `GET /aro-connect/egress/check` shows which path is live.
 
 Private and self-hosted services go through the bridge on the user's computer, never by letting ARO's cloud reach private addresses.
 
@@ -776,6 +773,50 @@ Build:
 - A periodic review of curated entries against vendors' docs.
 - An external security review before dynamic connectors are enabled for everyone.
 
+### Phase G: what was built
+
+Built in December 2026. Migration `20270101000000_aro_connect_hardening.sql`. All eight functions were redeployed.
+
+- **Pinned egress** (`_shared/connect/egress.ts`). Every connector request goes to the address ARO checked, with TLS for the original name (section 7.3). It is used by `guardedFetch`, so MCP servers, web APIs, custom connectors, official connectors and sign-in discovery all get it. A self-managed GitLab gets `hostPinnedFetch`: one host only, each request pinned, same-host redirects for GET only (at most 3), each hop checked again.
+- **Unusual-activity limits** (`_shared/connect/activity.ts`, `aro_connect_activity_admit`). Every call of a connected tool is counted by class, per user, in one database call under a per-user lock. Going over a limit pauses that class:
+
+  | Class | Limit | Pause |
+  |---|---|---|
+  | read | 300 in 10 minutes | 10 minutes |
+  | write | 60 in 10 minutes | 15 minutes |
+  | admin | 10 in 10 minutes | 30 minutes |
+  | destructive | 5 in 10 minutes | 30 minutes |
+  | financial | 10 in 60 minutes | 60 minutes |
+
+  - The refused call never reaches the service. The model gets "Not run: ARO was asked for 6 deleting actions in 10 minutes, which is unusual, so it paused deleting actions until 14:32 UTC. The user can resume them in Connected tools."
+  - Every pause is in the audit log (`connect.hold`, actor `system`), and so is every resume (`connect.resume`).
+  - Connected tools in the app and on the website show a card for each pause, with Resume (`activity_get`, `activity_resume {cls}`). The window starts again when a pause ends or is lifted, so the same burst isn't counted twice.
+  - If the count itself fails, reads and ordinary changes go on (their approvals still apply), but deleting, settings and paid actions are refused.
+- **Daily review of the catalogue** (`_shared/connect/catalog_review.ts`). pg_cron calls `aro-connect` with the scheduler's token every day at 04:23 UTC (`aro_connect_review_schedule`). For each entry, ARO checks what a sign-in would check: the server answers MCP at its address, and for sign-in entries, which sign-in server it names (issuer, and the hosts of the authorize and token endpoints).
+  - The first good look is the baseline. If a later look sees a different sign-in server, or a sign-in entry that suddenly needs none (or the other way round), the entry is marked `changed`.
+  - A `changed` entry is shown as on hold in the app and on the website, and `mcp_sign_in` refuses it. Even before the next review, a catalogue sign-in is refused when the server sends it to an issuer other than the baseline.
+  - After someone at ARO has looked: `select aro_catalog_check_accept('<id>')` makes what was seen the new baseline.
+  - An entry that fails two looks in a row shows "Didn't answer ARO's last check". One failure is tolerated.
+  - `catalog` now returns `checks` with each entry's state.
+- **Who may use dynamic connectors** (`_shared/connect/dynamic.ts`). The function secret `ARO_CONNECT_DYNAMIC`:
+  - `all` (the default; what ARO did before) — everyone;
+  - `curated` — only the catalogue's tool servers; no typed addresses, no web APIs, no custom connectors;
+  - `off` — none.
+
+  `ARO_CONNECT_TESTERS` lists user ids that always get `all`. Any other value counts as `curated`, so a typo never opens more than intended. Connections made earlier are kept but not used while the switch excludes them. Official connectors and code hosts aren't affected. `aro-mcp` (the older probe) follows the switch too.
+- **Security review pack:** `docs/ARO_CONNECT_SECURITY_REVIEW.md` is the brief for an outside reviewer: what to test, where the boundaries are, and what we already know.
+- **Tests:**
+  - `tests/egress_test.ts`: the request bytes, DNS rebinding (one lookup, the connection goes to the checked address, private answers refused), chunked and gzip answers, read-to-close, 100-continue, abort, a real TLS handshake against a local server, and the GitLab host-pinned fetch;
+  - `tests/connect_phase_g_test.ts`: pauses and their messages, resume and the new window, the hour window for paid actions, behaviour when the count fails, the registry refusing a paused tool before it reaches the server, the review's baseline, changes, acceptance and failures, the scheduler token, refused sign-ins, and the dynamic switch end to end;
+  - the app has a widget test for the pause card, Resume and catalogue entries flagged by the review.
+
+Different from the plan above:
+
+- The "egress proxy" is in the functions, not a separate service. A separate proxy would add a hop and a place to keep keys; pinning in-process closes the same hole.
+- The catalogue review compares what each server publishes about itself, not the vendors' written docs. A person still reads the docs when an entry is flagged.
+- The external review itself hasn't happened yet: the brief is ready. `ARO_CONNECT_DYNAMIC` stays `all` until you decide (section 14).
+- GitHub, GitLab, Supabase and Firebase are still not wrapped behind `ConnectorAdapter`. They have their own approvals and aren't billable through ARO, so this stays a refactor for later.
+
 ## 13. Main threats and answers
 
 | Threat | Answer |
@@ -783,16 +824,19 @@ Build:
 | A tool's description tells the model to leak data or call other tools | Descriptions are cleaned, flagged and framed as data. Writes after reading outside content always ask. A tool result can't approve anything. |
 | A server claims a tool is read-only | ARO assigns classes; hints only make things stricter |
 | A server changes a tool after approval | Pinned hashes; changed tools switch off until the user reviews them |
-| A connector URL points at ARO's own network or cloud metadata | `connectFetch` address checks, no redirects; phase G proxy |
+| A connector URL points at ARO's own network or cloud metadata | `connectFetch` address checks, no redirects; connections pinned to the checked address (no DNS rebinding) |
 | A key leaks into the prompt or client | Keys only in the sealed store; injected at egress; responses redacted |
 | One user's connection is used for another user | User id on every query, per-request runtime, `state` bound to user |
 | An OAuth mix-up or stolen code | PKCE, `iss` check, exact redirects, short-lived state |
-| A runaway agent spends money | `financial` class always asks, with price and daily cap; never in background runs |
+| A runaway agent spends money | `financial` class always asks, with price and daily cap; never in background runs; more than 10 paid calls in an hour pauses them |
+| A hijacked or confused agent deletes in bulk | More than 5 deleting actions in 10 minutes pauses them until the user resumes; every pause is audited |
+| A catalogue server starts sending sign-ins to someone else | The daily review compares the sign-in server with the baseline; changed entries are held, and sign-ins check the issuer |
+| A new kind of attack on dynamic connectors | `ARO_CONNECT_DYNAMIC` can limit them to the catalogue, or switch them off, without a deploy |
 | A stale grant stays open after the user leaves | Disconnect revokes at the provider where possible and says where to revoke otherwise |
 
 ## 14. Decisions for you
 
-1. Allow dynamic connectors (MCP, OpenAPI, custom) for every user, or start with a list of testers? Recommended: testers until phase G is done.
+1. Allow dynamic connectors (MCP, OpenAPI, custom) for every user, or start with a list of testers? Phase G is done and the switch exists (`ARO_CONNECT_DYNAMIC`: `all`, `curated` or `off`, plus `ARO_CONNECT_TESTERS`). It is `all` today. Recommended: `curated` for everyone, with testers on `all`, until the external review (`docs/ARO_CONNECT_SECURITY_REVIEW.md`) is back.
 2. Host the OAuth client metadata document on ARO's web domain. This needs a stable HTTPS URL we control.
 3. For AWS by role, ARO needs its own AWS account to be the trusted principal. Do you want that, or only AWS's MCP server?
 4. Should Chat offer service tools by default, or only after the user turns on "Use my connections in Chat"? Recommended: off by default, one switch to turn on.

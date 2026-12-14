@@ -25,6 +25,7 @@ import { type Challenge, parseChallenge } from './connect/oauth.ts';
 import { redact } from './integrations/errors.ts';
 import type { ApiOp, ApiWay } from './connect/api_spec.ts';
 import { type Quote, type SpendGuard, SpendRefused, usd } from './connect/spend.ts';
+import { type ActivityGuard, ActivityHeld, ActivityUnavailable } from './connect/activity.ts';
 
 export const MCP_PROTOCOL_VERSION = '2025-11-25';
 export const LEGACY_VERSIONS = ['2025-11-25', '2025-06-18', '2025-03-26'];
@@ -527,6 +528,8 @@ export class McpRegistry {
   private readonly active: string[] = [];
   /** The user's money controls (phase F): set when there is a database. Financial calls are priced and capped. */
   spend?: SpendGuard;
+  /** Unusual-activity limits (phase G): counts every call by class, refuses a class on hold. */
+  activity?: ActivityGuard;
 
   static async connect(configs: McpServerConfig[], net: NetDeps | typeof fetch = {}, opts: { pin?: PinFn; client?: ClientFactory } = {}): Promise<McpRegistry> {
     const reg = new McpRegistry();
@@ -645,6 +648,14 @@ export class McpRegistry {
     const problems = this.check(name, args);
     if (problems.length) throw new McpError(`Invalid arguments for ${name}, so it was not run:\n- ${problems.join('\n- ')}`);
     const client = this.clients.get(tool.server)!;
+    if (this.activity) {
+      try {
+        await this.activity.admit(tool.connectionId, tool.cls);
+      } catch (err) {
+        if (err instanceof ActivityHeld || err instanceof ActivityUnavailable) throw new McpError(err.message);
+        throw err;
+      }
+    }
     if (tool.cls !== 'financial' || !this.spend) return await client.callTool(tool.remoteName, args, tool.outputSchema);
     // A call that costs money: priced, reserved against today's cap, sent once. A failure releases the reservation.
     const quote = await this.quote(name, args);

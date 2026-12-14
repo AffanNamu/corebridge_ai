@@ -10,11 +10,13 @@ import { CORS_HEADERS, errorResponse, jsonResponse } from '../_shared/http.ts';
 import { McpClient, McpError, parseMcpServers, serverSecrets } from '../_shared/mcp.ts';
 import type { Resolver } from '../_shared/connect/net.ts';
 import { redact } from '../_shared/integrations/errors.ts';
+import { dynamicAccess } from '../_shared/connect/dynamic.ts';
 
 export interface McpDeps {
   verify: (req: Request) => Promise<VerifiedUser | null>;
   fetchImpl?: typeof fetch;
   resolveDns?: Resolver;
+  env?: (name: string) => string | undefined;
 }
 
 export async function handleRequest(req: Request, deps: McpDeps): Promise<Response> {
@@ -31,6 +33,8 @@ export async function handleRequest(req: Request, deps: McpDeps): Promise<Respon
   if (body?.action !== 'probe') return errorResponse('Unknown action.', 400);
   const parsed = parseMcpServers([body.server]);
   if (typeof parsed === 'string') return errorResponse(parsed, 400);
+  const dyn = dynamicAccess(deps.env ?? ((n: string) => Deno.env.get(n)), user.uid);
+  if (!dyn.mcp(parsed[0].url)) return errorResponse(dyn.message, 403);
   const client = new McpClient(parsed[0], { fetchImpl: deps.fetchImpl, resolve: deps.resolveDns });
   try {
     await client.initialize();

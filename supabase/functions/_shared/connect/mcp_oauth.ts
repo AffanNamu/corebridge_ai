@@ -151,7 +151,7 @@ async function challengeOf(config: McpServerConfig, net: NetDeps) {
  * what the server asks for.
  */
 export async function startSignIn(
-  db: Db, env: Env, user: string, input: { name: unknown; url: unknown; scopes?: string[] }, net: NetDeps,
+  db: Db, env: Env, user: string, input: { name: unknown; url: unknown; scopes?: string[]; issuer?: string | null }, net: NetDeps,
 ): Promise<{ url: string; expiresInSeconds: number; signInHost: string }> {
   const config = parseMcpServer({ name: input.name, url: input.url });
   if (typeof config === 'string') throw new ProviderError(config, { provider: 'mcp', kind: 'invalid', status: 400 });
@@ -160,6 +160,13 @@ export async function startSignIn(
     const challenge = await challengeOf(config, net);
     const resource = await discoverResource(config.url, challenge, net);
     const as = await discoverAuthServer(resource.authorizationServers[0], net);
+    // A catalogue entry must still use the sign-in server ARO's review saw.
+    if (input.issuer && as.issuer.replace(/\/+$/, '') !== input.issuer.replace(/\/+$/, '')) {
+      throw new ProviderError(
+        "This tool server now sends sign-ins somewhere ARO hasn't checked, so ARO won't sign in there for now.",
+        { provider: 'mcp', kind: 'invalid', status: 400 },
+      );
+    }
     const client = await clientFor(db, env, as, net);
     const wanted = input.scopes?.length ? scopeList(input.scopes) : scopeList(challenge?.scope ?? resource.scopes);
     const scope = wanted.join(' ') || undefined;

@@ -20,6 +20,9 @@ class CatalogEntry {
   final bool hasReadOnly;
   final String? note;
 
+  /// ARO's daily check: 'ok', 'changed' (it now sends sign-ins somewhere else; on hold), 'unreachable' or 'unchecked'.
+  final String check;
+
   const CatalogEntry({
     required this.id,
     required this.label,
@@ -30,9 +33,10 @@ class CatalogEntry {
     this.category = '',
     this.hasReadOnly = false,
     this.note,
+    this.check = 'unchecked',
   });
 
-  factory CatalogEntry.fromMap(Map<String, dynamic> m) => CatalogEntry(
+  factory CatalogEntry.fromMap(Map<String, dynamic> m, [Map<String, dynamic>? check]) => CatalogEntry(
         id: m['id'] as String,
         label: m['label'] as String? ?? m['id'] as String,
         name: m['name'] as String? ?? m['label'] as String? ?? '',
@@ -42,9 +46,13 @@ class CatalogEntry {
         category: m['category'] as String? ?? '',
         hasReadOnly: (m['readScopes'] as List?)?.isNotEmpty == true,
         note: m['note'] as String?,
+        check: check?['state'] as String? ?? 'unchecked',
       );
 
   String get host => Uri.tryParse(url)?.host ?? '';
+
+  /// ARO's daily check found that it changed where it sends sign-ins: not offered until ARO has looked.
+  bool get onHold => check == 'changed';
 }
 
 class ToolServer {
@@ -414,6 +422,37 @@ class AwsSetup {
 }
 
 /// Today's spending through ARO on calls that cost money (UTC day), and the user's daily limit (null: none).
+/// A kind of action ARO paused after an unusual burst (for example many deleting actions in a few minutes).
+class ActivityHold {
+  /// read, write, admin, destructive or financial.
+  final String cls;
+  final DateTime until;
+  final int calls;
+  final int minutes;
+  const ActivityHold({required this.cls, required this.until, required this.calls, required this.minutes});
+
+  factory ActivityHold.fromMap(Map<String, dynamic> m) => ActivityHold(
+        cls: m['cls'] as String? ?? '',
+        until: DateTime.tryParse(m['until'] as String? ?? '')?.toLocal() ?? DateTime.now(),
+        calls: (m['calls'] as num?)?.toInt() ?? 0,
+        minutes: (m['minutes'] as num?)?.toInt() ?? 0,
+      );
+
+  static List<ActivityHold> listFrom(Map<String, dynamic> m) =>
+      (m['holds'] as List? ?? const []).map((h) => ActivityHold.fromMap(Map<String, dynamic>.from(h as Map))).toList();
+
+  String get what => switch (cls) {
+        'read' => 'Reading',
+        'write' => 'Changing',
+        'admin' => 'Settings and access',
+        'destructive' => 'Deleting',
+        'financial' => 'Paid',
+        _ => cls,
+      };
+
+  String get untilText => '${until.hour.toString().padLeft(2, '0')}:${until.minute.toString().padLeft(2, '0')}';
+}
+
 class SpendStatus {
   final double? cap;
   final double spentToday;

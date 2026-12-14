@@ -7,7 +7,7 @@ import {
   addApi, addToolServer, type ApiAuthInput, type ApiAuthOption, type ApiImport, apiSignIn, type ApiSource, authLabel, bridgeAddCommand, bridgeStatusLabel,
   callProblem, callRequest, type CatalogEntry, connectorTemplates, type ConnectorTemplate, CUSTOM_METHODS, type CustomCall, FIELD_TYPES, hasBody, hostOf,
   importApi, importStoredApi, SERVICE_NAME, listToolServers, type AwsSetup, awsSetup, type OfficialConnector, officialConnectors, setSpendLimit,
-  type SpendStatus, spendStatus, usd, type NewServer, needsReview, needsSignIn, OP_CLASSES, opClassLabel, opClassRule, probeToolServer,
+  type SpendStatus, spendStatus, usd, type ActivityHold, activityHolds, resumeActivity, HOLD_WHAT, type NewServer, needsReview, needsSignIn, OP_CLASSES, opClassLabel, opClassRule, probeToolServer,
   removeToolServer, reviewToolServer, signedIn, startToolSignIn, toolCatalog, type ToolOp, type ToolServer, toolServerTools,
 } from '@/lib/tools';
 
@@ -78,6 +78,7 @@ export function ToolsDialog({ onClose, startWith }: { onClose: () => void; start
   const [catalog, setCatalog] = useState<CatalogEntry[]>([]);
   const [official, setOfficial] = useState<OfficialConnector[]>([]);
   const [spend, setSpend] = useState<SpendStatus | null>(null);
+  const [holds, setHolds] = useState<ActivityHold[]>([]);
   const [capText, setCapText] = useState<string | null>(null);
   const [note, setNote] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -101,7 +102,17 @@ export function ToolsDialog({ onClose, startWith }: { onClose: () => void; start
     }).catch(() => setCatalog([]));
     officialConnectors().then(setOfficial).catch(() => setOfficial([]));
     spendStatus().then(setSpend).catch(() => setSpend(null));
+    activityHolds().then(setHolds).catch(() => setHolds([]));
   }, [load, startWith]);
+
+  const resume = async (cls: string) => {
+    setError(null);
+    try {
+      setHolds(await resumeActivity(cls));
+    } catch (e) {
+      setError(errorText(e));
+    }
+  };
 
   const saveCap = async (cap: number | null) => {
     setError(null);
@@ -184,6 +195,20 @@ export function ToolsDialog({ onClose, startWith }: { onClose: () => void; start
             </p>
             {note && <p className="mb-3 rounded-xl bg-surface px-3 py-2 text-sm" role="status">{note}</p>}
             {error && <p className="mb-3 text-sm text-error">{error}</p>}
+            {holds.map((h) => {
+              const what = HOLD_WHAT[h.cls] ?? h.cls;
+              const until = new Date(h.until).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+              return (
+                <div key={h.cls} data-activity-hold={h.cls} role="status" className="mb-3 rounded-xl border border-warning/40 bg-warning/10 p-3 text-sm">
+                  <p className="font-semibold">{what} actions paused until {until}</p>
+                  <p className="mt-1 text-text-secondary">
+                    ARO was asked for {h.calls} {what.toLowerCase()} actions in {h.minutes} minutes, which is unusual, so it paused them. If that was you,
+                    resume them. If not, check what&apos;s connected below.
+                  </p>
+                  <button className="mt-2 text-accent-text" onClick={() => resume(h.cls)}>Resume</button>
+                </div>
+              );
+            })}
             {servers === undefined && <p className="text-sm text-text-muted">Loading…</p>}
             {servers?.map((s) => (
               <button key={s.id} className="flex w-full items-center gap-2 rounded-xl px-2 py-2 text-left text-sm hover:bg-surface" onClick={() => { setError(null); setView({ kind: 'server', server: s }); }}>
@@ -294,12 +319,19 @@ export function ToolsDialog({ onClose, startWith }: { onClose: () => void; start
                     <button
                       key={e.id}
                       data-catalog={e.id}
-                      disabled={full}
+                      disabled={full || e.check === 'changed'}
                       className="rounded-xl border border-border bg-surface p-3 text-left text-sm hover:bg-raised disabled:opacity-60"
                       onClick={() => { setError(null); setView(e.auth === 'oauth' ? { kind: 'signin', entry: e } : { kind: 'add', preset: e }); }}
                     >
                       <span className="block font-semibold">{e.label}</span>
-                      <span className="block text-text-muted">{[e.what, e.auth === 'oauth' ? 'Sign in with your account' : 'No account needed'].filter(Boolean).join('  ·  ')}</span>
+                      {e.check === 'changed' ? (
+                        <span className="block text-warning">On hold: ARO&apos;s daily check found that it changed where it sends sign-ins. ARO is looking into it.</span>
+                      ) : (
+                        <span className="block text-text-muted">
+                          {[e.what, e.auth === 'oauth' ? 'Sign in with your account' : 'No account needed', e.check === 'unreachable' ? "Didn't answer ARO's last check" : '']
+                            .filter(Boolean).join('  ·  ')}
+                        </span>
+                      )}
                     </button>
                   ))}
                 </div>

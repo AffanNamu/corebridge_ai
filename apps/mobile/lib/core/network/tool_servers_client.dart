@@ -78,6 +78,12 @@ class ToolServersClient {
   /// Today's spending through ARO and the daily limit.
   Future<SpendStatus> spend() async => SpendStatus.fromMap(await connect.call('spend_get'));
 
+  /// Kinds of action ARO paused after an unusual burst.
+  Future<List<ActivityHold>> activity() async => ActivityHold.listFrom(await connect.call('activity_get'));
+
+  /// Lifts the pause on one kind of action (or all of them).
+  Future<List<ActivityHold>> resumeActivity(String? cls) async => ActivityHold.listFrom(await connect.call('activity_resume', {'cls': cls}));
+
   /// Sets the daily limit for calls that cost money (null removes it).
   Future<SpendStatus> setSpendLimit(double? dailyUsd) async => SpendStatus.fromMap(await connect.call('spend_set', {'daily_usd': dailyUsd}));
 
@@ -126,10 +132,16 @@ class ToolServersClient {
 
   Future<void> remove(String id) async => connect.call('disconnect', {'id': id});
 
-  /// Tool servers whose addresses ARO has checked.
-  Future<List<CatalogEntry>> catalog() async => ((await connect.call('catalog'))['catalog'] as List? ?? const [])
-      .map((e) => CatalogEntry.fromMap(Map<String, dynamic>.from(e as Map)))
-      .toList();
+  /// Tool servers whose addresses ARO has checked, with ARO's latest daily check of each.
+  Future<List<CatalogEntry>> catalog() async {
+    final out = await connect.call('catalog');
+    final checks = Map<String, dynamic>.from(out['checks'] as Map? ?? const {});
+    return (out['catalog'] as List? ?? const []).map((e) {
+      final m = Map<String, dynamic>.from(e as Map);
+      final c = checks[m['id']];
+      return CatalogEntry.fromMap(m, c is Map ? Map<String, dynamic>.from(c) : null);
+    }).toList();
+  }
 
   /// Starts signing in to a tool server (one from the catalogue, one typed in, or a stored one again): open `url` in a
   /// browser. The server is saved when the browser comes back to ARO; its tools then wait for review.

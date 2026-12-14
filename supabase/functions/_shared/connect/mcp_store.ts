@@ -1,6 +1,8 @@
 // The user's MCP tool servers, kept on the server (docs/ARO_CONNECT.md, phase A). The address and headers are sealed
 // in aro_connections (kind 'mcp'); each tool's approved version is pinned in aro_connector_ops.
 
+import { ActivityGuard } from './activity.ts';
+import { dynamicAccess } from './dynamic.ts';
 import type { Db } from '../db.ts';
 import { type Connection, listConnections, openConnection, saveSealedConnection } from '../integrations/connections.ts';
 import { ProviderError, redact } from '../integrations/errors.ts';
@@ -116,14 +118,17 @@ export async function apiOpsOf(db: Db, user: string, id: string): Promise<{ way:
  */
 export async function openMcpServers(db: Db, env: Env, user: string, net: NetDeps = {}, only?: string[]): Promise<McpServerConfig[]> {
   const listed = (await listToolConnections(db, user)).filter((c) => c.status === 'ok' && (!only || only.includes(c.id))).slice(0, MAX_MCP_CONNECTIONS);
+  const dyn = dynamicAccess(env, user);
   const opened = await Promise.all(listed.map(async (c) => {
     const conn = await openConnection(db, env, user, c.id).catch(() => null);
     if (!conn?.credential) return null;
     const config = await serverConfigOf(db, env, user, conn, net).catch(() => null);
-    if (!config || conn.kind !== 'api') return config;
-    // A web API: its operations as the user picked them.
+    if (!config) return null;
+    if (conn.kind !== 'api') return dyn.mcp(config.url) ? config : null;
+    // A web API: its operations as the user picked them. Official ones (RunPod, AWS) aren't dynamic.
     const api = await apiOpsOf(db, user, conn.id).catch(() => null);
-    return api ? { ...config, api } : null;
+    if (!api || (api.way !== 'official' && !dyn.api())) return null;
+    return { ...config, api };
   }));
   return opened.filter((c): c is McpServerConfig & { id: string } => !!c?.id);
 }
@@ -264,7 +269,8 @@ export async function loadMcp(opts: {
     return [] as McpServerConfig[];
   }) : Promise.resolve([] as McpServerConfig[]);
   let stored = await open();
-  let legacy = opts.legacy.filter((l) => !stored.some((s) => serverSlug(s.name) === serverSlug(l.name) || s.url === l.url));
+  const dyn = dynamicAccess(env, user);
+  let legacy = opts.legacy.filter((l) => dyn.mcp(l.url)).filter((l) => !stored.some((s) => serverSlug(s.name) === serverSlug(l.name) || s.url === l.url));
   const moveFailed: ServerReport[] = [];
   if (db && opts.stored && legacy.length) {
     const known = await listMcpConnections(db, user).catch(() => [] as Connection[]);
@@ -285,7 +291,10 @@ export async function loadMcp(opts: {
     : new McpRegistry();
   reg.report.push(...moveFailed);
   // Money controls: financial calls are priced, capped per day and recorded.
-  if (db) reg.spend = new SpendGuard(db, user);
+  if (db) {
+    reg.spend = new SpendGuard(db, user);
+    reg.activity = new ActivityGuard(db, user);
+  }
   if (db) await recordHealth(db, user, reg.report, new Set(stored.filter((s) => s.oauth && s.id).map((s) => s.id!)));
   return reg;
 }
