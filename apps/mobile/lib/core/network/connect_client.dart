@@ -36,7 +36,8 @@ class ConnectClient {
         decoded = {};
       }
       if (response.statusCode != 200) {
-        throw ConnectException(response.statusCode, decoded['error'] as String? ?? 'Request failed (${response.statusCode})');
+        throw ConnectException(response.statusCode, decoded['error'] as String? ?? 'Request failed (${response.statusCode})',
+            code: decoded['code'] as String?);
       }
       return decoded;
     } on SocketException {
@@ -149,7 +150,10 @@ class ConnectClient {
 class ConnectException implements Exception {
   final int statusCode;
   final String message;
-  const ConnectException(this.statusCode, this.message);
+
+  /// A machine-readable reason, e.g. "sign_in" (the tool server wants a sign-in).
+  final String? code;
+  const ConnectException(this.statusCode, this.message, {this.code});
 
   @override
   String toString() => message;

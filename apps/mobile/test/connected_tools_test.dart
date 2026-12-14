@@ -33,6 +33,9 @@ class FakeConnect extends ConnectClient {
   final ops = <String, List<Map<String, dynamic>>>{};
   final failFor = <String>{};
 
+  /// Servers that want a sign-in instead of a key.
+  final signInFor = <String>{};
+
   List<Map<String, dynamic>> _proposals() => [
         {
           'op': 'search_notes',
@@ -73,7 +76,27 @@ class FakeConnect extends ConnectClient {
     switch (action) {
       case 'list':
         return {'connections': servers.values.toList()};
+      case 'catalog':
+        return {
+          'catalog': [
+            {
+              'id': 'linear',
+              'label': 'Linear',
+              'name': 'Linear',
+              'url': 'https://mcp.linear.app/mcp',
+              'auth': 'oauth',
+              'what': 'Issues.',
+              'readScopes': ['read']
+            },
+            {'id': 'deepwiki', 'label': 'DeepWiki', 'name': 'DeepWiki', 'url': 'https://mcp.deepwiki.com/mcp', 'auth': 'none', 'what': 'Repos.'},
+          ]
+        };
+      case 'mcp_sign_in':
+        return {'url': 'https://auth.example/authorize?state=s', 'expiresInSeconds': 900, 'signInHost': 'auth.example'};
       case 'mcp_probe':
+        if (signInFor.contains((payload['server'] as Map)['url'])) {
+          throw const ConnectException(401, 'This tool server needs you to sign in.', code: 'sign_in');
+        }
         return {
           'server': {'name': 'notes'},
           'protocol': '2025-11-25',
@@ -107,9 +130,18 @@ class FakeConnect extends ConnectClient {
   }
 }
 
+final opened = <Uri>[];
+
 Widget _app(MemoryStore store, FakeConnect connect) => ProviderScope(
       key: UniqueKey(),
-      overrides: [mcpServersRepositoryProvider.overrideWithValue(store), toolServersClientProvider.overrideWithValue(ToolServersClient(connect))],
+      overrides: [
+        mcpServersRepositoryProvider.overrideWithValue(store),
+        toolServersClientProvider.overrideWithValue(ToolServersClient(connect)),
+        openInBrowserProvider.overrideWithValue((uri) async {
+          opened.add(uri);
+          return true;
+        }),
+      ],
       child: MaterialApp(theme: AppTheme.dark(), home: const ConnectedToolsScreen(uid: 'u1')),
     );
 
@@ -236,5 +268,99 @@ void main() {
     await tester.pumpAndSettle();
     expect(connect.servers, isEmpty);
     expect(find.text('No tools connected yet.'), findsOneWidget);
+  });
+
+  testWidgets('sign in: catalogue cards (read only), a typed-in server that wants a sign-in, signing in again', (tester) async {
+    tester.view.physicalSize = const Size(900, 2600);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    opened.clear();
+    final connect = FakeConnect()
+      ..signInFor.add('https://mcp.acme.example/mcp')
+      ..servers['00000000-0000-4000-8000-0000000000aa'] = {
+        'id': '00000000-0000-4000-8000-0000000000aa',
+        'login': 'Old',
+        'host': 'old.example',
+        'auth': 'oauth',
+        'status': 'needs_reauth',
+      }
+      ..ops['00000000-0000-4000-8000-0000000000aa'] = [];
+    await tester.pumpWidget(_app(MemoryStore(), connect));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('signed in  ·  sign in again'), findsOneWidget);
+    expect(find.text('Popular tools'), findsOneWidget);
+    expect(find.textContaining('Sign in with your account'), findsOneWidget);
+    expect(find.textContaining('No account needed'), findsOneWidget);
+
+    // A catalogue server: read only is on by default.
+    await tester.tap(find.byKey(const ValueKey('catalog-linear')));
+    await tester.pumpAndSettle();
+    expect(find.text('Read only'), findsOneWidget);
+    await tester.tap(find.widgetWithText(FilledButton, 'Sign in'));
+    await tester.pumpAndSettle();
+    final start = connect.calls.lastWhere((c) => c.$1 == 'mcp_sign_in').$2;
+    expect(start, {'catalog': 'linear', 'read_only': true});
+    expect(opened.single.host, 'auth.example');
+    expect(find.textContaining('Finish signing in on auth.example'), findsWidgets);
+
+    // A server typed in that wants a sign-in: no key needed.
+    await tester.tap(find.text('Connect a tool'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.widgetWithText(TextField, 'Name'), 'Acme');
+    await tester.enterText(find.widgetWithText(TextField, 'MCP server address'), 'https://mcp.acme.example/mcp');
+    await tester.tap(find.text('Check'));
+    await tester.pumpAndSettle();
+    expect(find.text('This tool server needs you to sign in.'), findsOneWidget);
+    await tester.tap(find.widgetWithText(FilledButton, 'Sign in'));
+    await tester.pumpAndSettle();
+    expect(connect.calls.lastWhere((c) => c.$1 == 'mcp_sign_in').$2, {
+      'server': {'name': 'Acme', 'url': 'https://mcp.acme.example/mcp'}
+    });
+    expect(opened, hasLength(2));
+    expect(find.text('Connected tools'), findsOneWidget, reason: 'back on the list');
+
+    // A server whose sign-in ended: sign in again by its id.
+    await tester.tap(find.text('Old'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Sign in again'));
+    await tester.pumpAndSettle();
+    expect(connect.calls.lastWhere((c) => c.$1 == 'mcp_sign_in').$2, {'id': '00000000-0000-4000-8000-0000000000aa'});
+    expect(opened, hasLength(3));
+  });
+
+  test('new tools from a sign-in show ARO\'s proposal until the user saves', () {
+    final read = ToolOp.fromStored({
+      'op': 'list',
+      'def_hash': _hashA,
+      'cls': 'write',
+      'aro_cls': 'write',
+      'enabled': false,
+      'state': 'new',
+      'usable': false,
+      'definition': _def('list', 'List', suggestRead: true),
+    });
+    expect((read.enabled, read.cls, read.usable), (true, 'read', false));
+    final flagged = ToolOp.fromStored({
+      'op': 'x',
+      'def_hash': _hashB,
+      'cls': 'write',
+      'aro_cls': 'write',
+      'enabled': false,
+      'state': 'new',
+      'usable': false,
+      'definition': _def('x', 'X', flag: 'odd'),
+    });
+    expect(flagged.enabled, isFalse);
+    final off = ToolOp.fromStored({
+      'op': 'y',
+      'def_hash': _hashB,
+      'cls': 'write',
+      'aro_cls': 'write',
+      'enabled': false,
+      'state': 'approved',
+      'usable': false,
+      'definition': _def('y', 'Y'),
+    });
+    expect(off.enabled, isFalse, reason: 'a decision the user made stays');
   });
 }

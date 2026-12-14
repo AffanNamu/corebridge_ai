@@ -49,6 +49,23 @@ class ToolServersClient {
 
   Future<void> remove(String id) async => connect.call('disconnect', {'id': id});
 
+  /// Tool servers whose addresses ARO has checked.
+  Future<List<CatalogEntry>> catalog() async => ((await connect.call('catalog'))['catalog'] as List? ?? const [])
+      .map((e) => CatalogEntry.fromMap(Map<String, dynamic>.from(e as Map)))
+      .toList();
+
+  /// Starts signing in to a tool server (one from the catalogue, one typed in, or a stored one again): open `url` in a
+  /// browser. The server is saved when the browser comes back to ARO; its tools then wait for review.
+  Future<({String url, String signInHost})> signIn({McpServer? server, String? catalog, String? id, bool readOnly = false}) async {
+    final out = await connect.call('mcp_sign_in', {
+      if (server != null) 'server': {'name': server.name, 'url': server.url},
+      if (catalog != null) 'catalog': catalog,
+      if (id != null) 'id': id,
+      if (readOnly) 'read_only': true,
+    });
+    return (url: out['url'] as String, signInHost: out['signInHost'] as String? ?? '');
+  }
+
   static List<ToolOp> _ops(dynamic raw) => (raw as List? ?? const []).map((o) => ToolOp.fromStored(Map<String, dynamic>.from(o as Map))).toList();
 }
 

@@ -21,6 +21,7 @@ import { type JsonSchema, validate } from './schema.ts';
 import { type Classification, classifyTool, type OpClass } from './connect/classes.ts';
 import { cleanText, convertSchema, definitionHash, injectionFlag, stripInvisible, toolName } from './connect/firewall.ts';
 import { guardedFetch, NetError, type NetDeps, urlProblem } from './connect/net.ts';
+import { type Challenge, parseChallenge } from './connect/oauth.ts';
 import { redact } from './integrations/errors.ts';
 
 export const MCP_PROTOCOL_VERSION = '2025-11-25';
@@ -46,6 +47,8 @@ export interface McpServerConfig {
   headers: Record<string, string>;
   /** The stored connection (aro_connections) it came from; absent for servers sent with a request by older apps. */
   id?: string;
+  /** Signed in with OAuth (the Authorization header holds a token ARO refreshes). */
+  oauth?: boolean;
 }
 
 /** A tool as a server described it, after the firewall. */
@@ -88,6 +91,13 @@ export interface McpTool {
 }
 
 export class McpError extends Error {}
+
+/** The server wants a (new) sign-in: 401 or 403, with its Bearer challenge when it sent one. */
+export class McpAuthError extends McpError {
+  constructor(message: string, readonly status: number, readonly challenge: Challenge | null) {
+    super(message);
+  }
+}
 
 /** A JSON-RPC error from the server, with its code and data. */
 export class McpRpcError extends McpError {
@@ -209,6 +219,8 @@ interface RawAnswer {
   status: number;
   contentType: string;
   body: string;
+  /** WWW-Authenticate, on 401 and 403. */
+  auth?: string | null;
 }
 
 export class McpClient {
@@ -251,20 +263,31 @@ export class McpClient {
       await res.body?.cancel().catch(() => {});
       return { status: res.status, contentType: '', body: '' };
     }
-    return { status: res.status, contentType: res.headers.get('content-type') ?? '', body: res.status === 401 || res.status === 403 ? '' : await readCapped(res) };
+    if (res.status === 401 || res.status === 403) {
+      await res.body?.cancel().catch(() => {});
+      return { status: res.status, contentType: '', body: '', auth: res.headers.get('www-authenticate') };
+    }
+    return { status: res.status, contentType: res.headers.get('content-type') ?? '', body: await readCapped(res) };
   }
 
   /** The error for a status that isn't a JSON-RPC answer. */
-  private statusError(status: number): McpError {
+  private statusError(status: number, auth?: string | null): McpError {
     if (status === 401 || status === 403) {
-      return new McpError("The tool server refused the sign-in. Check the token (some servers need OAuth sign-in, which ARO doesn't support yet).");
+      const challenge = parseChallenge(auth);
+      const signedIn = Object.keys(this.config.headers).length > 0;
+      const message = challenge?.error === 'insufficient_scope'
+        ? 'The tool server needs more access than you allowed. Sign in again to allow it.'
+        : signedIn
+        ? 'The tool server refused the sign-in. Check the key, or sign in again.'
+        : 'This tool server needs you to sign in.';
+      return new McpAuthError(message, status, challenge);
     }
     if (status === 404 || status === 405) return new McpError('No MCP server at that address (it must support the Streamable HTTP transport).');
     return new McpError(`The tool server answered ${status}.`);
   }
 
   private answer(raw: RawAnswer, id: number): any {
-    if (raw.status === 401 || raw.status === 403) throw this.statusError(raw.status);
+    if (raw.status === 401 || raw.status === 403) throw this.statusError(raw.status, raw.auth);
     // JSON-RPC errors may come with 4xx statuses in the stateless era.
     if (raw.body && /json|event-stream/.test(raw.contentType)) return findResponse(raw.body, raw.contentType, id);
     if (raw.status < 200 || raw.status >= 300) throw this.statusError(raw.status);
@@ -435,6 +458,8 @@ export interface ServerReport {
   /** Tools that are new, changed or switched off, waiting for the user. */
   held?: number;
   error?: string;
+  /** The server refused the sign-in (401 or 403). */
+  signIn?: boolean;
   connectionId?: string;
 }
 
@@ -455,12 +480,12 @@ export class McpRegistry {
         const pinned = config.id && opts.pin ? await opts.pin(config, found) : null;
         return { config, client, found, pinned };
       } catch (err) {
-        return { config, error: err instanceof McpError ? err.message : "Couldn't connect." };
+        return { config, error: err instanceof McpError ? err.message : "Couldn't connect.", signIn: err instanceof McpAuthError };
       }
     }));
     for (const r of results) {
       if ('error' in r) {
-        reg.report.push({ server: r.config.name, ok: false, error: r.error, ...(r.config.id ? { connectionId: r.config.id } : {}) });
+        reg.report.push({ server: r.config.name, ok: false, error: r.error, ...(r.signIn ? { signIn: true } : {}), ...(r.config.id ? { connectionId: r.config.id } : {}) });
         continue;
       }
       const usable: McpTool[] = [];

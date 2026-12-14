@@ -38,6 +38,15 @@
 //   mcp_review { id, ops }                     → { ops, stale }  the user's choices; a choice for a version that changed
 //                                                since it was loaded is not applied (stale)
 //   test { id } on a tool server               → like mcp_tools
+//   mcp_sign_in { server: {name, url} | id, catalog?, read_only? } → { url, expiresInSeconds, signInHost }  for servers that
+//                                                want a sign-in (mcp_probe answers code "sign_in"): open url in a browser;
+//                                                it comes back to /mcp/callback. Signing in again keeps the server and
+//                                                the tools the user approved.
+//   catalog                                    → { catalog }  tool servers whose addresses ARO has checked
+//
+// GET (opened by sign-in servers and browsers):
+//   /aro-connect/mcp/callback?code&state[&iss]  finishes a tool server sign-in (plain text page)
+//   /aro-connect/oauth/client                  ARO's OAuth client metadata document (its client_id is this address)
 
 import type { Db } from '../_shared/db.ts';
 import { dbFromEnv } from '../_shared/db.ts';
@@ -46,7 +55,9 @@ import { CORS_HEADERS, errorResponse, jsonResponse } from '../_shared/http.ts';
 import {
   listMcpConnections, parseChoices, probeServer, proposalOut, refreshMcpServer, reviewOps, saveMcpServer,
 } from '../_shared/connect/mcp_store.ts';
-import { McpError, parseMcpServer, serverSecrets } from '../_shared/mcp.ts';
+import { McpAuthError, McpError, parseMcpServer, serverSecrets } from '../_shared/mcp.ts';
+import { clientDocument, finishSignIn, revokeSignIn, SignInEnded, startSignIn } from '../_shared/connect/mcp_oauth.ts';
+import { catalogEntry, CATALOG } from '../_shared/connect/catalog.ts';
 import {
   accountFor, hostProblem, isConnectionId, listConnections, openConnection, resolvesPublic, saveConnection, serviceAccountFor, sourceFor,
 } from '../_shared/integrations/connections.ts';
@@ -152,6 +163,10 @@ export async function handleRequest(req: Request, deps: ConnectDeps): Promise<Re
           const { client, tools } = await probeServer(config, net);
           return jsonResponse({ server: client.serverInfo, protocol: client.protocol, tools: tools.map(proposalOut) });
         } catch (err) {
+          // No key, and the server wants a sign-in: the app offers "Sign in" (mcp_sign_in).
+          if (err instanceof McpAuthError && !Object.keys(config.headers).length) {
+            return jsonResponse({ error: err.message, code: 'sign_in' }, 401);
+          }
           return errorResponse(redact(err instanceof McpError ? err.message : "Couldn't connect to that tool server.", secrets), 502);
         }
       }
@@ -163,6 +178,32 @@ export async function handleRequest(req: Request, deps: ConnectDeps): Promise<Re
         const choices = body.ops === undefined ? 'proposed' as const : parseChoices(body.ops);
         if (typeof choices === 'string' && choices !== 'proposed') return errorResponse(choices, 400);
         return jsonResponse(await saveMcpServer(db, env, uid, body.server, choices, net));
+      }
+
+      case 'catalog':
+        return jsonResponse({ catalog: CATALOG });
+
+      case 'mcp_sign_in': {
+        const entry = body.catalog === undefined ? null : catalogEntry(String(body.catalog));
+        if (body.catalog !== undefined && (!entry || entry.auth !== 'oauth')) return errorResponse('Unknown tool server.', 400);
+        let name = entry ? (typeof body.server?.name === 'string' && body.server.name.trim() ? body.server.name : entry.name) : body.server?.name;
+        let url = entry ? entry.url : body.server?.url;
+        if (body.id !== undefined) {
+          // Signing in again to a stored server: its own name and address.
+          const conn = isConnectionId(body.id) ? await open(body.id) : null;
+          if (!conn || conn.provider !== 'mcp') return errorResponse('Tool server not found.', 404);
+          name = conn.login;
+          try {
+            url = JSON.parse(conn.credential).url;
+          } catch {
+            return errorResponse('Tool server not found.', 404);
+          }
+        }
+        const scopes = entry && body.read_only === true ? entry.readScopes : undefined;
+        if (body.read_only === true && !scopes) return errorResponse(`${entry?.label ?? 'This server'} has no read-only sign-in.`, 400);
+        const out = await startSignIn(db, env, uid, { name, url, scopes }, net);
+        await audit('connection.sign_in_started', `mcp:${new URL(String(url)).hostname}`, { read_only: !!scopes });
+        return jsonResponse(out);
       }
 
       case 'mcp_tools': {
@@ -262,6 +303,8 @@ export async function handleRequest(req: Request, deps: ConnectDeps): Promise<Re
 
       case 'disconnect': {
         if (!isConnectionId(body.id)) return errorResponse('Invalid id.', 400);
+        // A tool server ARO signed in to: ask its sign-in server to forget ARO's tokens first (best effort).
+        await revokeSignIn(db, env, uid, body.id, net).catch(() => false);
         return jsonResponse({ removed: (await db.rpc<boolean>('aro_connection_delete', { p_user: uid, p_id: body.id })) === true });
       }
 
@@ -454,7 +497,31 @@ Then in ARO: Settings → Connections → Connect GitHub. It now opens GitHub in
   }
 
   if (route === '/github/callback') return await githubCallback(url, deps, env, fetchImpl);
+  if (route === '/oauth/client') {
+    return new Response(JSON.stringify(clientDocument(env)), {
+      headers: { 'content-type': 'application/json', 'cache-control': 'public, max-age=3600', 'x-content-type-options': 'nosniff' },
+    });
+  }
+  if (route === '/mcp/callback') return await mcpCallback(url, deps, env, fetchImpl);
   return page('Not found.', 404);
+}
+
+async function mcpCallback(url: URL, deps: ConnectDeps, env: (name: string) => string | undefined, fetchImpl: typeof fetch): Promise<Response> {
+  const db = deps.db === undefined ? dbFromEnv(env) : deps.db;
+  if (!db) return page("Connections aren't set up on the server yet.", 503);
+  try {
+    const done = await finishSignIn(db, env, url.searchParams, { fetchImpl, resolve: deps.resolveDns });
+    return page(`
+Signed in to ${done.name}. ARO found ${done.tools} tool${done.tools === 1 ? '' : 's'}.
+
+Go back to ARO and open Connected tools: choose which tools ARO may use. ARO won't use any until you do.
+You can close this page.
+`);
+  } catch (err) {
+    if (err instanceof SignInEnded) return page(err.message, 400);
+    console.error('tool server sign-in failed:', err instanceof Error ? err.message : err);
+    return page("Signing in didn't work. In ARO, try again.", 500);
+  }
 }
 
 async function githubCallback(url: URL, deps: ConnectDeps, env: (name: string) => string | undefined, fetchImpl: typeof fetch): Promise<Response> {

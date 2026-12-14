@@ -74,6 +74,13 @@ export async function saveSealedConnection(
   return out.connection;
 }
 
+/** Seals a refreshed credential for a connection and ends its refresh claim (aro_connection_refresh_claim). */
+export async function resealConnection(db: Db, env: (name: string) => string | undefined, user: string, id: string, credential: string): Promise<void> {
+  const key = await secretKey(env);
+  if (!key) throw new ProviderError("Connections aren't set up on the server yet.", { provider: 'mcp', kind: 'unavailable', status: 503 });
+  await db.rpc('aro_connection_reseal', { p_user: user, p_id: id, p_sealed: await seal(key, credential, context(id)) });
+}
+
 /**
  * The connection with its credential, for its owner only. Null when it doesn't exist or isn't theirs.
  * For a GitHub App connection the credential is the user access token, refreshed first when it is about to expire;
@@ -98,7 +105,8 @@ export async function openConnection(
       }).catch(() => {});
     }
   }
-  if (conn.auth !== 'oauth') return { ...conn, credential: opened.plain };
+  // GitHub App sign-ins are refreshed here; tool servers signed in with OAuth are refreshed by connect/mcp_oauth.ts.
+  if (conn.auth !== 'oauth' || conn.provider !== 'github') return { ...conn, credential: opened.plain };
   const app = parseAppCredential(opened.plain);
   if (!app) return { ...conn, status: 'needs_reauth', credential: '' };
   return await withFreshToken(db, env, user, conn, app, fetchImpl);

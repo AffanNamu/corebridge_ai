@@ -1,5 +1,46 @@
 /// A tool server (MCP) the user connected. Its address and key are kept encrypted on ARO's server
 /// (docs/ARO_CONNECT.md); the app only sees its name, host and tools.
+/// A tool server whose address ARO has checked (aro-connect `catalog`).
+class CatalogEntry {
+  final String id;
+  final String label;
+  final String name;
+  final String url;
+
+  /// 'oauth' (sign in with your account) or 'none' (no account needed).
+  final String auth;
+  final String what;
+  final String category;
+  final bool hasReadOnly;
+  final String? note;
+
+  const CatalogEntry({
+    required this.id,
+    required this.label,
+    required this.name,
+    required this.url,
+    required this.auth,
+    this.what = '',
+    this.category = '',
+    this.hasReadOnly = false,
+    this.note,
+  });
+
+  factory CatalogEntry.fromMap(Map<String, dynamic> m) => CatalogEntry(
+        id: m['id'] as String,
+        label: m['label'] as String? ?? m['id'] as String,
+        name: m['name'] as String? ?? m['label'] as String? ?? '',
+        url: m['url'] as String? ?? '',
+        auth: m['auth'] as String? ?? 'none',
+        what: m['what'] as String? ?? '',
+        category: m['category'] as String? ?? '',
+        hasReadOnly: (m['readScopes'] as List?)?.isNotEmpty == true,
+        note: m['note'] as String?,
+      );
+
+  String get host => Uri.tryParse(url)?.host ?? '';
+}
+
 class ToolServer {
   final String id;
   final String name;
@@ -23,6 +64,11 @@ class ToolServer {
         lastError: (m['last_error'] as String?)?.trim().isNotEmpty == true ? m['last_error'] as String : null,
         lastCheckedAt: DateTime.tryParse(m['last_checked_at'] as String? ?? ''),
       );
+
+  bool get signedIn => auth == 'oauth';
+
+  /// The sign-in ended (or was withdrawn): ARO doesn't use it until the user signs in again.
+  bool get needsSignIn => status == 'needs_reauth';
 }
 
 /// Risk classes, decided by ARO (never by what a server says about itself).
@@ -97,13 +143,20 @@ class ToolOp {
         suggestRead: d['suggest_read'] == true,
       );
 
-  /// A tool as stored on ARO's server.
-  factory ToolOp.fromStored(Map<String, dynamic> m) => _from(m, Map<String, dynamic>.from(m['definition'] as Map? ?? {}),
-      cls: m['cls'] as String? ?? 'write',
-      aroCls: m['aro_cls'] as String? ?? 'write',
-      enabled: m['enabled'] == true,
-      state: m['state'] as String? ?? 'new',
-      usable: m['usable'] == true);
+  /// A tool as stored on ARO's server. A new tool the user hasn't decided on yet shows ARO's proposal (on unless its
+  /// text looks aimed at ARO; "only reads" when the server says so); it is used only once the user saves.
+  factory ToolOp.fromStored(Map<String, dynamic> m) {
+    final d = Map<String, dynamic>.from(m['definition'] as Map? ?? {});
+    final state = m['state'] as String? ?? 'new';
+    final aroCls = m['aro_cls'] as String? ?? 'write';
+    final fresh = state == 'new' && m['enabled'] != true;
+    return _from(m, d,
+        cls: fresh ? (d['suggest_read'] == true ? 'read' : aroCls) : m['cls'] as String? ?? 'write',
+        aroCls: aroCls,
+        enabled: fresh ? d['flag'] == null : m['enabled'] == true,
+        state: state,
+        usable: m['usable'] == true);
+  }
 
   /// A tool found when checking a server, with what ARO proposes.
   factory ToolOp.fromProposal(Map<String, dynamic> m) {

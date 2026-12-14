@@ -2,14 +2,36 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/di/providers.dart';
+import '../../core/network/connect_client.dart';
 import '../../core/network/tool_servers_client.dart';
 import '../../core/theme/app_theme.dart';
 import '../../domain/entities/mcp_server.dart';
 import '../../domain/entities/tool_server.dart';
 
 String _message(Object e) => '$e'.replaceFirst(RegExp(r'^\w*(Exception|Error): '), '');
+
+/// Opens a sign-in page in the user's browser (tests replace it).
+final openInBrowserProvider = Provider<Future<bool> Function(Uri)>((ref) => (uri) => launchUrl(uri, mode: LaunchMode.externalApplication));
+
+/// Starts a sign-in and opens it in the browser. True when the browser opened.
+Future<bool> startToolSignIn(BuildContext context, WidgetRef ref, Future<({String url, String signInHost})> Function() start) async {
+  final messenger = ScaffoldMessenger.of(context);
+  try {
+    final out = await start();
+    final opened = await ref.read(openInBrowserProvider)(Uri.parse(out.url));
+    messenger.showSnackBar(SnackBar(
+      content:
+          Text(opened ? 'Finish signing in on ${out.signInHost} in your browser, then come back to ARO.' : "Couldn't open your browser. Try again."),
+    ));
+    return opened;
+  } catch (e) {
+    messenger.showSnackBar(SnackBar(content: Text(_message(e))));
+    return false;
+  }
+}
 
 /// "Connected tools": the user's own MCP servers (Notion, Linear, a database, their own API…). Their addresses and
 /// keys are kept encrypted on ARO's server. The user decides which tools ARO may use and how careful it must be with
@@ -23,10 +45,12 @@ class ConnectedToolsScreen extends ConsumerStatefulWidget {
   ConsumerState<ConnectedToolsScreen> createState() => _ConnectedToolsScreenState();
 }
 
-class _ConnectedToolsScreenState extends ConsumerState<ConnectedToolsScreen> {
+class _ConnectedToolsScreenState extends ConsumerState<ConnectedToolsScreen> with WidgetsBindingObserver {
   List<ToolServer>? _servers;
+  List<CatalogEntry> _catalog = const [];
   String? _error;
   String? _moveNote;
+  bool _waitingForSignIn = false;
 
   String? get _uid => widget.uid ?? FirebaseAuth.instance.currentUser?.uid;
   ToolServersClient get _client => ref.read(toolServersClientProvider);
@@ -34,7 +58,38 @@ class _ConnectedToolsScreenState extends ConsumerState<ConnectedToolsScreen> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _load(move: true);
+    _client.catalog().then((c) {
+      if (mounted) setState(() => _catalog = c);
+    }).catchError((_) {});
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  /// Back from the browser after signing in: the new server is listed.
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && _waitingForSignIn) {
+      _waitingForSignIn = false;
+      _load();
+    }
+  }
+
+  Future<void> _connectFromCatalog(CatalogEntry e) async {
+    if (e.auth != 'oauth') {
+      final added = await Navigator.of(context).push<bool>(MaterialPageRoute(builder: (_) => AddToolServerScreen(preset: e)));
+      if (added == true && mounted) await _load();
+      return;
+    }
+    final readOnly = await showDialog<bool>(context: context, builder: (_) => _SignInDialog(entry: e));
+    if (readOnly == null || !mounted) return;
+    final opened = await startToolSignIn(context, ref, () => _client.signIn(catalog: e.id, readOnly: readOnly));
+    if (opened && mounted) setState(() => _waitingForSignIn = true);
   }
 
   Future<void> _load({bool move = false}) async {
@@ -65,6 +120,8 @@ class _ConnectedToolsScreenState extends ConsumerState<ConnectedToolsScreen> {
   Future<void> _add() async {
     final added = await Navigator.of(context).push<bool>(MaterialPageRoute(builder: (_) => const AddToolServerScreen()));
     if (added == true && mounted) await _load();
+    // A server that needed a sign-in is saved when the browser comes back.
+    if (added == true && mounted) setState(() => _waitingForSignIn = true);
   }
 
   Future<void> _open(ToolServer s) async {
@@ -93,8 +150,8 @@ class _ConnectedToolsScreenState extends ConsumerState<ConnectedToolsScreen> {
             ),
             const SizedBox(height: 6),
             Text(
-              'Only connect servers you trust. Addresses and keys are kept encrypted on ARO\'s server, not on this device. '
-              'Servers that need a browser sign-in (OAuth) aren\'t supported yet; use a key.',
+              'Only connect servers you trust. Addresses, keys and sign-ins are kept encrypted on ARO\'s server, not on this '
+              'device. When a server asks you to sign in, you do it on the service\'s own page; ARO never sees your password.',
               style: TextStyle(color: AppColors.textMuted, fontSize: 13, height: 1.4),
             ),
             const SizedBox(height: 12),
@@ -127,13 +184,49 @@ class _ConnectedToolsScreenState extends ConsumerState<ConnectedToolsScreen> {
                     leading: Icon(Icons.extension_outlined, color: AppColors.accentText),
                     title: Text(s.name),
                     subtitle: Text(
-                      [s.host, if (s.auth == 'header') 'key saved', if (s.lastError != null) 'needs attention'].join('  ·  '),
-                      style: TextStyle(color: s.lastError != null ? AppColors.warning : AppColors.textMuted, fontSize: 12),
+                      [
+                        s.host,
+                        if (s.signedIn) 'signed in' else if (s.auth == 'header') 'key saved',
+                        if (s.needsSignIn) 'sign in again' else if (s.lastError != null) 'needs attention',
+                      ].join('  ·  '),
+                      style: TextStyle(color: s.needsSignIn || s.lastError != null ? AppColors.warning : AppColors.textMuted, fontSize: 12),
                     ),
                     trailing: Icon(Icons.chevron_right_rounded, color: AppColors.textMuted),
                     onTap: () => _open(s),
                   ),
                 ),
+            if (_waitingForSignIn)
+              Padding(
+                padding: const EdgeInsets.only(top: 8),
+                child: Row(children: [
+                  Expanded(
+                      child: Text('Finish signing in in your browser. The server shows up here when you come back.',
+                          style: TextStyle(color: AppColors.textSecondary))),
+                  TextButton(onPressed: () => _load(), child: const Text('Refresh')),
+                ]),
+              ),
+            if (servers != null && servers.length < ToolServersClient.maxServers && _catalog.isNotEmpty) ...[
+              const SizedBox(height: 20),
+              Text('Popular tools', style: Theme.of(context).textTheme.titleMedium),
+              const SizedBox(height: 4),
+              Text('Addresses ARO has checked. You still choose which tools ARO may use.',
+                  style: TextStyle(color: AppColors.textMuted, fontSize: 13)),
+              const SizedBox(height: 8),
+              for (final e in _catalog.where((e) => !servers.any((s) => s.host == e.host)))
+                Card(
+                  key: ValueKey('catalog-${e.id}'),
+                  color: AppColors.surface,
+                  child: ListTile(
+                    title: Text(e.label),
+                    subtitle: Text(
+                      [e.what, if (e.auth == 'oauth') 'Sign in with your account' else 'No account needed'].join('  ·  '),
+                      style: TextStyle(color: AppColors.textMuted, fontSize: 12),
+                    ),
+                    trailing: Icon(e.auth == 'oauth' ? Icons.login_rounded : Icons.add_rounded, color: AppColors.accentText),
+                    onTap: () => _connectFromCatalog(e),
+                  ),
+                ),
+            ],
             if (servers != null && servers.length >= ToolServersClient.maxServers)
               Padding(
                 padding: const EdgeInsets.only(top: 8),
@@ -224,17 +317,64 @@ class ToolOpTile extends StatelessWidget {
   }
 }
 
+/// Before signing in to a catalogue server: what it is, and (where offered) read-only access.
+class _SignInDialog extends StatefulWidget {
+  final CatalogEntry entry;
+  const _SignInDialog({required this.entry});
+
+  @override
+  State<_SignInDialog> createState() => _SignInDialogState();
+}
+
+class _SignInDialogState extends State<_SignInDialog> {
+  bool _readOnly = true;
+
+  @override
+  Widget build(BuildContext context) {
+    final e = widget.entry;
+    return AlertDialog(
+      title: Text('Connect ${e.label}'),
+      content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Text(e.what),
+        const SizedBox(height: 8),
+        Text(
+          'You sign in on ${e.label}\'s own page in your browser and choose what to allow. ARO never sees your password. '
+          'Afterwards you choose which of its tools ARO may use.',
+          style: TextStyle(color: AppColors.textSecondary, fontSize: 13),
+        ),
+        if (e.note != null)
+          Padding(padding: const EdgeInsets.only(top: 8), child: Text(e.note!, style: TextStyle(color: AppColors.textSecondary, fontSize: 13))),
+        if (e.hasReadOnly)
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            title: const Text('Read only'),
+            subtitle: const Text('Ask only for access to read. Turn off to let ARO make changes (it still asks you first).'),
+            value: _readOnly,
+            onChanged: (v) => setState(() => _readOnly = v),
+          ),
+      ]),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
+        FilledButton(onPressed: () => Navigator.pop(context, e.hasReadOnly && _readOnly), child: const Text('Sign in')),
+      ],
+    );
+  }
+}
+
 /// Connect a new tool server: check it, choose its tools, save.
 class AddToolServerScreen extends ConsumerStatefulWidget {
-  const AddToolServerScreen({super.key});
+  /// A catalogue entry to fill in.
+  final CatalogEntry? preset;
+  const AddToolServerScreen({super.key, this.preset});
 
   @override
   ConsumerState<AddToolServerScreen> createState() => _AddToolServerScreenState();
 }
 
 class _AddToolServerScreenState extends ConsumerState<AddToolServerScreen> {
-  final _name = TextEditingController();
-  final _url = TextEditingController();
+  late final _name = TextEditingController(text: widget.preset?.name ?? '');
+  late final _url = TextEditingController(text: widget.preset?.url ?? '');
+  bool _needsSignIn = false;
   final _header = TextEditingController(text: 'Authorization');
   final _token = TextEditingController();
   bool _busy = false;
@@ -263,15 +403,25 @@ class _AddToolServerScreenState extends ConsumerState<AddToolServerScreen> {
   Future<void> _check() async {
     final problem = McpServer.validate(_name.text, _url.text);
     if (problem != null) return setState(() => _error = problem);
-    setState(() => (_busy = true, _error = null, _tools = null));
+    setState(() => (_busy = true, _error = null, _tools = null, _needsSignIn = false));
     try {
       final out = await ref.read(toolServersClientProvider).probe(_draft);
       if (mounted) setState(() => (_tools = out.tools, _checkedFor = _fingerprint));
+    } on ConnectException catch (e) {
+      if (mounted) setState(() => (_error = e.message, _needsSignIn = e.code == 'sign_in'));
     } catch (e) {
       if (mounted) setState(() => _error = _message(e));
     } finally {
       if (mounted) setState(() => _busy = false);
     }
+  }
+
+  Future<void> _signIn() async {
+    setState(() => _busy = true);
+    final opened = await startToolSignIn(context, ref, () => ref.read(toolServersClientProvider).signIn(server: _draft));
+    if (!mounted) return;
+    setState(() => _busy = false);
+    if (opened) Navigator.of(context).pop(true);
   }
 
   Future<void> _connect() async {
@@ -317,6 +467,22 @@ class _AddToolServerScreenState extends ConsumerState<AddToolServerScreen> {
           ),
           const SizedBox(height: 16),
           if (_error != null) Padding(padding: const EdgeInsets.only(bottom: 12), child: Text(_error!, style: TextStyle(color: AppColors.warning))),
+          if (_needsSignIn)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 12),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text(
+                  'You sign in on the service\'s own page in your browser; ARO never sees your password. No key is needed.',
+                  style: TextStyle(color: AppColors.textSecondary, fontSize: 13),
+                ),
+                const SizedBox(height: 8),
+                FilledButton.icon(
+                  icon: const Icon(Icons.login_rounded),
+                  label: const Text('Sign in'),
+                  onPressed: _busy ? null : _signIn,
+                ),
+              ]),
+            ),
           Row(children: [
             OutlinedButton(onPressed: _busy ? null : _check, child: Text(_busy && !checked ? 'Checking…' : 'Check')),
             const SizedBox(width: 12),
@@ -401,7 +567,9 @@ class _ToolServerScreenState extends ConsumerState<ToolServerScreen> {
       context: context,
       builder: (context) => AlertDialog(
         title: Text('Remove ${_server.name}?'),
-        content: const Text('ARO stops using its tools, and its address and key are deleted from ARO\'s server.'),
+        content: Text(_server.signedIn
+            ? 'ARO stops using its tools, signs out of it, and deletes its sign-in from ARO\'s server.'
+            : 'ARO stops using its tools, and its address and key are deleted from ARO\'s server.'),
         actions: [
           TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancel')),
           FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('Remove')),
@@ -429,7 +597,28 @@ class _ToolServerScreenState extends ConsumerState<ToolServerScreen> {
       body: ListView(
         padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
         children: [
-          Text([_server.host, if (_server.auth == 'header') 'key saved'].join('  ·  '), style: TextStyle(color: AppColors.textMuted)),
+          Text([_server.host, if (_server.signedIn) 'signed in' else if (_server.auth == 'header') 'key saved'].join('  ·  '),
+              style: TextStyle(color: AppColors.textMuted)),
+          if (_server.needsSignIn || (_server.signedIn && (_serverError ?? '').contains('sign')))
+            Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: Card(
+                color: AppColors.surface,
+                child: Padding(
+                  padding: const EdgeInsets.all(12),
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Text('ARO can\'t use ${_server.name} until you sign in again. Your choices for its tools are kept.',
+                        style: TextStyle(color: AppColors.textSecondary)),
+                    const SizedBox(height: 8),
+                    FilledButton.icon(
+                      icon: const Icon(Icons.login_rounded),
+                      label: const Text('Sign in again'),
+                      onPressed: _busy ? null : () => startToolSignIn(context, ref, () => _client.signIn(id: _server.id)),
+                    ),
+                  ]),
+                ),
+              ),
+            ),
           if (_serverError ?? _server.lastError case final err?)
             Padding(padding: const EdgeInsets.only(top: 8), child: Text('Last check: $err', style: TextStyle(color: AppColors.warning))),
           if (_error != null) Padding(padding: const EdgeInsets.only(top: 8), child: Text(_error!, style: TextStyle(color: AppColors.warning))),

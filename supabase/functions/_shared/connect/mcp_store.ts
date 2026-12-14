@@ -5,11 +5,12 @@ import type { Db } from '../db.ts';
 import { type Connection, listConnections, openConnection, saveSealedConnection } from '../integrations/connections.ts';
 import { ProviderError, redact } from '../integrations/errors.ts';
 import {
-  type DiscoveredTool, McpClient, McpError, McpRegistry, type McpServerConfig, type PinFn, type PinnedTool, parseMcpServer, serverSlug,
+  type DiscoveredTool, McpAuthError, McpClient, McpError, McpRegistry, type McpServerConfig, type PinFn, type PinnedTool, parseMcpServer, serverSlug,
   serverSecrets, type ServerReport,
 } from '../mcp.ts';
 import { isOpClass, type OpClass } from './classes.ts';
 import type { NetDeps } from './net.ts';
+import { serverConfigOf } from './mcp_oauth.ts';
 
 export const MAX_MCP_CONNECTIONS = 10;
 
@@ -82,7 +83,7 @@ function credentialOf(config: McpServerConfig): string {
   return JSON.stringify({ url: config.url, headers: config.headers });
 }
 
-async function accountIdOf(url: string): Promise<string> {
+export async function accountIdOf(url: string): Promise<string> {
   const bytes = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(url));
   return `url:${Array.from(new Uint8Array(bytes).slice(0, 20), (b) => b.toString(16).padStart(2, '0')).join('')}`;
 }
@@ -91,21 +92,36 @@ export async function listMcpConnections(db: Db, user: string): Promise<Connecti
   return await listConnections(db, user, 'mcp');
 }
 
-/** The stored servers ready to use, with their address and headers opened (server side only). */
-export async function openMcpServers(db: Db, env: Env, user: string): Promise<McpServerConfig[]> {
+/**
+ * The stored servers ready to use, with their address and headers opened (server side only). Signed-in servers get a
+ * fresh access token; one whose sign-in ended is left out (and marked "needs sign-in").
+ */
+export async function openMcpServers(db: Db, env: Env, user: string, net: NetDeps = {}): Promise<McpServerConfig[]> {
   const listed = (await listMcpConnections(db, user)).filter((c) => c.status === 'ok').slice(0, MAX_MCP_CONNECTIONS);
   const opened = await Promise.all(listed.map(async (c) => {
     const conn = await openConnection(db, env, user, c.id).catch(() => null);
     if (!conn?.credential) return null;
-    try {
-      const { url, headers } = JSON.parse(conn.credential);
-      const parsed = parseMcpServer({ name: conn.login, url, headers });
-      return typeof parsed === 'string' ? null : { ...parsed, id: conn.id };
-    } catch {
-      return null;
-    }
+    return await serverConfigOf(db, env, user, conn, net).catch(() => null);
   }));
-  return opened.filter((c): c is McpServerConfig & { id: string } => !!c);
+  return opened.filter((c): c is McpServerConfig & { id: string } => !!c?.id);
+}
+
+/**
+ * Checks a server can be added: no other server with the same name, at most MAX_MCP_CONNECTIONS. Returns the id of the
+ * stored server with the same address, if any (it is updated in place).
+ */
+export async function checkCanAdd(db: Db, user: string, config: McpServerConfig): Promise<string | null> {
+  const accountId = await accountIdOf(config.url);
+  const existing = await listMcpConnections(db, user);
+  // The same address again keeps its connection; a name used by another server would mix up their tools.
+  const sameAddress = await db.rpc<string | null>('aro_connection_find', { p_user: user, p_provider: 'mcp', p_host: new URL(config.url).hostname, p_account_id: accountId });
+  if (existing.some((c) => c.id !== sameAddress && serverSlug(c.login) === serverSlug(config.name))) {
+    throw new ProviderError(`You already have a tool server called "${config.name}". Pick another name.`, { provider: 'mcp', kind: 'invalid', status: 400 });
+  }
+  if (!sameAddress && existing.length >= MAX_MCP_CONNECTIONS) {
+    throw new ProviderError(`You have ${MAX_MCP_CONNECTIONS} tool servers. Remove one first.`, { provider: 'mcp', kind: 'invalid', status: 400 });
+  }
+  return sameAddress;
 }
 
 /** Records what each server offers now and returns which tools may be used, as the user approved them. */
@@ -120,11 +136,17 @@ export function pinWith(db: Db, user: string): PinFn {
   };
 }
 
-/** Saves when each stored server was last reached, and the error if it wasn't. */
-export async function recordHealth(db: Db, user: string, report: ServerReport[]): Promise<void> {
-  await Promise.all(report.filter((r) => r.connectionId).map((r) =>
-    db.rpc('aro_connection_checked', { p_user: user, p_id: r.connectionId, p_error: r.ok ? null : r.error ?? 'error' }).catch(() => {})
-  ));
+/**
+ * Saves when each stored server was last reached, and the error if it wasn't. A signed-in server that refuses its
+ * (fresh) token is marked "needs sign-in": the user revoked ARO's access, or it needs more access.
+ */
+export async function recordHealth(db: Db, user: string, report: ServerReport[], signedIn: Set<string> = new Set()): Promise<void> {
+  await Promise.all(report.filter((r) => r.connectionId).map(async (r) => {
+    await db.rpc('aro_connection_checked', { p_user: user, p_id: r.connectionId, p_error: r.ok ? null : r.error ?? 'error' }).catch(() => {});
+    if (!r.ok && r.signIn && signedIn.has(r.connectionId!)) {
+      await db.rpc('aro_connection_mark', { p_user: user, p_id: r.connectionId, p_status: 'needs_reauth' }).catch(() => {});
+    }
+  }));
 }
 
 /** Connects to a server and lists its tools, without saving anything (for the review before adding it). */
@@ -149,15 +171,7 @@ export async function saveMcpServer(
   const config = parseMcpServer(raw);
   if (typeof config === 'string') throw new ProviderError(config, { provider: 'mcp', kind: 'invalid', status: 400 });
   const accountId = await accountIdOf(config.url);
-  const existing = await listMcpConnections(db, user);
-  // The same address again keeps its connection; a name used by another server would mix up their tools.
-  const sameAddress = await db.rpc<string | null>('aro_connection_find', { p_user: user, p_provider: 'mcp', p_host: new URL(config.url).hostname, p_account_id: accountId });
-  if (existing.some((c) => c.id !== sameAddress && serverSlug(c.login) === serverSlug(config.name))) {
-    throw new ProviderError(`You already have a tool server called "${config.name}". Pick another name.`, { provider: 'mcp', kind: 'invalid', status: 400 });
-  }
-  if (!sameAddress && existing.length >= MAX_MCP_CONNECTIONS) {
-    throw new ProviderError(`You have ${MAX_MCP_CONNECTIONS} tool servers. Remove one first.`, { provider: 'mcp', kind: 'invalid', status: 400 });
-  }
+  await checkCanAdd(db, user, config);
   let tools: DiscoveredTool[];
   try {
     tools = (await probeServer(config, net)).tools;
@@ -180,19 +194,25 @@ export async function saveMcpServer(
 
 /** Reads a stored server's tools again (records changes) and returns them for review. */
 export async function refreshMcpServer(db: Db, env: Env, user: string, id: string, net: NetDeps): Promise<{ connection: Connection; ops: StoredOp[]; error?: string }> {
-  const servers = await openMcpServers(db, env, user);
-  const config = servers.find((s) => s.id === id);
-  const connection = (await listMcpConnections(db, user)).find((c) => c.id === id);
-  if (!config || !connection) throw new ProviderError('Tool server not found.', { provider: 'mcp', kind: 'not_found', status: 404 });
+  const known = (await listMcpConnections(db, user)).find((c) => c.id === id);
+  if (!known) throw new ProviderError('Tool server not found.', { provider: 'mcp', kind: 'not_found', status: 404 });
+  const conn = known.status === 'ok' ? await openConnection(db, env, user, id).catch(() => null) : null;
+  const config = conn ? await serverConfigOf(db, env, user, conn, net).catch(() => null) : null;
+  const latest = async () => (await listMcpConnections(db, user)).find((c) => c.id === id) ?? known;
+  if (!config) {
+    const connection = await latest();
+    const error = connection.auth === 'oauth' ? 'The sign-in has ended. Sign in again to use this tool server.' : "This tool server's details couldn't be opened. Connect it again.";
+    return { connection, ops: await listOps(db, user, id), error };
+  }
   try {
     const { tools } = await probeServer(config, net);
     await pinWith(db, user)(config, tools);
     await db.rpc('aro_connection_checked', { p_user: user, p_id: id, p_error: null }).catch(() => {});
-    return { connection, ops: await listOps(db, user, id) };
+    return { connection: await latest(), ops: await listOps(db, user, id) };
   } catch (err) {
     const message = redact(err instanceof McpError ? err.message : "Couldn't connect to that tool server.", serverSecrets(config));
-    await db.rpc('aro_connection_checked', { p_user: user, p_id: id, p_error: message }).catch(() => {});
-    return { connection, ops: await listOps(db, user, id), error: message };
+    await recordHealth(db, user, [{ server: config.name, ok: false, error: message, signIn: err instanceof McpAuthError, connectionId: id }], new Set(config.oauth ? [id] : []));
+    return { connection: await latest(), ops: await listOps(db, user, id), error: message };
   }
 }
 
@@ -213,14 +233,14 @@ export async function reviewOps(db: Db, user: string, id: string, choices: OpCho
 export async function loadMcp(opts: {
   db?: Db | null; env: Env; user: string; legacy: McpServerConfig[]; net: NetDeps; stored: boolean;
 }): Promise<McpRegistry | undefined> {
-  const stored = opts.db && opts.stored ? await openMcpServers(opts.db, opts.env, opts.user).catch((e) => {
+  const stored = opts.db && opts.stored ? await openMcpServers(opts.db, opts.env, opts.user, opts.net).catch((e) => {
     console.error('tool servers: loading failed', e instanceof Error ? e.message : e);
     return [] as McpServerConfig[];
   }) : [];
   const legacy = opts.legacy.filter((l) => !stored.some((s) => serverSlug(s.name) === serverSlug(l.name)));
   if (!stored.length && !legacy.length) return undefined;
   const reg = await McpRegistry.connect([...stored, ...legacy], opts.net, { pin: opts.db ? pinWith(opts.db, opts.user) : undefined });
-  if (opts.db) await recordHealth(opts.db, opts.user, reg.report);
+  if (opts.db) await recordHealth(opts.db, opts.user, reg.report, new Set(stored.filter((s) => s.oauth && s.id).map((s) => s.id!)));
   return reg;
 }
 
