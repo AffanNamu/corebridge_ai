@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 import { ContactCard, DeleteAccountCard } from '@/components/AccountCards';
 import { onAuthStateChanged } from 'firebase/auth';
 import { Shell } from '@/components/Shell';
+import { ToolsButton } from '@/components/ToolServers';
 import { RequireAuth } from '@/lib/auth';
 import { firebase } from '@/lib/firebase';
 import { ThemePicker } from '@/lib/theme';
@@ -103,6 +104,15 @@ export default function SettingsPage() {
               <li><a className="text-accent-text hover:underline" href="/legal/privacy" target="_blank" rel="noreferrer">Privacy policy</a>: what ARO AI collects, who it shares it with, and your rights.</li>
               <li><a className="text-accent-text hover:underline" href="/legal/aro-3d" target="_blank" rel="noreferrer">ARO 3D terms of use</a>: the terms for 3D models, including what the open models they are built on allow.</li>
             </ul>
+          </section>
+
+          <section className="card mt-6 p-5" aria-labelledby="tools">
+            <h2 id="tools" className="text-lg font-semibold text-text-primary">Connected tools</h2>
+            <p className="mt-1 mb-4 text-sm text-text-secondary">
+              Your own tools (MCP servers) that ARO can use in Code: sign in to Linear, Notion, Sentry and others, or add a server with a key. You choose
+              which tools ARO may use.
+            </p>
+            <ToolsButton />
           </section>
 
           <ContactCard />

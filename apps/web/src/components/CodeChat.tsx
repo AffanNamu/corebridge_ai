@@ -11,6 +11,7 @@ import { TOOL_LABELS, toolIconKind } from '@/lib/steps';
 import { RepoPicker } from './RepoPicker';
 import { ConnectCard, connectStep } from './ConnectCard';
 import { ServicesButton } from './ServiceConnections';
+import { ToolsButton } from './ToolServers';
 import { BackgroundBuilds } from './BackgroundBuilds';
 import { AgentPlanCard, type Plan, planFrom } from './AgentPlanCard';
 import { composeOutgoing, type ImageAttachment, isLongPaste, lineCount, MAX_IMAGES, MAX_MESSAGE_CHARS, PASTED, readAttachment, type TextAttachment } from '@/lib/attachments';
@@ -259,6 +260,7 @@ export function CodeChat({ sessionId, repo, onRepoChange, onSaved }: {
       <div className="flex items-center gap-3 border-b border-border px-4 py-2">
         <RepoPicker repo={activeRepo} disabled={running} onChange={onRepoChange} open={form === 'source'} onOpenChange={(o) => setForm(o ? 'source' : null)} />
         <ServicesButton disabled={running} open={form === 'services'} onOpenChange={(o) => setForm(o ? 'services' : null)} />
+        <ToolsButton disabled={running} />
         {session?.pullRequestUrl && <a className="ml-auto flex items-center gap-1 text-sm text-accent-text" href={session.pullRequestUrl} target="_blank" rel="noreferrer"><GitPullRequest size={16} aria-hidden />{activeRepo?.provider === 'gitlab' ? 'Merge request' : 'Pull request'}</a>}
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto px-4 py-6">

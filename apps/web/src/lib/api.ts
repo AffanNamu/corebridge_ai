@@ -27,8 +27,20 @@ export async function callFn<T = any>(fn: 'aro-assets' | 'aro-jobs' | 'aro-knowl
   });
   const body = await res.json().catch(() => ({}));
   if (res.status === 428 && body.code === 'terms_required') throw new TermsRequiredError(body);
-  if (!res.ok) throw new Error(body.error ?? `Request failed (${res.status})`);
+  if (!res.ok) throw new ApiError(res.status, body.error ?? `Request failed (${res.status})`, typeof body.code === 'string' ? body.code : undefined);
   return body as T;
+}
+
+/** A function answered with an error. `code` says what to do next where the server gives one (for example 'sign_in'). */
+export class ApiError extends Error {
+  readonly status: number;
+  readonly code?: string;
+  constructor(status: number, message: string, code?: string) {
+    super(message);
+    this.name = 'ApiError';
+    this.status = status;
+    this.code = code;
+  }
 }
 
 /** The server refused a job until the user accepts `doc` (ARO 3D's terms): show them, then try again (lib/terms.ts). */

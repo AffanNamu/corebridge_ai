@@ -136,6 +136,11 @@ Entries never hold keys or file contents. They are kept for a year and deleted w
   and the app and web only see the name, host and tools. Older app versions kept them in Firestore; they are moved
   once and the Firestore copy is deleted, and the rules no longer let anyone add them there. Each tool's definition
   is pinned, so a server can't quietly change what a tool does (see [ARO_CONNECT.md](ARO_CONNECT.md)).
+- Tool servers the user signs in to (OAuth) keep their tokens sealed in the same connection. Sign-in links use PKCE
+  (S256) and a one-time state that is stored hashed and expires after 15 minutes. Tokens are bound to the server
+  (`resource`), and the sign-in server's `issuer` and `iss` are checked. A client secret from dynamic registration is
+  sealed. Tokens are refreshed only by one request at a time. A refused refresh or a 401 or 403 stops ARO using the
+  server until the user signs in again. Removing the server revokes the sign-in where the server allows it.
 - A build gets its own copy of the connection's key (older apps send the token once, next to the request). It is
   never put in the job's input or output. It is encrypted with AES-256-GCM, with the job id bound into the encryption, and stored in
   `aro_job_secrets` (no access for app users). The database deletes it when the build ends in any way, and when the user disconnects the connection.

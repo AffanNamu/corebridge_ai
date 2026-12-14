@@ -432,9 +432,9 @@ Different from the plan above:
 - Tools on the user's computer (ARO Bridge) take their class from the user's own bridge settings: read-only tools are `read`, everything else `write`.
 - Older app versions that still send their servers with each request are still served, so they keep working until users update. Those tools never get the `read` class, and flagged tools are left out. Remove this path once old versions are gone.
 - Pausing a connection is not built; the user can switch tools off or remove the server.
-- The website moves old servers and uses stored ones, but has no page to add or review tool servers yet. Use the app for that.
+- The website moved old servers but had no page to add or review tool servers. Phase B added one (the Tools button).
 
-Still open: DNS rebinding between the address check and the connection (Phase G adds an egress proxy), and OAuth sign-in for MCP servers (Phase B).
+Still open: DNS rebinding between the address check and the connection (Phase G adds an egress proxy). OAuth sign-in for MCP servers was done in Phase B.
 
 ### Phase B: Sign-in for dynamic connections
 
@@ -452,6 +452,54 @@ Security work:
 - Tokens bound to their resource.
 - The CIMD document served from a domain we control.
 - Client secrets for DCR registrations sealed.
+
+### Phase B: what was built
+
+Live since December 2026 (migration `20261227000000_aro_connect_oauth.sql`; the same eight functions redeployed).
+
+- `_shared/connect/oauth.ts` follows the MCP authorization spec (2025-11-25):
+  - The Bearer challenge in `WWW-Authenticate` is read for `resource_metadata` and `scope`.
+  - Resource metadata (RFC 9728) is read from the hinted address first, then `/.well-known/oauth-protected-resource` with and without the path. The resource it names must cover the server address (same origin, path inside).
+  - Sign-in server metadata (RFC 8414, then OpenID discovery, in the order the spec gives for issuers with a path). The `issuer` it states must be the one ARO asked for.
+  - PKCE with S256 only. A server that doesn't list S256 is refused.
+  - `resource` is sent on the sign-in, token and refresh requests, so tokens are bound to that server.
+  - `iss` on the way back (RFC 9207): checked when present, and required when the server says it sends it.
+  - Refresh tokens are rotated: a new one replaces the old one, which is kept only when the server sends none.
+  - Revocation (RFC 7009) when the user removes the server, where the server offers it.
+  - Every request goes through the network guard (`net.ts`), with a 10 second limit and a 64 KB cap.
+- How ARO identifies itself to a sign-in server, in order:
+  1. A client ID metadata document hosted by ARO at `/aro-connect/oauth/client` (no secret, exact redirect URI), where the server supports it.
+  2. Dynamic client registration (RFC 7591). The registration is stored per sign-in server and redirect URI in `aro_oauth_clients`; a client secret, if one is given, is sealed.
+  3. Otherwise the user is told the server needs an app registered by hand, which ARO doesn't do yet.
+- `_shared/connect/mcp_oauth.ts`:
+  - Starting a sign-in: the server must answer 401 without a key (a server that works without one is added the normal way). ARO checks the 10-server limit, discovers, picks the client and scopes, and stores the state (hashed) with its details sealed for 15 minutes, at most 10 open per user.
+  - The callback at `/aro-connect/mcp/callback` takes the state once, checks `iss`, exchanges the code, checks the limit again, and connects to the server with the new token. It then saves the connection (auth `oauth`, tokens sealed) and pins its tools. New tools stay unusable until the user reviews them.
+  - In use: tokens are refreshed 60 seconds before they expire. Only one request refreshes at a time (the claim, reseal and release functions from Phase A). A refused refresh (`invalid_grant`, `invalid_client`) or a 401 or 403 from the server marks the connection `needs_reauth`. ARO then stops using it until the user signs in again.
+  - Signing in again (`mcp_sign_in {id}`) uses the stored address and keeps the user's tool choices.
+- Scopes: for catalogue servers with read-only scopes, "Read only" is on by default and asks only for those. Otherwise ARO asks for the scope in the challenge, then the scopes the resource metadata lists.
+- `_shared/connect/catalog.ts`: 18 servers whose addresses and sign-in were checked live on 14 December 2026.
+  - Sign in: Linear, Notion, Atlassian, Sentry, Supabase, Neon, GitLab, Vercel, Cloudflare Workers, Cloudflare Observability, Canva, Stripe and PayPal.
+  - No account needed: Cloudflare docs, AWS Knowledge, Hugging Face, DeepWiki and Context7.
+  - Left out:
+    - Asana and HubSpot: they offer neither client documents nor registration, so they need an app registered by hand.
+    - GitHub's MCP server: github.com publishes no sign-in server metadata. GitHub is already connected through the GitHub App.
+- New `aro-connect` actions: `catalog` and `mcp_sign_in {server | catalog (+read_only) | id}`. A probe of a server that wants a sign-in answers `401 {code: "sign_in"}`. `disconnect` revokes the sign-in first.
+- App: "Popular tools" cards and a sign-in dialog with "Read only". When Check finds a server that wants a sign-in, it offers "Sign in". A server whose sign-in ended shows "Sign in again". The list reloads when the user comes back from the browser.
+- Web: a Tools button next to Services in Code, and a Connected tools card in Settings. Both open the same dialog (connect, sign in, review tools, remove). The sign-in opens in a new tab that can't reach the ARO page.
+- Tests: `tests/mcp_oauth_test.ts` runs a fake MCP server, resource metadata and sign-in server through:
+  - the client document path and the registration path;
+  - refresh, an ended sign-in and signing in again;
+  - revocation on disconnect;
+  - refusals: a wrong `iss`, a reused state, a server without S256, a resource that doesn't cover the server, no client method, and a server that works without signing in;
+  - the catalogue with read-only scopes.
+
+  The app has widget tests for each sign-in path.
+
+Different from the plan above:
+
+- GitLab's and Supabase's own OAuth apps were not added. Both need an app registered by the owner (client ID and secret in Supabase secrets). Their MCP servers can be signed in to through the catalogue instead.
+- Connect cards for every registry entry wait for Phase C.
+- The sign-in finishes on a plain page served by the function, which tells the user to go back to ARO. There is no deep link back into the app yet.
 
 ### Phase C: Every Studio
 
