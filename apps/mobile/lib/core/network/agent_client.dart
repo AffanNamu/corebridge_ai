@@ -39,6 +39,9 @@ class AgentClient {
     /// The first message in a repository ARO just created: plan in README.md and PLAN.md, then build.
     bool newProject = false,
 
+    /// The user's setting: new packages with no warning signs install without asking.
+    bool autoPackages = false,
+
     /// The user's connected tool servers (MCP), sent with every request.
 
     /// Pictures sent with a new message: [{'mimeType': 'image/png', 'data': base64}].
@@ -78,6 +81,7 @@ class AgentClient {
         if (answer != null) 'answer': answer,
         if (spec != null && message != null && message.trim().isNotEmpty) 'spec': spec,
         if (newProject && message != null && message.trim().isNotEmpty) 'newProject': true,
+        if (autoPackages) 'autoPackages': true,
         if (images.isNotEmpty) 'images': images,
       })));
 

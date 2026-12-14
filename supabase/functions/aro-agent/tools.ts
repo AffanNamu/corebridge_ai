@@ -20,6 +20,7 @@ import type { Db } from '../_shared/db.ts';
 import type { ScreenshotSaver } from '../_shared/screenshots.ts';
 import { catalogLines, type InstallRecord, type ProvisionEntry, resolveTool } from '../_shared/tooling/catalog.ts';
 import { planNeeds, projectNeeds, type NeedPlan } from '../_shared/tooling/needs.ts';
+import { type PackageReview, reviewInstalls } from '../_shared/tooling/deps.ts';
 import { findFiles, grep, loadSnapshot, type Snapshot } from '../_shared/repo_snapshot.ts';
 import {
   formatResult, isJobId, runSandbox, runWorkspace, workspaceConfigured, type SandboxDeps, SandboxError, type SandboxInput, type SandboxOutcome, type SandboxResult, sandboxResult, toolchainsFor,
@@ -263,7 +264,9 @@ export const SANDBOX_TOOLS: ToolDefinition[] = [
       'other versions and tools come from provision_tool). ' +
       'Use it to run tests, linters, type checkers or a build before committing, e.g. "npm ci && npm test" or ' +
       '"pip install -r requirements.txt && pytest -q". Returns the exit code and output. No secrets are available; ' +
-      'internet access is for installing packages. The copy is a git checkout: `git diff HEAD~1` shows your staged ' +
+      'internet access is for installing packages. Installs are checked first: the project\'s own (locked) dependencies and ' +
+      'well-known packages run at once; a new package the project doesn\'t use yet, a look-alike name or another registry ' +
+      'asks the user, and made-up names, curl | sh and system packages are refused. Install scripts are off. The copy is a git checkout: `git diff HEAD~1` shows your staged ' +
       'changes and `git diff` / `git status` what the command changed (`git apply --check` works too). To KEEP what a ' +
       'command changes - a formatter on the files you touched (e.g. "dart format lib/a.dart", "npx prettier --write src/a.ts", ' +
       '"ruff format app.py"), a code generator, or a Python script that edits files - pass keep_paths with those files ' +
@@ -284,6 +287,11 @@ export const SANDBOX_TOOLS: ToolDefinition[] = [
           description: 'Stage only changes to these files, folders or globs ("lib/a.dart", "src/", "src/**/*.ts"); other changes are reported, not staged.',
         },
         rewrite: { type: 'boolean', description: 'Allow a kept change that rewrites most of a large file (e.g. a formatter run on purpose). Give a reason.' },
+        allow_scripts: {
+          type: 'boolean',
+          description: 'Run packages\' install scripts (npm/yarn/pnpm preinstall, install, postinstall). Off by default; only when ' +
+            'an install failed because a package needs its script (native builds such as bcrypt or sharp). The user is asked first.',
+        },
         reason: { type: 'string', maxLength: 300 },
       },
       additionalProperties: false,
@@ -449,6 +457,9 @@ export function ciDecision(call: ToolCall, state: AgentState): { approve: true }
   if (call.name === 'merge_pull_request') return { approve: false, reason: 'ARO never merges from a comment. Review it, then merge it yourself.' };
   if (isMcpToolName(call.name)) return { approve: false, reason: 'Connected tools that can change things need approval in the ARO app.' };
   if (SERVICE_CHANGING_TOOLS.has(call.name)) return { approve: false, reason: 'Changes to your services (database, settings, rules) are only made from the ARO app, with your approval.' };
+  if (PACKAGE_CHECKED_TOOLS.has(call.name)) {
+    return { approve: false, reason: 'New or unusual packages are only installed from the ARO app, with your approval (GitHub mode installs the project\'s own dependencies and well-known packages).' };
+  }
   if (state.pushMode === 'direct' || state.workBranch === state.baseBranch) {
     return { approve: false, reason: 'ARO on GitHub never pushes straight to the base branch.' };
   }
@@ -463,6 +474,9 @@ export function ciDecision(call: ToolCall, state: AgentState): { approve: true }
 }
 
 export type { Confirmation };
+
+/** Tools whose commands are checked for package installs before they run (deps.ts). */
+export const PACKAGE_CHECKED_TOOLS = new Set(['run_in_sandbox', 'check_in_browser']);
 
 const MAX_READ_CHARS = 60_000;
 const MAX_LIST = 800;
@@ -569,6 +583,47 @@ export class ToolRunner {
 
   /** Records the tools a sandbox job installed (none: not recorded). */
   saveInstalls?: InstallSaver;
+
+  /** The user lets new packages with no warning signs install without asking (their setting; off by default). */
+  autoPackages?: boolean;
+  /** Registry lookups for package checks (tests pass a fake registry). */
+  registryFetch?: typeof fetch;
+  /** Package checks of this request's calls, by call id (computed before the approval question, used when it runs). */
+  private readonly packageReviews = new Map<string, PackageReview>();
+  /** The command running now may run install scripts (the user approved allow_scripts). */
+  private scriptsAllowed = false;
+
+  /** The shell text a call would run, for the package check (null: the call runs no shell command). */
+  private commandText(call: ToolCall): string | null {
+    const a = call.args;
+    if (call.name === 'run_in_sandbox') {
+      const list = Array.isArray(a.commands) ? (a.commands as unknown[]).filter((c): c is string => typeof c === 'string') : [];
+      return list.length ? list.join('\n') : typeof a.command === 'string' ? a.command : null;
+    }
+    if (call.name === 'check_in_browser') {
+      const parts = [a.setup, a.serve].filter((c): c is string => typeof c === 'string');
+      return parts.length ? parts.join('\n') : null;
+    }
+    return null;
+  }
+
+  /**
+   * Checks the packages a sandbox command would install (deps.ts), once per call: run before the approval question so
+   * the card can say why, and again (from the cache) when the call runs. Null when the call installs nothing checkable.
+   */
+  async reviewPackages(call: ToolCall): Promise<PackageReview | null> {
+    if (!PACKAGE_CHECKED_TOOLS.has(call.name) || !this.sandbox) return null;
+    const cached = this.packageReviews.get(call.id);
+    if (cached) return cached;
+    const text = this.commandText(call);
+    if (!text) return null;
+    const blobs = (await this.loadTree()).filter((e) => e.type === 'blob').map((e) => e.path);
+    const review = await reviewInstalls(text, { paths: blobs, read: (path) => this.currentText(path) }, {
+      fetch: this.registryFetch, auto: this.autoPackages === true, allowScripts: call.args.allow_scripts === true && this.state.allowScripts !== true, gpu: null,
+    });
+    this.packageReviews.set(call.id, review);
+    return review;
+  }
 
   /** Shows a finished browser check's screenshots to the user; returns a note for the model. */
   private async showScreenshots(run: SandboxRun): Promise<SandboxRun> {
@@ -723,6 +778,15 @@ export class ToolRunner {
       };
     }
     if (this.services?.has(call.name)) return this.services.needsConfirmation(call);
+    const packages = this.packageReviews.get(call.id);
+    if (packages?.verdict === 'ask') {
+      const text = this.commandText(call) ?? '';
+      return {
+        summary: call.args.allow_scripts === true ? 'Run install scripts in the sandbox' : 'Install packages in the sandbox',
+        details: [...packages.reasons, `Command: ${text.length > 400 ? `${text.slice(0, 400)}…` : text}`,
+          'It runs in the isolated sandbox (no secrets, nothing kept after the job), but a package can still read your code there.'],
+      };
+    }
     if (call.name === 'create_pull_request') {
       return reviewChangeRequest({
         provider: this.source.provider, head: this.state.workBranch, base: this.state.baseBranch, title: String(call.args.title ?? ''),
@@ -810,9 +874,25 @@ export class ToolRunner {
         if (!commands.length && typeof args.command !== 'string') throw new Error('Send command or commands.');
         const script = commands.length ? batchScript(commands) : String(args.command);
         const label = commands.length ? `The ${commands.length} commands` : 'The command';
+        const packages = await this.reviewPackages(call);
+        if (packages?.verdict === 'refuse') throw new Error(`Not run: ${packages.reasons.join('\n')}`);
         const keep = keepOptions(args);
-        if (keep) return await this.runAndKeep(script, optionalInt(args.timeout_seconds) ?? 120, label, keep);
-        return (await this.runCommand(script, optionalInt(args.timeout_seconds) ?? 120, label)).text;
+        // Approved once (the call only gets here after the user said yes): the rest of the task keeps scripts on, so the
+        // tests ARO runs before each commit install the same way.
+        if (args.allow_scripts === true) this.state.allowScripts = true;
+        this.scriptsAllowed = this.state.allowScripts === true;
+        try {
+          if (keep) return await this.runAndKeep(script, optionalInt(args.timeout_seconds) ?? 120, label, keep);
+          const run = await this.runCommand(script, optionalInt(args.timeout_seconds) ?? 120, label);
+          const failed = run.outcome.state === 'done' && run.outcome.result.exit_code !== 0;
+          return failed && packages?.installs && !this.scriptsAllowed && packages.intents.some((i) => i.ecosystem === 'npm')
+            ? `${run.text}\n(Install scripts of dependencies were off. If the error is a package that needs its install script - a ` +
+              'native build such as bcrypt or node-sass, or a browser download - run it again with allow_scripts: true; the user ' +
+              'is asked first, and once they agree the rest of this task keeps scripts on.)'
+            : run.text;
+        } finally {
+          this.scriptsAllowed = false;
+        }
       }
       case 'grep':
         return grep(await this.files(), {
@@ -843,8 +923,11 @@ export class ToolRunner {
         return await this.inspectEnvironment(args.sandbox !== false);
       case 'provision_tool':
         return await this.provisionTool(requireString(args, 'tool'), optionalString(args.version), args.remove === true);
-      case 'check_in_browser':
+      case 'check_in_browser': {
+        const packages = await this.reviewPackages(call);
+        if (packages?.verdict === 'refuse') throw new Error(`Not run: ${packages.reasons.join('\n')}`);
         return (await this.checkInBrowser(args)).text;
+      }
       case 'read_skill': {
         const skill = skillByName(requireString(args, 'name'));
         if (!skill) return 'No skill with that name.';
@@ -1010,6 +1093,10 @@ export class ToolRunner {
     this.sandboxRuns++;
     const provision = input.provision ?? (['repo', 'python', 'browser'].includes(input.mode) ? this.provisionList() : []);
     if (provision.length) input = { ...input, provision };
+    // Install scripts off and wheels first (docs/ARO_ENVIRONMENTS.md 2.5), unless the user approved scripts for this call.
+    if (input.mode === 'repo' || input.mode === 'browser') {
+      input = { ...input, package_policy: { scripts: this.scriptsAllowed || this.state.allowScripts === true } };
+    }
     try {
       const outcome = await runSandbox(input, this.sandbox, this.remainingWait());
       this.state.sandboxJobs = [...(this.state.sandboxJobs ?? []), outcome.jobId].slice(-20);

@@ -3,7 +3,7 @@
 import { AlertCircle, CheckCircle2, CircleDashed, FileText, GitCommitHorizontal, GitPullRequest, ListChecks, MessageCircleQuestion, Paperclip, SendHorizontal, Sparkles, Square, X, XCircle } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useAuth } from '@/lib/auth';
-import { type AgentEvent, changeRequestWord, connectionFor, eventText, loadSession, platformOf, type Repo, runCode, saveSession, type Session, type Step } from '@/lib/code';
+import { type AgentEvent, changeRequestWord, connectionFor, eventText, getAutoPackages, loadSession, platformOf, type Repo, runCode, saveSession, type Session, setAutoPackages, type Step } from '@/lib/code';
 import { ChatResult } from './ChatResult';
 import { Markdown } from './Markdown';
 import { Spinner, stepIcon } from './WorkSteps';
@@ -57,6 +57,18 @@ export function CodeChat({ sessionId, repo, onRepoChange, onSaved }: {
   const [steps, setSteps] = useState<Step[]>([]);
   const [draft, setDraft] = useState('');
   const [running, setRunning] = useState(false);
+  // "Install packages without asking": saved on the account (shared with the app), off until loaded.
+  const [autoPackages, setAuto] = useState(false);
+  useEffect(() => {
+    if (!user) return;
+    let live = true;
+    getAutoPackages(user.uid).then((on) => live && setAuto(on)).catch(() => undefined);
+    return () => { live = false; };
+  }, [user]);
+  const changeAutoPackages = (on: boolean) => {
+    setAuto(on);
+    if (user) setAutoPackages(user.uid, on).catch(() => { setAuto(!on); setError("Couldn't save the setting. Try again."); });
+  };
   /** The connect form a Connect card opened: 'source' (GitHub, GitLab, Bitbucket) or 'services' (Supabase, Firebase). */
   const [form, setForm] = useState<'source' | 'services' | null>(null);
   const [live, setLive] = useState<string | null>(null);
@@ -125,7 +137,7 @@ export function CodeChat({ sessionId, repo, onRepoChange, onSaved }: {
     try {
       for await (const e of runCode({
         uid: user.uid, repo: s.repo, github, message: opts.message, continueRun: opts.continueRun, confirm: opts.confirm, answer: opts.answer,
-        state: stateJson ? JSON.parse(stateJson) : undefined, signal: ctl.signal, images: opts.images,
+        state: stateJson ? JSON.parse(stateJson) : undefined, signal: ctl.signal, images: opts.images, autoPackages,
       })) {
         handle(e);
       }
@@ -279,6 +291,22 @@ export function CodeChat({ sessionId, repo, onRepoChange, onSaved }: {
                   ? 'ARO reads the code, makes the change, checks it and pushes a branch. It asks before anything risky.'
                   : 'No repository is connected. Pick one at the top to work in your GitHub, GitLab or Bitbucket code, or start here: ARO works with your connected tools.'}
               </p>
+              {activeRepo && !session && (
+                <label className="mx-auto mt-6 flex max-w-xl cursor-pointer items-start gap-3 rounded-card border border-border bg-surface p-3 text-left">
+                  <input
+                    type="checkbox" role="switch" data-testid="auto-packages" className="mt-1 h-4 w-4 accent-accent"
+                    checked={autoPackages} onChange={(e) => changeAutoPackages(e.target.checked)}
+                  />
+                  <span>
+                    <span className="block text-sm font-semibold">Install packages without asking</span>
+                    <span className="block text-xs text-text-muted">
+                      {autoPackages
+                        ? 'New packages with no warning signs install in the sandbox without asking. Look-alike names, brand-new or rarely downloaded packages and other registries still ask.'
+                        : "Off: ARO asks before adding a package your project doesn't use yet (well-known packages and your own dependencies install without asking)."}
+                    </span>
+                  </span>
+                </label>
+              )}
               {activeRepo && !session && <div className="mx-auto mt-6 max-w-xl"><BackgroundBuilds repo={activeRepo} /></div>}
             </div>
           )}

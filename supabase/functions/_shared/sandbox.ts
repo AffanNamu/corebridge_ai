@@ -19,6 +19,9 @@ export interface SandboxInput {
   /** Modes repo, python, browser and inspect: catalogue versions (_shared/tooling) the sandbox downloads from the
    *  vendor, checks against their SHA-256, verifies and puts first on PATH before the command runs. */
   provision?: ProvisionEntry[];
+  /** Modes repo and browser: scripts false turns off npm/yarn/pnpm/bun install scripts for this job (installs only; npm
+   *  test and npm run still run) and makes pip prefer wheels (docs/ARO_ENVIRONMENTS.md 2.5). Absent: as before. */
+  package_policy?: { scripts: boolean };
   timeout_seconds: number;
   /** Mode repo: return the text files the command created, changed or deleted (true: any; a list: only these paths,
    *  folders or globs) as `kept`, so they can be staged. */

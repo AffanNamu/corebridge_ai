@@ -12,6 +12,7 @@
 //     message?: string,                  // the user's instruction
 //     continue?: boolean,                // resume a paused run
 //     carryOn?: boolean,                 // message only says "carry on with the plan" (background builds): plan stays valid
+//     autoPackages?: boolean,            // the user's setting: new packages with no warning signs install without asking
 //     state?: AgentState                 // returned by the previous response
 //   }
 //
@@ -79,7 +80,7 @@ import {
   parseCi,
   type PushMode,
 } from './state.ts';
-import { ciDecision, type InstallSaver, type SandboxRun, toolDefinitions, ToolRunner } from './tools.ts';
+import { ciDecision, type InstallSaver, PACKAGE_CHECKED_TOOLS, type SandboxRun, toolDefinitions, ToolRunner } from './tools.ts';
 import { PROGRESS_NOTES_RULE, SilenceCounter, withNudge } from '../_shared/progress_notes.ts';
 import { ARO_OFFLINE_MESSAGE, pauseService, withoutUnfundedRunpod } from '../_shared/gpu_status.ts';
 
@@ -102,6 +103,8 @@ export interface AgentDeps {
   makeSource?: (owner: string, name: string, stash: ReturnType<typeof storageStash>) => SourceProvider;
   /** DNS lookups for connected tool servers (tests pass a fake). */
   resolveDns?: Resolver;
+  /** Package registry lookups for install checks (default: fetchImpl, then the global fetch). */
+  registryFetch?: typeof fetch;
 }
 
 /** Tools that only make sense when the connection can do something: hidden from the model when it can't. */
@@ -187,7 +190,9 @@ export function systemPrompt(
         'before every commit and holds the commit back if the tests fail. Use get_ci_status after pushing if the repo has CI. ' +
         'Before the first build or test of an unfamiliar project, or after "command not found" or a version error, call ' +
         'inspect_environment; install a version the project needs with provision_tool (vetted catalogue only). Never install ' +
-        'toolchains with curl | sh or scripts from websites.'
+        'toolchains with curl | sh or scripts from websites. Package installs are checked before they run: prefer the project\'s ' +
+        'lockfile (npm ci, pip install -r, flutter pub get); a refused install says why and what to do instead. With PyTorch ' +
+        'and no GPU, install it from https://download.pytorch.org/whl/cpu.'
       : '5. You cannot run code. Say what you could not verify, and use get_ci_status after pushing if the repo has CI.',
     '   When the user asks you to look something up online, or you need current docs or a fix for an error message, ' +
     'use web_search and read_webpage, base the fix on what you read, and list the URLs you used in your summary. ' +
@@ -579,6 +584,8 @@ export async function handleRequest(req: Request, deps: AgentDeps): Promise<Resp
           accounts: db && !deps.wrapSource ? { db, user: user.uid, githubApp: !!githubAppConfig(env) } : undefined,
           saveScreenshots: storage ? screenshotSaver(storage, user.uid) : undefined,
           saveInstalls: db ? installSaver(db, user.uid, () => agentState.sessionId) : undefined,
+          autoPackages: body.autoPackages === true,
+          registryFetch: deps.registryFetch ?? deps.fetchImpl,
           fetchImpl: deps.fetchImpl, deadline: now() + budgetMs, now, progress, caps, log,
           web: { env, fetchImpl: deps.fetchImpl },
           decision,
@@ -667,6 +674,10 @@ interface RunOptions {
   saveScreenshots?: ScreenshotSaver;
   /** Records the tools sandbox jobs installed (aro_env_installs + audit). */
   saveInstalls?: InstallSaver;
+  /** The user's setting: new packages with no warning signs install without asking (off by default). */
+  autoPackages?: boolean;
+  /** Registry lookups for package checks (tests pass a fake registry). */
+  registryFetch?: typeof fetch;
   /** Lessons from earlier runs on this repository (episodic log), shown in the system prompt. */
   lessons?: string[];
   /** Adds an entry to the episodic log. */
@@ -729,6 +740,8 @@ export async function runAgent(
   if (!state.ci) runner.accounts = options.accounts;
   runner.saveScreenshots = options.saveScreenshots;
   runner.saveInstalls = options.saveInstalls;
+  runner.autoPackages = options.autoPackages === true && !state.ci;
+  runner.registryFetch = options.registryFetch;
   // Found tools stay offered: the ones already used in this session, and those find_tools returns.
   options.mcp?.activateUsed(state.transcript);
   const tools = () => [
@@ -1040,6 +1053,8 @@ export async function runAgent(
           }
           // 5. Human-in-the-loop: nothing irreversible happens without an explicit yes — and nobody is asked to approve
           // something that would be refused anyway (a merge while checks fail).
+          // Package installs in a sandbox command are checked first (docs/ARO_ENVIRONMENTS.md 2.5): the result decides the gate.
+          await runner.reviewPackages(call).catch((e) => console.error('package check failed:', e instanceof Error ? e.message : e));
           let gate = runner.needsConfirmation(call);
           const blocked = gate && !state.ci ? await runner.precheck(call).catch((e) => (e instanceof Error ? e.message : 'not possible now')) : null;
           // What the check found (a test run, a diff against what is live) goes on the approval card.
@@ -1058,7 +1073,8 @@ export async function runAgent(
             const verdict = ciDecision(call, state);
             if (!verdict.approve) {
               send({ type: 'tool', id: call.id, name: call.name, input: summarizeArgs(call), detail: argsDetail(call) });
-              report({ id: call.id, name: call.name, isError: true, content: `Not run: ${verdict.reason}` });
+              const why = PACKAGE_CHECKED_TOOLS.has(call.name) ? `\n${gate.details.slice(0, -2).join('\n')}` : '';
+              report({ id: call.id, name: call.name, isError: true, content: `Not run: ${verdict.reason}${why}` });
               continue;
             }
             send({ type: 'status', text: `Approved in GitHub mode: ${gate.summary}` });

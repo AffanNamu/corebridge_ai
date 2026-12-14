@@ -14,6 +14,10 @@ Input (job["input"]):
                    supabase/functions/_shared/tooling/catalog.json) to install before running, each downloaded from the
                    vendor's host, checked against its SHA-256 (a mismatch is refused), unpacked under /opt/aro-tools,
                    verified as the unprivileged user and put first on PATH; the result's `installs` records each one
+  package_policy:  {"scripts": false} (modes "repo" and "browser"): npm, pnpm and Yarn 1 installs get --ignore-scripts
+                   from small wrappers first on PATH (npm test / npm run are unchanged), Yarn 2+ gets
+                   YARN_ENABLE_SCRIPTS=false, pip prefers wheels, uv picks PyTorch's CPU build without a GPU;
+                   {"scripts": true} keeps only the last two (the user approved scripts); absent: as before
   timeout_seconds: 10..300
   keep_changes:    true, or a list of paths, folders or globs (mode "repo"): after the command, the text files it
                    created, changed or deleted come back as `kept` {changes, skipped, outside, outside_count, note}
@@ -186,6 +190,93 @@ BUILTIN_TOOLS = {
 _JOB_INSTALLS: list = []
 _TOOL_PATHS: list = []
 _TOOL_ENV: dict = {}
+
+
+# Install scripts off (docs/ARO_ENVIRONMENTS.md 2.5): small wrappers named npm, pnpm and yarn, first on PATH, add
+# --ignore-scripts to install commands only, so `npm test` and `npm run` behave as before; after a plain `npm ci` or
+# `npm install`, the project's own preinstall/install/postinstall/prepare still run (dependencies' scripts don't). They find the real program
+# on PATH (skipping their own folder) and run it. A command that calls the program by its full path skips them: this
+# is a default the tools follow, not a wall (the sandbox is the wall).
+PACKAGE_SHIM_INSTALL = {
+    "npm": "install|i|in|ins|inst|insta|instal|isnt|isnta|isntal|isntall|add|ci|clean-install|ic|install-clean|"
+           "isntall-clean|install-test|it|install-ci-test|cit|update|up|upgrade|udpate|rebuild|rb",
+    "pnpm": "install|i|add|update|up|upgrade|rebuild|rb",
+    "yarn": "install|add|upgrade|up",
+}
+PACKAGE_SHIM_PLACE_OPTS = "--prefix|-C|--dir|--cwd|-w|--workspace|--filter|-F"
+PACKAGE_SHIM_VALUE_OPTS = "--registry|--cache|--userconfig|--omit|--include|--tag"
+_SHIM = """#!/bin/sh
+# ARO: install scripts are off in this job; the user can allow them for one command.
+real=""
+_ifs=$IFS; IFS=:
+for d in $PATH; do
+  [ "$d" = "{shims}" ] && continue
+  if [ -x "$d/{name}" ] && [ ! -d "$d/{name}" ]; then real="$d/{name}"; break; fi
+done
+IFS=$_ifs
+if [ -z "$real" ]; then echo "{name}: command not found" >&2; exit 127; fi
+sub=""; skip=""; more=""; moved=""
+for a in "$@"; do
+  if [ -n "$skip" ]; then skip=""; continue; fi
+  case "$a" in
+    {place_opts}) skip=1; moved=1 ;;
+    {value_opts}) skip=1 ;;
+    --prefix=*|--dir=*|--cwd=*|--workspace=*|--filter=*) moved=1 ;;
+    -*) ;;
+    *) if [ -z "$sub" ]; then sub="$a"; else more=1; fi ;;
+  esac
+done
+{bare}
+case "$sub" in
+  {install})
+    {root_scripts}
+    exec "$real" "$@" --ignore-scripts ;;
+esac
+exec "$real" "$@"
+"""
+# npm only: after installing exactly what the project declares (no package names, no other folder), the project's own
+# install scripts run as usual (postinstall: prisma generate, prepare: a build); only its dependencies' scripts stay off.
+_NPM_ROOT_SCRIPTS = """if [ -z "$more" ] && [ -z "$moved" ] && [ -f package.json ]; then
+      "$real" "$@" --ignore-scripts || exit $?
+      for s in preinstall install postinstall prepare; do "$real" run "$s" --if-present --ignore-scripts || exit $?; done
+      exit 0
+    fi"""
+
+
+def package_shims(folder: str) -> list:
+    """Writes the npm, pnpm and yarn wrappers into `folder` (root-owned, read and run by anyone); returns their names."""
+    os.makedirs(folder, exist_ok=True)
+    os.chmod(folder, 0o755)
+    for name, install in PACKAGE_SHIM_INSTALL.items():
+        # Plain `yarn` is an install. Yarn 2+ has no --ignore-scripts (YARN_ENABLE_SCRIPTS=false covers it), so only
+        # Yarn 1 gets the flag.
+        bare = ('if [ -z "$sub" ]; then sub=install; fi\n'
+                'case "$("$real" --version 2>/dev/null)" in 1.*) ;; *) exec "$real" "$@" ;; esac') if name == "yarn" else ""
+        path = os.path.join(folder, name)
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(_SHIM.replace("{shims}", folder).replace("{name}", name).replace("{install}", install)
+                    .replace("{place_opts}", PACKAGE_SHIM_PLACE_OPTS).replace("{value_opts}", PACKAGE_SHIM_VALUE_OPTS).replace("{bare}", bare)
+                    .replace("{root_scripts}", _NPM_ROOT_SCRIPTS if name == "npm" else ":"))
+        os.chmod(path, 0o755)
+    return sorted(PACKAGE_SHIM_INSTALL)
+
+
+def apply_package_policy(policy, folder: str) -> str:
+    """Mode repo and browser: `package_policy` {scripts: false} puts the wrappers first on PATH and sets the variables
+    that keep installs from running code (Yarn 2+, pip prefers wheels, PyTorch's CPU build without a GPU). Returns a
+    note for the result's setup line ("" when the policy is absent or allows scripts)."""
+    if not isinstance(policy, dict):
+        return ""
+    if _gpu() is None:
+        _TOOL_ENV["UV_TORCH_BACKEND"] = "cpu"
+    _TOOL_ENV["PIP_PREFER_BINARY"] = "1"
+    if policy.get("scripts") is not False:
+        return "install scripts allowed"
+    package_shims(folder)
+    if folder not in _TOOL_PATHS:
+        _TOOL_PATHS.insert(0, folder)
+    _TOOL_ENV["YARN_ENABLE_SCRIPTS"] = "false"
+    return "install scripts off"
 
 
 def tool_root(entry: dict) -> str:
@@ -3641,6 +3732,7 @@ def _run_job(inp: dict, progress=None) -> dict:
     mode = inp.get("mode", "repo")
     timeout = max(10, min(int(inp.get("timeout_seconds") or 120), 540 if mode in ("browser", "video", "blender", "join_video", "showcase") else 300))
     work = tempfile.mkdtemp(prefix="job-")
+    shims = tempfile.mkdtemp(prefix="aro-shims-")
     try:
         setup = []
         toolchains = [t for t in (inp.get("toolchains") or []) if t in ("node", "go", "flutter")]
@@ -3650,6 +3742,8 @@ def _run_job(inp: dict, progress=None) -> dict:
             setup.append(_install(toolchains))
         if inp.get("provision") and mode in ("repo", "python", "browser", "inspect"):
             setup.append(provision_tools(inp["provision"]))
+        if mode in ("repo", "browser") and "package_policy" in inp:
+            setup.append(apply_package_policy(inp.get("package_policy"), shims))
         if mode == "inspect":
             started = time.time()
             return {"exit_code": 0, "timed_out": False, "output": "", "environment": inspect_environment(),
@@ -3757,6 +3851,7 @@ def _run_job(inp: dict, progress=None) -> dict:
         return {"error": f"{type(err).__name__}: {err}"}
     finally:
         shutil.rmtree(work, ignore_errors=True)
+        shutil.rmtree(shims, ignore_errors=True)
 
 
 def handler(job):

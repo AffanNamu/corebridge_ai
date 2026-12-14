@@ -11,4 +11,8 @@ abstract class UserSettingsRepository {
   /// The user's theme choice ('system', 'dark' or 'light'), synced across their devices. Null when never set.
   Future<String?> getThemeMode(String uid);
   Future<void> setThemeMode(String uid, String mode);
+
+  /// ARO Code: new packages with no warning signs install without asking (docs/ARO_ENVIRONMENTS.md 2.5). Off by default.
+  Future<bool> getAutoPackages(String uid);
+  Future<void> setAutoPackages(String uid, bool on);
 }

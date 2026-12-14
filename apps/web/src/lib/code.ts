@@ -301,12 +301,24 @@ export async function moveToolServers(uid: string): Promise<{ moved: number; fai
   return { moved, failed };
 }
 
+/** ARO Code's "Install packages without asking" (users/{uid}.autoPackages, shared with the app). Off by default. */
+export async function getAutoPackages(uid: string): Promise<boolean> {
+  const snap = await getDoc(doc(firebase().db, 'users', uid));
+  return snap.data()?.autoPackages === true;
+}
+
+export async function setAutoPackages(uid: string, on: boolean): Promise<void> {
+  await setDoc(doc(firebase().db, 'users', uid), { autoPackages: on, autoPackagesUpdatedAt: Date.now() }, { merge: true });
+}
+
 /** Streams one run of ARO Code: aro-agent in a repository, aro-studio without one. */
 export async function* runCode(opts: {
   uid: string; repo: Repo | null; /** The repository's connection id (GitHub or GitLab). */ github?: string; message?: string; continueRun?: boolean; state?: unknown;
   confirm?: Record<string, unknown>; answer?: Record<string, unknown>; signal?: AbortSignal;
   /** Pictures sent with a new message (base64). */
   images?: { mimeType: string; data: string }[];
+  /** The user's setting: new packages with no warning signs install without asking. */
+  autoPackages?: boolean;
 }): AsyncGenerator<AgentEvent> {
   const user = firebase().auth.currentUser;
   if (!user) throw new Error('Sign in first.');
@@ -323,6 +335,7 @@ export async function* runCode(opts: {
     ...(opts.answer ? { answer: opts.answer } : {}),
     ...(opts.images?.length ? { images: opts.images } : {}),
     ...(opts.repo?.isNew && !opts.state && opts.message?.trim() ? { newProject: true } : {}),
+    ...(opts.autoPackages ? { autoPackages: true } : {}),
   };
   if (opts.repo) Object.assign(body, { connectionId: opts.github, repo: { owner: opts.repo.owner, name: opts.repo.name }, baseBranch: opts.repo.defaultBranch, pushMode: 'branch' });
   const res = await fetch(`${functionsUrl()}/${opts.repo ? 'aro-agent' : 'aro-studio'}`, {

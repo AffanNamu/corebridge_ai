@@ -2,8 +2,8 @@
 
 Goal: ARO isn't limited to what happens to be installed where it runs. For each task it looks at the environment,
 works out what's missing, gets it from a trusted source, sets it up, checks that it works, uses it, and reports what
-it did. This document is the audit of what exists and the plan. **Phase E1 is built and live (December 2026, see
-"E1: what was built" in section 3); E2 to E6 are not.**
+it did. This document is the audit of what exists and the plan. **Phases E1 and E2 are built and live (December 2026,
+see "E1: what was built" and "E2: what was built" in section 3); E3 to E6 are not.**
 
 ## 1. What we already have (audit, December 2026)
 
@@ -228,6 +228,71 @@ Limits, said plainly:
   approval card.
 - PyTorch and CUDA choice from the inspection.
 - Tests per ecosystem with fake registries: conflicts reported, look-alikes stopped, lockfiles respected.
+
+#### E2: what was built
+
+Every `run_in_sandbox` command (and a browser check's own `setup` / `serve`) is read before it runs. Each install in it
+(npm, yarn, pnpm, bun, npx and dlx; pip, `python -m pip`, uv, uvx, poetry, pipenv, pipx; cargo; go; dart and flutter
+pub) is compared with the project's manifests, and every package the project doesn't declare yet is looked up in its
+own registry.
+
+| What the command does | What happens |
+|---|---|
+| Installs what the project locked or declares (`npm ci`, `pip install -r requirements.txt`, `flutter pub get`, `go mod download`, `cargo build --locked`, a package already in `package.json` …) | Runs, no lookup |
+| Adds a well-known package (a reviewed list of about 680 of the most used names in `_shared/tooling/popular.ts`) | Runs |
+| Adds any other new package with no warning signs | Asks (card says what it is, its downloads and first release), unless the user turned on **Install packages without asking** |
+| A name one or two letters from a popular package; first published in the last 30 days; few downloads (npm and PyPI under 1,000 a week, crates.io under 3,000 in 90 days, pub.dev under 300 in 30 days); deprecated or yanked; not from the registry (git, URL, file); a registry the project configured privately; another `--registry` / `--index-url`; `--extra-index-url` (dependency confusion); `GONOSUMDB`, `GOINSECURE`, `--trusted-host`; `allow_scripts` | Always asks, with every reason on the card; the setting never skips these |
+| A package that doesn't exist (a made-up name; "Did you mean requests?") | Refused (Go asks instead: a Go path can name a package inside a module) |
+| `curl … \| sh`, `bash <(curl …)`, `wget … \| python`; `apt-get install`, `yum`, `apk`, `brew` … | Refused, with what to do instead (provision_tool, the project's package manager) |
+| PyTorch from PyPI with pip in the CPU sandbox (`pip install torch`, or a requirements file listing torch) | Refused with the command to use: `pip install torch --index-url https://download.pytorch.org/whl/cpu` (uv gets `UV_TORCH_BACKEND=cpu` and is fine) |
+
+- **Approval card**: the same one as commits and connected tools ("Install packages in the sandbox", the reasons, the
+  command). In GitHub mode, where nobody can approve live, anything that would ask is refused with the reasons; the
+  project's own dependencies and well-known packages still install. Background builds wait for approval like other
+  approvals.
+- **Registries looked up**: registry.npmjs.org and api.npmjs.org, pypi.org and pypistats.org, crates.io, pub.dev,
+  proxy.golang.org. Five-second timeouts, at most 10 new packages a command; a registry that doesn't answer makes the
+  package ask, never run.
+- **Dependencies' install scripts off** in every repository and browser job (`package_policy`): small `npm`, `pnpm`
+  and `yarn` wrappers first on PATH add `--ignore-scripts` to install commands only, so `npm test`, `npm run` and their
+  pre/post scripts behave as before. After a plain `npm ci` / `npm install` the project's own `preinstall`, `install`,
+  `postinstall` and `prepare` still run (a `prisma generate` or a build there keeps working); only the dependencies'
+  scripts are skipped. Checked with the real npm: a dependency's `postinstall` ran without the wrapper and not with it,
+  the project's own `postinstall` ran with it, and `pretest` still ran. Yarn 2+ gets `YARN_ENABLE_SCRIPTS=false`; pip
+  gets `PIP_PREFER_BINARY=1` (wheels first). When an npm install fails, the result tells the model it can ask again
+  with `allow_scripts: true`, which asks the user; once they agree, the rest of that task (including the tests ARO runs
+  before each commit) keeps scripts on, and a new task starts with them off again.
+- **PyTorch and CUDA**: `torchIndexUrl` picks PyTorch's own index from the inspection: the CPU build without a GPU,
+  otherwise the newest CUDA build (cu130, cu128, cu126, cu124, cu121, cu118) the driver's CUDA version supports. Today's
+  sandbox has no GPU, so it is always the CPU build; the CUDA choice is for the GPU sandbox (E5).
+- **Setting**: "Install packages without asking", off by default (decision 5), in the ARO Code start screen in the app
+  and on the web, saved on the account (`users/{uid}.autoPackages`, shared by both) and sent with each run.
+
+| Part | Where |
+|---|---|
+| Reading commands, project declarations, registry lookups, look-alikes, the verdict, PyTorch index | `supabase/functions/_shared/tooling/deps.ts`, `popular.ts` |
+| The check before the approval question, the card, GitHub-mode refusal, `allow_scripts`, the failure hint | `aro-agent/tools.ts` (`reviewPackages`, `needsConfirmation`, `ciDecision`), `aro-agent/handler.ts` |
+| `package_policy` and the wrappers | `infra/sandbox/handler.py`, `tests/test_package_policy.py` |
+| Tests with a fake registry (every ecosystem; look-alikes stopped; lockfiles respected; refusals; the card; GitHub mode; the setting) | `supabase/functions/tests/package_check_test.ts` |
+| Setting | app `repo_agent_screen.dart`, `user_settings_repository*.dart`; web `CodeChat.tsx`, `lib/code.ts` |
+
+LIVE_RESULTS_PLACEHOLDER
+
+Limits, said plainly:
+
+- **No resolution dry run yet.** The check looks at names, registries and the project's files before the command runs;
+  it doesn't run `npm install --package-lock-only` or `pip install --dry-run` first, so version conflicts are still
+  found by the install itself (its error comes back to the model as before). Transitive dependencies aren't looked up
+  one by one: only the names the command adds.
+- Commands are read, not run: a script that installs from inside (`node setup.js`, a Makefile target, `python -c
+  "subprocess…"`) isn't seen. The wrappers still keep install scripts off for npm/pnpm/yarn there, but a program called
+  by its full path (`/opt/node/bin/npm`) skips them. The sandbox stays the wall.
+- `run_python` code isn't read for installs (it can't be parsed reliably); it runs in the same sandbox.
+- Download counts come from public statistics (api.npmjs.org, pypistats.org, crates.io, pub.dev); Go has none, so Go
+  modules are checked for existence, age and look-alike names only.
+- The well-known list is written by hand and reviewed; it is a starting point, not a guarantee about every version of
+  those packages.
+- The persistent workspace (not running) gets the check but not the install-script wrappers.
 
 ### Phase E3: discovery beyond the catalogue
 

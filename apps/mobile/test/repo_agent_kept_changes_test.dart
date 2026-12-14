@@ -126,6 +126,7 @@ class _Agent extends AgentClient {
     Map<String, dynamic>? answer,
     bool? spec,
     bool newProject = false,
+    bool autoPackages = false,
     List<Map<String, String>> images = const [],
     CancelToken? cancelToken,
   }) async* {

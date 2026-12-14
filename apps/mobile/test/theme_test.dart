@@ -48,6 +48,10 @@ class _Settings implements UserSettingsRepository {
   Future<bool> getTrainingConsent(String uid) async => false;
   @override
   Future<void> setTrainingConsent(String uid, bool allowed) async {}
+  @override
+  Future<bool> getAutoPackages(String uid) async => false;
+  @override
+  Future<void> setAutoPackages(String uid, bool on) async {}
 }
 
 /// Paints with AppColors and counts taps, so a test can see both the colour and that state survives a theme switch.

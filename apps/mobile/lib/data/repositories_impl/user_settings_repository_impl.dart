@@ -60,4 +60,18 @@ class UserSettingsRepositoryImpl implements UserSettingsRepository {
       'themeModeUpdatedAt': DateTime.now().millisecondsSinceEpoch,
     }, SetOptions(merge: true));
   }
+
+  @override
+  Future<bool> getAutoPackages(String uid) async {
+    final doc = await _firestore.collection('users').doc(uid).get();
+    return (doc.data()?['autoPackages'] as bool?) ?? false;
+  }
+
+  @override
+  Future<void> setAutoPackages(String uid, bool on) async {
+    await _firestore.collection('users').doc(uid).set({
+      'autoPackages': on,
+      'autoPackagesUpdatedAt': DateTime.now().millisecondsSinceEpoch,
+    }, SetOptions(merge: true));
+  }
 }

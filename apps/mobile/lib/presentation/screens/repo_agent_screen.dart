@@ -86,11 +86,15 @@ class _RepoAgentScreenState extends ConsumerState<RepoAgentScreen> {
   bool _pushDirect = false;
   List<String> _branches = const [];
 
+  /// The user's setting (saved with their account): new packages with no warning signs install without asking.
+  bool _autoPackages = false;
+
   @override
   void initState() {
     super.initState();
     _attachments.watch(_input);
     _loadBranches();
+    _loadAutoPackages();
     final initial = widget.initialSession;
     if (initial != null) WidgetsBinding.instance.addPostFrameCallback((_) => mounted ? _openSession(initial) : null);
   }
@@ -161,6 +165,30 @@ class _RepoAgentScreenState extends ConsumerState<RepoAgentScreen> {
       _queue.clear();
       _expandedGroups.clear();
     });
+  }
+
+  Future<void> _loadAutoPackages() async {
+    final uid = ref.read(firebaseServiceProvider).currentUserId;
+    if (uid == null) return;
+    try {
+      final on = await ref.read(userSettingsRepositoryProvider).getAutoPackages(uid);
+      if (mounted) setState(() => _autoPackages = on);
+    } catch (_) {
+      // Not readable now: stays off (ARO asks before new packages).
+    }
+  }
+
+  Future<void> _setAutoPackages(bool on) async {
+    setState(() => _autoPackages = on);
+    final uid = ref.read(firebaseServiceProvider).currentUserId;
+    if (uid == null) return;
+    try {
+      await ref.read(userSettingsRepositoryProvider).setAutoPackages(uid, on);
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _autoPackages = !on);
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text("Couldn't save the setting. Try again.")));
+    }
   }
 
   Future<void> _confirmDirectPush(bool value) async {
@@ -333,6 +361,7 @@ class _RepoAgentScreenState extends ConsumerState<RepoAgentScreen> {
             answer: answer,
             spec: message != null ? _specMode : null,
             newProject: widget.newProject && stateJson == null,
+            autoPackages: _autoPackages,
             images: outgoing?.imagePayload ?? const [],
             state: stateJson == null ? null : jsonDecode(stateJson) as Map<String, dynamic>,
             cancelToken: cancelToken,
@@ -731,6 +760,22 @@ class _RepoAgentScreenState extends ConsumerState<RepoAgentScreen> {
             _pushDirect
                 ? 'Commits land on $_baseBranch right away.'
                 : 'Off: ARO pushes to its own aro/… branch and opens a pull request for you to merge.',
+            style: TextStyle(color: AppColors.textMuted, fontSize: 12),
+          ),
+        ),
+        SwitchListTile(
+          key: const ValueKey('auto-packages'),
+          contentPadding: EdgeInsets.zero,
+          value: _autoPackages,
+          activeThumbColor: AppColors.accentText,
+          onChanged: _setAutoPackages,
+          title: Text('Install packages without asking', style: TextStyle(color: AppColors.textPrimary)),
+          subtitle: Text(
+            _autoPackages
+                ? 'New packages with no warning signs install in the sandbox without asking. Look-alike names, brand-new or '
+                    'rarely downloaded packages and other registries still ask.'
+                : 'Off: ARO asks before adding a package your project doesn\'t use yet (well-known packages and your own '
+                    'dependencies install without asking).',
             style: TextStyle(color: AppColors.textMuted, fontSize: 12),
           ),
         ),

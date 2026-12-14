@@ -55,6 +55,8 @@ export interface AgentState {
   verified?: { hash: string; jobId?: string; passed: boolean };
   /** Tools chosen with provision_tool (catalogue id and version, at most 4): installed in every sandbox job after. */
   envTools?: EnvTool[];
+  /** The user approved install scripts (run_in_sandbox allow_scripts) in this task: later sandbox jobs keep them on. */
+  allowScripts?: boolean;
 }
 
 export interface EnvTool {
@@ -269,6 +271,7 @@ export function parseState(raw: unknown): AgentState | string {
       ? { hash: s.verified.hash, passed: s.verified.passed === true, ...(typeof s.verified.jobId === 'string' ? { jobId: s.verified.jobId } : {}) }
       : undefined,
     envTools: parseEnvTools(s.envTools),
+    ...(s.allowScripts === true ? { allowScripts: true } : {}),
   };
 }
 
