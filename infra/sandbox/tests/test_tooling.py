@@ -223,3 +223,37 @@ class Builtins(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Limits(unittest.TestCase):
+    """Inspection reports the container's own limits, not the host's (a RunPod worker on a 256-CPU host has 4)."""
+
+    def test_cgroup_limits_win_over_the_host(self):
+        from unittest import mock
+        files = {"/sys/fs/cgroup/cpu.max": "400000 100000\n", "/sys/fs/cgroup/memory.max": str(8 * 1024 ** 3) + "\n"}
+        real_open = open
+
+        def fake_open(path, *a, **k):
+            if path in files:
+                import io
+                return io.StringIO(files[path])
+            return real_open(path, *a, **k)
+
+        with mock.patch("builtins.open", fake_open), mock.patch("os.sched_getaffinity", lambda _: set(range(256))):
+            self.assertEqual(H._cpus(), 4.0)
+            self.assertEqual(H._memory_mb(), 8192)
+
+    def test_no_limit_falls_back_to_the_machine(self):
+        from unittest import mock
+        files = {"/sys/fs/cgroup/cpu.max": "max 100000\n", "/sys/fs/cgroup/memory.max": "max\n"}
+        real_open = open
+
+        def fake_open(path, *a, **k):
+            if path in files:
+                import io
+                return io.StringIO(files[path])
+            return real_open(path, *a, **k)
+
+        with mock.patch("builtins.open", fake_open), mock.patch("os.sched_getaffinity", lambda _: {0, 1}):
+            self.assertEqual(H._cpus(), 2)
+            self.assertGreater(H._memory_mb(), 0)

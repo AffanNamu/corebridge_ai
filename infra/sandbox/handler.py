@@ -479,15 +479,48 @@ def _os_release() -> str:
         return "Linux"
 
 
+def _read_first(paths: tuple) -> str:
+    for path in paths:
+        try:
+            with open(path, encoding="utf-8") as f:
+                return f.read().strip()
+        except OSError:
+            continue
+    return ""
+
+
 def _memory_mb() -> int:
+    """The memory this container may use: its cgroup limit when it has one (RunPod workers do), else the machine's."""
+    total = 0
     try:
         with open("/proc/meminfo", encoding="utf-8") as f:
             for line in f:
                 if line.startswith("MemTotal:"):
-                    return int(line.split()[1]) // 1024
+                    total = int(line.split()[1]) // 1024
+                    break
     except (OSError, ValueError):
         pass
-    return 0
+    limit = _read_first(("/sys/fs/cgroup/memory.max", "/sys/fs/cgroup/memory/memory.limit_in_bytes"))
+    if limit.isdigit() and int(limit) > 0:
+        mb = int(limit) // (1024 * 1024)
+        if not total or mb < total:
+            return mb
+    return total
+
+
+def _cpus() -> float:
+    """The CPUs this container may use: its cgroup quota when it has one, else the CPUs it may be scheduled on."""
+    try:
+        count = len(os.sched_getaffinity(0))
+    except (AttributeError, OSError):
+        count = os.cpu_count() or 0
+    quota = _read_first(("/sys/fs/cgroup/cpu.max",)).split()
+    if len(quota) == 2 and quota[0].isdigit() and quota[1].isdigit() and int(quota[1]) > 0:
+        return min(count, round(int(quota[0]) / int(quota[1]), 1)) if count else round(int(quota[0]) / int(quota[1]), 1)
+    v1 = (_read_first(("/sys/fs/cgroup/cpu/cpu.cfs_quota_us",)), _read_first(("/sys/fs/cgroup/cpu/cpu.cfs_period_us",)))
+    if v1[0].isdigit() and v1[1].isdigit() and int(v1[1]) > 0:
+        return min(count, round(int(v1[0]) / int(v1[1]), 1)) if count else round(int(v1[0]) / int(v1[1]), 1)
+    return count
 
 
 def _gpu() -> dict:
@@ -513,7 +546,7 @@ def inspect_environment() -> dict:
         "os": _os_release(),
         "kernel": os.uname().release,
         "arch": os.uname().machine,
-        "cpus": os.cpu_count() or 0,
+        "cpus": _cpus(),
         "memory_mb": _memory_mb(),
         "disk_free_mb": disk.free // (1024 * 1024),
         "gpu": _gpu(),
