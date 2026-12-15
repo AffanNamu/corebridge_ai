@@ -25,6 +25,7 @@ on:
       - "apps/mobile/assets/**"
       - "apps/mobile/pubspec.yaml"
       - ".github/workflows/release-ios.yml"
+      - ".github/scripts/asc_signing.py"
 
 concurrency:
   group: ios-release-${{ github.ref }}
@@ -51,9 +52,21 @@ jobs:
           IOS_PROVISION_PROFILE_NAME: ${{ secrets.IOS_PROVISION_PROFILE_NAME }}
           IOS_EXPORT_TEAM_ID: ${{ secrets.IOS_EXPORT_TEAM_ID }}
           GOOGLESERVICE_INFO_PLIST_B64: ${{ secrets.GOOGLESERVICE_INFO_PLIST_B64 }}
+          ASC_API_KEY_ID: ${{ secrets.ASC_API_KEY_ID }}
+          ASC_API_ISSUER_ID: ${{ secrets.ASC_API_ISSUER_ID }}
+          ASC_API_KEY_P8_B64: ${{ secrets.ASC_API_KEY_P8_B64 }}
         run: |
           missing=""
-          for v in IOS_DIST_CERT_P12_B64 IOS_DIST_CERT_PASSWORD IOS_PROVISION_PROFILE_B64 IOS_PROVISION_PROFILE_NAME IOS_EXPORT_TEAM_ID GOOGLESERVICE_INFO_PLIST_B64; do
+          # With the App Store Connect API key, the build makes its own certificate and profile (no Mac needed), so the
+          # .p12 and profile secrets are only needed without the key.
+          if [ -n "${ASC_API_KEY_ID:-}" ] && [ -n "${ASC_API_ISSUER_ID:-}" ] && [ -n "${ASC_API_KEY_P8_B64:-}" ]; then
+            need="IOS_EXPORT_TEAM_ID GOOGLESERVICE_INFO_PLIST_B64"
+            echo "Signing: made by the App Store Connect API key on each run."
+          else
+            need="IOS_DIST_CERT_P12_B64 IOS_DIST_CERT_PASSWORD IOS_PROVISION_PROFILE_B64 IOS_PROVISION_PROFILE_NAME IOS_EXPORT_TEAM_ID GOOGLESERVICE_INFO_PLIST_B64"
+            echo "Signing: from the .p12 and profile secrets (no App Store Connect API key)."
+          fi
+          for v in $need; do
             [ -n "${!v:-}" ] || missing="$missing $v"
           done
           if [ -n "$missing" ]; then
@@ -148,10 +161,16 @@ jobs:
           plutil -lint ios/Runner/PrivacyInfo.xcprivacy || fail=1
           [ "$fail" -eq 0 ]
 
+      # No Mac needed: the App Store Connect API key makes a distribution certificate (with a new private key) and an
+      # App Store profile for this run; "Revoke this run's certificate" removes both at the end.
+      - name: Make this run's certificate and profile with the App Store Connect API key
+        if: ${{ env.ASC_API_KEY_ID != '' && env.ASC_API_ISSUER_ID != '' && env.ASC_API_KEY_P8_B64 != '' }}
+        run: python3 -I "$GITHUB_WORKSPACE/.github/scripts/asc_signing.py" create
+
       - name: Install signing certificate and provisioning profile
         env:
           IOS_DIST_CERT_P12_B64: ${{ secrets.IOS_DIST_CERT_P12_B64 }}
-          IOS_DIST_CERT_PASSWORD: ${{ secrets.IOS_DIST_CERT_PASSWORD }}
+          IOS_DIST_CERT_PASSWORD: ${{ env.ASC_CERT_ID != '' && env.IOS_DIST_CERT_PASSWORD || secrets.IOS_DIST_CERT_PASSWORD }}
           IOS_PROVISION_PROFILE_B64: ${{ secrets.IOS_PROVISION_PROFILE_B64 }}
           KEYCHAIN_PASSWORD: ${{ secrets.KEYCHAIN_PASSWORD }}
         run: |
@@ -161,8 +180,15 @@ jobs:
           KEYCHAIN_PATH="$RUNNER_TEMP/ci-signing.keychain-db"
           KC_PASS="${KEYCHAIN_PASSWORD:-$(uuidgen)}"
 
-          printf '%s' "$IOS_DIST_CERT_P12_B64" | tr -d '[:space:]' | base64 --decode -o "$CERT_PATH"
-          printf '%s' "$IOS_PROVISION_PROFILE_B64" | tr -d '[:space:]' | base64 --decode -o "$PROFILE_PATH"
+          if [ -n "${ASC_CERT_ID:-}" ]; then
+            echo "Using this run's certificate and profile from the API key."
+          else
+            printf '%s' "$IOS_DIST_CERT_P12_B64" | tr -d '[:space:]' | base64 --decode -o "$CERT_PATH"
+            printf '%s' "$IOS_PROVISION_PROFILE_B64" | tr -d '[:space:]' | base64 --decode -o "$PROFILE_PATH"
+          fi
+
+          # Apple's intermediate, so the distribution identity is trusted on any runner image.
+          curl -fsSL -o "$RUNNER_TEMP/AppleWWDRCAG3.cer" https://www.apple.com/certificateauthority/AppleWWDRCAG3.cer || true
 
           security create-keychain -p "$KC_PASS" "$KEYCHAIN_PATH"
           security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
@@ -185,6 +211,7 @@ jobs:
             security import "$RUNNER_TEMP/dist_cert_legacy.p12" -P "$IOS_DIST_CERT_PASSWORD" -A -t cert -f pkcs12 -k "$KEYCHAIN_PATH"
             rm -f "$RUNNER_TEMP/dist_cert_legacy.p12"
           fi
+          [ -s "$RUNNER_TEMP/AppleWWDRCAG3.cer" ] && security import "$RUNNER_TEMP/AppleWWDRCAG3.cer" -k "$KEYCHAIN_PATH" -A || true
           security set-key-partition-list -S apple-tool:,apple: -k "$KC_PASS" "$KEYCHAIN_PATH" >/dev/null
           security list-keychain -d user -s "$KEYCHAIN_PATH" $(security list-keychain -d user | sed 's/"//g')
 
@@ -214,7 +241,7 @@ jobs:
           SUPABASE_FUNCTIONS_URL: ${{ secrets.SUPABASE_FUNCTIONS_URL }}
           CLOUDINARY_CLOUD_NAME: ${{ secrets.CLOUDINARY_CLOUD_NAME }}
           IOS_EXPORT_TEAM_ID: ${{ secrets.IOS_EXPORT_TEAM_ID }}
-          IOS_PROVISION_PROFILE_NAME: ${{ secrets.IOS_PROVISION_PROFILE_NAME }}
+          IOS_PROVISION_PROFILE_NAME: ${{ env.ASC_PROFILE_ID != '' && env.IOS_PROVISION_PROFILE_NAME || secrets.IOS_PROVISION_PROFILE_NAME }}
           VERSION_NAME: ${{ github.event.inputs.version_name || vars.IOS_VERSION_NAME || '1.0.0' }}
         run: |
           set -euo pipefail
@@ -306,3 +333,7 @@ jobs:
       - name: Upload skipped
         if: ${{ env.ASC_API_KEY_ID == '' || env.ASC_API_ISSUER_ID == '' || env.ASC_API_KEY_P8_B64 == '' }}
         run: echo "::notice::ASC_API_KEY_ID / ASC_API_ISSUER_ID / ASC_API_KEY_P8_B64 are not all set, so the IPA was kept as an artifact and not sent to TestFlight."
+
+      - name: Revoke this run's certificate and delete its profile
+        if: ${{ always() && (env.ASC_CERT_ID != '' || env.ASC_PROFILE_ID != '') }}
+        run: python3 -I "$GITHUB_WORKSPACE/.github/scripts/asc_signing.py" cleanup

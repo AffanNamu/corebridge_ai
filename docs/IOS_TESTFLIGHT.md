@@ -27,6 +27,24 @@ The fixes EleagueHub3 needed are already in the project:
 Until the secrets below are set, a push only runs a short Linux check that says which secrets are missing. It does not
 spend macOS minutes or fail.
 
+## Signing without a Mac (the default)
+
+When the App Store Connect API key secrets (`ASC_API_KEY_ID`, `ASC_API_ISSUER_ID`, `ASC_API_KEY_P8_B64`) are set, the
+workflow makes its own signing on GitHub's Mac each run (`.github/scripts/asc_signing.py`):
+
+1. a new private key and an Apple Distribution certificate for it, through the App Store Connect API;
+2. an App Store provisioning profile for `com.corebridgetechs.coreai` with that certificate (it carries the App ID's
+   capabilities, Sign in with Apple included);
+3. after the build and upload, even when the run fails, the profile is deleted and the certificate revoked. Builds
+   already uploaded are re-signed by Apple, so TestFlight and the App Store are not affected.
+
+No `.p12`, password or profile secret is needed in this mode, and no private key is kept anywhere. Apple emails the
+account when a certificate is made and revoked. The API key needs the **Admin** role (App Store Connect, Users and
+Access, Integrations), and the account must have room for one more Apple Distribution certificate while a run is going
+(revoke unused ones in Certificates if Apple says the limit is reached).
+
+Without the API key, the `.p12` and profile secrets below are used instead.
+
 ## One-time setup
 
 ### 1. Apple Developer (developer.apple.com, Certificates, IDs & Profiles)
@@ -104,6 +122,8 @@ The workflow prints what it checks, never secret values. Most failures name the 
 | "The provisioning profile is for X, not com.corebridgetechs.coreai" | Make the profile for the right App ID (step 1) |
 | "GoogleService-Info.plist is for X" | Download the plist of the iOS app registered with `com.corebridgetechs.coreai` |
 | "No valid code signing certificates" | The `.p12` or its password is wrong, or the certificate expired or was revoked |
+| "The API key may not create a distribution certificate" | Give the API key the Admin role, or make a new Admin key and update the three `ASC_API_*` secrets |
+| "Apple refused a new distribution certificate" | The account has as many Apple Distribution certificates as it allows: revoke an unused one, then run again |
 | "IOS_DIST_CERT_PASSWORD does not open IOS_DIST_CERT_P12_B64" | The password secret is not the one typed when exporting the `.p12` (leave it empty only if the export password was blank). A `.p12` made with OpenSSL 3 is re-wrapped for macOS automatically |
 | "The .p12 holds the certificate without its private key" | Export again from Keychain Access with the certificate and its key selected together |
 | altool "Failure to authenticate" (-26000) | Check the API key ID and issuer (the lengths are printed) and re-encode the `.p8` |
