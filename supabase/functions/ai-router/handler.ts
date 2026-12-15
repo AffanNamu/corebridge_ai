@@ -1077,8 +1077,39 @@ export function parseMessages(raw: unknown): ChatMessage[] | string {
     messages.push({ role, content: parts });
   }
 
+  // Attached documents stay whole in the newest message; older ones are cut back to their start when the
+  // conversation would otherwise be too long, so a chat with a few long files goes on working.
+  if (totalChars > MAX_TOTAL_CHARS) {
+    for (let i = 0; i < messages.length - 1 && totalChars > MAX_TOTAL_CHARS; i++) {
+      const m = messages[i];
+      if (typeof m.content === 'string') {
+        const short = shortenDocuments(m.content);
+        totalChars -= m.content.length - short.length;
+        m.content = short;
+      } else {
+        for (const part of m.content) {
+          if (part.type !== 'text') continue;
+          const short = shortenDocuments(part.text);
+          totalChars -= part.text.length - short.length;
+          part.text = short;
+        }
+      }
+    }
+  }
   if (totalChars > MAX_TOTAL_CHARS) return 'Conversation is too long — start a new chat.';
   return messages;
+}
+
+/** Characters of an earlier attached document kept once the conversation runs long. */
+export const EARLIER_DOCUMENT_CHARS = 4_000;
+
+/** Cuts each ```document block (first line: the file name) down to its start, with a note saying so. */
+export function shortenDocuments(text: string): string {
+  return text.replace(/```document\n([^\n]*)\n([\s\S]*?)\n```/g, (whole, name: string, body: string) => {
+    if (body.length <= EARLIER_DOCUMENT_CHARS) return whole;
+    return '```document\n' + name + '\n' + body.slice(0, EARLIER_DOCUMENT_CHARS) +
+      '\n[Only the start of this earlier attachment is kept here: ask the user to attach it again for the rest.]\n```';
+  });
 }
 
 function providerErrorResponse(err: unknown): Response {

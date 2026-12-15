@@ -247,3 +247,27 @@ Deno.test('parseMessages validates input', () => {
   assertEquals(typeof parseMessages([{ role: 'user', content: [{ type: 'image', mimeType: 'text/html', data: 'x' }] }]), 'string');
   assertEquals(parseMessages([{ role: 'user', content: 'ok' }]), [{ role: 'user', content: 'ok' }]);
 });
+
+Deno.test('parseMessages cuts earlier attached documents back when a chat runs long', () => {
+  const doc = (name: string) => '```document\n' + name + '\n' + 'word '.repeat(30_000) + '\n```';
+  // deno-lint-ignore no-explicit-any
+  const raw: any[] = [
+    { role: 'user', content: 'Read this.\n\n' + doc('a.pdf') },
+    { role: 'assistant', content: 'Done.' },
+    { role: 'user', content: [{ type: 'text', text: doc('b.docx') }] },
+    { role: 'assistant', content: 'Done.' },
+    { role: 'user', content: 'And this.\n\n' + doc('c.xlsx') },
+  ];
+  const got = parseMessages(raw);
+  if (typeof got === 'string') throw new Error(got);
+  const first = got[0].content as string;
+  assertStringIncludes(first, 'Read this.\n\n```document\na.pdf\n');
+  assertStringIncludes(first, 'Only the start of this earlier attachment is kept');
+  assertEquals(first.length < 5_000, true);
+  // The newest message keeps its document whole.
+  assertEquals(got[4].content, raw[4].content);
+  // A short chat is left alone.
+  assertEquals(parseMessages([raw[0]]), [raw[0]]);
+  // Too long even without the documents is still refused.
+  assertEquals(typeof parseMessages([{ role: 'user', content: 'x'.repeat(400_001) }]), 'string');
+});

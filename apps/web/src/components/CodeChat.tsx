@@ -15,7 +15,7 @@ import { ServicesButton } from './ServiceConnections';
 import { ToolsButton } from './ToolServers';
 import { BackgroundBuilds } from './BackgroundBuilds';
 import { AgentPlanCard, type Plan, planFrom } from './AgentPlanCard';
-import { composeOutgoing, type ImageAttachment, isLongPaste, lineCount, MAX_IMAGES, MAX_MESSAGE_CHARS, PASTED, readAttachment, type TextAttachment } from '@/lib/attachments';
+import { composeOutgoing, DOCUMENT_ACCEPT, type ImageAttachment, isLongPaste, lineCount, MAX_IMAGES, MAX_MESSAGE_CHARS, PASTED, readAttachment, type TextAttachment } from '@/lib/attachments';
 
 interface Approval { id: string; summary: string; details: string[]; workspace: boolean }
 interface Question { id: string; question: string; options: { label: string; description?: string; recommended: boolean }[]; plan: boolean }
@@ -383,7 +383,7 @@ export function CodeChat({ sessionId, repo, onRepoChange, onSaved }: {
             </div>
           )}
           <div className="flex items-end gap-2">
-          <input ref={picker} type="file" multiple hidden accept="image/png,image/jpeg,image/webp,image/gif,text/*,.md,.json,.yaml,.yml,.ts,.tsx,.js,.jsx,.py,.dart,.sql,.go,.rs,.kt,.swift,.java,.rb,.php,.sh,.toml,.xml,.c,.cpp,.h,.cs,.css,.html,.log,.csv,.txt"
+          <input ref={picker} type="file" multiple hidden accept={`image/png,image/jpeg,image/webp,image/gif,${DOCUMENT_ACCEPT}`}
             onChange={(e) => { if (e.target.files) void attach(e.target.files); e.target.value = ''; }} />
           <button type="button" className="btn-ghost h-11 w-11 shrink-0 p-0" aria-label="Attach files or pictures" title="Attach files or pictures"
             onClick={() => picker.current?.click()}><Paperclip size={18} aria-hidden className="mx-auto" /></button>

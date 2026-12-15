@@ -3,13 +3,15 @@ import 'dart:typed_data';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_animate/flutter_animate.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:image_picker/image_picker.dart';
+import '../../core/di/providers.dart';
 import '../../core/services/voice_input_service.dart';
 import '../../core/theme/app_theme.dart';
 import '../../domain/entities/chat_attachment.dart';
 import 'model_picker_chip.dart';
 
-class ChatComposer extends StatefulWidget {
+class ChatComposer extends ConsumerStatefulWidget {
   final void Function(String text, List<ChatAttachment> attachments) onSend;
   final bool isSending;
   final VoidCallback? onStop;
@@ -22,10 +24,18 @@ class ChatComposer extends StatefulWidget {
   });
 
   @override
-  State<ChatComposer> createState() => _ChatComposerState();
+  ConsumerState<ChatComposer> createState() => _ChatComposerState();
 }
 
-class _ChatComposerState extends State<ChatComposer> {
+/// A document attached to the next message: its name and the text read from it.
+class _AttachedDoc {
+  final String name;
+  final String text;
+  final bool truncated;
+  const _AttachedDoc(this.name, this.text, {this.truncated = false});
+}
+
+class _ChatComposerState extends ConsumerState<ChatComposer> {
   final _controller = TextEditingController();
   final _focusNode = FocusNode();
   final _voiceInput = VoiceInputService();
@@ -38,6 +48,26 @@ class _ChatComposerState extends State<ChatComposer> {
   String? _attachedContent;
   int _previousLength = 0;
   final List<ChatAttachment> _attachedImages = [];
+  final List<_AttachedDoc> _docs = [];
+  /// The file being read right now (shown as a chip with a spinner), or null.
+  String? _reading;
+
+  static const int _maxDocs = 5;
+  /// Characters of document text one message carries (the chat server takes about 400k for a whole conversation).
+  static const int _maxDocChars = 200000;
+  static const int _maxDocBytes = 10 * 1024 * 1024;
+
+  /// Files the attach button offers: documents, sheets, slides, books, text and code. Pictures use the photo options.
+  static const List<String> _docExtensions = [
+    'pdf', 'docx', 'pptx', 'xlsx', 'odt', 'ods', 'odp', 'rtf', 'epub', 'html', 'htm',
+    'txt', 'md', 'csv', 'tsv', 'json', 'xml', 'yaml', 'yml', 'log', 'srt', 'vtt',
+    'js', 'ts', 'py', 'dart', 'java', 'kt', 'swift', 'go', 'rs', 'rb', 'php', 'c', 'cpp', 'h', 'cs', 'sql', 'sh',
+    'doc', 'xls', 'ppt', // Old Office files: the server says how to save them in a format it can read.
+  ];
+
+  /// Read on the phone: plain text needs no server.
+  static final RegExp _plainText =
+      RegExp(r'\.(txt|md|csv|tsv|json|xml|ya?ml|log|srt|vtt|js|ts|py|dart|java|kt|swift|go|rs|rb|php|c|cpp|h|cs|sql|sh)$', caseSensitive: false);
   bool _isListening = false;
   String _preVoiceText = '';
 
@@ -104,25 +134,78 @@ class _ChatComposerState extends State<ChatComposer> {
     return 'image/jpeg';
   }
 
-  Future<void> _pickTextFile() async {
-    final result = await FilePicker.platform.pickFiles(withData: true);
+  void _snack(String text) {
+    if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
+  }
+
+  /// Attaches documents: plain text is read here, everything else (PDF, Word, slides, sheets…) by the server.
+  Future<void> _pickDocuments() async {
+    final result = await FilePicker.platform.pickFiles(
+      type: FileType.custom,
+      allowedExtensions: _docExtensions,
+      allowMultiple: true,
+      withData: true,
+    );
     if (result == null || result.files.isEmpty) return;
-
-    final file = result.files.first;
-    if (file.bytes == null) return;
-
-    try {
-      final text = utf8.decode(file.bytes!);
-      setState(() {
-        _attachedContent = text.trim();
-      });
-    } catch (_) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('"${file.name}" isn\'t a readable text file. Try an image or a plain-text file instead.')),
-        );
+    for (final file in result.files) {
+      if (_docs.length >= _maxDocs) {
+        _snack('Attach at most $_maxDocs documents to one message.');
+        break;
+      }
+      final bytes = file.bytes;
+      if (bytes == null) {
+        _snack('"${file.name}" could not be opened.');
+        continue;
+      }
+      if (bytes.length > _maxDocBytes) {
+        _snack('"${file.name}" is too large: files can be up to 10 MB.');
+        continue;
+      }
+      if (_plainText.hasMatch(file.name)) {
+        try {
+          final text = utf8.decode(bytes).trim();
+          if (text.isEmpty) {
+            _snack('"${file.name}" is empty.');
+          } else {
+            _addDoc(file.name, text, false);
+          }
+          continue;
+        } on FormatException {
+          // Not UTF-8 text after all: let the server try.
+        }
+      }
+      setState(() => _reading = file.name);
+      try {
+        final r = await ref.read(knowledgeClientProvider).readFile(file.name, bytes);
+        final text = (r['text'] as String? ?? '').trim();
+        final truncated = r['truncated'] == true;
+        if (mounted && text.isNotEmpty) _addDoc(file.name, text, truncated);
+      } catch (e) {
+        _snack(e.toString().replaceFirst('HttpException: ', '').replaceFirst('StateError: ', ''));
+      } finally {
+        if (mounted) setState(() => _reading = null);
       }
     }
+  }
+
+  /// Adds a read document, cut to what is left of the message's room for document text.
+  void _addDoc(String name, String text, bool truncated) {
+    final room = _maxDocChars - _docs.fold<int>(0, (n, d) => n + d.text.length);
+    if (room < 2000) {
+      _snack('This message already carries as much document text as it can. Send it, then attach "$name".');
+      return;
+    }
+    final cut = text.length > room;
+    setState(() => _docs.add(_AttachedDoc(name, cut ? text.substring(0, room) : text, truncated: truncated || cut)));
+    if (truncated || cut) _snack('"$name" is very long: ARO gets the first part of it.');
+  }
+
+  /// A document as the message carries it: a "document" block whose first line is the file name (the chat shows it as
+  /// a card with that name). Backtick runs inside are broken up so the block can't end early.
+  static String _documentBlock(_AttachedDoc d) {
+    final safe = d.text.replaceAll('```', '``\u200b`');
+    final note = d.truncated ? '\n[Only the first part of this file is included: it is very long.]' : '';
+    return '```document\n${d.name}\n$safe$note\n```';
   }
 
   void _showAttachMenu() {
@@ -152,10 +235,11 @@ class _ChatComposerState extends State<ChatComposer> {
             ),
             ListTile(
               leading: Icon(Icons.insert_drive_file_outlined, color: AppColors.accentText),
-              title: const Text('Attach File (text)'),
+              title: const Text('Attach a document'),
+              subtitle: const Text('PDF, Word, Excel, PowerPoint, text and more'),
               onTap: () {
                 Navigator.pop(sheetContext);
-                _pickTextFile();
+                _pickDocuments();
               },
             ),
           ],
@@ -202,7 +286,11 @@ class _ChatComposerState extends State<ChatComposer> {
     final typed = _controller.text.trim();
     final attachment = _attachedContent;
 
-    if (typed.isEmpty && attachment == null && _attachedImages.isEmpty) return;
+    if (typed.isEmpty && attachment == null && _attachedImages.isEmpty && _docs.isEmpty) return;
+    if (_reading != null) {
+      _snack('Still reading "$_reading"…');
+      return;
+    }
 
     // Await the stop so the guard flag inside VoiceInputService is fully
     // in effect before we build and clear anything below — belt-and-
@@ -211,13 +299,16 @@ class _ChatComposerState extends State<ChatComposer> {
       await _voiceInput.stopListening();
       _isListening = false;
     }
-    final String message;
-    if (attachment != null) {
-      final fenced = '```text\n$attachment\n```';
-      message = typed.isEmpty ? fenced : '$typed\n\n$fenced';
-    } else {
-      message = typed;
+    final parts = <String>[
+      if (typed.isNotEmpty) typed,
+      if (attachment != null) '```text\n$attachment\n```',
+      ..._docs.map(_documentBlock),
+    ];
+    // Documents alone still ask something: ARO is told what was sent.
+    if (typed.isEmpty && attachment == null && _docs.isNotEmpty) {
+      parts.insert(0, _docs.length == 1 ? 'I\'ve attached a document.' : 'I\'ve attached ${_docs.length} documents.');
     }
+    final message = parts.join('\n\n');
 
     widget.onSend(message, List.of(_attachedImages));
 
@@ -225,11 +316,13 @@ class _ChatComposerState extends State<ChatComposer> {
     setState(() {
       _attachedContent = null;
       _attachedImages.clear();
+      _docs.clear();
     });
     _previousLength = 0;
   }
 
-  bool get _hasText => _controller.text.trim().isNotEmpty || _attachedContent != null || _attachedImages.isNotEmpty;
+  bool get _hasText =>
+      _controller.text.trim().isNotEmpty || _attachedContent != null || _attachedImages.isNotEmpty || _docs.isNotEmpty;
 
   @override
   void dispose() {
@@ -256,6 +349,8 @@ class _ChatComposerState extends State<ChatComposer> {
           children: [
             if (_attachedImages.isNotEmpty) _buildImageStrip(),
             if (_attachedContent != null) _buildAttachmentChip(),
+            for (var i = 0; i < _docs.length; i++) _buildDocChip(i),
+            if (_reading != null) _buildReadingChip(_reading!),
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
               decoration: BoxDecoration(
@@ -381,6 +476,76 @@ class _ChatComposerState extends State<ChatComposer> {
       ),
     );
   }
+
+  /// Words, roughly, for the chip: "1,204 words".
+  static String _words(String text) {
+    final n = RegExp(r'\S+').allMatches(text).length;
+    final s = n.toString().replaceAllMapped(RegExp(r'\B(?=(\d{3})+(?!\d))'), (_) => ',');
+    return n == 1 ? '1 word' : '$s words';
+  }
+
+  Widget _chipShell({required Widget leading, required String title, required String subtitle, Widget? trailing}) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+        decoration: BoxDecoration(color: AppColors.surfaceRaised, borderRadius: BorderRadius.circular(AppRadii.md)),
+        child: Row(
+          children: [
+            leading,
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(color: AppColors.textPrimary, fontWeight: FontWeight.w600, fontSize: 13)),
+                  Text(subtitle,
+                      maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: AppColors.textMuted, fontSize: 11)),
+                ],
+              ),
+            ),
+            if (trailing != null) trailing,
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _docIcon(IconData icon) => Container(
+        width: 32,
+        height: 32,
+        decoration: BoxDecoration(gradient: AppColors.brandGradient, borderRadius: BorderRadius.circular(AppRadii.sm)),
+        alignment: Alignment.center,
+        child: Icon(icon, color: AppColors.onAccent, size: 16),
+      );
+
+  Widget _buildDocChip(int index) {
+    final d = _docs[index];
+    return _chipShell(
+      leading: _docIcon(Icons.description_rounded),
+      title: d.name,
+      subtitle: '${_words(d.text)}${d.truncated ? ' · first part only' : ''} · sent with your message',
+      trailing: IconButton(
+        tooltip: 'Remove ${d.name}',
+        icon: Icon(Icons.close_rounded, size: 18, color: AppColors.textMuted),
+        onPressed: () => setState(() => _docs.removeAt(index)),
+      ),
+    );
+  }
+
+  Widget _buildReadingChip(String name) => _chipShell(
+        leading: SizedBox(
+          width: 32,
+          height: 32,
+          child: Padding(
+              padding: const EdgeInsets.all(7), child: CircularProgressIndicator(strokeWidth: 2.4, color: AppColors.accentText)),
+        ),
+        title: name,
+        subtitle: 'Reading the file…',
+      );
 
   Widget _buildAttachmentChip() {
     final lineCount = _attachedContent!.split('\n').length;

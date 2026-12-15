@@ -47,6 +47,11 @@ class KnowledgeClient {
 
   Future<Map<String, dynamic>> addText(String title, String text) => call('kb_add', {'title': title, 'text': text});
 
+  /// The text of a chat attachment (PDF, Word, PowerPoint, Excel, OpenDocument, RTF, EPUB…), read on the server and
+  /// not stored: `{name, kind, text, chars, truncated}`. Throws with a message that says why a file can't be read.
+  Future<Map<String, dynamic>> readFile(String filename, List<int> bytes) =>
+      call('file_read', {'filename': filename, 'data': base64Encode(bytes)});
+
   Future<void> deleteDocument(String id) => call('kb_delete', {'id': id});
 
   Future<Map<String, dynamic>> memory() => call('memory_list');

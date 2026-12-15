@@ -131,7 +131,7 @@ Deno.test({ name: 'documents: add (text, PDF, Word), list, search and delete —
   assertEquals((await kb(db, 'u1', { action: 'kb_list' })).documents.length, 2);
 
   const bad = await kb(db, 'u1', { action: 'kb_add', filename: 'song.mp3', data: btoa('x') });
-  assertStringIncludes(bad.error, 'Unsupported file type');
+  assertStringIncludes(bad.error, "This file type can't be read");
 } });
 
 Deno.test({ name: 'with an embedding model, passages are stored with vectors and found by meaning', ...pg, fn: async () => {

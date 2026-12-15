@@ -14,9 +14,11 @@ import { Shell } from '@/components/Shell';
 import { CHAT_MODES, type ChatMode, type ConnectHint, streamChat } from '@/lib/api';
 import { ToolsDialog } from '@/components/ToolServers';
 import { RequireAuth, useAuth } from '@/lib/auth';
+import { DOCUMENT_ACCEPT, documentBlock, MAX_CHAT_DOCUMENT_CHARS, readAttachment, type TextAttachment } from '@/lib/attachments';
+import { DocumentChip, ReadingChip, UserBubble } from '@/components/DocumentCards';
 import { firebase } from '@/lib/firebase';
 import { parseSteps, settleSteps, stepDuration, THINK_STEP_MIN_MS, upsertStep, type WorkStep } from '@/lib/steps';
-import { Globe, Link2, SendHorizontal, ShieldCheck, Sparkles, Zap } from 'lucide-react';
+import { Globe, Link2, Paperclip, SendHorizontal, ShieldCheck, Sparkles, Zap } from 'lucide-react';
 
 // Same Firestore layout as the app: conversations/{id} and conversations/{id}/items/{id}.
 interface Conversation { id: string; title: string; updatedAt: number }
@@ -42,6 +44,11 @@ function Chat() {
   const [live, setLive] = useState<Message | null>(null);
   const bottom = useRef<HTMLDivElement>(null);
   const prompted = useRef(false);
+  /** Documents attached to the next message, the one being read, and why one couldn't be attached. */
+  const [docs, setDocs] = useState<TextAttachment[]>([]);
+  const [reading, setReading] = useState<string | null>(null);
+  const [attachError, setAttachError] = useState<string | null>(null);
+  const picker = useRef<HTMLInputElement>(null);
 
   // Conversation list.
   useEffect(() => {
@@ -128,6 +135,40 @@ function Chat() {
     }
   }, [params, conversationId, user, send]);
 
+  /** Reads picked documents (PDF, Word, Excel, PowerPoint, text…) into the next message, within its room for document text. */
+  const attach = async (list: FileList | File[]) => {
+    setAttachError(null);
+    let used = docs.reduce((n, d) => n + d.text.length, 0);
+    let count = docs.length;
+    for (const file of Array.from(list)) {
+      if (count >= MAX_DOCUMENTS) { setAttachError(`Attach at most ${MAX_DOCUMENTS} documents to one message.`); break; }
+      const room = MAX_CHAT_DOCUMENT_CHARS - used;
+      if (room < 2_000) { setAttachError(`This message already carries as much document text as it can. Send it, then attach "${file.name}".`); break; }
+      setReading(file.name);
+      const got = await readAttachment(file, room);
+      setReading(null);
+      if ('error' in got) { setAttachError(got.error); continue; }
+      if ('image' in got) { setAttachError(`"${file.name}" is a picture. Pictures work in ARO Code and the app for now.`); continue; }
+      used += got.file.text.length;
+      count++;
+      setDocs((xs) => [...xs, got.file]);
+    }
+  };
+
+  /** Sends what was typed plus the attached documents, each as a "document" block the app shows as a card. */
+  const submit = () => {
+    if (sending || reading || (!draft.trim() && !docs.length)) return;
+    const typed = draft.trim();
+    const parts = [
+      typed || (docs.length === 1 ? "I've attached a document." : docs.length ? `I've attached ${docs.length} documents.` : ''),
+      ...docs.map(documentBlock),
+    ].filter(Boolean);
+    setDraft('');
+    setDocs([]);
+    setAttachError(null);
+    send(parts.join('\n\n'));
+  };
+
   const answerInChat = (index: number) => {
     const question = [...messages.slice(0, index)].reverse().find((m) => m.role === 'user');
     if (question) send(question.content, { orchestrate: false });
@@ -162,9 +203,7 @@ function Chat() {
             )}
             {shown.map((m, i) => (
               m.role === 'user' ? (
-                <div key={m.id} className="flex justify-end">
-                  <div className="max-w-[85%] whitespace-pre-wrap rounded-2xl bg-button px-4 py-3 text-on-accent">{m.content}</div>
-                </div>
+                <UserBubble key={m.id} content={m.content} />
               ) : (
                 <div key={m.id} className="flex gap-3">
                   <Sparkles size={18} aria-hidden className="mt-1 shrink-0 text-accent-text" />
@@ -191,12 +230,23 @@ function Chat() {
             <div ref={bottom} />
           </div>
         </div>
-        <form className="border-t border-border p-3" onSubmit={(e) => { e.preventDefault(); const t = draft; setDraft(''); send(t); }}>
+        <form className="border-t border-border p-3" onSubmit={(e) => { e.preventDefault(); submit(); }}>
+          {(docs.length > 0 || reading || attachError) && (
+            <div className="mx-auto mb-2 flex max-w-3xl flex-wrap gap-2" data-testid="attached-documents">
+              {docs.map((d, i) => <DocumentChip key={`${d.name}-${i}`} doc={d} onRemove={() => setDocs((xs) => xs.filter((_, j) => j !== i))} />)}
+              {reading && <ReadingChip name={reading} />}
+              {attachError && <p className="w-full text-xs text-error" role="alert">{attachError}</p>}
+            </div>
+          )}
           <div className="mx-auto flex max-w-3xl items-end gap-2 rounded-3xl border border-border bg-surface p-2">
+            <input ref={picker} type="file" multiple hidden accept={DOCUMENT_ACCEPT} data-testid="document-input"
+              onChange={(e) => { if (e.target.files) void attach(e.target.files); e.target.value = ''; }} />
+            <button type="button" className="btn-ghost h-11 w-11 shrink-0 p-0" aria-label="Attach a document" title="Attach a document (PDF, Word, Excel, PowerPoint, text and more)"
+              onClick={() => picker.current?.click()}><Paperclip size={18} aria-hidden className="mx-auto" /></button>
             <textarea className="max-h-48 min-h-[44px] flex-1 resize-none bg-transparent px-3 py-2 outline-none" placeholder="Message ARO AI…" rows={1} value={draft}
               onChange={(e) => setDraft(e.target.value)}
-              onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); const t = draft; setDraft(''); send(t); } }} />
-            <button className="btn-primary h-11 w-11 p-0" disabled={sending || !draft.trim()} aria-label="Send"><SendHorizontal size={18} aria-hidden className="mx-auto" /></button>
+              onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); submit(); } }} />
+            <button className="btn-primary h-11 w-11 p-0" disabled={sending || !!reading || (!draft.trim() && !docs.length)} aria-label="Send"><SendHorizontal size={18} aria-hidden className="mx-auto" /></button>
           </div>
           <div className="mx-auto mt-2 flex max-w-3xl gap-2 text-xs">
             <button type="button" onClick={() => setWeb(!web)} className={`rounded-full border px-3 py-1 ${web ? 'border-accent bg-accent/10 text-text-primary' : 'border-border text-text-muted'}`}><Globe size={14} aria-hidden className="mr-1 inline -mt-0.5" />Web</button>
@@ -218,6 +268,8 @@ function Chat() {
     </div>
   );
 }
+
+const MAX_DOCUMENTS = 5;
 
 export default function ChatPage() {
   return <RequireAuth><Shell><Suspense><Chat /></Suspense></Shell></RequireAuth>;

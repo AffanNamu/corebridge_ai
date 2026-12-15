@@ -217,6 +217,22 @@ class _ChatMessageBubbleState extends State<ChatMessageBubble> {
       }
       final lineCount = code.trim().isEmpty ? 0 : code.trim().split('\n').length;
 
+      // An attached document (chat_composer.dart): its first line is the file name; it is always shown as a card.
+      if (language == 'document') {
+        final body = code.trim();
+        final cut = body.indexOf('\n');
+        final name = cut < 0 ? body : body.substring(0, cut).trim();
+        final content = cut < 0 ? '' : body.substring(cut + 1).trim();
+        widgets.add(_buildArtifactCard(
+          title: name.isEmpty ? 'Document' : name,
+          language: 'text',
+          code: content,
+          lineCount: content.isEmpty ? 0 : content.split('\n').length,
+        ));
+        lastEnd = match.end;
+        continue;
+      }
+
       if (lineCount <= 8) {
         widgets.add(_buildInlineCode(code.trim(), language, isUser));
       } else {

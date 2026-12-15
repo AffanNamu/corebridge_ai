@@ -2,6 +2,7 @@
 //
 // POST JSON { action, ... }:
 //   kb_add      { title, text } or { filename, data (base64) }  → { id, chunks, embedded }
+//   file_read   { filename, data (base64) } → { name, kind, text, chars, truncated }: a chat attachment's text, not stored
 //   kb_list                                                     → { documents: [...] }
 //   kb_delete   { id }
 //   kb_search   { query }                                       → { passages: [...] }  (what chat would use)
@@ -15,7 +16,7 @@
 
 import type { Db } from '../_shared/db.ts';
 import { dbFromEnv } from '../_shared/db.ts';
-import { type DocKind, extract, kindFor } from '../_shared/extract.ts';
+import { type DocKind, extract, kindFor, storedKind, unsupportedReason } from '../_shared/extract.ts';
 import type { VerifiedUser } from '../_shared/firebase-auth.ts';
 import { CORS_HEADERS, errorResponse, jsonResponse } from '../_shared/http.ts';
 import { chunkDocument, embeddingText, embedTexts, retrieve } from '../_shared/knowledge.ts';
@@ -30,6 +31,33 @@ export interface KnowledgeDeps {
 
 const MAX_TEXT_CHARS = 2_000_000;
 const MAX_FILE_BYTES = 10 * 1024 * 1024;
+/** How much of an attached file goes into a chat message (about 30,000 words); the rest is cut with a note. */
+export const MAX_ATTACH_CHARS = 200_000;
+const UNSUPPORTED = 'This file type can\'t be read. Attach a PDF, Word, PowerPoint, Excel, OpenDocument, RTF, EPUB, text, CSV, JSON or code file.';
+
+/** The text of an uploaded file, or a user-facing error with its HTTP status. */
+async function readUpload(body: any): Promise<{ name: string; kind: DocKind; text: string } | { error: string; status: number }> {
+  const name = typeof body.filename === 'string' ? body.filename.trim().slice(0, 200) : '';
+  if (typeof body.data !== 'string' || !name) return { error: 'Send a file as filename + data (base64).', status: 400 };
+  const kind = kindFor(name);
+  if (!kind) return { error: unsupportedReason(name) || UNSUPPORTED, status: 415 };
+  // base64 is 4 characters for every 3 bytes: refuse an oversized file before decoding it.
+  if (body.data.length > Math.ceil(MAX_FILE_BYTES / 3) * 4 + 4) return { error: 'Files can be up to 10 MB.', status: 413 };
+  let bytes: Uint8Array;
+  try {
+    bytes = fromBase64(body.data);
+  } catch {
+    return { error: 'The file did not arrive whole. Try attaching it again.', status: 400 };
+  }
+  if (bytes.length > MAX_FILE_BYTES) return { error: 'Files can be up to 10 MB.', status: 413 };
+  try {
+    const text = (await extract(kind, bytes)).replace(/\r\n?/g, '\n').trim();
+    if (!text) return { error: `"${name}" has no text in it.`, status: 422 };
+    return { name, kind, text };
+  } catch (err) {
+    return { error: (err as Error).message, status: 422 };
+  }
+}
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 function fromBase64(data: string): Uint8Array {
@@ -50,6 +78,13 @@ export async function handleRequest(req: Request, deps: KnowledgeDeps): Promise<
   } catch {
     return errorResponse('Invalid JSON body', 400);
   }
+  // Reading a chat attachment needs no database: the text goes back to the app and into the message.
+  if (body?.action === 'file_read') {
+    const got = await readUpload(body);
+    if ('error' in got) return errorResponse(got.error, got.status);
+    const truncated = got.text.length > MAX_ATTACH_CHARS;
+    return jsonResponse({ name: got.name, kind: got.kind, text: truncated ? got.text.slice(0, MAX_ATTACH_CHARS) : got.text, chars: got.text.length, truncated });
+  }
   const env = deps.env ?? ((name: string) => Deno.env.get(name));
   const db = deps.db === undefined ? dbFromEnv(env) : deps.db;
   if (!db) return errorResponse("The Knowledge Base isn't set up on the server yet.", 503);
@@ -62,18 +97,11 @@ export async function handleRequest(req: Request, deps: KnowledgeDeps): Promise<
         let kind: DocKind;
         let title = typeof body.title === 'string' ? body.title.trim() : '';
         if (typeof body.data === 'string') {
-          const filename = typeof body.filename === 'string' ? body.filename : '';
-          const k = kindFor(filename);
-          if (!k) return errorResponse('Unsupported file type. Use PDF, Word (.docx), text, Markdown, CSV, JSON or code files.', 400);
-          const bytes = fromBase64(body.data);
-          if (bytes.length > MAX_FILE_BYTES) return errorResponse('Files can be up to 10 MB.', 413);
-          try {
-            text = await extract(k, bytes);
-          } catch (err) {
-            return errorResponse((err as Error).message, 422);
-          }
-          kind = k;
-          title ||= filename.replace(/\.[^.]+$/, '');
+          const got = await readUpload(body);
+          if ('error' in got) return errorResponse(got.error, got.status === 415 ? 400 : got.status);
+          text = got.text;
+          kind = storedKind(got.kind);
+          title ||= got.name.replace(/\.[^.]+$/, '');
         } else if (typeof body.text === 'string') {
           text = body.text;
           kind = 'text';

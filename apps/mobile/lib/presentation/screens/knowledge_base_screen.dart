@@ -17,7 +17,8 @@ class KnowledgeBaseScreen extends ConsumerStatefulWidget {
 
 class _KnowledgeBaseScreenState extends ConsumerState<KnowledgeBaseScreen> {
   static const _extensions = [
-    'pdf', 'docx', 'txt', 'md', 'markdown', 'csv', 'tsv', 'json', 'html', 'xml', 'yaml', 'yml',
+    'pdf', 'docx', 'pptx', 'xlsx', 'odt', 'ods', 'odp', 'rtf', 'epub',
+    'txt', 'md', 'markdown', 'csv', 'tsv', 'json', 'html', 'xml', 'yaml', 'yml',
     'js', 'ts', 'py', 'dart', 'java', 'kt', 'go', 'rs', 'rb', 'php', 'c', 'cpp', 'cs', 'sql', 'sh',
   ];
 
