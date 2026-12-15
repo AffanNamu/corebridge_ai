@@ -6,30 +6,35 @@
 // storyboard always renders the same frames. Type is sized in code (fitFont) from each font's measured
 // letter widths, so a long word or line shrinks to fit the frame instead of running off it.
 
-import { type Aspect, type Beat, type Storyboard, totalSeconds } from './storyboard.ts';
+import { type Aspect, type Beat, isScene, type SceneKind, type Storyboard, totalSeconds } from './storyboard.ts';
+import { brandEnd, type SceneCtx, sceneBackground, sceneBody, sceneCss, sceneCues } from './scenes.ts';
 
-interface Look {
+export interface Look {
   bg: string;
   fg: string;
   muted: string;
   accent: string;
   /** Strength of the film grain (0-1). */
   grain: number;
+  /** Two more colours for product cards fanned behind the main one (scenes.ts). */
+  alts: [string, string];
 }
 
 export const LOOK_STYLES: Record<string, Look> = {
-  ink: { bg: '#0e1311', fg: '#efe9dd', muted: '#9aa39d', accent: '#e3a93b', grain: 0.07 },
-  paper: { bg: '#f2ede3', fg: '#1c1a17', muted: '#6f6a61', accent: '#c2410c', grain: 0.09 },
-  forest: { bg: '#10261f', fg: '#e8efe6', muted: '#9db6a8', accent: '#a7d38f', grain: 0.07 },
-  clay: { bg: '#2b1e18', fg: '#f3e7dc', muted: '#c2a998', accent: '#e88b5d', grain: 0.08 },
-  tide: { bg: '#0d2233', fg: '#e6f0f5', muted: '#8fb0c2', accent: '#5ec2c6', grain: 0.06 },
-  sun: { bg: '#ffd447', fg: '#1b1a17', muted: '#5b4f2e', accent: '#1b1a17', grain: 0.08 },
-  mono: { bg: '#f7f7f5', fg: '#111111', muted: '#6b6b6b', accent: '#111111', grain: 0.05 },
-  night: { bg: '#0b0d12', fg: '#e9edf3', muted: '#8a93a3', accent: '#7cc4ff', grain: 0.06 },
-  dusk: { bg: '#1f232b', fg: '#f3ece4', muted: '#a9a29b', accent: '#f29e6d', grain: 0.07 },
-  linen: { bg: '#ede7db', fg: '#26231f', muted: '#6e665c', accent: '#2f6b4a', grain: 0.09 },
-  ember: { bg: '#140e0c', fg: '#f7eee7', muted: '#ab9a90', accent: '#ff5a36', grain: 0.08 },
-  slate: { bg: '#e3e8ed', fg: '#13202c', muted: '#526170', accent: '#1f55c0', grain: 0.05 },
+  ink: { bg: '#0e1311', fg: '#efe9dd', muted: '#9aa39d', accent: '#e3a93b', grain: 0.07, alts: ['#3f6f5a', '#efe9dd'] },
+  paper: { bg: '#f2ede3', fg: '#1c1a17', muted: '#6f6a61', accent: '#c2410c', grain: 0.09, alts: ['#1f4e79', '#e7c66b'] },
+  forest: { bg: '#10261f', fg: '#e8efe6', muted: '#9db6a8', accent: '#a7d38f', grain: 0.07, alts: ['#e8b04b', '#5f8f74'] },
+  clay: { bg: '#2b1e18', fg: '#f3e7dc', muted: '#c2a998', accent: '#e88b5d', grain: 0.08, alts: ['#7aa095', '#f3e7dc'] },
+  tide: { bg: '#0d2233', fg: '#e6f0f5', muted: '#8fb0c2', accent: '#5ec2c6', grain: 0.06, alts: ['#f2b84b', '#2f6f8f'] },
+  sun: { bg: '#ffd447', fg: '#1b1a17', muted: '#5b4f2e', accent: '#1b1a17', grain: 0.08, alts: ['#ff6b3d', '#2f5fd0'] },
+  mono: { bg: '#f7f7f5', fg: '#111111', muted: '#6b6b6b', accent: '#111111', grain: 0.05, alts: ['#d9d9d6', '#5f5f5f'] },
+  night: { bg: '#0b0d12', fg: '#e9edf3', muted: '#8a93a3', accent: '#7cc4ff', grain: 0.06, alts: ['#ffb347', '#3b4bd0'] },
+  dusk: { bg: '#1f232b', fg: '#f3ece4', muted: '#a9a29b', accent: '#f29e6d', grain: 0.07, alts: ['#6fa7c8', '#f3ece4'] },
+  linen: { bg: '#ede7db', fg: '#26231f', muted: '#6e665c', accent: '#2f6b4a', grain: 0.09, alts: ['#c98b5e', '#b8c4a0'] },
+  ember: { bg: '#140e0c', fg: '#f7eee7', muted: '#ab9a90', accent: '#ff5a36', grain: 0.08, alts: ['#ffd166', '#3a86ff'] },
+  slate: { bg: '#e3e8ed', fg: '#13202c', muted: '#526170', accent: '#1f55c0', grain: 0.05, alts: ['#f2a541', '#13202c'] },
+  // A bright product-studio look: soft grey floor, near-black type, one strong colour for the product and the brand.
+  studio: { bg: '#efeeec', fg: '#121212', muted: '#6f6c68', accent: '#ec400e', grain: 0.03, alts: ['#2f4de0', '#c5f060'] },
 };
 
 interface TypePair {
@@ -175,6 +180,8 @@ interface Frame {
   width: number;
   /** Extra lines a tall frame allows before type shrinks. */
   extraLines: number;
+  /** Product scenes (scenes.ts). */
+  scene: SceneCtx;
 }
 
 /** An inline font size that makes `text` fit (see fitFont). */
@@ -186,6 +193,8 @@ function sized(f: Frame, text: string, base: number, maxLines: number, floor?: n
 
 function beatBody(b: Beat, f: Frame): string {
   const { z } = f;
+  if (isScene(b.kind)) return sceneBody(b as Beat & { kind: SceneKind }, f.scene);
+  if (b.kind === 'end' && f.scene.brand) return brandEnd(b, f.scene);
   switch (b.kind) {
     case 'title':
       return `<div class="stack"><div class="rule" style="animation-delay:.25s"></div>` +
@@ -228,6 +237,7 @@ function beatBody(b: Beat, f: Frame): string {
           .map((w, i) => `<span class="fade" style="animation-delay:${r1(0.15 + i * 0.05)}s">${esc(w)}</span>`).join(' ')}</blockquote>` +
         (b.sub ? `<p class="sub fade" style="animation-delay:${r1(0.4 + b.text.split(/\s+/).length * 0.05)}s">— ${esc(b.sub)}</p>` : '') + `</div>`;
     case 'end':
+    default:
       return `<div class="stack center"><h2 class="display end" style="${sized(f, b.text, Math.round(z.title * 0.92), 3)}">${risingWords(b.text, 0.05, 0.08)}</h2>` +
         `<div class="rule center" style="animation-delay:.45s"></div>` +
         (b.sub ? `<p class="sub fade" style="animation-delay:.6s">${esc(b.sub)}</p>` : '') + `</div>`;
@@ -241,15 +251,29 @@ export function composeVideo(s: Storyboard): string {
   const z = SIZES[s.aspect] ?? SIZES['16:9'];
   const cap = CAPTIONS[s.aspect] ?? CAPTIONS['16:9'];
   const total = totalSeconds(s);
-  const frame: Frame = { z, type, width: Math.round(Math.min(z.w * 0.82, z.w - 2 * z.pad) * 0.95), extraLines: s.aspect === '9:16' ? 2 : 0 };
+  const width = Math.round(Math.min(z.w * 0.82, z.w - 2 * z.pad) * 0.95);
+  const extraLines = s.aspect === '9:16' ? 2 : 0;
+  const colors = { bg: look.bg, fg: look.fg, muted: look.muted, accent: look.accent, alts: look.alts };
+  const scene: SceneCtx = {
+    aspect: s.aspect, w: z.w, h: z.h, colors, brand: s.brand, esc,
+    display: fontStack(type.display), body: fontStack(type.body), displayWeight: type.displayWeight,
+    rise: (text, start, stagger) => risingWords(text, start, stagger),
+    // On a wide frame a scene's headline has the left half; elsewhere the full column.
+    fit: (text, base, lines, full = false) =>
+      sized({ z, type, width: s.aspect === '16:9' && !full ? Math.round(width * 0.5) : width, extraLines, scene: undefined! }, text, base, lines),
+  };
+  const frame: Frame = { z, type, width, extraLines, scene };
   let t = 0;
   const sections = s.beats.map((b, i) => {
     const start = r1(t);
     t += b.seconds;
     const last = i === s.beats.length - 1;
     // Each beat drifts slowly for its whole length and leaves in its last 0.3 s (the last beat holds).
-    return `<section id="b${i + 1}" class="clip beat k-${b.kind}" data-start="${start}" data-duration="${r1(b.seconds)}" data-track-index="0">` +
-      `<div class="count fade" style="animation-delay:.1s">${String(i + 1).padStart(2, '0')} / ${String(s.beats.length).padStart(2, '0')}</div>` +
+    // Product scenes and the brand's end scene have no beat counter; a beat on the accent colour fills the frame with it.
+    const plain = !isScene(b.kind) && !(b.kind === 'end' && s.brand);
+    const fill = sceneBackground(b, { brand: s.brand, accent: look.accent });
+    return `<section id="b${i + 1}" class="clip beat k-${b.kind}" data-start="${start}" data-duration="${r1(b.seconds)}" data-track-index="0"${fill ? ` style="background:${fill}"` : ''}>` +
+      (plain ? `<div class="count fade" style="animation-delay:.1s">${String(i + 1).padStart(2, '0')} / ${String(s.beats.length).padStart(2, '0')}</div>` : '') +
       `<div class="cam" style="animation-duration:${r1(b.seconds)}s">` +
       `<div class="out" style="${last ? '' : `animation-delay:${r1(Math.max(0, b.seconds - 0.3))}s`}${last ? 'animation:none' : ''}">${beatBody(b, frame)}</div>` +
       `</div></section>`;
@@ -317,6 +341,7 @@ export function composeVideo(s: Storyboard): string {
     font-variant-numeric: tabular-nums; color: ${look.fg}; }
   .slide { animation: slide .7s cubic-bezier(.16,1,.3,1) both; }
   @keyframes slide { from { opacity: 0; transform: translateX(-${Math.round(z.body * 0.8)}px); } to { opacity: 1; transform: none; } }
+  ${sceneCss({ aspect: s.aspect, colors, display: fontStack(type.display), body: fontStack(type.body), displayWeight: type.displayWeight })}
   #root.has-cap > section.beat { padding-bottom: ${cap.zone}px; }
   #root > .cap { position: absolute; left: 0; right: 0; margin: 0 auto; bottom: ${cap.bottom}px; z-index: 6; width: max-content;
     max-width: ${cap.width}px; box-sizing: border-box; padding: .26em .62em .3em; border-radius: .4em; text-align: center;
@@ -400,9 +425,12 @@ export function soundCues(s: Storyboard, opts: { voice?: boolean } = {}): SoundC
       case 'end': {
         const before = s.beats[i - 1]?.seconds ?? 0;
         if (i > 0 && before >= 1.6) add('riser', start, 0.5, Math.min(1.4, before - 0.3));
+        if (s.brand) add('hit', start + 0.1, 0.7);
         add('chime', start + 0.15, 0.7);
         break;
       }
+      default:
+        sceneCues(b, (kind, at, gain) => add(kind, start + at, gain));
     }
   });
   return cues.slice(0, 80);

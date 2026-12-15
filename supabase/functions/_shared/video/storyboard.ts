@@ -7,7 +7,10 @@
 // code are ARO's own. See THIRD_PARTY_NOTICES.md.
 
 export type Aspect = '16:9' | '9:16' | '1:1';
-export type BeatKind = 'title' | 'statement' | 'number' | 'list' | 'quote' | 'word' | 'chart' | 'end';
+export type BeatKind = 'title' | 'statement' | 'number' | 'list' | 'quote' | 'word' | 'chart' | 'end' | SceneKind;
+/** Product scenes (scenes.ts): moving pieces of a shop instead of words alone. */
+export type SceneKind = 'product' | 'checkout' | 'success' | 'receipt';
+export const SCENE_KINDS: SceneKind[] = ['product', 'checkout', 'success', 'receipt'];
 
 /** One bar of a chart beat: `display` is the figure as written ("42%"), `value` its number. */
 export interface Bar {
@@ -26,7 +29,20 @@ export interface Beat {
   items?: string[];
   /** chart: 2-5 bars, every figure from the request. */
   bars?: Bar[];
+  /** Product scenes: the product's name on its card and a short tag under it ("Video course"). */
+  name?: string;
+  tag?: string;
+  /** checkout, receipt: the price exactly as the request writes it ("$49", "₦2,500"); never invented. */
+  price?: string;
+  /** checkout: the button ("Buy now", "Order now"). receipt: the stamp ("Paid"). In the request's language. */
+  action?: string;
   seconds: number;
+}
+
+/** The business behind a product video: its name and website, only as the request gives them. */
+export interface Brand {
+  name: string;
+  site?: string;
 }
 
 export interface Storyboard {
@@ -41,19 +57,23 @@ export interface Storyboard {
   voiceover?: string;
   /** ARO Sound: the music bed's mood (compose.ts MUSIC_BEDS), or 'none'. Unset: one that suits the look. */
   music?: string;
+  /** Product videos: the end scene becomes the brand's name and website on its colour. */
+  brand?: Brand;
 }
 
 /** Music moods the director may pick (the sandbox makes each bed; compose.ts MUSIC_BEDS). */
 export const MUSIC = ['calm', 'warm', 'pulse', 'bright', 'drive', 'deep', 'none'] as const;
 
-export const LOOKS = ['ink', 'paper', 'forest', 'clay', 'tide', 'sun', 'mono', 'night', 'dusk', 'linen', 'ember', 'slate'] as const;
+export const LOOKS = ['ink', 'paper', 'forest', 'clay', 'tide', 'sun', 'mono', 'night', 'dusk', 'linen', 'ember', 'slate', 'studio'] as const;
 export const TYPES = ['editorial', 'grotesk', 'classic', 'condensed', 'technical'] as const;
-const KINDS: BeatKind[] = ['title', 'statement', 'number', 'list', 'quote', 'word', 'chart', 'end'];
+const KINDS: BeatKind[] = ['title', 'statement', 'number', 'list', 'quote', 'word', 'chart', 'end', ...SCENE_KINDS];
 
 export const MIN_SECONDS = 6;
 export const MAX_SECONDS = 60;
 const MAX_BEATS = 14;
-const WORDS: Record<BeatKind, number> = { title: 7, statement: 10, number: 3, list: 5, quote: 18, word: 2, chart: 6, end: 6 };
+const WORDS: Record<BeatKind, number> = { title: 7, statement: 10, number: 3, list: 5, quote: 18, word: 2, chart: 6, end: 6, product: 6, checkout: 6, success: 3, receipt: 4 };
+/** The shortest time each product scene needs for its motion to play out (and the longest it may hold). */
+const SCENE_SECONDS: Record<SceneKind, [number, number]> = { product: [2.6, 5], checkout: [3.2, 5], success: [1.1, 1.6], receipt: [3.4, 5.5] };
 
 export const DIRECTOR_SYSTEM = [
   'You are the director of ARO Video. You turn a request into a short motion-design film: kinetic type, numbers and simple scenes.',
@@ -66,14 +86,24 @@ export const DIRECTOR_SYSTEM = [
   'Beat kinds: title, statement (one line), number (one figure, with a short label in "sub"), list (2-4 short items),',
   'quote (only the user\'s own words), word (one or two words, huge, for emphasis; use at most once), chart (2-5 bars',
   'comparing figures; "text" is the heading), end.',
+  'Product scenes, for selling a product, course, app, shop, menu item or service (use 2 to 4 of them, in this order, between',
+  'title or statement beats): product (the thing on a card that tilts in 3D; "text" is a short headline beside it, "name" the',
+  'product, "tag" what kind of thing it is, "items" up to 2 related products), checkout (a price card; a cursor clicks the',
+  'button: "name", "tag", "price", "action" = the button words), success (a 1-second burst of colour with a tick; "text" 1-3',
+  'words), receipt (the sale lands: a receipt prints with "name" and "price" and is stamped; "text" a short headline, "action"',
+  'the stamp word). A price appears only if the request gives it, written exactly as given. For a product video, add',
+  '"brand": {"name": "...", "site": "..."} when the request names the business (and its website), and use the studio look',
+  'unless the request suggests another.',
   'Never invent facts, statistics, prices, dates, names or quotes: number and chart beats use only figures the user gave you.',
   'Pick a look and a type pairing that fit the subject, and music for the mood: calm (gentle, reflective), warm (friendly,',
   'human), pulse (steady, informative), bright (upbeat, playful), drive (energetic, bold), deep (serious, cinematic), or none.',
   'Write in the language of the request.',
   'Answer with JSON only, exactly this shape:',
   '{"title": "...", "aspect": "16:9|9:16|1:1", "look": "' + LOOKS.join('|') + '", "type": "' + TYPES.join('|') + '", "music": "' + MUSIC.join('|') + '",',
-  ' "beats": [{"kind": "title|statement|number|list|quote|word|chart|end", "text": "...", "sub": "optional", "items": ["only for list"],',
-  '   "bars": [{"label": "only for chart", "value": "42%"}], "seconds": 2.5}]}',
+  ' "brand": {"name": "only when named", "site": "only when given"},',
+  ' "beats": [{"kind": "title|statement|number|list|quote|word|chart|' + SCENE_KINDS.join('|') + '|end", "text": "...", "sub": "optional",',
+  '   "items": ["only for list or product"], "bars": [{"label": "only for chart", "value": "42%"}],',
+  '   "name": "product scenes", "tag": "product scenes", "price": "checkout/receipt", "action": "checkout/receipt", "seconds": 2.5}]}',
 ].join('\n');
 
 export function directorPrompt(brief: string, opts: { seconds?: number; aspect?: Aspect; voiceover?: string; ad?: string } = {}): string {
@@ -98,8 +128,11 @@ const words = (s: string) => s.split(/\s+/).filter(Boolean);
 export const readSeconds = (b: Beat) => {
   const n = words(b.text).length + words(b.sub ?? '').length * 0.6 + (b.items ?? []).reduce((s, i) => s + words(i).length, 0) +
     (b.bars ?? []).length * 2.4;
+  if (isScene(b.kind)) return SCENE_SECONDS[b.kind][0];
   return Math.max(b.kind === 'number' ? 1.8 : 1.5, Math.round((n / 3 + 0.9) * 10) / 10);
 };
+
+export const isScene = (k: BeatKind): k is SceneKind => (SCENE_KINDS as string[]).includes(k);
 
 /** The storyboard from the model's answer (JSON, possibly wrapped in prose or a code fence), or null. */
 export function parseStoryboard(text: string): Partial<Storyboard> | null {
@@ -166,9 +199,13 @@ export function fixStoryboard(input: Partial<Storyboard>, opts: { seconds?: numb
   const facts = (opts.brief ?? '').trim();
   for (const b of (Array.isArray(input.beats) ? input.beats : []).slice(0, MAX_BEATS * 2)) {
     const kind = KINDS.includes((b as Beat)?.kind) ? (b as Beat).kind : 'statement';
-    let text = clean((b as Beat)?.text);
+    let text = clean((b as Beat)?.text) || (isScene(kind) ? clean((b as Beat)?.name, 40) : '');
     if (!text) continue;
     const sub = clean((b as Beat)?.sub, 80) || undefined;
+    if (isScene(kind)) {
+      beats.push(sceneBeat(kind, b as Beat, text, facts, notes));
+      continue;
+    }
     if (kind === 'list') {
       const items = (Array.isArray((b as Beat).items) ? (b as Beat).items! : []).map((i) => clean(i, 60)).filter(Boolean)
         .map((i) => words(i).slice(0, WORDS.list).join(' ')).slice(0, 4);
@@ -215,17 +252,19 @@ export function fixStoryboard(input: Partial<Storyboard>, opts: { seconds?: numb
   const brief = clean(opts.brief ?? input.title ?? '', 400);
   if (!beats.length) return fallbackStoryboard(brief || 'Your video', opts);
 
-  if (beats[0].kind !== 'title') beats.unshift({ kind: 'title', text: words(clean(input.title) || beats[0].text).slice(0, WORDS.title).join(' '), seconds: 0 });
+  // A product video may open on its product scene; anything else opens on a title.
+  if (beats[0].kind !== 'title' && !isScene(beats[0].kind)) beats.unshift({ kind: 'title', text: words(clean(input.title) || beats[0].text).slice(0, WORDS.title).join(' '), seconds: 0 });
   if (beats.at(-1)!.kind !== 'end') beats.push({ kind: 'end', text: words(clean(input.title) || beats[0].text).slice(0, WORDS.end).join(' '), seconds: 0 });
   while (beats.length > MAX_BEATS) beats.splice(beats.length - 2, 1);
 
   // Timing: never shorter than it takes to read; scaled toward the requested length.
   const target = Math.min(MAX_SECONDS, Math.max(MIN_SECONDS, opts.seconds ?? 20));
-  for (const b of beats) b.seconds = Math.min(6, Math.max(readSeconds(b), b.seconds || 0));
+  const most = (b: Beat) => (isScene(b.kind) ? SCENE_SECONDS[b.kind][1] : 6);
+  for (const b of beats) b.seconds = Math.min(most(b), Math.max(readSeconds(b), b.seconds || 0));
   const total = beats.reduce((s, b) => s + b.seconds, 0);
   if (total < target) {
     const extra = (target - total) / beats.length;
-    for (const b of beats) b.seconds = Math.min(6, b.seconds + extra);
+    for (const b of beats) b.seconds = Math.min(most(b), b.seconds + extra);
   }
   for (const b of beats) b.seconds = Math.round(b.seconds * 10) / 10;
 
@@ -234,13 +273,58 @@ export function fixStoryboard(input: Partial<Storyboard>, opts: { seconds?: numb
   const type = (TYPES as readonly string[]).includes(input.type as string) ? input.type as string : 'editorial';
   const voiceover = clean(input.voiceover, 2_000);
   const music = (MUSIC as readonly string[]).includes(String(input.music ?? '').toLowerCase()) ? String(input.music).toLowerCase() : undefined;
+  const brand = brandFrom(input.brand, facts, notes);
   return {
     storyboard: {
       title: clean(input.title, 80) || beats[0].text, aspect, look, type, beats,
-      ...(voiceover ? { voiceover } : {}), ...(music ? { music } : {}),
+      ...(voiceover ? { voiceover } : {}), ...(music ? { music } : {}), ...(brand ? { brand } : {}),
     },
     notes: [...new Set(notes)],
   };
+}
+
+/** A product scene, checked: short labels, and a price only when the request gives that figure. */
+function sceneBeat(kind: SceneKind, b: Beat, text: string, facts: string, notes: string[]): Beat {
+  const short = (v: unknown, n: number, max = 40) => words(clean(v, max)).slice(0, n).join(' ') || undefined;
+  let price = clean(b.price, 16) || undefined;
+  if (price && (!/\d/.test(price) || (facts && !figuresFromBrief(price, facts)))) {
+    notes.push('Left out a price that was not in your request.');
+    price = undefined;
+  }
+  const out: Beat = { kind, text: words(text).slice(0, WORDS[kind]).join(' '), seconds: Number(b.seconds) || 0 };
+  if (words(text).length > WORDS[kind]) notes.push(`Shortened a ${kind} beat.`);
+  const name = short(b.name, 4);
+  const tag = short(b.tag, 3, 30);
+  if (kind !== 'success') {
+    if (name) out.name = name;
+    if (tag) out.tag = tag;
+  }
+  if ((kind === 'checkout' || kind === 'receipt') && price) out.price = price;
+  if (kind === 'checkout' || kind === 'receipt') out.action = short(b.action, 3, 20) ?? (kind === 'checkout' ? 'Buy now' : 'Paid');
+  if (kind === 'product') {
+    const items = (Array.isArray(b.items) ? b.items : []).map((i) => short(i, 2, 24)).filter((i): i is string => !!i).slice(0, 2);
+    if (items.length) out.items = items;
+  }
+  const sub = clean(b.sub, 80);
+  if (sub && kind !== 'success') out.sub = sub;
+  return out;
+}
+
+/** The brand, only as the request gives it: its name must be in the request, and so must its website. */
+function brandFrom(raw: unknown, facts: string, notes: string[]): Brand | undefined {
+  const r = raw && typeof raw === 'object' ? raw as Record<string, unknown> : {};
+  const name = words(clean(r.name, 30)).slice(0, 3).join(' ');
+  if (!name) return undefined;
+  if (facts && !norm(facts).includes(norm(name))) {
+    notes.push('Left out a brand name that was not in your request.');
+    return undefined;
+  }
+  let site = clean(r.site, 40).replace(/^https?:\/\//i, '').replace(/\/$/, '');
+  if (site && (!/^[\w-]+(\.[\w-]+)+(\/\S*)?$/.test(site) || (facts && !facts.toLowerCase().includes(site.toLowerCase())))) {
+    notes.push('Left out a website that was not in your request.');
+    site = '';
+  }
+  return { name, ...(site ? { site } : {}) };
 }
 
 /** A plain but well-made storyboard when the model's answer can't be used: the request itself, beat by beat. */
@@ -286,6 +370,7 @@ export function pickLook(brief: string): string {
   if (/\b(sport|football|fitness|gym|race|energy|fire|bold)\b/.test(t)) return 'ember';
   if (/\b(evening|music|film|cinema|concert|night ?life)\b/.test(t)) return 'dusk';
   if (/\b(wedding|fashion|beauty|wellness|spa|interior)\b/.test(t)) return 'linen';
+  if (/\b(shop|store|checkout|course|product|merch|e-?commerce|sell|selling|buy|order online|app|saas|startup)\b/.test(t)) return 'studio';
   if (/\b(finance|bank|business|school|education|report|budget)\b/.test(t)) return 'slate';
   return 'ink';
 }

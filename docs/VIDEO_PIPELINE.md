@@ -8,7 +8,8 @@ and you can play it right there.
         │
         ▼  ai-router → orchestrator: a video request → a video.motion job, started at once
  1. direct   ARO 1.5 writes a storyboard: the story, 3–14 beats, a look and a type pairing.
-             Beat kinds: title, statement, number, word, list, chart, quote, end.
+             Beat kinds: title, statement, number, word, list, chart, quote, end, and the product scenes
+             product, checkout, success, receipt (see "Product videos" below).
              Code then checks taste and timing (storyboard.ts):
                - one idea per beat, with word limits per beat kind
                - every beat stays on screen long enough to read
@@ -150,6 +151,32 @@ a row; the end pays off the hook.
 **Going live.** The engine already sends the sound plan; a sandbox running the older handler ignores it, so nothing
 breaks. The sound, captions and frame check start once the sandbox endpoint gets the new `handler.py` (its
 `SANDBOX_HANDLER` and `SANDBOX_HANDLER_SHA256` env, see docs/AGENT_RELIABILITY.md). No new image is needed: NumPy, ffmpeg and Chromium are already in it.
+
+## Product videos: moving shop pieces, not only words
+
+For selling a product, course, app, shop item or service, the director can use four product scenes
+(`_shared/video/scenes.ts`) between ordinary beats, and end on the brand:
+
+| Scene | What moves |
+| --- | --- |
+| `product` | The product on a card that flies in and tilts in 3D, two related products fanned behind it, a chrome emblem turning on the card, sparkles, an orbit line, a hand-drawn line under the headline |
+| `checkout` | A price card: the price rolls up digit by digit, the button pops in, a cursor glides to it and clicks (press and ripple), the camera pushes in |
+| `success` | One second of the accent colour: a white disc pops, a tick draws itself, rays and a ring burst |
+| `receipt` | A printer slot, a receipt that prints out with the item, price and a barcode, a stamp ("Paid") with confetti, a "+price" chip, and a coin that spins in |
+| end, with `brand` | The accent colour fills the frame; the brand's mark (its initial) spins in, its name wipes in, the website fades in under it |
+
+Everything is ARO's own drawing in HTML, CSS and SVG: no images and no other company's marks. The art on a card is an
+abstract chrome emblem picked from the product's name, and the brand mark is the brand's initial. A new `studio` look
+(soft grey, near-black type, one strong orange) suits these videos; every other look works too, with two extra card
+colours each. The same rules as before keep the facts honest, with more checks:
+
+- a price is shown only if the request gives that figure, written as given;
+- the brand name must be in the request, and so must the website;
+- labels are cut short (a name in 4 words, a tag in 3), and every text is escaped.
+
+The sound follows the motion: a pop when the card lands, a tick on the click, a hit and a chime on the burst, ticks as
+the receipt prints, a stamp, a pop for the coin, and a hit on the brand. The frame check passes on all three shapes, and
+`tests/scenes_test.ts` covers the rules, the HTML and the cue timing.
 
 ## Ads for the user's business
 
