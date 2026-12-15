@@ -104,6 +104,8 @@ The workflow prints what it checks, never secret values. Most failures name the 
 | "The provisioning profile is for X, not com.corebridgetechs.coreai" | Make the profile for the right App ID (step 1) |
 | "GoogleService-Info.plist is for X" | Download the plist of the iOS app registered with `com.corebridgetechs.coreai` |
 | "No valid code signing certificates" | The `.p12` or its password is wrong, or the certificate expired or was revoked |
+| "IOS_DIST_CERT_PASSWORD does not open IOS_DIST_CERT_P12_B64" | The password secret is not the one typed when exporting the `.p12` (leave it empty only if the export password was blank). A `.p12` made with OpenSSL 3 is re-wrapped for macOS automatically |
+| "The .p12 holds the certificate without its private key" | Export again from Keychain Access with the certificate and its key selected together |
 | altool "Failure to authenticate" (-26000) | Check the API key ID and issuer (the lengths are printed) and re-encode the `.p8` |
 | "bundle version must be higher" | A build with this number was already uploaded. Run again for a higher run number |
 | "must be built with the iOS 26 SDK" | The runner's Xcode is too old. Keep `runs-on: macos-26` |

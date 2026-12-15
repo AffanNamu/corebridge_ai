@@ -167,7 +167,24 @@ jobs:
           security create-keychain -p "$KC_PASS" "$KEYCHAIN_PATH"
           security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
           security unlock-keychain -p "$KC_PASS" "$KEYCHAIN_PATH"
-          security import "$CERT_PATH" -P "$IOS_DIST_CERT_PASSWORD" -A -t cert -f pkcs12 -k "$KEYCHAIN_PATH"
+          # macOS can't open a .p12 exported with OpenSSL 3's default encryption (AES/PBKDF2) and reports it as a wrong
+          # password. If the import fails, open it with OpenSSL: a wrong password is reported as such; otherwise it is
+          # re-wrapped in the older encryption macOS reads, with the same password, and imported again.
+          if ! security import "$CERT_PATH" -P "$IOS_DIST_CERT_PASSWORD" -A -t cert -f pkcs12 -k "$KEYCHAIN_PATH"; then
+            OSSL="$(brew --prefix openssl@3 2>/dev/null || true)/bin/openssl"
+            [ -x "$OSSL" ] || OSSL=openssl
+            PEM="$RUNNER_TEMP/dist_cert.pem"
+            "$OSSL" pkcs12 -in "$CERT_PATH" -passin env:IOS_DIST_CERT_PASSWORD -nodes -out "$PEM" 2>/dev/null \
+              || "$OSSL" pkcs12 -legacy -in "$CERT_PATH" -passin env:IOS_DIST_CERT_PASSWORD -nodes -out "$PEM" 2>/dev/null \
+              || { echo "::error::IOS_DIST_CERT_PASSWORD does not open IOS_DIST_CERT_P12_B64. Set the password you typed when exporting the .p12 (empty if you left it blank), or export the .p12 again."; exit 1; }
+            grep -q "PRIVATE KEY" "$PEM" || { rm -f "$PEM"; echo "::error::The .p12 holds the certificate without its private key. In Keychain Access, expand the Apple Distribution certificate, select it together with its key, and export both as .p12."; exit 1; }
+            "$OSSL" pkcs12 -export -in "$PEM" -out "$RUNNER_TEMP/dist_cert_legacy.p12" -passout env:IOS_DIST_CERT_PASSWORD \
+              -certpbe PBE-SHA1-3DES -keypbe PBE-SHA1-3DES -macalg sha1
+            rm -f "$PEM"
+            echo "The .p12 used newer encryption; re-wrapped it for macOS."
+            security import "$RUNNER_TEMP/dist_cert_legacy.p12" -P "$IOS_DIST_CERT_PASSWORD" -A -t cert -f pkcs12 -k "$KEYCHAIN_PATH"
+            rm -f "$RUNNER_TEMP/dist_cert_legacy.p12"
+          fi
           security set-key-partition-list -S apple-tool:,apple: -k "$KC_PASS" "$KEYCHAIN_PATH" >/dev/null
           security list-keychain -d user -s "$KEYCHAIN_PATH" $(security list-keychain -d user | sed 's/"//g')
 
