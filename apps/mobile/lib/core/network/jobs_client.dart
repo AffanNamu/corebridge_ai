@@ -83,6 +83,14 @@ class JobsClient {
     return (plan: _plan(out), projectId: (out['project'] as Map)['id'] as String);
   }
 
+  /// ARO Clips: vertical shorts from a video in the Library (one job finds the moments, one job per short); starts at once.
+  Future<AroPlan> submitClips({required String assetId, int count = 3, int seconds = 30, bool captions = true, String brief = ''}) async =>
+      _plan(await call('kit_submit', {
+        'kit': 'clips',
+        if (deviceCountry() != null) 'country': deviceCountry(),
+        'input': {'asset_id': assetId, 'count': count, 'seconds': seconds, 'captions': captions, if (brief.isNotEmpty) 'brief': brief},
+      }));
+
   /// Re-makes what was made from [assetId] with its current version (new versions of the same items).
   Future<AroPlan> refreshDerived(String assetId) async => _plan(await call('refresh_derived', {'asset_id': assetId}));
 

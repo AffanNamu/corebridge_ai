@@ -332,6 +332,17 @@ class _AssetSheetState extends ConsumerState<_AssetSheet> {
                   ],
                   if (full?.text != null && !a.hasFile)
                     OutlinedButton.icon(onPressed: _busy ? null : () => _edit(full!), icon: const Icon(Icons.edit_note_rounded, size: 18), label: const Text('Edit')),
+                  if (a.hasFile && a.kind == AssetKind.video && a.source != 'job')
+                    FilledButton.tonalIcon(
+                      onPressed: _busy
+                          ? null
+                          : () {
+                              Navigator.of(context).pop();
+                              GoRouter.of(context).push('/video-studio/shorts?video=${a.id}');
+                            },
+                      icon: const Icon(Icons.content_cut_rounded, size: 18),
+                      label: const Text('Make shorts'),
+                    ),
                   if (full != null && full.isLyrics)
                     FilledButton.tonalIcon(
                       onPressed: _busy ? null : () => _makeLyricVideo(full),

@@ -3,7 +3,8 @@
 import { useEffect, useState } from 'react';
 import { Shell } from '@/components/Shell';
 import { RequireAuth } from '@/lib/auth';
-import { Mic } from 'lucide-react';
+import Link from 'next/link';
+import { Mic, Scissors } from 'lucide-react';
 import { StudioGlyph } from '@/components/Icons';
 
 /** Video Studio editor: the LYRICS Studio web editor (public/video-editor, synced by tool/sync_video_studio.sh). */
@@ -16,7 +17,8 @@ export default function VideoStudioPage() {
         <div className="flex h-[calc(100vh-57px)] flex-col lg:h-screen">
           <div className="flex items-center gap-3 border-b border-border px-4 py-2 text-sm">
             <span className="flex items-center gap-2 font-semibold"><StudioGlyph id="video" size={18} />Video Studio</span>
-            <span className="text-text-muted">Runs in your browser. Exported videos download to this computer; add them to your Library from the Library page.</span>
+            <span className="flex-1 text-text-muted">Runs in your browser. Exported videos download to this computer; add them to your Library from the Library page.</span>
+            <Link href="/video-studio/shorts/" className="btn-primary shrink-0"><Scissors size={14} aria-hidden className="mr-1.5 inline -mt-0.5" />Make shorts</Link>
           </div>
           {lyrics && (
             <div className="flex items-center gap-3 border-b border-border bg-raised px-4 py-2 text-sm">

@@ -10,7 +10,7 @@
 import type { InstallRecord, ProvisionEntry } from './tooling/catalog.ts';
 
 export interface SandboxInput {
-  mode: 'repo' | 'python' | 'browser' | 'video' | 'blender' | 'join_video' | 'speech' | 'detect_voice' | 'showcase' | 'inspect';
+  mode: 'repo' | 'python' | 'browser' | 'video' | 'blender' | 'join_video' | 'speech' | 'detect_voice' | 'showcase' | 'inspect' | 'clips_scan' | 'clips_cut';
   repo_url?: string;
   files?: Record<string, string | null>;
   command?: string;
@@ -96,6 +96,36 @@ export interface SandboxInput {
   text?: string;
   voice?: string;
   speed?: number;
+  /** ARO Clips: scan the window start..start+seconds of the video at source_url, or cut start..end into a vertical
+   *  short using the scans' shot changes (`cuts`), faces and words (all with times from the start of the source). */
+  start?: number;
+  end?: number;
+  language?: string;
+  cuts?: number[];
+  faces?: ClipFaces;
+  words?: ClipWord[];
+  captions?: boolean;
+  poster_at?: number;
+}
+
+/** A word heard in the video: text, start and end in seconds, and Whisper's confidence (0..1). */
+export type ClipWord = [string, number, number, number?];
+/** Faces seen at a moment (seconds): up to 3, biggest first, each [centre x, centre y, width, score] as parts of the frame. */
+export type ClipFaces = [number, [number, number, number, number][]][];
+
+/** clips_scan: what one window of the video holds. */
+export interface ClipScan {
+  start: number;
+  end: number;
+  language: string | null;
+  language_probability: number | null;
+  words: ClipWord[];
+  segments: [number, number, string][];
+  cuts: number[];
+  faces: ClipFaces;
+  /** Loudness of each second of the window (dBFS). */
+  loudness: number[];
+  source: { seconds: number; width: number; height: number; fps: number; audio: boolean };
 }
 
 /** ARO Voice's watermark check: the detector's confidence (0..1) and how many of the 16 bits read back as ARO's. */
@@ -224,6 +254,14 @@ export interface SandboxResult {
     assumptions: string[]; notes: string[]; not_wheels?: { piece: string; reason: string }[]; size_m?: number[]; credit?: string;
     poster: boolean; rig: boolean; frames?: number | [number, number]; total_frames?: number; bytes?: number;
     video?: { seconds: number; width: number; height: number }; seconds_taken: number;
+  };
+  /** clips_scan: the window's words, shots, faces and loudness. */
+  scan?: ClipScan;
+  /** clips_cut: the short made and uploaded. */
+  clip?: {
+    seconds: number; width: number; height: number; bytes: number; poster: boolean; captions: boolean; caption_lines: number;
+    shots: { from: number; to: number; mode: 'crop' | 'fit'; x: number }[];
+    sound: { lufs?: number; true_peak?: number; silent?: boolean; error?: string } | null;
   };
   /** Cloud Blender: what was built and uploaded (GLB, and a PNG preview when `poster`). */
   blender?: {

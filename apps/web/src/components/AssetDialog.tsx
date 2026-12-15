@@ -7,7 +7,7 @@ import { type Asset, callFn, formatBytes, lyricsForVideo, type Plan, type Projec
 import { PlanCard } from './PlanCard';
 import { Markdown } from './Markdown';
 import { KindGlyph } from './Icons';
-import { Clapperboard, X } from 'lucide-react';
+import { Clapperboard, Scissors, X } from 'lucide-react';
 
 /** One Library item: its text, or its file through a short-lived link; rename, move, delete. */
 export function AssetDialog({ assetId, onClose, onChanged }: { assetId: string; onClose: () => void; onChanged?: () => void }) {
@@ -64,6 +64,11 @@ export function AssetDialog({ assetId, onClose, onChanged }: { assetId: string; 
                 <button className="btn-ghost" onClick={async () => { await navigator.clipboard.writeText(lyricsForVideo(asset.text ?? '')); window.location.href = '/video-studio/?lyrics=1'; }}>
                   <Clapperboard size={14} aria-hidden className="mr-1.5 inline -mt-0.5" />Make lyric video
                 </button>
+              )}
+              {asset.kind === 'video' && asset.has_file && asset.source !== 'job' && (
+                <a className="btn-ghost" href={`/video-studio/shorts/?video=${asset.id}`}>
+                  <Scissors size={14} aria-hidden className="mr-1.5 inline -mt-0.5" />Make shorts
+                </a>
               )}
               <button className="btn-ghost" disabled={busy} onClick={() => {
                 const title = prompt('New name', asset.title);

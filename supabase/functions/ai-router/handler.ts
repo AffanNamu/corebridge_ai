@@ -83,6 +83,7 @@ import type { CatalogEntry } from '../_shared/connect/catalog.ts';
 import type { Connection } from '../_shared/integrations/connections.ts';
 import { CORS_HEADERS, jsonResponse, SSE_DONE, SSE_HEADERS, sseFrame } from '../_shared/http.ts';
 import { plural, siteOf, StepTracker } from '../_shared/steps.ts';
+import { clipsEnabled, proposeClips, wantsClips } from '../_shared/clips.ts';
 import { streamChat } from '../_shared/llm/chat_stream.ts';
 import { Capability, listModels } from '../_shared/llm/list_models.ts';
 import { resolveEndpoints } from '../_shared/llm/providers.ts';
@@ -308,6 +309,28 @@ export async function handleRequest(req: Request, deps: RouterDeps): Promise<Res
       }).catch((e) => (console.warn('plan creation failed', e), null));
       if (!created?.plan) return orchestratorStream(created?.error ?? 'I could not prepare the 3D plan just now. Try again in a moment.', meta);
       return orchestratorStream(proposal.intro, { ...meta, plan: created.plan.id }, created.plan);
+    }
+
+    // ARO Clips: "make 3 shorts from my podcast" becomes a plan for the newest video the user uploaded, to approve.
+    const asked = last ? textOf(last.content) : '';
+    if (clipsEnabled(env) && wantsClips(asked)) {
+      const meta = { traceId: crypto.randomUUID(), routed: 'aro-clips' };
+      const where = territoryProblem('video.clips', requestCountry(req, body.country));
+      if (where) return orchestratorStream(where, meta);
+      const videos = await db.rpc<Record<string, any>[]>('aro_asset_list', { p_user: user.uid, p_filter: { kind: 'video', limit: 30 } })
+        .catch((e) => (console.warn('ai-router: the videos could not be listed', e instanceof Error ? e.message : e), []));
+      const clips = proposeClips(asked, Array.isArray(videos) ? videos : [], crypto.randomUUID());
+      if ('reply' in clips) return orchestratorStream(clips.reply, meta);
+      const created = await db.rpc<{ plan?: { id: string }; error?: string }>('aro_job_plan_create', {
+        p_user: user.uid,
+        p_plan: {
+          title: clips.title, summary: clips.summary, notes: clips.notes, jobs: clips.jobs,
+          conversation_id: typeof body.conversationId === 'string' ? body.conversationId.slice(0, 128) : null,
+        },
+        p_approve: false,
+      }).catch((e) => (console.warn('plan creation failed', e), null));
+      if (!created?.plan) return orchestratorStream(created?.error ?? 'I could not prepare the clips plan just now. Try again in a moment.', meta);
+      return orchestratorStream(clips.intro, { ...meta, plan: created.plan.id }, created.plan);
     }
 
     // ARO Image: "draw…", "make a logo…", or a photo with "remove the background" starts a plan at once (the price is in

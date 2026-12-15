@@ -58,6 +58,7 @@ import { pauseService, serviceProblem } from '../_shared/gpu_status.ts';
 import { sandboxConfigured } from '../_shared/sandbox.ts';
 import { storageFromEnv } from '../_shared/storage.ts';
 import { releaseKit, validateReleaseKit } from '../_shared/kits.ts';
+import { clipsEnabled, clipsPlan } from '../_shared/clips.ts';
 
 export interface JobsDeps {
   verify: (req: Request) => Promise<VerifiedUser | null>;
@@ -407,6 +408,34 @@ export async function handleRequest(req: Request, deps: JobsDeps): Promise<Respo
         return result(out, ['Job not found.']);
       }
       case 'kit_submit': {
+        if (body.kit === 'clips') {
+          // ARO Clips: shorts from a video in the Library (one job finds the moments, one job per short).
+          const clipsKey = requestId();
+          const earlierClips = clipsKey ? await db.rpc<any>('aro_job_request_get', { p_user: uid, p_key: clipsKey }) : null;
+          if (earlierClips) return jsonResponse({ plan: earlierClips, replayed: true });
+          const input = body.input && typeof body.input === 'object' && !Array.isArray(body.input) ? body.input : {};
+          if (JSON.stringify(input).length > 5_000) throw new BadRequest('The request is too long.');
+          if (!clipsEnabled(env)) throw new BadRequest('ARO Clips is not available right now.');
+          for (const id of ['video.clips', 'video.clip']) if (!engines[id]) throw new BadRequest('ARO Clips is not available right now.');
+          const asset = await db.rpc<any>('aro_asset_get', { p_user: uid, p_id: uuid(input.asset_id, 'video id') });
+          const plan = clipsPlan(asset, input, crypto.randomUUID());
+          if (typeof plan === 'string') return errorResponse(plan, plan === 'Video not found.' ? 404 : 400);
+          const where = territoryProblem('video.clips', requestCountry(req, body.country));
+          if (where) return errorResponse(where, 451);
+          const terms = await termsNeeded(db, uid, ['video.clips', 'video.clip']);
+          if (terms) return jsonResponse(terms, 428);
+          const limits = await gate(db, uid, true, isAdmin(uid, env));
+          if (!limits.allowed) return errorResponse('Too many requests right now. Try again in a minute.', 429);
+          const out = await db.rpc<any>('aro_job_plan_create_once', {
+            p_user: uid,
+            p_key: clipsKey,
+            p_plan: { title: plan.title, summary: plan.summary, notes: plan.notes, jobs: plan.jobs, project_id: asset.project_id ?? null,
+              conversation_id: typeof body.conversation_id === 'string' ? body.conversation_id : null },
+            p_approve: body.approve !== false,
+          });
+          if (out?.plan && body.approve !== false) kick(out.plan.jobs ?? []);
+          return result(out);
+        }
         // Release Kit: a new project holds everything it makes.
         if (body.kit !== 'release') throw new BadRequest('Unknown kit.');
         const kitKey = requestId();

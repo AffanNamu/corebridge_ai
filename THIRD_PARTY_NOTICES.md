@@ -170,3 +170,21 @@ exports the generator and detector to ONNX at image build time (`image/export_wa
 **eSpeak NG** (https://github.com/espeak-ng/espeak-ng), with **espeakng-loader** and **phonemizer-fork**, GPL-3.0-or-later. They run
 only inside ARO's server-side sandbox and are not distributed to users. If the sandbox image is ever distributed, its
 corresponding source must be offered with it.
+
+## ARO Clips 1.0 (docs/ARO_CLIPS.md)
+
+ARO Clips runs only on ARO's servers (the sandbox image in `infra/sandbox/image`); nothing below ships in the app or website.
+Its code was written for ARO; other open projects were read for ideas only.
+
+**faster-whisper** (https://github.com/SYSTRAN/faster-whisper) 1.2.1, MIT, Copyright (c) 2023 SYSTRAN: speech recognition with
+word times.
+
+**Whisper small** (https://github.com/openai/whisper), MIT, Copyright (c) 2022 OpenAI. ARO uses the CTranslate2 conversion
+`Systran/faster-whisper-small` (MIT) at a pinned revision, each file checked by sha256 (`image/fetch_clips.py`).
+
+**YuNet** face detector (https://github.com/opencv/opencv_zoo, `opencv/face_detection_yunet`), MIT, Copyright (c) 2020 Shiqi Yu,
+at a pinned revision, checked by sha256.
+
+**OpenCV** (`opencv-python-headless` 4.14.0.94, https://opencv.org), Apache-2.0, Copyright (C) OpenCV team and contributors.
+
+The MIT licence text is the same as the one reproduced above for obra/superpowers, with the copyright lines given here.

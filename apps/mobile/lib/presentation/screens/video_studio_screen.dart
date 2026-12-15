@@ -4,6 +4,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 import 'package:webview_flutter_android/webview_flutter_android.dart';
@@ -225,6 +226,12 @@ class _VideoStudioScreenState extends ConsumerState<VideoStudioScreen> {
       appBar: AppBar(
         title: const Text('Video Studio'),
         actions: [
+          TextButton.icon(
+            key: const ValueKey('open-shorts'),
+            onPressed: () => GoRouter.of(context).push('/video-studio/shorts'),
+            icon: const Icon(Icons.content_cut_rounded, size: 18),
+            label: const Text('Make shorts'),
+          ),
           IconButton(
             tooltip: 'About the editor',
             icon: const Icon(Icons.info_outline_rounded),

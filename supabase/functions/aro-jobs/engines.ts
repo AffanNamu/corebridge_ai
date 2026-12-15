@@ -22,6 +22,7 @@ import { type Model3dDeps, model3dFromImage } from './model3d_engine.ts';
 import { type ImageDeps, imageGenerate } from './image_engine.ts';
 import { benchModels } from './bench_engine.ts';
 import { codeProject } from './code_engine.ts';
+import { clipCut, clipsFind } from './clips_engine.ts';
 
 export type JobState = 'planning' | 'running' | 'processing' | 'reviewing';
 
@@ -436,6 +437,8 @@ export const LIVE_ENGINES: Record<string, JobEngine> = {
   [showcaseFilm.id]: showcaseFilm,
   [model3dFromImage.id]: model3dFromImage,
   [imageGenerate.id]: imageGenerate,
+  [clipsFind.id]: clipsFind,
+  [clipCut.id]: clipCut,
   // Admin only (aro-jobs/handler.ts): the model test bench.
   'bench.models': benchModels(),
   // ARO Code background builds (the GitHub token is sealed separately by aro-jobs/handler.ts).

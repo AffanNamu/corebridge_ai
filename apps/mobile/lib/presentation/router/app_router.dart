@@ -20,6 +20,7 @@ import '../screens/research_studio_screen.dart';
 import '../screens/three_d_studio_screen.dart';
 import '../screens/image_studio_screen.dart';
 import '../screens/model3d_viewer_screen.dart';
+import '../screens/shorts_screen.dart';
 import '../screens/studios_screen.dart';
 import '../screens/video_studio_screen.dart';
 import '../../data/local/local_cache.dart';
@@ -115,6 +116,10 @@ final routerProvider = Provider<GoRouter>((ref) {
               final extra = state.extra;
               return VideoStudioScreen(lyricsTitle: extra is Map ? extra['lyricsTitle'] as String? : null);
             },
+          ),
+          GoRoute(
+            path: '/video-studio/shorts',
+            builder: (context, state) => ShortsScreen(videoId: state.uri.queryParameters['video']),
           ),
           GoRoute(path: '/music-studio', builder: (context, state) => const MusicStudioScreen()),
           GoRoute(path: '/research-studio', builder: (context, state) => const ResearchStudioScreen()),

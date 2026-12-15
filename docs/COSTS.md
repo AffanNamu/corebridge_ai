@@ -212,6 +212,17 @@ The price is **80 credits** (`aro_engines.credits_per_job`). After payment fees 
 of about ₦340 at ₦1,700/$. That is a 45% margin in the worst case and 82% warm. Never price it below 50 credits. The full
 calculation is in docs/ARO_3D.md, "Price and profit".
 
+## 7. Shorts from a video (ARO Clips 1.0)
+
+ARO Clips runs in the same CPU sandbox (idle = $0). Finding the moments reads the whole video once: speech recognition
+(Whisper small, int8) and face detection take roughly a quarter to a half of the video's length in CPU time, spread
+over three workers at a time, so a 10-minute video costs about **$0.02**, plus one text-model call to choose the moments.
+Each short is a 15–60 s encode of about 20–40 seconds: **under $0.005**. These are estimates from a local run; the first
+paid live test will measure them.
+
+The price is **20 credits** to find the moments plus **5 credits per short** (`aro_engines.credits_per_job` for
+`video.clips` and `video.clip`), so 35 credits for three shorts. Failed steps return their credits. See docs/ARO_CLIPS.md.
+
 ## What you set once
 
 - Supabase secrets:
