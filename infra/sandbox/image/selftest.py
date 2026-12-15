@@ -4,8 +4,8 @@ video job does, and builds a small Cloud Blender model (GLB + preview), with no 
 
   docker run --rm --network none -v "$PWD/infra/sandbox:/t:ro" -v "$OUT:/out" IMAGE python /t/image/selftest.py
 
-Exit code 0 = the image renders videos, builds Blender models and speaks (watermarked) with no installs and no downloads
-(fonts and voice models included)."""
+Exit code 0 = the image renders videos, builds Blender models, speaks (watermarked) and makes clips (speech to text,
+faces, captions) with no installs and no downloads (fonts, voice and clip models included)."""
 import json, os, shutil, sys, time, types
 
 sys.modules["runpod"] = types.ModuleType("runpod")  # the handler needs runpod only for serverless.start
@@ -300,5 +300,31 @@ if vo.get("error") or not check["aro"] or abs(handler._probe(f"{project}/out.mp4
     problems.append(f"voice-over: {json.dumps(vo)} {json.dumps(check)}")
 else:
     shutil.copy(f"{project}/out.mp4", f"{OUT}/selftest-voiceover.mp4")
+
+# ARO Clips: the video above with the English voice as its sound is scanned (Whisper must hear the words, with times,
+# and the models must already be in the image) and cut into a 1080x1920 captioned short at -14 LUFS. FFmpeg reads the
+# file from disk here instead of a signed link.
+clip_src = f"{OUT}/clips-src.mp4"
+handler._run(["ffmpeg", "-v", "error", "-y", "-i", f"{OUT}/selftest.mp4", "-i", f"{OUT}/selftest-anim-af_heart.m4a", "-map", "0:v",
+              "-map", "1:a", "-c:v", "copy", "-c:a", "aac", "-shortest", clip_src], OUT, 60)
+handler.FFMPEG_NET = ["-protocol_whitelist", "file,https,tls,tcp,crypto"]
+handler._https = lambda u: isinstance(u, str) and (u.startswith("https://") or u.startswith("/"))
+started = time.time()
+r = handler.run_job({"mode": "clips_scan", "source_url": clip_src, "start": 0, "seconds": 60, "timeout_seconds": 300})
+scan = r.get("scan") or {}
+heard = " ".join(w[0] for w in scan.get("words") or []).lower()
+print("clips_scan", round(time.time() - started, 1), "s", scan.get("language"), heard[:200], len(scan.get("faces") or []), r.get("error") or "")
+if r.get("error") or r.get("exit_code") != 0 or r.get("setup") or scan.get("language") != "en" or "welcome" not in heard \
+        or not all(w[1] <= w[2] for w in scan.get("words") or []):
+    problems.append(f"clips_scan: {str(r.get('error') or r.get('output'))[-500:]} setup={r.get('setup')} heard={heard[:120]}")
+else:
+    r = handler.run_job({"mode": "clips_cut", "source_url": clip_src, "start": 0, "end": min(8, scan["end"]), "cuts": scan["cuts"],
+                         "faces": scan["faces"], "words": scan["words"], "language": "en", "timeout_seconds": 300,
+                         "upload_url": "https://upload.invalid/clips/short", "poster_upload_url": "https://upload.invalid/clips/poster"})
+    c = r.get("clip") or {}
+    print("clips_cut", json.dumps({k: v for k, v in c.items() if k != "shots"}), r.get("error") or "")
+    if r.get("exit_code") != 0 or (c.get("width"), c.get("height")) != (1080, 1920) or not c.get("captions") \
+            or abs(float((c.get("sound") or {}).get("lufs") or 0) + 14) > 1:
+        problems.append(f"clips_cut: {str(r.get('error') or r.get('output'))[-500:]}")
 
 sys.exit("SELF-TEST FAILED: " + "; ".join(problems) if problems else 0)

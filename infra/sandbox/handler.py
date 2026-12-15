@@ -57,6 +57,12 @@ adds ARO's AudioSeal watermark, encodes AAC (.m4a), checks the mark is readable 
 "join_video" take `voiceover` {text, voice, speed}: the speech is fitted to the video's length and added as its sound.
 The voice models run in this (root) process on text ARO wrote or the user typed; no user code runs.
 
+Clips (ARO Clips): mode "clips_scan" reads one window (`start`, `seconds` up to 300) of the user's video at
+`source_url`: the words with their times (faster-whisper running Whisper small, MIT), sentences, shot changes, faces
+(OpenCV YuNet, MIT) and loudness. Mode "clips_cut" makes one 1080x1920 short of `start`..`end` (up to 90 s): each shot
+cropped around its faces or shown whole on a blurred copy, word-by-word captions, sound at -14 LUFS, PUT to `upload_url`
+with a poster. The video is read by FFmpeg straight from its link and analysed as the unprivileged user.
+
 Inspection (mode "inspect"): returns `environment` {os, arch, cpus, memory_mb, disk_free_mb, gpu, tools}: what this
 machine is and which tool versions it has (each probed as the unprivileged user, after any `provision`). No
 repository, no command.
@@ -476,6 +482,8 @@ def _install(toolchains: list) -> str:
                        check=True, env=npm_env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         subprocess.run(["chmod", "-R", "a+rX", HYPERFRAMES_DIR], check=True)
         notes.append(f"hyperframes {HYPERFRAMES_VERSION}")
+    if "clips" in toolchains:
+        notes.append(_install_clips())
     if "blender" in toolchains and not os.path.exists(f"{BLENDER_DIR}/blender"):
         r = provision_tool(BUILTIN_TOOLS["blender"], put_on_path=False)
         if r["status"] == "failed":
@@ -3709,6 +3717,480 @@ def join_video(inp: dict, work: str, timeout: int, progress=None) -> dict:
                       **({"music": music} if music is not None else {})}}
 
 
+# ---- ARO Clips: a long video the user uploaded becomes vertical shorts ---------------------------------------------
+# Two modes. "clips_scan" reads one window (up to 5 minutes) of the source: what is said, word by word, with times
+# (faster-whisper, MIT, running OpenAI's Whisper small, MIT), where the shots change (FFmpeg's scene score) and where
+# the faces are twice a second (OpenCV's YuNet, MIT). "clips_cut" makes one short: the chosen part of the source is
+# reframed to 1080x1920 (each shot either cropped around its faces or, when that would cut someone off, shown whole on
+# a blurred copy of itself), the words are burned in as captions that light up as they are spoken, and the sound is
+# mastered to -14 LUFS. The engine (supabase/functions/aro-jobs/clips_engine.ts) picks the parts in between.
+#
+# The source is the user's own upload, so it is untrusted: FFmpeg reads it straight from its signed link (HTTPS only)
+# and the analysis runs as the unprivileged user, never in this root process.
+CLIPS_DIR = os.environ.get("ARO_CLIPS_DIR", "/opt/aro-clips")  # baked into the sandbox image (image/fetch_clips.py)
+CLIPS_PIP = ("faster-whisper==1.2.1", "opencv-python-headless==4.14.0.94")
+_HF = "https://huggingface.co"
+WHISPER_REV = "536b0662742c02347bc0e980a01041f333bce120"   # Systran/faster-whisper-small (MIT)
+YUNET_REV = "3cc26e7f1014a5ee5d74a42acee58bafc9d0a310"     # opencv/face_detection_yunet (MIT)
+CLIPS_FILES = {  # destination under CLIPS_DIR: (url, sha256); keep in step with image/fetch_clips.py
+    "whisper-small/config.json": (f"{_HF}/Systran/faster-whisper-small/resolve/{WHISPER_REV}/config.json",
+                                  "b55496ac7940a7ae47d2c01eab40edfd8701feec1229d9cce3b40014383fb828"),
+    "whisper-small/model.bin": (f"{_HF}/Systran/faster-whisper-small/resolve/{WHISPER_REV}/model.bin",
+                                "3e305921506d8872816023e4c273e75d2419fb89b24da97b4fe7bce14170d671"),
+    "whisper-small/tokenizer.json": (f"{_HF}/Systran/faster-whisper-small/resolve/{WHISPER_REV}/tokenizer.json",
+                                     "fb7b63191e9bb045082c79fd742a3106a12c99513ab30df4a0d47fa6cb6fd0ab"),
+    "whisper-small/vocabulary.txt": (f"{_HF}/Systran/faster-whisper-small/resolve/{WHISPER_REV}/vocabulary.txt",
+                                     "34ce3fe1c5041027b3f8d42912270993f986dbc4bb34cf27f951e34a1e453913"),
+    "yunet.onnx": (f"{_HF}/opencv/face_detection_yunet/resolve/{YUNET_REV}/face_detection_yunet_2023mar.onnx",
+                   "8f2383e4dd3cfbb4553ea8718107fc0423210dc964f9f4280604804ed2552fa4"),
+}
+CLIP_W, CLIP_H = 1080, 1920
+MAX_SCAN_SECONDS = 300          # one scan window; the engine scans a long video in several windows
+MAX_CLIP_SECONDS = 90
+MAX_SOURCE_SECONDS = 3 * 3600
+FACE_STEP = 0.5                 # faces are looked for twice a second
+SCENE_THRESHOLD = 0.32          # FFmpeg scene score that counts as a cut
+FFMPEG_NET = ["-protocol_whitelist", "https,tls,tcp,crypto"]
+NO_SPACE_LANGS = {"zh", "ja", "th", "lo", "km", "my", "yue", "bo"}  # written without spaces between words
+ACCENT_ASS = "&H0014FF39&"     # ARO green (57, 255, 20) in ASS's blue-green-red order
+
+
+def _clips_ready() -> bool:
+    try:
+        import importlib.util
+        return all(os.path.isfile(f"{CLIPS_DIR}/{k}") for k in CLIPS_FILES) and \
+            importlib.util.find_spec("faster_whisper") is not None and importlib.util.find_spec("cv2") is not None
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def _install_clips() -> str:
+    """faster-whisper, OpenCV and the two models, on an image built before ARO Clips (each file checked by SHA-256)."""
+    if _clips_ready():
+        return ""
+    subprocess.run([sys.executable, "-m", "pip", "install", "-q", "--no-cache-dir", "--root-user-action=ignore", *CLIPS_PIP],
+                   check=True, stdout=subprocess.DEVNULL)
+    for rel, (url, sha) in CLIPS_FILES.items():
+        dest = f"{CLIPS_DIR}/{rel}"
+        if os.path.isfile(dest) and _sha256_of(dest) == sha:
+            continue
+        os.makedirs(os.path.dirname(dest), exist_ok=True)
+        _download(url, dest + ".part", limit=600 * 1024 * 1024)
+        if _sha256_of(dest + ".part") != sha:
+            os.remove(dest + ".part")
+            raise ValueError(f"{rel} did not match its checksum")
+        os.replace(dest + ".part", dest)
+    subprocess.run(["chmod", "-R", "a+rX", CLIPS_DIR], check=True)
+    return "aro-clips models"
+
+
+def _https(url) -> bool:
+    return isinstance(url, str) and url.startswith("https://") and len(url) < 4000
+
+
+def probe_source(url: str, cwd: str) -> dict:
+    """The source's length, picture size as shown (phone videos stored sideways are turned upright), frame rate and
+    whether it has sound. Run as the unprivileged user."""
+    r = _run(["ffprobe", "-v", "error", *FFMPEG_NET, "-show_entries",
+              "format=duration:stream=codec_type,width,height,avg_frame_rate:stream_tags=rotate:stream_side_data=rotation",
+              "-of", "json", url], cwd, 60)
+    try:
+        data = json.loads(r["output"][r["output"].find("{"):])
+    except ValueError:
+        raise ValueError("The video could not be read.") from None
+    streams = data.get("streams") or []
+    video = next((s for s in streams if s.get("codec_type") == "video"), None)
+    if not video:
+        raise ValueError("This file has no picture.")
+    rot = 0
+    for side in video.get("side_data_list") or []:
+        if "rotation" in side:
+            rot = int(float(side["rotation"]))
+    rot = rot or int(float((video.get("tags") or {}).get("rotate") or 0))
+    w, h = int(video.get("width") or 0), int(video.get("height") or 0)
+    if abs(rot) % 180 == 90:
+        w, h = h, w
+    num, _, den = str(video.get("avg_frame_rate") or "0/1").partition("/")
+    fps = float(num or 0) / float(den or 1) if float(den or 1) else 0.0
+    return {"seconds": round(float((data.get("format") or {}).get("duration") or 0), 2), "width": w, "height": h,
+            "fps": round(fps, 3), "audio": any(s.get("codec_type") == "audio" for s in streams)}
+
+
+def parse_cuts(text: str, offset: float = 0.0) -> list:
+    """Cut times from FFmpeg's metadata=print output (one 'pts_time:' line per frame that passed the scene test)."""
+    return [round(float(m) + offset, 3) for m in re.findall(r"pts_time:([0-9.]+)", text)]
+
+
+def analyse_window(folder: str, language: str = "", threads: int = 4) -> dict:
+    """Runs in a separate process as the unprivileged user (scan_cli): Whisper on audio.wav, YuNet on frames/*.jpg,
+    loudness per second. Times are from the window's start."""
+    import glob
+    import numpy as np
+    out = {"language": None, "language_probability": None, "words": [], "segments": [], "faces": [], "loudness": []}
+    wav = f"{folder}/audio.wav"
+    if os.path.isfile(wav) and os.path.getsize(wav) > 1000:
+        pcm = np.frombuffer(open(wav, "rb").read()[44:], dtype=np.int16).astype(np.float32) / 32768.0
+        n = len(pcm) // 16000
+        if n:
+            rms = np.sqrt((pcm[: n * 16000].reshape(n, 16000) ** 2).mean(axis=1) + 1e-10)
+            out["loudness"] = [round(float(v), 1) for v in 20 * np.log10(rms)]
+        from faster_whisper import WhisperModel
+        model = WhisperModel(f"{CLIPS_DIR}/whisper-small", device="cpu", compute_type="int8", cpu_threads=threads)
+        segments, info = model.transcribe(pcm, language=language or None, word_timestamps=True, vad_filter=True,
+                                          beam_size=5, condition_on_previous_text=False)
+        for seg in segments:
+            text = seg.text.strip()
+            if not text:
+                continue
+            out["segments"].append([round(seg.start, 2), round(seg.end, 2), text])
+            for w in seg.words or []:
+                if w.word.strip():
+                    out["words"].append([w.word.strip(), round(w.start, 2), round(w.end, 2), round(w.probability, 2)])
+        out["language"], out["language_probability"] = info.language, round(float(info.language_probability), 2)
+    frames = sorted(glob.glob(f"{folder}/frames/*.jpg"))
+    if frames:
+        import cv2
+        cv2.setNumThreads(threads)
+        det = None
+        for i, path in enumerate(frames):
+            img = cv2.imread(path)
+            if img is None:
+                continue
+            h, w = img.shape[:2]
+            if det is None:
+                det = cv2.FaceDetectorYN.create(f"{CLIPS_DIR}/yunet.onnx", "", (w, h), 0.6, 0.3, 50)
+            det.setInputSize((w, h))
+            _, found = det.detect(img)
+            faces = []
+            for f in (found if found is not None else []):
+                fx, fy, fw, fh = (float(v) for v in f[:4])
+                if fw * fh < 0.0004 * w * h:
+                    continue  # tiny faces in a crowd don't steer the frame
+                faces.append([round((fx + fw / 2) / w, 3), round((fy + fh / 2) / h, 3), round(fw / w, 3), round(float(f[-1]), 2)])
+            faces.sort(key=lambda f: -f[2])
+            out["faces"].append([round(i * FACE_STEP, 2), faces[:3]])
+    return out
+
+
+def scan_cli() -> None:
+    """Entry point of the analysis process: python3 -I -c 'import aro_clips; aro_clips.scan_cli()' <folder> <lang> <threads>."""
+    folder, language, threads = sys.argv[1], sys.argv[2], int(sys.argv[3])
+    with open(f"{folder}/analysis.json", "w") as f:
+        json.dump(analyse_window(folder, language, threads), f)
+
+
+def clips_scan_job(inp: dict, work: str, timeout: int, progress=None) -> dict:
+    """Reads one window [start, start + seconds) of the source at `source_url`: words, sentences, shot changes, faces
+    and loudness, all with times from the start of the source. The first window also returns the source's facts."""
+    started = time.time()
+    url = inp.get("source_url")
+    if not _https(url):
+        return {"error": "No link to the video."}
+    start = max(0.0, float(inp.get("start") or 0))
+    seconds = float(inp.get("seconds") or MAX_SCAN_SECONDS)
+    if not 1 <= seconds <= MAX_SCAN_SECONDS + 5:
+        return {"error": f"A scan window is 1 to {MAX_SCAN_SECONDS} seconds."}
+    language = str(inp.get("language") or "")
+    if language and not re.fullmatch(r"[a-z]{2,3}", language):
+        return {"error": "The language must be a code like en or ha."}
+    folder = f"{work}/scan"
+    os.makedirs(f"{folder}/frames")
+    subprocess.run(["chown", "-R", f"{USER}:{USER}", work], check=True)
+    _stage(progress, "reading the video")
+    try:
+        facts = probe_source(url, folder)
+    except ValueError as err:
+        return {"error": str(err)}
+    if facts["seconds"] > MAX_SOURCE_SECONDS:
+        return {"error": "The video is longer than 3 hours."}
+    if start >= facts["seconds"]:
+        return {"error": "The window starts after the end of the video."}
+    seconds = min(seconds, facts["seconds"] - start)
+    # One pass over the window: a small copy for the scene score, two frames a second for faces, 16 kHz mono sound.
+    graph = (f"[0:v:0]split=2[s][f];[s]scale=192:-2,select='gt(scene,{SCENE_THRESHOLD})',metadata=print:file=cuts.txt[sv];"
+             f"[f]fps={1 / FACE_STEP:g},scale=480:-2[fv]")
+    args = ["ffmpeg", "-v", "error", "-nostdin", "-y", *FFMPEG_NET, "-ss", f"{start:.3f}", "-t", f"{seconds:.3f}", "-i", url,
+            "-filter_complex", graph, "-map", "[sv]", "-f", "null", "-", "-map", "[fv]", "-q:v", "5", "frames/%05d.jpg"]
+    if facts["audio"]:
+        args += ["-map", "0:a:0", "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", "audio.wav"]
+    r = _run(args, folder, max(30, int(timeout * 0.35)))
+    if r["exit_code"] != 0:
+        return {**r, "exit_code": r["exit_code"] or 1, "output": f"The video could not be read.\n{r['output'][-600:]}"}
+    cuts = parse_cuts(open(f"{folder}/cuts.txt").read() if os.path.isfile(f"{folder}/cuts.txt") else "", start)
+    _stage(progress, "listening and looking")
+    shutil.copy(os.path.abspath(__file__), f"{folder}/aro_clips.py")
+    subprocess.run(["chown", "-R", f"{USER}:{USER}", folder], check=True)
+    left = max(30, int(timeout - (time.time() - started) - 10))
+    a = _run(["python3", "-I", "-c", "import sys, types; sys.modules.setdefault('runpod', types.ModuleType('runpod')); sys.path.insert(0, '.'); "
+              "import aro_clips; aro_clips.scan_cli()",
+              folder, language, str(max(1, min(8, int(_cpus() or 2))))], folder, left,
+             {"HF_HUB_OFFLINE": "1", "OMP_NUM_THREADS": str(max(1, min(8, int(_cpus() or 2))))})
+    if a["exit_code"] != 0 or not os.path.isfile(f"{folder}/analysis.json"):
+        return {**a, "exit_code": a["exit_code"] or 1, "output": f"The video could not be analysed.\n{a['output'][-800:]}"}
+    found = json.load(open(f"{folder}/analysis.json"))
+    shift = lambda t: round(t + start, 2)  # noqa: E731
+    words = [[w, shift(s), shift(e), p] for w, s, e, p in found["words"] if s < seconds]
+    scan = {
+        "start": round(start, 2), "end": round(start + seconds, 2),
+        "language": found["language"], "language_probability": found["language_probability"],
+        "words": words, "segments": [[shift(s), shift(e), t] for s, e, t in found["segments"] if s < seconds],
+        "cuts": [c for c in cuts if c > start + 0.05], "faces": [[shift(t), f] for t, f in found["faces"]],
+        "loudness": found["loudness"], "source": facts,
+    }
+    return {"exit_code": 0, "timed_out": False, "duration_ms": int((time.time() - started) * 1000),
+            "output": f"Read {seconds:.0f}s from {start:.0f}s: {len(words)} words, {len(scan['cuts'])} shot changes.", "scan": scan}
+
+
+def _even(n: float) -> int:
+    return max(2, int(round(n / 2)) * 2)
+
+
+def plan_reframe(start: float, end: float, cuts: list, faces: list, width: int, height: int) -> list:
+    """How each shot of the clip [start, end) fills a 9:16 frame. Returns [{from, to, mode, x}] with times from the
+    clip's start: "crop" takes a full-height 9:16 window whose left edge is `x` pixels into the source, centred on the
+    shot's main face; "fit" shows the whole picture on a blurred copy of itself. A shot is fitted when it has no face
+    most of the time, when two people far apart would not both fit, or when the face moves out of any fixed window.
+    One window per shot (never a moving camera inside a shot), so the result looks edited, not tracked."""
+    length = end - start
+    edges = [0.0] + [round(c - start, 3) for c in sorted(cuts) if 0.25 < c - start < length - 0.25] + [round(length, 3)]
+    crop_w = _even(height * 9 / 16)
+    vertical = width <= crop_w * 1.12   # already about 9:16 (or taller): show it whole
+    shots = []
+    for a, b in zip(edges, edges[1:]):
+        if b - a < 0.05:
+            continue
+        mode, x = "fit", 0
+        inside = [f for t, f in faces if start + a <= t < start + b]
+        if not vertical and inside:
+            main = [f[0] for f in inside if f]   # the biggest face in each sample
+            seen = len(main) / len(inside)
+            if seen >= 0.4:
+                xs = sorted(f[0] for f in main)
+                cx = xs[len(xs) // 2] * width
+                x = int(min(max(0, cx - crop_w / 2), width - crop_w)) // 2 * 2
+                # A face must sit inside the window with a small margin, except at the picture's own edges.
+                lo = x / width + 0.02 if x > 0 else -1.0
+                hi = (x + crop_w) / width - 0.02 if x < width - crop_w else 2.0
+                outside = sum(1 for f in main if not lo <= f[0] <= hi) / len(main)
+                # Two faces of similar size that can't share the window: an interview two-shot.
+                pair = sum(1 for f in inside if len(f) > 1 and f[1][2] >= 0.6 * f[0][2] and abs(f[1][0] - f[0][0]) * width > crop_w * 0.8)
+                if outside <= 0.25 and pair / len(inside) < 0.5:
+                    mode = "crop"
+        shots.append({"from": round(a, 3), "to": round(b, 3), "mode": mode, "x": x if mode == "crop" else 0})
+    merged = []
+    for s in shots:  # neighbouring shots with the same framing become one
+        if merged and merged[-1]["mode"] == s["mode"] and merged[-1]["x"] == s["x"]:
+            merged[-1]["to"] = s["to"]
+        else:
+            merged.append(dict(s))
+    return merged
+
+
+def reframe_filter(shots: list, width: int, height: int, fps: float, ass: str = "") -> str:
+    """The FFmpeg filter graph for plan_reframe's shots: input [0:v], output [v] at 1080x1920."""
+    fps = min(30.0, fps) if fps and fps > 1 else 30.0
+    crop_w = min(width - width % 2, _even(height * 9 / 16))
+    crops = [s for s in shots if s["mode"] == "crop"]
+    fits = [s for s in shots if s["mode"] == "fit"]
+    parts = []
+    head = f"[0:v]fps={fps:g},setsar=1"
+    if crops and fits:
+        parts.append(f"{head},split=2[c0][f0]")
+        cin, fin = "[c0]", "[f0]"
+    else:
+        parts.append(f"{head}[src]")
+        cin = fin = "[src]"
+    if fits:
+        parts.append(f"{fin}split=2[fb][ff]")
+        parts.append(f"[fb]scale={CLIP_W // 4}:{CLIP_H // 4}:force_original_aspect_ratio=increase,crop={CLIP_W // 4}:{CLIP_H // 4},"
+                     f"boxblur=12:2,eq=brightness=-0.06,scale={CLIP_W}:{CLIP_H}[bg]")
+        parts.append(f"[ff]scale={CLIP_W}:{CLIP_H}:force_original_aspect_ratio=decrease,setsar=1[fg]")
+        parts.append("[bg][fg]overlay=(W-w)/2:(H-h)/2[fit]")
+    if crops:
+        expr = _x_expr(shots)   # piecewise constant: the window of the shot that contains t
+        parts.append(f"{cin}crop={crop_w}:{height - height % 2}:'{expr}':0,scale={CLIP_W}:{CLIP_H}:flags=lanczos,setsar=1[crop]")
+    if crops and fits:
+        on = "+".join(f"between(t,{s['from']:.3f},{s['to'] - 0.001:.3f})" for s in crops)
+        parts.append(f"[fit][crop]overlay=0:0:enable='{on}'[framed]")
+    else:
+        parts.append(f"{'[crop]' if crops else '[fit]'}null[framed]")
+    parts.append(f"[framed]{'ass=' + ass + ':fontsdir=/usr/share/fonts,' if ass else ''}format=yuv420p[v]")
+    return ";".join(parts)
+
+
+def _x_expr(shots: list) -> str:
+    """crop's x as a function of t: each crop shot's x until it ends (fit shots keep the last x; they are hidden)."""
+    crops = [s for s in shots if s["mode"] == "crop"]
+    expr = str(crops[-1]["x"])
+    for s in reversed(crops[:-1]):
+        expr = f"if(lt(t,{s['to']:.3f}),{s['x']},{expr})"
+    return expr
+
+
+def _ass_text(word: str) -> str:
+    return re.sub(r"[{}\\]", "", word).replace("\n", " ")
+
+
+def caption_chunks(words: list, language: str = "", max_words: int = 3, max_chars: int = 18) -> list:
+    """Groups timed words [[text, start, end], ...] into short caption lines: up to `max_words` words (or `max_chars`
+    letters), broken early at a pause or the end of a sentence. Returns [{start, end, words}]."""
+    chunks, cur = [], []
+    joiner = "" if language in NO_SPACE_LANGS else " "
+    for w in words:
+        text, s, e = _ass_text(str(w[0]).strip()), float(w[1]), float(w[2])
+        if not text:
+            continue
+        if cur:
+            gap = s - cur[-1][2]
+            size = len(joiner.join(x[0] for x in cur + [[text]]))
+            # Scripts without spaces: Whisper's "words" are a character or two, and each letter is wide.
+            limit, chars = (max_words * 3, max_chars // 2) if not joiner else (max_words, max_chars)
+            if gap > 0.6 or len(cur) >= limit or size > chars or re.search(r"[.!?。！？]$", cur[-1][0]):
+                chunks.append(cur)
+                cur = []
+        cur.append([text, s, max(e, s + 0.05)])
+    if cur:
+        chunks.append(cur)
+    return [{"start": c[0][1], "end": c[-1][2], "words": c} for c in chunks]
+
+
+def _ass_time(t: float) -> str:
+    t = max(0.0, t)
+    cs = int(round(t * 100))
+    return f"{cs // 360000}:{cs // 6000 % 60:02d}:{cs // 100 % 60:02d}.{cs % 100:02d}"
+
+
+def build_ass(words: list, language: str = "", length: float = 0.0) -> str:
+    """Word-by-word captions for a 1080x1920 clip (times from the clip's start): short lines in the lower third, white
+    with a dark outline, the word being spoken in ARO green. Noto Sans covers most scripts; libass falls back to the
+    other Noto fonts (Arabic, Devanagari, CJK, ...) for letters it lacks."""
+    joiner = "" if language in NO_SPACE_LANGS else " "
+    head = ("[Script Info]\nScriptType: v4.00+\nPlayResX: 1080\nPlayResY: 1920\nWrapStyle: 0\nScaledBorderAndShadow: yes\n\n"
+            "[V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, "
+            "Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n"
+            "Style: Word,Noto Sans,84,&H00FFFFFF,&H00FFFFFF,&H00000000,&H64000000,-1,0,0,0,100,100,0,0,1,7,3,2,90,90,560,1\n\n"
+            "[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n")
+    lines = []
+    chunks = caption_chunks(words, language)
+    for i, c in enumerate(chunks):
+        nxt = chunks[i + 1]["start"] if i + 1 < len(chunks) else (length or c["end"] + 0.4)
+        hold = min(nxt, c["end"] + 0.4)   # keep the line up through a short pause
+        for j, w in enumerate(c["words"]):
+            s = w[1] if j else c["start"]
+            e = c["words"][j + 1][1] if j + 1 < len(c["words"]) else hold
+            if e - s < 0.02:
+                continue
+            text = joiner.join(f"{{\\c{ACCENT_ASS}}}{x[0]}{{\\c&HFFFFFF&}}" if k == j else x[0] for k, x in enumerate(c["words"]))
+            lines.append(f"Dialogue: 0,{_ass_time(s)},{_ass_time(e)},Word,,0,0,0,,{text}")
+    return head + "\n".join(lines) + ("\n" if lines else "")
+
+
+def _loudnorm_as_user(folder: str, src: str, dest: str, timeout: int) -> dict:
+    """_loudnorm's two passes, run as the unprivileged user (the sound comes from the user's own file)."""
+    f = f"loudnorm=I={TARGET_LUFS}:TP={TARGET_TP}:LRA=11:print_format=json"
+    first = _run(["ffmpeg", "-hide_banner", "-nostats", "-nostdin", "-i", src, "-af", f, "-f", "null", "-"], folder, timeout)
+    out = first["output"]
+    m = json.loads(out[out.rfind("{"):out.rfind("}") + 1])
+    if not all(_finite(m.get(k)) for k in ("input_i", "input_tp", "input_lra", "input_thresh", "target_offset")):
+        return {"silent": True}   # no sound to master (silence measures as -inf)
+    second = _run(["ffmpeg", "-hide_banner", "-nostats", "-nostdin", "-y", "-i", src, "-af",
+                   f + f":measured_I={m['input_i']}:measured_TP={m['input_tp']}:measured_LRA={m['input_lra']}"
+                   f":measured_thresh={m['input_thresh']}:offset={m['target_offset']}:linear=true",
+                   "-ar", str(SOUND_RATE), "-c:a", "pcm_s16le", dest], folder, timeout)
+    if second["exit_code"] != 0:
+        raise RuntimeError(second["output"][-300:])
+    o = second["output"]
+    res = json.loads(o[o.rfind("{"):o.rfind("}") + 1])
+    return {"lufs": round(float(res["output_i"]), 1), "true_peak": round(float(res["output_tp"]), 1)}
+
+
+def _finite(v) -> bool:
+    try:
+        x = float(v)
+        return x == x and abs(x) != float("inf")
+    except (TypeError, ValueError):
+        return False
+
+
+def clips_cut_job(inp: dict, work: str, timeout: int, progress=None) -> dict:
+    """Makes one vertical short from [start, end) of the source: reframed (plan_reframe), captioned (build_ass, when
+    `captions` is not false and there are words), sound mastered to -14 LUFS, H.264 + AAC, then PUT to `upload_url`
+    with a poster JPEG to `poster_upload_url`. `cuts`, `faces` and `words` come from the scans (times from the start of
+    the source)."""
+    started = time.time()
+    url = inp.get("source_url")
+    if not _https(url) or not _https(inp.get("upload_url")):
+        return {"error": "No link to the video or nowhere to save the clip."}
+    start, end = float(inp.get("start") or 0), float(inp.get("end") or 0)
+    if not (start >= 0 and 3 <= end - start <= MAX_CLIP_SECONDS):
+        return {"error": f"A clip is 3 to {MAX_CLIP_SECONDS} seconds long."}
+    folder = f"{work}/cut"
+    os.makedirs(folder)
+    subprocess.run(["chown", "-R", f"{USER}:{USER}", work], check=True)
+    _stage(progress, "reading the video")
+    try:
+        facts = probe_source(url, folder)
+    except ValueError as err:
+        return {"error": str(err)}
+    end = min(end, facts["seconds"])
+    length = round(end - start, 3)
+    if length < 3:
+        return {"error": "The clip is past the end of the video."}
+    cuts = [float(c) for c in (inp.get("cuts") or []) if isinstance(c, (int, float))]
+    faces = [f for f in (inp.get("faces") or []) if isinstance(f, list) and len(f) == 2 and isinstance(f[1], list)]
+    shots = plan_reframe(start, end, cuts, faces, facts["width"], facts["height"])
+    words = [[w[0], float(w[1]) - start, float(w[2]) - start] for w in (inp.get("words") or [])
+             if isinstance(w, list) and len(w) >= 3 and start - 0.05 <= float(w[1]) < end]
+    language = str(inp.get("language") or "")
+    ass = ""
+    if inp.get("captions", True) is not False and words:
+        with open(f"{folder}/captions.ass", "w", encoding="utf-8") as fh:
+            fh.write(build_ass(words, language, length))
+        ass = "captions.ass"
+    sound = None
+    if facts["audio"]:
+        _stage(progress, "mastering the sound")
+        a = _run(["ffmpeg", "-v", "error", "-nostdin", "-y", *FFMPEG_NET, "-ss", f"{start:.3f}", "-t", f"{length:.3f}", "-i", url,
+                  "-map", "0:a:0", "-ac", "2", "-ar", str(SOUND_RATE), "-c:a", "pcm_s16le", "raw.wav"], folder, 120)
+        if a["exit_code"] == 0:
+            try:
+                sound = _loudnorm_as_user(folder, "raw.wav", "sound.wav", 120)
+            except (RuntimeError, ValueError) as err:
+                sound = {"error": str(err)[:200]}
+            if not os.path.isfile(f"{folder}/sound.wav"):
+                os.replace(f"{folder}/raw.wav", f"{folder}/sound.wav") if os.path.isfile(f"{folder}/raw.wav") else None
+    _stage(progress, "making the clip")
+    graph = reframe_filter(shots, facts["width"], facts["height"], facts["fps"], ass)
+    args = ["ffmpeg", "-v", "error", "-nostdin", "-y", *FFMPEG_NET, "-ss", f"{start:.3f}", "-t", f"{length:.3f}", "-i", url]
+    has_sound = os.path.isfile(f"{folder}/sound.wav")
+    if has_sound:
+        args += ["-i", "sound.wav"]
+    args += ["-filter_complex", graph, "-map", "[v]", *(["-map", "1:a"] if has_sound else []),
+             "-c:v", "libx264", "-preset", "medium", "-crf", "21", "-maxrate", "6M", "-bufsize", "12M", "-profile:v", "high",
+             "-pix_fmt", "yuv420p", *(["-c:a", "aac", "-b:a", "160k"] if has_sound else []), "-t", f"{length:.3f}",
+             "-metadata", "comment=Made with ARO Clips", "-movflags", "+faststart", "clip.mp4"]
+    r = _run(args, folder, max(30, int(timeout - (time.time() - started) - 40)))
+    out = f"{folder}/clip.mp4"
+    if r["exit_code"] != 0 or not os.path.isfile(out):
+        return {**r, "exit_code": r["exit_code"] or 1, "output": f"The clip could not be made.\n{r['output'][-800:]}"}
+    size = os.path.getsize(out)
+    if size > MAX_VIDEO_BYTES:
+        return {**r, "exit_code": 1, "output": "The clip is larger than 50 MB."}
+    made = _probe(out)
+    _stage(progress, "uploading")
+    _put(inp["upload_url"], out, "video/mp4")
+    poster = False
+    if _https(inp.get("poster_upload_url")):
+        at = min(max(0.0, float(inp.get("poster_at") or 0.8)), max(0.0, made["seconds"] - 0.1))
+        p = _run(["ffmpeg", "-v", "error", "-nostdin", "-y", "-ss", f"{at:.2f}", "-i", "clip.mp4", "-frames:v", "1", "-q:v", "3", "poster.jpg"], folder, 60)
+        if p["exit_code"] == 0 and os.path.isfile(f"{folder}/poster.jpg"):
+            _put(inp["poster_upload_url"], f"{folder}/poster.jpg", "image/jpeg")
+            poster = True
+    return {**r, "output": f"Made a {made['seconds']}s clip at {made['width']}x{made['height']} ({size} bytes).",
+            "clip": {**made, "bytes": size, "poster": poster, "shots": shots, "captions": bool(ass),
+                     "caption_lines": len(caption_chunks(words, language)) if ass else 0, "sound": sound}}
+
+
 def _stage(progress, stage: str) -> None:
     """Tell the caller what the render is doing (shown live in the app). Best effort: never fails the job."""
     if progress:
@@ -3730,7 +4212,7 @@ def run_job(inp: dict, progress=None) -> dict:
 
 def _run_job(inp: dict, progress=None) -> dict:
     mode = inp.get("mode", "repo")
-    timeout = max(10, min(int(inp.get("timeout_seconds") or 120), 540 if mode in ("browser", "video", "blender", "join_video", "showcase") else 300))
+    timeout = max(10, min(int(inp.get("timeout_seconds") or 120), 540 if mode in ("browser", "video", "blender", "join_video", "showcase", "clips_scan", "clips_cut") else 300))
     work = tempfile.mkdtemp(prefix="job-")
     shims = tempfile.mkdtemp(prefix="aro-shims-")
     try:
@@ -3776,6 +4258,13 @@ def _run_job(inp: dict, progress=None) -> dict:
         if mode == "join_video":
             setup.append(_install(["ffmpeg"]))
             return {**join_video(inp, work, timeout, progress), "setup": ", ".join(s for s in setup if s)}
+        if mode in ("clips_scan", "clips_cut"):
+            started = time.time()
+            _stage(progress, "setting up")
+            setup.append(_install(["ffmpeg"] + (["clips"] if mode == "clips_scan" else [])))
+            left = max(30, int(timeout - (time.time() - started)))
+            job = clips_scan_job if mode == "clips_scan" else clips_cut_job
+            return {**job(inp, work, left, progress), "setup": ", ".join(s for s in setup if s)}
         if mode == "python":
             code = str(inp.get("code") or "")
             if not code.strip():

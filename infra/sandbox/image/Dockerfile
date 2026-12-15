@@ -28,6 +28,9 @@
 #                           phonemizer-fork / espeakng-loader (GPL-3, run only on ARO's servers) and jieba / pypinyin
 #                           for Chinese (MIT); and Meta's AudioSeal watermarker (MIT) exported to ONNX in the stage below,
 #                           so no PyTorch ships in the image.
+#   * ARO Clips             /opt/aro-clips: faster-whisper 1.2.1 (MIT) with OpenAI's Whisper small (MIT, Systran's
+#                           CTranslate2 conversion) for words with times, and OpenCV 4.14 headless (Apache-2.0) with the
+#                           YuNet face detector (MIT); fetch_clips.py pins both models' revisions and SHA-256s. ~0.6 GB.
 
 # Stage 1: export AudioSeal (PyTorch) to ONNX. Only the two .onnx files leave this stage.
 FROM python:3.12-bookworm@sha256:d1f53c761efb83cc3c238a8ee02e85384c7482f2b282fcbc817e5a38e3d55cd7 AS watermark
@@ -137,3 +140,11 @@ COPY fetch_voice.py /opt/aro-voice-build.py
 COPY --from=watermark /out/aro_wm_gen.onnx /out/aro_wm_det.onnx /opt/aro-voice/
 RUN set -eux; python /opt/aro-voice-build.py /opt/aro-voice; rm -f /opt/aro-voice-build.py; chmod -R a+rX /opt/aro-voice; \
     ls /opt/aro-voice /opt/aro-voice/voices | head -5; du -sh /opt/aro-voice
+
+# ARO Clips (handler.py, modes clips_scan and clips_cut): a long video the user uploaded becomes vertical shorts.
+# Keep the versions in step with CLIPS_PIP in handler.py (an older image installs them at job time instead).
+RUN pip install --root-user-action=ignore --no-cache-dir faster-whisper==1.2.1 opencv-python-headless==4.14.0.94
+COPY fetch_clips.py /opt/aro-clips-build.py
+RUN set -eux; python /opt/aro-clips-build.py /opt/aro-clips; rm -f /opt/aro-clips-build.py; chmod -R a+rX /opt/aro-clips; \
+    python -c "import faster_whisper, cv2; print(faster_whisper.__version__, cv2.__version__, hasattr(cv2, 'FaceDetectorYN'))"; \
+    du -sh /opt/aro-clips
