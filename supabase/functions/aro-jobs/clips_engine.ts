@@ -196,7 +196,7 @@ async function pick(job: JobInput, source: { title: string; assetId: string }, c
   return {
     kind: 'done',
     output: {
-      summary: `Found ${picks.length} moment${picks.length === 1 ? '' : 's'} for shorts in a ${Math.round(merged.seconds / 60)}-minute video.${short}`,
+      summary: `Found ${picks.length} moment${picks.length === 1 ? '' : 's'} for shorts in a ${merged.seconds < 90 ? `${Math.round(merged.seconds)}-second` : `${Math.round(merged.seconds / 60)}-minute`} video.${short}`,
       picks: picks.map(({ start, end, title, why, score, by }) => ({ start, end, title, why, score, by })),
       language: merged.language, words: merged.words.length, analysis_path: paths.analysis, engine: CLIPS_LABEL,
     },

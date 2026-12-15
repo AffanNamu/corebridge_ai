@@ -6,9 +6,11 @@ The shorts and a timed transcript go to the user's Library.
 
 ARO Clips was written from scratch for ARO. Other open projects were read for ideas only; no code was copied.
 
-**Status: built and tested, not switched on.** The sandbox modes, the engines, chat routing and the app and web screens
-are done. It stays off until the steps in "Switching it on" are done: until `ARO_CLIPS` is on, chat never offers clips
-and Make shorts answers "ARO Clips is not available right now" before anything is charged.
+**Status: deployed; waiting for `ARO_CLIPS=on`.** The sandbox image with the models is built and on the sandbox
+endpoint, the engines are in the database and the functions are deployed. A live run on 2026-12-15 (a 20-second video
+with no speech) took 11 s to find the moment and 30 s to make a 1080 × 1920 short, for 25 credits. Until `ARO_CLIPS` is
+on, chat never offers clips and Make shorts answers "ARO Clips is not available right now" before anything is charged.
+A live run on a video with speech is the last check.
 
 ## What people can do
 
