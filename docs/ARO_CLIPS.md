@@ -10,7 +10,18 @@ ARO Clips was written from scratch for ARO. Other open projects were read for id
 endpoint, the engines are in the database and the functions are deployed. A live run on 2026-12-15 (a 20-second video
 with no speech) took 11 s to find the moment and 30 s to make a 1080 × 1920 short, for 25 credits. Until `ARO_CLIPS` is
 on, chat never offers clips and Make shorts answers "ARO Clips is not available right now" before anything is charged.
-A live run on a video with speech is the last check.
+
+A second live run the same day used a 35-second narrated video (an ARO Video with a 23-second English voice-over and a
+music bed under it), asking for 2 shorts of about 15 seconds with captions:
+
+- Listening and choosing took 97 s. Whisper heard all 72 words of the script (only the commas were dropped) and found
+  the language (`en`). ARO 1.5 chose the moment (`picked_by: aro`): 0:00 to 0:12.5, "Power Cuts Hurt Small Shops".
+- The short took 23 s: 1080 × 1920, 12.5 s, word-by-word captions, sound at -14.0 LUFS (true peak -2.1 dB).
+- The second short was not made: the speech ends at 0:23, and what was left after the first pick was too short for
+  another one. That job ended with "The video only had room for 1 clip" and cost nothing (25 credits in all, not 30).
+
+Not checked live yet: framing on faces (ARO Video has no people in it, so `framed_on_faces` was 0) and a long
+upload of several minutes. Both need a real video from a user.
 
 ## What people can do
 
