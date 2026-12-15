@@ -7,7 +7,7 @@
 // letter widths, so a long word or line shrinks to fit the frame instead of running off it.
 
 import { type Aspect, type Beat, isScene, type SceneKind, type Storyboard, totalSeconds } from './storyboard.ts';
-import { brandEnd, type SceneCtx, sceneBackground, sceneBody, sceneCss, sceneCues } from './scenes.ts';
+import { brandCta, brandEnd, type SceneCtx, sceneBackground, sceneBody, sceneCss, sceneCues } from './scenes.ts';
 
 export interface Look {
   bg: string;
@@ -296,7 +296,8 @@ export function composeVideo(s: Storyboard): string {
   #root::after { content: ''; position: absolute; inset: 0; pointer-events: none; z-index: 5; background-image: ${grain};
     opacity: ${look.grain}; mix-blend-mode: overlay; }
   #root > section.beat { position: absolute; inset: 0; display: grid; place-items: center; padding: 0 ${z.pad}px; box-sizing: border-box; }
-  .cam { width: 100%; animation-name: drift; animation-timing-function: linear; animation-fill-mode: both; }
+  /* min-width 0: a wide piece inside (a product fan) must not widen the beat and push it off centre. */
+  .cam { width: 100%; min-width: 0; animation-name: drift; animation-timing-function: linear; animation-fill-mode: both; }
   @keyframes drift { from { transform: scale(1); } to { transform: scale(1.035); } }
   .out { animation: leave .3s cubic-bezier(.7,0,.84,0) both; animation-play-state: running; }
   @keyframes leave { from { opacity: 1; transform: translateY(0); } to { opacity: 0; transform: translateY(-${Math.round(z.h * 0.02)}px); } }
@@ -426,6 +427,7 @@ export function soundCues(s: Storyboard, opts: { voice?: boolean } = {}): SoundC
         const before = s.beats[i - 1]?.seconds ?? 0;
         if (i > 0 && before >= 1.6) add('riser', start, 0.5, Math.min(1.4, before - 0.3));
         if (s.brand) add('hit', start + 0.1, 0.7);
+        if (s.brand && brandCta(b, s.brand)) add('pop', start + 1.0, 0.55);
         add('chime', start + 0.15, 0.7);
         break;
       }

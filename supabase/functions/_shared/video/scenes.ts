@@ -191,7 +191,7 @@ export function sceneBody(b: Beat & { kind: SceneKind }, ctx: SceneCtx): string 
         `<div class="display ck-name">${ctx.esc(name)}</div>` + (b.tag ? `<div class="ck-tag">${ctx.esc(b.tag)}</div>` : '') +
         (b.price ? `<div class="ck-price">${odometer(b.price, 0.5)}</div>` : '') +
         `<div class="ck-btn" style="background:${fg};color:${on}"><span>${ctx.esc(b.action ?? 'Buy now')}</span>` +
-        `<svg viewBox="0 0 12 12"><path d="M3 9 9 3M4 3h5v5" stroke="currentColor" stroke-width="1.6" fill="none"/></svg>` +
+        arrow() +
         `<i class="ripple"></i><div class="cur"><svg class="curp" viewBox="0 0 24 24"><path d="M3 2 20 12l-7.5 1.5L9 21Z" fill="#fff" stroke="#111" stroke-width="1.6" stroke-linejoin="round"/></svg></div>` +
         `</div></div></div></div></div>`;
     }
@@ -226,15 +226,28 @@ const sameText = (a: string, b?: string) => {
   return !!b && n(a) === n(b);
 };
 
+/** A small north-east arrow in the text colour (buttons). */
+const arrow = () => `<svg viewBox="0 0 12 12"><path d="M3 9 9 3M4 3h5v5" stroke="currentColor" stroke-width="1.6" fill="none"/></svg>`;
+
+/** The end beat's call to action when it is short and not just the brand's name or website again, else ''. */
+export function brandCta(b: Beat, brand: Brand): string {
+  const text = (b.text ?? '').trim();
+  if (!text || text.split(/\s+/).length > 4 || sameText(text, brand.name) || sameText(text, brand.site)) return '';
+  return text;
+}
+
 /** The end scene of a product video: the brand's mark, name and website on its colour. */
 export function brandEnd(b: Beat, ctx: SceneCtx): string {
   const { accent } = ctx.colors;
   const ink = onColor(accent);
   const brand = ctx.brand!;
   const d = dims(ctx.aspect);
+  const cta = brandCta(b, brand);
   return `<div class="sc-center brand"><div class="br-row">${mark(ctx, 'lg', ink, accent)}` +
     `<h2 class="display br-name" style="color:${ink};${ctx.fit(brand.name, Math.round(d.head * 1.25), 1, true)}">${ctx.esc(brand.name)}</h2></div>` +
-    (brand.site ? `<p class="sub br-site fade" style="color:${ink};animation-delay:.75s">${ctx.esc(brand.site)}</p>` : '') +
+    // The call to action ("Order today") as a button in the brand's colours, then the website under it.
+    (cta ? `<p class="sub br-cta" style="background:${ink};color:${accent}"><span>${ctx.esc(cta)}</span>${arrow()}</p>` : '') +
+    (brand.site ? `<p class="sub br-site fade" style="color:${ink};animation-delay:${cta ? '1.15s' : '.75s'}">${ctx.esc(brand.site)}</p>` : '') +
     (b.sub && !sameText(b.sub, brand.site) ? `<p class="sub br-sub fade" style="color:${ink};animation-delay:.9s">${ctx.esc(b.sub)}</p>` : '') +
     `</div>`;
 }
@@ -253,16 +266,16 @@ export function sceneCss(ctx: Pick<SceneCtx, 'aspect' | 'colors' | 'display' | '
   const surface = light ? '#ffffff' : `color-mix(in srgb, ${fg} 9%, ${bg})`;
   const ease = 'cubic-bezier(.16,1,.3,1)';
   return `
-  .sc-row { width: 100%; display: ${wide ? 'grid' : 'flex'}; ${wide ? 'grid-template-columns: 1fr 1fr;' : 'flex-direction: column;'}
+  .sc-row { width: 100%; display: ${wide ? 'grid' : 'flex'}; ${wide ? 'grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);' : 'flex-direction: column;'}
     align-items: center; gap: ${d.gap}px; ${wide ? '' : 'text-align: center;'} }
   .sc-text { display: flex; flex-direction: column; align-items: ${wide ? 'flex-start' : 'center'}; gap: 18px; }
   .sc-head { font-size: ${d.head}px; line-height: 1.02; }
   .uline { width: ${wide ? 340 : 380}px; height: 24px; margin-top: -6px; overflow: visible; }
   .uline path { stroke-dasharray: 100; animation: draw .6s ${ease} both; }
   @keyframes draw { from { stroke-dashoffset: 100; } to { stroke-dashoffset: 0; } }
-  .sc-obj { position: relative; display: grid; place-items: center; }
+  .sc-obj { position: relative; width: 100%; display: grid; place-items: center; }
   .sc-center { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 48px; margin: 0 auto; }
-  .fan { position: relative; width: calc(var(--cw) * 2); height: calc(var(--cw) * 1.55); perspective: 1600px; }
+  .fan { position: relative; width: min(calc(var(--cw) * 2), 100%); height: calc(var(--cw) * 1.55); perspective: 1600px; }
   .slot { position: absolute; left: 50%; top: 50%; }
   .pin { animation: cardin 1s ${ease} both; transform-style: preserve-3d; }
   @keyframes cardin { from { opacity: 0; transform: translateY(70%) rotateX(38deg) rotateZ(-10deg) scale(.78); } to { opacity: 1; transform: none; } }
@@ -377,6 +390,9 @@ export function sceneCss(ctx: Pick<SceneCtx, 'aspect' | 'colors' | 'display' | '
   .br-name { line-height: 1; animation: wipe .8s ${ease} .35s both; }
   @keyframes wipe { from { clip-path: inset(0 100% 0 0); transform: translateX(-30px); } to { clip-path: inset(0 0 0 0); transform: none; } }
   .br-site, .br-sub { margin: 0; opacity: .9; }
+  .br-cta { margin: 6px 0 0; display: flex; align-items: center; gap: .45em; padding: .5em 1.1em; border-radius: 999px;
+    font-weight: 600; line-height: 1.1; animation: btnin .5s ${ease} .95s both; }
+  .br-cta svg { width: .75em; height: .75em; }
   `;
 }
 

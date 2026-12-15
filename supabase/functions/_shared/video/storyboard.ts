@@ -6,6 +6,8 @@
 // taste rules follow unslop (CC BY 4.0), Impeccable (Apache-2.0) and Hallmark (MIT); the wording and
 // code are ARO's own. See THIRD_PARTY_NOTICES.md.
 
+import { brandCta } from './scenes.ts';
+
 export type Aspect = '16:9' | '9:16' | '1:1';
 export type BeatKind = 'title' | 'statement' | 'number' | 'list' | 'quote' | 'word' | 'chart' | 'end' | SceneKind;
 /** Product scenes (scenes.ts): moving pieces of a shop instead of words alone. */
@@ -71,6 +73,11 @@ const KINDS: BeatKind[] = ['title', 'statement', 'number', 'list', 'quote', 'wor
 export const MIN_SECONDS = 6;
 export const MAX_SECONDS = 60;
 const MAX_BEATS = 14;
+/** How far over the requested length a film may run before it is tightened (seconds). */
+const FIT_SLACK = 0.6;
+/** The brand's end scene holds at least this long (its mark, name and website land one after another), longer with a
+ * call-to-action button. */
+const brandEndSeconds = (b: Beat, brand: Brand) => (brandCta(b, brand) ? 2.2 : 1.8);
 const WORDS: Record<BeatKind, number> = { title: 7, statement: 10, number: 3, list: 5, quote: 18, word: 2, chart: 6, end: 6, product: 6, checkout: 6, success: 3, receipt: 4 };
 /** The shortest time each product scene needs for its motion to play out (and the longest it may hold). */
 const SCENE_SECONDS: Record<SceneKind, [number, number]> = { product: [2.6, 5], checkout: [3.2, 5], success: [1.1, 1.6], receipt: [3.4, 5.5] };
@@ -91,7 +98,9 @@ export const DIRECTOR_SYSTEM = [
   'product, "tag" what kind of thing it is, "items" up to 2 related products), checkout (a price card; a cursor clicks the',
   'button: "name", "tag", "price", "action" = the button words), success (a 1-second burst of colour with a tick; "text" 1-3',
   'words), receipt (the sale lands: a receipt prints with "name" and "price" and is stamped; "text" a short headline, "action"',
-  'the stamp word). A price appears only if the request gives it, written exactly as given. For a product video, add',
+  'the stamp word). A price appears only if the request gives it, written exactly as given. A product video opens on the',
+  'product scene itself, with the hook as its "text" (no title beat before it), and ends on an end beat whose "text" is a',
+  '1-3 word call to action ("Shop now", "Order today"). For a product video, add',
   '"brand": {"name": "...", "site": "..."} when the request names the business (and its website), and use the studio look',
   'unless the request suggests another.',
   'Never invent facts, statistics, prices, dates, names or quotes: number and chart beats use only figures the user gave you.',
@@ -128,7 +137,8 @@ const words = (s: string) => s.split(/\s+/).filter(Boolean);
 export const readSeconds = (b: Beat) => {
   const n = words(b.text).length + words(b.sub ?? '').length * 0.6 + (b.items ?? []).reduce((s, i) => s + words(i).length, 0) +
     (b.bars ?? []).length * 2.4;
-  if (isScene(b.kind)) return SCENE_SECONDS[b.kind][0];
+  // A scene's small card labels are not read like lines: only its headline needs reading time.
+  if (isScene(b.kind)) return Math.max(SCENE_SECONDS[b.kind][0], Math.round((words(b.text).length / 3 + 0.9) * 10) / 10);
   return Math.max(b.kind === 'number' ? 1.8 : 1.5, Math.round((n / 3 + 0.9) * 10) / 10);
 };
 
@@ -252,19 +262,49 @@ export function fixStoryboard(input: Partial<Storyboard>, opts: { seconds?: numb
   const brief = clean(opts.brief ?? input.title ?? '', 400);
   if (!beats.length) return fallbackStoryboard(brief || 'Your video', opts);
 
-  // A product video may open on its product scene; anything else opens on a title.
+  // A product video opens on the product: a title just before the product scene becomes the scene's headline.
+  if (beats[0].kind === 'title' && beats[1]?.kind === 'product') {
+    const title = beats.shift()!;
+    if (words(title.text).length <= WORDS.product) beats[0].text = title.text;
+  }
+  // Anything else opens on a title.
   if (beats[0].kind !== 'title' && !isScene(beats[0].kind)) beats.unshift({ kind: 'title', text: words(clean(input.title) || beats[0].text).slice(0, WORDS.title).join(' '), seconds: 0 });
   if (beats.at(-1)!.kind !== 'end') beats.push({ kind: 'end', text: words(clean(input.title) || beats[0].text).slice(0, WORDS.end).join(' '), seconds: 0 });
   while (beats.length > MAX_BEATS) beats.splice(beats.length - 2, 1);
 
-  // Timing: never shorter than it takes to read; scaled toward the requested length.
+  // Timing: about the requested length. Each beat gets its reading time; a film that comes out too long first plays its
+  // words faster (never under 75% of their reading time), then leaves out middle word beats. Product scenes keep the time
+  // their motion needs, and the brand's end scene holds long enough to read.
+  const brand = brandFrom(input.brand, facts, notes);
   const target = Math.min(MAX_SECONDS, Math.max(MIN_SECONDS, opts.seconds ?? 20));
+  const endHold = (b: Beat) => (b.kind === 'end' && brand ? brandEndSeconds(b, brand) : 0);
   const most = (b: Beat) => (isScene(b.kind) ? SCENE_SECONDS[b.kind][1] : 6);
-  for (const b of beats) b.seconds = Math.min(most(b), Math.max(readSeconds(b), b.seconds || 0));
-  const total = beats.reduce((s, b) => s + b.seconds, 0);
-  if (total < target) {
-    const extra = (target - total) / beats.length;
-    for (const b of beats) b.seconds = Math.min(most(b), b.seconds + extra);
+  const least = (b: Beat) =>
+    isScene(b.kind) ? SCENE_SECONDS[b.kind][0] : endHold(b) || Math.max(1.2, readSeconds(b) * 0.75);
+  const sum = () => beats.reduce((n, b) => n + b.seconds, 0);
+  for (const b of beats) b.seconds = Math.min(most(b), Math.max(readSeconds(b), endHold(b), b.seconds || 0));
+  if (sum() > target + FIT_SLACK) {
+    const give = beats.reduce((n, b) => n + Math.max(0, b.seconds - least(b)), 0);
+    const k = give > 0 ? Math.min(1, (sum() - target) / give) : 0;
+    for (const b of beats) b.seconds -= Math.max(0, b.seconds - least(b)) * k;
+    let dropped = 0;
+    while (sum() > target + FIT_SLACK) {
+      const middle = beats.map((b, i) => ({ b, i })).filter(({ b, i }) => i > 0 && i < beats.length - 1 && !isScene(b.kind));
+      if (!middle.length) break;
+      beats.splice(middle.reduce((a, c) => (c.b.seconds > a.b.seconds ? c : a)).i, 1);
+      dropped++;
+    }
+    if (dropped) notes.push(`Left out ${dropped === 1 ? 'a line' : `${dropped} lines`} to keep to about ${target} seconds.`);
+    if (sum() > target + FIT_SLACK) notes.push(`Runs about ${Math.round(sum())} seconds: its scenes need that long to play.`);
+  }
+  if (sum() < target) {
+    // Too short: share the spare time out, each beat up to its longest.
+    for (let pass = 0; pass < 3 && sum() < target - 0.05; pass++) {
+      const room = beats.filter((b) => b.seconds < most(b));
+      if (!room.length) break;
+      const extra = (target - sum()) / room.length;
+      for (const b of room) b.seconds = Math.min(most(b), b.seconds + extra);
+    }
   }
   for (const b of beats) b.seconds = Math.round(b.seconds * 10) / 10;
 
@@ -273,7 +313,6 @@ export function fixStoryboard(input: Partial<Storyboard>, opts: { seconds?: numb
   const type = (TYPES as readonly string[]).includes(input.type as string) ? input.type as string : 'editorial';
   const voiceover = clean(input.voiceover, 2_000);
   const music = (MUSIC as readonly string[]).includes(String(input.music ?? '').toLowerCase()) ? String(input.music).toLowerCase() : undefined;
-  const brand = brandFrom(input.brand, facts, notes);
   return {
     storyboard: {
       title: clean(input.title, 80) || beats[0].text, aspect, look, type, beats,

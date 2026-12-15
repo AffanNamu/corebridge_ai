@@ -98,3 +98,63 @@ Deno.test('scenes: helpers', () => {
   assertStringIncludes(od, '--to:-42em', 'the first of four digits spins four times and lands on 2');
   assertEquals(pickLook('an ad for my online store'), 'studio');
 });
+
+/** What ARO 1.5 wrote for the live Kora ad (job d0a840eb…): a title first, then the scenes, then the call to action. */
+const liveDraft = () => ({
+  title: 'Professional photo presets for $49', look: 'studio', type: 'editorial', music: 'bright', brand: { name: 'Kora', site: 'kora.shop' },
+  beats: [
+    { kind: 'title', text: 'Professional photo presets for $49', sub: 'Lens Kit available at kora.shop', seconds: 3 },
+    { kind: 'product', text: 'Lens Kit', name: 'Lens Kit', tag: 'Photo Presets', items: ['Preset 1', 'Preset 2'], seconds: 3 },
+    { kind: 'checkout', name: 'Lens Kit', tag: 'Photo Presets', price: '$49', action: 'Checkout', seconds: 3 },
+    { kind: 'success', text: 'Purchased', seconds: 1.5 },
+    { kind: 'receipt', text: 'Purchase Confirmed', name: 'Lens Kit', price: '$49', action: 'Confirmed', seconds: 3.5 },
+    { kind: 'end', text: 'Order today', sub: 'kora.shop', seconds: 2 },
+  ],
+}) as any;
+const total = (s: { beats: { seconds: number }[] }) => Math.round(s.beats.reduce((n, b) => n + b.seconds, 0) * 10) / 10;
+
+Deno.test('scenes: a product ad opens on the product and keeps to the length asked for', () => {
+  const { storyboard: s, notes } = fixStoryboard(liveDraft(), { seconds: 12, aspect: '16:9', brief });
+  assertEquals(s.beats.map((b) => b.kind), ['product', 'checkout', 'success', 'receipt', 'end']);
+  assertEquals(s.beats[0].text, 'Professional photo presets for $49', 'the title becomes the product scene headline');
+  assertEquals(s.beats[0].name, 'Lens Kit');
+  assert(Math.abs(total(s) - 12) <= 0.6, `12 s asked, ${total(s)} s made`);
+  assert(s.beats[1].seconds >= 3.2 && s.beats[3].seconds >= 3.4, 'scenes keep the time their motion needs');
+  assertEquals(notes, []);
+});
+
+Deno.test('scenes: a film too long for its length loses middle lines, never its scenes', () => {
+  const made = liveDraft();
+  made.beats.splice(2, 0, { kind: 'statement', text: 'Twelve looks for every kind of light', seconds: 3 },
+    { kind: 'statement', text: 'Works on phone and desktop', seconds: 3 });
+  const { storyboard: s, notes } = fixStoryboard(made, { seconds: 12, aspect: '16:9', brief });
+  assertEquals(s.beats.filter((b) => isScene(b.kind)).length, 4);
+  assert(total(s) <= 12.6, `${total(s)} s`);
+  assert(notes.some((n) => n.startsWith('Left out') && n.includes('about 12 seconds')), notes.join(' | '));
+
+  // Shorter than the scenes can play: they keep their time, and the note says so.
+  const tight = fixStoryboard(liveDraft(), { seconds: 6, aspect: '16:9', brief });
+  assertEquals(tight.storyboard.beats.length, 5);
+  assert(tight.notes.includes(`Runs about ${Math.round(total(tight.storyboard))} seconds: its scenes need that long to play.`), tight.notes.join(' | '));
+
+  // A plain film still grows to the length asked for.
+  const plain = fixStoryboard({ title: 'Why sleep matters', beats: [{ kind: 'statement', text: 'Sleep repairs the body', seconds: 0 }] }, { seconds: 20 });
+  assert(Math.abs(total(plain.storyboard) - 20) < 0.5 || plain.storyboard.beats.every((b) => b.seconds >= 6), `${total(plain.storyboard)} s`);
+});
+
+Deno.test('scenes: the brand end shows a short call to action as a button, with its sound', () => {
+  const { storyboard: s } = fixStoryboard(liveDraft(), { seconds: 12, aspect: '9:16', brief });
+  const html = composeVideo(s);
+  assertStringIncludes(html, '<p class="sub br-cta"');
+  assertStringIncludes(html, '>Order today<');
+  assertEquals((html.match(/>kora\.shop</gi) ?? []).length, 1);
+  const endAt = total({ beats: s.beats.slice(0, -1) });
+  assert(soundCues(s).some((c: { kind: string; at: number }) => c.kind === 'pop' && Math.abs(c.at - (endAt + 1)) < 0.05), 'a pop as the button lands');
+
+  // No button when the end only repeats the brand's name or is a long line.
+  for (const text of ['Kora', 'Find every preset you need in one place today']) {
+    const made = liveDraft();
+    made.beats[5].text = text;
+    assert(!composeVideo(fixStoryboard(made, { seconds: 12, aspect: '16:9', brief }).storyboard).includes('class="sub br-cta"'), text);
+  }
+});

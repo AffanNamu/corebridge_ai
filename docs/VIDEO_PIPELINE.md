@@ -53,6 +53,12 @@ and you can play it right there.
 
 - **Shape.** 16:9 by default. "vertical", "TikTok", "Reels", "Shorts" or "Status" give 9:16; "square" gives 1:1.
 - **Length.** 6–60 seconds, 20 by default. Write it as "30-second" or "1 minute".
+  The film keeps to it within about half a second: when the lines run long, text beats are shortened to 75% of their
+  reading time and then the longest middle lines are left out (never a product scene), with a note saying so. When the
+  scenes themselves need longer, the note says how long it runs ("Runs about 13 seconds: its scenes need that long").
+- **Product videos** open on the product (a title beat before it is folded into the product scene as its headline), and
+  the brand end shows a short call to action ("Order today ↗", at most 4 words) as a pill above the website, which
+  appears once.
 - **Figures and charts.** Put the numbers in the request ("sales: Kano 1,200, Abuja 800, Lagos 2,400") and ARO can show
   them as a big number or a bar chart. It never makes numbers up.
 
