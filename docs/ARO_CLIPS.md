@@ -152,3 +152,11 @@ Every model file is downloaded at a pinned revision and checked by SHA-256 (`inf
 | `infra/sandbox/tests/test_clips.py` | framing, filters, captions, a real cut with FFmpeg, the model table |
 | `supabase/functions/tests/clips_test.ts` | picks, plans, the full flow on the real migrations, chat and `kit_submit` |
 | `apps/mobile/test/shorts_test.dart` | the app screen |
+
+## Seeing the output
+
+Files in Storage are private, so live-test results are fetched through `aro-preview`. Whoever has database access
+creates a ticket for one file of the `aro-live-test` user
+(`insert into aro_preview_tickets (path) values ('aro-live-test/videos/<file>') returning id`), then opens
+`/functions/v1/aro-preview?t=<id>`. A ticket works once and only for 10 minutes, and it opens a 2-minute signed link.
+Other users' files can never be ticketed (the table refuses any path outside `aro-live-test/`).
