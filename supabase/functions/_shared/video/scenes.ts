@@ -220,6 +220,12 @@ export function sceneBody(b: Beat & { kind: SceneKind }, ctx: SceneCtx): string 
   }
 }
 
+/** The same words, ignoring case, spaces and a leading "www." or "https://" (the site is not shown twice). */
+const sameText = (a: string, b?: string) => {
+  const n = (x: string) => x.toLowerCase().replace(/^(https?:\/\/)?(www\.)?/, '').replace(/[\s/]+$/g, '').replace(/\s+/g, ' ');
+  return !!b && n(a) === n(b);
+};
+
 /** The end scene of a product video: the brand's mark, name and website on its colour. */
 export function brandEnd(b: Beat, ctx: SceneCtx): string {
   const { accent } = ctx.colors;
@@ -229,7 +235,7 @@ export function brandEnd(b: Beat, ctx: SceneCtx): string {
   return `<div class="sc-center brand"><div class="br-row">${mark(ctx, 'lg', ink, accent)}` +
     `<h2 class="display br-name" style="color:${ink};${ctx.fit(brand.name, Math.round(d.head * 1.25), 1, true)}">${ctx.esc(brand.name)}</h2></div>` +
     (brand.site ? `<p class="sub br-site fade" style="color:${ink};animation-delay:.75s">${ctx.esc(brand.site)}</p>` : '') +
-    (b.sub ? `<p class="sub br-sub fade" style="color:${ink};animation-delay:.9s">${ctx.esc(b.sub)}</p>` : '') +
+    (b.sub && !sameText(b.sub, brand.site) ? `<p class="sub br-sub fade" style="color:${ink};animation-delay:.9s">${ctx.esc(b.sub)}</p>` : '') +
     `</div>`;
 }
 

@@ -61,6 +61,15 @@ Deno.test('scenes: every shape renders every scene, with escaped text and no bea
   }
 });
 
+Deno.test('scenes: the brand end does not show the website twice', () => {
+  const made = draft();
+  made.beats[4].sub = 'Kora.shop ';
+  const html = composeVideo(fixStoryboard(made, { aspect: '16:9', brief }).storyboard);
+  assertEquals((html.match(/>kora\.shop</gi) ?? []).length, 1);
+  made.beats[4].sub = 'Free delivery';
+  assertStringIncludes(composeVideo(fixStoryboard(made, { aspect: '16:9', brief }).storyboard), 'br-sub');
+});
+
 Deno.test('scenes: without a brand the end scene is the usual one', () => {
   const html = composeVideo(fixStoryboard(draft({ brand: undefined }), { aspect: '16:9', brief }).storyboard);
   assert(!html.includes('class="display br-name"'));
