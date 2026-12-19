@@ -6,6 +6,10 @@ class ConversationEntity extends Equatable {
   final String? projectId;
   final String title;
   final List<String> pinnedMessageIds;
+
+  /// Pinned to the top of History, and moved out of the list into "Archived".
+  final bool pinned;
+  final bool archived;
   final DateTime createdAt;
   final DateTime updatedAt;
 
@@ -15,6 +19,8 @@ class ConversationEntity extends Equatable {
     this.projectId,
     required this.title,
     this.pinnedMessageIds = const [],
+    this.pinned = false,
+    this.archived = false,
     required this.createdAt,
     required this.updatedAt,
   });
@@ -26,6 +32,8 @@ class ConversationEntity extends Equatable {
       projectId: map['projectId'] as String?,
       title: (map['title'] as String?) ?? 'Untitled conversation',
       pinnedMessageIds: List<String>.from(map['pinnedMessageIds'] as List? ?? []),
+      pinned: map['pinned'] == true,
+      archived: map['archived'] == true,
       createdAt: DateTime.fromMillisecondsSinceEpoch(map['createdAt'] as int),
       updatedAt: DateTime.fromMillisecondsSinceEpoch(map['updatedAt'] as int),
     );
@@ -37,6 +45,8 @@ class ConversationEntity extends Equatable {
       'projectId': projectId,
       'title': title,
       'pinnedMessageIds': pinnedMessageIds,
+      if (pinned) 'pinned': true,
+      if (archived) 'archived': true,
       'createdAt': createdAt.millisecondsSinceEpoch,
       'updatedAt': updatedAt.millisecondsSinceEpoch,
     };
@@ -44,5 +54,5 @@ class ConversationEntity extends Equatable {
 
   @override
   List<Object?> get props =>
-      [id, ownerId, projectId, title, pinnedMessageIds, createdAt, updatedAt];
+      [id, ownerId, projectId, title, pinnedMessageIds, pinned, archived, createdAt, updatedAt];
 }

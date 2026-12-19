@@ -92,6 +92,20 @@ class ConversationRepositoryImpl implements ConversationRepository {
   }
 
   @override
+  Future<Result<void>> updateConversation(String conversationId, {String? title, bool? pinned, bool? archived}) async {
+    try {
+      await _conversations.doc(conversationId).update({
+        if (title != null) 'title': title,
+        if (pinned != null) 'pinned': pinned,
+        if (archived != null) 'archived': archived,
+      });
+      return Result.success(null);
+    } catch (e) {
+      return Result.failure(ServerFailure(e.toString()));
+    }
+  }
+
+  @override
   Future<Result<MessageEntity>> appendMessage({
     required String conversationId,
     required MessageRole role,

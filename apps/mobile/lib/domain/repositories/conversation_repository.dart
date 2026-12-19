@@ -15,6 +15,9 @@ abstract class ConversationRepository {
     required String title,
   });
   Future<Result<void>> deleteConversation(String conversationId);
+
+  /// Renames, pins or archives a conversation (only the fields given change; its place by date is kept).
+  Future<Result<void>> updateConversation(String conversationId, {String? title, bool? pinned, bool? archived});
   Future<Result<MessageEntity>> appendMessage({
     required String conversationId,
     required MessageRole role,

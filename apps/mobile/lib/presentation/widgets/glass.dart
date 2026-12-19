@@ -1,0 +1,324 @@
+import 'dart:ui';
+
+import 'package:flutter/material.dart';
+
+import '../../core/theme/app_theme.dart';
+
+// The 2026 "glass" look shared by screens: a soft background with green light, frosted cards with a white edge and a
+// gentle shadow, pill buttons with the brand gradient, and a segmented control whose selected part is a soft pill.
+// Everything reads AppColors in build, so both themes work (white frost in light, smoked glass in dark).
+
+/// Page background: the canvas with two blurred green lights.
+class GlassBackground extends StatelessWidget {
+  const GlassBackground({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final dark = AppColors.isDark;
+    return IgnorePointer(
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          DecoratedBox(
+            decoration: BoxDecoration(
+              gradient: LinearGradient(
+                begin: Alignment.topCenter,
+                end: Alignment.bottomCenter,
+                colors: dark ? [const Color(0xFF07100A), AppColors.canvas] : [const Color(0xFFF3FAF4), const Color(0xFFF7F9F8)],
+              ),
+            ),
+          ),
+          Positioned(top: -140, right: -120, child: _light(380, AppColors.accent.withValues(alpha: dark ? 0.16 : 0.20))),
+          Positioned(top: 260, left: -160, child: _light(320, AppColors.accentAlt.withValues(alpha: dark ? 0.08 : 0.08))),
+        ],
+      ),
+    );
+  }
+
+  static Widget _light(double size, Color color) => Container(
+        width: size,
+        height: size,
+        decoration: BoxDecoration(shape: BoxShape.circle, gradient: RadialGradient(colors: [color, color.withValues(alpha: 0)])),
+      );
+}
+
+/// Frosted fill, edge and shadow for the theme.
+class Glass {
+  Glass._();
+
+  static Color get fill => AppColors.isDark ? const Color(0xFF16231A).withValues(alpha: 0.62) : Colors.white.withValues(alpha: 0.78);
+  static Color get edge => AppColors.isDark ? Colors.white.withValues(alpha: 0.07) : Colors.white.withValues(alpha: 0.9);
+  static List<BoxShadow> get shadow => AppColors.isDark
+      ? [BoxShadow(color: Colors.black.withValues(alpha: 0.35), blurRadius: 24, offset: const Offset(0, 10))]
+      : [
+          BoxShadow(color: const Color(0xFF0B3D1A).withValues(alpha: 0.06), blurRadius: 24, offset: const Offset(0, 10)),
+          BoxShadow(color: const Color(0xFF0B3D1A).withValues(alpha: 0.03), blurRadius: 4, offset: const Offset(0, 1)),
+        ];
+
+  /// The soft green of icon tiles and the selected segment.
+  static Color get tint => AppColors.isDark ? AppColors.accent.withValues(alpha: 0.12) : const Color(0xFFE3F5E6);
+}
+
+/// A frosted card. [onTap] makes the whole card a button.
+class GlassCard extends StatelessWidget {
+  final Widget child;
+  final VoidCallback? onTap;
+  final EdgeInsetsGeometry padding;
+  final double radius;
+  final bool blur;
+
+  const GlassCard({super.key, required this.child, this.onTap, this.padding = const EdgeInsets.all(16), this.radius = 22, this.blur = true});
+
+  @override
+  Widget build(BuildContext context) {
+    final r = BorderRadius.circular(radius);
+    Widget body = Material(
+      color: Glass.fill,
+      shape: RoundedRectangleBorder(borderRadius: r, side: BorderSide(color: Glass.edge)),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(onTap: onTap, child: Padding(padding: padding, child: child)),
+    );
+    if (blur) body = ClipRRect(borderRadius: r, child: BackdropFilter(filter: ImageFilter.blur(sigmaX: 16, sigmaY: 16), child: body));
+    return DecoratedBox(decoration: BoxDecoration(borderRadius: r, boxShadow: Glass.shadow), child: body);
+  }
+}
+
+/// A rounded square with a soft green fill and an icon: what kind of thing a card is.
+class GlassIconTile extends StatelessWidget {
+  final IconData icon;
+  final double size;
+  const GlassIconTile(this.icon, {super.key, this.size = 46});
+
+  @override
+  Widget build(BuildContext context) => Container(
+        width: size,
+        height: size,
+        decoration: BoxDecoration(color: Glass.tint, borderRadius: BorderRadius.circular(size * 0.32)),
+        child: Icon(icon, size: size * 0.46, color: AppColors.accentText),
+      );
+}
+
+/// The main action: a green gradient pill with a soft glow.
+class GradientPillButton extends StatelessWidget {
+  final String label;
+  final IconData? icon;
+  final VoidCallback? onPressed;
+  const GradientPillButton({super.key, required this.label, this.icon, this.onPressed});
+
+  @override
+  Widget build(BuildContext context) {
+    final dark = AppColors.isDark;
+    final colors = dark ? [AppColors.accent, AppColors.accentAlt] : [const Color(0xFF22C55E), const Color(0xFF15803D)];
+    final text = dark ? AppColors.onAccent : Colors.white;
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(AppRadii.pill),
+        gradient: LinearGradient(colors: colors),
+        boxShadow: [BoxShadow(color: colors.last.withValues(alpha: dark ? 0.35 : 0.30), blurRadius: 18, offset: const Offset(0, 8))],
+      ),
+      child: Material(
+        color: Colors.transparent,
+        shape: const StadiumBorder(),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: onPressed,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
+            child: Row(mainAxisSize: MainAxisSize.min, children: [
+              if (icon != null) ...[Icon(icon, size: 18, color: text), const SizedBox(width: 8)],
+              Text(label, style: TextStyle(color: text, fontWeight: FontWeight.w700, fontSize: 15)),
+            ]),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// A rounded frosted search box.
+class GlassSearchField extends StatelessWidget {
+  final TextEditingController controller;
+  final String hint;
+  final ValueChanged<String> onChanged;
+  const GlassSearchField({super.key, required this.controller, required this.hint, required this.onChanged});
+
+  @override
+  Widget build(BuildContext context) {
+    return GlassCard(
+      padding: const EdgeInsets.symmetric(horizontal: 16),
+      radius: 18,
+      child: SizedBox(
+        height: 52,
+        child: Row(children: [
+          Icon(Icons.search_rounded, color: AppColors.textMuted, size: 22),
+          const SizedBox(width: 12),
+          Expanded(
+            child: TextField(
+              controller: controller,
+              onChanged: onChanged,
+              style: TextStyle(color: AppColors.textPrimary, fontSize: 15),
+              decoration: InputDecoration(
+                hintText: hint,
+                hintStyle: TextStyle(color: AppColors.textMuted, fontSize: 15),
+                border: InputBorder.none,
+                enabledBorder: InputBorder.none,
+                focusedBorder: InputBorder.none,
+                filled: false,
+                isDense: true,
+              ),
+            ),
+          ),
+          if (controller.text.isNotEmpty)
+            IconButton(
+              tooltip: 'Clear',
+              icon: Icon(Icons.close_rounded, size: 18, color: AppColors.textMuted),
+              onPressed: () {
+                controller.clear();
+                onChanged('');
+              },
+            ),
+        ]),
+      ),
+    );
+  }
+}
+
+/// One choice in a [GlassSegmented].
+class GlassSegment<T> {
+  final T value;
+  final String label;
+  final IconData icon;
+  const GlassSegment(this.value, this.label, this.icon);
+}
+
+/// A frosted bar of choices; the selected one sits on a soft green pill.
+class GlassSegmented<T> extends StatelessWidget {
+  final List<GlassSegment<T>> segments;
+  final T selected;
+  final ValueChanged<T> onChanged;
+  const GlassSegmented({super.key, required this.segments, required this.selected, required this.onChanged});
+
+  @override
+  Widget build(BuildContext context) {
+    return GlassCard(
+      padding: const EdgeInsets.all(5),
+      radius: AppRadii.pill,
+      child: Row(children: [
+        for (final s in segments)
+          Expanded(
+            child: Semantics(
+              selected: s.value == selected,
+              button: true,
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: () => onChanged(s.value),
+                child: AnimatedContainer(
+                  duration: const Duration(milliseconds: 220),
+                  curve: Curves.easeOutCubic,
+                  height: 42,
+                  decoration: BoxDecoration(
+                    color: s.value == selected ? Glass.tint : Colors.transparent,
+                    borderRadius: BorderRadius.circular(AppRadii.pill),
+                  ),
+                  child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+                    Icon(s.icon, size: 18, color: s.value == selected ? AppColors.accentText : AppColors.textMuted),
+                    const SizedBox(width: 8),
+                    Flexible(
+                      child: Text(s.label,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 15,
+                            fontWeight: s.value == selected ? FontWeight.w700 : FontWeight.w500,
+                            color: s.value == selected ? AppColors.accentText : AppColors.textSecondary,
+                          )),
+                    ),
+                  ]),
+                ),
+              ),
+            ),
+          ),
+      ]),
+    );
+  }
+}
+
+/// A section title with an icon and an "N items" pill.
+class GlassSectionHeader extends StatelessWidget {
+  final String title;
+  final IconData icon;
+  final int? count;
+  const GlassSectionHeader({super.key, required this.title, required this.icon, this.count});
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(children: [
+      Icon(icon, size: 20, color: AppColors.textSecondary),
+      const SizedBox(width: 10),
+      Expanded(child: Text(title, style: TextStyle(color: AppColors.textPrimary, fontSize: 17, fontWeight: FontWeight.w700))),
+      if (count != null)
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
+          decoration: BoxDecoration(
+            color: Glass.fill,
+            borderRadius: BorderRadius.circular(AppRadii.pill),
+            border: Border.all(color: AppColors.isDark ? Glass.edge : AppColors.border),
+          ),
+          child: Text('$count ${count == 1 ? 'item' : 'items'}', style: TextStyle(color: AppColors.textSecondary, fontSize: 13, fontWeight: FontWeight.w500)),
+        ),
+    ]);
+  }
+}
+
+/// One choice in a [GlassMoreButton] menu.
+class GlassMenuItem {
+  final String label;
+  final IconData icon;
+  final VoidCallback onTap;
+  final bool danger;
+  const GlassMenuItem(this.label, this.icon, this.onTap, {this.danger = false});
+}
+
+/// The round "•••" button that opens a menu of actions for a card.
+class GlassMoreButton extends StatelessWidget {
+  final List<GlassMenuItem> items;
+  const GlassMoreButton({super.key, required this.items});
+
+  @override
+  Widget build(BuildContext context) {
+    return PopupMenuButton<int>(
+      tooltip: 'More',
+      position: PopupMenuPosition.under,
+      offset: const Offset(0, 6),
+      color: AppColors.isDark ? AppColors.surfaceRaised : Colors.white,
+      elevation: 12,
+      shadowColor: Colors.black.withValues(alpha: 0.25),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+      onSelected: (i) => items[i].onTap(),
+      itemBuilder: (_) => [
+        for (var i = 0; i < items.length; i++) ...[
+          if (items[i].danger && i > 0) const PopupMenuDivider(height: 8),
+          PopupMenuItem<int>(
+            value: i,
+            height: 46,
+            child: Row(children: [
+              Icon(items[i].icon, size: 20, color: items[i].danger ? AppColors.error : AppColors.textSecondary),
+              const SizedBox(width: 14),
+              Text(items[i].label,
+                  style: TextStyle(fontSize: 15, fontWeight: FontWeight.w500, color: items[i].danger ? AppColors.error : AppColors.textPrimary)),
+            ]),
+          ),
+        ],
+      ],
+      child: Container(
+        width: 40,
+        height: 40,
+        decoration: BoxDecoration(
+          shape: BoxShape.circle,
+          color: AppColors.isDark ? Colors.white.withValues(alpha: 0.05) : Colors.white,
+          border: Border.all(color: AppColors.isDark ? Glass.edge : AppColors.border),
+        ),
+        child: Icon(Icons.more_horiz_rounded, size: 20, color: AppColors.textSecondary),
+      ),
+    );
+  }
+}

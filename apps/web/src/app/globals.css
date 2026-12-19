@@ -202,3 +202,63 @@ progress {
   0% { transform: scale(0.85); opacity: 0.7; }
   100% { transform: scale(1.1); opacity: 1; }
 }
+
+/*
+ * The 2026 glass look (same as the app's widgets/glass.dart): frosted cards with a white edge and a soft shadow, a
+ * soft green tint for icon tiles and selected segments, and a green gradient pill for the main action.
+ */
+:root,
+:root[data-theme='dark'] {
+  --aro-glass: 22 35 26 / 0.62;
+  --aro-glass-edge: 255 255 255 / 0.07;
+  --aro-glass-shadow: 0 10px 24px rgb(0 0 0 / 0.35);
+  --aro-tint: 57 255 20 / 0.12;
+  --aro-pill-from: 57 255 20;
+  --aro-pill-to: 0 200 83;
+  --aro-pill-text: 2 26 5;
+  --aro-page-light: 57 255 20 / 0.14;
+}
+:root[data-theme='light'] {
+  --aro-glass: 255 255 255 / 0.78;
+  --aro-glass-edge: 255 255 255 / 0.9;
+  --aro-glass-shadow: 0 10px 24px rgb(11 61 26 / 0.06), 0 1px 4px rgb(11 61 26 / 0.03);
+  --aro-tint: 227 245 230 / 1;
+  --aro-pill-from: 34 197 94;
+  --aro-pill-to: 21 128 61;
+  --aro-pill-text: 255 255 255;
+  --aro-page-light: 34 197 94 / 0.18;
+}
+
+.glass {
+  background: rgb(var(--aro-glass));
+  border: 1px solid rgb(var(--aro-glass-edge));
+  box-shadow: var(--aro-glass-shadow);
+  -webkit-backdrop-filter: blur(16px);
+  backdrop-filter: blur(16px);
+}
+.glass-card {
+  @apply glass rounded-[22px];
+}
+.glass-page {
+  background:
+    radial-gradient(520px 420px at 100% 0%, rgb(var(--aro-page-light)), transparent 70%),
+    radial-gradient(420px 360px at 0% 40%, rgb(var(--aro-page-light) / 0.5), transparent 70%);
+}
+.icon-tile {
+  @apply flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl text-accent-text;
+  background: rgb(var(--aro-tint));
+}
+.pill-gradient {
+  @apply inline-flex items-center gap-2 rounded-full px-5 py-3 text-[15px] font-bold transition hover:brightness-105 active:brightness-95;
+  background: linear-gradient(90deg, rgb(var(--aro-pill-from)), rgb(var(--aro-pill-to)));
+  color: rgb(var(--aro-pill-text));
+  box-shadow: 0 8px 18px rgb(var(--aro-pill-to) / 0.3);
+}
+.seg-on {
+  background: rgb(var(--aro-tint));
+}
+/* Each frosted card is its own layer (backdrop-filter), so the card whose menu is open is lifted above the next ones. */
+.glass-card:has([aria-expanded='true']) {
+  position: relative;
+  z-index: 30;
+}
