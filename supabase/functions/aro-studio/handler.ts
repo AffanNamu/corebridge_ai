@@ -56,7 +56,7 @@ import {
   startBuild,
 } from './cloud_blender.ts';
 import { createWorkspace, MAX_TRUSTED, parseWorkspace, type WorkspaceState } from './state.ts';
-import { PROGRESS_NOTES_RULE, SilenceCounter, withNudge } from '../_shared/progress_notes.ts';
+import { FollowThrough, PROGRESS_NOTES_RULE, SilenceCounter, withNudge } from '../_shared/progress_notes.ts';
 import { SPOKEN_INPUT_RULE } from '../_shared/spoken.ts';
 import { checkConnection, CONNECT_PROMPT_LINE, CONNECT_TOOL } from '../_shared/integrations/connect_check.ts';
 import { githubAppConfig } from '../_shared/integrations/github_app.ts';
@@ -299,6 +299,7 @@ async function runStudioInner(
   let cloudBuilds = 0;
   // Progress notes: several tool-call replies in a row without a note get a reminder in the next results.
   const silence = new SilenceCounter();
+  const follow = new FollowThrough();
   let nudge = false;
   const save = async (status: string) => {
     state.checkpoint++;
@@ -469,9 +470,18 @@ async function runStudioInner(
     dropImages(state.transcript); // the model has seen the pictures; only the newest results ever carry them
     state.transcript.push({ role: 'assistant', text: turn.text, toolCalls: turn.toolCalls, raw: turn.raw, rawKind: turn.rawKind });
     if (!turn.toolCalls.length) {
+      // "Let me check the file." with no tool call ran nothing: send it back to do that step instead of ending.
+      const keepGoing = follow.check(turn.text, 0);
+      if (keepGoing) {
+        state.transcript.push({ role: 'user', text: keepGoing });
+        send({ type: 'status', text: 'Continuing…' });
+        await save('running');
+        continue;
+      }
       await save('completed');
       return 'completed';
     }
+    follow.check(turn.text, turn.toolCalls.length);
     const key = JSON.stringify(turn.toolCalls.map((c) => [c.name, c.args]));
     repeats = key === lastKey ? repeats + 1 : 1;
     lastKey = key;

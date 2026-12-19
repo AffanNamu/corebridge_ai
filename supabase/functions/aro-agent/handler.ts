@@ -81,7 +81,7 @@ import {
   type PushMode,
 } from './state.ts';
 import { ciDecision, type InstallSaver, PACKAGE_CHECKED_TOOLS, type SandboxRun, toolDefinitions, ToolRunner } from './tools.ts';
-import { PROGRESS_NOTES_RULE, SilenceCounter, withNudge } from '../_shared/progress_notes.ts';
+import { PROGRESS_NOTES_RULE, FollowThrough, isAroNote, SilenceCounter, withNudge } from '../_shared/progress_notes.ts';
 import { SPOKEN_INPUT_CODE_RULE, SPOKEN_INPUT_RULE } from '../_shared/spoken.ts';
 import { ARO_OFFLINE_MESSAGE, pauseService, withoutUnfundedRunpod } from '../_shared/gpu_status.ts';
 
@@ -260,7 +260,7 @@ export function systemPrompt(
 
 /** The skills for this run: matched against the new message (or the last one, when continuing) and the plan's goal. */
 export function skillsForRun(state: AgentState, message: string): Skill[] {
-  const lastUser = [...state.transcript].reverse().find((m) => m.role === 'user') as { text?: string } | undefined;
+  const lastUser = [...state.transcript].reverse().find((m) => m.role === 'user' && !isAroNote((m as { text?: string }).text)) as { text?: string } | undefined;
   const matched = matchSkills([message || lastUser?.text || '', state.plan?.goal ?? ''].join(' '));
   // Spec mode always follows the spec skill, plus the best other match.
   const spec = state.specMode ? skillByName('spec-driven-development') : undefined;
@@ -771,6 +771,7 @@ export async function runAgent(
   let lastCall = '';
   // Progress notes: several tool-call replies in a row without a note get a reminder in the next results.
   const silence = new SilenceCounter();
+  const follow = new FollowThrough();
   let nudge = false;
   let turn: (AssistantTurn & { endpoint: Endpoint }) | undefined;
   let phase: Phase = state.run ? 'resolve_confirmation' : 'model';
@@ -896,7 +897,14 @@ export async function runAgent(
         nudge = silence.observe(turn!.text ?? '', turn!.toolCalls.length);
         // How full the model's working memory is (older steps get shortened past this).
         send({ type: 'context', used: JSON.stringify(state.transcript).length, limit: Math.min(caps.transcriptChars ?? MAX_TRANSCRIPT_CHARS, MAX_TRANSCRIPT_CHARS) });
-        if (turn!.toolCalls.length === 0) {
+        // "Now let me run the tests." with no tool call ran nothing: send it back to do that step instead of ending.
+        const keepGoing = follow.check(turn!.text ?? '', turn!.toolCalls.length);
+        if (turn!.toolCalls.length === 0 && keepGoing && options.now() < options.deadline) {
+          state.transcript.push({ role: 'user', text: keepGoing });
+          send({ type: 'status', text: 'Continuing…' });
+          await save('running');
+          phase = 'model';
+        } else if (turn!.toolCalls.length === 0) {
           await save('completed');
           phase = 'completed';
         } else {
@@ -1155,7 +1163,7 @@ export function isApproval(reply: string): boolean {
 function lastUserText(state: AgentState): string {
   for (let i = state.transcript.length - 1; i >= 0; i--) {
     const m = state.transcript[i];
-    if (m.role === 'user') return m.text;
+    if (m.role === 'user' && !isAroNote(m.text)) return m.text;
   }
   return '';
 }

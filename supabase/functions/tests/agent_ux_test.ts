@@ -100,3 +100,20 @@ Deno.test('a saved question survives the app round trip', () => {
   assert(typeof s !== 'string');
   assertEquals((s as any).run.options, [{ label: 'A' }, { label: 'B', description: 'b' }]);
 });
+
+Deno.test('"let me look…" with no tool call does not end the run: ARO goes back and does it', async () => {
+  const db = await testDb();
+  const repo = fakeRepo({ 'a.txt': 'x\n' });
+  const model = scriptedModel([
+    { text: 'Let me look at the files first.' }, // announced, but no tool call: nothing ran
+    { text: 'Looking now.', calls: [{ name: 'list_files', args: {} }] },
+    { text: 'The repository has one file, a.txt. Nothing to change.' },
+  ]);
+  const out = await events(await handleRequest(request({ ...base, message: 'what is in this repo?' }), { verify, db, fetchImpl: githubFetch(repo, model.handler) }));
+  assert(out.some((e) => e.type === 'status' && e.text === 'Continuing…'));
+  assert(out.some((e) => e.type === 'tool' && e.name === 'list_files'), 'the announced step ran');
+  assertEquals(out.filter((e) => e.type === 'text').at(-1).text, 'The repository has one file, a.txt. Nothing to change.');
+  assertEquals(out.at(-1), { type: 'done', status: 'completed' });
+  const note = model.seen[1].messages.filter((m: any) => m.role === 'user').at(-1).content;
+  assertStringIncludes(JSON.stringify(note), 'called no tool, so nothing ran');
+});
