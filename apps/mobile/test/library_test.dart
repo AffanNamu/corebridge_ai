@@ -40,6 +40,10 @@ class FakeArtifacts implements ArtifactRepository {
   Future<Result<void>> saveVersion({required String artifactId, required String content}) async => Result.success(null);
   @override
   Future<Result<String>> getVersionContent({required String artifactId, required String versionId}) async => Result.success('x');
+  @override
+  Future<Result<void>> renameArtifact({required String artifactId, required String title}) async => Result.success(null);
+  @override
+  Future<Result<void>> deleteArtifact(String artifactId) async => Result.success(null);
 }
 
 class FakeFiles implements FileRepository {

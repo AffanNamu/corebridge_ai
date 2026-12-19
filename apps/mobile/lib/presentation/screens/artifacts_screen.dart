@@ -1,16 +1,168 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:intl/intl.dart';
 import '../../core/di/providers.dart';
+import '../../core/providers/scaffold_key_provider.dart';
 import '../../core/theme/app_theme.dart';
+import '../../domain/entities/artifact_entity.dart';
+import '../widgets/artifact_viewer_sheet.dart';
+import '../widgets/glass.dart';
 
-// A local state provider to manage the active filter tab
-final _activeFilterProvider = StateProvider<String>((ref) => 'All Artifacts');
+enum ArtifactFilter { all, code, docs, visuals }
 
-class ArtifactsScreen extends ConsumerWidget {
+/// Which filter an artifact type belongs to, its label and its icon (pure, for tests).
+class ArtifactKinds {
+  ArtifactKinds._();
+
+  static bool matches(ArtifactFilter f, ArtifactType t) => switch (f) {
+        ArtifactFilter.all => true,
+        ArtifactFilter.code => t == ArtifactType.code,
+        ArtifactFilter.docs => t == ArtifactType.markdown || t == ArtifactType.document,
+        ArtifactFilter.visuals => t == ArtifactType.chart || t == ArtifactType.diagram,
+      };
+
+  static String label(ArtifactType t) => switch (t) {
+        ArtifactType.code => 'Code',
+        ArtifactType.markdown => 'Markdown',
+        ArtifactType.document => 'Document',
+        ArtifactType.chart => 'Chart',
+        ArtifactType.diagram => 'Diagram',
+      };
+
+  static IconData icon(ArtifactType t) => switch (t) {
+        ArtifactType.code => Icons.code_rounded,
+        ArtifactType.markdown => Icons.article_outlined,
+        ArtifactType.document => Icons.description_outlined,
+        ArtifactType.chart => Icons.insert_chart_outlined_rounded,
+        ArtifactType.diagram => Icons.account_tree_outlined,
+      };
+
+  /// The language tag the viewer shows.
+  static String language(ArtifactType t) => switch (t) {
+        ArtifactType.code => 'code',
+        ArtifactType.markdown => 'markdown',
+        ArtifactType.document => 'text',
+        ArtifactType.chart => 'chart',
+        ArtifactType.diagram => 'diagram',
+      };
+
+  /// "Updated 2:16 PM" today, "Updated Dec 10" this year, "Updated Dec 10, 2025" before.
+  static String updated(DateTime dt, {DateTime? now}) {
+    final n = now ?? DateTime.now();
+    if (dt.year == n.year && dt.month == n.month && dt.day == n.day) return 'Updated ${DateFormat.jm().format(dt)}';
+    if (dt.year == n.year) return 'Updated ${DateFormat.MMMd().format(dt)}';
+    return 'Updated ${DateFormat.yMMMd().format(dt)}';
+  }
+}
+
+/// Artifacts: code, documents and diagrams kept from chats (the bookmark button on a code block) or added here.
+/// Tap one to read it; the ••• menu copies, edits (saves a new version), renames or deletes it.
+class ArtifactsScreen extends ConsumerStatefulWidget {
   const ArtifactsScreen({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<ArtifactsScreen> createState() => _ArtifactsScreenState();
+}
+
+class _ArtifactsScreenState extends ConsumerState<ArtifactsScreen> {
+  final _search = TextEditingController();
+  String _query = '';
+  ArtifactFilter _filter = ArtifactFilter.all;
+  Stream<List<ArtifactEntity>>? _stream;
+  String? _streamOwner;
+
+  @override
+  void dispose() {
+    _search.dispose();
+    super.dispose();
+  }
+
+  void _toast(String text) => ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text), duration: const Duration(seconds: 2)));
+
+  Future<String?> _content(ArtifactEntity a) async {
+    final r = await ref.read(artifactRepositoryProvider).getVersionContent(artifactId: a.id, versionId: a.currentVersionId);
+    if (r.data == null && mounted) _toast("Couldn't open it. Check your connection and try again.");
+    return r.data;
+  }
+
+  Future<void> _open(ArtifactEntity a) async {
+    final text = await _content(a);
+    if (text == null || !mounted) return;
+    await showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (_) => ArtifactViewerSheet(title: a.title, content: text, language: ArtifactKinds.language(a.type)),
+    );
+  }
+
+  Future<void> _copy(ArtifactEntity a) async {
+    final text = await _content(a);
+    if (text == null || !mounted) return;
+    await Clipboard.setData(ClipboardData(text: text));
+    if (mounted) _toast('Copied');
+  }
+
+  Future<void> _create() async {
+    final ownerId = ref.read(firebaseServiceProvider).currentUserId;
+    if (ownerId == null) return;
+    final draft = await showArtifactEditor(context);
+    if (draft == null) return;
+    final r = await ref.read(artifactRepositoryProvider).createArtifact(
+          ownerId: ownerId,
+          conversationId: '',
+          title: draft.title,
+          type: draft.type,
+          initialContent: draft.content,
+        );
+    if (mounted) _toast(r.isSuccess ? 'Artifact saved' : "Couldn't save it. Check your connection and try again.");
+  }
+
+  Future<void> _edit(ArtifactEntity a) async {
+    final text = await _content(a);
+    if (text == null || !mounted) return;
+    final draft = await showArtifactEditor(context, title: a.title, type: a.type, content: text, editing: true);
+    if (draft == null) return;
+    final repo = ref.read(artifactRepositoryProvider);
+    var ok = true;
+    if (draft.content != text) ok = (await repo.saveVersion(artifactId: a.id, content: draft.content)).isSuccess;
+    if (ok && draft.title != a.title) ok = (await repo.renameArtifact(artifactId: a.id, title: draft.title)).isSuccess;
+    if (mounted) _toast(ok ? 'Saved' : "Couldn't save the change. Check your connection and try again.");
+  }
+
+  Future<void> _rename(ArtifactEntity a) async {
+    final t = await showRenameDialog(context, title: 'Rename artifact', initial: a.title, hint: 'Name');
+    if (t == null || !mounted) return;
+    final r = await ref.read(artifactRepositoryProvider).renameArtifact(artifactId: a.id, title: t);
+    if (mounted && !r.isSuccess) _toast("Couldn't rename it. Check your connection and try again.");
+  }
+
+  void _confirmDelete(ArtifactEntity a) {
+    showDialog(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        backgroundColor: AppColors.surfaceRaised,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
+        title: const Text('Delete artifact?'),
+        content: Text('"${a.title}" and all its versions will be permanently deleted.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(dialogContext), child: const Text('Cancel')),
+          TextButton(
+            onPressed: () async {
+              Navigator.pop(dialogContext);
+              final r = await ref.read(artifactRepositoryProvider).deleteArtifact(a.id);
+              if (mounted && !r.isSuccess) _toast("Couldn't delete it. Check your connection and try again.");
+            },
+            child: Text('Delete', style: TextStyle(color: AppColors.error)),
+          ),
+        ],
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final ownerId = ref.watch(firebaseServiceProvider).currentUserId;
     if (ownerId == null) {
       return Scaffold(
@@ -18,467 +170,365 @@ class ArtifactsScreen extends ConsumerWidget {
         body: Center(child: Text('Not signed in.', style: TextStyle(color: AppColors.textPrimary))),
       );
     }
-
-    final artifactsStream = ref.watch(artifactRepositoryProvider).watchArtifacts(ownerId);
-    final activeFilter = ref.watch(_activeFilterProvider);
-
+    if (_streamOwner != ownerId) {
+      _streamOwner = ownerId;
+      _stream = ref.read(artifactRepositoryProvider).watchArtifacts(ownerId);
+    }
     return Scaffold(
       backgroundColor: AppColors.canvas,
-      body: StreamBuilder(
-        stream: artifactsStream,
-        builder: (context, snapshot) {
-          if (!snapshot.hasData) {
-            return Center(child: CircularProgressIndicator(color: AppColors.accentText));
-          }
-
-          final allArtifacts = snapshot.data!;
-          
-          // Filter logic
-          final filteredArtifacts = activeFilter == 'All Artifacts'
-              ? allArtifacts
-              : allArtifacts.where((a) {
-                  final type = a.type.name.toLowerCase();
-                  if (activeFilter == 'Code' && type == 'code') return true;
-                  if (activeFilter == 'Documents' && type == 'document') return true;
-                  if (activeFilter == 'Visuals' && type == 'visual') return true;
-                  if (activeFilter == 'Data' && type == 'data') return true;
-                  if (activeFilter == 'Other' && !['code', 'document', 'visual', 'data'].contains(type)) return true;
-                  return false;
-                }).toList();
-
-          return CustomScrollView(
-            slivers: [
-              _buildHeader(context),
-              _buildSearchBar(),
-              _buildStatsRow(allArtifacts), // Pass all so stats don't change on filter
-              _buildFilterRow(ref, activeFilter),
-              if (filteredArtifacts.isEmpty)
-                SliverFillRemaining(
-                  child: Center(child: Text('No artifacts found.', style: TextStyle(color: AppColors.textMuted))),
-                )
-              else
-                _buildGrid(filteredArtifacts),
-              _buildBottomPromo(),
-              const SliverToBoxAdapter(child: SizedBox(height: 40)),
-            ],
-          );
-        },
-      ),
-    );
-  }
-
-  SliverToBoxAdapter _buildHeader(BuildContext context) {
-    return SliverToBoxAdapter(
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(24, 40, 24, 24),
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-          children: [
-            Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text('Artifacts', style: TextStyle(color: AppColors.textPrimary, fontSize: 28, fontWeight: FontWeight.bold)),
-                const SizedBox(height: 4),
-                Text('Your AI-generated content, all in one place.', style: TextStyle(color: AppColors.textMuted, fontSize: 14)),
-              ],
-            ),
-            Container(
-              decoration: BoxDecoration(
-                color: AppColors.accentStrong,
-                borderRadius: BorderRadius.circular(AppRadii.md),
-              ),
-              child: Material(
-                color: Colors.transparent,
-                child: InkWell(
-                  onTap: () {},
-                  borderRadius: BorderRadius.circular(AppRadii.md),
+      body: Stack(children: [
+        const Positioned.fill(child: GlassBackground()),
+        StreamBuilder<List<ArtifactEntity>>(
+          stream: _stream,
+          builder: (context, snapshot) {
+            if (snapshot.hasError) return _page([_message('Could not load artifacts: ${snapshot.error}', error: true)]);
+            if (!snapshot.hasData) {
+              return _page([SliverFillRemaining(hasScrollBody: false, child: Center(child: CircularProgressIndicator(color: AppColors.accentText)))]);
+            }
+            final all = snapshot.data!;
+            if (all.isEmpty) return _page([SliverFillRemaining(hasScrollBody: false, child: _empty())], controls: false);
+            final q = _query.trim().toLowerCase();
+            final shown = all.where((a) => ArtifactKinds.matches(_filter, a.type) && (q.isEmpty || a.title.toLowerCase().contains(q))).toList();
+            return _page([
+              if (shown.isEmpty)
+                _message(q.isEmpty ? 'Nothing of this kind yet.' : 'No results for "$_query"')
+              else ...[
+                SliverToBoxAdapter(
                   child: Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-                    child: Row(
-                      children: [
-                        Icon(Icons.add_rounded, color: AppColors.onAccent, size: 20),
-                        const SizedBox(width: 8),
-                        Text('New Artifact', style: TextStyle(color: AppColors.onAccent, fontWeight: FontWeight.w600)),
-                        const SizedBox(width: 4),
-                        Icon(Icons.keyboard_arrow_down_rounded, color: AppColors.onAccent, size: 20),
-                      ],
-                    ),
+                    padding: const EdgeInsets.fromLTRB(24, 22, 20, 12),
+                    child: GlassSectionHeader(title: 'Recent', icon: Icons.schedule_rounded, count: shown.length),
                   ),
                 ),
-              ),
-            )
+                _list(shown),
+              ],
+            ]);
+          },
+        ),
+      ]),
+    );
+  }
+
+  Widget _page(List<Widget> content, {bool controls = true}) {
+    return Center(
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 960),
+        child: CustomScrollView(
+          physics: const AlwaysScrollableScrollPhysics(parent: BouncingScrollPhysics()),
+          slivers: [
+            _header(),
+            if (controls) _controls(),
+            ...content,
+            const SliverToBoxAdapter(child: SizedBox(height: 48)),
           ],
         ),
       ),
     );
   }
 
-  SliverToBoxAdapter _buildSearchBar() {
+  Widget _header() {
+    final narrow = MediaQuery.of(context).size.width < 900;
     return SliverToBoxAdapter(
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 24),
-        child: Row(
-          children: [
-            Expanded(
-              child: Container(
-                height: 48,
-                decoration: BoxDecoration(
-                  color: AppColors.surface,
-                  borderRadius: BorderRadius.circular(AppRadii.md),
-                  border: Border.all(color: AppColors.border),
-                ),
-                padding: const EdgeInsets.symmetric(horizontal: 16),
-                child: Row(
-                  children: [
-                    Icon(Icons.search_rounded, color: AppColors.textMuted, size: 20),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: TextField(
-                        style: TextStyle(color: AppColors.textPrimary),
-                        decoration: InputDecoration(
-                          hintText: 'Search artifacts...',
-                          hintStyle: TextStyle(color: AppColors.textMuted, fontSize: 14),
-                          border: InputBorder.none,
-                          isDense: true,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-            const SizedBox(width: 12),
-            Container(
-              height: 48,
-              width: 48,
-              decoration: BoxDecoration(
-                color: AppColors.surface,
-                borderRadius: BorderRadius.circular(AppRadii.md),
-                border: Border.all(color: AppColors.border),
-              ),
-              child: IconButton(
-                icon: Icon(Icons.tune_rounded, color: AppColors.textSecondary, size: 20),
-                onPressed: () {},
-              ),
-            )
-          ],
-        ),
-      ),
-    );
-  }
-
-  SliverToBoxAdapter _buildStatsRow(List<dynamic> artifacts) {
-    int code = artifacts.where((a) => a.type.name.toLowerCase() == 'code').length;
-    int docs = artifacts.where((a) => a.type.name.toLowerCase() == 'document').length;
-    int visuals = artifacts.where((a) => a.type.name.toLowerCase() == 'visual').length;
-    int other = artifacts.length - (code + docs + visuals);
-
-    return SliverToBoxAdapter(
-      child: SingleChildScrollView(
-        scrollDirection: Axis.horizontal,
-        padding: const EdgeInsets.fromLTRB(24, 24, 24, 24),
-        child: Row(
-          children: [
-            _statCard(icon: Icons.auto_awesome_motion_rounded, iconColor: AppColors.accentText, count: artifacts.length, label: 'Total Artifacts', sub: 'All time'),
-            const SizedBox(width: 16),
-            _statCard(icon: Icons.code_rounded, iconColor: AppColors.category(0), count: code, label: 'Code', sub: '</>'),
-            const SizedBox(width: 16),
-            _statCard(icon: Icons.description_outlined, iconColor: AppColors.category(1), count: docs, label: 'Documents', sub: ''),
-            const SizedBox(width: 16),
-            _statCard(icon: Icons.image_outlined, iconColor: AppColors.category(2), count: visuals, label: 'Visuals', sub: ''),
-            const SizedBox(width: 16),
-            _statCard(icon: Icons.category_outlined, iconColor: AppColors.category(3), count: other, label: 'Other', sub: ''),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _statCard({required IconData icon, required Color iconColor, required int count, required String label, required String sub}) {
-    return Container(
-      width: 160,
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        color: AppColors.surface,
-        borderRadius: BorderRadius.circular(AppRadii.lg),
-        border: Border.all(color: AppColors.border),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Container(
-            padding: const EdgeInsets.all(8),
-            decoration: BoxDecoration(color: iconColor.withValues(alpha: 0.1), borderRadius: BorderRadius.circular(8)),
-            child: Icon(icon, color: iconColor, size: 20),
-          ),
-          const SizedBox(height: 16),
-          Text(count.toString(), style: TextStyle(color: AppColors.textPrimary, fontSize: 24, fontWeight: FontWeight.bold)),
-          const SizedBox(height: 4),
-          Text(label, style: TextStyle(color: AppColors.textPrimary, fontSize: 14, fontWeight: FontWeight.w500)),
-          if (sub.isNotEmpty) ...[
-            const SizedBox(height: 2),
-            Text(sub, style: TextStyle(color: AppColors.textMuted, fontSize: 12)),
-          ]
-        ],
-      ),
-    );
-  }
-
-  SliverToBoxAdapter _buildFilterRow(WidgetRef ref, String active) {
-    final filters = ['All Artifacts', 'Code', 'Documents', 'Visuals', 'Data', 'Other'];
-    return SliverToBoxAdapter(
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(24, 0, 24, 24),
-        child: Row(
-          children: [
-            Expanded(
-              child: SingleChildScrollView(
-                scrollDirection: Axis.horizontal,
-                child: Row(
-                  children: filters.map((f) => Padding(
-                    padding: const EdgeInsets.only(right: 8),
-                    child: ChoiceChip(
-                      label: Text(f),
-                      selected: active == f,
-                      onSelected: (val) => ref.read(_activeFilterProvider.notifier).state = f,
-                      backgroundColor: Colors.transparent,
-                      selectedColor: AppColors.surfaceRaised,
-                      labelStyle: TextStyle(
-                        color: active == f ? AppColors.textPrimary : AppColors.textSecondary,
-                        fontWeight: active == f ? FontWeight.w600 : FontWeight.normal,
-                      ),
-                      side: BorderSide(color: active == f ? AppColors.border : Colors.transparent),
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-                    ),
-                  )).toList(),
+      child: SafeArea(
+        bottom: false,
+        child: Padding(
+          padding: EdgeInsets.fromLTRB(20, narrow ? 4 : 32, 20, 20),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            if (narrow)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 8),
+                child: IconButton(
+                  style: IconButton.styleFrom(backgroundColor: Glass.fill, side: BorderSide(color: Glass.edge)),
+                  icon: Icon(Icons.menu_rounded, color: AppColors.textPrimary),
+                  tooltip: 'Menu',
+                  onPressed: () => ref.read(scaffoldKeyProvider).currentState?.openDrawer(),
                 ),
               ),
-            ),
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-              decoration: BoxDecoration(color: AppColors.surface, borderRadius: BorderRadius.circular(8), border: Border.all(color: AppColors.border)),
-              child: Row(
-                children: [
-                  Text('Sort by: Recent', style: TextStyle(color: AppColors.textSecondary, fontSize: 12)),
-                  const SizedBox(width: 4),
-                  Icon(Icons.keyboard_arrow_down_rounded, color: AppColors.textMuted, size: 16),
-                ],
-              ),
-            ),
-            const SizedBox(width: 12),
-            Container(
-              decoration: BoxDecoration(color: AppColors.surface, borderRadius: BorderRadius.circular(8), border: Border.all(color: AppColors.border)),
-              child: Row(
-                children: [
-                  IconButton(
-                    icon: Icon(Icons.grid_view_rounded, color: AppColors.accentText, size: 18),
-                    onPressed: () {},
-                    constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
-                    padding: EdgeInsets.zero,
-                  ),
-                  Container(width: 1, height: 20, color: AppColors.border),
-                  IconButton(
-                    icon: Icon(Icons.format_list_bulleted_rounded, color: AppColors.textMuted, size: 18),
-                    onPressed: () {},
-                    constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
-                    padding: EdgeInsets.zero,
-                  ),
-                ],
-              ),
-            )
-          ],
-        ),
-      ),
-    );
-  }
-
-  SliverPadding _buildGrid(List<dynamic> artifacts) {
-    return SliverPadding(
-      padding: const EdgeInsets.symmetric(horizontal: 24),
-      sliver: SliverGrid(
-        gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
-          maxCrossAxisExtent: 380,
-          mainAxisExtent: 360,
-          crossAxisSpacing: 16,
-          mainAxisSpacing: 16,
-        ),
-        delegate: SliverChildBuilderDelegate(
-          (context, index) => _ArtifactGridCard(artifact: artifacts[index]),
-          childCount: artifacts.length,
-        ),
-      ),
-    );
-  }
-
-  SliverToBoxAdapter _buildBottomPromo() {
-    return SliverToBoxAdapter(
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(24, 40, 24, 0),
-        child: Container(
-          padding: const EdgeInsets.all(24),
-          decoration: BoxDecoration(
-            color: AppColors.surface,
-            borderRadius: BorderRadius.circular(AppRadii.xl),
-            border: Border.all(color: AppColors.border),
-          ),
-          child: Row(
-            children: [
-              Container(
-                width: 64,
-                height: 64,
-                decoration: BoxDecoration(color: AppColors.accent.withValues(alpha: 0.1), borderRadius: BorderRadius.circular(16)),
-                child: Icon(Icons.category_rounded, color: AppColors.accentText, size: 32),
-              ),
-              const SizedBox(width: 20),
+            Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
               Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text('Create something amazing', style: TextStyle(color: AppColors.textPrimary, fontSize: 18, fontWeight: FontWeight.bold)),
-                    const SizedBox(height: 4),
-                    Text('Artifacts help you save and organize AI-generated content so you can reuse and share it anytime.', style: TextStyle(color: AppColors.textMuted, fontSize: 14)),
-                  ],
-                ),
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text('Artifacts',
+                      style: TextStyle(color: AppColors.textPrimary, fontSize: 34, fontWeight: FontWeight.w800, letterSpacing: -0.8, height: 1.1)),
+                  const SizedBox(height: 8),
+                  Text('Code, documents and diagrams you keep from your chats.',
+                      style: TextStyle(color: AppColors.textSecondary, fontSize: 15, height: 1.35)),
+                ]),
               ),
-              const SizedBox(width: 20),
-              ElevatedButton.icon(
-                onPressed: () {},
-                icon: Icon(Icons.add_rounded, color: AppColors.onAccent),
-                label: Text('New Artifact', style: TextStyle(color: AppColors.onAccent, fontWeight: FontWeight.w600)),
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: AppColors.accentStrong,
-                  padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(AppRadii.md)),
-                ),
-              )
+              const SizedBox(width: 12),
+              GradientPillButton(label: 'New', icon: Icons.add_rounded, onPressed: _create),
+            ]),
+          ]),
+        ),
+      ),
+    );
+  }
+
+  Widget _controls() {
+    return SliverToBoxAdapter(
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(20, 0, 20, 4),
+        child: Column(children: [
+          GlassSearchField(controller: _search, hint: 'Search artifacts…', onChanged: (v) => setState(() => _query = v)),
+          const SizedBox(height: 14),
+          GlassSegmented<ArtifactFilter>(
+            segments: const [
+              GlassSegment(ArtifactFilter.all, 'All', Icons.apps_rounded),
+              GlassSegment(ArtifactFilter.code, 'Code', Icons.code_rounded),
+              GlassSegment(ArtifactFilter.docs, 'Docs', Icons.article_outlined),
+              GlassSegment(ArtifactFilter.visuals, 'Visuals', Icons.account_tree_outlined),
             ],
+            selected: _filter,
+            onChanged: (v) => setState(() => _filter = v),
+          ),
+        ]),
+      ),
+    );
+  }
+
+  /// One column on a phone, two side by side on a wide screen.
+  Widget _list(List<ArtifactEntity> items) {
+    Widget card(ArtifactEntity a) => ArtifactCard(
+          key: ValueKey(a.id),
+          artifact: a,
+          onTap: () => _open(a),
+          onCopy: () => _copy(a),
+          onEdit: () => _edit(a),
+          onRename: () => _rename(a),
+          onDelete: () => _confirmDelete(a),
+        );
+    return SliverPadding(
+      padding: const EdgeInsets.symmetric(horizontal: 20),
+      sliver: SliverLayoutBuilder(builder: (context, c) {
+        if (c.crossAxisExtent < 680) {
+          return SliverList.separated(
+            itemCount: items.length,
+            itemBuilder: (_, i) => card(items[i]),
+            separatorBuilder: (_, __) => const SizedBox(height: 12),
+          );
+        }
+        final rows = (items.length + 1) ~/ 2;
+        return SliverList.separated(
+          itemCount: rows,
+          separatorBuilder: (_, __) => const SizedBox(height: 12),
+          itemBuilder: (_, r) => IntrinsicHeight(
+            child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              Expanded(child: card(items[r * 2])),
+              const SizedBox(width: 12),
+              Expanded(child: r * 2 + 1 < items.length ? card(items[r * 2 + 1]) : const SizedBox()),
+            ]),
+          ),
+        );
+      }),
+    );
+  }
+
+  Widget _message(String text, {bool error = false}) => SliverFillRemaining(
+        hasScrollBody: false,
+        child: Center(
+          child: Padding(
+            padding: const EdgeInsets.all(32),
+            child: Text(text, textAlign: TextAlign.center, style: TextStyle(color: error ? AppColors.error : AppColors.textMuted, fontSize: 15)),
           ),
         ),
+      );
+
+  Widget _empty() {
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(32),
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          const GlassIconTile(Icons.bookmarks_outlined, size: 84),
+          const SizedBox(height: 22),
+          Text('No artifacts yet', style: TextStyle(color: AppColors.textPrimary, fontSize: 20, fontWeight: FontWeight.w700)),
+          const SizedBox(height: 8),
+          Text(
+            'Open a code block in chat and tap the bookmark to keep it here, or add your own.',
+            textAlign: TextAlign.center,
+            style: TextStyle(color: AppColors.textSecondary, fontSize: 15, height: 1.4),
+          ),
+          const SizedBox(height: 24),
+          GradientPillButton(label: 'New artifact', icon: Icons.add_rounded, onPressed: _create),
+        ]),
       ),
     );
   }
 }
 
-class _ArtifactGridCard extends StatelessWidget {
-  final dynamic artifact;
-  const _ArtifactGridCard({required this.artifact});
+/// One saved artifact: kind tile, title, kind and date, and the ••• menu.
+class ArtifactCard extends StatelessWidget {
+  final ArtifactEntity artifact;
+  final VoidCallback onTap;
+  final VoidCallback onCopy;
+  final VoidCallback onEdit;
+  final VoidCallback onRename;
+  final VoidCallback onDelete;
 
-  Color _getColorForType(String type) {
-    switch (type.toLowerCase()) {
-      case 'code': return AppColors.category(0);
-      case 'document': return AppColors.category(1);
-      case 'visual': return AppColors.category(2);
-      case 'data': return AppColors.category(4);
-      default: return AppColors.category(3);
-    }
-  }
-
-  IconData _getIconForType(String type) {
-    switch (type.toLowerCase()) {
-      case 'code': return Icons.code_rounded;
-      case 'document': return Icons.description_outlined;
-      case 'visual': return Icons.image_outlined;
-      case 'data': return Icons.data_object_rounded;
-      default: return Icons.insert_drive_file_outlined;
-    }
-  }
+  const ArtifactCard({
+    super.key,
+    required this.artifact,
+    required this.onTap,
+    required this.onCopy,
+    required this.onEdit,
+    required this.onRename,
+    required this.onDelete,
+  });
 
   @override
   Widget build(BuildContext context) {
-    final typeName = artifact.type.name;
-    final typeColor = _getColorForType(typeName);
-    
-    // Safely extract properties (fallback gracefully if your domain model differs)
-    final title = artifact.title ?? 'Untitled';
-    // Using try-catch or safe access in case 'description' isn't on your model yet.
-    final description = (artifact as dynamic).toString().contains('description') ? artifact.description : 'Generated artifact content.';
-    
-    return Container(
-      decoration: BoxDecoration(
-        color: AppColors.surface,
-        borderRadius: BorderRadius.circular(AppRadii.lg),
-        border: Border.all(color: AppColors.border),
-      ),
-      clipBehavior: Clip.antiAlias,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          // Preview Area Header
-          Container(
-            height: 160,
-            color: AppColors.surfaceRaised,
-            width: double.infinity,
-            child: Stack(
-              children: [
-                Center(
-                  child: Icon(_getIconForType(typeName), size: 48, color: typeColor.withValues(alpha: 0.2)),
-                ),
-                Positioned(
-                  top: 12,
-                  right: 12,
-                  child: Icon(Icons.star_border_rounded, color: AppColors.textMuted, size: 20),
-                ),
-              ],
-            ),
-          ),
-          
-          // Card Content
-          Expanded(
-            child: Padding(
-              padding: const EdgeInsets.all(16),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Icon(_getIconForType(typeName), color: typeColor, size: 18),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: Text(
-                          title,
-                          style: TextStyle(color: AppColors.textPrimary, fontSize: 15, fontWeight: FontWeight.w600, height: 1.2),
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                      ),
-                      if (typeName.toLowerCase() == 'document') ...[
-                         const SizedBox(width: 8),
-                         Icon(Icons.more_vert_rounded, color: AppColors.textMuted, size: 18),
-                      ]
-                    ],
-                  ),
-                  const SizedBox(height: 8),
-                  Text(
-                    description,
-                    style: TextStyle(color: AppColors.textMuted, fontSize: 13, height: 1.4),
-                    maxLines: 3,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                  const Spacer(),
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                        decoration: BoxDecoration(
-                          color: typeColor.withValues(alpha: 0.1),
-                          borderRadius: BorderRadius.circular(4),
-                        ),
-                        child: Text(
-                          typeName.toUpperCase(),
-                          style: TextStyle(color: typeColor, fontSize: 10, fontWeight: FontWeight.bold),
-                        ),
-                      ),
-                      Text('May 24, 2025', style: TextStyle(color: AppColors.textSecondary, fontSize: 12)),
-                    ],
-                  )
-                ],
+    final a = artifact;
+    return GlassCard(
+      onTap: onTap,
+      padding: const EdgeInsets.fromLTRB(16, 14, 10, 14),
+      child: Row(children: [
+        GlassIconTile(ArtifactKinds.icon(a.type)),
+        const SizedBox(width: 14),
+        Expanded(
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+            Text(a.title,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(color: AppColors.textPrimary, fontSize: 16, fontWeight: FontWeight.w600, height: 1.25)),
+            const SizedBox(height: 4),
+            Text('${ArtifactKinds.label(a.type)} · ${ArtifactKinds.updated(a.updatedAt)}',
+                maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: AppColors.textMuted, fontSize: 13.5)),
+          ]),
+        ),
+        const SizedBox(width: 8),
+        GlassMoreButton(items: [
+          GlassMenuItem('Open', Icons.open_in_full_rounded, onTap),
+          GlassMenuItem('Copy', Icons.copy_rounded, onCopy),
+          GlassMenuItem('Edit', Icons.edit_note_rounded, onEdit),
+          GlassMenuItem('Rename', Icons.drive_file_rename_outline_rounded, onRename),
+          GlassMenuItem('Delete', Icons.delete_outline_rounded, onDelete, danger: true),
+        ]),
+      ]),
+    );
+  }
+}
+
+/// What the editor returns.
+typedef ArtifactDraft = ({String title, ArtifactType type, String content});
+
+/// A sheet to write or paste an artifact: name, kind and content. Returns null when cancelled.
+Future<ArtifactDraft?> showArtifactEditor(BuildContext context,
+    {String title = '', ArtifactType type = ArtifactType.code, String content = '', bool editing = false}) {
+  return showModalBottomSheet<ArtifactDraft>(
+    context: context,
+    isScrollControlled: true,
+    backgroundColor: Colors.transparent,
+    builder: (_) => _ArtifactEditor(title: title, type: type, content: content, editing: editing),
+  );
+}
+
+class _ArtifactEditor extends StatefulWidget {
+  final String title;
+  final ArtifactType type;
+  final String content;
+  final bool editing;
+  const _ArtifactEditor({required this.title, required this.type, required this.content, required this.editing});
+
+  @override
+  State<_ArtifactEditor> createState() => _ArtifactEditorState();
+}
+
+class _ArtifactEditorState extends State<_ArtifactEditor> {
+  late final _title = TextEditingController(text: widget.title);
+  late final _body = TextEditingController(text: widget.content);
+  late ArtifactType _type = widget.type;
+
+  @override
+  void dispose() {
+    _title.dispose();
+    _body.dispose();
+    super.dispose();
+  }
+
+  bool get _ready => _title.text.trim().isNotEmpty && _body.text.trim().isNotEmpty;
+
+  InputDecoration _field(String hint) => InputDecoration(
+        hintText: hint,
+        hintStyle: TextStyle(color: AppColors.textMuted),
+        filled: true,
+        fillColor: Glass.fill,
+        border: OutlineInputBorder(borderRadius: BorderRadius.circular(16), borderSide: BorderSide(color: AppColors.border)),
+        enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(16), borderSide: BorderSide(color: AppColors.border)),
+        focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(16), borderSide: BorderSide(color: AppColors.accentText)),
+      );
+
+  @override
+  Widget build(BuildContext context) {
+    final inset = MediaQuery.of(context).viewInsets.bottom;
+    final height = MediaQuery.of(context).size.height;
+    return Padding(
+      padding: EdgeInsets.only(bottom: inset),
+      child: Container(
+        constraints: BoxConstraints(maxHeight: height * 0.9),
+        decoration: BoxDecoration(
+          color: AppColors.isDark ? AppColors.surfaceRaised : Colors.white,
+          borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
+        ),
+        child: SafeArea(
+          top: false,
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.fromLTRB(20, 10, 20, 16),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+              Center(
+                child: Container(width: 40, height: 4, decoration: BoxDecoration(color: AppColors.border, borderRadius: BorderRadius.circular(2))),
               ),
-            ),
-          )
-        ],
+              const SizedBox(height: 14),
+              Text(widget.editing ? 'Edit artifact' : 'New artifact',
+                  style: TextStyle(color: AppColors.textPrimary, fontSize: 22, fontWeight: FontWeight.w800)),
+              const SizedBox(height: 16),
+              TextField(
+                controller: _title,
+                autofocus: !widget.editing,
+                maxLength: 120,
+                style: TextStyle(color: AppColors.textPrimary),
+                decoration: _field('Name, e.g. Login form'),
+                onChanged: (_) => setState(() {}),
+              ),
+              const SizedBox(height: 4),
+              Wrap(spacing: 8, runSpacing: 8, children: [
+                for (final t in ArtifactType.values)
+                  ChoiceChip(
+                    avatar: Icon(ArtifactKinds.icon(t), size: 18, color: _type == t ? AppColors.accentText : AppColors.textSecondary),
+                    label: Text(ArtifactKinds.label(t)),
+                    selected: _type == t,
+                    showCheckmark: false,
+                    onSelected: (_) => setState(() => _type = t),
+                  ),
+              ]),
+              const SizedBox(height: 16),
+              TextField(
+                controller: _body,
+                minLines: 8,
+                maxLines: 16,
+                style: TextStyle(color: AppColors.textPrimary, fontFamily: 'monospace', fontSize: 14, height: 1.45),
+                decoration: _field('Paste or write the content'),
+                onChanged: (_) => setState(() {}),
+              ),
+              const SizedBox(height: 18),
+              Row(children: [
+                Expanded(
+                  child: OutlinedButton(
+                    style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(50), shape: const StadiumBorder()),
+                    onPressed: () => Navigator.pop(context),
+                    child: const Text('Cancel'),
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: FilledButton(
+                    style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(50), shape: const StadiumBorder()),
+                    onPressed: _ready
+                        ? () => Navigator.pop(context, (title: _title.text.trim(), type: _type, content: _body.text))
+                        : null,
+                    child: const Text('Save'),
+                  ),
+                ),
+              ]),
+            ]),
+          ),
+        ),
       ),
     );
   }

@@ -77,7 +77,8 @@ class _ChatMessageBubbleState extends State<ChatMessageBubble> {
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
-      builder: (context) => ArtifactViewerSheet(title: title, content: code, language: language),
+      builder: (context) => ArtifactViewerSheet(
+          title: title, content: code, language: language, conversationId: widget.message.conversationId),
     );
   }
 

@@ -19,4 +19,10 @@ abstract class ArtifactRepository {
     required String artifactId,
     required String versionId,
   });
+
+  /// Gives the artifact a new title.
+  Future<Result<void>> renameArtifact({required String artifactId, required String title});
+
+  /// Deletes the artifact and every saved version of it.
+  Future<Result<void>> deleteArtifact(String artifactId);
 }

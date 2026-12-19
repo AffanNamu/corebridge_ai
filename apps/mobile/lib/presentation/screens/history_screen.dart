@@ -94,29 +94,9 @@ class _HistoryScreenState extends ConsumerState<HistoryScreen> {
   }
 
   Future<void> _rename(ConversationEntity c) async {
-    final controller = TextEditingController(text: c.title);
-    final title = await showDialog<String>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        backgroundColor: AppColors.surfaceRaised,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
-        title: const Text('Rename chat'),
-        content: TextField(
-          controller: controller,
-          autofocus: true,
-          maxLength: 120,
-          decoration: const InputDecoration(hintText: 'Chat name'),
-          onSubmitted: (v) => Navigator.pop(dialogContext, v),
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(dialogContext), child: const Text('Cancel')),
-          FilledButton(onPressed: () => Navigator.pop(dialogContext, controller.text), child: const Text('Save')),
-        ],
-      ),
-    );
-    controller.dispose();
-    final t = title?.trim() ?? '';
-    if (t.isNotEmpty && t != c.title) await _update(c, title: t);
+    final t = await showRenameDialog(context, title: 'Rename chat', initial: c.title, hint: 'Chat name');
+    if (t == null || !mounted) return;
+    await _update(c, title: t);
   }
 
   void _confirmDelete(ConversationEntity conversation) {

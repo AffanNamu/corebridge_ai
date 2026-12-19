@@ -77,6 +77,13 @@ class MirroringArtifactRepository implements ArtifactRepository {
   @override
   Future<Result<String>> getVersionContent({required String artifactId, required String versionId}) =>
       inner.getVersionContent(artifactId: artifactId, versionId: versionId);
+
+  @override
+  Future<Result<void>> renameArtifact({required String artifactId, required String title}) =>
+      inner.renameArtifact(artifactId: artifactId, title: title);
+
+  @override
+  Future<Result<void>> deleteArtifact(String artifactId) => inner.deleteArtifact(artifactId);
 }
 
 /// Uploaded files, also listed in the Library (the file stays where it is, in the "files" bucket).

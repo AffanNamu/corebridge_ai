@@ -119,4 +119,33 @@ class ArtifactRepositoryImpl implements ArtifactRepository {
       return Result.failure(ServerFailure(e.toString()));
     }
   }
+
+  @override
+  Future<Result<void>> renameArtifact({required String artifactId, required String title}) async {
+    try {
+      await _artifacts.doc(artifactId).update({'title': title, 'updatedAt': DateTime.now().millisecondsSinceEpoch});
+      return Result.success(null);
+    } catch (e) {
+      return Result.failure(ServerFailure(e.toString()));
+    }
+  }
+
+  @override
+  Future<Result<void>> deleteArtifact(String artifactId) async {
+    try {
+      final doc = _artifacts.doc(artifactId);
+      final versions = await doc.collection(AppConstants.artifactVersionsSubcollection).get();
+      for (var i = 0; i < versions.docs.length; i += 400) {
+        final batch = _firestore.batch();
+        for (final v in versions.docs.skip(i).take(400)) {
+          batch.delete(v.reference);
+        }
+        await batch.commit();
+      }
+      await doc.delete();
+      return Result.success(null);
+    } catch (e) {
+      return Result.failure(ServerFailure(e.toString()));
+    }
+  }
 }

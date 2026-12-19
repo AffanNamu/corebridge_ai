@@ -322,3 +322,51 @@ class GlassMoreButton extends StatelessWidget {
     );
   }
 }
+
+/// Asks for a new name. Returns the trimmed name, or null when cancelled, empty or unchanged.
+Future<String?> showRenameDialog(BuildContext context, {required String title, required String initial, String hint = 'Name'}) async {
+  final name = await showDialog<String>(context: context, builder: (_) => _RenameDialog(title: title, initial: initial, hint: hint));
+  final t = name?.trim() ?? '';
+  return t.isEmpty || t == initial ? null : t;
+}
+
+// The dialog owns its text controller, so it is disposed only after the closing animation.
+class _RenameDialog extends StatefulWidget {
+  final String title;
+  final String initial;
+  final String hint;
+  const _RenameDialog({required this.title, required this.initial, required this.hint});
+
+  @override
+  State<_RenameDialog> createState() => _RenameDialogState();
+}
+
+class _RenameDialogState extends State<_RenameDialog> {
+  late final _controller = TextEditingController(text: widget.initial);
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      backgroundColor: AppColors.surfaceRaised,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
+      title: Text(widget.title),
+      content: TextField(
+        controller: _controller,
+        autofocus: true,
+        maxLength: 120,
+        decoration: InputDecoration(hintText: widget.hint),
+        onSubmitted: (v) => Navigator.pop(context, v),
+      ),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
+        FilledButton(onPressed: () => Navigator.pop(context, _controller.text), child: const Text('Save')),
+      ],
+    );
+  }
+}
