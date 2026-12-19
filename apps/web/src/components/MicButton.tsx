@@ -2,10 +2,11 @@
 
 import { Mic } from 'lucide-react';
 import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from 'react';
+import { DictationBuffer } from '@/lib/dictation';
 
 // Dictation with the browser's own speech recognition (Web Speech API: Chrome, Edge, Safari). The button hides
 // where the browser has none (Firefox). What is said is added after what was already typed; recognition restarts
-// itself after a pause until the user taps the button again or sends.
+// itself after a pause until the user taps the button again or sends. A pause keeps every word and adds a comma.
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 function recognizer(): any {
@@ -28,7 +29,7 @@ export const MicButton = forwardRef<MicHandle, { value: string; onChange: (text:
     const rec = useRef<any>(null);
     const wanted = useRef(false);
     const before = useRef('');
-    const done = useRef('');
+    const words = useRef(new DictationBuffer());
     const latest = useRef(value);
     latest.current = value;
 
@@ -43,7 +44,7 @@ export const MicButton = forwardRef<MicHandle, { value: string; onChange: (text:
     useImperativeHandle(ref, () => ({ stop }));
     useEffect(() => () => { wanted.current = false; rec.current?.abort?.(); }, []);
 
-    const listen = () => {
+    const listen = (session: number) => {
       const r = recognizer();
       if (!r) return;
       r.continuous = true;
@@ -51,15 +52,12 @@ export const MicButton = forwardRef<MicHandle, { value: string; onChange: (text:
       r.lang = navigator.language || 'en-US';
       r.onresult = (ev: any) => {
         if (!wanted.current) return; // A late result after stop must not put sent words back in the box.
-        let finals = '';
-        let interim = '';
-        for (let i = ev.resultIndex; i < ev.results.length; i++) {
-          const t = ev.results[i][0].transcript;
-          if (ev.results[i].isFinal) finals += t; else interim += t;
-        }
-        if (finals) done.current = `${done.current} ${finals}`.trim();
-        const spoken = `${done.current} ${interim}`.trim();
-        const sep = before.current.trim() ? ' ' : '';
+        // ev.results holds this whole session (finals and the words still being heard), so read all of it.
+        let heard = '';
+        for (let i = 0; i < ev.results.length; i++) heard += ` ${ev.results[i][0].transcript}`;
+        const spoken = words.current.result(session, heard);
+        if (spoken === null) return;
+        const sep = before.current.trim() && spoken ? ' ' : '';
         onChange(`${before.current}${sep}${spoken}`);
       };
       r.onerror = (ev: any) => {
@@ -68,8 +66,12 @@ export const MicButton = forwardRef<MicHandle, { value: string; onChange: (text:
           stop();
         }
       };
-      // The browser ends recognition after a silence: start again while the user still wants it.
-      r.onend = () => { if (wanted.current) { try { r.start(); } catch { stop(); } } };
+      // The browser ends recognition after a silence: keep what it heard (even words never marked final) and start a
+      // new session while the user still wants it.
+      r.onend = () => {
+        if (!wanted.current || rec.current !== r) return;
+        try { listen(words.current.nextSession()); } catch { stop(); }
+      };
       rec.current = r;
       r.start();
     };
@@ -78,10 +80,10 @@ export const MicButton = forwardRef<MicHandle, { value: string; onChange: (text:
       if (listening) return stop();
       setError(null);
       before.current = latest.current;
-      done.current = '';
+      words.current.reset();
       wanted.current = true;
       setListening(true);
-      try { listen(); } catch { stop(); }
+      try { listen(words.current.session); } catch { stop(); }
     };
 
     if (!supported) return null;

@@ -1,25 +1,21 @@
 import 'package:permission_handler/permission_handler.dart';
 import 'package:speech_to_text/speech_to_text.dart' as stt;
 
-/// Wraps continuous dictation. The native speech engine ends its own
-/// recognition session after a few seconds of silence — that's outside
-/// our control. Rather than surface that as "recording stopped" (which
-/// silently drops anything said after a natural pause), this service
-/// detects an involuntary session end and immediately opens a new one,
-/// carrying forward everything recognized so far. Recording only truly
-/// stops when stopListening() is called deliberately (mic tap or send).
+import 'dictation_buffer.dart';
+
+/// Continuous dictation. The phone's speech engine ends its own listening session after a few seconds of silence
+/// (outside our control). This service starts a new session at once and keeps everything heard so far
+/// ([DictationBuffer]), so a pause never deletes words: it becomes a comma, and the user keeps talking. Recording only
+/// stops when [stopListening] is called (mic tap or send).
 ///
-/// It's also possible for the native engine to deliver one last result
-/// AFTER a manual stop has been requested (an in-flight callback that
-/// was already queued). _manualStop guards against that straggler ever
-/// reaching the caller — once a deliberate stop begins, no further
-/// onResult calls fire, so a caller that already cleared its text field
-/// (e.g. right after tapping send) won't see it silently repopulate.
+/// A result can still arrive after a deliberate stop (a callback the engine had already queued). [_manualStop] drops it,
+/// so a box the caller already cleared after send is never filled again.
 class VoiceInputService {
   final stt.SpeechToText _speech = stt.SpeechToText();
+  final DictationBuffer _buffer = DictationBuffer();
   bool _isInitialized = false;
   bool _manualStop = true;
-  String _committedText = '';
+  bool _restarting = false;
   void Function(String recognizedText, bool isFinal)? _onResult;
 
   bool get isListening => _speech.isListening;
@@ -30,66 +26,70 @@ class VoiceInputService {
     final micStatus = await Permission.microphone.request();
     if (!micStatus.isGranted) return false;
 
-    _isInitialized = await _speech.initialize(onStatus: _handleStatus);
+    _isInitialized = await _speech.initialize(onStatus: _handleStatus, onError: (_) => _restartAfterPause());
     return _isInitialized;
   }
 
   void _handleStatus(String status) {
-    final sessionEndedOnItsOwn = status == 'done' || status == 'notListening';
-    if (sessionEndedOnItsOwn && !_manualStop) {
-      _startSession();
+    // 'done' and 'notListening' both mean the engine ended the session on its own (a pause, or its time limit).
+    if (status == 'done' || status == 'notListening') _restartAfterPause();
+  }
+
+  /// The engine stopped by itself: keep what it heard and listen again. Both statuses (and an error such as
+  /// "no match" after silence) can arrive for one pause, so only one restart runs at a time.
+  Future<void> _restartAfterPause() async {
+    if (_manualStop || _restarting) return;
+    _restarting = true;
+    try {
+      await Future<void>.delayed(const Duration(milliseconds: 150)); // let the engine settle before listening again
+      // A late status from the session that just ended can come after the new one already started: leave that one be.
+      if (_manualStop || _speech.isListening) return;
+      _startSession(_buffer.nextSession());
+    } finally {
+      _restarting = false;
     }
   }
 
-  Future<void> _startSession() async {
-    await _speech.listen(
-      onResult: (result) {
-        // A manual stop may already be in progress even though this
-        // callback — queued moments earlier by the native engine — is
-        // only firing now. Drop it rather than let stale speech
-        // overwrite whatever the caller has already done (like clearing
-        // the input after send).
-        if (_manualStop) return;
-
-        final combined = _committedText.isEmpty
-            ? result.recognizedWords
-            : '$_committedText ${result.recognizedWords}';
-
-        _onResult?.call(combined, false);
-
-        if (result.finalResult) {
-          _committedText = combined.trim();
-        }
-      },
-      listenFor: const Duration(seconds: 60),
-      pauseFor: const Duration(seconds: 6),
-      partialResults: true,
-    );
+  Future<void> _startSession(int session) async {
+    try {
+      await _speech.listen(
+        onResult: (result) {
+          if (_manualStop) return;
+          final text = _buffer.result(session, result.recognizedWords);
+          if (text != null) _onResult?.call(text, false);
+        },
+        listenOptions: stt.SpeechListenOptions(
+          partialResults: true,
+          listenMode: stt.ListenMode.dictation,
+          cancelOnError: false,
+          autoPunctuation: true, // iOS adds . , ? as people speak; elsewhere a pause becomes a comma
+          listenFor: const Duration(minutes: 5),
+          pauseFor: const Duration(seconds: 30),
+        ),
+      );
+    } catch (_) {
+      // The engine was busy finishing the last session: try again shortly.
+      if (!_manualStop) _restartAfterPause();
+    }
   }
 
-  /// Starts continuous dictation. onResult fires repeatedly with the
-  /// FULL text spoken so far across the entire session — including
-  /// across any pauses where the engine restarted itself internally.
-  /// isFinal is always false here; call stopListening() to end
-  /// dictation deliberately.
+  /// Starts continuous dictation. [onResult] fires with the FULL text spoken so far in this dictation, across every
+  /// pause. isFinal is always false; call [stopListening] to end dictation.
   Future<bool> startListening({
     required void Function(String recognizedText, bool isFinal) onResult,
   }) async {
     final ready = await _ensureInitialized();
     if (!ready) return false;
 
-    _committedText = '';
+    _buffer.reset();
     _manualStop = false;
     _onResult = onResult;
 
-    await _startSession();
+    await _startSession(_buffer.session);
     return true;
   }
 
-  /// Ends dictation deliberately. Sets the guard flag BEFORE awaiting
-  /// the native stop call, so even a synchronous (non-awaited) call to
-  /// this method from the caller immediately blocks any further result
-  /// delivery — no race window for a stray callback to sneak through.
+  /// Ends dictation deliberately. The guard is set BEFORE awaiting the native stop, so no result can arrive after it.
   Future<void> stopListening() async {
     _manualStop = true;
     await _speech.stop();
