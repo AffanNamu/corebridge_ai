@@ -33,13 +33,19 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   Future<void> _loadProfile() async {
     final uid = ref.read(firebaseServiceProvider).currentUserId;
     if (uid == null) return;
-    final doc = await ref.read(firestoreProvider).collection('users').doc(uid).get();
-    if (mounted) {
-      setState(() {
-        _displayName = doc.data()?['displayName'] as String?;
-        _trainingConsent = (doc.data()?['trainingConsent'] as bool?) ?? false;
-        _isLoadingProfile = false;
-      });
+    try {
+      final doc = await ref.read(firestoreProvider).collection('users').doc(uid).get();
+      if (mounted) {
+        setState(() {
+          _displayName = doc.data()?['displayName'] as String?;
+          _trainingConsent = (doc.data()?['trainingConsent'] as bool?) ?? false;
+          _isLoadingProfile = false;
+        });
+      }
+    } catch (e) {
+      // Offline or not allowed: show the settings anyway rather than a spinner that never ends.
+      debugPrint('Settings: profile load failed: $e');
+      if (mounted) setState(() => _isLoadingProfile = false);
     }
   }
 
@@ -79,11 +85,17 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     if (result != null) {
       final uid = ref.read(firebaseServiceProvider).currentUserId;
       if (uid == null) return;
-      await ref.read(firestoreProvider).collection('users').doc(uid).set(
-        {'displayName': result, 'updatedAt': DateTime.now().millisecondsSinceEpoch},
-        SetOptions(merge: true),
-      );
-      if (mounted) setState(() => _displayName = result);
+      try {
+        await ref.read(firestoreProvider).collection('users').doc(uid).set(
+          {'displayName': result, 'updatedAt': DateTime.now().millisecondsSinceEpoch},
+          SetOptions(merge: true),
+        );
+        if (mounted) setState(() => _displayName = result);
+      } catch (_) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text("Couldn't save your name. Check your connection and try again.")));
+        }
+      }
     }
   }
 
@@ -284,9 +296,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
               _row(
                 icon: Icons.storage_outlined,
                 label: 'Data Control',
-                subtitle: 'View and manage your data.',
+                subtitle: 'See where your chats, files and saved work are kept.',
                 trailing: Icon(Icons.chevron_right_rounded, color: AppColors.textMuted),
-                onTap: () => _showComingSoon('Data control'),
+                onTap: _showDataControl,
               ),
               _row(
                 icon: Icons.psychology_alt_outlined,
@@ -396,9 +408,39 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     );
   }
 
-  void _showComingSoon(String feature) {
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text('$feature is coming soon.')),
+  /// Where each kind of the user's data lives, one tap away (each place can view and delete its own items).
+  void _showDataControl() {
+    const places = [
+      (Icons.history_rounded, 'Chats and code tasks', 'History: rename, archive or delete', '/history'),
+      (Icons.folder_outlined, 'Uploaded files', 'Files: download or delete', '/files'),
+      (Icons.bookmarks_outlined, 'Saved artifacts', 'Artifacts: open, edit or delete', '/artifacts'),
+      (Icons.photo_library_outlined, 'Studio results', 'Library: images, videos, songs, 3D models', '/library'),
+      (Icons.psychology_alt_outlined, 'Memory', 'What ARO remembers about you', '/memory'),
+    ];
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: AppColors.surfaceRaised,
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(24))),
+      builder: (sheetContext) => SafeArea(
+        child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(20, 20, 20, 8),
+            child: Text('Your data', style: TextStyle(color: AppColors.textPrimary, fontSize: 20, fontWeight: FontWeight.w700)),
+          ),
+          for (final p in places)
+            ListTile(
+              leading: Icon(p.$1, color: AppColors.accentText),
+              title: Text(p.$2, style: TextStyle(color: AppColors.textPrimary, fontWeight: FontWeight.w600)),
+              subtitle: Text(p.$3, style: TextStyle(color: AppColors.textMuted)),
+              trailing: Icon(Icons.chevron_right_rounded, color: AppColors.textMuted),
+              onTap: () {
+                Navigator.pop(sheetContext);
+                context.go(p.$4);
+              },
+            ),
+          const SizedBox(height: 8),
+        ]),
+      ),
     );
   }
 

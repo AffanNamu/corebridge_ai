@@ -1,30 +1,150 @@
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:intl/intl.dart';
+import 'package:url_launcher/url_launcher.dart';
 import '../../core/di/providers.dart';
+import '../../core/providers/scaffold_key_provider.dart';
 import '../../core/theme/app_theme.dart';
+import '../../domain/entities/app_file_entity.dart';
+import '../widgets/glass.dart';
 
-// A local state provider for the active folder filter
-final _activeFolderProvider = StateProvider<String>((ref) => 'All Files');
+enum FileFilter { all, docs, images, code, data }
 
-class FilesScreen extends ConsumerWidget {
+/// File kinds by extension, sizes and dates (pure, for tests).
+class FileKinds {
+  FileKinds._();
+
+  static const _docs = {'pdf', 'doc', 'docx', 'txt', 'md', 'rtf', 'odt', 'epub', 'ppt', 'pptx', 'odp'};
+  static const _images = {'png', 'jpg', 'jpeg', 'gif', 'svg', 'webp', 'heic', 'bmp'};
+  static const _code = {'py', 'js', 'jsx', 'ts', 'tsx', 'json', 'html', 'css', 'dart', 'java', 'kt', 'swift', 'go', 'rs', 'c', 'cpp', 'h', 'sh', 'yaml', 'yml', 'sql'};
+  static const _data = {'xls', 'xlsx', 'csv', 'tsv', 'ods', 'parquet'};
+
+  static String ext(String name) => name.contains('.') ? name.split('.').last.toLowerCase() : '';
+
+  static FileFilter kind(String name) {
+    final e = ext(name);
+    if (_docs.contains(e)) return FileFilter.docs;
+    if (_images.contains(e)) return FileFilter.images;
+    if (_code.contains(e)) return FileFilter.code;
+    if (_data.contains(e)) return FileFilter.data;
+    return FileFilter.all;
+  }
+
+  static bool matches(FileFilter f, String name) => f == FileFilter.all || kind(name) == f;
+
+  static IconData icon(String name) => switch (kind(name)) {
+        FileFilter.docs => ext(name) == 'pdf' ? Icons.picture_as_pdf_outlined : Icons.description_outlined,
+        FileFilter.images => Icons.image_outlined,
+        FileFilter.code => Icons.code_rounded,
+        FileFilter.data => Icons.table_chart_outlined,
+        FileFilter.all => Icons.insert_drive_file_outlined,
+      };
+
+  static String size(int bytes) {
+    if (bytes < 1024) return '$bytes B';
+    if (bytes < 1024 * 1024) return '${(bytes / 1024).toStringAsFixed(bytes < 10 * 1024 ? 1 : 0)} KB';
+    if (bytes < 1024 * 1024 * 1024) return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
+    return '${(bytes / (1024 * 1024 * 1024)).toStringAsFixed(1)} GB';
+  }
+
+  static String date(DateTime dt, {DateTime? now}) {
+    final n = now ?? DateTime.now();
+    if (dt.year == n.year && dt.month == n.month && dt.day == n.day) return DateFormat.jm().format(dt);
+    if (dt.year == n.year) return DateFormat.MMMd().format(dt);
+    return DateFormat.yMMMd().format(dt);
+  }
+}
+
+/// Files: everything uploaded (here or in chat), searchable and filtered by kind. Tap opens a file; the ••• menu opens,
+/// copies a link or deletes it.
+class FilesScreen extends ConsumerStatefulWidget {
   const FilesScreen({super.key});
 
-  Future<void> _pickAndUpload(WidgetRef ref, String ownerId) async {
-    final result = await FilePicker.platform.pickFiles(withData: true);
-    if (result == null || result.files.isEmpty) return;
-    final file = result.files.first;
-    if (file.bytes == null) return;
+  @override
+  ConsumerState<FilesScreen> createState() => _FilesScreenState();
+}
 
-    await ref.read(fileRepositoryProvider).uploadFile(
-          ownerId: ownerId,
-          fileName: file.name,
-          bytes: file.bytes!,
-        );
+class _FilesScreenState extends ConsumerState<FilesScreen> {
+  final _search = TextEditingController();
+  String _query = '';
+  FileFilter _filter = FileFilter.all;
+  bool _uploading = false;
+  Stream<List<AppFileEntity>>? _stream;
+  String? _streamOwner;
+
+  @override
+  void dispose() {
+    _search.dispose();
+    super.dispose();
+  }
+
+  void _toast(String text) => ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text), duration: const Duration(seconds: 2)));
+
+  Future<void> _upload() async {
+    final ownerId = ref.read(firebaseServiceProvider).currentUserId;
+    if (ownerId == null || _uploading) return;
+    final picked = await FilePicker.platform.pickFiles(withData: true, allowMultiple: true);
+    if (picked == null || picked.files.isEmpty) return;
+    setState(() => _uploading = true);
+    var saved = 0;
+    for (final f in picked.files) {
+      if (f.bytes == null) continue;
+      final r = await ref.read(fileRepositoryProvider).uploadFile(ownerId: ownerId, fileName: f.name, bytes: f.bytes!);
+      if (r.isSuccess) saved++;
+    }
+    if (!mounted) return;
+    setState(() => _uploading = false);
+    final failed = picked.files.length - saved;
+    _toast(failed == 0 ? (saved == 1 ? 'File uploaded' : '$saved files uploaded') : "$failed file${failed == 1 ? '' : 's'} couldn't be uploaded. Try again.");
+  }
+
+  Future<String?> _link(AppFileEntity f) async {
+    final r = await ref.read(fileRepositoryProvider).getSignedUrl(f.storagePath);
+    if (r.data == null && mounted) _toast("Couldn't get the file. Check your connection and try again.");
+    return r.data;
+  }
+
+  Future<void> _open(AppFileEntity f) async {
+    final url = await _link(f);
+    if (url == null) return;
+    final ok = await launchUrl(Uri.parse(url), mode: LaunchMode.externalApplication);
+    if (!ok && mounted) _toast("Couldn't open it on this device.");
+  }
+
+  Future<void> _copyLink(AppFileEntity f) async {
+    final url = await _link(f);
+    if (url == null) return;
+    await Clipboard.setData(ClipboardData(text: url));
+    if (mounted) _toast('Link copied (it works for a limited time)');
+  }
+
+  void _confirmDelete(AppFileEntity f) {
+    showDialog(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        backgroundColor: AppColors.surfaceRaised,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
+        title: const Text('Delete file?'),
+        content: Text('"${f.name}" will be permanently deleted.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(dialogContext), child: const Text('Cancel')),
+          TextButton(
+            onPressed: () async {
+              Navigator.pop(dialogContext);
+              final r = await ref.read(fileRepositoryProvider).deleteFile(f.id, f.storagePath);
+              if (mounted && !r.isSuccess) _toast("Couldn't delete it. Check your connection and try again.");
+            },
+            child: Text('Delete', style: TextStyle(color: AppColors.error)),
+          ),
+        ],
+      ),
+    );
   }
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  Widget build(BuildContext context) {
     final ownerId = ref.watch(firebaseServiceProvider).currentUserId;
     if (ownerId == null) {
       return Scaffold(
@@ -32,592 +152,211 @@ class FilesScreen extends ConsumerWidget {
         body: Center(child: Text('Not signed in.', style: TextStyle(color: AppColors.textPrimary))),
       );
     }
-
-    final filesStream = ref.watch(fileRepositoryProvider).watchFiles(ownerId);
-    final activeFolder = ref.watch(_activeFolderProvider);
-
+    if (_streamOwner != ownerId) {
+      _streamOwner = ownerId;
+      _stream = ref.read(fileRepositoryProvider).watchFiles(ownerId);
+    }
     return Scaffold(
       backgroundColor: AppColors.canvas,
-      body: StreamBuilder(
-        stream: filesStream,
-        builder: (context, snapshot) {
-          if (!snapshot.hasData) {
-            return Center(child: CircularProgressIndicator(color: AppColors.accentText));
-          }
-
-          final allFiles = snapshot.data!;
-          
-          // Basic filter logic based on file extension
-          final filteredFiles = activeFolder == 'All Files' 
-              ? allFiles 
-              : allFiles.where((f) {
-                  final ext = f.name.split('.').last.toLowerCase();
-                  if (activeFolder == 'Documents' && ['pdf', 'doc', 'docx', 'txt'].contains(ext)) return true;
-                  if (activeFolder == 'Images' && ['png', 'jpg', 'jpeg', 'gif', 'svg'].contains(ext)) return true;
-                  if (activeFolder == 'Code' && ['py', 'js', 'jsx', 'ts', 'json', 'html', 'css'].contains(ext)) return true;
-                  if (activeFolder == 'Data' && ['xls', 'xlsx', 'csv'].contains(ext)) return true;
-                  return false;
-                }).toList();
-
-          return CustomScrollView(
-            slivers: [
-              _buildHeader(context, ref, ownerId),
-              _buildSearchBar(),
-              _buildStatsRow(allFiles),
+      body: Stack(children: [
+        const Positioned.fill(child: GlassBackground()),
+        StreamBuilder<List<AppFileEntity>>(
+          stream: _stream,
+          builder: (context, snapshot) {
+            if (snapshot.hasError) return _page([_message('Could not load files: ${snapshot.error}', error: true)]);
+            if (!snapshot.hasData) {
+              return _page([SliverFillRemaining(hasScrollBody: false, child: Center(child: CircularProgressIndicator(color: AppColors.accentText)))]);
+            }
+            final all = snapshot.data!;
+            if (all.isEmpty) return _page([SliverFillRemaining(hasScrollBody: false, child: _empty())], controls: false);
+            final q = _query.trim().toLowerCase();
+            final shown = all.where((f) => FileKinds.matches(_filter, f.name) && (q.isEmpty || f.name.toLowerCase().contains(q))).toList();
+            final total = all.fold<int>(0, (s, f) => s + f.sizeBytes);
+            return _page([
               SliverToBoxAdapter(
                 child: Padding(
-                  padding: const EdgeInsets.fromLTRB(24, 0, 24, 24),
-                  child: Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      // Left Sidebar: Folders
-                      SizedBox(
-                        width: 240,
-                        child: _buildFoldersSidebar(ref, activeFolder, allFiles),
-                      ),
-                      const SizedBox(width: 24),
-                      // Right Area: Table
-                      Expanded(
-                        child: _buildFilesTable(filteredFiles, activeFolder),
-                      ),
-                    ],
-                  ),
+                  padding: const EdgeInsets.fromLTRB(24, 22, 20, 12),
+                  child: GlassSectionHeader(title: '${all.length} files · ${FileKinds.size(total)}', icon: Icons.cloud_done_outlined, count: shown.length),
                 ),
               ),
-              _buildDragDropZone(ref, ownerId),
-              const SliverToBoxAdapter(child: SizedBox(height: 40)),
-            ],
-          );
-        },
+              if (shown.isEmpty)
+                _message(q.isEmpty ? 'No files of this kind yet.' : 'No results for "$_query"')
+              else
+                SliverPadding(
+                  padding: const EdgeInsets.symmetric(horizontal: 20),
+                  sliver: SliverList.separated(
+                    itemCount: shown.length,
+                    separatorBuilder: (_, __) => const SizedBox(height: 12),
+                    itemBuilder: (_, i) {
+                      final f = shown[i];
+                      return FileCard(
+                        key: ValueKey(f.id),
+                        file: f,
+                        onTap: () => _open(f),
+                        onCopyLink: () => _copyLink(f),
+                        onDelete: () => _confirmDelete(f),
+                      );
+                    },
+                  ),
+                ),
+            ]);
+          },
+        ),
+      ]),
+    );
+  }
+
+  Widget _page(List<Widget> content, {bool controls = true}) {
+    return Center(
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 820),
+        child: CustomScrollView(
+          physics: const AlwaysScrollableScrollPhysics(parent: BouncingScrollPhysics()),
+          slivers: [
+            _header(),
+            if (controls) _controls(),
+            ...content,
+            const SliverToBoxAdapter(child: SizedBox(height: 48)),
+          ],
+        ),
       ),
     );
   }
 
-  SliverToBoxAdapter _buildHeader(BuildContext context, WidgetRef ref, String ownerId) {
+  Widget _header() {
+    final narrow = MediaQuery.of(context).size.width < 900;
+    return SliverToBoxAdapter(
+      child: SafeArea(
+        bottom: false,
+        child: Padding(
+          padding: EdgeInsets.fromLTRB(20, narrow ? 4 : 32, 20, 20),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            if (narrow)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 8),
+                child: IconButton(
+                  style: IconButton.styleFrom(backgroundColor: Glass.fill, side: BorderSide(color: Glass.edge)),
+                  icon: Icon(Icons.menu_rounded, color: AppColors.textPrimary),
+                  tooltip: 'Menu',
+                  onPressed: () => ref.read(scaffoldKeyProvider).currentState?.openDrawer(),
+                ),
+              ),
+            Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Expanded(
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text('Files', style: TextStyle(color: AppColors.textPrimary, fontSize: 34, fontWeight: FontWeight.w800, letterSpacing: -0.8, height: 1.1)),
+                  const SizedBox(height: 8),
+                  Text('Everything you upload, here or in chat.', style: TextStyle(color: AppColors.textSecondary, fontSize: 15, height: 1.35)),
+                ]),
+              ),
+              const SizedBox(width: 12),
+              _uploading
+                  ? Padding(
+                      padding: const EdgeInsets.all(12),
+                      child: SizedBox(width: 24, height: 24, child: CircularProgressIndicator(strokeWidth: 2.5, color: AppColors.accentText)),
+                    )
+                  : GradientPillButton(label: 'Upload', icon: Icons.upload_rounded, onPressed: _upload),
+            ]),
+          ]),
+        ),
+      ),
+    );
+  }
+
+  Widget _controls() {
     return SliverToBoxAdapter(
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(24, 40, 24, 24),
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-          children: [
-            Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text('Files', style: TextStyle(color: AppColors.textPrimary, fontSize: 28, fontWeight: FontWeight.bold)),
-                const SizedBox(height: 4),
-                Text('Store, organize and access your files in one place.', style: TextStyle(color: AppColors.textMuted, fontSize: 14)),
-              ],
-            ),
-            Container(
-              decoration: BoxDecoration(
-                color: AppColors.accentStrong,
-                borderRadius: BorderRadius.circular(8),
-              ),
-              child: Material(
-                color: Colors.transparent,
-                child: InkWell(
-                  onTap: () => _pickAndUpload(ref, ownerId),
-                  borderRadius: BorderRadius.circular(8),
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-                    child: Row(
-                      children: [
-                        Icon(Icons.add_rounded, color: AppColors.onAccent, size: 20),
-                        const SizedBox(width: 8),
-                        Text('Upload Files', style: TextStyle(color: AppColors.onAccent, fontWeight: FontWeight.w600)),
-                        const SizedBox(width: 4),
-                        Icon(Icons.keyboard_arrow_down_rounded, color: AppColors.onAccent, size: 20),
-                      ],
-                    ),
-                  ),
+        padding: const EdgeInsets.fromLTRB(20, 0, 20, 4),
+        child: Column(children: [
+          GlassSearchField(controller: _search, hint: 'Search files…', onChanged: (v) => setState(() => _query = v)),
+          const SizedBox(height: 14),
+          // Five kinds don't fit one row on a phone, so they scroll sideways as chips.
+          SizedBox(
+            height: 42,
+            child: ListView(scrollDirection: Axis.horizontal, children: [
+              for (final (f, label, icon) in const [
+                (FileFilter.all, 'All', Icons.apps_rounded),
+                (FileFilter.docs, 'Documents', Icons.description_outlined),
+                (FileFilter.images, 'Images', Icons.image_outlined),
+                (FileFilter.code, 'Code', Icons.code_rounded),
+                (FileFilter.data, 'Data', Icons.table_chart_outlined),
+              ])
+                Padding(
+                  padding: const EdgeInsets.only(right: 8),
+                  child: GlassChip(label: label, icon: icon, selected: _filter == f, onTap: () => setState(() => _filter = f)),
                 ),
-              ),
-            )
-          ],
-        ),
-      ),
-    );
-  }
-
-  SliverToBoxAdapter _buildSearchBar() {
-    return SliverToBoxAdapter(
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 24),
-        child: Row(
-          children: [
-            Expanded(
-              child: Container(
-                height: 48,
-                decoration: BoxDecoration(
-                  color: AppColors.surface,
-                  borderRadius: BorderRadius.circular(8),
-                  border: Border.all(color: AppColors.border),
-                ),
-                padding: const EdgeInsets.symmetric(horizontal: 16),
-                child: Row(
-                  children: [
-                    Icon(Icons.search_rounded, color: AppColors.textMuted, size: 20),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: TextField(
-                        style: TextStyle(color: AppColors.textPrimary),
-                        decoration: InputDecoration(
-                          hintText: 'Search files...',
-                          hintStyle: TextStyle(color: AppColors.textMuted, fontSize: 14),
-                          border: InputBorder.none,
-                          isDense: true,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-            const SizedBox(width: 12),
-            Container(
-              height: 48,
-              width: 48,
-              decoration: BoxDecoration(
-                color: AppColors.surface,
-                borderRadius: BorderRadius.circular(8),
-                border: Border.all(color: AppColors.border),
-              ),
-              child: IconButton(
-                icon: Icon(Icons.filter_alt_outlined, color: AppColors.textSecondary, size: 20),
-                onPressed: () {},
-              ),
-            ),
-            const SizedBox(width: 12),
-            Container(
-              decoration: BoxDecoration(color: AppColors.surface, borderRadius: BorderRadius.circular(8), border: Border.all(color: AppColors.border)),
-              child: Row(
-                children: [
-                  IconButton(
-                    icon: Icon(Icons.grid_view_rounded, color: AppColors.accentText, size: 18),
-                    onPressed: () {},
-                    constraints: const BoxConstraints(minWidth: 40, minHeight: 48),
-                    padding: EdgeInsets.zero,
-                  ),
-                  Container(width: 1, height: 24, color: AppColors.border),
-                  IconButton(
-                    icon: Icon(Icons.format_list_bulleted_rounded, color: AppColors.textMuted, size: 18),
-                    onPressed: () {},
-                    constraints: const BoxConstraints(minWidth: 40, minHeight: 48),
-                    padding: EdgeInsets.zero,
-                  ),
-                ],
-              ),
-            )
-          ],
-        ),
-      ),
-    );
-  }
-
-  SliverToBoxAdapter _buildStatsRow(List<dynamic> files) {
-    double totalStorageMB = files.fold(0.0, (sum, file) => sum + (file.sizeBytes / (1024 * 1024)));
-    int imageCount = files.where((f) => ['png', 'jpg', 'jpeg', 'gif', 'svg'].contains(f.name.split('.').last.toLowerCase())).length;
-    int docCount = files.where((f) => ['pdf', 'doc', 'docx', 'txt'].contains(f.name.split('.').last.toLowerCase())).length;
-    int codeCount = files.where((f) => ['py', 'js', 'jsx', 'ts', 'json'].contains(f.name.split('.').last.toLowerCase())).length;
-
-    return SliverToBoxAdapter(
-      child: SingleChildScrollView(
-        scrollDirection: Axis.horizontal,
-        padding: const EdgeInsets.fromLTRB(24, 24, 24, 24),
-        child: Row(
-          children: [
-            _statCard(icon: Icons.insert_drive_file, iconColor: AppColors.category(0), value: files.length.toString(), label: 'Total Files', sub: 'Across all folders'),
-            const SizedBox(width: 16),
-            _statCard(icon: Icons.storage_rounded, iconColor: AppColors.category(1), value: '${(totalStorageMB / 1024).toStringAsFixed(2)} GB', label: 'Total Storage', sub: 'Used of unlimited'),
-            const SizedBox(width: 16),
-            _statCard(icon: Icons.image_outlined, iconColor: AppColors.category(2), value: imageCount.toString(), label: 'Images', sub: 'JPG, PNG, GIF, SVG'),
-            const SizedBox(width: 16),
-            _statCard(icon: Icons.description_outlined, iconColor: AppColors.category(3), value: docCount.toString(), label: 'Documents', sub: 'PDF, DOCX, TXT, etc.'),
-            const SizedBox(width: 16),
-            _statCard(icon: Icons.code_rounded, iconColor: AppColors.warning, value: codeCount.toString(), label: 'Code Files', sub: 'JS, PY, TS, JSON, etc.'),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _statCard({required IconData icon, required Color iconColor, required String value, required String label, required String sub}) {
-    return Container(
-      width: 160,
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        color: AppColors.surface,
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: AppColors.border),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Container(
-            padding: const EdgeInsets.all(8),
-            decoration: BoxDecoration(color: iconColor.withValues(alpha: 0.1), borderRadius: BorderRadius.circular(8)),
-            child: Icon(icon, color: iconColor, size: 20),
+            ]),
           ),
-          const SizedBox(height: 16),
-          Text(value, style: TextStyle(color: AppColors.textPrimary, fontSize: 24, fontWeight: FontWeight.bold)),
-          const SizedBox(height: 4),
-          Text(label, style: TextStyle(color: AppColors.textPrimary, fontSize: 13, fontWeight: FontWeight.w500)),
-          const SizedBox(height: 2),
-          Text(sub, style: TextStyle(color: AppColors.textMuted, fontSize: 11)),
-        ],
+        ]),
       ),
     );
   }
 
-  Widget _buildFoldersSidebar(WidgetRef ref, String active, List<dynamic> allFiles) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-          children: [
-            Text('Folders', style: TextStyle(color: AppColors.textPrimary, fontSize: 18, fontWeight: FontWeight.bold)),
-            IconButton(
-              icon: Icon(Icons.add_rounded, color: AppColors.textMuted, size: 20),
-              onPressed: () {},
-            )
-          ],
-        ),
-        const SizedBox(height: 8),
-        _folderItem(ref, 'All Files', Icons.folder_copy_outlined, allFiles.length, active),
-        _folderItem(ref, 'Documents', Icons.description_outlined, allFiles.where((f) => ['pdf', 'doc', 'docx', 'txt'].contains(f.name.split('.').last.toLowerCase())).length, active),
-        _folderItem(ref, 'Images', Icons.image_outlined, allFiles.where((f) => ['png', 'jpg', 'jpeg', 'gif', 'svg'].contains(f.name.split('.').last.toLowerCase())).length, active),
-        _folderItem(ref, 'Code', Icons.code_rounded, allFiles.where((f) => ['py', 'js', 'jsx', 'ts', 'json', 'html', 'css'].contains(f.name.split('.').last.toLowerCase())).length, active),
-        _folderItem(ref, 'Data', Icons.data_object_rounded, allFiles.where((f) => ['xls', 'xlsx', 'csv'].contains(f.name.split('.').last.toLowerCase())).length, active),
-        _folderItem(ref, 'Designs', Icons.draw_outlined, 0, active), // Mocked for UI parity
-        _folderItem(ref, 'Reports', Icons.analytics_outlined, 0, active),
-        _folderItem(ref, 'Notes', Icons.notes_rounded, 0, active),
-        _folderItem(ref, 'Others', Icons.folder_outlined, 0, active),
-        const SizedBox(height: 16),
-        TextButton.icon(
-          onPressed: () {},
-          icon: const Icon(Icons.add_rounded, size: 18),
-          label: const Text('New Folder'),
-          style: TextButton.styleFrom(foregroundColor: AppColors.accentText),
-        )
-      ],
-    );
-  }
-
-  Widget _folderItem(WidgetRef ref, String label, IconData icon, int count, String active) {
-    final isSelected = label == active;
-    return InkWell(
-      onTap: () => ref.read(_activeFolderProvider.notifier).state = label,
-      borderRadius: BorderRadius.circular(8),
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-        decoration: BoxDecoration(
-          color: isSelected ? AppColors.accent.withValues(alpha: 0.1) : Colors.transparent,
-          borderRadius: BorderRadius.circular(8),
-          border: isSelected ? Border.all(color: AppColors.accent.withValues(alpha: 0.3)) : Border.all(color: Colors.transparent),
-        ),
-        child: Row(
-          children: [
-            Icon(icon, color: isSelected ? AppColors.accentText : AppColors.textSecondary, size: 18),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Text(
-                label,
-                style: TextStyle(
-                  color: isSelected ? AppColors.accentText : AppColors.textPrimary,
-                  fontWeight: isSelected ? FontWeight.w600 : FontWeight.normal,
-                  fontSize: 14,
-                ),
-              ),
-            ),
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-              decoration: BoxDecoration(
-                color: isSelected ? AppColors.accent.withValues(alpha: 0.2) : AppColors.surfaceRaised,
-                borderRadius: BorderRadius.circular(12),
-              ),
-              child: Text(
-                count.toString(),
-                style: TextStyle(color: isSelected ? AppColors.accentText : AppColors.textMuted, fontSize: 11, fontWeight: FontWeight.bold),
-              ),
-            )
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _buildFilesTable(List<dynamic> files, String activeFolder) {
-    return Container(
-      decoration: BoxDecoration(
-        color: AppColors.surface,
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: AppColors.border),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          // Table Header Actions
-          Padding(
-            padding: const EdgeInsets.all(16),
-            child: Row(
-              children: [
-                Text('$activeFolder (${files.length})', style: TextStyle(color: AppColors.textPrimary, fontSize: 16, fontWeight: FontWeight.w600)),
-                const Spacer(),
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-                  decoration: BoxDecoration(color: AppColors.canvas, borderRadius: BorderRadius.circular(6), border: Border.all(color: AppColors.border)),
-                  child: Row(
-                    children: [
-                      Text('Sort by: Recent', style: TextStyle(color: AppColors.textSecondary, fontSize: 12)),
-                      const SizedBox(width: 4),
-                      Icon(Icons.keyboard_arrow_down_rounded, color: AppColors.textMuted, size: 16),
-                    ],
-                  ),
-                ),
-                const SizedBox(width: 12),
-                Icon(Icons.info_outline_rounded, color: AppColors.textMuted, size: 20),
-              ],
-            ),
-          ),
-          Divider(height: 1, color: AppColors.border),
-          
-          // Table Columns
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-            child: Row(
-              children: [
-                const SizedBox(width: 8),
-                Container(width: 16, height: 16, decoration: BoxDecoration(border: Border.all(color: AppColors.textMuted), borderRadius: BorderRadius.circular(4))),
-                const SizedBox(width: 24),
-                Expanded(flex: 4, child: Text('Name', style: TextStyle(color: AppColors.textMuted, fontSize: 13))),
-                Expanded(flex: 2, child: Text('Type', style: TextStyle(color: AppColors.textMuted, fontSize: 13))),
-                Expanded(flex: 2, child: Text('Size', style: TextStyle(color: AppColors.textMuted, fontSize: 13))),
-                Expanded(flex: 3, child: Text('Modified', style: TextStyle(color: AppColors.textMuted, fontSize: 13))),
-                const SizedBox(width: 24), // For 3 dots
-              ],
-            ),
-          ),
-          Divider(height: 1, color: AppColors.border),
-
-          // Empty state or List
-          if (files.isEmpty)
-            Padding(
-              padding: const EdgeInsets.all(40),
-              child: Center(child: Text('No files found.', style: TextStyle(color: AppColors.textMuted))),
-            )
-          else
-            ListView.separated(
-              shrinkWrap: true,
-              physics: const NeverScrollableScrollPhysics(),
-              itemCount: files.length,
-              separatorBuilder: (context, index) => Divider(height: 1, color: AppColors.border),
-              itemBuilder: (context, index) => _buildFileRow(files[index]),
-            ),
-            
-          // Pagination Footer (Mocked visually)
-          if (files.isNotEmpty) ...[
-            Divider(height: 1, color: AppColors.border),
-            Padding(
-              padding: const EdgeInsets.all(16),
-              child: Row(
-                children: [
-                  Text('Showing 1 to ${files.length} of ${files.length} files', style: TextStyle(color: AppColors.textMuted, fontSize: 12)),
-                  const Spacer(),
-                  _paginationButton(Icons.chevron_left_rounded, false),
-                  const SizedBox(width: 4),
-                  _paginationNumber('1', true),
-                  const SizedBox(width: 4),
-                  _paginationNumber('2', false),
-                  const SizedBox(width: 4),
-                  _paginationNumber('3', false),
-                  const SizedBox(width: 4),
-                  Text('...', style: TextStyle(color: AppColors.textMuted)),
-                  const SizedBox(width: 4),
-                  _paginationNumber('25', false),
-                  const SizedBox(width: 4),
-                  _paginationButton(Icons.chevron_right_rounded, false),
-                ],
-              ),
-            )
-          ]
-        ],
-      ),
-    );
-  }
-
-  Widget _buildFileRow(dynamic file) {
-    final ext = file.name.split('.').last.toUpperCase();
-    final fileGroup = _getFileGroup(ext);
-    final color = _getColorForExt(ext);
-
-    return InkWell(
-      onTap: () {},
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-        child: Row(
-          children: [
-            const SizedBox(width: 8),
-            Container(width: 16, height: 16, decoration: BoxDecoration(border: Border.all(color: AppColors.textMuted), borderRadius: BorderRadius.circular(4))),
-            const SizedBox(width: 24),
-            Expanded(
-              flex: 4, 
-              child: Row(
-                children: [
-                  Container(
-                    width: 32,
-                    height: 32,
-                    decoration: BoxDecoration(color: color.withValues(alpha: 0.1), borderRadius: BorderRadius.circular(6)),
-                    alignment: Alignment.center,
-                    child: Text(ext.length > 3 ? ext.substring(0,3) : ext, style: TextStyle(color: color, fontSize: 10, fontWeight: FontWeight.bold)),
-                  ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(file.name, style: TextStyle(color: AppColors.textPrimary, fontSize: 14, fontWeight: FontWeight.w500), maxLines: 1, overflow: TextOverflow.ellipsis),
-                        Text(fileGroup, style: TextStyle(color: AppColors.textMuted, fontSize: 12)),
-                      ],
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            Expanded(
-              flex: 2, 
-              child: Align(
-                alignment: Alignment.centerLeft,
-                child: Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                  decoration: BoxDecoration(color: AppColors.canvas, borderRadius: BorderRadius.circular(4), border: Border.all(color: AppColors.border)),
-                  child: Text(ext, style: TextStyle(color: color, fontSize: 11, fontWeight: FontWeight.bold)),
-                ),
-              ),
-            ),
-            Expanded(
-              flex: 2, 
-              child: Text(
-                file.sizeBytes > 1024 * 1024 
-                    ? '${(file.sizeBytes / (1024 * 1024)).toStringAsFixed(1)} MB' 
-                    : '${(file.sizeBytes / 1024).toStringAsFixed(1)} KB', 
-                style: TextStyle(color: AppColors.textSecondary, fontSize: 13)
-              )
-            ),
-            Expanded(
-              flex: 3, 
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text('May 24, 2025', style: TextStyle(color: AppColors.textSecondary, fontSize: 13)),
-                  Text('10:30 AM', style: TextStyle(color: AppColors.textMuted, fontSize: 11)),
-                ],
-              )
-            ),
-            Icon(Icons.more_vert_rounded, color: AppColors.textMuted, size: 20),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _paginationButton(IconData icon, bool active) {
-    return Container(
-      width: 28,
-      height: 28,
-      decoration: BoxDecoration(
-        color: active ? AppColors.accentStrong : Colors.transparent,
-        borderRadius: BorderRadius.circular(4),
-        border: active ? null : Border.all(color: AppColors.border),
-      ),
-      child: Icon(icon, color: active ? AppColors.onAccent : AppColors.textSecondary, size: 16),
-    );
-  }
-
-  Widget _paginationNumber(String num, bool active) {
-    return Container(
-      width: 28,
-      height: 28,
-      decoration: BoxDecoration(
-        color: active ? AppColors.accentStrong : Colors.transparent,
-        borderRadius: BorderRadius.circular(4),
-        border: active ? null : Border.all(color: AppColors.border),
-      ),
-      alignment: Alignment.center,
-      child: Text(num, style: TextStyle(color: active ? AppColors.onAccent : AppColors.textSecondary, fontSize: 13, fontWeight: active ? FontWeight.bold : FontWeight.normal)),
-    );
-  }
-
-  SliverToBoxAdapter _buildDragDropZone(WidgetRef ref, String ownerId) {
-    return SliverToBoxAdapter(
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 24),
-        child: InkWell(
-          onTap: () => _pickAndUpload(ref, ownerId),
-          borderRadius: BorderRadius.circular(16),
-          child: Container(
+  Widget _message(String text, {bool error = false}) => SliverFillRemaining(
+        hasScrollBody: false,
+        child: Center(
+          child: Padding(
             padding: const EdgeInsets.all(32),
-            decoration: BoxDecoration(
-              color: AppColors.surface,
-              borderRadius: BorderRadius.circular(16),
-              border: Border.all(color: AppColors.border, style: BorderStyle.solid),
-            ),
-            child: Row(
-              children: [
-                Container(
-                  width: 64,
-                  height: 64,
-                  decoration: BoxDecoration(color: AppColors.canvas, shape: BoxShape.circle, border: Border.all(color: AppColors.border)),
-                  child: Icon(Icons.cloud_upload_outlined, color: AppColors.accentText, size: 28),
-                ),
-                const SizedBox(width: 24),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text('Drag & drop files here', style: TextStyle(color: AppColors.textPrimary, fontSize: 18, fontWeight: FontWeight.bold)),
-                      const SizedBox(height: 4),
-                      Text('or click to browse your files', style: TextStyle(color: AppColors.textMuted, fontSize: 14)),
-                    ],
-                  ),
-                ),
-                Expanded(
-                  child: Text(
-                    'Supports: PDF, DOCX, XLSX, PPTX, TXT,\nCSV, JSON, PNG, JPG, SVG, ZIP, code files\nand more.',
-                    style: TextStyle(color: AppColors.textMuted, fontSize: 13, height: 1.4),
-                  ),
-                )
-              ],
-            ),
+            child: Text(text, textAlign: TextAlign.center, style: TextStyle(color: error ? AppColors.error : AppColors.textMuted, fontSize: 15)),
           ),
         ),
+      );
+
+  Widget _empty() {
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(32),
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          const GlassIconTile(Icons.cloud_upload_outlined, size: 84),
+          const SizedBox(height: 22),
+          Text('No files yet', style: TextStyle(color: AppColors.textPrimary, fontSize: 20, fontWeight: FontWeight.w700)),
+          const SizedBox(height: 8),
+          Text(
+            'Upload documents, images or data, or attach them in chat. They are kept here so ARO can use them again.',
+            textAlign: TextAlign.center,
+            style: TextStyle(color: AppColors.textSecondary, fontSize: 15, height: 1.4),
+          ),
+          const SizedBox(height: 24),
+          GradientPillButton(label: 'Upload files', icon: Icons.upload_rounded, onPressed: _upload),
+        ]),
       ),
     );
   }
+}
 
-  // --- Helpers ---
-  String _getFileGroup(String ext) {
-    switch (ext.toLowerCase()) {
-      case 'pdf': case 'doc': case 'docx': case 'txt': return 'Documents';
-      case 'png': case 'jpg': case 'jpeg': case 'gif': case 'svg': return 'Images';
-      case 'py': case 'js': case 'jsx': case 'ts': case 'json': return 'Code';
-      case 'xls': case 'xlsx': case 'csv': return 'Data';
-      case 'fig': return 'Designs';
-      default: return 'Others';
-    }
-  }
+/// One uploaded file: kind tile, name, kind · size · date, and the ••• menu.
+class FileCard extends StatelessWidget {
+  final AppFileEntity file;
+  final VoidCallback onTap;
+  final VoidCallback onCopyLink;
+  final VoidCallback onDelete;
+  const FileCard({super.key, required this.file, required this.onTap, required this.onCopyLink, required this.onDelete});
 
-  Color _getColorForExt(String ext) {
-    switch (ext.toLowerCase()) {
-      case 'pdf': return AppColors.category(3);
-      case 'doc': case 'docx': return AppColors.category(1);
-      case 'xls': case 'xlsx': case 'csv': return AppColors.category(4);
-      case 'py': return AppColors.category(0);
-      case 'js': case 'jsx': case 'json': return AppColors.category(2);
-      case 'png': case 'jpg': case 'svg': return AppColors.category(2);
-      case 'fig': return AppColors.category(3);
-      default: return AppColors.textMuted;
-    }
+  @override
+  Widget build(BuildContext context) {
+    final ext = FileKinds.ext(file.name).toUpperCase();
+    return GlassCard(
+      onTap: onTap,
+      padding: const EdgeInsets.fromLTRB(16, 14, 10, 14),
+      child: Row(children: [
+        GlassIconTile(FileKinds.icon(file.name)),
+        const SizedBox(width: 14),
+        Expanded(
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+            Text(file.name,
+                maxLines: 2, overflow: TextOverflow.ellipsis, style: TextStyle(color: AppColors.textPrimary, fontSize: 16, fontWeight: FontWeight.w600, height: 1.25)),
+            const SizedBox(height: 4),
+            Text([if (ext.isNotEmpty) ext, FileKinds.size(file.sizeBytes), FileKinds.date(file.createdAt)].join(' · '),
+                maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: AppColors.textMuted, fontSize: 13.5)),
+          ]),
+        ),
+        const SizedBox(width: 8),
+        GlassMoreButton(items: [
+          GlassMenuItem('Open', Icons.open_in_new_rounded, onTap),
+          GlassMenuItem('Copy link', Icons.link_rounded, onCopyLink),
+          GlassMenuItem('Delete', Icons.delete_outline_rounded, onDelete, danger: true),
+        ]),
+      ]),
+    );
   }
 }

@@ -9,6 +9,7 @@ import '../../core/theme/app_theme.dart';
 import '../shell/app_shell.dart';
 import '../widgets/aro_ui.dart';
 import '../widgets/geo_mesh_background.dart';
+import '../widgets/shell_menu_button.dart';
 
 /// Studios hub (docs/ARO_PLATFORM_PLAN.md step 1.4): every Studio with an honest status.
 class StudiosScreen extends ConsumerWidget {
@@ -113,7 +114,7 @@ class StudioDetailScreen extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final studio = studioById(studioId);
     if (studio == null) {
-      return Scaffold(appBar: AppBar(), body: const Center(child: Text('That Studio does not exist.')));
+      return Scaffold(appBar: AppBar(leading: shellMenuButton(context)), body: const Center(child: Text('That Studio does not exist.')));
     }
     return StudioDetailView(
       studio: studio,
@@ -139,9 +140,9 @@ class StudioDetailView extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(
+      appBar: AppBar(leading: shellMenuButton(context), 
         backgroundColor: Colors.transparent,
-        title: Row(mainAxisSize: MainAxisSize.min, children: [StudioIcon(studio: studio, size: 24), const SizedBox(width: 10), Text(studio.name)]),
+        title: Row(mainAxisSize: MainAxisSize.min, children: [StudioIcon(studio: studio, size: 24), const SizedBox(width: 10), Flexible(child: Text(studio.name, overflow: TextOverflow.ellipsis))]),
       ),
       body: ListView(
         padding: const EdgeInsets.fromLTRB(20, 8, 20, 32),

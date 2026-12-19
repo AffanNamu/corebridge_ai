@@ -1,4 +1,3 @@
-import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -13,6 +12,7 @@ import '../../domain/entities/tool_server.dart';
 import 'add_api_screen.dart';
 import 'custom_api_screen.dart';
 import 'official_connector_screen.dart';
+import '../widgets/shell_menu_button.dart';
 
 String _message(Object e) => '$e'.replaceFirst(RegExp(r'^\w*(Exception|Error): '), '');
 
@@ -87,7 +87,7 @@ class _ConnectedToolsScreenState extends ConsumerState<ConnectedToolsScreen> wit
   String? _moveNote;
   bool _waitingForSignIn = false;
 
-  String? get _uid => widget.uid ?? FirebaseAuth.instance.currentUser?.uid;
+  String? get _uid => widget.uid ?? ref.read(firebaseServiceProvider).currentUserId;
   ToolServersClient get _client => ref.read(toolServersClientProvider);
 
   @override
@@ -213,7 +213,7 @@ class _ConnectedToolsScreenState extends ConsumerState<ConnectedToolsScreen> wit
   Widget build(BuildContext context) {
     final servers = _servers;
     return Scaffold(
-      appBar: AppBar(title: const Text('Connected tools')),
+      appBar: AppBar(leading: shellMenuButton(context), title: const Text('Connected tools')),
       floatingActionButton: servers != null && servers.length < ToolServersClient.maxServers
           ? FloatingActionButton.extended(onPressed: _add, icon: const Icon(Icons.add_rounded), label: const Text('Connect a tool'))
           : null,
@@ -633,7 +633,7 @@ class _AddToolServerScreenState extends ConsumerState<AddToolServerScreen> {
     final tools = _tools;
     final checked = tools != null && _checkedFor == _fingerprint;
     return Scaffold(
-      appBar: AppBar(title: const Text('Connect a tool')),
+      appBar: AppBar(leading: shellMenuButton(context), title: const Text('Connect a tool')),
       body: ListView(
         padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
         children: [
@@ -797,7 +797,7 @@ class _ToolServerScreenState extends ConsumerState<ToolServerScreen> {
     final tools = _tools;
     final waiting = tools?.where((t) => t.needsReview).length ?? 0;
     return Scaffold(
-      appBar: AppBar(title: Text(_server.name), actions: [
+      appBar: AppBar(leading: shellMenuButton(context), title: Text(_server.name), actions: [
         IconButton(tooltip: 'Check again', icon: const Icon(Icons.refresh_rounded), onPressed: _busy ? null : _refresh),
         IconButton(tooltip: 'Remove', icon: const Icon(Icons.delete_outline_rounded), onPressed: _busy ? null : _remove),
       ]),

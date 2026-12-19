@@ -14,6 +14,7 @@ import '../../core/theme/app_theme.dart';
 import '../../core/video_studio/video_studio_server.dart';
 import '../../domain/entities/aro_asset.dart';
 import '../widgets/asset_widgets.dart';
+import '../widgets/shell_menu_button.dart';
 
 /// Video Studio editor (docs/ARO_PLATFORM_PLAN.md step 4.3): the LYRICS Studio
 /// editor running on this phone. Editing and export happen on the device (no
@@ -223,7 +224,7 @@ class _VideoStudioScreenState extends ConsumerState<VideoStudioScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(
+      appBar: AppBar(leading: shellMenuButton(context), 
         title: const Text('Video Studio'),
         actions: [
           TextButton.icon(

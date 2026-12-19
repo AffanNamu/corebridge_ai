@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/di/providers.dart';
 import '../../core/theme/app_theme.dart';
+import '../widgets/shell_menu_button.dart';
 
 /// The user's own documents. ARO searches them for every chat message and
 /// cites what it uses ([K1], [K2]…); "Docs only" in the chat bar makes it
@@ -140,7 +141,7 @@ class _KnowledgeBaseScreenState extends ConsumerState<KnowledgeBaseScreen> {
   Widget build(BuildContext context) {
     final docs = _documents;
     return Scaffold(
-      appBar: AppBar(
+      appBar: AppBar(leading: shellMenuButton(context), 
         title: const Text('Knowledge Base'),
         actions: [IconButton(icon: const Icon(Icons.content_paste_rounded), tooltip: 'Paste text', onPressed: _busy == null ? _paste : null)],
       ),

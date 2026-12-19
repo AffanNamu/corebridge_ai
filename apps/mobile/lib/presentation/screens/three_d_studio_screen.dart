@@ -13,6 +13,7 @@ import '../widgets/asset_widgets.dart';
 import '../widgets/plan_card.dart';
 import '../widgets/terms_sheet.dart';
 import 'model3d_viewer_screen.dart' show aro3dLabel;
+import '../widgets/shell_menu_button.dart';
 
 /// The company that provides ARO 3D (the Tencent licence asks for the provider's legal name).
 const aro3dProvider = 'Nassara CoreTech Ventures';
@@ -142,9 +143,9 @@ class _ThreeDStudioScreenState extends ConsumerState<ThreeDStudioScreen> {
     final price = ref.watch(model3dPriceProvider).valueOrNull;
     final models = ref.watch(model3dAssetsProvider);
     return Scaffold(
-      appBar: AppBar(
+      appBar: AppBar(leading: shellMenuButton(context), 
         backgroundColor: Colors.transparent,
-        title: Row(mainAxisSize: MainAxisSize.min, children: [StudioIcon(studio: studio, size: 24), const SizedBox(width: 10), const Text('3D Studio')]),
+        title: Row(mainAxisSize: MainAxisSize.min, children: [StudioIcon(studio: studio, size: 24), const SizedBox(width: 10), const Flexible(child: Text('3D Studio', overflow: TextOverflow.ellipsis))]),
       ),
       body: ListView(
         padding: const EdgeInsets.fromLTRB(20, 4, 20, 32),

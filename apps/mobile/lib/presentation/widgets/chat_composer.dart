@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:image_picker/image_picker.dart';
 import '../../core/di/providers.dart';
+import '../../core/providers/draft_message_provider.dart';
 import '../../core/providers/selected_model_provider.dart';
 import '../../core/services/voice_input_service.dart';
 import '../../core/theme/app_theme.dart';
@@ -76,7 +77,24 @@ class _ChatComposerState extends ConsumerState<ChatComposer> {
   void initState() {
     super.initState();
     _controller.addListener(_handleTextChange);
-    WidgetsBinding.instance.addPostFrameCallback((_) => _warmAro());
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _takePrefill();
+      _warmAro();
+    });
+  }
+
+  /// A template from the Prompt Library goes into the box (not sent), with the first [blank] selected to type over.
+  void _takePrefill() {
+    if (!mounted) return;
+    final text = ref.read(composerPrefillProvider);
+    if (text == null || text.isEmpty) return;
+    ref.read(composerPrefillProvider.notifier).state = null;
+    _controller.text = text;
+    final blank = RegExp(r'\[[^\]]+\]').firstMatch(text);
+    _controller.selection = blank == null
+        ? TextSelection.collapsed(offset: text.length)
+        : TextSelection(baseOffset: blank.start, extentOffset: blank.end);
+    _focusNode.requestFocus();
   }
 
   /// Wakes ARO's model while the user types, so the reply starts sooner (throttled in the client and the server).

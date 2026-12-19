@@ -11,6 +11,7 @@ import '../widgets/aro_ui.dart';
 import '../widgets/asset_widgets.dart';
 import '../widgets/plan_card.dart';
 import '../widgets/terms_sheet.dart';
+import '../widgets/shell_menu_button.dart';
 
 /// The same limits as the engine (supabase/functions/_shared/clips.ts).
 const maxShortsSourceBytes = 50 * 1024 * 1024;
@@ -123,7 +124,7 @@ class _ShortsScreenState extends ConsumerState<ShortsScreen> {
     final shorts = videos.whenData((list) => list.where(isShort).toList());
     final busy = _uploading || _starting;
     return Scaffold(
-      appBar: AppBar(backgroundColor: Colors.transparent, title: const Text('Make shorts')),
+      appBar: AppBar(leading: shellMenuButton(context), backgroundColor: Colors.transparent, title: const Text('Make shorts')),
       body: ListView(
         padding: const EdgeInsets.fromLTRB(20, 4, 20, 32),
         children: [

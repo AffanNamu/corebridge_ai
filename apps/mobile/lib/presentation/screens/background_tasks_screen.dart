@@ -348,16 +348,14 @@ class _BackgroundTasksScreenState extends ConsumerState<BackgroundTasksScreen> {
         title: const Text('New project'),
         subtitle: const Text('ARO writes README.md and PLAN.md first, then builds phase by phase.'),
       ),
-      Row(children: [
+      Wrap(spacing: 12, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
         FilledButton.icon(
           key: const ValueKey('build-start'),
           onPressed: _sending || _token == null || active >= maxActive ? null : _startBuild,
           icon: const Icon(Icons.rocket_launch_outlined),
           label: Text(_sending ? 'Starting…' : 'Build in background'),
         ),
-        const SizedBox(width: 12),
-        if (active >= maxActive)
-          Expanded(child: Text('$maxActive builds are going. Wait for one to finish.', style: TextStyle(color: AppColors.textMuted, fontSize: 13))),
+        if (active >= maxActive) Text('$maxActive builds are going. Wait for one to finish.', style: TextStyle(color: AppColors.textMuted, fontSize: 13)),
       ]),
       const SizedBox(height: 16),
       if (builds == null && _error == null)

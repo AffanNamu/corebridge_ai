@@ -6,6 +6,7 @@ import 'package:intl/intl.dart';
 import '../../core/di/providers.dart';
 import '../../core/network/aro_keys_client.dart';
 import '../../core/theme/app_theme.dart';
+import '../widgets/shell_menu_button.dart';
 
 /// The workflow file people add to their repository (`.github/workflows/aro.yml`).
 const aroWorkflowYaml = '''name: ARO
@@ -158,7 +159,7 @@ class _AroGitHubScreenState extends ConsumerState<AroGitHubScreen> {
   Widget build(BuildContext context) {
     final date = DateFormat.yMMMd();
     return Scaffold(
-      appBar: AppBar(title: const Text('ARO on GitHub')),
+      appBar: AppBar(leading: shellMenuButton(context), title: const Text('ARO on GitHub')),
       body: ListView(
         padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
         children: [

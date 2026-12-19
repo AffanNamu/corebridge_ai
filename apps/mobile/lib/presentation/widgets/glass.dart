@@ -370,3 +370,36 @@ class _RenameDialogState extends State<_RenameDialog> {
     );
   }
 }
+
+/// A frosted pill for a filter; the selected one is soft green.
+class GlassChip extends StatelessWidget {
+  final String label;
+  final IconData? icon;
+  final bool selected;
+  final VoidCallback onTap;
+  const GlassChip({super.key, required this.label, this.icon, required this.selected, required this.onTap});
+
+  @override
+  Widget build(BuildContext context) {
+    final color = selected ? AppColors.accentText : AppColors.textSecondary;
+    return Semantics(
+      button: true,
+      selected: selected,
+      child: Material(
+        color: selected ? Glass.tint : Glass.fill,
+        shape: StadiumBorder(side: BorderSide(color: selected ? AppColors.accentText.withValues(alpha: 0.35) : (AppColors.isDark ? Glass.edge : AppColors.border))),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: onTap,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+            child: Row(mainAxisSize: MainAxisSize.min, children: [
+              if (icon != null) ...[Icon(icon, size: 17, color: color), const SizedBox(width: 7)],
+              Text(label, style: TextStyle(color: color, fontSize: 14, fontWeight: selected ? FontWeight.w700 : FontWeight.w500)),
+            ]),
+          ),
+        ),
+      ),
+    );
+  }
+}

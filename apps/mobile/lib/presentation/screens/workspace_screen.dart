@@ -577,7 +577,7 @@ class _WorkspaceScreenState extends ConsumerState<WorkspaceScreen> {
   Widget build(BuildContext context) {
     final confirm = _confirm;
     return Scaffold(
-      appBar: AppBar(titleSpacing: 0, title: Align(alignment: Alignment.centerLeft, child: RepoPickerChip(enabled: !_running)), actions: const [ModelPickerChip(showChatMode: false)]),
+      appBar: AppBar(titleSpacing: 0, toolbarHeight: 62, title: Align(alignment: Alignment.centerLeft, child: RepoPickerChip(enabled: !_running))),
       body: Column(children: [
         Expanded(
           child: _timeline.isEmpty
@@ -618,7 +618,11 @@ class _WorkspaceScreenState extends ConsumerState<WorkspaceScreen> {
           top: false,
           child: Padding(
             padding: const EdgeInsets.fromLTRB(12, 6, 12, 10),
-            child: Row(children: [
+            child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+            // The model picker sits above the input: next to the repo picker it didn't fit a phone's top bar.
+            const SingleChildScrollView(scrollDirection: Axis.horizontal, child: ModelPickerChip(showChatMode: false)),
+            const SizedBox(height: 6),
+            Row(children: [
               Expanded(
                 child: TextField(
                   key: const ValueKey('workspace-input'),
@@ -640,6 +644,7 @@ class _WorkspaceScreenState extends ConsumerState<WorkspaceScreen> {
                         if (text.isNotEmpty) _run(message: text);
                       },
               ),
+            ]),
             ]),
           ),
         ),
