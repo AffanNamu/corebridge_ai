@@ -305,7 +305,9 @@ function runnerSetup(exitCode = 0) {
   let clock = 1_000_000;
   const sandboxSetup = { env: (name: string) => SANDBOX_ENV[name], fetchImpl, now: () => clock, sleep: async (ms: number) => void (clock += ms), deadline: () => clock + 120_000 };
   const runner = new ToolRunner(GitHubSource.fromToken('t', 'acme', 'app', fetchImpl), state, () => {}, undefined, sandboxSetup);
-  runner.registryFetch = fakeRegistry({ npm: { lodahs: { downloads: 3, created: daysAgo(2) } } }).fetch;
+  // The runner reads the real clock, so this date is relative to now, not the fixed NOW above.
+  const twoDaysAgo = new Date(Date.now() - 2 * 86_400_000).toISOString();
+  runner.registryFetch = fakeRegistry({ npm: { lodahs: { downloads: 3, created: twoDaysAgo } } }).fetch;
   return { runner, inputs: sandbox.inputs, state };
 }
 

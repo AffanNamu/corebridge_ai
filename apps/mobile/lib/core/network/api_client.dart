@@ -206,6 +206,17 @@ class AiRouterClient {
     return {...Map<String, dynamic>.from(out['usage'] as Map? ?? const {}), 'allowance': out['allowance'], 'is_admin': out['is_admin'] == true};
   }
 
+  static DateTime? _lastWarm;
+
+  /// Wakes ARO's model while the user is still typing (ai-router action "warm"), so the message that follows
+  /// does not wait for the model server to start. At most once every 25 seconds; never throws.
+  void warm() {
+    final now = DateTime.now();
+    if (_lastWarm != null && now.difference(_lastWarm!) < const Duration(seconds: 25)) return;
+    _lastWarm = now;
+    _action({'action': 'warm'}).catchError((_) => <String, dynamic>{});
+  }
+
   Future<Map<String, dynamic>> _action(Map<String, dynamic> payload) async {
     if (supabaseFunctionsBaseUrl.trim().isEmpty) {
       throw StateError('App was built without SUPABASE_FUNCTIONS_URL. Rebuild with the correct --dart-define.');

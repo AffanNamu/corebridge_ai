@@ -3,7 +3,7 @@
 // returns the user's plan overview. Auth is a Firebase ID token.
 //
 // Request body (POST, JSON):
-//   { action?: 'complete' | 'listModels' | 'overview', provider, model?,
+//   { action?: 'complete' | 'listModels' | 'overview' | 'usage' | 'warm', provider, model?,
 //     messages?, apiKey?, thinkingEnabled?, capability? }
 //
 // For provider 'aro', `model` is an ARO model id ('aro-1.5', 'aro-code',
@@ -24,6 +24,8 @@
 //   data: {"error": "..."}
 //   data: [DONE]
 
+import { SPOKEN_INPUT_RULE } from '../_shared/spoken.ts';
+import { warmAro } from '../_shared/warm.ts';
 import { voiceEnabled } from '../_shared/voice.ts';
 import { aroEndpoints, type AroResolution, canTryNext, resolveAro } from '../_shared/aro.ts';
 import {
@@ -212,6 +214,13 @@ export async function handleRequest(req: Request, deps: RouterDeps): Promise<Res
 
   const env = deps.env ?? ((name: string) => Deno.env.get(name));
   const db = deps.db === undefined ? dbFromEnv(env) : deps.db;
+
+  // The app calls this when the user opens a chat or starts typing: it starts ARO's model worker if it is asleep,
+  // so the message that follows does not wait for a cold start. Throttled and free when a worker is already up.
+  if (body?.action === 'warm') {
+    const warmed = await warmAro(env, deps.fetchImpl ?? fetch).catch(() => 'failed' as const);
+    return jsonResponse({ warm: warmed });
+  }
 
   if (body?.action === 'overview') {
     if (!db) return errorResponse("Plans aren't set up on the server yet.", 503);
@@ -416,6 +425,8 @@ export async function handleRequest(req: Request, deps: RouterDeps): Promise<Res
       ...messages.filter((m) => m.role !== 'system'),
     ]
     : messages;
+  // Voice and fast typing leave misheard words ("report" for "repo"): read them by context.
+  finalMessages = withSystemBlock(finalMessages, SPOKEN_INPUT_RULE);
   const thinking = body.thinkingEnabled === true;
 
   // Web mode: the user turned on "Web", or asked to search online / not to rely on training.
@@ -428,18 +439,30 @@ export async function handleRequest(req: Request, deps: RouterDeps): Promise<Res
   const knowledgeMode: 'auto' | 'strict' | 'off' = body.knowledge === 'strict' ? 'strict' : body.knowledge === 'off' ? 'off' : 'auto';
   let kb: Retrieval = { documents: 0, passages: [], searched: false };
   const kbStarted = Date.now();
-  if (db && knowledgeMode !== 'off' && lastUserText.trim()) {
-    kb = await retrieve(db, user.uid, lastUserText, { env, fetchImpl: deps.fetchImpl })
-      .catch((e) => (console.warn('knowledge retrieval failed', e), kb));
-  }
-  const kbMs = Date.now() - kbStarted;
+  // The Knowledge Base, connected tools and memory are independent reads: start them together, so a reply waits
+  // for the slowest one instead of all three in turn.
+  const kbRead = db && knowledgeMode !== 'off' && lastUserText.trim()
+    ? retrieve(db, user.uid, lastUserText, { env, fetchImpl: deps.fetchImpl })
+      .catch((e) => (console.warn('knowledge retrieval failed', e), kb))
+      .then((r) => ({ r, ms: Date.now() - kbStarted }))
+    : Promise.resolve({ r: kb, ms: 0 });
+  const connsRead = db && lastUserText.trim()
+    ? listToolConnections(db, user.uid).catch(() => [] as Connection[])
+    : Promise.resolve(null);
+  const memoryRead = db
+    ? db.rpc<{ enabled: boolean; memories: string[] }>('aro_memory_context', { p_user: user.uid, p_terms: searchTerms(lastUserText), p_limit: 8 })
+      .catch(() => null)
+    : Promise.resolve(null);
+  const [kbDone, connsDone, memoryDone] = await Promise.all([kbRead, connsRead, memoryRead]);
+  kb = kbDone.r;
+  const kbMs = kbDone.ms;
 
   // Connected tools (docs/ARO_CONNECT.md, phase C): servers the user names are read from (reading only); a popular
   // service they name that isn't connected gets a Connect button.
   let toolServers: Connection[] = [];
   let missing: CatalogEntry[] = [];
-  if (db && lastUserText.trim()) {
-    const conns = await listToolConnections(db, user.uid).catch(() => [] as Connection[]);
+  if (connsDone) {
+    const conns = connsDone;
     toolServers = mentionedServers(lastUserText, conns, STUDIO_LIMITS.chat.servers);
     missing = notConnected(lastUserText, conns);
   }
@@ -450,10 +473,7 @@ export async function handleRequest(req: Request, deps: RouterDeps): Promise<Res
   // Long-term memory (only when the user turned it on): explicit remember/forget, then what's relevant now.
   const command = parseMemoryCommand(lastUserText);
   let memory: { enabled: boolean; memories: string[] } = { enabled: false, memories: [] };
-  if (db) {
-    memory = await db.rpc<typeof memory>('aro_memory_context', { p_user: user.uid, p_terms: searchTerms(lastUserText), p_limit: 8 })
-      .catch(() => memory) ?? memory;
-  }
+  memory = memoryDone ?? memory;
   const memoryEvents: { saved?: string[]; forgotten?: string[] } = {};
   if (command && db) {
     if (!memory.enabled) {

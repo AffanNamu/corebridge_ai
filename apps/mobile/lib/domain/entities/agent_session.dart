@@ -20,6 +20,9 @@ class AgentTimelineItem extends Equatable {
   /// For tools: the output, shortened in the middle when long.
   final String? output;
 
+  /// For ARO's answers: the user's 👍 (1) or 👎 (-1), or null.
+  final int? rating;
+
   const AgentTimelineItem({
     required this.kind,
     required this.text,
@@ -29,6 +32,7 @@ class AgentTimelineItem extends Equatable {
     required this.at,
     this.input,
     this.output,
+    this.rating,
   });
 
   factory AgentTimelineItem.fromMap(Map<String, dynamic> map) {
@@ -41,6 +45,7 @@ class AgentTimelineItem extends Equatable {
       at: DateTime.fromMillisecondsSinceEpoch((map['at'] as num?)?.toInt() ?? 0),
       input: map['input'] as String?,
       output: map['output'] as String?,
+      rating: (map['rating'] as num?)?.toInt(),
     );
   }
 
@@ -53,9 +58,11 @@ class AgentTimelineItem extends Equatable {
         'at': at.millisecondsSinceEpoch,
         if (input != null) 'input': input,
         if (output != null) 'output': output,
+        if (rating != null) 'rating': rating,
       };
 
-  AgentTimelineItem copyWith({bool? ok, String? text, String? output, bool dropDetails = false}) => AgentTimelineItem(
+  AgentTimelineItem copyWith({bool? ok, String? text, String? output, bool dropDetails = false, int? rating, bool clearRating = false}) =>
+      AgentTimelineItem(
         kind: kind,
         text: text ?? this.text,
         detail: detail,
@@ -64,10 +71,11 @@ class AgentTimelineItem extends Equatable {
         at: at,
         input: dropDetails ? null : input,
         output: dropDetails ? null : (output ?? this.output),
+        rating: clearRating ? null : (rating ?? this.rating),
       );
 
   @override
-  List<Object?> get props => [kind, text, detail, ok, url, at, input, output];
+  List<Object?> get props => [kind, text, detail, ok, url, at, input, output, rating];
 }
 
 /// A coding-agent session in one repository (GitHub, GitLab or Bitbucket). [stateJson] is the opaque

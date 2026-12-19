@@ -83,6 +83,7 @@ Deno.test({ name: 'ARO streams from the ARO server with its system prompt and me
   assertEquals(out.slice(2), [{ delta: 'Hello' }, { delta: ' world' }, '[DONE]']);
   assertEquals(sentBody.messages[0].role, 'system');
   assertStringIncludes(sentBody.messages[0].content, 'ARO 1.5');
+  assertStringIncludes(sentBody.messages[0].content, '"report" or "rapport" for "repo"');
   assertEquals(sentBody.chat_template_kwargs, { enable_thinking: true });
 } });
 
@@ -160,7 +161,8 @@ Deno.test('Claude streams text and thinking deltas, images become base64 blocks'
   const out = await frames(res);
   assertEquals(out.slice(1, 3), [{ thinking: 'plan' }, { delta: 'A cat.' }]);
   assertEquals(sentHeaders?.get('x-api-key'), 'sk-ant');
-  assertEquals(sentBody.system, 'be nice');
+  assertEquals(sentBody.system.split('\n\n')[0], 'be nice');
+  assertStringIncludes(sentBody.system, '"report" or "rapport" for "repo"');
   // Current Claude models take adaptive thinking (a fixed budget is a 400 there).
   assertEquals(sentBody.thinking, { type: 'adaptive', display: 'summarized' });
   assertEquals(sentBody.cache_control, { type: 'ephemeral' });
@@ -270,4 +272,21 @@ Deno.test('parseMessages cuts earlier attached documents back when a chat runs l
   assertEquals(parseMessages([raw[0]]), [raw[0]]);
   // Too long even without the documents is still refused.
   assertEquals(typeof parseMessages([{ role: 'user', content: 'x'.repeat(400_001) }]), 'string');
+});
+
+Deno.test('warm: starts the ARO worker when none is up, and needs a signed-in user', async () => {
+  const { resetWarm } = await import('../_shared/warm.ts');
+  resetWarm();
+  const urls: string[] = [];
+  const fetchImpl = (async (url: string) => {
+    urls.push(String(url));
+    if (String(url).endsWith('/health')) return Response.json({ workers: { idle: 0, running: 0 } });
+    if (String(url).endsWith('/run')) return Response.json({ id: 'j1' });
+    return Response.json({ balanceAmount: 20, billingMode: 'PREPAID' });
+  }) as typeof fetch;
+  const env = envOf({ ARO_MODEL_BASE_URL: 'https://api.runpod.ai/v2/ep1/openai/v1', ARO_MODEL_API_KEY: 'k' });
+  assertEquals((await handleRequest(post({ action: 'warm' }), { verify: verifyFail, fetchImpl, env, db: null })).status, 401);
+  const res = await handleRequest(post({ action: 'warm' }), { verify: verifyOk, fetchImpl, env, db: null });
+  assertEquals(await res.json(), { warm: 'woken' });
+  assert(urls.includes('https://api.runpod.ai/v2/ep1/run'));
 });

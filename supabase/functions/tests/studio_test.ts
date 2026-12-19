@@ -397,3 +397,9 @@ Deno.test({ name: 'cloud Blender animation: previews four frames in the chat, th
   assertEquals(c.jobs.length, 1);
   assertStringIncludes(model.seen[0].messages[0].content, 'cloud_blender_animation');
 } });
+
+Deno.test('Workspace prompt: reads dictated or mistyped words for what the user meant', () => {
+  const p = systemPrompt([], []);
+  assertStringIncludes(p, '"report" or "rapport" for "repo"');
+  assertStringIncludes(p, '"at dish" for "this"');
+});

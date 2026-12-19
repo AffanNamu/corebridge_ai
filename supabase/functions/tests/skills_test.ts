@@ -115,3 +115,9 @@ Deno.test('spec mode: switched on with a message, kept for the task, and the age
   plain.specMode = true;
   assertEquals(skillsForRun(plain, 'continue')[0].name, 'spec-driven-development');
 });
+
+Deno.test('the code agent reads dictated or mistyped names for what the user meant and searches for the closest one', () => {
+  const prompt = systemPrompt(createState('acme', 'app', 'main', 'branch', 'add dish to the report'));
+  assertStringIncludes(prompt, '"report" or "rapport" for "repo"');
+  assertStringIncludes(prompt, 'look for the closest real name');
+});

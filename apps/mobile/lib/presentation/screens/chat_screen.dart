@@ -148,6 +148,38 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     final knowledgeOnly = ref.read(knowledgeOnlyProvider);
     final verify = ref.read(verifyAnswersProvider);
 
+    final userMessageId = DateTime.now().millisecondsSinceEpoch.toString();
+
+    setState(() {
+      _isSending = true;
+      _messages.add(MessageEntity(
+        id: userMessageId,
+        conversationId: _conversationId ?? '',
+        role: MessageRole.user,
+        content: text,
+        attachments: attachments,
+        createdAt: DateTime.now(),
+      ));
+    });
+    // Sending is a deliberate user action — always follow to the bottom
+    // for it, regardless of where they'd scrolled to.
+    WidgetsBinding.instance.addPostFrameCallback((_) => _scrollToBottom());
+
+    // The reply's id switches to its Firestore id once it's saved, so the
+    // 👍/👎 buttons can update the stored message.
+    var placeholderId = '${DateTime.now().millisecondsSinceEpoch}-assistant';
+    setState(() {
+      _messages.add(MessageEntity(
+        id: placeholderId,
+        conversationId: _conversationId ?? '',
+        role: MessageRole.assistant,
+        content: '',
+        isStreaming: true,
+        createdAt: DateTime.now(),
+      ));
+    });
+
+    // The message is already on screen; a new conversation is saved now (that waits for the server).
     if (_conversationId == null) {
       if (_conversationCreation != null) {
         await _conversationCreation;
@@ -165,41 +197,13 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
               _conversationId = 'local-${DateTime.now().millisecondsSinceEpoch}';
             },
           );
+        }).catchError((Object _) {
+          _conversationId ??= 'local-${DateTime.now().millisecondsSinceEpoch}';
         });
         await _conversationCreation;
       }
     }
-
-    final userMessageId = DateTime.now().millisecondsSinceEpoch.toString();
-
-    setState(() {
-      _isSending = true;
-      _messages.add(MessageEntity(
-        id: userMessageId,
-        conversationId: _conversationId!,
-        role: MessageRole.user,
-        content: text,
-        attachments: attachments,
-        createdAt: DateTime.now(),
-      ));
-    });
-    // Sending is a deliberate user action — always follow to the bottom
-    // for it, regardless of where they'd scrolled to.
-    WidgetsBinding.instance.addPostFrameCallback((_) => _scrollToBottom());
-
-    // The reply's id switches to its Firestore id once it's saved, so the
-    // 👍/👎 buttons can update the stored message.
-    var placeholderId = '${DateTime.now().millisecondsSinceEpoch}-assistant';
-    setState(() {
-      _messages.add(MessageEntity(
-        id: placeholderId,
-        conversationId: _conversationId!,
-        role: MessageRole.assistant,
-        content: '',
-        isStreaming: true,
-        createdAt: DateTime.now(),
-      ));
-    });
+    if (!mounted) return;
 
     final cleanHistory = _messages
         .where((m) => m.id != placeholderId && m.id != userMessageId && !_errorMessageIds.contains(m.id))

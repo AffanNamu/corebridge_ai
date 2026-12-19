@@ -23,6 +23,8 @@ import '../widgets/model_picker_chip.dart';
 import '../widgets/repo_picker.dart';
 import '../widgets/environment_card.dart';
 import '../widgets/screenshot_strip.dart';
+import '../widgets/read_aloud.dart';
+import '../widgets/voice_input_button.dart';
 import 'background_tasks_screen.dart';
 
 /// Works inside one repository (GitHub, GitLab or Bitbucket) with the ARO coding agent: the user
@@ -62,6 +64,7 @@ class _RepoAgentScreenState extends ConsumerState<RepoAgentScreen> {
   bool _specMode = false;
   final _input = TextEditingController();
   final _scroll = ScrollController();
+  final _mic = GlobalKey<VoiceInputButtonState>();
 
   AgentSession? _session;
   final List<AgentTimelineItem> _timeline = [];
@@ -93,6 +96,8 @@ class _RepoAgentScreenState extends ConsumerState<RepoAgentScreen> {
   void initState() {
     super.initState();
     _attachments.watch(_input);
+    _input.addListener(_warmOnTyping);
+    WidgetsBinding.instance.addPostFrameCallback((_) => _warmAro());
     _loadBranches();
     _loadAutoPackages();
     final initial = widget.initialSession;
@@ -107,6 +112,18 @@ class _RepoAgentScreenState extends ConsumerState<RepoAgentScreen> {
     _attachments.dispose();
     _scroll.dispose();
     super.dispose();
+  }
+
+  /// Wakes ARO's model while the user writes, so the first step starts sooner (throttled in the client and server).
+  void _warmAro() {
+    if (mounted && ref.read(selectedModelProvider).isAro) ref.read(aiRouterClientProvider).warm();
+  }
+
+  bool _hadText = false;
+  void _warmOnTyping() {
+    final has = _input.text.isNotEmpty;
+    if (has && !_hadText) _warmAro();
+    _hadText = has;
   }
 
   Future<void> _loadBranches() async {
@@ -244,6 +261,7 @@ class _RepoAgentScreenState extends ConsumerState<RepoAgentScreen> {
   /// Sends what is in the box (text, files and pictures), or queues it while ARO works.
   void _sendComposer({required bool queue}) {
     if (_input.text.trim().isEmpty && _attachments.isEmpty) return;
+    _mic.currentState?.stop();
     final out = _attachments.take(_input.text);
     _input.clear();
     if (out.text.length > maxAgentMessageChars) {
@@ -270,27 +288,56 @@ class _RepoAgentScreenState extends ConsumerState<RepoAgentScreen> {
     final uid = ref.read(firebaseServiceProvider).currentUserId;
     if (uid == null) return;
 
-    final keys = await ref.read(userSettingsRepositoryProvider).getApiKeys(uid);
+    // The user's message shows at once, before the checks below reach the network; it is taken back if one fails.
+    AgentTimelineItem? shown;
+    if (message != null) {
+      final typed = outgoing?.typed ?? message;
+      shown = AgentTimelineItem(kind: 'user', text: typed.isNotEmpty ? typed : (outgoing?.summary ?? message), detail: outgoing?.summary, at: DateTime.now());
+      setState(() {
+        _timeline.add(shown!);
+        _running = true;
+        _liveStatus = 'Starting…';
+      });
+      _scrollToEnd();
+    }
+    void takeBack(String error) {
+      if (!mounted) return;
+      setState(() {
+        if (shown != null) _timeline.remove(shown);
+        _running = false;
+        _liveStatus = null;
+        if (_input.text.trim().isEmpty && outgoing != null) _input.text = outgoing.typed;
+      });
+      _showError(error);
+    }
+
+    final UserApiKeys keys;
+    try {
+      keys = await ref.read(userSettingsRepositoryProvider).getApiKeys(uid);
+    } catch (e) {
+      takeBack('$e');
+      return;
+    }
     final AroConnection? github;
     final platform = widget.repo.platform;
     try {
       github = await ref.read(connectClientProvider).forRepo(uid, ref.read(userSettingsRepositoryProvider), widget.repo);
     } catch (e) {
-      _showError('$e');
+      takeBack('$e');
       return;
     }
     if (github == null) {
-      _showError('Connect $platform first: Settings → Connections.');
+      takeBack('Connect $platform first: Settings → Connections.');
       return;
     }
     if (github.needsReauth) {
-      _showError('$platform refused your saved key. Connect $platform again: Settings → Connections.');
+      takeBack('$platform refused your saved key. Connect $platform again: Settings → Connections.');
       return;
     }
     final option = ref.read(selectedModelProvider);
     final apiKey = UserApiKeys.requiresKey(option.provider) ? (keys.forProvider(option.provider) ?? '') : '';
     if (UserApiKeys.requiresKey(option.provider) && apiKey.trim().isEmpty) {
-      _showError('No API key for ${option.label}. Add one in API Providers, or pick ARO 1.5.');
+      takeBack('No API key for ${option.label}. Add one in API Providers, or pick ARO 1.5.');
       return;
     }
 
@@ -310,15 +357,6 @@ class _RepoAgentScreenState extends ConsumerState<RepoAgentScreen> {
           updatedAt: now,
         );
 
-    if (message != null) {
-      final typed = outgoing?.typed ?? message;
-      _timeline.add(AgentTimelineItem(
-        kind: 'user',
-        text: typed.isNotEmpty ? typed : (outgoing?.summary ?? message),
-        detail: outgoing?.summary,
-        at: now,
-      ));
-    }
     final itemsBefore = _timeline.length;
     final cancelToken = CancelToken();
     setState(() {
@@ -586,6 +624,25 @@ class _RepoAgentScreenState extends ConsumerState<RepoAgentScreen> {
 
   String _friendly(Object e) => e.toString().replaceFirst('HttpException: ', '').replaceFirst('StateError: ', '').replaceFirst('Exception: ', '');
 
+  /// Saves the user's 👍 / 👎 on one of ARO's answers with the session (tap again to clear it).
+  Future<void> _rate(AgentTimelineItem item, int rating) async {
+    final i = _timeline.indexOf(item);
+    if (i < 0) return;
+    final cleared = item.rating == rating;
+    setState(() => _timeline[i] = item.copyWith(rating: rating, clearRating: cleared));
+    if (!cleared) {
+      ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(rating == 1 ? 'Thanks — glad that helped.' : 'Thanks — ARO will learn from this.'), duration: const Duration(seconds: 1)));
+    }
+    final session = _session;
+    if (session == null || session.id.isEmpty || _running) return; // Saved with the session when the run ends.
+    try {
+      _session = await ref.read(agentSessionRepositoryProvider).save(session.copyWith(timeline: List.of(_timeline)));
+    } catch (e) {
+      if (mounted) _showError(saveFailureMessage(e));
+    }
+  }
+
   void _showError(String message) {
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
   }
@@ -693,7 +750,13 @@ class _RepoAgentScreenState extends ConsumerState<RepoAgentScreen> {
                             onToggle: () => setState(() => open ? _expandedGroups.remove(row.start) : _expandedGroups.add(row.start)),
                           );
                         }
-                        return _TimelineTile(item: row as AgentTimelineItem);
+                        final item = row as AgentTimelineItem;
+                        return _TimelineTile(
+                          item: item,
+                          // Copy, read aloud and 👍/👎 on ARO's answers, like the chat; not while that answer is still coming.
+                          showActions: item.kind == 'text' && !(_running && index == rows.length - 1),
+                          onRate: (r) => _rate(item, r),
+                        );
                       },
                     );
                   }),
@@ -915,6 +978,7 @@ class _RepoAgentScreenState extends ConsumerState<RepoAgentScreen> {
                     ),
                   ),
                 ),
+                VoiceInputButton(key: _mic, controller: _input),
                 if (_running) ...[
                   IconButton(
                     icon: Icon(Icons.playlist_add_rounded, color: AppColors.accentText),
@@ -968,7 +1032,37 @@ class _LiveStatus extends StatelessWidget {
 
 class _TimelineTile extends StatelessWidget {
   final AgentTimelineItem item;
-  const _TimelineTile({required this.item});
+  final bool showActions;
+  final ValueChanged<int>? onRate;
+  const _TimelineTile({required this.item, this.showActions = false, this.onRate});
+
+  Widget _mini(IconData icon, String tip, VoidCallback onTap, {Color? color}) => Tooltip(
+        message: tip,
+        child: InkWell(
+          borderRadius: BorderRadius.circular(8),
+          onTap: onTap,
+          child: Padding(padding: const EdgeInsets.all(6), child: Icon(icon, size: 16, color: color ?? AppColors.textMuted)),
+        ),
+      );
+
+  Widget _actions(BuildContext context) => Padding(
+        padding: const EdgeInsets.only(left: 22, top: 2),
+        child: Row(
+          children: [
+            _mini(Icons.copy_rounded, 'Copy', () {
+              Clipboard.setData(ClipboardData(text: item.text));
+              ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Copied to clipboard'), duration: Duration(seconds: 1)));
+            }),
+            ReadAloudButton(text: item.text),
+            if (onRate != null) ...[
+              _mini(item.rating == 1 ? Icons.thumb_up_alt_rounded : Icons.thumb_up_alt_outlined, 'Good answer', () => onRate!(1),
+                  color: item.rating == 1 ? AppColors.accentText : null),
+              _mini(item.rating == -1 ? Icons.thumb_down_alt_rounded : Icons.thumb_down_alt_outlined, 'Bad answer', () => onRate!(-1),
+                  color: item.rating == -1 ? AppColors.accentText : null),
+            ],
+          ],
+        ),
+      );
 
   static const _toolLabels = {
     'list_files': ('Listed files', Icons.folder_open_rounded),
@@ -1045,22 +1139,28 @@ class _TimelineTile extends StatelessWidget {
       case 'text':
         return Padding(
           padding: const EdgeInsets.symmetric(vertical: 6),
-          child: Row(
+          child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Padding(
-                padding: const EdgeInsets.only(top: 2, right: 8),
-                child: Icon(Icons.auto_awesome_rounded, size: 18, color: AppColors.accentText),
-              ),
-              Expanded(
-                child: MarkdownBody(
-                  data: item.text,
-                  selectable: true,
-                  styleSheet: MarkdownStyleSheet.fromTheme(Theme.of(context)).copyWith(
-                    p: TextStyle(color: AppColors.textPrimary, fontSize: 15, height: 1.4),
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.only(top: 2, right: 8),
+                    child: Icon(Icons.auto_awesome_rounded, size: 18, color: AppColors.accentText),
                   ),
-                ),
+                  Expanded(
+                    child: MarkdownBody(
+                      data: item.text,
+                      selectable: true,
+                      styleSheet: MarkdownStyleSheet.fromTheme(Theme.of(context)).copyWith(
+                        p: TextStyle(color: AppColors.textPrimary, fontSize: 15, height: 1.4),
+                      ),
+                    ),
+                  ),
+                ],
               ),
+              if (showActions && item.text.trim().isNotEmpty) _actions(context),
             ],
           ),
         );

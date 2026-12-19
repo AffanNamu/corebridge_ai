@@ -2,14 +2,15 @@ import 'dart:convert';
 import 'dart:typed_data';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter_animate/flutter_animate.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:image_picker/image_picker.dart';
 import '../../core/di/providers.dart';
+import '../../core/providers/selected_model_provider.dart';
 import '../../core/services/voice_input_service.dart';
 import '../../core/theme/app_theme.dart';
 import '../../domain/entities/chat_attachment.dart';
 import 'model_picker_chip.dart';
+import 'voice_input_button.dart';
 
 class ChatComposer extends ConsumerStatefulWidget {
   final void Function(String text, List<ChatAttachment> attachments) onSend;
@@ -75,9 +76,17 @@ class _ChatComposerState extends ConsumerState<ChatComposer> {
   void initState() {
     super.initState();
     _controller.addListener(_handleTextChange);
+    WidgetsBinding.instance.addPostFrameCallback((_) => _warmAro());
+  }
+
+  /// Wakes ARO's model while the user types, so the reply starts sooner (throttled in the client and the server).
+  void _warmAro() {
+    if (!mounted || !ref.read(selectedModelProvider).isAro) return;
+    ref.read(aiRouterClientProvider).warm();
   }
 
   void _handleTextChange() {
+    if (_previousLength == 0 && _controller.text.isNotEmpty) _warmAro();
     if (_isListening) return; // don't treat voice-populated text as a paste
 
     final current = _controller.text;
@@ -404,7 +413,7 @@ class _ChatComposerState extends ConsumerState<ChatComposer> {
                       ),
                       if (showVoiceControl)
                         _isListening
-                            ? _BreathingMicButton(onTap: _toggleVoiceInput)
+                            ? BreathingMicButton(onTap: _toggleVoiceInput)
                             : IconButton(
                                 icon: Icon(Icons.graphic_eq_rounded, color: AppColors.textSecondary),
                                 tooltip: 'Voice input',
@@ -580,50 +589,6 @@ class _ChatComposerState extends ConsumerState<ChatComposer> {
               icon: Icon(Icons.close_rounded, size: 18, color: AppColors.textMuted),
               onPressed: _removeAttachment,
             ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-/// A mic button that breathes — a soft glow behind the icon pulses in
-/// place while recording, so it's obvious the app is actively listening.
-/// Tapping it (same tap target as the plain mic button it replaces)
-/// stops recording, same as before.
-class _BreathingMicButton extends StatelessWidget {
-  final VoidCallback onTap;
-
-  const _BreathingMicButton({required this.onTap});
-
-  @override
-  Widget build(BuildContext context) {
-    final glow = Container(
-      width: 34,
-      height: 34,
-      decoration: BoxDecoration(
-        shape: BoxShape.circle,
-        color: AppColors.accent.withValues(alpha: AppColors.isDark ? 0.25 : 0.18),
-        boxShadow: AppColors.glow(strength: 1.4),
-      ),
-    );
-    return InkWell(
-      customBorder: const CircleBorder(),
-      onTap: onTap,
-      child: SizedBox(
-        width: 48,
-        height: 48,
-        child: Stack(
-          alignment: Alignment.center,
-          children: [
-            if (MediaQuery.of(context).disableAnimations)
-              glow // Reduced motion: a steady glow still shows ARO is listening.
-            else
-              glow
-                  .animate(onPlay: (controller) => controller.repeat(reverse: true))
-                  .scaleXY(begin: 0.85, end: 1.2, duration: 800.ms, curve: Curves.easeInOut)
-                  .fade(begin: 0.55, end: 1.0, duration: 800.ms, curve: Curves.easeInOut),
-            Icon(Icons.mic_rounded, color: AppColors.accentText, size: 20),
           ],
         ),
       ),

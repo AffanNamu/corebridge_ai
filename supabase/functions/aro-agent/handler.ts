@@ -82,6 +82,7 @@ import {
 } from './state.ts';
 import { ciDecision, type InstallSaver, PACKAGE_CHECKED_TOOLS, type SandboxRun, toolDefinitions, ToolRunner } from './tools.ts';
 import { PROGRESS_NOTES_RULE, SilenceCounter, withNudge } from '../_shared/progress_notes.ts';
+import { SPOKEN_INPUT_CODE_RULE, SPOKEN_INPUT_RULE } from '../_shared/spoken.ts';
 import { ARO_OFFLINE_MESSAGE, pauseService, withoutUnfundedRunpod } from '../_shared/gpu_status.ts';
 
 export interface AgentDeps {
@@ -167,6 +168,7 @@ export function systemPrompt(
     '',
     'How to work:',
     `0. ${PROGRESS_NOTES_RULE}`,
+    `0a. ${SPOKEN_INPUT_RULE} ${SPOKEN_INPUT_CODE_RULE}`,
     '1. Understand the request. Explore before changing anything: grep (every file, exact, with line numbers) and ' +
     'find_files to locate code, read_file to read it, git_history to see recent changes. Use search_code only as a fallback.',
     '1a. Fixing a bug or failure: diagnose first. Name the 2–3 most likely causes, check the evidence for each (grep, read_file, ' +
