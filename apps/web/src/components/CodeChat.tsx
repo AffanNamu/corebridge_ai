@@ -5,6 +5,9 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useAuth } from '@/lib/auth';
 import { type AgentEvent, changeRequestWord, connectionFor, eventText, getAutoPackages, loadSession, platformOf, type Repo, runCode, saveSession, type Session, setAutoPackages, type Step } from '@/lib/code';
 import { ChatResult } from './ChatResult';
+import { AnswerActions } from './AnswerActions';
+import { MicButton, type MicHandle } from './MicButton';
+import { warmAro } from '@/lib/api';
 import { Markdown } from './Markdown';
 import { Spinner, stepIcon } from './WorkSteps';
 import { TOOL_LABELS, toolIconKind } from '@/lib/steps';
@@ -108,27 +111,35 @@ export function CodeChat({ sessionId, repo, onRepoChange, onSaved }: {
   }) => {
     if (!user || running) return;
     setError(null);
-    let github: string | undefined;
-    if (activeRepo) {
-      const gh = await connectionFor(user.uid, activeRepo).catch(() => null);
-      if (!gh) { setError(`Connect ${platformOf(activeRepo)} first: open the repository picker at the top.`); return; }
-      if (gh.status === 'needs_reauth') { setError(`${platformOf(activeRepo)} refused your saved key. Connect it again from the repository picker.`); return; }
-      github = gh.id;
-    }
+    // The user's message shows at once; the connection check below waits for the server and takes it back if it fails.
     const now = Date.now();
-    let s: Session = session ?? {
-      id: '', title: ((opts.typed || opts.message || 'Task').split('\n')[0] ?? 'Task').slice(0, 80), repo: activeRepo, status: 'idle', stateJson: null, timeline: [],
-      workBranch: null, commitCount: 0, pullRequestUrl: null, createdAt: now, updatedAt: now,
-    };
     const timeline = [...steps];
     const push = (step: Step) => { timeline.push(step); setSteps([...timeline]); };
     if (opts.message) push({ kind: 'user', text: opts.typed || opts.summary || opts.message, ...(opts.summary ? { detail: opts.summary } : {}), ok: true, at: now });
     if (opts.note) push({ kind: 'user', text: opts.note, ok: true, at: now });
+    setRunning(true);
+    setLive('Starting…');
+    let github: string | undefined;
+    if (activeRepo) {
+      const gh = await connectionFor(user.uid, activeRepo).catch(() => null);
+      const takeBack = (message: string) => {
+        setSteps(steps);
+        setRunning(false);
+        setLive(null);
+        setError(message);
+        if (opts.message) setDraft((d) => d || opts.typed || opts.message || '');
+      };
+      if (!gh) { takeBack(`Connect ${platformOf(activeRepo)} first: open the repository picker at the top.`); return; }
+      if (gh.status === 'needs_reauth') { takeBack(`${platformOf(activeRepo)} refused your saved key. Connect it again from the repository picker.`); return; }
+      github = gh.id;
+    }
+    let s: Session = session ?? {
+      id: '', title: ((opts.typed || opts.message || 'Task').split('\n')[0] ?? 'Task').slice(0, 80), repo: activeRepo, status: 'idle', stateJson: null, timeline: [],
+      workBranch: null, commitCount: 0, pullRequestUrl: null, createdAt: now, updatedAt: now,
+    };
     const itemsBefore = timeline.length;
     setApproval(null);
     setQuestion(null);
-    setRunning(true);
-    setLive('Starting…');
     const tools = new Map<string, number>();
     let status = 'idle';
     let stateJson = s.stateJson;
@@ -244,8 +255,24 @@ export function CodeChat({ sessionId, repo, onRepoChange, onSaved }: {
     }
   }, [user, running, activeRepo, session, steps, onSaved]);
 
+  const mic = useRef<MicHandle>(null);
+  // Wake ARO's model when Code Studio opens and when the user starts typing, so the first step starts sooner.
+  useEffect(() => { warmAro(); }, []);
+
+  /** Saves the user's 👍 / 👎 on one of ARO's answers with the task. */
+  const rate = (index: number, rating: number | null) => {
+    const next = steps.map((t, i) => (i === index ? { ...t, rating: rating ?? undefined } : t));
+    setSteps(next);
+    if (user && session?.id && !running) {
+      const s = { ...session, timeline: next };
+      setSession(s);
+      saveSession(user.uid, s).catch(() => setError("Couldn't save your rating. Try again."));
+    }
+  };
+
   const send = () => {
     if (running || (!draft.trim() && !files.length && !images.length)) return;
+    mic.current?.stop();
     if (images.length && !activeRepo) { setError('Pictures work in a repository task for now. Pick a repository at the top, or describe the picture.'); return; }
     const out = composeOutgoing(draft, files, images);
     if (out.text.length > MAX_MESSAGE_CHARS) { setError('That message is too long for one task (about 60k characters at most). Attach only the files that matter.'); return; }
@@ -312,7 +339,7 @@ export function CodeChat({ sessionId, repo, onRepoChange, onSaved }: {
           )}
           {steps.map((t, i) => t.kind === 'connect'
             ? <ConnectCard key={i} step={t} onOpenForm={(p) => setForm(p === 'supabase' || p === 'firebase' ? 'services' : 'source')} />
-            : <StepView key={i} step={t} running={running} />)}
+            : <StepView key={i} step={t} running={running} actions={t.kind === 'text' && !(running && i === steps.length - 1)} onRate={(r) => rate(i, r)} />)}
           {running && live && <p className="flex items-center gap-2 text-sm text-text-muted"><CircleDashed size={14} aria-hidden className="animate-spin" />{live}</p>}
           {approval && !running && (
             <div className="rounded-card border border-accent/50 bg-accent/10 p-4">
@@ -396,8 +423,9 @@ export function CodeChat({ sessionId, repo, onRepoChange, onSaved }: {
               // A long paste becomes a chip, like the chat, instead of filling the box.
               if (isLongPaste(text)) { e.preventDefault(); setFiles((xs) => [...xs, { name: PASTED, text: text.trim() }]); }
             }}
-            onChange={(e) => setDraft(e.target.value)}
+            onChange={(e) => { if (!draft && e.target.value) warmAro(); setDraft(e.target.value); }}
             onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); } }} />
+          <MicButton ref={mic} value={draft} onChange={setDraft} />
           {running
             ? <button type="button" className="btn-ghost h-11 w-11 p-0" aria-label="Stop" onClick={() => abort.current?.abort()}><Square size={16} aria-hidden className="mx-auto" /></button>
             : <button className="btn-primary h-11 w-11 p-0" disabled={!draft.trim() && !files.length && !images.length} aria-label="Send"><SendHorizontal size={18} aria-hidden className="mx-auto" /></button>}
@@ -408,7 +436,7 @@ export function CodeChat({ sessionId, repo, onRepoChange, onSaved }: {
   );
 }
 
-function StepView({ step: t, running }: { step: Step; running: boolean }) {
+function StepView({ step: t, running, actions = false, onRate }: { step: Step; running: boolean; actions?: boolean; onRate?: (rating: number | null) => void }) {
   switch (t.kind) {
     case 'user':
       return (
@@ -420,7 +448,15 @@ function StepView({ step: t, running }: { step: Step; running: boolean }) {
         </div>
       );
     case 'text':
-      return <div className="flex gap-3"><Sparkles size={18} aria-hidden className="mt-1 shrink-0 text-accent-text" /><div className="min-w-0 flex-1"><Markdown text={t.text} /></div></div>;
+      return (
+        <div className="flex gap-3">
+          <Sparkles size={18} aria-hidden className="mt-1 shrink-0 text-accent-text" />
+          <div className="min-w-0 flex-1">
+            <Markdown text={t.text} />
+            {actions && t.text.trim() && <AnswerActions text={t.text} rating={t.rating} onRate={onRate} />}
+          </div>
+        </div>
+      );
     case 'tool': {
       // An icon for what the step did (read, edit, run, search…); a spinner until its result comes back.
       const Icon = stepIcon(toolIconKind(t.detail));

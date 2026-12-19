@@ -120,8 +120,15 @@ Prices while a worker runs (flex):
 The old 24/7 pod cost $0.89/h, about **$21/day**, even with no users. With serverless, the cost follows traffic. For example, 1,000 ARO replies a day at about 3 s of GPU each comes to roughly $1/day, plus cold starts.
 
 The trade-off is the **first reply after a quiet period**. It waits for a cold start, from tens of seconds up to about 2 minutes. Ways to reduce it:
+- **wake it while the user types** (on): the app and web call ai-router `{ action: 'warm' }` when a chat or Code Studio
+  opens and when the user starts typing. If no worker is up, ai-router queues a one-token job so a worker starts
+  while the message is still being written (`_shared/warm.ts`). It does nothing when a worker is already up or
+  starting, when the endpoint is not RunPod Serverless, or when the balance is under `ARO_MODEL_MIN_BALANCE_USD`.
+  It runs at most once per 20 s per endpoint (the clients also wait 25 s between calls). Cost: the worker starts a
+  few seconds earlier than it would for the real message, plus one token.
 - set `workers.min = 1` during busy hours (billed continuously)
-- raise the idle timeout
+- raise the idle timeout: with 30 s, a pause of more than 30 s between messages means another cold start. With
+  300 s, a 24 GB GPU (about $0.7–1.1/h) costs up to about $0.06–0.09 extra after each burst of chat
 
 **Batching.** vLLM batches concurrent requests on one GPU (continuous batching). `MAX_CONCURRENCY=30` lets one worker take 30 requests before the autoscaler adds a second. The evaluation step also sends its test questions in parallel (`ARO_EVAL_CONCURRENCY`, default 8), so a training run rents the GPU for minutes of evaluation, not the sum of every answer. Use `--concurrency 1` when you need clean latency numbers.
 

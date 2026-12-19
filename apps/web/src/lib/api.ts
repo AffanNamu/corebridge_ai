@@ -31,6 +31,14 @@ export async function callFn<T = any>(fn: 'aro-assets' | 'aro-jobs' | 'aro-knowl
   return body as T;
 }
 
+let lastWarm = 0;
+/** Wakes ARO's model while the user types, so the answer starts sooner. At most once every 25 s; never throws. */
+export function warmAro(): void {
+  if (Date.now() - lastWarm < 25_000) return;
+  lastWarm = Date.now();
+  callFn('ai-router', 'warm').catch(() => {});
+}
+
 /** A function answered with an error. `code` says what to do next where the server gives one (for example 'sign_in'). */
 export class ApiError extends Error {
   readonly status: number;

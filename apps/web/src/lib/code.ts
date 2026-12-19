@@ -199,7 +199,11 @@ export async function createRepo(connection: string, opts: { name: string; descr
 // ------------------------------------------------------------------ saved tasks
 
 /** One step of a code chat, saved the same way as the app's AgentTimelineItem. */
-export interface Step { kind: string; text: string; detail?: string; ok: boolean; url?: string; at: number; input?: string; output?: string }
+export interface Step {
+  kind: string; text: string; detail?: string; ok: boolean; url?: string; at: number; input?: string; output?: string;
+  /** On ARO's answers: the user's 👍 (1) or 👎 (-1). */
+  rating?: number;
+}
 
 export interface Session {
   id: string;
@@ -244,6 +248,7 @@ export async function saveSession(uid: string, s: Session): Promise<string> {
     const out: Step = { kind: t.kind, text: t.text.slice(0, 20000), ok: t.ok, at: t.at };
     if (t.detail) out.detail = t.detail.slice(0, 8000);
     if (t.url) out.url = t.url;
+    if (t.rating === 1 || t.rating === -1) out.rating = t.rating;
     if (keep && t.input) out.input = t.input.slice(0, 8000);
     if (keep && t.output) out.output = t.output.slice(0, 8000);
     return out;

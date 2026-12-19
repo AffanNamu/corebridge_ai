@@ -9,9 +9,10 @@ import { Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { AssetDialog } from '@/components/AssetDialog';
 import { Markdown } from '@/components/Markdown';
 import { WorkSteps } from '@/components/WorkSteps';
-import { ReadAloud } from '@/components/ReadAloud';
+import { AnswerActions } from '@/components/AnswerActions';
+import { MicButton, type MicHandle } from '@/components/MicButton';
 import { Shell } from '@/components/Shell';
-import { CHAT_MODES, type ChatMode, type ConnectHint, streamChat } from '@/lib/api';
+import { CHAT_MODES, type ChatMode, type ConnectHint, streamChat, warmAro } from '@/lib/api';
 import { ToolsDialog } from '@/components/ToolServers';
 import { RequireAuth, useAuth } from '@/lib/auth';
 import { DOCUMENT_ACCEPT, documentBlock, MAX_CHAT_DOCUMENT_CHARS, readAttachment, type TextAttachment } from '@/lib/attachments';
@@ -22,7 +23,7 @@ import { Globe, Link2, Paperclip, SendHorizontal, ShieldCheck, Sparkles, Zap } f
 
 // Same Firestore layout as the app: conversations/{id} and conversations/{id}/items/{id}.
 interface Conversation { id: string; title: string; updatedAt: number }
-interface Message { id: string; role: 'user' | 'assistant'; content: string; createdAt: number; streaming?: boolean; error?: boolean; steps?: WorkStep[] }
+interface Message { id: string; role: 'user' | 'assistant'; content: string; createdAt: number; streaming?: boolean; error?: boolean; steps?: WorkStep[]; rating?: number | null }
 
 function Chat() {
   const { user } = useAuth();
@@ -42,6 +43,9 @@ function Chat() {
   const [mode, setMode] = useState<ChatMode | ''>('');
   const [openAsset, setOpenAsset] = useState<string | null>(null);
   const [live, setLive] = useState<Message | null>(null);
+  /** The message just sent, shown before it is saved (saving a new conversation waits for the server). */
+  const [pending, setPending] = useState<Message | null>(null);
+  const mic = useRef<MicHandle>(null);
   const bottom = useRef<HTMLDivElement>(null);
   const prompted = useRef(false);
   /** Documents attached to the next message, the one being read, and why one couldn't be attached. */
@@ -64,10 +68,16 @@ function Chat() {
     const q = query(collection(firebase().db, 'conversations', conversationId, 'items'), orderBy('createdAt', 'asc'), limit(300));
     return onSnapshot(q, (snap) => setMessages(snap.docs.map((d) => ({
       id: d.id, role: d.data().role, content: d.data().content ?? '', createdAt: d.data().createdAt, steps: parseSteps(d.data().steps),
+      rating: typeof d.data().rating === 'number' ? d.data().rating : null,
     }))));
   }, [conversationId]);
 
-  useEffect(() => { bottom.current?.scrollIntoView({ behavior: 'smooth' }); }, [messages, live]);
+  useEffect(() => { bottom.current?.scrollIntoView({ behavior: 'smooth' }); }, [messages, live, pending]);
+  // A message that failed to save belongs to the chat it was sent in, not the next one opened.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  useEffect(() => { if (!sending) setPending(null); }, [conversationId]);
+  // Wake ARO's model when the chat opens, so the first answer starts sooner (the user typing wakes it again).
+  useEffect(() => { warmAro(); }, []);
 
   const send = useCallback(async (text: string, opts: { orchestrate?: boolean } = {}) => {
     if (!user || !text.trim() || sending) return;
@@ -76,6 +86,9 @@ function Chat() {
     setHints([]);
     const db = firebase().db;
     const now = Date.now();
+    // On screen at once, with ARO's answer starting under it; saving happens behind.
+    setPending({ id: `pending-${now}`, role: 'user', content: text, createdAt: now });
+    setLive({ id: 'live', role: 'assistant', content: '', createdAt: now, streaming: true, steps: [] });
     let cid = conversationId;
     try {
       if (!cid) {
@@ -87,13 +100,13 @@ function Chat() {
       }
       const history = messages.filter((m) => !m.error).slice(-30).map((m) => ({ role: m.role, content: m.content }));
       await addDoc(collection(db, 'conversations', cid, 'items'), { role: 'user', content: text, thinking: '', isStreaming: false, createdAt: now });
+      setPending(null);
       let answer = '';
       let model: string | undefined;
       let servedBy: string | undefined;
       let steps: WorkStep[] = [];
       // "Thought for 8s": from the last step (or the send) to the first word of the answer.
       let waitingSince = Date.now();
-      setLive({ id: 'live', role: 'assistant', content: '', createdAt: Date.now(), streaming: true, steps });
       for await (const ev of streamChat({ messages: [...history, { role: 'user', content: text }], conversationId: cid, orchestrate: opts.orchestrate, webSearch: web, verify, mode: mode || undefined })) {
         if (ev.type === 'delta') {
           if (!answer) {
@@ -163,6 +176,7 @@ function Chat() {
       typed || (docs.length === 1 ? "I've attached a document." : docs.length ? `I've attached ${docs.length} documents.` : ''),
       ...docs.map(documentBlock),
     ].filter(Boolean);
+    mic.current?.stop();
     setDraft('');
     setDocs([]);
     setAttachError(null);
@@ -175,7 +189,15 @@ function Chat() {
   };
 
   const name = (user?.displayName || user?.email?.split('@')[0] || 'there').split(' ')[0];
-  const shown = live ? [...messages, live] : messages;
+  const saved = pending && messages.some((m) => m.role === 'user' && m.createdAt === pending.createdAt);
+  const shown = [...messages, ...(pending && !saved ? [pending] : []), ...(live ? [live] : [])];
+
+  /** 👍 / 👎 on a saved answer, stored on the message like in the app (tap again to clear). */
+  const rate = (m: Message, rating: number | null) => {
+    if (!conversationId || m.id === 'live' || m.id === 'error') return;
+    setMessages((xs) => xs.map((x) => (x.id === m.id ? { ...x, rating } : x)));
+    updateDoc(doc(firebase().db, 'conversations', conversationId, 'items', m.id), { rating, ratedAt: Date.now() }).catch(() => setStatus("Couldn't save your rating."));
+  };
 
   return (
     <div className="flex h-[calc(100vh-57px)] lg:h-screen">
@@ -211,7 +233,7 @@ function Chat() {
                     <div className="mb-1 text-xs text-text-muted">ARO AI</div>
                     {!m.error && <WorkSteps steps={m.steps ?? []} working={!!m.streaming} waiting={!m.content} startedAt={m.createdAt} />}
                     {m.content ? <Markdown text={m.content} onOpenAsset={setOpenAsset} onAnswerInChat={() => answerInChat(i)} /> : !m.streaming && <span className="text-text-muted">{status ?? 'Thinking…'}</span>}
-                    {m.content && !m.streaming && !m.error && <div className="mt-1"><ReadAloud text={m.content} /></div>}
+                    {m.content && !m.streaming && !m.error && <AnswerActions text={m.content} rating={m.rating} onRate={m.id === 'live' ? undefined : (r) => rate(m, r)} />}
                   </div>
                 </div>
               )
@@ -244,8 +266,9 @@ function Chat() {
             <button type="button" className="btn-ghost h-11 w-11 shrink-0 p-0" aria-label="Attach a document" title="Attach a document (PDF, Word, Excel, PowerPoint, text and more)"
               onClick={() => picker.current?.click()}><Paperclip size={18} aria-hidden className="mx-auto" /></button>
             <textarea className="max-h-48 min-h-[44px] flex-1 resize-none bg-transparent px-3 py-2 outline-none" placeholder="Message ARO AI…" rows={1} value={draft}
-              onChange={(e) => setDraft(e.target.value)}
+              onChange={(e) => { if (!draft && e.target.value) warmAro(); setDraft(e.target.value); }}
               onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); submit(); } }} />
+            <MicButton ref={mic} value={draft} onChange={setDraft} />
             <button className="btn-primary h-11 w-11 p-0" disabled={sending || !!reading || (!draft.trim() && !docs.length)} aria-label="Send"><SendHorizontal size={18} aria-hidden className="mx-auto" /></button>
           </div>
           <div className="mx-auto mt-2 flex max-w-3xl gap-2 text-xs">
