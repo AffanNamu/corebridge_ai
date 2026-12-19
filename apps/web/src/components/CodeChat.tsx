@@ -299,7 +299,7 @@ export function CodeChat({ sessionId, repo, onRepoChange, onSaved }: {
   const empty = steps.length === 0 && !running;
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <div className="flex items-center gap-3 border-b border-border px-4 py-2">
+      <div className="glass flex flex-wrap items-center gap-2 rounded-none border-x-0 border-t-0 px-3 py-2.5 sm:px-4">
         <RepoPicker repo={activeRepo} disabled={running} onChange={onRepoChange} open={form === 'source'} onOpenChange={(o) => setForm(o ? 'source' : null)} />
         <ServicesButton disabled={running} open={form === 'services'} onOpenChange={(o) => setForm(o ? 'services' : null)} />
         <ToolsButton disabled={running} />
@@ -384,8 +384,8 @@ export function CodeChat({ sessionId, repo, onRepoChange, onSaved }: {
           <div ref={bottom} />
         </div>
       </div>
-      <form className="border-t border-border p-3" onSubmit={(e) => { e.preventDefault(); send(); }}>
-        <div className="mx-auto max-w-3xl rounded-3xl border border-border bg-surface p-2">
+      <form className="p-3" onSubmit={(e) => { e.preventDefault(); send(); }}>
+        <div className="glass mx-auto max-w-3xl rounded-[26px] p-2">
           {(images.length > 0 || files.length > 0) && (
             <div className="flex flex-wrap gap-2 px-1 pb-2">
               {images.map((img, i) => (
@@ -414,7 +414,7 @@ export function CodeChat({ sessionId, repo, onRepoChange, onSaved }: {
             onChange={(e) => { if (e.target.files) void attach(e.target.files); e.target.value = ''; }} />
           <button type="button" className="btn-ghost h-11 w-11 shrink-0 p-0" aria-label="Attach files or pictures" title="Attach files or pictures"
             onClick={() => picker.current?.click()}><Paperclip size={18} aria-hidden className="mx-auto" /></button>
-          <textarea className="max-h-48 min-h-[44px] flex-1 resize-none bg-transparent px-3 py-2 outline-none" rows={1} value={draft}
+          <textarea className="max-h-48 min-h-[44px] min-w-0 flex-1 resize-none bg-transparent px-2 py-2.5 text-[15px] leading-6 outline-none placeholder:text-text-muted" rows={1} value={draft}
             placeholder={activeRepo?.isNew ? 'Describe what to build…' : activeRepo ? 'Describe the change…' : 'Describe what to make…'}
             onPaste={(e) => {
               const pasted = Array.from(e.clipboardData.files);

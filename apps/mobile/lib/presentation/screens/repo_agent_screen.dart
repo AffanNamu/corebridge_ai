@@ -24,6 +24,7 @@ import '../widgets/repo_picker.dart';
 import '../widgets/environment_card.dart';
 import '../widgets/screenshot_strip.dart';
 import '../widgets/read_aloud.dart';
+import '../widgets/glass.dart';
 import '../widgets/voice_input_button.dart';
 import 'background_tasks_screen.dart';
 
@@ -704,24 +705,34 @@ class _RepoAgentScreenState extends ConsumerState<RepoAgentScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
+      backgroundColor: AppColors.canvas,
+      // Top bar: the repository on the left with room to read it, three clear round buttons on the right. The work
+      // branch, pull request and memory meter sit on their own slim row below, so nothing is squeezed or hidden.
       appBar: AppBar(
-        title: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            RepoPickerChip(repo: widget.repo, enabled: !_running),
-            if (_workBranch != null || _prUrl != null) _BranchChip(branch: _workBranch, prUrl: _prUrl),
-          ],
-        ),
+        toolbarHeight: 62,
+        titleSpacing: 12,
+        backgroundColor: AppColors.canvas,
+        surfaceTintColor: Colors.transparent,
+        scrolledUnderElevation: 0,
+        title: Align(alignment: Alignment.centerLeft, child: RepoPickerChip(repo: widget.repo, enabled: !_running)),
         actions: [
-          if (_context != null) _ContextMeter(value: _context!),
-          IconButton(
-            icon: const Icon(Icons.rocket_launch_outlined),
-            tooltip: 'Background tasks',
-            onPressed: () => context.push('/code/background', extra: widget.repo),
-          ),
-          IconButton(icon: const Icon(Icons.history_rounded), tooltip: 'Past tasks', onPressed: _showSessions),
-          IconButton(icon: const Icon(Icons.add_rounded), tooltip: 'New task', onPressed: _running ? null : _newSession),
+          _BarButton(icon: Icons.rocket_launch_outlined, tooltip: 'Background tasks', onPressed: () => context.push('/code/background', extra: widget.repo)),
+          _BarButton(icon: Icons.history_rounded, tooltip: 'Past tasks', onPressed: _showSessions),
+          _BarButton(icon: Icons.add_rounded, tooltip: 'New task', onPressed: _running ? null : _newSession),
+          const SizedBox(width: 10),
         ],
+        bottom: (_workBranch != null || _prUrl != null || _context != null)
+            ? PreferredSize(
+                preferredSize: const Size.fromHeight(36),
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+                  child: Row(children: [
+                    if (_workBranch != null || _prUrl != null) Flexible(child: _BranchChip(branch: _workBranch, prUrl: _prUrl)) else const Spacer(),
+                    if (_context != null) ...[const SizedBox(width: 10), _ContextMeter(value: _context!)],
+                  ]),
+                ),
+              )
+            : null,
       ),
       body: Column(
         children: [
@@ -900,11 +911,12 @@ class _RepoAgentScreenState extends ConsumerState<RepoAgentScreen> {
       top: false,
       child: Container(
         margin: const EdgeInsets.fromLTRB(12, 4, 12, 12),
-        padding: const EdgeInsets.fromLTRB(14, 6, 6, 6),
+        padding: const EdgeInsets.fromLTRB(16, 6, 8, 8),
         decoration: BoxDecoration(
-          color: AppColors.surface,
-          borderRadius: BorderRadius.circular(AppRadii.lg),
-          border: Border.all(color: AppColors.border),
+          color: Glass.fill,
+          borderRadius: BorderRadius.circular(26),
+          border: Border.all(color: AppColors.isDark ? Glass.edge : AppColors.border),
+          boxShadow: Glass.shadow,
         ),
         child: Column(
           children: [
@@ -927,56 +939,30 @@ class _RepoAgentScreenState extends ConsumerState<RepoAgentScreen> {
                 ),
               ),
             ComposerAttachmentsView(attachments: _attachments),
-            TextField(
-              controller: _input,
-              minLines: 1,
-              maxLines: 6,
-              style: TextStyle(color: AppColors.textPrimary),
-              decoration: InputDecoration(
-                hintText: _running
-                    ? 'Queue a message…'
-                    : (_question ?? _session?.pendingQuestion) != null
-                        ? 'Or type your own answer…'
-                        : _session == null
-                            ? (widget.newProject ? 'Describe what to build: features, who it\'s for, any tech you want…' : 'Describe the task…')
-                            : 'Ask for a follow-up change…',
-                border: InputBorder.none,
-                enabledBorder: InputBorder.none,
-                focusedBorder: InputBorder.none,
-                disabledBorder: InputBorder.none,
-                filled: false,
-              ),
-            ),
             Row(
+              crossAxisAlignment: CrossAxisAlignment.end,
               children: [
                 Expanded(
-                  child: SingleChildScrollView(
-                    scrollDirection: Axis.horizontal,
-                    child: Row(
-                      children: [
-                        IconButton(
-                          icon: Icon(Icons.add_circle_outline_rounded, color: AppColors.textSecondary),
-                          tooltip: 'Attach files or pictures',
-                          visualDensity: VisualDensity.compact,
-                          onPressed: () => _attachments.showMenu(context),
-                        ),
-                        const ModelPickerChip(showChatMode: false),
-                        const SizedBox(width: 6),
-                        Tooltip(
-                          message: 'Spec first: ARO writes a short spec (requirements and checks) for you to approve before it builds, '
-                              'then checks every requirement at the end. Best for big features.',
-                          child: FilterChip(
-                            label: const Text('Spec first'),
-                            avatar: Icon(Icons.assignment_outlined, size: 16, color: _specMode ? AppColors.accentText : AppColors.textMuted),
-                            selected: _specMode,
-                            showCheckmark: false,
-                            visualDensity: VisualDensity.compact,
-                            onSelected: _running ? null : (on) => setState(() => _specMode = on),
-                          ),
-                        ),
-                      ],
-                    ),
+                  child: TextField(
+                  controller: _input,
+                  minLines: 1,
+                  maxLines: 6,
+                  style: TextStyle(color: AppColors.textPrimary),
+                  decoration: InputDecoration(
+                    hintText: _running
+                        ? 'Queue a message…'
+                        : (_question ?? _session?.pendingQuestion) != null
+                            ? 'Or type your own answer…'
+                            : _session == null
+                                ? (widget.newProject ? 'Describe what to build: features, who it\'s for, any tech you want…' : 'Describe the task…')
+                                : 'Ask for a follow-up change…',
+                    border: InputBorder.none,
+                    enabledBorder: InputBorder.none,
+                    focusedBorder: InputBorder.none,
+                    disabledBorder: InputBorder.none,
+                    filled: false,
                   ),
+                ),
                 ),
                 VoiceInputButton(key: _mic, controller: _input),
                 if (_running) ...[
@@ -986,17 +972,41 @@ class _RepoAgentScreenState extends ConsumerState<RepoAgentScreen> {
                     onPressed: () => _sendComposer(queue: true),
                   ),
                   IconButton(
-                    icon: Icon(Icons.stop_circle_rounded, color: AppColors.error),
+                    icon: Icon(Icons.stop_circle_rounded, color: AppColors.error, size: 30),
                     tooltip: 'Stop',
                     onPressed: () => _cancelToken?.cancel(),
                   ),
                 ] else
-                  IconButton(
-                    icon: Icon(Icons.arrow_upward_rounded, color: AppColors.accentText),
-                    tooltip: 'Send',
-                    onPressed: () => _sendComposer(queue: false),
-                  ),
+                  _SendButton(onPressed: () => _sendComposer(queue: false)),
               ],
+            ),
+            // Tools on their own full-width row, so the model, Thinking and Spec first are never cut off.
+            SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Row(
+                children: [
+                IconButton(
+                  icon: Icon(Icons.add_circle_outline_rounded, color: AppColors.textSecondary),
+                  tooltip: 'Attach files or pictures',
+                  visualDensity: VisualDensity.compact,
+                  onPressed: () => _attachments.showMenu(context),
+                ),
+                const ModelPickerChip(showChatMode: false),
+                const SizedBox(width: 6),
+                Tooltip(
+                  message: 'Spec first: ARO writes a short spec (requirements and checks) for you to approve before it builds, '
+                      'then checks every requirement at the end. Best for big features.',
+                  child: FilterChip(
+                    label: const Text('Spec first'),
+                    avatar: Icon(Icons.assignment_outlined, size: 16, color: _specMode ? AppColors.accentText : AppColors.textMuted),
+                    selected: _specMode,
+                    showCheckmark: false,
+                    visualDensity: VisualDensity.compact,
+                    onSelected: _running ? null : (on) => setState(() => _specMode = on),
+                  ),
+                ),
+                ],
+              ),
             ),
           ],
         ),
@@ -1742,6 +1752,55 @@ class _QuestionCard extends StatelessWidget {
 }
 
 /// How full ARO's working memory is for this task (older steps get shortened past this).
+/// A round top-bar button with room around it.
+class _BarButton extends StatelessWidget {
+  final IconData icon;
+  final String tooltip;
+  final VoidCallback? onPressed;
+  const _BarButton({required this.icon, required this.tooltip, this.onPressed});
+
+  @override
+  Widget build(BuildContext context) => Padding(
+        padding: const EdgeInsets.only(left: 6),
+        child: IconButton(
+          icon: Icon(icon, size: 21),
+          tooltip: tooltip,
+          onPressed: onPressed,
+          style: IconButton.styleFrom(
+            fixedSize: const Size(42, 42),
+            backgroundColor: Glass.fill,
+            foregroundColor: AppColors.textPrimary,
+            side: BorderSide(color: AppColors.isDark ? Glass.edge : AppColors.border),
+          ),
+        ),
+      );
+}
+
+/// The send button: a green gradient circle.
+class _SendButton extends StatelessWidget {
+  final VoidCallback onPressed;
+  const _SendButton({required this.onPressed});
+
+  @override
+  Widget build(BuildContext context) => Padding(
+        padding: const EdgeInsets.only(left: 4, bottom: 2),
+        child: Tooltip(
+          message: 'Send',
+          child: Material(
+            shape: const CircleBorder(),
+            clipBehavior: Clip.antiAlias,
+            color: Colors.transparent,
+            child: Ink(
+              width: 42,
+              height: 42,
+              decoration: BoxDecoration(shape: BoxShape.circle, gradient: AppColors.buttonGradient),
+              child: InkWell(onTap: onPressed, child: Icon(Icons.arrow_upward_rounded, color: AppColors.onAccent, size: 22)),
+            ),
+          ),
+        ),
+      );
+}
+
 class _ContextMeter extends StatelessWidget {
   final double value;
   const _ContextMeter({required this.value});
@@ -1784,20 +1843,25 @@ class _BranchChip extends StatelessWidget {
   Widget build(BuildContext context) {
     final pr = prUrl == null ? null : RegExp(r'/pull/(\d+)').firstMatch(prUrl!)?.group(1);
     return InkWell(
+      borderRadius: BorderRadius.circular(AppRadii.pill),
       onTap: prUrl == null ? null : () => launchUrl(Uri.parse(prUrl!), mode: LaunchMode.externalApplication),
-      child: Row(
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+        decoration: BoxDecoration(color: Glass.tint, borderRadius: BorderRadius.circular(AppRadii.pill)),
+        child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(Icons.call_split_rounded, size: 12, color: AppColors.textMuted),
-          const SizedBox(width: 3),
+          Icon(Icons.call_split_rounded, size: 14, color: AppColors.accentText),
+          const SizedBox(width: 5),
           Flexible(
             child: Text(
               [if (branch != null) branch!, if (pr != null) 'PR #$pr'].join(' · '),
               overflow: TextOverflow.ellipsis,
-              style: TextStyle(fontSize: 11, color: AppColors.textMuted),
+              style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: AppColors.accentText),
             ),
           ),
         ],
+      ),
       ),
     );
   }
