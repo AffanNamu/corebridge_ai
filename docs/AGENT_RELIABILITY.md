@@ -188,3 +188,19 @@ bugs, tests, performance, quality. Each issue carries a `category`, a `confidenc
 (the input or situation and the wrong result). Filtering in `_shared/review.ts`: issues under 50% confidence are dropped,
 blockers under 80% become notes, and "quality" issues never block. Answers without the new fields still work, and an
 invalid answer never blocks the commit.
+
+## Screenshots that the model refuses
+
+A small model asked for screenshots sometimes answers "I can't take screenshots or interact with external systems"
+instead of calling `check_in_browser`. That happened on a Unity repository on 2026-12-20. `aro-agent/preview.ts`
+catches it. When the user asked for screenshots and the reply refuses with no tool call, the run is sent back once
+with what is true for that repository, worked out from its files:
+
+- **A website or a Flutter app:** "call check_in_browser now".
+- **A Unity, Godot or Unreal game, a native Android or iOS app, or anything else:** the browser check can't open it.
+  The model is told why (a Unity game needs the Unity editor; a native app needs an emulator), to say so in one or two
+  sentences, and not to claim it scanned files it didn't open.
+- **No sandbox:** for a website or Flutter app, it says that.
+
+Tests: `supabase/functions/tests/screenshot_guard_test.ts`.
+

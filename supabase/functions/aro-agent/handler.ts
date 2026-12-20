@@ -58,6 +58,7 @@ import { CODE_REVIEW_CHECKLIST, formatIssues, type Review, REVIEW_RULES, runRevi
 import { type SandboxDeps, sandboxConfigured } from '../_shared/sandbox.ts';
 import { APPROVE, approvalQuestion, changesRepo, planFromArgs, fallbackPlan, formatPlan, MAX_PLAN_REFUSALS, needsApproval, planScope } from './plan.ts';
 import { screenshotSaver, type ScreenshotSaver } from '../_shared/screenshots.ts';
+import { ScreenshotGuard } from './preview.ts';
 import { installSaver } from '../_shared/tooling/installs.ts';
 import { type StorageApi, storageFromEnv } from '../_shared/storage.ts';
 import { type McpRegistry, type McpTool, parseMcpServers, toolsPromptList } from '../_shared/mcp.ts';
@@ -197,7 +198,8 @@ export function systemPrompt(
         'inspect_environment; install a version the project needs with provision_tool (vetted catalogue only). Never install ' +
         'toolchains with curl | sh or scripts from websites. Package installs are checked before they run: prefer the project\'s ' +
         'lockfile (npm ci, pip install -r, flutter pub get); a refused install says why and what to do instead. With PyTorch ' +
-        'and no GPU, install it from https://download.pytorch.org/whl/cpu.'
+        'and no GPU, install it from https://download.pytorch.org/whl/cpu. When the user asks for screenshots, take them with ' +
+        'check_in_browser (websites and Flutter apps); for any other kind of project, say which kind it is and why the browser can\'t open it.'
       : '5. You cannot run code. Say what you could not verify, and use get_ci_status after pushing if the repo has CI.',
     '   When the user asks you to look something up online, or you need current docs or a fix for an error message, ' +
     'use web_search and read_webpage, base the fix on what you read, and list the URLs you used in your summary. ' +
@@ -784,6 +786,7 @@ export async function runAgent(
   // Progress notes: several tool-call replies in a row without a note get a reminder in the next results.
   const silence = new SilenceCounter();
   const follow = new FollowThrough();
+  const shots = new ScreenshotGuard();
   let nudge = false;
   let turn: (AssistantTurn & { endpoint: Endpoint }) | undefined;
   let phase: Phase = state.run ? 'resolve_confirmation' : 'model';
@@ -910,7 +913,9 @@ export async function runAgent(
         // How full the model's working memory is (older steps get shortened past this).
         send({ type: 'context', used: JSON.stringify(state.transcript).length, limit: Math.min(caps.transcriptChars ?? MAX_TRANSCRIPT_CHARS, MAX_TRANSCRIPT_CHARS) });
         // "Now let me run the tests." with no tool call ran nothing: send it back to do that step instead of ending.
-        const keepGoing = follow.check(turn!.text ?? '', turn!.toolCalls.length);
+        // "I can't take screenshots" when the user asked for them: sent back once with what is true for this repository.
+        const keepGoing = await shots.check(request, turn!.text ?? '', turn!.toolCalls.length, runner.sandboxEnabled, () => runner.repoPaths()) ??
+          follow.check(turn!.text ?? '', turn!.toolCalls.length);
         if (turn!.toolCalls.length === 0 && keepGoing && options.now() < options.deadline) {
           state.transcript.push({ role: 'user', text: keepGoing });
           send({ type: 'status', text: 'Continuing…' });

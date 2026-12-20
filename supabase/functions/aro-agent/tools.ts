@@ -1471,6 +1471,16 @@ export class ToolRunner {
     return this.tree;
   }
 
+  /** Every file path in the repository (staged changes included): for working out what kind of project it is. */
+  async repoPaths(): Promise<string[]> {
+    const files = new Set((await this.loadTree()).filter((e) => e.type === 'blob').map((e) => e.path));
+    for (const [path, content] of Object.entries(this.state.pending)) {
+      if (content === null) files.delete(path);
+      else files.add(path);
+    }
+    return [...files];
+  }
+
   private async listFiles(prefix?: string): Promise<string> {
     const normalized = prefix ? safePath(prefix.replace(/\/+$/, '')) + '/' : '';
     const files = new Set(

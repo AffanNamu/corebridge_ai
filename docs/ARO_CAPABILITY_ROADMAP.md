@@ -44,7 +44,7 @@ Statuses: **Works** = real, in production. **Partly** = real but limited, or bui
 | User asks | Status | What exists, what's missing |
 |---|---|---|
 | Build something from scratch | **Partly** | Creates the repository on the user's GitHub. Writes README.md and PLAN.md first, then builds phase by phase on a branch and opens a pull request. **Build in the background** keeps going on ARO's servers with the app closed. Limit: output quality depends on the model (see "The model ceiling"). |
-| Continue my project, fix a bug, add a feature, refactor | **Works** | Explores (grep, files, history), plans (approval for large or risky plans), edits, runs tests and builds in a sandbox, opens the app in a browser for screenshots, gets a code review before every commit, pushes a branch, opens a pull request. Diagnoses bugs before fixing them. |
+| Continue my project, fix a bug, add a feature, refactor | **Works** | Explores (grep, files, history), plans (approval for large or risky plans), edits, runs tests and builds in a sandbox, opens the app in a browser for screenshots (websites and Flutter apps only: a Unity, Godot, Unreal or native mobile project gets a plain reason why not), gets a code review before every commit, pushes a branch, opens a pull request. Diagnoses bugs before fixing them. |
 | Review my repository | **Works** | Review checklist with severity and confidence. Secret scan before every commit. |
 | Update docs, explain my project, write tests | **Works** | Same tools. Spec mode writes a spec and gets approval before building. |
 | Improve performance | **Partly** | Can run benchmarks and profilers in the sandbox. No dedicated profiling tools. |
