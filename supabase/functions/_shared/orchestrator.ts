@@ -369,16 +369,70 @@ const DECK = /\b(presentations?|slides?|slide ?decks?|pitch ?decks?|powerpoint|p
 // Asking for words or help about a file, not the file itself.
 const NOT_FILE = /\b((speech|script|talking points|notes|outline) (for|to go with) (my|the|a|this) (presentation|slides?|deck|pitch)|(excel|sheets?|spreadsheet) (formulas?|functions?|shortcuts?|macros?|vba)|formula (for|in|to))\b/i;
 
-/** "Make a budget spreadsheet", "turn this into slides": an Office file built in the background (aro-jobs/office_engine.ts). */
-export function proposeOffice(text: string): PlanProposal | null {
+/** A file attached to a chat message, as its text. */
+export interface AttachedDocument {
+  name: string;
+  text: string;
+}
+
+/** How much attached text a background job takes with it: at most 4 files and 40,000 characters in all. */
+export const MATERIAL_LIMITS = { documents: 4, chars: 40_000 };
+
+/**
+ * The user's own words and the files attached to the message. The app and the web send each file as a "document"
+ * block whose first line is the file name, with backtick runs broken up so the block can't end early.
+ */
+export function splitDocuments(text: string): { request: string; documents: AttachedDocument[] } {
+  const documents: AttachedDocument[] = [];
+  const request = text.replace(/```document\n([^\n]*)\n([\s\S]*?)\n```/g, (_, name: string, body: string) => {
+    documents.push({ name: name.trim().slice(0, 200) || 'Attachment', text: body.replaceAll('``\u200b`', '```') });
+    return '\n';
+  }).replace(/\n{3,}/g, '\n\n').trim();
+  return { request, documents };
+}
+
+/** The attached files a job takes, within MATERIAL_LIMITS; a file cut short says so at its end. */
+export function jobMaterial(documents: AttachedDocument[]): { material: AttachedDocument[]; cut: string[] } {
+  const material: AttachedDocument[] = [];
+  const cut: string[] = [];
+  let room = MATERIAL_LIMITS.chars;
+  for (const d of documents.slice(0, MATERIAL_LIMITS.documents)) {
+    const text = d.text.trim();
+    if (!text) continue;
+    if (room < 1_000) {
+      cut.push(d.name);
+      continue;
+    }
+    if (text.length > room) {
+      material.push({ name: d.name, text: `${text.slice(0, room - 80)}\n[Only the first part of this file is included.]` });
+      cut.push(d.name);
+      room = 0;
+      continue;
+    }
+    material.push({ name: d.name, text });
+    room -= text.length;
+  }
+  for (const d of documents.slice(MATERIAL_LIMITS.documents)) cut.push(d.name);
+  return { material, cut };
+}
+
+/**
+ * "Make a budget spreadsheet", "turn this into slides": an Office file built in the background (aro-jobs/office_engine.ts).
+ * `text` is what the user typed; files attached to the message come in `documents` and go to the job as its material.
+ */
+export function proposeOffice(text: string, documents: AttachedDocument[] = []): PlanProposal | null {
   const t = text.trim();
   if (t.length < 8 || t.length > 4_000 || HOW_TO.test(t) || VIDEO.test(t) || NOT_FILE.test(t) || !MAKE.test(t)) return null;
   const sheet = SHEET.test(t);
   const deck = DECK.test(t);
   if (!sheet && !deck) return null;
+  const { material, cut } = jobMaterial(documents);
   const notes = [
     'Facts come from your message and any files you attached; nothing is looked up on the web for this file yet.',
+    ...(material.length ? [`Built from ${material.map((d) => `"${d.name}"`).join(', ')}.`] : []),
+    ...(cut.length ? [`Only the first part of ${cut.map((n) => `"${n}"`).join(', ')} is used: the files are long.`] : []),
   ];
+  const input = (extra: Record<string, unknown> = {}) => ({ brief: t, ...extra, ...(material.length ? { material } : {}) });
   // Both named ("a spreadsheet and slides"): the workbook, then the deck.
   if (sheet && deck) {
     return {
@@ -386,8 +440,8 @@ export function proposeOffice(text: string): PlanProposal | null {
       summary: 'ARO builds an Excel workbook with working formulas and a PowerPoint deck, checks both open, and saves them to your Library.',
       notes,
       jobs: [
-        { engine: 'sheet.xlsx', title: 'Build the workbook', input: { brief: t } },
-        { engine: 'slides.pptx', title: 'Build the slides', input: { brief: t } },
+        { engine: 'sheet.xlsx', title: 'Build the workbook', input: input() },
+        { engine: 'slides.pptx', title: 'Build the slides', input: input() },
       ],
       intro: "On it: I'm building the workbook and the slides now. They'll be in your Library in a minute or two.",
       autoStart: true,
@@ -398,7 +452,7 @@ export function proposeOffice(text: string): PlanProposal | null {
       title: `Workbook: ${topic(t)}`,
       summary: 'ARO builds an Excel workbook with headers, formats, live formulas and charts where they help, works out every formula, checks the file opens and saves it to your Library.',
       notes,
-      jobs: [{ engine: 'sheet.xlsx', title: 'Build the workbook', input: { brief: t } }],
+      jobs: [{ engine: 'sheet.xlsx', title: 'Build the workbook', input: input() }],
       intro: "On it: I'm building the workbook now. It will be in your Library in a minute or so.",
       autoStart: true,
     };
@@ -407,7 +461,7 @@ export function proposeOffice(text: string): PlanProposal | null {
     title: `Slides: ${topic(t)}`,
     summary: 'ARO writes the deck, measures the text on every slide so it fits, checks the file opens and saves it to your Library.',
     notes: [...notes, /\bdark\b/i.test(t) ? 'Look: dark.' : 'Look: light. Say "dark" for a dark deck.'],
-    jobs: [{ engine: 'slides.pptx', title: 'Build the slides', input: { brief: t } }],
+    jobs: [{ engine: 'slides.pptx', title: 'Build the slides', input: input() }],
     intro: "On it: I'm building the slides now. They'll be in your Library in a minute or so.",
     autoStart: true,
   };
@@ -489,6 +543,13 @@ export function proposePlan(
   opts: { animation3d?: boolean; voice?: boolean; showcase?: boolean; models?: LibraryModel[]; songs?: LibraryModel[] } = {},
 ): PlanProposal | null {
   const t = text.trim();
+  // Files attached to the message are material, not the request: an Office file is chosen from the user's own words
+  // (a document that mentions slides doesn't start a deck), and a long attachment no longer stops the file being made.
+  const { request, documents } = splitDocuments(t);
+  if (documents.length) {
+    const office = proposeOffice(request, documents);
+    if (office) return office;
+  }
   if (t.length < 12 || t.length > 4_000) return null;
   // "Should I build…?" is a question, but one worth a researched answer.
   if (IDEA.test(t)) {
@@ -512,7 +573,7 @@ export function proposePlan(
       intro: "I'll write the script and shot list in the background. Here's the plan:",
     };
   }
-  const office = proposeOffice(t);
+  const office = documents.length ? null : proposeOffice(t);
   if (office) return office;
   // Which video pipeline: a vehicle or the user's own 3D model is filmed (fastest and most real), other 3D scenes are
   // built in Blender, and everything else (stories, explainers, words and numbers) is motion design.

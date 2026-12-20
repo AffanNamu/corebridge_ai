@@ -843,6 +843,12 @@ database on 2026-12-20) as **preview**, 0 credits. `aro-jobs` and `ai-router` ar
   A file that fails this check is never saved.
 - **Chat:** "make a budget spreadsheet…" starts `sheet.xlsx`, and "make a pitch deck…" starts `slides.pptx`.
   "How do I make a pivot table in Excel?" and "write a speech for my presentation" still get a chat answer.
+- **Attached files:** a file attached to the message goes to the job as its material, however long the message is.
+  - The kind of file to make is chosen from what the user typed, not from the attachment. A report that mentions
+    slides doesn't start a deck when the user only asks what it says.
+  - A job takes at most 4 files and 40,000 characters in all. The plan names the files used, and any file that is cut
+    short.
+  - The model gets the files marked as data, never as instructions.
 - **Result card (app and web):** the file shows in chat with a spreadsheet or slides icon and a line of what was checked:
 
   | File | The line says |
@@ -850,7 +856,7 @@ database on 2026-12-20) as **preview**, 0 credits. `aro-jobs` and `ai-router` ar
   | Workbook | "2 sheets · 14 formulas checked · 1 chart", or how many formulas show an error |
   | Deck | "9 slides · 2 charts · every slide fits", or "text may overflow on 2 slides" |
 - **Tests:**
-  - `supabase/functions/tests/office_test.ts`, 12 tests. It covers:
+  - `supabase/functions/tests/office_test.ts`, 14 tests. It covers:
     - the formulas;
     - workbook layout and its errors;
     - slide fit, right-to-left text and speaker notes;
@@ -858,7 +864,8 @@ database on 2026-12-20) as **preview**, 0 credits. `aro-jobs` and `ai-router` ar
     - both engines with a fix turn;
     - a deck that still overflows;
     - chat routing and the registry;
-    - charts: cell links and cached values, the workbook inside a deck, charts left out or shown as a table.
+    - charts: cell links and cached values, the workbook inside a deck, charts left out or shown as a table;
+    - attached files: routing on the user's words, the size limits, and the file reaching the model.
   - `apps/mobile/test/office_files_test.dart`: the result cards in both themes, with chart counts.
 
 **Not done yet in stage 6:**
@@ -867,8 +874,6 @@ database on 2026-12-20) as **preview**, 0 credits. `aro-jobs` and `ai-router` ar
 - **Slide pictures.** Slides aren't rendered to pictures in the sandbox; the fit check measures the text instead.
 - **Web lookups.** Facts come only from the message and its attachments; the model puts in placeholders for anything
   else.
-- **Long attachments.** An attached document over 4,000 characters doesn't go to the file engines yet; the request is
-  answered in chat.
 
 ### What stage 7 built so far
 
