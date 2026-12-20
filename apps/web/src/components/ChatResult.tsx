@@ -1,9 +1,10 @@
 'use client';
 
-import { Download, Maximize2, PlayCircle } from 'lucide-react';
+import { Download, FileSpreadsheet, Maximize2, PlayCircle, Presentation } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { type Asset, callFn, functionsUrl } from '@/lib/api';
 import { firebase } from '@/lib/firebase';
+import { isSlides, isSpreadsheet, officeSummary } from '@/lib/office';
 import { KindGlyph } from './Icons';
 
 /** Where a finished result is kept, by kind: the Studio it belongs to, or the Library. */
@@ -27,13 +28,14 @@ async function exportDocx(a: Asset): Promise<string> {
 
 /** A finished result inside the chat: a preview (picture, video poster, 3D render or the first lines of text), Download
  *  and Open. The result is already saved in its Studio and the Library. */
-export function ChatResult({ assetId, onOpen }: { assetId: string; onOpen?: (assetId: string) => void }) {
-  const [asset, setAsset] = useState<Asset | null>(null);
+export function ChatResult({ assetId, onOpen, loaded }: { assetId: string; onOpen?: (assetId: string) => void; loaded?: Asset }) {
+  const [asset, setAsset] = useState<Asset | null>(loaded ?? null);
   const [picture, setPicture] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
+    if (loaded) return;
     let live = true;
     (async () => {
       try {
@@ -49,7 +51,7 @@ export function ChatResult({ assetId, onOpen }: { assetId: string; onOpen?: (ass
       }
     })();
     return () => { live = false; };
-  }, [assetId]);
+  }, [assetId, loaded]);
 
   if (!asset) {
     return error
@@ -69,7 +71,7 @@ export function ChatResult({ assetId, onOpen }: { assetId: string; onOpen?: (ass
     }
   };
   const open = () => onOpen?.(asset.id);
-  const preview = (asset.preview ?? '').trim();
+  const preview = (asset.preview ?? officeSummary(asset) ?? '').trim();
 
   return (
     <div className="mt-2 overflow-hidden rounded-xl border border-border bg-surface">
@@ -86,7 +88,9 @@ export function ChatResult({ assetId, onOpen }: { assetId: string; onOpen?: (ass
         </button>
       )}
       <div className="flex items-center gap-2 px-3 py-2">
-        <KindGlyph kind={asset.kind} size={16} className="text-text-muted" />
+        {isSlides(asset.mime) ? <Presentation size={16} aria-hidden className="text-text-muted" />
+          : isSpreadsheet(asset.mime) ? <FileSpreadsheet size={16} aria-hidden className="text-text-muted" />
+          : <KindGlyph kind={asset.kind} size={16} className="text-text-muted" />}
         <div className="min-w-0 flex-1">
           <div className="truncate text-sm font-semibold text-text-primary">{asset.title}</div>
           <div className="text-xs text-text-muted">Saved in {resultHome(asset.kind)}</div>

@@ -1,0 +1,292 @@
+// Office files (platform stage 6): the formula engine, the XLSX and PPTX writers, the open check, the two job
+// engines (with a fix turn) and chat routing.
+
+import { assert, assertEquals, assertFalse, assertStringIncludes } from 'jsr:@std/assert@1';
+import { strFromU8, unzipSync, zipSync } from 'npm:fflate@0.8.2';
+import { compile, type Grid, isError } from '../_shared/office/formula.ts';
+import { buildWorkbook, cleanSheetNames, dateSerial } from '../_shared/office/xlsx.ts';
+import { buildDeck, fitSize, wrapLines } from '../_shared/office/pptx.ts';
+import { checkPackage } from '../_shared/office/check.ts';
+import { xmlProblem } from '../_shared/office/xml.ts';
+import { proposeOffice, proposePlan } from '../_shared/orchestrator.ts';
+import { builtinEntries } from '../_shared/registry/builtin.ts';
+import { fileName, PPTX_MIME, sheetXlsx, slidesPptx, XLSX_MIME } from '../aro-jobs/office_engine.ts';
+import { LIVE_ENGINES } from '../aro-jobs/engines.ts';
+import { runJob } from '../aro-jobs/runner.ts';
+import type { Endpoint } from '../_shared/llm/types.ts';
+import type { StorageApi } from '../_shared/storage.ts';
+import { testDb } from './pg.ts';
+
+const pg = { sanitizeResources: false, sanitizeOps: false };
+const ARO: Endpoint = { provider: 'aro', kind: 'openai', baseUrl: 'https://aro.example/v1', apiKey: 'k', model: 'aro-1.5', servedBy: 'aro' };
+
+/** A one-sheet grid for formula tests: cells by "A1". */
+function grid(cells: Record<string, unknown>): Grid {
+  return {
+    hasSheet: (s) => s === 'S',
+    get: (_s, col, row) => {
+      const v = cells[`${String.fromCharCode(64 + col)}${row}`];
+      return (v === undefined ? null : v) as any;
+    },
+  };
+}
+const run = (f: string, cells: Record<string, unknown> = {}) => {
+  const c = compile(f);
+  if ('syntax' in c) return { syntax: c.syntax };
+  return c.run(grid(cells), 'S');
+};
+
+Deno.test('formulas: arithmetic, precedence, text, comparisons and functions', () => {
+  assertEquals(run('=1+2*3'), 7);
+  assertEquals(run('=(1+2)*3'), 9);
+  assertEquals(run('=2^3^2'), 512, '^ groups to the right');
+  assertEquals(run('=-2^2'), 4, 'unary minus binds tighter, as in spreadsheets');
+  assertEquals(run('=50%*4'), 2);
+  assertEquals(run('="a"&"b"&1'), 'ab1');
+  assertEquals(run('=0.1+0.2=0.3'), false, 'exact like a spreadsheet');
+  assertEquals(run('="abc"="ABC"'), true, 'text compares without case');
+  assertEquals(run('=SUM(A1:A3)', { A1: 1, A2: 'x', A3: 4 }), 5, 'text in a range is skipped');
+  assertEquals(run('=A1+A2', { A1: 1, A2: 'x' }), { error: '#VALUE!' });
+  assertEquals(run('=AVERAGE(A1:B2)', { A1: 2, B1: 4, A2: 6 }), 4);
+  assertEquals(run('=ROUND(2.345,2)'), 2.35);
+  assertEquals(run('=ROUND(-2.5,0)'), -3);
+  assertEquals(run('=IF(A1>0,10/A1,"none")', { A1: 0 }), 'none', 'the branch not taken is not evaluated');
+  assertEquals(run('=IFERROR(1/0,"n/a")'), 'n/a');
+  assertEquals(run('=COUNTIF(A1:A4,">2")', { A1: 1, A2: 3, A3: 5, A4: 'x' }), 2);
+  assertEquals(run('=SUMIF(A1:A3,"a",B1:B3)', { A1: 'a', A2: 'b', A3: 'A', B1: 1, B2: 2, B3: 4 }), 5);
+  assertEquals(run('=MEDIAN(A1:A4)', { A1: 4, A2: 1, A3: 3, A4: 2 }), 2.5);
+  assertEquals(run('=MOD(-3,5)'), 2);
+  assertEquals(run('=CONCAT(A1," ",A2)', { A1: 'Hi', A2: 'there' }), 'Hi there');
+  assertEquals(run('=AND(TRUE,1)'), true);
+  assertEquals(run('=$A$1*2', { A1: 21 }), 42);
+  assertEquals(run('=1/0'), { error: '#DIV/0!' });
+  assertEquals(run('=Other!A1'), { error: '#REF!' });
+  assertEquals(run('=NOPE(1)'), { error: '#NAME?' });
+  assertEquals((compile('=NOPE(1)+SUM(1)') as any).unknown, ['NOPE']);
+  assert('syntax' in (run('=SUM(1,') as object));
+  assert('syntax' in (run('="open') as object));
+  assert('syntax' in (run('=hello') as object));
+  assert(isError(run('=1/0')));
+});
+
+Deno.test('workbook: values worked out across sheets, broken formulas reported, file opens and reads back', () => {
+  const wb = buildWorkbook({
+    title: 'Budget',
+    sheets: [
+      {
+        name: 'Budget 2027',
+        columns: [{ title: 'Item', format: 'text' }, { title: 'Month', format: 'date' }, { title: 'Cost', format: 'money' }, { title: 'Share', format: 'percent' }],
+        rows: [
+          ['Rent & bills', '2027-01-01', 1200, '=C2/C$5'],
+          ['Food', '2027-01-01', '450.5', '=C3/C$5'],
+          ['Transport', '2027-01-01', 120, '=C4/C$5'],
+          ['Total', null, '=SUM(C2:C4)', '=SUM(D2:D4)'],
+        ],
+      },
+      { name: 'Notes: [draft]', columns: [{ title: 'Double' }], rows: [["='Budget 2027'!C5*2"], ['=Missing!A1'], ['=A4'], ['=A3']] },
+    ],
+  });
+  assertEquals(wb.sheets.map((s) => s.name), ['Budget 2027', 'Notes draft']);
+  assertEquals(wb.values['Budget 2027!C5'], 1770.5, '"450.5" in a money column became a number');
+  assertEquals(wb.values['Budget 2027!D5'], 1);
+  assertEquals(wb.values['Notes draft!A2'], 3541, 'a formula may name a sheet as the description did');
+  assertEquals(wb.problems.map((p) => [p.cell, p.problem]), [
+    ['A3', 'It refers to a sheet or cell that does not exist.'],
+    ['A4', 'It depends on itself (a circular reference).'],
+    ['A5', 'It refers to a sheet or cell that does not exist.'],
+  ], 'A5 (=A3) carries the error of the cell it reads');
+
+  const check = checkPackage(wb.bytes, 'xlsx');
+  assertEquals(check.problems, []);
+  assertStringIncludes(check.text, 'Rent & bills');
+  assertStringIncludes(check.text, '1770.5', 'the stored value is readable without recalculating');
+  const parts = unzipSync(wb.bytes);
+  const sheet1 = strFromU8(parts['xl/worksheets/sheet1.xml']!);
+  assertStringIncludes(sheet1, '<c r="C5" s="4"><f>SUM(C2:C4)</f><v>1770.5</v></c>');
+  assertStringIncludes(sheet1, `<c r="B2" s="6"><v>${dateSerial('2027-01-01')}</v></c>`);
+  assertStringIncludes(sheet1, 'state="frozen"');
+  assertStringIncludes(strFromU8(parts['xl/workbook.xml']!), 'fullCalcOnLoad="1"');
+  assertEquals(dateSerial('2027-02-30'), null);
+  assertEquals(dateSerial('1900-03-01'), 61);
+  assertEquals(cleanSheetNames(['Sales', 'sales', '', 'a/b?', 'x'.repeat(40)]), ['Sales', 'sales 2', 'Sheet3', 'a b', 'x'.repeat(31)]);
+});
+
+Deno.test('deck: text measured to fit, overflow reported, right-to-left set, notes kept, file opens', () => {
+  assertEquals(wrapLines('one two three', 20, 1000), 1);
+  assert(wrapLines('one two three four five six seven', 20, 120) > 2);
+  assertEquals(wrapLines('x'.repeat(200), 20, 100), Infinity, 'a word wider than the box never fits');
+  assertEquals(fitSize([{ text: 'Short' }], 800, 100, [40, 20]), 40);
+
+  const long = Array.from({ length: 10 }, (_, i) => `Point ${i + 1}: ${'a long sentence that goes on and on '.repeat(7)}`);
+  const deck = buildDeck({
+    title: 'Clinic solar',
+    slides: [
+      { layout: 'title', title: 'Solar for clinics', subtitle: 'A plan', notes: 'Welcome.\nTen minutes.' },
+      { layout: 'bullets', title: 'Why now', bullets: ['Outages', { text: 'Prices fell', sub: ['Batteries too'] }] },
+      { layout: 'bullets', title: 'Too much', bullets: long },
+      { layout: 'table', title: 'Costs', table: { columns: ['Item', 'Solar'], rows: [['Equipment', '$9,800']] } },
+      { layout: 'two_column', title: 'Options', left: { heading: 'Solar', bullets: ['Quiet'] }, right: { bullets: ['Diesel'] } },
+      { layout: 'bullets', title: 'خطة العمل', bullets: ['تركيب الألواح'] },
+    ],
+  });
+  assertEquals(deck.problems, [{ slide: 3, problem: 'The points do not fit on one slide; split them across two slides or shorten them.' }]);
+  assertEquals(deck.slides[1]!.bodySize, 26, 'short points get the largest size');
+  const check = checkPackage(deck.bytes, 'pptx');
+  assertEquals(check.problems, []);
+  assertStringIncludes(check.text, 'Notes: Welcome.');
+  assertStringIncludes(check.text, 'Slide 6');
+  const parts = unzipSync(deck.bytes);
+  assertStringIncludes(strFromU8(parts['ppt/slides/slide6.xml']!), 'rtl="1"');
+  assertFalse(strFromU8(parts['ppt/slides/slide2.xml']!).includes('rtl="1"'));
+  assert(parts['ppt/notesMasters/notesMaster1.xml'], 'notes need a notes master');
+  assert(!parts['ppt/notesSlides/notesSlide2.xml'], 'only slides with notes get a notes page');
+});
+
+Deno.test('open check: catches broken XML, missing parts and dangling links', () => {
+  assertEquals(xmlProblem('<a><b/></a>'), null);
+  assertEquals(xmlProblem('<a><b></a>'), '</a> does not match the open tag.');
+  assertEquals(xmlProblem('<a>x & y</a>'), 'Text has an unescaped "&".');
+  assertEquals(xmlProblem('<a x=1/>'), '<a> has a malformed attribute.');
+  assertEquals(xmlProblem('<a/><b/>'), 'There is more than one root element.');
+  assertEquals(checkPackage(new Uint8Array([1, 2, 3]), 'xlsx').ok, false);
+  const wb = buildWorkbook({ sheets: [{ name: 'S', columns: [{ title: 'A' }], rows: [[1]] }] });
+  const parts = unzipSync(wb.bytes);
+  delete parts['xl/styles.xml'];
+  const broken = checkPackage(zipSync(parts), 'xlsx');
+  assertFalse(broken.ok);
+  assert(broken.problems.some((p) => p.includes('xl/styles.xml')));
+});
+
+// ------------------------------------------------------------------ engines
+
+/** A model that answers each call with the next tool call in `turns`. */
+function scripted(turns: { name: string; args: unknown }[]) {
+  const seen: any[] = [];
+  const fetchImpl = (async (input: string | URL | Request, init?: RequestInit) => {
+    const url = String(input);
+    if (!url.startsWith('https://aro.example')) throw new Error(`unexpected fetch ${url}`);
+    const body = JSON.parse(String(init?.body));
+    seen.push(body);
+    const t = turns[Math.min(seen.length - 1, turns.length - 1)]!;
+    return Response.json({
+      choices: [{ message: { role: 'assistant', content: null, tool_calls: [{ id: `c${seen.length}`, type: 'function', function: { name: t.name, arguments: JSON.stringify(t.args) } }] } }],
+      usage: { prompt_tokens: 100, completion_tokens: 50 },
+    });
+  }) as typeof fetch;
+  return { fetchImpl, seen };
+}
+
+function memoryStorage() {
+  const stored = new Map<string, { body: Uint8Array; type: string }>();
+  const storage: StorageApi = {
+    signedUploadUrl: (_b, p) => Promise.resolve(`https://store.example/up/${p}`),
+    signedDownloadUrl: (_b, p) => Promise.resolve(`https://store.example/dl/${p}`),
+    remove: (_b, ps) => (ps.forEach((p) => stored.delete(p)), Promise.resolve()),
+    upload: (_b, p, body, type) => (stored.set(p, { body, type }), Promise.resolve()),
+    download: (_b, p) => Promise.resolve({ body: stored.get(p)!.body, contentType: stored.get(p)!.type }),
+    list: () => Promise.resolve([]),
+  };
+  return { storage, stored };
+}
+
+async function runEngine(engine: string, input: Record<string, unknown>, turns: { name: string; args: unknown }[]) {
+  const db = await testDb();
+  const model = scripted(turns);
+  const { storage, stored } = memoryStorage();
+  const created = await db.rpc<any>('aro_job_plan_create', { p_user: 'u1', p_plan: { title: 'T', jobs: [{ engine, input }] }, p_approve: true });
+  assert(created.plan, JSON.stringify(created));
+  const deps = {
+    db, engines: LIVE_ENGINES, deadline: Date.now() + 120_000,
+    context: (_j: unknown, timeLeft: () => number) => ({ endpoints: [ARO], web: { env: () => undefined }, fetchImpl: model.fetchImpl, timeLeft, storage }),
+  };
+  let state = '';
+  for (let i = 0; i < 4 && state !== 'completed' && state !== 'failed'; i++) {
+    await runJob(deps as any);
+    state = (await db.rpc<any>('aro_job_get', { p_user: 'u1', p_job: created.plan.jobs[0].id })).state;
+  }
+  const job = await db.rpc<any>('aro_job_get', { p_user: 'u1', p_job: created.plan.jobs[0].id });
+  return { db, job, model, stored };
+}
+
+Deno.test({ name: 'sheet.xlsx: a broken formula gets one fix turn, then the checked workbook is saved', ...pg, fn: async () => {
+  const sheet = (total: string) => ({
+    name: 'Sales', columns: [{ title: 'Month', format: 'text' }, { title: 'Units', format: 'integer' }, { title: 'Price', format: 'money' }, { title: 'Revenue', format: 'money' }],
+    rows: [['Jan', '10', '2.50', '=B2*C2'], ['Feb', '12', '2.50', '=B3*C3'], ['Total', '', '', total]],
+  });
+  const { db, job, model, stored } = await runEngine('sheet.xlsx', { brief: 'Monthly sales with revenue and a total' }, [
+    { name: 'submit_workbook', args: { title: 'Sales 2027', sheets: [sheet('=SUM(D2:D3)/0')] } },
+    { name: 'submit_workbook', args: { title: 'Sales 2027', sheets: [sheet('=SUM(D2:D3)')] } },
+  ]);
+  assertEquals(job.state, 'completed');
+  assertEquals(model.seen.length, 2);
+  assertStringIncludes(model.seen[1].messages.at(-1).content, 'Sales!D4 =SUM(D2:D3)/0: It divides by zero.');
+  assertEquals(job.output.checks.formula_problems, []);
+  assertEquals(job.output.checks.repaired, true);
+  assertEquals(job.output.summary, 'Sales 2027: 1 sheet, 3 rows, 3 formulas worked out and checked.');
+  const path = `u1/office/${job.id}/Sales 2027.xlsx`;
+  assertEquals(job.output.storage_path, path);
+  const file = stored.get(path)!;
+  assertEquals(file.type, XLSX_MIME);
+  assertStringIncludes(checkPackage(file.body, 'xlsx').text, '55', 'the total (25 + 30) is stored');
+  const asset = await db.rpc<any>('aro_asset_get', { p_user: 'u1', p_id: job.asset_id });
+  assertEquals([asset.kind, asset.title], ['dataset', 'Sales 2027']);
+  const [row] = await db.sql<any>(`select storage_path, mime, bytes from aro_asset_versions where asset_id = '${job.asset_id}'`);
+  assertEquals([row.storage_path, row.mime, Number(row.bytes)], [path, XLSX_MIME, file.body.length]);
+  await db.pg.close();
+} });
+
+Deno.test({ name: 'slides.pptx: an overflowing slide gets one fix turn; the deck is saved with its outline', ...pg, fn: async () => {
+  const many = Array.from({ length: 10 }, (_, i) => ({ text: `Point ${i + 1} ${'with far too many words on one line '.repeat(7)}`.slice(0, 290) }));
+  const { db, job, model, stored } = await runEngine('slides.pptx', { brief: 'A short deck on clinic solar, dark' }, [
+    { name: 'submit_deck', args: { title: 'Clinic solar', slides: [{ layout: 'title', title: 'Clinic solar' }, { layout: 'bullets', title: 'Why', bullets: many }] } },
+    {
+      name: 'submit_deck',
+      args: {
+        title: 'Clinic solar',
+        slides: [{ layout: 'title', title: 'Clinic solar', notes: 'Hello' }, { layout: 'bullets', title: 'Why', bullets: [{ text: 'Outages' }, { text: 'Cheaper panels' }] }],
+      },
+    },
+  ]);
+  assertEquals(job.state, 'completed');
+  assertEquals(model.seen.length, 2);
+  assertStringIncludes(model.seen[1].messages.at(-1).content, 'Slide 2: The points do not fit');
+  assertEquals(job.output.outline, ['Clinic solar', 'Why']);
+  assertEquals(job.output.summary, 'Clinic solar: 2 slides, dark look, every slide measured and fits.');
+  const file = stored.get(job.output.storage_path)!;
+  assertEquals(file.type, PPTX_MIME);
+  assertStringIncludes(checkPackage(file.body, 'pptx').text, 'Notes: Hello');
+  const asset = await db.rpc<any>('aro_asset_get', { p_user: 'u1', p_id: job.asset_id });
+  assertEquals([asset.kind, asset.title], ['document', 'Clinic solar']);
+  await db.pg.close();
+} });
+
+Deno.test({ name: 'office engines: a deck that still overflows after the fix turn is saved and says so; input checks', ...pg, fn: async () => {
+  const many = Array.from({ length: 10 }, (_, i) => ({ text: `Point ${i + 1} ${'with far too many words on one line '.repeat(7)}`.slice(0, 290) }));
+  const bad = { name: 'submit_deck', args: { title: 'Big', slides: [{ layout: 'bullets', title: 'All of it', bullets: many }] } };
+  const { job } = await runEngine('slides.pptx', { brief: 'Everything on one slide' }, [bad, bad]);
+  assertEquals(job.state, 'completed');
+  assertEquals(job.output.summary, 'Big: 1 slide, light look; text may overflow on slide 1.');
+  assertEquals(job.output.checks.slides_fit, 0);
+
+  const db = await testDb();
+  const created = await db.rpc<any>('aro_job_plan_create', { p_user: 'u1', p_plan: { title: 'T', jobs: [{ engine: 'sheet.xlsx', input: { brief: 'x' } }] }, p_approve: true });
+  assertEquals(created.error ?? sheetXlsx.validate({ brief: 'x' }), 'Say what the file should contain.');
+  assertEquals(slidesPptx.validate({ brief: 'a fine brief', look: 'neon' }), 'The look must be light or dark.');
+  assertEquals(fileName('Q1: sales / costs?', 'xlsx'), 'Q1 sales costs.xlsx');
+  await db.pg.close();
+} });
+
+Deno.test('chat routing: files are made when asked for, not when asked about', () => {
+  const engines = (t: string) => proposePlan(t)?.jobs.map((j) => j.engine).join('+') ?? 'chat';
+  assertEquals(engines('Make a budget spreadsheet for my shop with monthly totals'), 'sheet.xlsx');
+  assertEquals(engines('Create a 10-slide pitch deck for my delivery startup'), 'slides.pptx');
+  assertEquals(engines('Build a spreadsheet and slides for the school fees plan'), 'sheet.xlsx+slides.pptx');
+  assertEquals(engines('I need a speech for my presentation tomorrow'), 'chat');
+  assertEquals(engines('Can you make an excel formula to sum column B'), 'chat');
+  assertEquals(engines('How do I make a pivot table in Excel?'), 'chat');
+  assertEquals(engines('Make a video presentation of my product'), 'video.motion');
+  assert(proposeOffice('Make me slides about rain, dark')!.notes.includes('Look: dark.'));
+  assert(proposeOffice('Make a spreadsheet of my costs')!.autoStart);
+  const reg = builtinEntries().filter((e) => e.name === 'sheet.xlsx' || e.name === 'slides.pptx');
+  assertEquals(reg.map((e) => [e.name, e.status, e.category]), [['sheet.xlsx', 'preview', 'data'], ['slides.pptx', 'preview', 'presentation']]);
+});

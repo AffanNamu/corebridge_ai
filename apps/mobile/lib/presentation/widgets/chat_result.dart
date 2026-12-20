@@ -98,6 +98,27 @@ class _ChatResultCardState extends ConsumerState<ChatResultCard> {
   }
 }
 
+String _count(int n, String one) => n == 1 ? '1 $one' : '$n ${one}s';
+
+/// What was checked in a workbook or deck ARO made ("2 sheets · 14 formulas checked"), from its saved details.
+String? officeSummary(AroAsset a) {
+  final checks = a.meta['checks'];
+  if (checks is! Map) return null;
+  if (a.mime.contains('spreadsheetml')) {
+    final sheets = (a.meta['sheets'] as List?)?.length ?? 0;
+    final formulas = (checks['formulas'] as num?)?.toInt() ?? 0;
+    final bad = (checks['formula_problems'] as List?)?.length ?? 0;
+    final f = formulas == 0 ? null : bad == 0 ? '${_count(formulas, 'formula')} checked' : '${_count(bad, 'formula')} ${bad == 1 ? 'shows' : 'show'} an error';
+    return [_count(sheets, 'sheet'), if (f != null) f].join(' · ');
+  }
+  if (a.mime.contains('presentationml')) {
+    final slides = (checks['slides'] as num?)?.toInt() ?? 0;
+    final fit = (checks['slides_fit'] as num?)?.toInt() ?? slides;
+    return '${_count(slides, 'slide')} · ${fit == slides ? 'every slide fits' : 'text may overflow on ${_count(slides - fit, 'slide')}'}';
+  }
+  return null;
+}
+
 /// The result card itself (no network), so it can be tested.
 class ChatResultView extends StatelessWidget {
   final AroAsset asset;
@@ -111,14 +132,14 @@ class ChatResultView extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final a = asset;
-    final preview = (a.preview ?? '').trim();
+    final preview = (a.preview ?? officeSummary(a) ?? '').trim();
     Widget? media;
     if (pictureUrl != null) {
       media = Stack(alignment: Alignment.center, children: [
         AspectRatio(
           aspectRatio: a.kind == AssetKind.image ? 1 : 16 / 9,
           child: Image.network(pictureUrl!, fit: a.kind == AssetKind.image ? BoxFit.contain : BoxFit.cover,
-              errorBuilder: (_, __, ___) => Center(child: Icon(assetIcon(a.kind), color: AppColors.textMuted, size: 40))),
+              errorBuilder: (_, __, ___) => Center(child: Icon(assetIconOf(a), color: AppColors.textMuted, size: 40))),
         ),
         if (a.kind == AssetKind.video) Icon(Icons.play_circle_fill_rounded, size: 52, color: Colors.white.withValues(alpha: 0.9)),
       ]);
@@ -144,7 +165,7 @@ class ChatResultView extends StatelessWidget {
         Padding(
           padding: const EdgeInsets.fromLTRB(12, 8, 6, 6),
           child: Row(children: [
-            Icon(assetIcon(a.kind), size: 16, color: AppColors.textMuted),
+            Icon(assetIconOf(a), size: 16, color: AppColors.textMuted),
             const SizedBox(width: 6),
             Expanded(
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [

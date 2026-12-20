@@ -27,6 +27,14 @@ IconData assetIcon(AssetKind kind) => switch (kind) {
       AssetKind.other => Icons.insert_drive_file_rounded,
     };
 
+/// The icon for one asset: slides and spreadsheets by their file type, everything else by kind.
+IconData assetIconOf(AroAsset a) {
+  final mime = a.mime;
+  if (mime.contains('presentationml')) return Icons.slideshow_rounded;
+  if (mime.contains('spreadsheetml')) return Icons.table_chart_rounded;
+  return assetIcon(a.kind);
+}
+
 List<Color> assetColors(AssetKind kind) => switch (kind) {
       AssetKind.image => [AppColors.category(0), AppColors.category(1)],
       AssetKind.audio => [AppColors.category(2), AppColors.category(1)],

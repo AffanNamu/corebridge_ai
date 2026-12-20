@@ -363,6 +363,56 @@ export function proposeShowcase(text: string, models: LibraryModel[] = [], songs
 }
 
 /** The plan for a request, or null when chat should simply answer it. */
+const MAKE = /\b(make|create|build|generate|prepare|produce|draft|design|put together|set up|give me|i need|i want|turn|convert|write)\b/i;
+const SHEET = /\b(spreadsheets?|excel( file| sheet| workbook)?|xlsx|workbooks?|google sheets?)\b/i;
+const DECK = /\b(presentations?|slides?|slide ?decks?|pitch ?decks?|powerpoint|pptx|keynote)\b/i;
+// Asking for words or help about a file, not the file itself.
+const NOT_FILE = /\b((speech|script|talking points|notes|outline) (for|to go with) (my|the|a|this) (presentation|slides?|deck|pitch)|(excel|sheets?|spreadsheet) (formulas?|functions?|shortcuts?|macros?|vba)|formula (for|in|to))\b/i;
+
+/** "Make a budget spreadsheet", "turn this into slides": an Office file built in the background (aro-jobs/office_engine.ts). */
+export function proposeOffice(text: string): PlanProposal | null {
+  const t = text.trim();
+  if (t.length < 8 || t.length > 4_000 || HOW_TO.test(t) || VIDEO.test(t) || NOT_FILE.test(t) || !MAKE.test(t)) return null;
+  const sheet = SHEET.test(t);
+  const deck = DECK.test(t);
+  if (!sheet && !deck) return null;
+  const notes = [
+    'Facts come from your message and any files you attached; nothing is looked up on the web for this file yet.',
+  ];
+  // Both named ("a spreadsheet and slides"): the workbook, then the deck.
+  if (sheet && deck) {
+    return {
+      title: `Workbook and slides: ${topic(t)}`,
+      summary: 'ARO builds an Excel workbook with working formulas and a PowerPoint deck, checks both open, and saves them to your Library.',
+      notes,
+      jobs: [
+        { engine: 'sheet.xlsx', title: 'Build the workbook', input: { brief: t } },
+        { engine: 'slides.pptx', title: 'Build the slides', input: { brief: t } },
+      ],
+      intro: "On it: I'm building the workbook and the slides now. They'll be in your Library in a minute or two.",
+      autoStart: true,
+    };
+  }
+  if (sheet) {
+    return {
+      title: `Workbook: ${topic(t)}`,
+      summary: 'ARO builds an Excel workbook with headers, formats and live formulas, works out every formula, checks the file opens and saves it to your Library.',
+      notes,
+      jobs: [{ engine: 'sheet.xlsx', title: 'Build the workbook', input: { brief: t } }],
+      intro: "On it: I'm building the workbook now. It will be in your Library in a minute or so.",
+      autoStart: true,
+    };
+  }
+  return {
+    title: `Slides: ${topic(t)}`,
+    summary: 'ARO writes the deck, measures the text on every slide so it fits, checks the file opens and saves it to your Library.',
+    notes: [...notes, /\bdark\b/i.test(t) ? 'Look: dark.' : 'Look: light. Say "dark" for a dark deck.'],
+    jobs: [{ engine: 'slides.pptx', title: 'Build the slides', input: { brief: t } }],
+    intro: "On it: I'm building the slides now. They'll be in your Library in a minute or so.",
+    autoStart: true,
+  };
+}
+
 export function proposePlan(
   text: string,
   opts: { animation3d?: boolean; voice?: boolean; showcase?: boolean; models?: LibraryModel[]; songs?: LibraryModel[] } = {},
@@ -391,6 +441,8 @@ export function proposePlan(
       intro: "I'll write the script and shot list in the background. Here's the plan:",
     };
   }
+  const office = proposeOffice(t);
+  if (office) return office;
   // Which video pipeline: a vehicle or the user's own 3D model is filmed (fastest and most real), other 3D scenes are
   // built in Blender, and everything else (stories, explainers, words and numbers) is motion design.
   const film = opts.showcase ? proposeShowcase(t, opts.models, opts.songs) : null;

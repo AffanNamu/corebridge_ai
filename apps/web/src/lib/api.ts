@@ -229,7 +229,7 @@ export async function uploadToLibrary(file: File, projectId?: string): Promise<A
   const put = await fetch(link.upload_url, { method: 'PUT', headers: { 'content-type': mime, 'x-upsert': 'false' }, body: file });
   if (!put.ok) throw new Error(`Upload failed (${put.status}).`);
   const kind = mime.startsWith('image/') ? 'image' : mime.startsWith('audio/') ? 'audio' : mime.startsWith('video/') ? 'video'
-    : mime.startsWith('model/') ? 'model3d' : mime.startsWith('text/') ? 'text' : 'document';
+    : mime.startsWith('model/') ? 'model3d' : mime.includes('spreadsheetml') || mime === 'text/csv' ? 'dataset' : mime.startsWith('text/') ? 'text' : 'document';
   const out = await callFn<{ asset: Asset }>('aro-assets', 'asset_save', {
     kind, title: file.name, source: 'upload', ...(projectId ? { project_id: projectId } : {}),
     version: { storage_path: link.path, storage_bucket: link.bucket, mime, bytes: file.size },

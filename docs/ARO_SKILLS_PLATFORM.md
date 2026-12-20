@@ -84,7 +84,7 @@ Every capability below has one of these statuses, used throughout:
 | Output | Status |
 |---|---|
 | Markdown, PDF, DOCX, ZIP export | **Works** (`export-artifact`) |
-| XLSX, PPTX | **Missing** |
+| XLSX, PPTX | **Built, preview** (`sheet.xlsx`, `slides.pptx`; stage 6) |
 | Research reports with checked claims | **Works** (`research.report`, `_shared/verify.ts`) |
 | Images, video, voice, 3D | See docs/ARO_CAPABILITY_ROADMAP.md |
 
@@ -603,7 +603,7 @@ Each stage ships on its own, with tests. Stages that cost money are approved fir
 | 3 | **BYO API on the server**, **core built** (see below) | `aro_provider_keys`, sealed keys, custom OpenAI-compatible endpoints, capability profiles, one-time move off Firestore, JSON-protocol mode | No |
 | 4 | **Metering and efficiency**, **metering built; efficiency changes not started** | `aro_resource_events`, plan budgets, page, search and document caches, file-read dedupe, task notes. **Baseline measured first.** | No (bench runs use free or existing budget) |
 | 5 | **Fan-out** | Planner, `agent.worker`, `plan.merge`, concurrency caps, partial results. First workload: research 100 books (test A). | Model tokens for the test runs |
-| 6 | **Office outputs** | XLSX and PPTX skills with checks in the sandbox (open, recalculate, render slides) | No |
+| 6 | **Office outputs**, **built (preview); not yet run live** | XLSX and PPTX skills with checks (open, recalculate, measure slides) | No |
 | 7 | **Browser foundation** | Browser host (on the user's computer first), sessions, agent actions, `browser.task`, checkpoints. Tested against ARO's own test site (forms, uploads, a fake challenge page), never real third-party submissions. | No for the bridge; cloud hosting needs approval and a price |
 | 8 | **Live Browser and handover** | Phone panel, desktop split, take-over and hand-back, control lock | Same |
 | 9 | **Profile and application skills** | Profile, job, funding and general forms, email through connectors | No |
@@ -755,6 +755,73 @@ applying:
 - **The baseline (section 7.2).** It needs bench runs on paid models, so it waits for approval and a price.
 - **The efficiency changes in section 7.1** (caches, "already read", task notes, budgets). They come after the baseline,
   so each one can be measured against it.
+
+### What stage 6 built
+
+Two job engines that make real Office files: `sheet.xlsx` (Excel workbook) and `slides.pptx` (slide deck). Both are
+in the registry and in `aro_engines` (`supabase/migrations/20270108000000_aro_office_engines.sql`) as **preview**,
+0 credits.
+
+- **How a file is made (`aro-jobs/office_engine.ts`):**
+  1. The model fills in one tool call: `submit_workbook` (sheets, columns with a format, rows, formulas) or
+     `submit_deck` (slides with a layout, bullets, two columns or a table, and speaker notes).
+  2. ARO builds the file itself. The model never writes XML.
+  3. ARO checks the file. If a formula gives an error or a slide's text doesn't fit, the model gets one turn to fix
+     exactly those problems.
+  4. ARO checks the file again and saves it to the Library.
+- **Workbooks (`_shared/office/xlsx.ts`, `formula.ts`):**
+  - A header row that stays in place when scrolling, with a filter. Column widths are worked out.
+  - Number, money, percent and date formats.
+  - Up to 12 sheets, 50 columns and 5,000 rows.
+  - **Formulas are worked out by ARO's own formula engine**, and each value is stored with its formula, so the file
+    shows numbers even in viewers that don't recalculate.
+  - The formula engine covers 33 functions. Among them: SUM, AVERAGE, IF, IFERROR, ROUND, COUNTIF, SUMIF and the
+    text functions.
+  - A formula that gives an error (`#DIV/0!`, `#REF!`, an unknown function) is reported, with its sheet and cell.
+  - Checked with LibreOffice: recalculating gave the same values ARO stored. openpyxl reads the files.
+- **Slide decks (`_shared/office/pptx.ts`):**
+  - 16:9 slides with five layouts: title, section, bullets, two columns, table.
+  - A light look and a dark look. Slide numbers.
+  - Speaker notes.
+  - Right-to-left text (Arabic, Hebrew, Persian, Urdu) is aligned right.
+  - **Every text box is measured.** The text is made smaller, step by step, down to a readable floor. Text that still
+    doesn't fit is reported for that slide.
+  - Rendered with LibreOffice in both looks, an Arabic slide included, and checked by eye.
+- **Opening check (`_shared/office/check.ts`):** before a file is saved, ARO unzips it and checks:
+  - every part is well-formed XML;
+  - the content types match the parts;
+  - every link between parts points to a part that exists;
+  - the text reads back.
+
+  A file that fails this check is never saved.
+- **Chat:** "make a budget spreadsheet…" starts `sheet.xlsx`, and "make a pitch deck…" starts `slides.pptx`.
+  "How do I make a pivot table in Excel?" and "write a speech for my presentation" still get a chat answer.
+- **Result card (app and web):** the file shows in chat with a spreadsheet or slides icon and a line of what was checked:
+
+  | File | The line says |
+  |---|---|
+  | Workbook | "2 sheets · 14 formulas checked", or how many formulas show an error |
+  | Deck | "9 slides · every slide fits", or "text may overflow on 2 slides" |
+- **Tests:**
+  - `supabase/functions/tests/office_test.ts`, 8 tests. It covers:
+    - the formulas;
+    - workbook layout and its errors;
+    - slide fit, right-to-left text and speaker notes;
+    - the opening check;
+    - both engines with a fix turn;
+    - a deck that still overflows;
+    - chat routing and the registry.
+  - `apps/mobile/test/office_files_test.dart`: the result cards in both themes.
+
+**Not done yet in stage 6:**
+
+- **A live run.** The engines stay in preview until one has run on the live service.
+- **Slide pictures.** Slides aren't rendered to pictures in the sandbox; the fit check measures the text instead.
+- **Charts** in workbooks and decks.
+- **Web lookups.** Facts come only from the message and its attachments; the model puts in placeholders for anything
+  else.
+- **Long attachments.** An attached document over 4,000 characters doesn't go to the file engines yet; the request is
+  answered in chat.
 
 ---
 

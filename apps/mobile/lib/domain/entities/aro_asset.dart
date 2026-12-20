@@ -139,7 +139,7 @@ AssetKind kindForMime(String mime) {
   if (mime.startsWith('audio/')) return AssetKind.audio;
   if (mime.startsWith('video/')) return AssetKind.video;
   if (mime.startsWith('model/')) return AssetKind.model3d;
-  if (mime == 'application/json' || mime == 'text/csv') return AssetKind.dataset;
+  if (mime == 'application/json' || mime == 'text/csv' || mime.contains('spreadsheetml')) return AssetKind.dataset;
   if (mime.startsWith('text/')) return AssetKind.text;
   return AssetKind.document;
 }
@@ -154,6 +154,8 @@ String mimeForFileName(String name) {
         'glb': 'model/gltf-binary', 'gltf': 'model/gltf+json',
         'pdf': 'application/pdf', 'json': 'application/json', 'zip': 'application/zip',
         'docx': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+        'xlsx': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        'pptx': 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
         'txt': 'text/plain', 'md': 'text/markdown', 'csv': 'text/csv', 'html': 'text/html',
       }[ext] ??
       'application/octet-stream';
