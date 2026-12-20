@@ -303,8 +303,12 @@ class GlassMoreButton extends StatelessWidget {
             child: Row(children: [
               Icon(items[i].icon, size: 20, color: items[i].danger ? AppColors.error : AppColors.textSecondary),
               const SizedBox(width: 14),
-              Text(items[i].label,
-                  style: TextStyle(fontSize: 15, fontWeight: FontWeight.w500, color: items[i].danger ? AppColors.error : AppColors.textPrimary)),
+              Flexible(
+                child: Text(items[i].label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(fontSize: 15, fontWeight: FontWeight.w500, color: items[i].danger ? AppColors.error : AppColors.textPrimary)),
+              ),
             ]),
           ),
         ],

@@ -147,8 +147,11 @@ class _DiscussSheetState extends ConsumerState<DiscussSheet> {
                       : SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2, color: AppColors.accentText)),
                   label: Text(_reading == null ? 'Import file' : 'Reading…', style: TextStyle(color: AppColors.accentText)),
                 ),
-                const Spacer(),
-                Text(length == 0 ? '' : '${_fmt(length)} characters', style: TextStyle(color: AppColors.textMuted, fontSize: 12)),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(length == 0 ? '' : '${_fmt(length)} characters',
+                      textAlign: TextAlign.end, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: AppColors.textMuted, fontSize: 12)),
+                ),
               ]),
               const SizedBox(height: 10),
               Text('How should ARO approach it?', style: TextStyle(fontWeight: FontWeight.w600, color: AppColors.textPrimary)),
@@ -458,6 +461,37 @@ List<(String, int)> wordDiff(String a, String b) {
   for (var i = endX; i < x.length; i++) {
     add(x[i], 0);
   }
+  return _groupChanges(out);
+}
+
+/// Changes separated only by spaces read as one edit: the whole removed phrase, then the whole new one
+/// ("Everyone saves two hours" → "Many people save an hour or more", not word by word interleaved).
+List<(String, int)> _groupChanges(List<(String, int)> ops) {
+  final out = <(String, int)>[];
+  var i = 0;
+  while (i < ops.length) {
+    if (ops[i].$2 == 0) {
+      out.add(ops[i++]);
+      continue;
+    }
+    // A run of changes, allowing unchanged pieces that are only whitespace between them.
+    var end = i;
+    var j = i;
+    while (j < ops.length && (ops[j].$2 != 0 || ops[j].$1.trim().isEmpty)) {
+      if (ops[j].$2 != 0) end = j;
+      j++;
+    }
+    final removed = StringBuffer(), added = StringBuffer();
+    for (var k = i; k <= end; k++) {
+      if (ops[k].$2 <= 0) removed.write(ops[k].$1);
+      if (ops[k].$2 >= 0) added.write(ops[k].$1);
+    }
+    final r = removed.toString().trim(), a = added.toString().trim();
+    if (r.isNotEmpty) out.add((r, -1));
+    if (r.isNotEmpty && a.isNotEmpty) out.add((' ', 0));
+    if (a.isNotEmpty) out.add((a, 1));
+    i = end + 1;
+  }
   return out;
 }
 
@@ -525,22 +559,23 @@ class _SuggestionCard extends ConsumerWidget {
               Icon(decision == 'accepted' ? Icons.check_circle_rounded : Icons.do_not_disturb_on_outlined,
                   size: 16, color: decision == 'accepted' ? AppColors.accentText : AppColors.textMuted),
               const SizedBox(width: 6),
-              Text(decision == 'accepted' ? 'Accepted · now in your text' : 'Rejected · your words kept',
-                  style: TextStyle(color: AppColors.textSecondary, fontSize: 12)),
+              Flexible(
+                child: Text(decision == 'accepted' ? 'Accepted · now in your text' : 'Rejected · your words kept',
+                    style: TextStyle(color: AppColors.textSecondary, fontSize: 12)),
+              ),
             ])
           else if (d == null)
             Text('Open the discussion to accept or reject edits.', style: TextStyle(color: AppColors.textMuted, fontSize: 12))
           else if (!stillThere)
             Text('Your text no longer has these words.', style: TextStyle(color: AppColors.textMuted, fontSize: 12))
           else
-            Row(children: [
+            Wrap(spacing: 8, runSpacing: 6, children: [
               FilledButton.icon(
                 key: ValueKey('accept-${s.key}'),
                 onPressed: () => saveDiscussion(ref, d.accept(s)),
                 icon: const Icon(Icons.check_rounded, size: 18),
                 label: const Text('Accept'),
               ),
-              const SizedBox(width: 8),
               OutlinedButton(
                 key: ValueKey('reject-${s.key}'),
                 onPressed: () => saveDiscussion(ref, d.reject(s)),
