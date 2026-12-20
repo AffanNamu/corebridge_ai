@@ -77,6 +77,7 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('legal-terms')));
     await tester.tap(find.byKey(const ValueKey('legal-privacy')));
     expect([terms, privacy], [1, 1]);
+    expect(find.text('ARO AI is for people 18 and older.'), findsOneWidget);
   });
 
   testWidgets('required terms: no close button, the other choice is "Sign out"', (tester) async {
@@ -93,6 +94,39 @@ void main() {
     expect(find.byTooltip('Close'), findsNothing);
     await tester.tap(find.text('Sign out'));
     expect(closed, 1);
+  });
+
+  testWidgets('ARO AI terms: "I agree" stays off until "I am 18 or older" is ticked', (tester) async {
+    var accepted = 0;
+    await tester.pumpWidget(_host(TermsSheetView(
+      doc: const LegalDoc(id: 'aro-ai-terms', title: 'ARO AI terms of service', version: '2026-12-20', isMarkdown: true, body: 'Adults only'),
+      readOnly: false,
+      canClose: false,
+      declineLabel: 'Sign out',
+      onAccept: () async => accepted++,
+      onClose: () {},
+    )));
+    await tester.pumpAndSettle();
+    expect(find.text('I am 18 or older'), findsOneWidget);
+    final agree = find.byKey(const ValueKey('accept-terms'));
+    expect(tester.widget<FilledButton>(agree).onPressed, isNull);
+    await tester.tap(agree);
+    expect(accepted, 0);
+    await tester.tap(find.byKey(const ValueKey('adult-check')));
+    await tester.pump();
+    expect(tester.widget<FilledButton>(agree).onPressed, isNotNull);
+    await tester.tap(agree);
+    await tester.pumpAndSettle();
+    expect(accepted, 1);
+    // Other documents (ARO 3D) and read-only views don't ask for the age.
+    await tester.pumpWidget(_host(TermsSheetView(
+      doc: const LegalDoc(id: 'aro-ai-terms', title: 'T', version: '2026-12-20', isMarkdown: true, body: 'x', accepted: true),
+      readOnly: true,
+      onAccept: () async {},
+      onClose: () {},
+    )));
+    await tester.pumpAndSettle();
+    expect(find.text('I am 18 or older'), findsNothing);
   });
 
   test('account deletion covers every Firestore collection the rules give users', () {

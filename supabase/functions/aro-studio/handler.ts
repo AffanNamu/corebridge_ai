@@ -35,7 +35,8 @@ import { type Db, dbFromEnv } from '../_shared/db.ts';
 import { keyForRequest } from '../_shared/provider_keys.ts';
 import { isAdmin, refund } from '../_shared/entitlements.ts';
 import type { VerifiedUser } from '../_shared/firebase-auth.ts';
-import { CORS_HEADERS, errorResponse, SSE_DONE, SSE_HEADERS, sseFrame } from '../_shared/http.ts';
+import { CORS_HEADERS, errorResponse, jsonResponse, SSE_DONE, SSE_HEADERS, sseFrame } from '../_shared/http.ts';
+import { serviceTermsNeeded } from '../_shared/terms.ts';
 import { resolveEndpoints } from '../_shared/llm/providers.ts';
 import {
   type AgentMessage, type AssistantTurn, chatWithTools, dropImages, seesImages, type ToolCall, type ToolDefinition, type ToolResult, withoutImages,
@@ -78,6 +79,8 @@ export interface StudioDeps {
   sleep?: (ms: number) => Promise<void>;
   /** DNS lookups for connected tool servers (tests pass a fake). */
   resolveDns?: Resolver;
+  /** Ask for the current ARO AI terms (18 and older) before any use. The entry point turns it on; tests leave it off. */
+  requireTerms?: boolean;
 }
 
 const MAX_STEPS_PER_REQUEST = 25;
@@ -628,6 +631,10 @@ export async function handleRequest(req: Request, deps: StudioDeps): Promise<Res
 
   const env = deps.env ?? ((name: string) => Deno.env.get(name));
   const db = deps.db === undefined ? dbFromEnv(env) : deps.db;
+  if (deps.requireTerms && db) {
+    const needed = await serviceTermsNeeded(db, user.uid);
+    if (needed) return jsonResponse(needed, 403);
+  }
   let limits: GateResult;
   try {
     limits = await gate(db, user.uid, body.provider === 'aro', isAdmin(user.uid, env));

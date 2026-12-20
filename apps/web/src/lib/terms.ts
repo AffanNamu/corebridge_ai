@@ -31,8 +31,12 @@ export async function getTerms(doc: string): Promise<LegalDoc> {
   return body.doc as LegalDoc;
 }
 
-export async function acceptTerms(doc: string, version: string): Promise<void> {
-  await callFn('aro-jobs', 'terms_accept', { doc, version, ...(browserCountry() ? { country: browserCountry() } : {}) });
+/** The terms that confirm the user is 18 or older: ARO AI is for adults only. */
+export const ADULT_DOC = 'aro-ai-terms';
+
+/** Records the acceptance. The ARO AI terms also need `adult`: the user ticked "I am 18 or older". */
+export async function acceptTerms(doc: string, version: string, adult = false): Promise<void> {
+  await callFn('aro-jobs', 'terms_accept', { doc, version, ...(adult ? { adult: true } : {}), ...(browserCountry() ? { country: browserCountry() } : {}) });
 }
 
 /**

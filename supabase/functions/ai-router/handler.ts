@@ -58,6 +58,7 @@ import { requestCountry, territoryProblem } from '../_shared/territory.ts';
 import { type StorageApi, storageFromEnv } from '../_shared/storage.ts';
 import { MAX_PHOTO_BYTES, sniffImage } from '../aro-jobs/model3d_engine.ts';
 import { type Db, dbFromEnv } from '../_shared/db.ts';
+import { serviceTermsNeeded } from '../_shared/terms.ts';
 import {
   LANGUAGE_RULES,
   languageGrounding,
@@ -106,6 +107,8 @@ export interface RouterDeps {
   storage?: StorageApi | null;
   /** DNS for the network guard when reading from connected tools (tests pass a fake). */
   resolveDns?: Resolver;
+  /** Ask for the current ARO AI terms (18 and older) before any use. The entry point turns it on; tests leave it off. */
+  requireTerms?: boolean;
 }
 
 /**
@@ -273,6 +276,12 @@ export async function handleRequest(req: Request, deps: RouterDeps): Promise<Res
     } catch (err) {
       return providerErrorResponse(err);
     }
+  }
+
+  // Chatting is the service itself: ARO AI is for adults who have accepted its terms.
+  if (deps.requireTerms && db) {
+    const needed = await serviceTermsNeeded(db, user.uid);
+    if (needed) return jsonResponse(needed, 403);
   }
 
   const parsed = parseMessages(body.messages);

@@ -26,7 +26,7 @@ export async function callFn<T = any>(fn: 'aro-assets' | 'aro-jobs' | 'aro-knowl
     body: JSON.stringify({ action, ...payload }),
   });
   const body = await res.json().catch(() => ({}));
-  if (res.status === 428 && body.code === 'terms_required') throw new TermsRequiredError(body);
+  if ((res.status === 428 || res.status === 403) && body.code === 'terms_required') throw new TermsRequiredError(body);
   if (!res.ok) throw new ApiError(res.status, body.error ?? `Request failed (${res.status})`, typeof body.code === 'string' ? body.code : undefined);
   return body as T;
 }

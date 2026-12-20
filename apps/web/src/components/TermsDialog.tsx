@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { X } from 'lucide-react';
-import { acceptTerms, getTerms, type LegalDoc, withTerms } from '@/lib/terms';
+import { acceptTerms, ADULT_DOC, getTerms, type LegalDoc, withTerms } from '@/lib/terms';
 
 /** A legal document's text: Markdown for terms, plain text for a licence. */
 export function LegalText({ doc }: { doc: LegalDoc }) {
@@ -23,6 +23,8 @@ export function TermsDialog({ doc, onDone, required = false, declineLabel = 'Not
   const [d, setD] = useState<LegalDoc | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [adult, setAdult] = useState(false);
+  const needsAdult = d?.id === ADULT_DOC && !d.accepted;
 
   useEffect(() => {
     getTerms(doc).then(setD, (e) => setError(e instanceof Error ? e.message : String(e)));
@@ -33,7 +35,7 @@ export function TermsDialog({ doc, onDone, required = false, declineLabel = 'Not
     setBusy(true);
     setError(null);
     try {
-      await acceptTerms(d.id, d.version);
+      await acceptTerms(d.id, d.version, d.id === ADULT_DOC);
       onDone(true);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
@@ -56,10 +58,16 @@ export function TermsDialog({ doc, onDone, required = false, declineLabel = 'Not
           {d?.id === 'aro-3d' && <p className="mt-4 text-sm"><a className="text-accent-text hover:underline" href="/legal/aro-3d#licence" target="_blank" rel="noreferrer">Read the Tencent licence</a></p>}
         </div>
         {error && <p className="mt-2 text-sm text-error">{error}</p>}
+        {needsAdult && (
+          <label className="mt-4 flex cursor-pointer items-start gap-3 text-sm">
+            <input type="checkbox" className="mt-0.5 h-4 w-4 accent-[rgb(var(--aro-accent))]" checked={adult} disabled={busy} onChange={(e) => setAdult(e.target.checked)} data-testid="adult-check" />
+            <span><span className="font-semibold text-text-primary">I am 18 or older</span><span className="block text-text-muted">ARO AI is only for adults.</span></span>
+          </label>
+        )}
         {d && !d.accepted && (
           <div className="mt-4 flex justify-end gap-2">
             <button className="btn-ghost" disabled={busy} onClick={() => onDone(false)}>{declineLabel}</button>
-            <button className="btn-primary" disabled={busy} onClick={agree}>{busy ? 'Saving…' : 'I agree'}</button>
+            <button className="btn-primary" disabled={busy || (needsAdult && !adult)} onClick={agree}>{busy ? 'Saving…' : 'I agree'}</button>
           </div>
         )}
       </div>

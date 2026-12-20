@@ -9,7 +9,7 @@
 > govern these terms (section 13 says only that local consumer law still applies). A lawyer's review is recommended.
 
 <!-- published:start -->
-Version: 2026-12-07
+Version: 2026-12-20
 
 These terms are an agreement between you and **Nassara CoreTech Ventures** (ARO Group), which provides ARO AI: the ARO AI
 app, the website and the ARO models (ARO 1.5, ARO Code, ARO Research, ARO Translate, ARO Video, ARO 3D and the others). By
@@ -18,9 +18,10 @@ with your data.
 
 ## 1. Who can use ARO AI
 
-You must be at least 13 years old, or older if the law where you live sets a higher age for using online services without a
-parent's consent. If you are under 18, a parent or guardian must agree to these terms for you. If you use ARO AI for an
-organisation, you confirm you may accept these terms for it.
+ARO AI is only for adults. You must be **at least 18 years old**, or older if the law where you live sets a higher age of
+adulthood, to create an account or use ARO AI. A parent's or guardian's consent does not change this. When you accept these
+terms you confirm that you meet this age. If we learn that an account belongs to someone under 18, we will close it and
+delete its data. If you use ARO AI for an organisation, you confirm you may accept these terms for it.
 
 ## 2. Your account
 

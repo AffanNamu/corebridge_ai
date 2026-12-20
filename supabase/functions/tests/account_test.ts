@@ -148,7 +148,13 @@ Deno.test({ name: 'the ARO AI terms can be read without signing in and accepted;
   assertEquals(anon.doc.title, 'ARO AI privacy policy');
   assertEquals((await j({ action: 'terms_get', doc: 'aro-ai-terms' })).doc.accepted, false);
   const v = LEGAL_TEXTS['aro-ai-terms'].version;
-  assertEquals((await j({ action: 'terms_accept', doc: 'aro-ai-terms', version: v })).status, 200);
+  // ARO AI is for adults: the "I am 18 or older" box must be ticked.
+  const child = await j({ action: 'terms_accept', doc: 'aro-ai-terms', version: v });
+  assertEquals(child.status, 400);
+  assertEquals(child.code, 'adult_required');
+  assertEquals((await j({ action: 'terms_accept', doc: 'aro-ai-terms', version: v, adult: 'yes' })).status, 400);
+  assertEquals((await j({ action: 'terms_get', doc: 'aro-ai-terms' })).doc.accepted, false);
+  assertEquals((await j({ action: 'terms_accept', doc: 'aro-ai-terms', version: v, adult: true })).status, 200);
   assertEquals((await j({ action: 'terms_get', doc: 'aro-ai-terms' })).doc.accepted, true);
   assertEquals((await j({ action: 'terms_accept', doc: 'aro-privacy', version: LEGAL_TEXTS['aro-privacy'].version })).status, 400);
 } });

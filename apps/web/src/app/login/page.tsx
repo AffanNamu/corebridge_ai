@@ -103,6 +103,7 @@ function Login() {
           {signUp ? 'By creating an account you agree to the' : 'By continuing you agree to the'}{' '}
           <a className="font-semibold text-accent-text hover:underline" href="/legal/terms" target="_blank" rel="noreferrer">Terms of service</a> and the{' '}
           <a className="font-semibold text-accent-text hover:underline" href="/legal/privacy" target="_blank" rel="noreferrer">Privacy policy</a>.
+          <span className="mt-1 block">ARO AI is for people 18 and older.</span>
         </p>
         <div className="mt-6 flex items-center gap-3 text-sm text-text-muted">
           <span className="h-px flex-1 bg-border" />Or continue with<span className="h-px flex-1 bg-border" />

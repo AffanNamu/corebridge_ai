@@ -8,4 +8,4 @@ import { verifyFirebaseToken } from '../_shared/firebase-auth.ts';
 import { handleRequest } from './handler.ts';
 
 const verify = verifyFirebaseOrKey(verifyFirebaseToken, () => dbFromEnv((name) => Deno.env.get(name)));
-Deno.serve((req) => handleRequest(req, { verify }));
+Deno.serve((req) => handleRequest(req, { verify, requireTerms: true }));

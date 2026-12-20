@@ -304,6 +304,7 @@ class LegalLinks extends StatelessWidget {
         l('Terms of service', onTerms, const ValueKey('legal-terms')),
         Text('and the', style: base),
         l('Privacy policy', onPrivacy, const ValueKey('legal-privacy')),
+        SizedBox(width: double.infinity, child: Text('ARO AI is for people 18 and older.', textAlign: TextAlign.center, style: base)),
       ],
     );
   }

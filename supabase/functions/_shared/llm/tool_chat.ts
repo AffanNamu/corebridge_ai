@@ -4,7 +4,7 @@
 
 import { shortError } from '../http.ts';
 import { HUB_PROVIDERS } from './catalog.ts';
-import { type Endpoint, isHubProvider, isRetryableStatus, ProviderError } from './types.ts';
+import { callCost, type Endpoint, isHubProvider, isRetryableStatus, ProviderError } from './types.ts';
 
 export interface ToolDefinition {
   name: string;
@@ -40,8 +40,8 @@ export function seesImages(endpoint: Pick<Endpoint, 'provider' | 'kind' | 'model
   if (endpoint.kind === 'anthropic' || endpoint.provider === 'claude') return true;
   const model = endpoint.model.toLowerCase();
   if (isHubProvider(endpoint.provider)) return HUB_PROVIDERS[endpoint.provider].vision.test(model);
-  // ARO's models served through OpenRouter (aro.ts): only a model ARO set for pictures.
-  if (endpoint.provider === 'aro' && endpoint.servedBy === 'openrouter') return HUB_PROVIDERS.openrouter.vision.test(model);
+  // ARO's models served by ARO's own cloud accounts (aro.ts: OpenRouter, Felo, Bedrock): only a model that reads pictures.
+  if (endpoint.provider === 'aro' && isHubProvider(endpoint.servedBy)) return HUB_PROVIDERS[endpoint.servedBy].vision.test(model);
   switch (endpoint.provider) {
     case 'openai':
       return !/^(gpt-3\.5|o1-mini|o3-mini|davinci|babbage)/.test(model);
@@ -376,7 +376,9 @@ async function openAITurn(
         input: data.usage.prompt_tokens ?? 0,
         output: data.usage.completion_tokens ?? 0,
         cached: data.usage.prompt_tokens_details?.cached_tokens ?? 0,
-        ...(typeof data.usage.cost === 'number' && data.usage.cost >= 0 ? { costUsd: data.usage.cost } : {}),
+        ...((cost) => (cost !== undefined ? { costUsd: cost } : {}))(
+          callCost(endpoint, data.usage.prompt_tokens ?? 0, data.usage.completion_tokens ?? 0, data.usage.cost),
+        ),
       }
       : undefined,
   };

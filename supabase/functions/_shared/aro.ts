@@ -8,7 +8,7 @@
 
 import type { Db } from './db.ts';
 import { type Authorization, authorize, denialMessage, refund } from './entitlements.ts';
-import { HUB_PROVIDERS, openRouterHeaders } from './llm/catalog.ts';
+import { HUB_PROVIDERS, isBedrockRegion, openRouterHeaders } from './llm/catalog.ts';
 import { ARO_SYSTEM_PROMPT } from './llm/providers.ts';
 import { type ChatMessage, type Endpoint, ProviderError, textOf } from './llm/types.ts';
 
@@ -196,72 +196,136 @@ export async function resolveAro(
  * Endpoints to try, in order: the model on its server, then (for text
  * specialists) ARO 1.5 on the same server, then the backup model.
  *
- * ARO's own OpenRouter account (ARO_OPENROUTER_API_KEY, a Supabase secret) can serve ARO's models too: first by
- * default (always on, paid per token, no GPU start-up wait), or after ARO's own server with
- * ARO_OPENROUTER_ORDER=backup. The user's plan, token allowance and the daily budget apply as for any ARO call;
- * OpenRouter's reported cost is what is counted (aro_log_usage, served_by 'openrouter').
+ * ARO's own cloud accounts can serve ARO's models too (Supabase secrets; docs/AI_PROVIDERS.md):
+ *   OpenRouter  ARO_OPENROUTER_API_KEY
+ *   Felo        ARO_FELO_API_KEY
+ *   Bedrock     ARO_BEDROCK_API_KEY (+ ARO_BEDROCK_REGION, default us-east-1)
+ * Each takes ARO_<P>_MODEL, ARO_<P>_VISION_MODEL, ARO_<P>_MODELS (JSON, one model per ARO model) and
+ * ARO_<P>_USD_PER_MTOK_IN / _OUT (price per million tokens, for the cost log when the provider doesn't report one).
+ * ARO_PROVIDER_ORDER says which goes first, e.g. "felo,bedrock,own,openrouter" ("own" = ARO's GPU server); the
+ * default is "openrouter,felo,bedrock,own". The backup model (ARO_FALLBACK_*) is always last. The user's plan,
+ * token allowance and the daily budget apply as for any ARO call (aro_log_usage, served_by = the provider).
  */
 export const ARO_REPETITION_PENALTY = 1.1;
 
-/** OpenRouter model for ARO's text models when ARO_OPENROUTER_MODEL isn't set. Reads pictures too. */
-export const ARO_OPENROUTER_DEFAULT_MODEL = 'qwen/qwen3.8-flash';
+export type AroCloudId = 'openrouter' | 'felo' | 'bedrock';
+export const ARO_CLOUD_IDS: readonly AroCloudId[] = ['openrouter', 'felo', 'bedrock'];
+
+/** Default model per cloud, and its price (US$ per million tokens) for the cost log. */
+export const ARO_CLOUD_DEFAULTS: Record<AroCloudId, { model: string; price: { input: number; output: number } }> = {
+  // Reads pictures too. OpenRouter reports the exact cost of every call, so its price is only a fallback.
+  openrouter: { model: 'qwen/qwen3.8-flash', price: { input: 0.15, output: 0.47 } },
+  felo: { model: 'qwen3.8-flash', price: { input: 0.15, output: 0.47 } },
+  // Text only: set ARO_BEDROCK_VISION_MODEL for pictures.
+  bedrock: { model: 'openai.gpt-oss-120b', price: { input: 0.15, output: 0.6 } },
+};
+
+/** OpenRouter model for ARO's text models when ARO_OPENROUTER_MODEL isn't set. */
+export const ARO_OPENROUTER_DEFAULT_MODEL = ARO_CLOUD_DEFAULTS.openrouter.model;
+
+function priceFrom(env: Env, P: string, model: string, cloud: AroCloudId): { input: number; output: number } | undefined {
+  const num = (name: string) => {
+    const v = Number(env(name)?.trim());
+    return env(name)?.trim() && Number.isFinite(v) && v >= 0 ? v : undefined;
+  };
+  const input = num(`ARO_${P}_USD_PER_MTOK_IN`);
+  const output = num(`ARO_${P}_USD_PER_MTOK_OUT`);
+  if (input !== undefined && output !== undefined) return { input, output };
+  // Only the default model's price is known; otherwise the cost log uses the backup model's prices.
+  return model === ARO_CLOUD_DEFAULTS[cloud].model ? ARO_CLOUD_DEFAULTS[cloud].price : undefined;
+}
+
+/** ARO's own account at one cloud, for one ARO model, or null when it isn't set up. */
+export function aroCloud(cloud: AroCloudId, kind: string, servedName: string, env: Env): Endpoint | null {
+  const P = cloud.toUpperCase();
+  const key = cleanKey(env(`ARO_${P}_API_KEY`));
+  if (!key) return null;
+  const vision = HUB_PROVIDERS[cloud].vision;
+  const text = env(`ARO_${P}_MODEL`)?.trim() || ARO_CLOUD_DEFAULTS[cloud].model;
+  let model = text;
+  if (kind === 'vision') {
+    model = env(`ARO_${P}_VISION_MODEL`)?.trim() || (vision.test(text) ? text : '');
+    if (!model) return null;
+  } else {
+    try {
+      const map = JSON.parse(env(`ARO_${P}_MODELS`) || '{}');
+      if (typeof map?.[servedName] === 'string' && map[servedName].trim()) model = map[servedName].trim();
+    } catch {
+      console.warn(`ARO_${P}_MODELS is not JSON; using ARO_${P}_MODEL for every ARO model.`);
+    }
+  }
+  let baseUrl = HUB_PROVIDERS[cloud].baseUrl();
+  if (cloud === 'bedrock') {
+    const region = env('ARO_BEDROCK_REGION')?.trim() || 'us-east-1';
+    if (!isBedrockRegion(region)) {
+      console.warn('ARO_BEDROCK_REGION is not an AWS region; Amazon Bedrock is not used.');
+      return null;
+    }
+    baseUrl = HUB_PROVIDERS.bedrock.baseUrl(region);
+  }
+  const price = priceFrom(env, P, model, cloud);
+  return {
+    provider: 'aro', kind: 'openai', baseUrl, apiKey: key, model, servedBy: cloud,
+    ...(price ? { priceUsdPerMTok: price } : {}),
+    ...(cloud === 'openrouter'
+      ? {
+        headers: openRouterHeaders(env),
+        // Privacy policy promise: only hosts that don't collect data (OpenRouter provider routing,
+        // data_collection "deny"). ARO_OPENROUTER_ZDR=true also asks for Zero Data Retention endpoints only.
+        extraBody: { provider: { data_collection: 'deny', ...(env('ARO_OPENROUTER_ZDR')?.trim() === 'true' ? { zdr: true } : {}) } },
+      }
+      : {}),
+  };
+}
 
 /** ARO's own OpenRouter endpoint for one ARO model, or null when it isn't set up. */
 export function aroOpenRouter(kind: string, servedName: string, env: Env): Endpoint | null {
-  const key = cleanKey(env('ARO_OPENROUTER_API_KEY'));
-  if (!key) return null;
-  const text = env('ARO_OPENROUTER_MODEL')?.trim() || ARO_OPENROUTER_DEFAULT_MODEL;
-  let model = text;
-  if (kind === 'vision') {
-    model = env('ARO_OPENROUTER_VISION_MODEL')?.trim() || (HUB_PROVIDERS.openrouter.vision.test(text) ? text : '');
-    if (!model) return null;
-  } else {
-    // ARO_OPENROUTER_MODELS: {"aro-code": "<openrouter model>", ...} for a different model per ARO model.
-    try {
-      const map = JSON.parse(env('ARO_OPENROUTER_MODELS') || '{}');
-      if (typeof map?.[servedName] === 'string' && map[servedName].trim()) model = map[servedName].trim();
-    } catch {
-      console.warn('ARO_OPENROUTER_MODELS is not JSON; using ARO_OPENROUTER_MODEL for every ARO model.');
-    }
-  }
-  return {
-    provider: 'aro', kind: 'openai', baseUrl: HUB_PROVIDERS.openrouter.baseUrl(), apiKey: key, model,
-    servedBy: 'openrouter', headers: openRouterHeaders(env),
-    // Privacy policy promise: only hosts that don't store prompts or train on them (OpenRouter provider routing,
-    // data_collection "deny"). ARO_OPENROUTER_ZDR=true also asks for Zero Data Retention endpoints only.
-    extraBody: { provider: { data_collection: 'deny', ...(env('ARO_OPENROUTER_ZDR')?.trim() === 'true' ? { zdr: true } : {}) } },
-  };
+  return aroCloud('openrouter', kind, servedName, env);
+}
+
+/** "openrouter,felo,bedrock,own" by default; unknown names are skipped, missing ones are added at the end. */
+export function aroProviderOrder(env: Env): Array<AroCloudId | 'own'> {
+  const all: Array<AroCloudId | 'own'> = [...ARO_CLOUD_IDS, 'own'];
+  const asked = (env('ARO_PROVIDER_ORDER') ?? '').toLowerCase().split(',').map((s) => s.trim())
+    .filter((s): s is AroCloudId | 'own' => (all as string[]).includes(s));
+  // Before ARO_PROVIDER_ORDER: ARO_OPENROUTER_ORDER=backup meant ARO's own server first.
+  const legacyBackup = !asked.length && (env('ARO_OPENROUTER_ORDER') ?? '').trim().toLowerCase() === 'backup';
+  const order = asked.length ? [...new Set(asked)] : legacyBackup ? ['own' as const, ...ARO_CLOUD_IDS] : [];
+  for (const id of all) if (!order.includes(id)) order.push(id);
+  return order;
 }
 
 export function aroEndpoints(kind: string, servedName: string, env: Env): Endpoint[] {
   const endpoints: Endpoint[] = [];
   const key = cleanKey(env('ARO_MODEL_API_KEY')) || 'aro-no-key';
   const strip = (url: string) => url.replace(/\/+$/, '');
-  const openRouter = aroOpenRouter(kind, servedName, env);
-  const openRouterFirst = openRouter && (env('ARO_OPENROUTER_ORDER') ?? '').trim().toLowerCase() !== 'backup';
-  if (openRouter && openRouterFirst) endpoints.push(openRouter);
 
-  if (kind === 'vision') {
-    const url = env('ARO_VISION_BASE_URL')?.trim();
-    if (url) {
-      endpoints.push({
-        provider: 'aro', kind: 'openai', baseUrl: strip(url), apiKey: cleanKey(env('ARO_VISION_API_KEY')) || key,
-        model: servedName, servedBy: 'aro',
-      });
+  const own = (): Endpoint[] => {
+    if (kind === 'vision') {
+      const url = env('ARO_VISION_BASE_URL')?.trim();
+      return url
+        ? [{ provider: 'aro', kind: 'openai', baseUrl: strip(url), apiKey: cleanKey(env('ARO_VISION_API_KEY')) || key, model: servedName, servedBy: 'aro' }]
+        : [];
     }
-    if (openRouter && !openRouterFirst) endpoints.push(openRouter);
-  } else {
     const url = env('ARO_MODEL_BASE_URL')?.trim();
-    if (url) {
-      // A mild repetition penalty (vLLM sampling option): the small model can otherwise
-      // loop on a word when it writes in a language it barely knows.
-      const extraBody = { repetition_penalty: ARO_REPETITION_PENALTY };
-      endpoints.push({ provider: 'aro', kind: 'openai', baseUrl: strip(url), apiKey: key, model: servedName, servedBy: 'aro', extraBody });
-      if (servedName !== 'aro-1.5') {
-        endpoints.push({ provider: 'aro', kind: 'openai', baseUrl: strip(url), apiKey: key, model: 'aro-1.5', servedBy: 'aro', extraBody });
-      }
+    if (!url) return [];
+    // A mild repetition penalty (vLLM sampling option): the small model can otherwise
+    // loop on a word when it writes in a language it barely knows.
+    const extraBody = { repetition_penalty: ARO_REPETITION_PENALTY };
+    const out: Endpoint[] = [{ provider: 'aro', kind: 'openai', baseUrl: strip(url), apiKey: key, model: servedName, servedBy: 'aro', extraBody }];
+    if (servedName !== 'aro-1.5') out.push({ provider: 'aro', kind: 'openai', baseUrl: strip(url), apiKey: key, model: 'aro-1.5', servedBy: 'aro', extraBody });
+    return out;
+  };
+
+  for (const id of aroProviderOrder(env)) {
+    if (id === 'own') endpoints.push(...own());
+    else {
+      const cloud = aroCloud(id, kind, servedName, env);
+      if (cloud) endpoints.push(cloud);
     }
-    if (openRouter && !openRouterFirst) endpoints.push(openRouter);
+  }
+
+  if (kind !== 'vision') {
     const fallbackUrl = env('ARO_FALLBACK_BASE_URL')?.trim();
     const fallbackModel = env('ARO_FALLBACK_MODEL')?.trim();
     if (fallbackUrl && fallbackModel) {

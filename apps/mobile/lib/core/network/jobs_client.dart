@@ -35,7 +35,7 @@ class JobsClient {
       } catch (_) {
         decoded = {};
       }
-      if (response.statusCode == 428 && decoded['code'] == 'terms_required') throw TermsRequiredException.fromMap(decoded);
+      if ((response.statusCode == 428 || response.statusCode == 403) && decoded['code'] == 'terms_required') throw TermsRequiredException.fromMap(decoded);
       if (response.statusCode != 200) {
         throw HttpException(decoded['error'] as String? ?? 'Request failed (${response.statusCode})');
       }
@@ -48,9 +48,14 @@ class JobsClient {
   /// A legal document from docs/legal/ ('aro-3d', 'aro-ai-terms', 'aro-privacy'): {id, title, version, format: markdown|text, body, accepted?}.
   Future<LegalDoc> getTerms(String doc) async => LegalDoc.fromMap(Map<String, dynamic>.from((await call('terms_get', {'doc': doc}))['doc'] as Map));
 
-  /// Records that the user accepted [version] of [doc]. Throws when the terms changed in the meantime.
-  Future<void> acceptTerms(String doc, String version) async =>
-      call('terms_accept', {'doc': doc, 'version': version, if (deviceCountry() != null) 'country': deviceCountry()});
+  /// Records that the user accepted [version] of [doc]. Throws when the terms changed in the meantime. The ARO AI terms also
+  /// need [adult]: the user confirmed they are 18 or older.
+  Future<void> acceptTerms(String doc, String version, {bool adult = false}) async => call('terms_accept', {
+        'doc': doc,
+        'version': version,
+        if (adult) 'adult': true,
+        if (deviceCountry() != null) 'country': deviceCountry(),
+      });
 
   static AroPlan _plan(Map<String, dynamic> out) => AroPlan.fromMap(Map<String, dynamic>.from(out['plan'] as Map));
 

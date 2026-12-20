@@ -38,3 +38,34 @@ export async function termsNeeded(db: Db, uid: string, engines: string[]): Promi
   }
   return null;
 }
+
+/** The ARO AI terms (18 and older only). Everyone must accept the current version before using the service. */
+export const SERVICE_TERMS: LegalDocId = 'aro-ai-terms';
+
+const acceptedCache = new Map<string, number>();
+const CACHE_MS = 10 * 60_000;
+
+/**
+ * Null when the user has accepted the current ARO AI terms (which confirm they are 18 or older), else a 403 body.
+ * Positive answers are kept for ten minutes per worker. A database error lets the request through, so an outage of the
+ * terms table does not stop every chat; the app and web also ask before use.
+ */
+export async function serviceTermsNeeded(db: Db, uid: string): Promise<TermsNeeded | null> {
+  const { version, title } = LEGAL_TEXTS[SERVICE_TERMS];
+  const key = `${uid}|${version}`;
+  const at = acceptedCache.get(key);
+  if (at && Date.now() - at < CACHE_MS) return null;
+  let ok: boolean;
+  try {
+    ok = (await db.rpc<boolean>('aro_terms_accepted', { p_user: uid, p_doc: SERVICE_TERMS, p_version: version })) === true;
+  } catch (e) {
+    console.error('terms check failed:', e instanceof Error ? e.message : e);
+    return null;
+  }
+  if (!ok) {
+    return { error: `ARO AI is for people 18 and older. Please read and accept the ${title} first.`, code: 'terms_required', doc: SERVICE_TERMS, version, title };
+  }
+  if (acceptedCache.size > 5000) acceptedCache.clear();
+  acceptedCache.set(key, Date.now());
+  return null;
+}

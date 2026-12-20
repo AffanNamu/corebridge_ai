@@ -62,38 +62,56 @@ Not added yet, because a key can't be checked without spending money: NVIDIA (`i
 and SiliconFlow answer `/models` without a key and have no free key check. MiniMax and Cohere's compatibility API were
 not confirmed to list models.
 
-## 2. ARO's own OpenRouter account
+## 2. ARO's own cloud accounts: OpenRouter, Felo and Amazon Bedrock
 
-With an OpenRouter key set as a Supabase secret, ARO's models can be answered through OpenRouter instead of (or as a
-backup to) ARO's own GPU server. Users still see "ARO 1.5"; plans, token allowances, rate limits and the daily budget work
-as for any ARO call.
+ARO's own models (ARO 1.5, ARO Code and the others) can be answered through ARO's own accounts at **OpenRouter**, **Felo**
+and **Amazon Bedrock**, as well as ARO's own GPU server. Each account is turned on by a Supabase secret holding its key.
+Users still see "ARO 1.5"; plans, token allowances, rate limits and the daily budget work as for any ARO call. This is
+separate from section 1: there a user brings their own key and pays the provider; here ARO pays.
 
-**Setup (the owner does this; never paste the key in chat):**
+**Setup (the owner does this; never paste a key in chat):**
 
-1. Migration `supabase/migrations/20270111000000_aro_more_providers.sql` (applied 2026-12-20). It lets the keys table hold the new
-   providers and makes the cost log use OpenRouter's own price. Without it, ARO-on-OpenRouter calls are logged at $0
-   and new provider keys can't be saved.
-2. On openrouter.ai, make a key for ARO **with a credit limit** (for example the daily budget × 30).
-3. Supabase → Edge Functions → Secrets: set `ARO_OPENROUTER_API_KEY`.
-4. Optional secrets:
+1. Migrations `20270111000000_aro_more_providers.sql` (applied 2026-12-20) and
+   `20270112000000_aro_cloud_providers.sql` (**not applied yet**). The second makes the cost log record the price of
+   ARO calls served by Felo and Bedrock. Until it is applied, those calls are logged at $0 and the daily budget can't see
+   them, so set the Felo and Bedrock keys only after it is applied.
+2. Make each key **with a spending limit** where the provider offers one (for example the daily budget × 30).
+3. Supabase → Edge Functions → Secrets, one secret per account you want to use:
+
+| Account | Key secret | Where to make the key | Default model |
+|---|---|---|---|
+| OpenRouter | `ARO_OPENROUTER_API_KEY` | openrouter.ai → Keys | `qwen/qwen3.8-flash` (reads pictures) |
+| Felo | `ARO_FELO_API_KEY` | openapi.felo.ai → Console → API keys | `qwen3.8-flash` (reads pictures) |
+| Amazon Bedrock | `ARO_BEDROCK_API_KEY` | AWS console → Amazon Bedrock → API keys | `openai.gpt-oss-120b` (text only) |
+
+4. Optional secrets. `<P>` is `OPENROUTER`, `FELO` or `BEDROCK`:
 
 | Secret | Default | Effect |
 |---|---|---|
-| `ARO_OPENROUTER_MODEL` | `qwen/qwen3.8-flash` | The OpenRouter model for ARO's text models |
-| `ARO_OPENROUTER_VISION_MODEL` | the text model, if it reads pictures | The model for messages with pictures |
-| `ARO_OPENROUTER_MODELS` | none | JSON, a model per ARO model, e.g. `{"aro-code":"<model id>"}` |
-| `ARO_OPENROUTER_ORDER` | first | `backup`: use ARO's own server first, OpenRouter only if it fails |
+| `ARO_<P>_MODEL` | the default model above | The model for ARO's text models |
+| `ARO_<P>_VISION_MODEL` | the text model, if it reads pictures | The model for messages with pictures |
+| `ARO_<P>_MODELS` | none | JSON, a model per ARO model, e.g. `{"aro-code":"<model id>"}` |
+| `ARO_<P>_USD_PER_MTOK_IN`, `ARO_<P>_USD_PER_MTOK_OUT` | the default model's price | USD per million tokens, for the cost log when the provider doesn't report a price. Set them whenever you change `ARO_<P>_MODEL`. |
+| `ARO_BEDROCK_REGION` | `us-east-1` | The AWS region of the Bedrock key. An invalid region turns Bedrock off. |
+| `ARO_PROVIDER_ORDER` | `openrouter,felo,bedrock,own` | Which to try first. `own` is ARO's own GPU server. Unknown names are skipped; missing ones are tried last. If one fails, ARO tries the next. |
 | `ARO_SITE_URL` | none | An `https://` site address sent to OpenRouter as `HTTP-Referer` |
-| `ARO_OPENROUTER_ZDR` | off | `true`: Zero Data Retention endpoints only |
+| `ARO_OPENROUTER_ZDR` | off | `true`: OpenRouter's Zero Data Retention endpoints only |
 
-Every request also sends `X-OpenRouter-Title: ARO AI` and `provider: {"data_collection": "deny"}`, so OpenRouter uses
-only hosts that don't collect the data (the privacy policy, section 3, promises this). Set `ARO_OPENROUTER_ZDR=true` to
-also ask for Zero Data Retention endpoints only. Both can make some models unavailable; ARO then falls back to the next
-endpoint. A user's own OpenRouter key is not changed: that user's own OpenRouter privacy settings apply.
+The older `ARO_OPENROUTER_ORDER=backup` still works when `ARO_PROVIDER_ORDER` is not set: it puts ARO's own server first.
 
-**Cost:** OpenRouter puts the price of each answer in `usage.cost`. The cost log records it (`served_by =
-'openrouter'`), so the daily budget and its alerts see the real spend. `qwen/qwen3.8-flash` was $0.15 per million input
-tokens and $0.47 per million output tokens on 2026-12-20. Check the current price on OpenRouter before relying on it.
+**Privacy.** Every OpenRouter request sends `X-OpenRouter-Title: ARO AI` and `provider: {"data_collection": "deny"}`, so
+OpenRouter uses only hosts that don't collect the data (the privacy policy, section 3, says so). Set
+`ARO_OPENROUTER_ZDR=true` to also ask for Zero Data Retention endpoints only. Both can make some models unavailable; ARO
+then falls back to the next endpoint. Amazon Bedrock, by AWS's documentation, doesn't store prompts or answers and doesn't
+use them to train models. Felo passes each request to a host that serves the model (for example Bedrock, Together or
+Alibaba) and its API terms make no promises about training or sharing, so the privacy policy names Felo as such. A user's
+own keys are not changed by any of this: that provider's own settings apply.
 
-Code: `aroOpenRouter` and `aroEndpoints` in `supabase/functions/_shared/aro.ts`. Tests:
-`supabase/functions/tests/more_providers_test.ts`.
+**Cost.** OpenRouter puts the price of each answer in `usage.cost` and the cost log records it. For Felo and Bedrock the
+cost is tokens × the price above (`ARO_<P>_USD_PER_MTOK_IN/_OUT`), recorded with `served_by = 'felo'` or `'bedrock'`, so
+the daily budget and its alerts see the spend. Prices on 2026-12-20, per million tokens in / out: `qwen/qwen3.8-flash` on
+OpenRouter $0.15 / $0.47, `qwen3.8-flash` on Felo $0.15 / $0.47, `openai.gpt-oss-120b` on Bedrock $0.15 / $0.60 (Felo's
+listing of Bedrock's price). Check the current prices before relying on them.
+
+Code: `aroCloud`, `aroProviderOrder` and `aroEndpoints` in `supabase/functions/_shared/aro.ts`; `callCost` in
+`_shared/llm/types.ts`. Tests: `supabase/functions/tests/more_providers_test.ts`.

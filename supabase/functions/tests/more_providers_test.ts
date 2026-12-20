@@ -5,7 +5,7 @@
 import { assert, assertEquals, assertStringIncludes } from 'jsr:@std/assert@1';
 import { handleRequest as keys } from '../aro-keys/handler.ts';
 import { handleRequest as router } from '../ai-router/handler.ts';
-import { aroEndpoints, aroOpenRouter, ARO_OPENROUTER_DEFAULT_MODEL } from '../_shared/aro.ts';
+import { ARO_CLOUD_DEFAULTS, aroCloud, aroEndpoints, aroOpenRouter, ARO_OPENROUTER_DEFAULT_MODEL, aroProviderOrder } from '../_shared/aro.ts';
 import { logUsage } from '../_shared/cost.ts';
 import { bedrockCredential, chatModelsFrom, HUB_PROVIDERS, hubCatalogue, isBedrockRegion, rankHub } from '../_shared/llm/catalog.ts';
 import { streamChat } from '../_shared/llm/chat_stream.ts';
@@ -306,3 +306,70 @@ Deno.test({ name: 'ARO on OpenRouter counts towards the daily budget; your own O
   assertEquals(estimated!.cost_usd, 2);
   assertEquals(Number(estimated!.spent_today_usd), 2.0123);
 }});
+
+Deno.test('ARO on its own Felo and Amazon Bedrock accounts: order, region, models, pictures, prices', () => {
+  const own = { ARO_MODEL_BASE_URL: 'https://api.runpod.ai/v2/aro/openai/v1', ARO_MODEL_API_KEY: 'rk' };
+  const all = { ...own, ARO_OPENROUTER_API_KEY: 'or', ARO_FELO_API_KEY: ' Bearer felo-key ', ARO_BEDROCK_API_KEY: 'br-key' };
+  // Default: the three clouds in this order, then ARO's own server.
+  assertEquals(aroEndpoints('text', 'aro-1.5', env(all)).map((e) => e.servedBy), ['openrouter', 'felo', 'bedrock', 'aro']);
+  assertEquals(aroProviderOrder(env({})), ['openrouter', 'felo', 'bedrock', 'own']);
+  // The owner chooses: Felo first, then Bedrock, ARO's server, OpenRouter last; unknown names are skipped.
+  const chosen = env({ ...all, ARO_PROVIDER_ORDER: 'felo, bedrock, own, nope', ARO_FALLBACK_BASE_URL: 'https://f.example/v1', ARO_FALLBACK_MODEL: 'f' });
+  assertEquals(aroEndpoints('text', 'aro-1.5', chosen).map((e) => e.servedBy), ['felo', 'bedrock', 'aro', 'openrouter', 'fallback']);
+  // Only clouds with a key take part.
+  assertEquals(aroEndpoints('text', 'aro-1.5', env({ ARO_FELO_API_KEY: 'k' })).map((e) => e.servedBy), ['felo']);
+
+  const felo = aroCloud('felo', 'text', 'aro-1.5', env(all))!;
+  assertEquals([felo.provider, felo.baseUrl, felo.apiKey, felo.model], ['aro', 'https://openapi.felo.ai/api/v1', 'felo-key', 'qwen3.8-flash']);
+  assertEquals(felo.priceUsdPerMTok, ARO_CLOUD_DEFAULTS.felo.price);
+  assertEquals(felo.headers, undefined, 'OpenRouter headers only for OpenRouter');
+  assertEquals(felo.extraBody, undefined);
+
+  const bedrock = aroCloud('bedrock', 'text', 'aro-code', env({ ...all, ARO_BEDROCK_REGION: 'eu-central-1' }))!;
+  assertEquals([bedrock.baseUrl, bedrock.model], ['https://bedrock-mantle.eu-central-1.api.aws/v1', 'openai.gpt-oss-120b']);
+  assertEquals(aroCloud('bedrock', 'text', 'aro-1.5', env({ ARO_BEDROCK_API_KEY: 'k', ARO_BEDROCK_REGION: 'evil.com/x' })), null);
+  assertEquals(aroCloud('bedrock', 'text', 'aro-1.5', env({ ARO_BEDROCK_API_KEY: 'k' }))!.baseUrl, 'https://bedrock-mantle.us-east-1.api.aws/v1');
+
+  // Per-model choice; the default model's price is known, another model needs its price set.
+  const mapped = aroCloud('felo', 'text', 'aro-code', env({ ...all, ARO_FELO_MODELS: '{"aro-code":"deepseek-v4.1-flash"}' }))!;
+  assertEquals([mapped.model, mapped.priceUsdPerMTok], ['deepseek-v4.1-flash', undefined]);
+  const priced = aroCloud('felo', 'text', 'aro-code', env({ ...all, ARO_FELO_MODEL: 'glm-5.3-flash', ARO_FELO_USD_PER_MTOK_IN: '0.15', ARO_FELO_USD_PER_MTOK_OUT: '0.5' }))!;
+  assertEquals(priced.priceUsdPerMTok, { input: 0.15, output: 0.5 });
+
+  // Pictures: Felo's default reads them; Bedrock's default doesn't, so it sits out unless a vision model is set.
+  const vision = aroEndpoints('vision', 'aro-vision', env(all));
+  assertEquals(vision.map((e) => e.servedBy), ['openrouter', 'felo']);
+  assert(seesImages(vision[1]!));
+  const bedrockVision = aroEndpoints('vision', 'aro-vision', env({ ARO_BEDROCK_API_KEY: 'k', ARO_BEDROCK_VISION_MODEL: 'qwen.qwen4-vl' }));
+  assertEquals(bedrockVision.map((e) => [e.servedBy, e.model]), [['bedrock', 'qwen.qwen4-vl']]);
+  assert(!seesImages(aroCloud('bedrock', 'text', 'aro-1.5', env({ ARO_BEDROCK_API_KEY: 'k' }))!));
+});
+
+Deno.test('ARO on Felo: no vLLM template fields; the cost is priced from tokens when Felo reports none', async () => {
+  const seen: any[] = [];
+  const fetchImpl = (async (_url: string | URL | Request, init?: RequestInit) => {
+    seen.push(JSON.parse(String(init?.body)));
+    const sse = 'data: {"choices":[{"delta":{"content":"hi"}}]}\n\n' +
+      'data: {"choices":[{"delta":{},"finish_reason":"stop"}],"usage":{"prompt_tokens":1000000,"completion_tokens":1000000}}\n\ndata: [DONE]\n\n';
+    return new Response(sse, { headers: { 'content-type': 'text/event-stream' } });
+  }) as typeof fetch;
+  const felo = aroCloud('felo', 'text', 'aro-1.5', env({ ARO_FELO_API_KEY: 'k' }))!;
+  const events = [];
+  for await (const e of streamChat(felo, [{ role: 'user', content: 'hi' }], { thinking: true, fetchImpl })) events.push(e);
+  const usage = events.find((e) => e.type === 'usage') as any;
+  assertEquals(Math.round(usage.costUsd * 100) / 100, 0.62, '$0.15 in + $0.47 out per million');
+  assertEquals(seen[0].chat_template_kwargs, undefined);
+  assertEquals(seen[0].provider, undefined);
+});
+
+Deno.test({ name: 'ARO on Felo or Bedrock counts towards the daily budget', ...opts, fn: async () => {
+  const db = await testDb();
+  const base = { userId: 'u1', surface: 'chat' as const, provider: 'aro' as const, aroModel: 'aro-1.5', latencyMs: 900 };
+  const felo = await logUsage(db, { ...base, traceId: crypto.randomUUID(), model: 'qwen3.8-flash', servedBy: 'felo', usage: { input: 1000, output: 500, costUsd: 0.25 } }, env());
+  assertEquals(felo!.cost_usd, 0.25);
+  await db.sql('update aro_cost_settings set fallback_usd_per_mtok_in = 1, fallback_usd_per_mtok_out = 2');
+  const bedrock = await logUsage(db, { ...base, traceId: crypto.randomUUID(), model: 'other', servedBy: 'bedrock', usage: { input: 1_000_000, output: 500_000 } }, env());
+  assertEquals(bedrock!.cost_usd, 2, 'no price known: the backup prices');
+  assertEquals(Number(bedrock!.spent_today_usd), 2.25);
+}});
+

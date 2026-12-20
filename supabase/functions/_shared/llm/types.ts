@@ -64,6 +64,15 @@ export interface Endpoint {
   extraBody?: Record<string, unknown>;
   /** Extra request headers (e.g. OpenRouter's optional app attribution). Never a key: that is apiKey. */
   headers?: Record<string, string>;
+  /** US$ per million tokens, to price a call the provider doesn't price itself (ARO's own cloud accounts). */
+  priceUsdPerMTok?: { input: number; output: number };
+}
+
+/** What a call cost: the provider's own figure (OpenRouter's usage.cost), else tokens × the endpoint's price. */
+export function callCost(endpoint: Pick<Endpoint, 'priceUsdPerMTok'>, input: number, output: number, reported: unknown): number | undefined {
+  if (typeof reported === 'number' && Number.isFinite(reported) && reported >= 0) return reported;
+  const p = endpoint.priceUsdPerMTok;
+  return p ? (input * p.input + output * p.output) / 1e6 : undefined;
 }
 
 export type StreamEvent =

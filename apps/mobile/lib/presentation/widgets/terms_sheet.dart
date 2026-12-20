@@ -52,7 +52,7 @@ Future<bool> showTermsSheet(BuildContext context, WidgetRef ref, String doc,
             readOnly: readOnly || d.accepted == true,
             onOpenLicence: () => showTermsSheet(context, ref, 'tencent-flashvdm-license', readOnly: true),
             onAccept: () async {
-              await jobs.acceptTerms(d.id, d.version);
+              await jobs.acceptTerms(d.id, d.version, adult: d.id == adultDoc);
               if (sheetContext.mounted) Navigator.of(sheetContext).pop(true);
             },
             onClose: () => Navigator.of(sheetContext).pop(d.accepted == true),
@@ -65,6 +65,9 @@ Future<bool> showTermsSheet(BuildContext context, WidgetRef ref, String doc,
   );
   return result == true;
 }
+
+/// The terms that confirm the user is 18 or older: ARO AI is for adults only.
+const adultDoc = 'aro-ai-terms';
 
 /// The document itself (no network), so it can be tested.
 class TermsSheetView extends StatefulWidget {
@@ -92,7 +95,10 @@ class TermsSheetView extends StatefulWidget {
 
 class _TermsSheetViewState extends State<TermsSheetView> {
   bool _busy = false;
+  bool _adult = false;
   String? _error;
+
+  bool get _needsAdult => widget.doc.id == adultDoc && !widget.readOnly;
 
   Future<void> _accept() async {
     setState(() {
@@ -167,6 +173,20 @@ class _TermsSheetViewState extends State<TermsSheetView> {
             padding: const EdgeInsets.symmetric(horizontal: 20),
             child: Text(_error!, style: TextStyle(color: AppColors.error, fontSize: 13)),
           ),
+        if (_needsAdult)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(8, 4, 20, 0),
+            child: CheckboxListTile(
+              key: const ValueKey('adult-check'),
+              value: _adult,
+              onChanged: _busy ? null : (v) => setState(() => _adult = v == true),
+              controlAffinity: ListTileControlAffinity.leading,
+              contentPadding: EdgeInsets.zero,
+              dense: true,
+              title: Text('I am 18 or older', style: TextStyle(color: AppColors.textPrimary, fontSize: 14, fontWeight: FontWeight.w600)),
+              subtitle: Text('ARO AI is only for adults.', style: TextStyle(color: AppColors.textMuted, fontSize: 12)),
+            ),
+          ),
         if (!widget.readOnly)
           Padding(
             padding: const EdgeInsets.fromLTRB(20, 8, 20, 16),
@@ -176,7 +196,7 @@ class _TermsSheetViewState extends State<TermsSheetView> {
               Expanded(
                 child: FilledButton(
                   key: const ValueKey('accept-terms'),
-                  onPressed: _busy ? null : _accept,
+                  onPressed: _busy || (_needsAdult && !_adult) ? null : _accept,
                   child: _busy
                       ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
                       : const Text('I agree'),

@@ -20,7 +20,7 @@
 //   refresh_derived { asset_id }               → { plan }     (re-make what was made from an asset, with its current version)
 //   video_remake  { asset_id, aspect }         → { plan }     (the same ARO video in another shape: 16:9, 9:16 or 1:1)
 //   terms_get     { doc }                      → { doc: { id, title, version, format, body, accepted? } }  (no sign-in needed)
-//   terms_accept  { doc, version }             → { accepted: { doc, version, accepted_at } }
+//   terms_accept  { doc, version, adult? }     → { accepted: { doc, version, accepted_at } }  (aro-ai-terms needs adult: true)
 //
 // A GPU service that cannot run (paused, or the RunPod balance under its floor) answers 503 { error, code: "service_paused",
 // retry_after_s } before anything is charged (_shared/gpu_status.ts).
@@ -53,12 +53,14 @@ import { remakeJob } from './video_engine.ts';
 import { model3dFromEnv } from './model3d_engine.ts';
 import { imageFromEnv } from './image_engine.ts';
 import { requestCountry, territoryProblem } from '../_shared/territory.ts';
-import { ACCEPTABLE, legalDoc, termsNeeded } from '../_shared/terms.ts';
+import { ACCEPTABLE, legalDoc, serviceTermsNeeded, termsNeeded } from '../_shared/terms.ts';
 import { pauseService, serviceProblem } from '../_shared/gpu_status.ts';
 import { sandboxConfigured } from '../_shared/sandbox.ts';
 import { storageFromEnv } from '../_shared/storage.ts';
 import { releaseKit, validateReleaseKit } from '../_shared/kits.ts';
 import { clipsEnabled, clipsPlan } from '../_shared/clips.ts';
+
+const WORK_ACTIONS = new Set(['plan_approve', 'job_submit', 'job_reply', 'kit_submit', 'refresh_derived', 'video_remake']);
 
 export interface JobsDeps {
   verify: (req: Request) => Promise<VerifiedUser | null>;
@@ -80,6 +82,8 @@ export interface JobsDeps {
   resolveDns?: import('../_shared/connect/net.ts').Resolver;
   /** When this worker started: the runtime stops a worker this long after it boots, whatever request it is serving. */
   bootedAt?: number;
+  /** Ask for the current ARO AI terms (18 and older) before any use. The entry point turns it on; tests leave it off. */
+  requireTerms?: boolean;
 }
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -251,6 +255,12 @@ export async function handleRequest(req: Request, deps: JobsDeps): Promise<Respo
   const audit = (action: string, job: string | null, target: string | null, detail: Record<string, unknown> = {}) =>
     db.rpc('aro_audit_add', { p_user: uid, p_actor: 'user', p_action: action, p_job: job, p_target: target, p_detail: detail })
       .catch((e) => console.error('audit failed:', e instanceof Error ? e.message : e));
+
+  // Actions that start or continue work need the current ARO AI terms (18 and older) accepted.
+  if (deps.requireTerms && WORK_ACTIONS.has(body?.action)) {
+    const needed = await serviceTermsNeeded(db, uid);
+    if (needed) return jsonResponse(needed, 403);
+  }
 
   try {
     switch (body?.action) {
@@ -506,6 +516,10 @@ export async function handleRequest(req: Request, deps: JobsDeps): Promise<Respo
         if (!doc || !ACCEPTABLE.has(doc.id)) throw new BadRequest('No such document.');
         if (body.version !== doc.version) {
           return jsonResponse({ error: 'These terms have changed. Read the new version.', code: 'terms_changed', doc: doc.id, version: doc.version }, 409);
+        }
+        // ARO AI is for adults only: accepting its terms needs the "I am 18 or older" box ticked.
+        if (doc.id === 'aro-ai-terms' && body.adult !== true) {
+          return jsonResponse({ error: 'ARO AI is only for people 18 and older. Confirm that you are 18 or older to continue.', code: 'adult_required' }, 400);
         }
         const accepted = await db.rpc('aro_terms_accept', {
           p_user: uid, p_doc: doc.id, p_version: doc.version, p_country: requestCountry(req, body.country) ?? null,

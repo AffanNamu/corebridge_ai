@@ -47,7 +47,8 @@ import type { SourceProvider } from '../_shared/integrations/source/provider.ts'
 import { type Capability, type CapabilityReport, capabilityNotes, mayTry } from '../_shared/integrations/types.ts';
 import { PROVIDERS, providerInfo } from '../_shared/integrations/registry.ts';
 import { unifiedDiff } from '../_shared/diff.ts';
-import { CORS_HEADERS, errorResponse, SSE_DONE, SSE_HEADERS, sseFrame } from '../_shared/http.ts';
+import { CORS_HEADERS, errorResponse, jsonResponse, SSE_DONE, SSE_HEADERS, sseFrame } from '../_shared/http.ts';
+import { serviceTermsNeeded } from '../_shared/terms.ts';
 import { resolveEndpoints } from '../_shared/llm/providers.ts';
 import {
   type AgentMessage, type AssistantTurn, chatWithTools, dropImages, seesImages, type ToolCall, type ToolDefinition, type ToolResult, type UserImage,
@@ -110,6 +111,8 @@ export interface AgentDeps {
   resolveDns?: Resolver;
   /** Package registry lookups for install checks (default: fetchImpl, then the global fetch). */
   registryFetch?: typeof fetch;
+  /** Ask for the current ARO AI terms (18 and older) before any use. The entry point turns it on; tests leave it off. */
+  requireTerms?: boolean;
 }
 
 /** Tools that only make sense when the connection can do something: hidden from the model when it can't. */
@@ -305,6 +308,10 @@ export async function handleRequest(req: Request, deps: AgentDeps): Promise<Resp
 
   const env = deps.env ?? ((name: string) => Deno.env.get(name));
   const db = deps.db === undefined ? dbFromEnv(env) : deps.db;
+  if (deps.requireTerms && db) {
+    const needed = await serviceTermsNeeded(db, user.uid);
+    if (needed) return jsonResponse(needed, 403);
+  }
 
   let limits: GateResult;
   try {

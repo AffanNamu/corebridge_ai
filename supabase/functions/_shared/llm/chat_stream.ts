@@ -3,9 +3,11 @@
 
 import { readSseData, shortError } from '../http.ts';
 import {
+  callCost,
   ChatMessage,
   ContentPart,
   Endpoint,
+  isHubProvider,
   isRetryableStatus,
   ProviderError,
   StreamEvent,
@@ -174,8 +176,8 @@ export function toOpenAIContent(content: string | ContentPart[]): unknown {
 
 function openAIThinkingFields(endpoint: Endpoint, thinking: boolean): Record<string, unknown> {
   if (endpoint.provider === 'qwen') return { enable_thinking: thinking };
-  // ARO runs Qwen3 under vLLM; its chat template takes enable_thinking. Not when OpenRouter serves an ARO model.
-  if (endpoint.provider === 'aro' && endpoint.servedBy !== 'openrouter') return { chat_template_kwargs: { enable_thinking: thinking } };
+  // ARO runs Qwen3 under vLLM; its chat template takes enable_thinking. Not when ARO's cloud accounts (OpenRouter, Felo, Bedrock) serve it.
+  if (endpoint.provider === 'aro' && !isHubProvider(endpoint.servedBy)) return { chat_template_kwargs: { enable_thinking: thinking } };
   return {};
 }
 
@@ -222,13 +224,15 @@ async function* streamOpenAI(
       throw new ProviderError(`${label} error: ${errorText(event.error)}`, retry ? 503 : 502, retry);
     }
     if (event.usage && typeof event.usage.prompt_tokens === 'number') {
+      const output = event.usage.completion_tokens ?? 0;
+      // OpenRouter reports what the call cost, in US dollars (usage.cost); else ARO's own cloud accounts are priced.
+      const costUsd = callCost(endpoint, event.usage.prompt_tokens, output, event.usage.cost);
       usage = {
         type: 'usage',
         input: event.usage.prompt_tokens,
-        output: event.usage.completion_tokens ?? 0,
+        output,
         cached: event.usage.prompt_tokens_details?.cached_tokens ?? 0,
-        // OpenRouter reports what the call cost, in US dollars (usage.cost).
-        ...(typeof event.usage.cost === 'number' && event.usage.cost >= 0 ? { costUsd: event.usage.cost } : {}),
+        ...(costUsd !== undefined ? { costUsd } : {}),
       };
     }
     const finish = event.choices?.[0]?.finish_reason;

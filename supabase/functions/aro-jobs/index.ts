@@ -13,4 +13,4 @@ const background = (p: Promise<unknown>) => {
 // The runtime's wall-clock limit counts from when this worker booted, and a worker serves many requests.
 const bootedAt = Date.now();
 
-Deno.serve((req) => handleRequest(req, { verify: verifyFirebaseToken, background, bootedAt }));
+Deno.serve((req) => handleRequest(req, { verify: verifyFirebaseToken, background, bootedAt, requireTerms: true }));
