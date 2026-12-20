@@ -106,3 +106,9 @@ When a user taps **Web**, or writes things like "search online", "look it up" or
 ## Reliability roadmap
 
 How the engine measures up against grounding, memory, plan-and-critique, state-machine orchestration and sandboxed execution, and the order of work: [AGENT_RELIABILITY.md](AGENT_RELIABILITY.md).
+
+## Proposed platform layer
+
+The next layer is proposed, not built. A shared skills registry and tool executor, the user's own API keys held on the
+server, parallel workers, and a live browser with handing over to the user are all mapped onto the parts above in
+[ARO_SKILLS_PLATFORM.md](ARO_SKILLS_PLATFORM.md). Discussing the user's own text is covered in [ARO_DISCUSS.md](ARO_DISCUSS.md).

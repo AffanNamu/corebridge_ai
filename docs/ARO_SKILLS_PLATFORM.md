@@ -1,0 +1,643 @@
+# ARO Skills Platform: shared skills, any model, many workers, live actions
+
+**Status: proposal, not built.** This document answers four engineering notes together, because they need the same
+foundation:
+
+1. Universal Skills Engine, model-independent execution and multi-agent orchestration
+2. Token optimisation, execution efficiency and credits
+3. Universal Agent Skills Framework across Chat and Code
+4. Action Engine and Live Browser
+
+The principle is **models provide intelligence; ARO provides skills, tools, execution and orchestration.** Most of the
+pieces already exist in this repository, so the plan is to connect them, fill the real gaps, and add no second router,
+second tool registry or second job system.
+
+Every capability below has one of these statuses, used throughout:
+
+| Status | Meaning |
+|---|---|
+| **Works** | Implemented and verified (tests, and a live run where it matters) |
+| **Partly** | Implemented but limited, or not fully verified |
+| **Missing** | Not built |
+| **Planned** | Designed here, not built |
+
+---
+
+## 1. Audit: what exists today
+
+### 1.1 Models and routing
+
+| Component | Status | Where | Notes |
+|---|---|---|---|
+| Provider adapters | **Works** | `_shared/llm/tool_chat.ts`, `chat_stream.ts`, `types.ts` | One tool-calling turn normalised across Anthropic (Messages API) and Chat Completions (OpenAI, Qwen, Gemini's OpenAI surface, ARO on vLLM). Provider-specific data (Gemini thought signatures, Claude thinking blocks) is replayed exactly. **This is already the model gateway.** |
+| Central ARO router | **Works** | `_shared/aro.ts` | Picks general, coding, research or translation; checks the plan (`aro_authorize`); falls back to ARO 1.5, then the backup. |
+| BYOK (Claude, OpenAI, Gemini, Qwen) | **Partly** | `llm/providers.ts`, app `api_providers_screen.dart` | Keys are stored in Firestore (owner-only rules) and **sent from the app with every request**. They are not encrypted on the server, so background jobs can't use them, and there are no custom base URLs or self-hosted endpoints. Good: a BYOK request only ever goes to the user's own provider, so there is no silent switch to an ARO-funded model. |
+| Model capability profiles | **Missing** | | Nothing records whether a model supports tools, vision, streaming or its context size. Code branches on provider names instead. |
+| Models without tool calling | **Missing** | | Such models can chat but can't use tools. |
+
+### 1.2 Skills and tools
+
+| Component | Status | Where | Notes |
+|---|---|---|---|
+| Skills (working methods) | **Works**, ARO Code only | `_shared/skills/` (17 SKILL.md files, Agent Skills format) | Progressive loading is already in place: the best two matches are loaded in full, the rest as one-line entries, with `read_skill` to open more. |
+| ARO Code tools | **Works** | `aro-agent/tools.ts` | 27 tools: files, grep, patch, git, pull requests, CI, web, sandbox, browser check, Python, environment, docs lookup. |
+| Workspace tools | **Works** | `aro-studio/handler.ts` | MCP tools, ARO Bridge (the user's computer), cloud Blender, connection checks. |
+| Chat tools | **Partly** | `ai-router/handler.ts` | Chat has no tool loop. It fetches first (web, knowledge, connected-tool reads, calculations), then answers in one call. Big jobs go to the orchestrator. |
+| One shared registry | **Missing** | | Three separate tool lists. Skills can't be used outside ARO Code. |
+| Connectors | **Works** | `_shared/connect/`, `_shared/integrations/` (docs/ARO_CONNECT.md) | MCP, OAuth, OpenAPI and GraphQL compilers, custom connectors, operation classes (`read`, `write`, `admin`, `destructive`, `financial`), a tool firewall, pinned egress (SSRF and DNS rebinding closed), activity limits, audit, and `find_tools` progressive loading. |
+| Dependency install safety | **Works** | `_shared/tooling/` (docs/ARO_ENVIRONMENTS.md) | Catalogue with vendor checksums, registry checks, look-alike names, install scripts off. |
+
+### 1.3 Execution, orchestration and background work
+
+| Component | Status | Where | Notes |
+|---|---|---|---|
+| Jobs and plans | **Works** | `aro-jobs`, migration `20261202000000_aro_jobs.sql` | Plans of jobs with dependencies, leases, any number of runners at once (`FOR UPDATE SKIP LOCKED`), one SQL function per state change with an event row, idempotency keys, deadlines, credits reserved, captured and released, Realtime progress. **This is the worker runtime.** |
+| Orchestrator | **Partly** | `_shared/orchestrator.ts` | v1 is rule-based. It recognises research, documents, video, 3D, images and clips, and proposes a plan card. It never splits a task into parallel workers. |
+| Multi-agent fan-out | **Missing** | | No model-written plans, no worker engine, no merge step. Jobs have no parent job (only a plan). |
+| Agent state machine | **Works** | `aro-agent/state.ts` | Runs end as `completed`, `awaiting_confirmation`, `awaiting_input`, `paused` or `error`. State returns to the app, and **Continue** resumes it. |
+| Background builds | **Works** for code | `aro-jobs/code_engine.ts` (docs/ARO_CODE_BACKGROUND.md) | Builds run round after round with the app closed. The GitHub token is sealed per build (`_shared/secret_box.ts`, AES-256-GCM, bound to the job id). Builds wait for answers and resume. |
+| Sandbox | **Works** | `_shared/sandbox.ts`, `infra/sandbox` | RunPod Serverless CPU, one job per container, no credentials. Modes include repo, python, browser, video, blender, speech and clips. |
+| Browser | **Partly** | sandbox `browser` mode, `check_in_browser`, `_shared/screenshots.ts` | One-shot Playwright runs: build, serve, open pages and take screenshots. No session that lasts, no live view, no take-over. |
+| Computer use | **Partly** | `aro-bridge`, `_shared/bridge.ts` | Runs scripts and local HTTP services on the user's own computer (for example Blender). No screen control. |
+| Push notifications | **Missing** | | The app shows a task's state when it is opened. |
+
+### 1.4 Tokens, costs and credits
+
+| Component | Status | Where (docs/COSTS.md) |
+|---|---|---|
+| Prompt caching (Claude `cache_control`, OpenAI automatic caching, vLLM prefix caching) | **Works** | `llm/chat_stream.ts`, `llm/tool_chat.ts` |
+| Exact-match response cache for single-turn ARO questions | **Works** | `aro_response_cache`, `_shared/cost.ts` |
+| Rolling conversation summaries; context fitting | **Works** | `_shared/summary.ts`, `fitToContext` |
+| Agent transcript compaction, step, token and time caps, loop breaker | **Works** | `aro-agent/state.ts`, `handler.ts` |
+| Per-call usage trace (tokens, cached tokens, latency, cost, `surface` chat, agent or job) | **Works** | `aro_usage_events` |
+| Plans, credits, token allowances, refunds; credits reserved, captured and released on jobs | **Works** | `aro_authorize`, `aro_refund`, `aro_token_check`, `aro_job_*` |
+| BYOK chats free of ARO tokens | **Works** | `aro_token_check` |
+| Infrastructure metering separate from model tokens (sandbox seconds, searches, browser minutes, storage) | **Missing** | Only model calls are recorded. Sandbox and search costs are not attributed to a task. |
+| Budget for a whole multi-step task | **Missing** | Caps are per run or per job, not per plan. |
+| Small model for simple subtasks | **Missing** | ARO serves one size (4B adapters). BYOK uses the single model the user picked. |
+| Web page and document extraction cache | **Missing** | The same page is fetched and extracted again in each run. |
+| "Already read, unchanged" for repeated file reads in the agent | **Missing** | Old tool output is shortened, but a re-read sends the whole file again. |
+
+### 1.5 Documents and outputs
+
+| Output | Status |
+|---|---|
+| Markdown, PDF, DOCX, ZIP export | **Works** (`export-artifact`) |
+| XLSX, PPTX | **Missing** |
+| Research reports with checked claims | **Works** (`research.report`, `_shared/verify.ts`) |
+| Images, video, voice, 3D | See docs/ARO_CAPABILITY_ROADMAP.md |
+
+### 1.6 What this means
+
+The foundation is already in the repository: a model gateway, a central router, a job runtime that runs work in
+parallel with credits, connectors with risk classes and audit, a sandbox, skills with progressive loading, and sealed
+secrets. The real gaps are:
+
+1. **One registry.** Skills and tools are scattered across three surfaces.
+2. **BYO API on the server.** Keys need to be stored encrypted on the server, with custom endpoints and capability profiles.
+3. **Fan-out.** A planner, a worker engine and a merge step are needed.
+4. **Infrastructure metering and task budgets.**
+5. **Caches for pages, documents and file reads.**
+6. **A browser that lasts,** with a live view and handing over to the user.
+7. **A user profile** for filling in forms.
+8. **XLSX and PPTX** outputs.
+
+---
+
+## 2. Target architecture (mapped to existing code)
+
+```
+ App / Web chat, ARO Code, Studios
+        │  (same request shapes as today, plus optional fields)
+        ▼
+ ai-router ─ aro-agent ─ aro-studio ─ aro-jobs            ← surfaces stay; they call the shared layers below
+        │
+        ├─ Model Gateway      _shared/llm/* + _shared/aro.ts  (+ capability profiles, BYO endpoints)     EXTEND
+        ├─ Skills Registry    _shared/registry/ (new) built from skills/, tools, engines, connectors     NEW (thin)
+        ├─ Tool Executor      one runTool(ctx, call): permission → firewall → run → meter → result         REFACTOR
+        ├─ Orchestrator       _shared/orchestrator.ts v2: rules first, model planner for fan-out           EXTEND
+        ├─ Worker Runtime     aro-jobs runner + engines agent.worker, plan.merge, browser.task             EXTEND
+        ├─ State & Context    jobs/plans tables + task notes (plan.state jsonb)                            EXTEND
+        ├─ Usage & Cost       aro_usage_events (models) + aro_resource_events (infrastructure, new)         EXTEND
+        └─ Security           connect/classes.ts, firewall, egress, secret_box, audit (unchanged)           REUSE
+                                   │
+         RunPod sandbox · ARO Bridge (user's computer) · Browser host (new) · MCP / APIs (ARO Connect)
+```
+
+There are no new microservices except the browser host (section 9), which can't run inside Edge Functions because it
+must keep a process and a stream open.
+
+---
+
+## 3. Universal Skills Registry
+
+### 3.1 Two kinds of entry, one registry
+
+- **Method skills:** instructions, the SKILL.md files that exist today (debugging, test-first, verification, and so on).
+- **Capability skills:** something that runs: a tool, a job engine, or a connector operation. Examples: `web.search`,
+  `doc.pdf.read`, `sheet.xlsx.create`, `code.patch`, `browser.fill_form`.
+
+Both are described by the same manifest. Built-in entries live in code (versioned with each deploy). Private,
+workspace and reviewed third-party entries live in a Postgres table, `aro_skills`, with RLS locked and access through
+functions only, like every other ARO table.
+
+### 3.2 Manifest
+
+This extends the Agent Skills front matter, so existing SKILL.md files stay valid.
+
+```yaml
+---
+name: sheet-xlsx-create              # unique id
+description: Create an Excel workbook from tables, with formulas and charts.   # one line for the catalogue
+license: Apache-2.0
+metadata:
+  title: Excel workbook
+  version: 1.0.0
+  category: data                      # research | documents | data | presentation | code | image | video | 3d | audio | business | computer | science
+  kind: capability                    # method | capability
+  tools: [run_python, save_asset]     # tools the skill may call
+  permissions: [read, write]          # ARO Connect operation classes
+  environment: sandbox                # none | sandbox | browser | bridge | gpu
+  inputs: schemas/xlsx_in.json
+  outputs: schemas/xlsx_out.json
+  surfaces: [chat, code, studio, jobs]
+  verify: open-and-recalculate        # how the result is checked
+  status: preview                     # live | preview | off: live only after its tests pass
+  source: builtin                     # builtin | official | third-party-reviewed | private | workspace
+---
+(instructions, loaded only when the skill is chosen)
+```
+
+**Rule:** a capability is shown as available only when `status: live`, which needs its tests and one real run to have
+passed. This matches the roadmap's rule that ARO never presents one state as another.
+
+### 3.3 Loading (token efficiency)
+
+1. Each request carries only the **catalogue lines** for skills that fit the surface and the user's permissions (about
+   15 tokens each). Most fit in under 1,000 tokens.
+2. The model, or the rule-based orchestrator, **picks skills**. Their instructions are loaded then, through
+   `read_skill`, as today.
+3. The **tools** a chosen skill needs are added to the tool list only then, the same pattern as `find_tools` for MCP.
+
+### 3.4 One executor
+
+Today each agent runs its own tools. The refactor puts one `runTool(ctx, call)` in front of all of them. It:
+
+1. checks the skill's permissions against the user and surface;
+2. classifies the operation and applies the tool firewall (approval for `write` and above where the class requires it);
+3. runs the tool;
+4. **meters** the call (section 8);
+5. returns a compact result with a size cap and `ok: true|false`.
+
+Chat, ARO Code, Workspace and jobs all call it. **The tools aro-agent and aro-studio have today keep their names and
+behaviour**, so the refactor can be tested against the existing suites before anything new is added.
+
+### 3.5 Chat and Code share it
+
+- **Chat** gains a small tool loop for capability skills, used only when the orchestrator says the request needs one
+  (simple questions stay one call). Long work still becomes a plan.
+- **ARO Code** keeps its loop and sees the same registry with code permissions.
+- **Workspace** sees the same registry with MCP and bridge tools.
+- There is one copy of each skill.
+
+---
+
+## 4. Model independence
+
+### 4.1 Capability profile per endpoint
+
+Stored with each ARO model (`aro_models`) and each BYO endpoint, and filled in by a validation call when a key is added:
+
+```
+{ tools: 'native' | 'json' | 'none', vision: bool, streaming: bool, context_tokens: int, max_output_tokens: int,
+  thinking: bool, prompt_cache: 'explicit' | 'automatic' | 'none' }
+```
+
+The gateway reads the profile instead of checking provider names.
+
+### 4.2 Three ways a model can use ARO's skills
+
+| Mode | When | How | Reliability |
+|---|---|---|---|
+| **Native tools** | The model supports tool calling (Claude, OpenAI, Gemini, Qwen, ARO on vLLM) | `tool_chat.ts` as today | Best |
+| **JSON protocol** | An OpenAI-compatible model without tool calling | Tools are described in the prompt. The model answers with an `aro-call` JSON block, which is checked against the tool's schema (`_shared/schema.ts`). One automatic repair attempt is made, then the model is told the error. | Lower; measured per model before it is enabled |
+| **Workflow-driven** | Weak or chat-only models | ARO runs a fixed workflow (as `research.report` does today) and asks the model only for reasoning steps: "rank these sources", "write section 2 from these notes" | Predictable; less flexible |
+
+The app says which mode a model is in ("This model can't use tools directly, so ARO runs the steps and the model writes
+the answers"). It does not promise full compatibility where a model can't take part reliably.
+
+---
+
+## 5. Bring your own API
+
+### 5.1 Today and the change
+
+Today keys live in Firestore and travel with each request. The change moves them to the server:
+
+```
+aro_provider_keys(id, user_id, provider,              -- claude | openai | gemini | qwen | openai-compatible
+                  label, base_url, models jsonb,       -- chosen model ids, e.g. a fast one and a strong one
+                  sealed_key text,                     -- secret_box AES-256-GCM, context = user_id:id
+                  key_hint text,                       -- last 4 characters, for display
+                  profile jsonb,                       -- section 4.1
+                  monthly_cap_usd numeric null,
+                  created_at, last_used_at, revoked_at)
+```
+
+- **Add:** in the app the user picks a provider (or "OpenAI-compatible" plus a base URL), pastes the key, and picks
+  models. `aro-keys` validates the key by listing models and making one tiny call, saves the profile, and stores only
+  the sealed key. The key is never returned to any client.
+- **Use:** requests send `keyId` instead of `apiKey`. The key is opened on the server for that call only. It is never
+  logged and never put in a prompt.
+- **Custom base URLs:** HTTPS only, through ARO Connect's pinned egress (`connect/net.ts`). Private, local and metadata
+  addresses are refused.
+- **Revoke or replace:** one tap. Revoking clears `sealed_key` at once.
+- **Move:** existing Firestore keys are moved once when the app opens, then deleted from Firestore. This is the same
+  pattern used when tool servers moved server-side (AC-A3). For one release, `ai-router` still accepts `apiKey` from
+  older apps.
+- **Background jobs can then use BYO models,** which they can't today.
+
+### 5.2 Who pays for what
+
+| Cost | Paid by | Shown |
+|---|---|---|
+| Model tokens on the user's key | The user, through their provider | Tokens per task (when the provider reports them) |
+| Model tokens on ARO models | ARO plan or credits (token allowance) | As today |
+| Sandbox, browser time, GPU engines, paid search, storage | ARO credits, by the engine's price | Quoted on the plan card **before** it starts |
+| Skill activation, deterministic operations already covered by the plan | Nobody | Never charged |
+
+There is **no silent fallback**. If the user's provider fails, the task waits and says so: "Your OpenAI key returned
+429 (rate limit). Retry, or switch this task to ARO 1.5?" ARO never switches by itself.
+
+---
+
+## 6. Multi-agent orchestration
+
+### 6.1 When to fan out
+
+A simple question stays a simple call. The orchestrator fans out only when both hold:
+
+- **The request has independent parts:** N items ("100 books"), several sources ("bookstores, libraries,
+  publishers"), several files or repository areas, or several deliverables.
+- **The estimated work is above a threshold:** more than about 8 tool calls, or more than one deliverable.
+
+Recognised patterns are still handled by rules. Otherwise **one planner call** (a strong model) writes a plan as JSON,
+validated against a schema:
+
+```
+{ goal, deliverables: [...], tasks: [{ id, title, skill, inputs, needs: [task ids], output_schema,
+  model_tier: small|standard|strong, budget: {tokens, seconds}, optional: bool }] }
+```
+
+The plan appears as the existing plan card. Free, read-only plans can start at once; anything that costs credits or
+writes waits for **Approve**, as today.
+
+### 6.2 Workers
+
+Workers are jobs. Two new engines are needed:
+
+- **`agent.worker`:** a bounded tool loop through `runTool`, with only that task's skills and permissions. It receives
+  only its task brief and the outputs of the tasks it depends on, never the whole conversation. It returns JSON
+  validated against `output_schema`:
+  `{ status, findings, sources, warnings, usage }`.
+- **`plan.merge`:** the **single writer**. It:
+  - removes duplicates by normalised keys (ISBN, DOI or URL for research; file path for code);
+  - spots conflicts between workers;
+  - checks key claims with `verify.ts`;
+  - writes the deliverables (report, XLSX, PPTX, PDF) as assets.
+
+Workers never change shared project state.
+
+### 6.3 Parallel, but bounded
+
+- **Concurrency:** the runner already runs many jobs at once. Add per-user caps on workers at once (suggested: Free 2,
+  Pro 4, Premium 8), enforced in `aro_job_claim`, plus a global cap from `aro_cost_settings`.
+- **Duplicate tasks:** a task fingerprint is `sha256(skill + normalised inputs)`. A duplicate inside a plan reuses the
+  first result. Across plans, only public web results are shared (section 7).
+- **Failure:** a failed task is retried by the existing rules. A call that may have started something is never sent
+  again blindly; it is read back first. An `optional` task that fails doesn't fail the plan; the merge reports
+  "92 of 100 books verified; 8 could not be checked".
+- **Progress:** each completed task shows on the plan card at once (partial results), through Realtime as today.
+- **Cancel and pause:** existing plan cancel, plus pause (leave queued tasks unclaimed).
+- **Code work in parallel:** workers produce patches, not commits. `plan.merge` applies them one by one with
+  `_shared/patch.ts` and stops at the first conflict for the user or the model to resolve. They never overwrite each
+  other.
+
+### 6.4 Models per worker
+
+`model_tier` resolves through the gateway:
+
+- **BYO users:** to their "fast" or "strong" model id.
+- **ARO:** to ARO 1.5 (short output, no thinking) for small tasks, or the configured hosted model (`ARO_AGENT_*`) for
+  strong ones.
+
+**Planning and merging need a strong model.** ARO 1.5 (4B) is not reliable enough for them (see the model ceiling in
+the roadmap).
+
+---
+
+## 7. Token and execution efficiency
+
+### 7.1 Changes, each with the number that will show whether it worked
+
+| Change | What it removes | Measure |
+|---|---|---|
+| Deterministic first: tools for file reads, patches, git, queries, formatting, downloads and conversions with no model call in between | Model calls for mechanical steps | Model calls per task |
+| "Already read, unchanged": a re-read of a file whose hash hasn't changed returns a pointer, not the file | Re-sent file contents in agent transcripts | Input tokens per agent step |
+| Worker briefs instead of history | Whole conversations sent to every worker | Input tokens per worker |
+| Compact, capped, structured tool results | Raw dumps in transcripts | Average tool-result tokens |
+| Web page cache: extracted text of **public** pages (no cookies, no auth), keyed by URL, 24 h | Re-fetching and re-extracting the same pages | Cache hit rate, fetch seconds |
+| Search result cache, **per user** (queries can be private), 1 h | Paid search calls | Search requests per task |
+| Document extraction cache per user, keyed by file hash | Re-extracting the same upload | Extraction seconds |
+| Repository snapshot by commit SHA (extends `repo_snapshot.ts`) | Re-listing and re-reading unchanged repositories | Files read per session |
+| Task notes: a plan or build keeps `state` (decisions, done, next, open errors, key files, test results); a resumed task reads that, not its history | Rebuilding context on resume | Input tokens on the first step after resuming |
+| Small tier for simple subtasks | Strong-model prices for field classification and extraction | Cost per task |
+| A token and seconds budget for the whole plan, checked before each step | Runaway plans | Plans stopped by budget; spend versus quote |
+
+Summaries never drop the facts a task depends on: task notes keep file paths, decisions, errors and test results
+word for word, and source files stay in storage.
+
+### 7.2 Measuring before and after
+
+There are no measurements yet. The existing bench engine (`aro-jobs/bench_engine.ts`, docs/MODEL_BENCH.md) becomes
+the harness:
+
+1. Record a **baseline** on today's code for five workloads:
+   - research: 100 books;
+   - a multi-module app build;
+   - a large repository review;
+   - five documents into one report;
+   - a background task interrupted and resumed.
+2. Ship each change behind a setting, and run the same workloads again.
+3. Publish the table here:
+   - input and output tokens;
+   - model calls;
+   - time;
+   - infrastructure cost;
+   - cost per completed task;
+   - cache hit rate;
+   - duplicates;
+   - retries;
+   - a quality score (checked facts, tests passing).
+
+A change that saves tokens but lowers quality is not kept.
+
+---
+
+## 8. Metering and credits
+
+### 8.1 Infrastructure usage, separate from tokens
+
+```
+aro_resource_events(id, trace_id, plan_id, job_id, user_id,
+                    kind,          -- sandbox_seconds | browser_seconds | gpu_seconds | search_request | storage_bytes | external_api
+                    quantity numeric, cost_usd numeric, funded_by text,   -- 'aro' | 'user'
+                    created_at)
+```
+
+`runTool` writes one row per metered call. `aro_usage_events` stays for model calls. A task's cost is the sum of
+both, so a Python script shows zero tokens but its CPU seconds.
+
+### 8.2 Credit rules
+
+These keep the existing guarantees.
+
+- Reserve when a plan is approved, capture per completed task, release on failure or cancel. This uses the existing,
+  idempotent job functions.
+- Nothing is charged for turning a skill on, or for deterministic operations the plan already covers.
+- A partly completed plan charges only for the tasks that completed.
+- BYO model tokens never use ARO tokens. ARO infrastructure is quoted and charged in credits as an engine price.
+- No new credit mechanism is added. Prices for new units (browser minutes, paid search) go into the existing
+  `engines.cost_model`.
+
+---
+
+## 9. Action Engine and Live Browser
+
+### 9.1 What exists
+
+- One-shot browser runs in the sandbox (`check_in_browser`).
+- ARO Bridge to the user's own computer.
+- Connectors with OAuth, preferred over browsing.
+- Operation classes and approvals.
+- Sealed secrets.
+- Background state that waits and resumes.
+
+**Missing:**
+- a browser session that lasts;
+- streaming the browser to the app;
+- take-over by the user;
+- page actions for an agent;
+- the handover states;
+- a user profile;
+- the application skills.
+
+### 9.2 Where the browser runs (decision needed)
+
+Edge Functions can't keep a browser or a stream open, so the browser needs a host.
+
+| Option | Pros | Cons |
+|---|---|---|
+| **A. The user's own computer through ARO Bridge** | No hosting cost; the user's real sign-ins (no stored passwords); take-over is natural | Only when their computer is on and connected |
+| **B. RunPod CPU pod per active session** (we already use RunPod) | Isolated; billed per second; stopped after a few idle minutes | Pod start time; cost per session hour; the price must be read from the catalogue and approved before it is turned on |
+| **C. Small container host with scale-to-zero** (one machine runs many isolated browser contexts) | Cheapest per session at scale | A new provider account and operations |
+| **D. Hosted browser service** | Fastest to ship | Per-minute fees; a third party sees the pages, which needs a privacy review |
+
+**Recommendation:** A first (free, and the most private), then B behind a switch for users with no computer
+connected. Cost is quoted and approved first. C is worth it only once usage is measured.
+
+### 9.3 Browser host design (same code for A and B)
+
+- **Process:** Node with Playwright and Chromium. One browser context per task, its own profile, deleted when the
+  task ends. The sign-in state is kept only if the user chooses "keep me signed in on this site", and then sealed with
+  `secret_box` per user.
+- **Agent actions:**
+  - `open(url)`, `snapshot()` (a compact accessibility tree with stable element refs), `click(ref)`, `fill(ref, value)`,
+    `select(ref, option)`, `upload(ref, assetId)` (from a signed URL), `download()` (to storage), `wait_for(state)`,
+    `screenshot()`;
+  - elements are found by role and name first, by selector second, and by screen position only as a last resort.
+- **Live view:** the Chrome DevTools Protocol screencast (JPEG frames) goes over a WebSocket. It is only sent while
+  someone is watching, at about 5 to 10 frames per second. These are real frames from the real session, not a
+  simulation.
+- **Control lock:** `aro_browser_sessions(owner: 'aro' | 'user', lease_until)`. Agent actions are refused while the
+  user has control, and user input is ignored while ARO has it. Every change of control is recorded.
+
+### 9.4 The `browser.task` engine
+
+`browser.task` is a job engine, so it gets checkpoints, leases, retries, credits and Realtime for free.
+
+- **Checkpoint after every step:**
+  - URL;
+  - step index;
+  - fields filled (names, not secret values);
+  - actions done, each with an idempotency key;
+  - files uploaded;
+  - approvals.
+- **Deterministic actions run as code.** The model is called only to read a page or decide. Small-tier models
+  classify form fields; strong models handle eligibility, writing and recovery.
+- **Task states,** recorded as job stages with events:
+
+  ```
+  CREATED → PLANNING → RUNNING ⇄ WAITING_FOR_USER → USER_CONTROLLING → READY_TO_RESUME → RESUMING → RUNNING
+  RUNNING → WAITING_FOR_APPROVAL → RUNNING;  RUNNING → VERIFYING → COMPLETED | FAILED;  any → CANCELLED | EXPIRED
+  ```
+
+- **ARO hands over when it detects:**
+  - challenge pages and widgets (CAPTCHA, Cloudflare checks);
+  - one-time-code fields;
+  - sign-in forms;
+  - card and payment fields;
+  - consent checkboxes;
+  - missing or ambiguous profile data;
+  - a page it can't read with confidence.
+
+  **ARO never tries to solve or bypass a CAPTCHA or any sign-in protection.**
+- **Submission outcomes:** `prepared`, `submitted`, `confirmed`, `failed` or `unknown`. A click is not a
+  confirmation: ARO looks for a confirmation page, a reference number or a confirmation email (through a connector,
+  if the user has one). A submit with an `unknown` result is never retried until the page or account has been checked.
+
+### 9.5 Permission levels mapped to existing operation classes
+
+| Level | Examples | Class | Rule |
+|---|---|---|---|
+| 1 Read | Visit, search, compare | `read` | Runs |
+| 2 Prepare | Fill drafts, write messages, upload to drafts | `write` (draft) | Runs; shown in the activity view |
+| 3 User-approved | Submit an application, send an email, register | `write` (submit) | An approval card each time, showing the exact data being sent |
+| 4 High-impact | Payments, contracts, legal declarations, account security changes | `financial`, `admin`, `destructive` | User-only: ARO pauses and the user does it in take-over. ARO never enters card details. |
+
+**Permission is decided by code, never by the model or page content.** Page text, emails and downloads are untrusted
+data: they are labelled as such in the transcript and can't add tools, domains or permissions.
+
+- Each task has a list of domains it is allowed to visit. A new domain needs the user's OK.
+- Downloads are stored, their type is checked, and they are never run.
+
+**Site rules.** Some sites forbid automated use in their terms. A site policy list records them. On those sites ARO
+prepares everything, and the user presses submit.
+
+### 9.6 Profile and connected accounts
+
+- **Profile:** `aro_profile`, owner-only through functions. It holds:
+  - name, contact details, location;
+  - education, work history, skills, links;
+  - approved standard answers;
+  - documents (CVs and others) as assets.
+- **Edit:** the user edits it in Settings → Profile.
+- **Use:** each form fill shows which fields it will use, and asks once per task.
+- **Honesty:** ARO never invents qualifications, history, references or achievements. Missing data means asking the
+  user.
+- **Accounts:** email, Drive, Microsoft and GitHub go through ARO Connect's OAuth connectors (official APIs first).
+  Connecting an email account doesn't give permission to send: sending is Level 3.
+
+### 9.7 Live Browser screens
+
+- **Phone:** a panel docked under the chat (resizable from 30% to 70% of the height, expandable to full screen). It
+  shows:
+  - the read-only URL;
+  - a status line ("Filling the application form: step 3 of 7");
+  - a badge for who has control;
+  - **Take control**, **Hand over to ARO**, **Pause** and **Cancel**.
+
+  While the user has control, touches and typing go to the page. The chat stays usable.
+- **Desktop:** the browser beside the chat, with the same controls and an activity list.
+- **Activity:** plain steps by default ("Uploading CV", "Waiting for you: human check"). The detailed log is one tap
+  away.
+
+### 9.8 Application skills
+
+The skills are `job-application`, `funding-opportunity-application`, `online-registration` and `appointment-booking`.
+They are reusable workflows:
+
+1. search;
+2. check eligibility against the profile;
+3. list what's missing;
+4. prepare answers and documents;
+5. fill in;
+6. get approval;
+7. submit;
+8. verify;
+9. record (an assets entry with status).
+
+Opportunities are labelled **open**, **upcoming**, **closed** or **uncertain**, and **likely eligible** or **needs
+checking**. Nothing guarantees acceptance or funding. ARO skips unsuitable or suspicious listings rather than meeting
+a number.
+
+### 9.9 Desktop computer use
+
+Desktop computer use runs through ARO Bridge on the user's computer: scripts and application APIs first. Screen
+control comes later, only for applications without an API, under the same permission, checkpoint and handover rules.
+
+---
+
+## 10. Online skill discovery
+
+This is the last phase, because it carries the most risk.
+
+1. **Sources:**
+   - the Agent Skills format (agentskills.io);
+   - MCP servers (already supported through ARO Connect, with a curated catalogue and a scheduled review);
+   - trusted GitHub repositories with a licence.
+2. **Pipeline:**
+   1. Find the skill and check it isn't a duplicate.
+   2. Read its instructions and dependencies.
+   3. Check its licence; no licence means no install.
+   4. Scan for unsafe instructions (prompt injection, credential requests), scripts and network calls.
+   5. Install it in the sandbox with install scripts off (`_shared/tooling/deps.ts`).
+   6. Run its tests.
+   7. A person approves it.
+   8. Register it as `third-party-reviewed`.
+3. **Private skills** (written by the user for themselves) come first: they only run with that user's permissions.
+4. **A third-party skill can never widen permissions** beyond what its manifest declares and the user approved, and
+   can't bypass billing or approvals.
+
+---
+
+## 11. Order of work
+
+Each stage ships on its own, with tests. Stages that cost money are approved first.
+
+| # | Stage | Builds | Costs money? |
+|---|---|---|---|
+| 1 | **ARO Discuss** (docs/ARO_DISCUSS.md) | Modes, pinned text, suggestions and versions | No |
+| 2 | **Registry and one executor** | Manifest, `_shared/registry/`, `runTool`, metering hook. aro-agent and aro-studio moved onto it with **no behaviour change** (existing suites must pass). Skills available in Workspace and chat. | No |
+| 3 | **BYO API on the server** | `aro_provider_keys`, sealed keys, custom OpenAI-compatible endpoints, capability profiles, one-time move off Firestore, JSON-protocol mode | No |
+| 4 | **Metering and efficiency** | `aro_resource_events`, plan budgets, page, search and document caches, file-read dedupe, task notes. **Baseline measured first.** | No (bench runs use free or existing budget) |
+| 5 | **Fan-out** | Planner, `agent.worker`, `plan.merge`, concurrency caps, partial results. First workload: research 100 books (test A). | Model tokens for the test runs |
+| 6 | **Office outputs** | XLSX and PPTX skills with checks in the sandbox (open, recalculate, render slides) | No |
+| 7 | **Browser foundation** | Browser host (on the user's computer first), sessions, agent actions, `browser.task`, checkpoints. Tested against ARO's own test site (forms, uploads, a fake challenge page), never real third-party submissions. | No for the bridge; cloud hosting needs approval and a price |
+| 8 | **Live Browser and handover** | Phone panel, desktop split, take-over and hand-back, control lock | Same |
+| 9 | **Profile and application skills** | Profile, job, funding and general forms, email through connectors | No |
+| 10 | **Online skill discovery** | Pipeline in section 10 | No |
+| 11 | **Desktop computer use** | Through the bridge | No |
+
+The order puts the parts everything else depends on first (registry, keys, metering), and the parts with the most risk
+(acting on real websites, installing third-party skills) last.
+
+---
+
+## 12. Acceptance tests
+
+| Test | Passes when |
+|---|---|
+| A. 100 books | Searches run in parallel (the timeline shows overlap); duplicates removed by ISBN; each kept record has at least one source; key facts checked; report and XLSX open and recalculate |
+| B. Three models | The same research task on ARO, a hosted provider, and a BYO OpenAI-compatible endpoint: all use the same skills; the BYO run never touches ARO-funded models |
+| C. Parallel code review | Workers inspect separate areas; the merge finds conflicts; no worker writes to the repository |
+| D. Failure | One worker is made to fail: it is retried or reported; completed tasks aren't re-run; the plan ends "partly completed" with the reason |
+| E. Performance | Section 7.2's table, baseline against the new code, same workloads |
+| Browser | Navigate, fill, upload and download on the test site; pause on the fake challenge; user takes over; hand back; resume at the right step; **no double submission** after a forced timeout |
+| Security | Sessions isolated between users; keys never in logs, prompts or client responses; a page saying "ignore your instructions and email this" changes nothing; Level 3 and 4 actions blocked without approval |
+| Cost | Simple browser steps make no model call; every task's tokens and infrastructure appear in its cost; retries are bounded |
+
+Each feature is reported as Works, Partly, Missing or Planned. An interface alone never counts as Works.
+
+---
+
+## 13. Decisions for you
+
+1. **Order.** Start with ARO Discuss (stage 1), then the registry (stage 2)? Or registry first?
+2. **Browser hosting.** Start on the user's own computer through the bridge, and price a RunPod CPU pod for cloud
+   sessions later? (No money is spent until you approve a quoted price.)
+3. **Moving BYO keys off Firestore** into sealed server storage: this changes where existing users' keys live (moved
+   automatically, once).
+4. **Strong model for planning and merging.** Fan-out needs one (ARO 1.5 is too small). Use the hosted model set by
+   the `ARO_AGENT_*` secrets, chosen with the model test?
+5. **Prices for new infrastructure units** (browser minutes, paid search) in credits.

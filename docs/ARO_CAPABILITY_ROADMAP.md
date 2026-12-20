@@ -113,3 +113,20 @@ Each step ships on its own and is tested. Anything that costs money is approved 
 9. **Connectors** (calendar, email, maps, POS) through MCP, each with explicit user authorisation.
 10. **Generated film footage, music, and 3D from text,** as models with commercial-use licences become affordable.
 11. **Screen-level computer use,** for apps with no scripting API.
+
+## Proposed next (not built)
+
+Two proposals cover the next layer. Each starts with an audit of what exists and ends with decisions for you:
+
+- [ARO_DISCUSS.md](ARO_DISCUSS.md): **ARO Discuss.** The user brings their own text, and ARO discusses, challenges,
+  debates, analyses, develops, interprets or verifies it. The user's words stay theirs: suggestions are accepted one by
+  one, and the original is kept. It is built inside the existing chat.
+- [ARO_SKILLS_PLATFORM.md](ARO_SKILLS_PLATFORM.md): **ARO Skills Platform.** It covers:
+  - one skills registry and tool executor for Chat, Code, Studios and jobs;
+  - any model (ARO, hosted, the user's own API on the server, custom OpenAI-compatible endpoints);
+  - parallel workers on the existing jobs runtime;
+  - token and infrastructure metering;
+  - the **Action Engine and Live Browser** (real browser sessions with take-over and hand-back, approvals and
+    verified submissions).
+
+  It replaces items 7, 9 and 11 above with a staged plan.
