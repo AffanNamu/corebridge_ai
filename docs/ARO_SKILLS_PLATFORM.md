@@ -629,7 +629,7 @@ Each stage ships on its own, with tests. Stages that cost money are approved fir
 | 5 | **Fan-out** | Planner, `agent.worker`, `plan.merge`, concurrency caps, partial results. First workload: research 100 books (test A). | Model tokens for the test runs |
 | 6 | **Office outputs**, **built (preview); not yet run live** | XLSX and PPTX skills with checks (open, recalculate, measure slides) | No |
 | 7 | **Browser foundation**, **parts 1 to 3 built** (browser on the user's computer, page actions, permission levels; the `browser.task` background job with checkpoints, waits and no double sends; the ARO Cloud Browser that starts only on request) | Browser host (on the user's computer first), sessions, agent actions, `browser.task`, checkpoints. Tested against ARO's own test site (forms, uploads, a fake challenge page), never real third-party submissions. | No for the bridge; cloud hosting needs approval and a price |
-| 8 | **Live Browser and handover**, **take-over built (preview); migration not yet applied** | Phone panel, desktop split, take-over and hand-back, control lock | Same |
+| 8 | **Live Browser and handover**, **take-over built and live (preview); phone panel and desktop split not started** | Phone panel, desktop split, take-over and hand-back, control lock | Same |
 | 9 | **Profile and application skills** | Profile, job, funding and general forms, email through connectors | No |
 | 10 | **Online skill discovery** | Pipeline in section 10 | No |
 | 11 | **Desktop computer use**, **part 1 built (preview)** (docs/DESKTOP.md): ARO Bridge `add desktop` over NVIDIA's NOCA controllers, code-decided permissions in Workspace | Through the bridge | No |
@@ -1205,10 +1205,17 @@ ARO never acts on the page while you have it.
   - The bridge's input ran for real in this container (Chromium, no window): a tap, a card number, Tab and a name
     landed in the right fields, the picture came back, and no page notes were left.
 
+- **Live (2026-12-20):**
+  - Migration `20270114000000` is applied: RLS is on, the four functions are callable by the service role only, and
+    the table is in account deletion's list (43 tables). A rolled-back check read the default owner and refused
+    an unknown task.
+  - `aro-jobs`, `aro-studio`, `ai-router` and `aro-bridge` are deployed; each answers 401 when signed out. The
+    program served for download is bridge 1.7.0.
+  - The cloud browser endpoint runs `ghcr.io/affannamu/aro-cloud-browser@sha256:ade2663b…77af` (bridge 1.7.0), still
+    with no always-on workers.
+
 **Not done yet in stage 8:**
 
-- **Applying it live.** The migration needs your approval; then `aro-jobs`, `aro-studio`, `ai-router` and
-  `aro-bridge` are deployed, and the cloud browser image is rebuilt with bridge 1.7.0.
 - **A run on a real computer and a phone.** Only the fake computer and this container's Chromium so far.
 - **The docked phone panel and the desktop split view** (section 9.7). Take-over shows inside the chat card for now.
 - **The cloud browser while you have control.** It still switches off after 3 idle minutes of waiting; a long
