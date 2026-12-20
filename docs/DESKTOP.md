@@ -3,6 +3,9 @@
 Status: **preview**. Built and tested on Linux (X11) in ARO's own test setup. Not yet run on a user's macOS or Windows
 computer.
 
+Live: `aro-studio` (the permission rules) and `aro-bridge` (serving bridge 1.3.0 with `add desktop`) were deployed on
+2026-12-20.
+
 ARO can look at a window on your computer, click, type, press keys and scroll, and (only if you add it) run terminal
 commands. It does this through **NOCA's controllers**: open-source services from NVIDIA
 ([github.com/NVIDIA/NOCA](https://github.com/NVIDIA/NOCA), Apache-2.0) that you install and run on your own computer.
