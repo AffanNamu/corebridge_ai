@@ -32,14 +32,21 @@ export type CloudStart =
   | { id: string; existing: boolean; online: boolean }
   | { error: string };
 
-/** The cloud browser, when the server has it: ARO_CLOUD_BROWSER_ENDPOINT_ID (or ARO_CLOUD_BROWSER_URL) and a RunPod key. */
+/** ARO's RunPod endpoint for the cloud browser (aro-cloud-browser: cpu3g, 2 vCPU, 8 GB, 0 to 3 workers). */
+export const DEFAULT_CLOUD_ENDPOINT = 'ibq00z7ixx763v';
+
+/**
+ * The cloud browser, when the server has a RunPod key. ARO_CLOUD_BROWSER_ENDPOINT_ID (or ARO_CLOUD_BROWSER_URL)
+ * overrides the endpoint; ARO_CLOUD_BROWSER=off switches it off.
+ */
 export function cloudFromEnv(env: ((name: string) => string | undefined) | undefined, fetchImpl?: typeof fetch): CloudDeps | null {
   if (!env) return null;
   if (/^(off|0|false|no)$/i.test(env('ARO_CLOUD_BROWSER')?.trim() ?? '')) return null;
-  const id = env('ARO_CLOUD_BROWSER_ENDPOINT_ID')?.trim();
+  const id = env('ARO_CLOUD_BROWSER_ENDPOINT_ID')?.trim() || DEFAULT_CLOUD_ENDPOINT;
   const url = env('ARO_CLOUD_BROWSER_URL')?.trim().replace(/\/+$/, '');
-  const base = url || (id && /^[a-z0-9]{6,40}$/i.test(id) ? `https://api.runpod.ai/v2/${id}` : '');
-  const key = env('ARO_CLOUD_BROWSER_RUNPOD_API_KEY')?.trim() || env('SANDBOX_API_KEY')?.trim() || env('ARO_MODEL_API_KEY')?.trim() || '';
+  const base = url || (/^[a-z0-9]{6,40}$/i.test(id) ? `https://api.runpod.ai/v2/${id}` : '');
+  const key = env('ARO_CLOUD_BROWSER_RUNPOD_API_KEY')?.trim() || env('SANDBOX_API_KEY')?.trim() || env('ARO_IMAGE_RUNPOD_API_KEY')?.trim() ||
+    env('ARO_3D_RUNPOD_API_KEY')?.trim() || env('ARO_MODEL_API_KEY')?.trim() || '';
   const supabase = env('SUPABASE_URL')?.trim().replace(/\/+$/, '');
   if (!base || !key || !supabase || !/^https:\/\//.test(supabase)) return null;
   return { base, key, bridgeUrl: `${supabase}/functions/v1/aro-bridge`, fetchImpl };

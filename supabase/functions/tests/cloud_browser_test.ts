@@ -292,6 +292,6 @@ Deno.test('cloud browser: plans, input checks and server settings', () => {
   assertEquals(cloudFromEnv(env)?.base, 'https://api.runpod.ai/v2/cloudtest');
   assertEquals(cloudFromEnv(env)?.bridgeUrl, 'https://proj.supabase.co/functions/v1/aro-bridge');
   assertEquals(cloudFromEnv((n) => (n === 'ARO_CLOUD_BROWSER' ? 'off' : ENV[n])), null, 'switch');
-  assertEquals(cloudFromEnv((n) => (n === 'ARO_CLOUD_BROWSER_ENDPOINT_ID' ? undefined : ENV[n])), null, 'no endpoint, no cloud');
+  assertEquals(cloudFromEnv((n) => (n === 'ARO_CLOUD_BROWSER_ENDPOINT_ID' ? undefined : ENV[n]))?.base, 'https://api.runpod.ai/v2/ibq00z7ixx763v', "ARO's own endpoint by default");
   assertEquals(cloudFromEnv((n) => (n === 'SANDBOX_API_KEY' ? undefined : ENV[n])), null, 'no key, no cloud');
 });

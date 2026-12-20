@@ -1019,12 +1019,29 @@ Migration: `20270110000000_aro_cloud_computer.sql`.
   - The image was built in this container and its offline self-test passed: "23 tools, page read, field filled,
     picture 11 KB".
 - **Server settings:**
-  - `ARO_CLOUD_BROWSER_ENDPOINT_ID` (or `ARO_CLOUD_BROWSER_URL`).
-  - The RunPod key: `ARO_CLOUD_BROWSER_RUNPOD_API_KEY`, or else the existing `SANDBOX_API_KEY` or `ARO_MODEL_API_KEY`.
+  - The endpoint: ARO's own `ibq00z7ixx763v` by default; `ARO_CLOUD_BROWSER_ENDPOINT_ID` (or `ARO_CLOUD_BROWSER_URL`)
+    overrides it.
+  - The RunPod key: `ARO_CLOUD_BROWSER_RUNPOD_API_KEY`, or else the existing `SANDBOX_API_KEY`,
+    `ARO_IMAGE_RUNPOD_API_KEY`, `ARO_3D_RUNPOD_API_KEY` or `ARO_MODEL_API_KEY`.
   - `ARO_CLOUD_BROWSER=off` switches it off.
-  - Without an endpoint, chat offers no cloud plans.
-- **Live status:** the migration is applied to the live database (2026-12-20; checked: the three new columns and
-  `aro_bridge_live`, `aro_cloud_start`, `aro_cloud_attach`, `aro_cloud_stop`).
+  - Without a key, chat offers no cloud plans.
+- **Live status (2026-12-20):**
+  - **The migration** is applied to the live database. Checked: the three new columns, and `aro_bridge_live`,
+    `aro_cloud_start`, `aro_cloud_attach` and `aro_cloud_stop`.
+  - **The image** was built and pushed by CI. Every step passed, including the offline self-test, and it pulls without
+    a password: `ghcr.io/affannamu/aro-cloud-browser@sha256:18e5231c…bb3e7`.
+  - **The RunPod endpoint `aro-cloud-browser`** (`ibq00z7ixx763v`): cpu3g, 2 vCPU, 8 GB, 0 to 3 workers, 5 s idle,
+    a 32-minute job limit, pinned to that digest, and no environment variables.
+  - **A live run** with a test session in the live database:
+    - The worker started 6 s after the request and came online with 23 tools.
+    - Through the live `aro-bridge` function it opened, read and took a picture of a public page (Arabic, Chinese
+      and Cyrillic text rendered with the Noto fonts).
+    - When the session was ended (`aro_cloud_stop`) it stopped by itself: "ARO ended this session.", exit 0.
+    - 64 s billed, about $0.002.
+    - Afterwards: 0 running workers; the test rows were removed.
+  - **Deployed:** `aro-bridge`, `aro-jobs` and `ai-router` (401 when signed out).
+  - **Not run live yet:** a whole browser task started from chat. That needs a model call, so the first one will be
+    a real user's. The server starting a worker with its own RunPod key has only run in tests.
 
 **Not done yet in stage 7:**
 
