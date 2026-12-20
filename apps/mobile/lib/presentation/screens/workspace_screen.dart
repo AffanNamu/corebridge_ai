@@ -137,7 +137,9 @@ class _WorkspaceHomeScreenState extends ConsumerState<WorkspaceHomeScreen> {
                 onPressed: () => showBrowserSites(context, ref),
               ),
               body: 'Needs Google Chrome and Node.js. On that computer: node aro-bridge.mjs add browser, then start the bridge. '
-                  'A Chrome window opens that you can watch and take over. Files ARO may upload go in the "ARO Browser Files" folder.\n'
+                  'A Chrome window opens that you can watch and take over. Files ARO may upload go in the "ARO Browser Files" folder. '
+                  'To stay signed in to sites, add it with --keep-sign-ins: you sign in yourself, the sign-ins stay on that computer '
+                  'and ARO never receives them (delete them with: node aro-bridge.mjs forget-sign-ins).\n'
                   'ARO asks before opening a new site, sending a form, uploading a file or ticking a declaration, and never sends a form twice. '
                   'It never types card, bank or password details and never tries to pass a human check: those are yours to do in the window.',
             ),

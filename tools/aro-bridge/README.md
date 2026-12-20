@@ -29,11 +29,18 @@ every command, and never touches password managers. Setup and rules: docs/DESKTO
 
 ## The browser (`add browser`)
 
-Runs Playwright MCP (Apache-2.0), pinned to 0.0.86, with a fresh in-memory profile each start and the window shown,
+Runs Playwright MCP (Apache-2.0), pinned to 0.0.86, with a fresh in-memory profile each start (unless `--keep-sign-ins`, below) and the window shown,
 so you can watch it and take over. It can upload only files in `~/ARO Browser Files`: this program refuses any other
 path before the server sees the call, and the two tools that would run code in the page are never offered. ARO decides
 on its server which page actions need your approval (`supabase/functions/_shared/browser/policy.ts`). Never typed by
 ARO: card, bank and password details, one-time codes; never passed by ARO: human checks.
+
+**Kept sign-ins (`add browser --keep-sign-ins`).** Instead of a fresh profile, the browser uses its own profile in
+`~/.aro-bridge/browser-profile` (not your everyday Chrome profile; the folder is readable only by you). Sites you sign
+in to in that window stay signed in between starts. You sign in yourself: ARO still never types passwords. The cookies
+stay on this computer: ARO's server only sees what the pages show. `node aro-bridge.mjs forget-sign-ins` deletes the
+whole profile (sign-ins, cookies and history); it refuses while the browser is open. To sign out of one site only,
+sign out of it in the window. Site rules set in the ARO app (allow, ask, read only, block) apply here too.
 
 
 ## ARO's cloud browser (`cloud`)

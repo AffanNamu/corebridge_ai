@@ -4,6 +4,9 @@
 //   node aro-bridge.mjs pair <CODE>          connect this computer to your ARO account (code from the ARO app)
 //   node aro-bridge.mjs add blender          add Blender (needs Blender with the blender-mcp add-on, and uv)
 //   node aro-bridge.mjs add browser          add a Chrome window ARO can use (needs Google Chrome)
+//   node aro-bridge.mjs add browser --keep-sign-ins
+//                                            the same, but sites you sign in to stay signed in (kept on this computer)
+//   node aro-bridge.mjs forget-sign-ins      delete the browser's kept sign-ins, cookies and history on this computer
 //   node aro-bridge.mjs add desktop --token-file <file> [--ca <cert.pem>] [--computer <https://…>] [--terminal [<https://…>]]
 //                                            let ARO see and use windows on this computer through NVIDIA's NOCA
 //                                            controllers, which you run here (docs/DESKTOP.md)
@@ -28,13 +31,13 @@
 // Needs Node.js 18 or newer. No installs.
 
 import { spawn } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir, hostname, tmpdir } from 'node:os';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { pathToFileURL } from 'node:url';
 
-export const VERSION = '1.4.0';
+export const VERSION = '1.5.0';
 const DEFAULT_URL = '__ARO_BRIDGE_URL__';
 const PROTOCOL = '2025-06-18';
 const CALL_TIMEOUT_MS = 120_000;
@@ -63,7 +66,8 @@ export const PRESETS = {
     help: 'Lets ARO read and write files in the folder you name (and nowhere else). Needs Node.js.',
   },
   // A Chrome window ARO can use (Playwright MCP, Apache-2.0). It is shown on screen, so you can watch it and take
-  // over at any time. Each start has a fresh profile kept in memory: no saved sign-ins, nothing left behind. ARO can
+  // over at any time. Each start has a fresh profile kept in memory: no saved sign-ins, nothing left behind (with
+  // --keep-sign-ins, its own profile on this computer instead: see browserProfileFolder). ARO can
   // upload only the files you put in the uploads folder. ARO decides on its server which page actions need your
   // approval; the two tools that would run any code in the page are never offered.
   browser: {
@@ -79,6 +83,34 @@ export const PRESETS = {
 /** The one folder the browser may upload from (and save its page snapshots and screenshots in). */
 export function uploadsFolder(home = homedir()) {
   return join(home, 'ARO Browser Files');
+}
+
+/**
+ * With `add browser --keep-sign-ins`: the browser's own profile (not your everyday Chrome profile). Sites you sign in
+ * to in that window stay signed in between starts. It stays on this computer: ARO's server never receives its cookies
+ * or passwords, only what the pages show. `forget-sign-ins` deletes it.
+ */
+export function browserProfileFolder(home = homedir()) {
+  return join(process.env.ARO_BRIDGE_HOME || join(home, '.aro-bridge'), 'browser-profile');
+}
+
+/** True while a browser is using the profile (Chrome's lock file is there; on Linux and macOS it's a dangling link). */
+export function profileInUse(folder) {
+  for (const name of ['SingletonLock', 'lockfile']) {
+    try {
+      lstatSync(join(folder, name));
+      return true;
+    } catch { /* not there */ }
+  }
+  return false;
+}
+
+/** Deletes the kept profile. Returns what happened, as a line to show. */
+export function forgetSignIns(folder = browserProfileFolder()) {
+  if (!existsSync(folder)) return 'There are no kept sign-ins on this computer.';
+  if (profileInUse(folder)) throw new Error('The browser is still open. Stop the bridge (Ctrl+C) and run this again.');
+  rmSync(folder, { recursive: true, force: true });
+  return `✓ Deleted the browser's kept sign-ins, cookies and history (${folder}).`;
 }
 
 export function configPath(home = homedir()) {
@@ -113,7 +145,7 @@ export function describeServer(spec) {
 const SERVER_NAME = /^[A-Za-z0-9][A-Za-z0-9_-]{0,39}$/;
 
 /** Parses `add` arguments into a server entry, or returns an error message. */
-export function serverFromArgs(args) {
+export function serverFromArgs(args, { keepSignIns = false } = {}) {
   const [name, ...rest] = args;
   if (!name || !SERVER_NAME.test(name)) return 'Give the server a short name (letters, numbers, - or _), e.g. add blender';
   const dash = rest.indexOf('--');
@@ -134,6 +166,14 @@ export function serverFromArgs(args) {
     server.cwd = folder;
     server.args.push('--output-dir', join(folder, '.aro-output'));
     help = `Uploads folder: ${folder}\n  ${help}`;
+  }
+  if (keepSignIns) {
+    if (name.toLowerCase() !== 'browser') return '--keep-sign-ins is only for the browser: add browser --keep-sign-ins';
+    const profile = browserProfileFolder();
+    server.args = server.args.map((a) => (a === '--isolated' ? ['--user-data-dir', profile] : [a])).flat();
+    server.keepSignIns = true;
+    help += `\n  Sign-ins are kept in ${profile}, on this computer only: ARO never receives them. Sign in yourself in the ` +
+      'window; ARO never types passwords. Delete them any time with: node aro-bridge.mjs forget-sign-ins';
   }
   return { name, server, help };
 }
@@ -925,8 +965,11 @@ export async function main(argv = process.argv.slice(2), { log = console.log, fe
       return;
     }
     case 'add': {
-      const parsed = args[0]?.toLowerCase() === 'desktop' ? desktopFromArgs(argv.slice(argv.indexOf(args[0]) + 1)) : serverFromArgs(args);
+      const parsed = args[0]?.toLowerCase() === 'desktop'
+        ? desktopFromArgs(argv.slice(argv.indexOf(args[0]) + 1))
+        : serverFromArgs(args, { keepSignIns: flags.has('--keep-sign-ins') });
       if (typeof parsed === 'string') throw new Error(parsed);
+      if (parsed.server.keepSignIns) mkdirSync(browserProfileFolder(), { recursive: true, mode: 0o700 });
       saveConfig({ ...config, url: url || config.url, servers: { ...config.servers, [parsed.name]: parsed.server } });
       log(`✓ Added ${parsed.name}: ${describeServer(parsed.server)}`);
       if (parsed.help) log(`  ${parsed.help}`);
@@ -949,6 +992,8 @@ export async function main(argv = process.argv.slice(2), { log = console.log, fe
       for (const [n, h] of Object.entries(config.http)) log(`  ${n}: ${h.url}${h.keyHeader ? ` (key in ${h.keyHeader})` : ''}  [service for a custom connector]`);
       return;
     }
+    case 'forget-sign-ins':
+      return log(forgetSignIns());
     case 'unpair': {
       saveConfig({ ...config, token: '', id: '' });
       log('✓ Forgot the ARO connection on this computer. Remove it in the app too (Connected tools).');
@@ -966,7 +1011,7 @@ export async function main(argv = process.argv.slice(2), { log = console.log, fe
     case 'version':
       return log(VERSION);
     default:
-      throw new Error(`Unknown command "${command}". Commands: pair, add, add-http, remove, list, unpair, run, cloud`);
+      throw new Error(`Unknown command "${command}". Commands: pair, add, add-http, remove, list, unpair, forget-sign-ins, run, cloud`);
   }
 }
 

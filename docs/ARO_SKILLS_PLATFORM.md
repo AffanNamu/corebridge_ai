@@ -897,7 +897,7 @@ each page action needs, never the model or the page.**
 - **The browser host:** ARO Bridge 1.2.0 has a ready-made `add browser`. It runs Microsoft's Playwright MCP server
   (Apache-2.0, pinned to 0.0.86; started with npx, no code copied).
   - **What the user sees:** the Chrome window is shown on screen, so the user can watch it and take over at any time.
-  - **No saved sign-ins:** each start has a fresh profile, kept in memory and never saved to disk.
+  - **No saved sign-ins by default:** each start has a fresh profile, kept in memory and never saved to disk (`--keep-sign-ins` changes that: see below).
   - **Uploads:** files can come only from one folder, `~/ARO Browser Files`. The server refuses anything else, and the
     bridge checks again itself, following links, before the server sees the call.
   - **Running code in the page is off:** the two tools that do it (`browser_evaluate`, `browser_run_code_unsafe`) are
@@ -1085,6 +1085,19 @@ Migration: `20270110000000_aro_cloud_computer.sql`.
   - **Not run live yet:** a whole browser task started from chat. That needs a model call, so the first one will be
     a real user's. The server starting a worker with its own RunPod key has only run in tests.
 
+**Kept sign-ins on the user's computer (built, bridge 1.5.0):**
+
+- `node aro-bridge.mjs add browser --keep-sign-ins` gives the browser its own profile in
+  `~/.aro-bridge/browser-profile` (mode 700) instead of a fresh in-memory one. Sites the user signs in to in that window
+  stay signed in between starts.
+- The user signs in themselves; ARO still never types passwords. The cookies stay on that computer: the bridge sends
+  ARO only tool results (page text and pictures), never the profile.
+- `node aro-bridge.mjs forget-sign-ins` deletes the whole profile. It refuses while Chrome holds the profile's lock.
+  To sign out of one site, the user signs out of it in the window.
+- Checked for real in this container with Chromium: signed in on one start, still signed in on the next; a fresh
+  profile was signed out; after forget-sign-ins it was signed out again.
+- The setup text in the app and on the web mentions it.
+
 **Site rules (built):**
 
 - **Four rules** (`_shared/browser/sites.ts`), loosest to strictest:
@@ -1115,7 +1128,8 @@ Migration: `20270110000000_aro_cloud_computer.sql`.
   browser itself ran for real in this container (Chromium, no window).
 - **Watching from the phone.** The app and web now show a picture of the page after each step. Taking control from the
   phone (touches going to the page) is stage 8; until then, take-over is the Chrome window on the computer.
-- **Kept sign-ins.** Every start is signed out; "keep me signed in on this site" isn't built.
+- **Kept sign-ins in the cloud browser.** It starts signed out every time. Keeping sign-ins there would mean storing
+  cookies on ARO's servers; that needs a decision first.
 - **Uploads in the cloud browser.** Files would have to come from the user's Library; not built.
 
 ---
