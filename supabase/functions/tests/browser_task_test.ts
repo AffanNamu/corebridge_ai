@@ -25,7 +25,10 @@ const SUBMITTED = SITE + 'submitted.html?name=Test+Person&email=test%40example.o
 
 const TOOL_NAMES = ['browser_navigate', 'browser_snapshot', 'browser_type', 'browser_select_option', 'browser_click', 'browser_file_upload',
   'browser_press_key', 'browser_navigate_back'];
-const TOOLS = TOOL_NAMES.map((name) => ({ server: 'browser', name, description: name, inputSchema: { type: 'object', properties: {} }, readOnly: name === 'browser_snapshot' }));
+const toolsOf = (names: string[]) => names.map((name) => ({ server: 'browser', name, description: name, inputSchema: { type: 'object', properties: {} }, readOnly: name === 'browser_snapshot' || name === 'browser_take_screenshot' }));
+const TOOLS = toolsOf(TOOL_NAMES);
+/** A tiny JPEG (base64) standing in for the page picture. */
+const JPEG = btoa(String.fromCharCode(0xff, 0xd8, 0xff, 0xe0, 1, 2, 3, 0xff, 0xd9));
 
 /** The recorded answer for a call: same tool, and the same page or element. */
 function answer(c: { tool: string; args: Record<string, any> }, page: { url: string }) {
@@ -34,6 +37,9 @@ function answer(c: { tool: string; args: Record<string, any> }, page: { url: str
   if (c.tool === 'browser_navigate') { rec = pick((r) => r.args.url === c.args.url); page.url = c.args.url; }
   else if (c.tool === 'browser_snapshot') rec = REC.filter((r) => r.name === 'browser_snapshot' && r.text.includes(`Page URL: ${page.url}`)).at(page.url.endsWith('apply.html') ? -1 : 0);
   else if (c.tool === 'browser_click') rec = pick((r) => r.args.target === c.args.target);
+  else if (c.tool === 'browser_take_screenshot') {
+    return { content: [{ type: 'text', text: `### Result\nTook the viewport screenshot of ${page.url}` }, { type: 'image', data: JPEG, mimeType: 'image/jpeg' }] };
+  }
   else rec = pick(() => true);
   if (rec?.text.includes('submitted.html')) page.url = SUBMITTED;
   return { content: [{ type: 'text', text: rec?.text ?? '### Error\nno recording' }] };
@@ -47,10 +53,10 @@ const post = (db: TestDb, body: Record<string, unknown>, token?: string) =>
  * The user's computer. Each wait of ARO's is one poll of the bridge. `mode`: 'answer' runs the call; 'crash' makes
  * ARO's invocation die before the computer sees the call; 'hold' lets the computer take the call and never answer.
  */
-async function fakeComputer(db: TestDb) {
+async function fakeComputer(db: TestDb, tools = TOOLS) {
   const { code } = await post(db, { action: 'pair_start' });
   const { token } = await post(db, { action: 'pair', code, name: 'Home PC' });
-  await post(db, { action: 'poll', tools: TOOLS }, token);
+  await post(db, { action: 'poll', tools }, token);
   const ran: any[] = [];
   const page = { url: '' };
   let offset = 0;
@@ -74,9 +80,26 @@ async function fakeComputer(db: TestDb) {
   return pc;
 }
 
-async function setup(input: Record<string, unknown>, script: Parameters<typeof scriptedModel>[0]) {
+/** Stored files, for the live page pictures. */
+function fakeStorage() {
+  const files = new Map<string, { body: Uint8Array; type: string }>();
+  const removed: string[] = [];
+  const uploads: string[] = [];
+  return {
+    files, removed, uploads,
+    signedUploadUrl: (b: string, p: string) => Promise.resolve(`https://proj.supabase.co/up/${b}/${p}`),
+    signedDownloadUrl: (b: string, p: string, s = 60) => Promise.resolve(`https://proj.supabase.co/sign/${b}/${p}?expires=${s}`),
+    remove: (b: string, ps: string[]) => { for (const p of ps) { files.delete(`${b}/${p}`); removed.push(`${b}/${p}`); } return Promise.resolve(); },
+    upload: (b: string, p: string, body: Uint8Array, type: string) => { files.set(`${b}/${p}`, { body, type }); uploads.push(`${b}/${p}`); return Promise.resolve(); },
+    download: () => Promise.reject(new Error('not used')),
+    list: () => Promise.resolve([]),
+  };
+}
+
+async function setup(input: Record<string, unknown>, script: Parameters<typeof scriptedModel>[0], opts: { frames?: boolean } = {}) {
   const db = await testDb();
-  const pc = await fakeComputer(db);
+  const pc = await fakeComputer(db, opts.frames ? toolsOf([...TOOL_NAMES, 'browser_take_screenshot']) : TOOLS);
+  const storage = opts.frames ? fakeStorage() : undefined;
   const model = scriptedModel(script);
   const created = await db.rpc<any>('aro_job_plan_create', { p_user: 'u1', p_plan: { title: 'Browser', jobs: [{ engine: 'browser.task', input }] }, p_approve: true });
   assert(created.plan, JSON.stringify(created));
@@ -84,7 +107,7 @@ async function setup(input: Record<string, unknown>, script: Parameters<typeof s
   const deps = (deadlineMs = 120_000) => ({
     db, engines: LIVE_ENGINES, deadline: Date.now() + deadlineMs,
     context: (_j: unknown, timeLeft: () => number) => ({
-      endpoints: [ARO], web: { env: () => undefined }, timeLeft, db, sleep: pc.sleep, now: pc.now,
+      endpoints: [ARO], web: { env: () => undefined }, timeLeft, db, sleep: pc.sleep, now: pc.now, ...(storage ? { storage } : {}),
       fetchImpl: (async (_u: string, init: RequestInit) => Response.json(model.handler(JSON.parse(String(init.body))))) as typeof fetch,
     }),
   });
@@ -107,7 +130,7 @@ async function setup(input: Record<string, unknown>, script: Parameters<typeof s
     const out = await db.rpc<any>('aro_job_reply', { p_user: 'u1', p_job: id, p_reply: r });
     assert(out.job, JSON.stringify(out));
   };
-  return { db, pc, model, id, deps, get, runUntilStill, reply };
+  return { db, pc, model, id, deps, get, runUntilStill, reply, storage };
 }
 
 const tools = (pc: { ran: any[] }) => pc.ran.map((c) => c.tool === 'browser_click' ? `click ${c.args.target}` : c.tool.replace('browser_', ''));
@@ -271,6 +294,36 @@ Deno.test({ name: 'browser.task: a new site waits for approval; a no is respecte
   assert(!t.pc.ran.some((c) => c.args.url === 'https://elsewhere.example/rules'));
   assertEquals(job.output.steps.find((s: any) => s.tool === 'browser_navigate' && s.result === 'declined').what, 'Opened https://elsewhere.example/rules');
   assertStringIncludes(t.model.seen[1].messages.at(-1).content, 'the user said no');
+  await t.db.pg.close();
+} });
+
+Deno.test({ name: 'browser.task: a live picture of the page after each read, never of a payment page', ...pg, fn: async () => {
+  const t = await setup({ goal: 'Look at the grant form, then open the checkout page.', start_url: SITE + 'apply.html' }, [
+    { calls: [{ name: 'browser_navigate', args: { url: SITE + 'checkout.html' } }] },
+    { calls: [{ name: 'finish', args: { summary: 'The checkout asks for card details; type those yourself.' } }] },
+  ], { frames: true });
+  // The form was read first: its picture went up, and the status carried its link.
+  const path = `u1/browser/${t.id}/frame.jpg`;
+  const seen: any[] = [];
+  const orig = t.db.rpc.bind(t.db);
+  (t.db as any).rpc = async (fn: string, args: any) => {
+    if (fn === 'aro_job_progress' && args?.p_patch?.output) seen.push(structuredClone(args.p_patch.output));
+    return orig(fn, args);
+  };
+  const job = await t.runUntilStill();
+  assertEquals(job.state, 'completed');
+  assertEquals(t.storage!.uploads, [`aro-assets/${path}`]);
+  const shown = seen.find((o) => o.frame_url);
+  assert(shown, 'a status with the picture: ' + JSON.stringify(seen.map((o) => o.live)));
+  assertEquals(shown.live, 'shown');
+  assertStringIncludes(shown.frame_url, `/sign/aro-assets/${path}?expires=86400`);
+  assert(shown.frame_at);
+  // The checkout has card fields: no picture, and the old one is deleted.
+  assertEquals(job.output.live, 'hidden');
+  assertEquals(job.output.frame_url, undefined);
+  assert(t.storage!.removed.includes(`aro-assets/${path}`));
+  assertEquals(t.storage!.files.size, 0);
+  assertEquals(t.pc.ran.filter((c) => c.tool === 'browser_take_screenshot').length, 1, 'no picture taken of the payment page');
   await t.db.pg.close();
 } });
 

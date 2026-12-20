@@ -925,16 +925,29 @@ each page action needs, never the model or the page.**
   step, the fields filled and the files uploaded.
 - **App and web:** the plan card shows the waiting card under the task (`browser_task_card.dart`,
   `BrowserWaitCard.tsx`).
+- **ARO Browser live view** (`browser_live_view.dart`, `BrowserLiveView.tsx`): a browser view in the plan card with the
+  page title as a tab, an address bar (lock on https, the site in bold), a Live / Your turn / Done badge, a picture of
+  the page, a chip with the last step ARO took, the step count and fields filled, and the step list one tap away. Light
+  and dark themes; a taller view on phones.
+  - **Page pictures:** after each read, the job asks the browser for a JPEG (`browser_take_screenshot`, 15 s at most,
+    skipped if slow) and saves it over the last one at `aro-assets/<user>/browser/<job>/frame.jpg`. The status carries
+    a 24 h signed link (`frame_url`, `frame_at`).
+  - **Never on sign-in or payment pages:** code takes no picture there, deletes the previous one, and sets
+    `live: hidden`; the view says the page is hidden and that what the user types stays on their computer.
+- **Test site:** `tools/aro-browser-testsite` has a modern look (cards, rounded fields, focus rings, light and dark).
+  Styling only, so the recorded snapshots stay valid.
 - **Task states** (`output.task_state`): RUNNING, WAITING_FOR_APPROVAL, WAITING_FOR_USER, RESUMING, COMPLETED.
-- **Checked:** `tests/browser_task_test.ts` (9 tests) runs the job against a fake computer answering with the real
+- **Checked:** `tests/browser_task_test.ts` (10 tests) runs the job against a fake computer answering with the real
   recorded Playwright outputs:
   - the whole grant application with three approvals, an upload and a confirmed send (reference `ARO-TEST-0001`);
   - a forced stop while sending, then a timeout, then the answer: one Submit call in total;
   - a send the computer took and never answered: reported as unknown, and the model's second press refused;
   - the human check handed to the user and back, resuming at the same step, then card fields handed over too;
   - a new site declined;
+  - a page picture saved and linked after reading the form, then deleted and hidden on the checkout page;
   - chat routing, and `job_reply` passing only the browser answers and the card key.
-  - `test/browser_task_card_test.dart` checks the cards in the app (5 tests, screenshots in both themes).
+  - `test/browser_task_card_test.dart` checks the cards and the live view in the app (9 tests, screenshots in both
+    themes).
 - **Engine status:** preview, no credits (the browser runs on the user's computer; model calls count against their plan
   like a Workspace chat). It becomes live after a run on a real computer with Google Chrome.
 - **Live status:** the migration is applied to the live database (2026-12-20; checked: the `browser.task` engine row,
@@ -945,8 +958,8 @@ each page action needs, never the model or the page.**
 
 - **A run on a real computer.** The job has only run against the fake computer with recorded outputs. The bridge's
   browser itself ran for real in this container (Chromium, no window).
-- **Watching from the phone.** The live view and take-over are the Chrome window on the computer itself (stage 8 adds
-  the phone panel).
+- **Watching from the phone.** The app and web now show a picture of the page after each step. Taking control from the
+  phone (touches going to the page) is stage 8; until then, take-over is the Chrome window on the computer.
 - **Kept sign-ins.** Every start is signed out; "keep me signed in on this site" isn't built.
 - **A site policy list** for sites that forbid automated use.
 - **A cloud browser** (option B) for users with no computer connected. It needs a quoted price and your approval.

@@ -7,6 +7,7 @@ import '../../core/di/providers.dart';
 import '../../core/theme/app_theme.dart';
 import '../../domain/entities/aro_job.dart';
 import 'asset_widgets.dart';
+import 'browser_live_view.dart';
 import 'browser_task_card.dart';
 import 'chat_result.dart';
 import 'image_plan.dart';
@@ -173,6 +174,9 @@ class PlanCardView extends StatelessWidget {
   /// Answers a job that waits for the user (a browser task's approval, hand-back or question).
   final void Function(AroJob job, Map<String, dynamic> reply)? onReply;
 
+  /// The browser task's page picture, for tests (the app loads it from the job's signed link).
+  final ImageProvider? browserFrame;
+
   const PlanCardView({
     super.key,
     required this.plan,
@@ -183,6 +187,7 @@ class PlanCardView extends StatelessWidget {
     required this.onOpenResult,
     this.resultBuilder,
     this.onReply,
+    this.browserFrame,
   });
 
   Widget _stateIcon(AroJob job) => switch (job.state) {
@@ -259,6 +264,8 @@ class PlanCardView extends StatelessWidget {
                 ],
               ),
             ),
+          for (final job in plan.jobs)
+            if (BrowserLive.of(job) case final live?) BrowserLiveView(key: ValueKey('live-${job.id}'), job: job, live: live, frame: browserFrame),
           for (final job in plan.jobs)
             if (BrowserWait.of(job) case final wait? when onReply != null)
               BrowserWaitView(key: ValueKey('wait-${wait.key}'), job: job, wait: wait, busy: busy, onReply: (r) => onReply!(job, r)),

@@ -25,6 +25,7 @@ import {
   snapshotText,
 } from '../_shared/browser/policy.ts';
 import type { JobContext, JobEngine, JobInput, StepResult } from './engines.ts';
+import { SCREENSHOT_BUCKET } from '../_shared/screenshots.ts';
 
 export const MAX_ACTIONS = 40;
 export const MAX_THINKS = 30;
@@ -82,6 +83,8 @@ export interface TaskCheckpoint {
   approvals: { key: string; what: string; approved: boolean; at: string }[];
   summary?: string;
   reply?: Record<string, unknown>;
+  /** The latest picture of the page for the live view (never of sign-in or payment pages). */
+  frame?: { path: string; url: string; at: string };
 }
 
 const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
@@ -171,6 +174,8 @@ function parseCheckpoint(raw: Record<string, any>, input: Record<string, any>): 
     uploads: Array.isArray(raw.uploads) ? raw.uploads : [],
     approvals: Array.isArray(raw.approvals) ? raw.approvals : [],
     summary: typeof raw.summary === 'string' ? raw.summary : undefined,
+    frame: raw.frame && typeof raw.frame.path === 'string' && typeof raw.frame.url === 'string' && typeof raw.frame.at === 'string'
+      ? { path: raw.frame.path.slice(0, 300), url: raw.frame.url.slice(0, 2000), at: raw.frame.at.slice(0, 40) } : undefined,
     reply: raw.reply && typeof raw.reply === 'object' ? raw.reply : undefined,
   };
 }
@@ -186,6 +191,9 @@ function statusOutput(s: TaskCheckpoint, task: TaskStateName): Record<string, un
     ...(s.waiting ? { waiting: { kind: s.waiting.kind, text: s.waiting.text, details: s.waiting.details ?? [], key: s.waiting.key } } : {}),
     steps: s.log.slice(-12),
     submits: s.browser.submits,
+    fields_filled: s.filled.length,
+    ...(s.frame ? { frame_url: s.frame.url, frame_at: s.frame.at } : {}),
+    live: !!(s.browser.flags.payment || s.browser.flags.signin) ? 'hidden' : 'shown',
   };
 }
 
@@ -363,6 +371,7 @@ async function look(s: TaskCheckpoint, job: JobInput, ctx: JobContext): Promise<
   s.notes.push(...notes);
   const yaml = out.text.match(/```yaml\n([\s\S]*?)```/)?.[1] ?? '';
   s.page = clip(yaml || out.text, PAGE_CHARS);
+  await captureFrame(s, job, ctx, pc);
   if (s.browser.flags.challenge) {
     // Code hands over at a human check, before any model call.
     return waitFor(s, {
@@ -372,6 +381,39 @@ async function look(s: TaskCheckpoint, job: JobInput, ctx: JobContext): Promise<
     }, 'resume');
   }
   return next(s, 'think', 'Choosing the next step');
+}
+
+const FRAME_LINK_SECONDS = 24 * 3600;
+const MAX_FRAME_BASE64 = 2_000_000;
+
+/**
+ * A picture of the page for the live view in the app, saved over the previous one (one file per task). Not taken on
+ * sign-in or payment pages: what the user types there stays off ARO's servers. A picture that fails or is slow is
+ * skipped: the task never waits for it.
+ */
+async function captureFrame(s: TaskCheckpoint, job: JobInput, ctx: JobContext, pc: { reg: BridgeRegistry; tools: Map<string, string> }) {
+  const tool = pc.tools.get('browser_take_screenshot');
+  if (!ctx.storage || !tool) return;
+  if (s.browser.flags.payment || s.browser.flags.signin) {
+    if (s.frame) {
+      await ctx.storage.remove(SCREENSHOT_BUCKET, [s.frame.path]).catch(() => {});
+      s.frame = undefined;
+    }
+    return;
+  }
+  try {
+    const out = await pc.reg.call(tool, { type: 'jpeg' }, waitOpts(ctx, 15_000));
+    const img = out.images.find((i) => /^image\/(jpeg|png|webp)$/.test(i.mimeType) && i.data.length <= MAX_FRAME_BASE64);
+    if (!img) return;
+    const bin = atob(img.data);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    const path = `${job.userId}/browser/${job.id}/frame.${img.mimeType === 'image/png' ? 'png' : img.mimeType === 'image/webp' ? 'webp' : 'jpg'}`;
+    await ctx.storage.upload(SCREENSHOT_BUCKET, path, bytes, img.mimeType);
+    s.frame = { path, url: await ctx.storage.signedDownloadUrl(SCREENSHOT_BUCKET, path, FRAME_LINK_SECONDS), at: new Date(ctx.now?.() ?? Date.now()).toISOString() };
+  } catch (err) {
+    if (!(err instanceof BridgeStillRunning || err instanceof BridgeCallExpired || err instanceof McpError)) console.warn('browser.task: no frame', err);
+  }
 }
 
 function prompt(s: TaskCheckpoint, job: JobInput): string {

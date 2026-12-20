@@ -262,3 +262,9 @@ progress {
   position: relative;
   z-index: 30;
 }
+
+/* ARO Browser: the page picture fades in when it changes. */
+@keyframes aro-fade {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}

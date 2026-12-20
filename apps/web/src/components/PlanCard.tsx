@@ -9,7 +9,8 @@ import { JobStateGlyph } from './Icons';
 import { Lock, Sparkles } from 'lucide-react';
 import { useTermsGate } from './TermsDialog';
 import { BrowserWaitCard } from './BrowserWaitCard';
-import { browserWaitOf } from '@/lib/browserTask';
+import { browserLiveOf, browserWaitOf } from '@/lib/browserTask';
+import { BrowserLiveView } from './BrowserLiveView';
 
 
 /** A plan ARO proposed (an ```aro-plan block): approve it, watch it run; finished results show here with Download.
@@ -101,6 +102,10 @@ export function PlanCard({ planId, onOpenAsset, onAnswerInChat, inChat = false, 
             </div>
           </li>
         ))}
+        {plan.jobs.map((j) => {
+          const l = browserLiveOf(j);
+          return l ? <li key={`live-${j.id}`}><BrowserLiveView job={j} live={l} /></li> : null;
+        })}
         {plan.jobs.map((j) => {
           const w = browserWaitOf(j);
           return w ? <li key={`wait-${w.key}`}><BrowserWaitCard job={j} wait={w} busy={busy} onReply={(r) => reply(j, r)} /></li> : null;

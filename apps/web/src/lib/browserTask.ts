@@ -15,3 +15,45 @@ export function browserWaitOf(job: Job): BrowserWait | null {
   const kind = (['approval', 'user', 'question', 'computer'] as const).find((k) => k === w.kind) ?? 'user';
   return { kind, text: w.text, details: Array.isArray(w.details) ? w.details.map(String) : [], key: w.key };
 }
+
+/** What the live view shows, from a browser task's output. The server takes no picture on sign-in or payment pages. */
+export interface BrowserLive {
+  url: string;
+  title: string;
+  step: number;
+  fieldsFilled: number;
+  frameUrl?: string;
+  frameAt?: string;
+  hidden: boolean;
+  steps: { what: string; result: string }[];
+}
+
+export function browserLiveOf(job: Job): BrowserLive | null {
+  if (job.engine !== 'browser.task') return null;
+  const o = (job.output ?? {}) as Record<string, unknown>;
+  if (o.task_state == null && o.url == null) return null;
+  const str = (v: unknown) => (typeof v === 'string' ? v : undefined);
+  return {
+    url: str(o.url) ?? '',
+    title: str(o.title) ?? '',
+    step: typeof o.step === 'number' ? o.step : 0,
+    fieldsFilled: typeof o.fields_filled === 'number' ? o.fields_filled : 0,
+    frameUrl: str(o.frame_url),
+    frameAt: str(o.frame_at),
+    hidden: o.live === 'hidden',
+    steps: Array.isArray(o.steps)
+      ? o.steps.filter((s): s is Record<string, unknown> => !!s && typeof (s as Record<string, unknown>).what === 'string')
+        .map((s) => ({ what: s.what as string, result: str(s.result) ?? 'done' }))
+      : [],
+  };
+}
+
+/** The address bar's parts: secure?, host, the rest (a query is shown as ?…). */
+export function addressParts(url: string): { secure: boolean; host: string; rest: string } {
+  try {
+    const u = new URL(url);
+    return { secure: u.protocol === 'https:', host: u.host.replace(/:\d+$/, '') || url, rest: (u.pathname === '/' ? '' : u.pathname) + (u.search ? '?…' : '') };
+  } catch {
+    return { secure: false, host: url, rest: '' };
+  }
+}
