@@ -35,6 +35,11 @@ path before the server sees the call, and the two tools that would run code in t
 on its server which page actions need your approval (`supabase/functions/_shared/browser/policy.ts`). Never typed by
 ARO: card, bank and password details, one-time codes; never passed by ARO: human checks.
 
+**Files from your ARO Library.** When a task uploads a file from your Library, ARO makes a 10-minute download link
+and this program saves the file in `~/ARO Browser Files/.aro-library/` (the `aro_fetch_file` tool, after you approved
+the upload). It downloads only from ARO's own server (the address you paired with), at most 25 MB, and never follows a
+redirect. The upload then uses that copy.
+
 **Kept sign-ins (`add browser --keep-sign-ins`).** Instead of a fresh profile, the browser uses its own profile in
 `~/.aro-bridge/browser-profile` (not your everyday Chrome profile; the folder is readable only by you). Sites you sign
 in to in that window stay signed in between starts. You sign in yourself: ARO still never types passwords. The cookies

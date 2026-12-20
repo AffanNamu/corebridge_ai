@@ -1085,6 +1085,21 @@ Migration: `20270110000000_aro_cloud_computer.sql`.
   - **Not run live yet:** a whole browser task started from chat. That needs a model call, so the first one will be
     a real user's. The server starting a worker with its own RunPod key has only run in tests.
 
+**Uploads from the Library (built, bridge 1.6.0):**
+
+- When a browser task names a file ("attach my CV.pdf"), chat looks for it in the user's Library (title, with or
+  without the extension, any case). Found files go in the job as `input.library` ({ id, name }, up to 5); the rest stay
+  `input.files` (the ARO Browser Files folder on the computer).
+- Library files work in both browsers, so the cloud browser can now upload. Files from the computer still need the
+  user's own computer; chat says which file isn't in the Library.
+- The upload still needs the user's yes. Only then does ARO make a 10-minute download link for that file and ask the
+  bridge to save it (`aro_fetch_file`): only from ARO's own server, at most 25 MB, no redirects, into
+  `<uploads folder>/.aro-library/`. The upload uses that copy.
+- An older bridge without `aro_fetch_file`, or a file no longer in the Library: the upload fails with the reason, and
+  the model chooses again.
+- The cloud browser image is rebuilt with the new bridge by CI; the RunPod endpoint must then be pinned to the new
+  image before cloud uploads work.
+
 **Kept sign-ins on the user's computer (built, bridge 1.5.0):**
 
 - `node aro-bridge.mjs add browser --keep-sign-ins` gives the browser its own profile in
@@ -1130,7 +1145,6 @@ Migration: `20270110000000_aro_cloud_computer.sql`.
   phone (touches going to the page) is stage 8; until then, take-over is the Chrome window on the computer.
 - **Kept sign-ins in the cloud browser.** It starts signed out every time. Keeping sign-ins there would mean storing
   cookies on ARO's servers; that needs a decision first.
-- **Uploads in the cloud browser.** Files would have to come from the user's Library; not built.
 
 ---
 

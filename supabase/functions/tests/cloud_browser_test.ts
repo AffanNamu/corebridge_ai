@@ -283,9 +283,20 @@ Deno.test('cloud browser: plans, input checks and server settings', () => {
   assertStringIncludes(mine.reply, 'aro-bridge add browser');
   assertStringIncludes(mine.reply, 'cloud browser');
   const files = proposeBrowserTask(browserTaskRequest('Apply for the grant at https://grants.example/apply with plan.pdf')!, false, true) as any;
-  assertStringIncludes(files.reply, 'Uploading files needs');
+  assertStringIncludes(files.reply, 'plan.pdf is not in your Library, so it needs the browser on your own computer');
+  // The same file in the Library: the cloud browser can upload it.
+  const fromLibrary = proposeBrowserTask(browserTaskRequest('Apply for the grant at https://grants.example/apply with plan.pdf')!, false, true,
+    [{ id: '00000000-0000-4000-8000-000000000009', name: 'plan.pdf' }]) as any;
+  assertEquals(fromLibrary.jobs[0].input.where, 'cloud');
+  assertEquals(fromLibrary.jobs[0].input.library, [{ id: '00000000-0000-4000-8000-000000000009', name: 'plan.pdf' }]);
+  assertEquals(fromLibrary.jobs[0].input.files, undefined);
+  assert(fromLibrary.notes.some((n: string) => n.startsWith('From your Library: plan.pdf.')));
+  assertEquals(validateBrowserTask(fromLibrary.jobs[0].input), null);
 
-  assertEquals(validateBrowserTask({ goal: 'Apply for it', start_url: 'https://a.example', where: 'cloud', files: ['cv.pdf'] }), 'Uploading files needs the browser on your own computer.');
+  assertEquals(validateBrowserTask({ goal: 'Apply for it', start_url: 'https://a.example', where: 'cloud', files: ['cv.pdf'] }),
+    'Files from your computer need the browser on your own computer. Files in your ARO Library work in the cloud browser too.');
+  assertEquals(validateBrowserTask({ goal: 'Apply for it', start_url: 'https://a.example', library: [{ id: 'nope', name: 'cv.pdf' }] }),
+    'Library files are up to 5 files from your ARO Library.');
   assertEquals(validateBrowserTask({ goal: 'Apply for it', start_url: 'https://a.example', where: 'moon' }), 'Where must be computer or cloud.');
   assertEquals(validateBrowserTask({ goal: 'Apply for it', start_url: 'https://a.example', where: 'cloud' }), null);
 

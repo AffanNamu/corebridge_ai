@@ -9,7 +9,7 @@ import { LIVE_ENGINES } from '../aro-jobs/engines.ts';
 import { runJob } from '../aro-jobs/runner.ts';
 import { validateBrowserTask } from '../aro-jobs/browser_engine.ts';
 import { builtinEntries } from '../_shared/registry/builtin.ts';
-import { browserTaskRequest, proposeBrowserTask } from '../_shared/orchestrator.ts';
+import { browserTaskRequest, matchLibraryFiles, namedFiles, proposeBrowserTask } from '../_shared/orchestrator.ts';
 import { handleRequest as chatRouter } from '../ai-router/handler.ts';
 import { handleRequest as jobsApi } from '../aro-jobs/handler.ts';
 import type { Endpoint } from '../_shared/llm/types.ts';
@@ -37,6 +37,9 @@ function answer(c: { tool: string; args: Record<string, any> }, page: { url: str
   if (c.tool === 'browser_navigate') { rec = pick((r) => r.args.url === c.args.url); page.url = c.args.url; }
   else if (c.tool === 'browser_snapshot') rec = REC.filter((r) => r.name === 'browser_snapshot' && r.text.includes(`Page URL: ${page.url}`)).at(page.url.endsWith('apply.html') ? -1 : 0);
   else if (c.tool === 'browser_click') rec = pick((r) => r.args.target === c.args.target);
+  else if (c.tool === 'aro_fetch_file') {
+    return { content: [{ type: 'text', text: `Saved: /home/u/ARO Browser Files/.aro-library/${c.args.name}` }] };
+  }
   else if (c.tool === 'browser_take_screenshot') {
     return { content: [{ type: 'text', text: `### Result\nTook the viewport screenshot of ${page.url}` }, { type: 'image', data: JPEG, mimeType: 'image/jpeg' }] };
   }
@@ -96,10 +99,10 @@ function fakeStorage() {
   };
 }
 
-async function setup(input: Record<string, unknown>, script: Parameters<typeof scriptedModel>[0], opts: { frames?: boolean } = {}) {
+async function setup(input: Record<string, unknown>, script: Parameters<typeof scriptedModel>[0], opts: { frames?: boolean; tools?: string[] } = {}) {
   const db = await testDb();
-  const pc = await fakeComputer(db, opts.frames ? toolsOf([...TOOL_NAMES, 'browser_take_screenshot']) : TOOLS);
-  const storage = opts.frames ? fakeStorage() : undefined;
+  const pc = await fakeComputer(db, opts.frames ? toolsOf([...TOOL_NAMES, 'browser_take_screenshot']) : opts.tools ? toolsOf(opts.tools) : TOOLS);
+  const storage = opts.frames || opts.tools ? fakeStorage() : undefined;
   const model = scriptedModel(script);
   const created = await db.rpc<any>('aro_job_plan_create', { p_user: 'u1', p_plan: { title: 'Browser', jobs: [{ engine: 'browser.task', input }] }, p_approve: true });
   assert(created.plan, JSON.stringify(created));
@@ -194,6 +197,60 @@ Deno.test({ name: 'browser.task: the grant application, with approvals, an uploa
   assertStringIncludes(v.text, 'Confirmed by the site, reference **ARO-TEST-0001**');
   assertStringIncludes(v.text, '**Files uploaded:** plan.txt');
   await t.db.pg.close();
+} });
+
+Deno.test({ name: 'browser.task: a file from the Library is saved on the computer first, then uploaded from there', ...pg, fn: async () => {
+  const library = [{ id: '00000000-0000-4000-8000-000000000001', name: 'Business plan.pdf' }];
+  const t = await setup({ goal: 'Upload my business plan to the grant form.', start_url: SITE + 'apply.html', library }, [
+    { calls: [{ name: 'browser_click', args: { element: 'Project plan', target: 'e14' } }] },
+    { calls: [{ name: 'browser_file_upload', args: { paths: ['Business plan.pdf'] } }] },
+    { calls: [{ name: 'finish', args: { summary: 'The plan is attached; nothing was sent.' } }] },
+  ], { tools: [...TOOL_NAMES, 'aro_fetch_file'] });
+  // The Library file, in this user's storage.
+  await t.db.sql(`insert into aro_assets (id, user_id, kind, title, source, current_version) values ('${library[0].id}', 'u1', 'document', 'Business plan.pdf', 'upload', 1)`);
+  await t.db.sql(`insert into aro_asset_versions (asset_id, version, storage_bucket, storage_path, mime, bytes) values ('${library[0].id}', 1, 'aro-assets', 'u1/uploads/plan.pdf', 'application/pdf', 1200)`);
+
+  let job = await t.runUntilStill();
+  assertStringIncludes(t.model.seen[0].messages.at(-1).content as string, 'Files from the user\'s ARO Library you may upload (use these exact names as the paths): "Business plan.pdf"');
+  assertEquals(job.output.waiting.details.at(-1), 'File: Business plan.pdf', 'the approval names the file');
+  assertEquals(tools(t.pc).filter((x) => x === 'aro_fetch_file').length, 0, 'nothing is fetched before the approval');
+
+  await t.reply({ approve: true, key: job.output.waiting.key });
+  job = await t.runUntilStill();
+  assertEquals(job.state, 'completed', JSON.stringify(job.output));
+  const fetched = t.pc.ran.find((c) => c.tool === 'aro_fetch_file');
+  assertEquals(fetched.args.name, 'Business plan.pdf');
+  assertEquals(fetched.args.url, 'https://proj.supabase.co/sign/aro-assets/u1/uploads/plan.pdf?expires=600', 'a 10-minute link to this file only');
+  const up = t.pc.ran.find((c) => c.tool === 'browser_file_upload');
+  assertEquals(up.args.paths, ['/home/u/ARO Browser Files/.aro-library/Business plan.pdf']);
+  assertEquals(tools(t.pc).indexOf('aro_fetch_file') + 1, tools(t.pc).indexOf('file_upload'), 'saved just before the upload');
+  assertEquals(job.output.uploads, ['Business plan.pdf']);
+  await t.db.pg.close();
+} });
+
+Deno.test({ name: 'browser.task: a Library upload on an older bridge, or of a file that is gone, fails with a reason', ...pg, fn: async () => {
+  const library = [{ id: '00000000-0000-4000-8000-000000000002', name: 'cv.pdf' }];
+  const script = [
+    { calls: [{ name: 'browser_file_upload', args: { paths: ['cv.pdf'] } }] },
+    { calls: [{ name: 'finish', args: { summary: 'Could not attach the CV.' } }] },
+  ];
+  // No aro_fetch_file on this computer: an older bridge.
+  const old = await setup({ goal: 'Attach my CV to the form.', start_url: SITE + 'apply.html', library }, script, { tools: TOOL_NAMES });
+  let job = await old.runUntilStill();
+  await old.reply({ approve: true, key: job.output.waiting.key });
+  job = await old.runUntilStill();
+  assertEquals(job.state, 'completed');
+  assertStringIncludes(JSON.stringify(old.model.seen.at(-1).messages), '1.6.0 or newer');
+  assertEquals(tools(old.pc).filter((x) => x === 'file_upload').length, 0);
+  await old.db.pg.close();
+  // The file isn't in the Library (any more).
+  const gone = await setup({ goal: 'Attach my CV to the form.', start_url: SITE + 'apply.html', library }, script, { tools: [...TOOL_NAMES, 'aro_fetch_file'] });
+  job = await gone.runUntilStill();
+  await gone.reply({ approve: true, key: job.output.waiting.key });
+  job = await gone.runUntilStill();
+  assertStringIncludes(JSON.stringify(gone.model.seen.at(-1).messages), 'is no longer in your Library');
+  assertEquals(tools(gone.pc).filter((x) => x === 'aro_fetch_file' || x === 'file_upload').length, 0);
+  await gone.db.pg.close();
 } });
 
 Deno.test({ name: 'browser.task: a forced stop while sending never presses Send twice', ...pg, fn: async () => {
@@ -353,6 +410,13 @@ Deno.test('chat: which messages are browser tasks', () => {
   assertEquals(plan.jobs[0].input.files, ['plan.pdf', 'My CV.docx']);
   assertEquals(plan.autoStart, undefined, 'the user approves the plan, which allows the first site');
   assertEquals(validateBrowserTask(plan.jobs[0].input as Record<string, unknown>), null);
+  // Named files in the Library come from there; the rest from the computer's folder.
+  const lib = matchLibraryFiles(namedFiles(r.goal), [{ id: 'a1', title: 'My CV' }, { id: 'a2', title: 'other.pdf' }]);
+  assertEquals(lib, [{ id: 'a1', name: 'My CV.docx' }], 'matched with or without the extension, any case');
+  const mixed = proposeBrowserTask(r, true, false, [{ id: '00000000-0000-4000-8000-000000000003', name: 'My CV.docx' }]) as any;
+  assertEquals(mixed.jobs[0].input.files, ['plan.pdf']);
+  assertEquals(mixed.jobs[0].input.library, [{ id: '00000000-0000-4000-8000-000000000003', name: 'My CV.docx' }]);
+  assert(mixed.notes.some((n: string) => n.startsWith('From your Library: My CV.docx.')));
   assertEquals(proposeBrowserTask(r, false), null, 'no computer: chat answers as before');
   const setup = proposeBrowserTask(browserTaskRequest('Open https://news.example in my browser and read me the headlines')!, false);
   assert(setup && 'reply' in setup);

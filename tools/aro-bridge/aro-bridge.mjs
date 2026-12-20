@@ -37,7 +37,7 @@ import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { pathToFileURL } from 'node:url';
 
-export const VERSION = '1.5.0';
+export const VERSION = '1.6.0';
 const DEFAULT_URL = '__ARO_BRIDGE_URL__';
 const PROTOCOL = '2025-06-18';
 const CALL_TIMEOUT_MS = 120_000;
@@ -46,6 +46,10 @@ const MAX_TEXT_CHARS = 200_000;
 /** Local HTTP services (add-http): the tool name ARO uses for their calls, and limits. */
 export const HTTP_TOOL = '__http__';
 const HTTP_TIMEOUT_MS = 30_000;
+/** The bridge's own tool on the browser: saves a file from the user's ARO Library into the uploads folder. */
+export const FETCH_TOOL = 'aro_fetch_file';
+export const FETCH_MAX_BYTES = 25 * 1024 * 1024;
+const FETCH_TIMEOUT_MS = 120_000;
 const MAX_HTTP_BODY = 1_000_000;
 const MAX_HTTP_ANSWER = 2_000_000;
 const HTTP_NAME = /^[a-z0-9][a-z0-9_-]{0,39}$/;
@@ -281,9 +285,12 @@ export const httpServiceTool = (name) => ({ server: name, name: HTTP_TOOL, http:
 
 /** One MCP server over stdio (newline-delimited JSON-RPC). */
 export class StdioServer {
-  constructor(name, spec, { verbose = false, spawnImpl = spawn } = {}) {
+  constructor(name, spec, { verbose = false, spawnImpl = spawn, fileOrigin = '', fetchImpl = fetch } = {}) {
     this.name = name;
     this.spec = spec;
+    // Where Library files may come from: ARO's own server (the origin of the bridge address), nowhere else.
+    this.fileOrigin = fileOrigin;
+    this.fetchImpl = fetchImpl;
     this.verbose = verbose;
     this.spawnImpl = spawnImpl;
     this.proc = null;
@@ -335,6 +342,17 @@ export class StdioServer {
       }
       cursor = res?.nextCursor;
       if (!cursor) break;
+    }
+    if (this.spec.cwd && this.fileOrigin) {
+      this.tools.push({
+        server: this.name, name: FETCH_TOOL,
+        description: "Saves a file from the user's ARO Library into the browser's uploads folder, ready to upload. Returns its path.",
+        inputSchema: {
+          type: 'object', additionalProperties: false, required: ['url', 'name'],
+          properties: { url: { type: 'string', description: 'The download link ARO made' }, name: { type: 'string', maxLength: 120 } },
+        },
+        readOnly: false,
+      });
     }
     return this.tools;
   }
@@ -395,6 +413,11 @@ export class StdioServer {
 
   async call(tool, args) {
     if ((this.spec.hidden ?? []).includes(tool)) throw new Error(`${this.name}.${tool} is turned off on this computer.`);
+    if (tool === FETCH_TOOL) {
+      if (!this.spec.cwd || !this.fileOrigin) throw new Error(`${this.name} can't take files from the Library.`);
+      const path = await fetchIntoFolder(this.spec.cwd, args, this.fileOrigin, this.fetchImpl);
+      return { content: [{ type: 'text', text: `Saved: ${path}` }] };
+    }
     // A server with its own folder (the browser): files it is given must be inside that folder.
     if (this.spec.cwd && Array.isArray(args?.paths)) {
       for (const p of args.paths) {
@@ -706,6 +729,45 @@ function nocaMessage(code, message) {
   return `The computer controller refused it: ${oneLine(message || c, 200)}`;
 }
 
+/** A file name that is safe to save: no folders, no hidden or reserved names, at most 120 characters. */
+export function safeFileName(raw) {
+  const name = String(raw ?? '').normalize('NFC').trim();
+  if (!name || name.length > 120 || name.startsWith('.') || /[\\/:*?"<>|\u0000-\u001f]/.test(name)) return null;
+  if (/^(con|prn|aux|nul|com\d|lpt\d)(\.|$)/i.test(name)) return null;
+  return name;
+}
+
+/**
+ * Downloads one Library file (a short-lived link from ARO) into <folder>/.aro-library/<name>, only from [origin] and
+ * at most FETCH_MAX_BYTES. Returns the saved path.
+ */
+export async function fetchIntoFolder(folder, args, origin, fetchImpl = fetch) {
+  const name = safeFileName(args?.name);
+  if (!name) throw new Error('That file name can\'t be saved here.');
+  let url;
+  try {
+    url = new URL(String(args?.url ?? ''));
+  } catch {
+    throw new Error('That is not a download link from ARO.');
+  }
+  if (url.origin !== origin || url.username || url.password) throw new Error('Files can only come from ARO.');
+  const res = await fetchImpl(url.href, { redirect: 'error', signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) });
+  if (!res.ok || !res.body) throw new Error(`ARO answered ${res.status} for the file.`);
+  if (Number(res.headers.get('content-length') ?? 0) > FETCH_MAX_BYTES) throw new Error('The file is larger than 25 MB.');
+  const chunks = [];
+  let size = 0;
+  for await (const chunk of res.body) {
+    size += chunk.length;
+    if (size > FETCH_MAX_BYTES) throw new Error('The file is larger than 25 MB.');
+    chunks.push(chunk);
+  }
+  const dir = join(folder, '.aro-library');
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const path = join(dir, name);
+  writeFileSync(path, Buffer.concat(chunks), { mode: 0o600 });
+  return path;
+}
+
 /** True when [path] (relative to [folder], or absolute) is inside [folder], after following links. */
 export function insideFolder(folder, path) {
   try {
@@ -774,6 +836,14 @@ export function cloudConfig(env = process.env) {
   };
 }
 
+function originOf(url) {
+  try {
+    return new URL(url).origin;
+  } catch {
+    return '';
+  }
+}
+
 async function api(url, body, token, fetchImpl = fetch) {
   const res = await fetchImpl(url, {
     method: 'POST',
@@ -831,7 +901,9 @@ export async function run(config, { confirm = false, verbose = false, fetchImpl 
   }
   for (const name of names) {
     const spec = config.servers[name];
-    const s = spec.builtin === 'desktop' ? new DesktopServer(name, spec, { requestImpl: desktopRequestImpl }) : new StdioServer(name, spec, { verbose, spawnImpl });
+    const s = spec.builtin === 'desktop'
+      ? new DesktopServer(name, spec, { requestImpl: desktopRequestImpl })
+      : new StdioServer(name, spec, { verbose, spawnImpl, fileOrigin: originOf(config.url), fetchImpl });
     try {
       const t = await s.start();
       servers.set(name, s);

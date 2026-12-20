@@ -484,6 +484,23 @@ const MY_BROWSER = /\b(in|with|using|on|through) (my|the) (own )?(browser|comput
 /** File names: one word ("plan.pdf"), or in quotes when they have spaces ("My CV.pdf"). */
 const FILE_NAME = /["“]([^"”\n]{1,80}\.(?:pdf|docx?|odt|rtf|txt|png|jpe?g|webp|csv|xlsx?))["”]|\b([\w][\w.()-]{0,80}\.(?:pdf|docx?|odt|rtf|txt|png|jpe?g|webp|csv|xlsx?))\b/gi;
 
+/** The file names a browser task message mentions (at most 10). */
+export function namedFiles(text: string): string[] {
+  return [...new Set([...text.replace(URL_IN, ' ').matchAll(FILE_NAME)].map((m) => (m[1] ?? m[2]).trim()))].slice(0, 10);
+}
+
+/** Library files whose title is the named file (with or without its extension, any case), at most 5. */
+export function matchLibraryFiles(names: string[], library: LibraryModel[]): { id: string; name: string }[] {
+  const norm = (x: string) => x.normalize('NFC').trim().toLowerCase();
+  const stem = (x: string) => norm(x).replace(/\.[a-z0-9]{1,5}$/, '');
+  const out: { id: string; name: string }[] = [];
+  for (const name of names) {
+    const hit = library.find((a) => norm(a.title) === norm(name)) ?? library.find((a) => norm(a.title) === stem(name));
+    if (hit && !out.some((o) => o.id === hit.id)) out.push({ id: hit.id, name });
+  }
+  return out.slice(0, 5);
+}
+
 /** "Fill in the application at https://… for me": the URL and the goal, or null when this is not a browser task. */
 export function browserTaskRequest(text: string): { url: string; goal: string; explicit: boolean } | null {
   const t = text.trim();
@@ -499,11 +516,17 @@ export function browserTaskRequest(text: string): { url: string; goal: string; e
  * The plan for a browser task on the user's computer; with no browser connected, a plan for ARO's cloud browser when
  * the server has one (`cloud`), else how to set up their own (for an explicit "in my browser" only).
  */
-export function proposeBrowserTask(req: { url: string; goal: string; explicit: boolean }, hasBrowser: boolean, cloud = false): PlanProposal | OrchestratorReply | null {
+export function proposeBrowserTask(
+  req: { url: string; goal: string; explicit: boolean }, hasBrowser: boolean, cloud = false, libraryHits: { id: string; name: string }[] = [],
+): PlanProposal | OrchestratorReply | null {
   let host = '';
   try { host = new URL(req.url).hostname; } catch { return null; }
-  const goal = req.goal.replace(URL_IN, ' ');
-  const files = [...new Set([...goal.matchAll(FILE_NAME)].map((m) => (m[1] ?? m[2]).trim()))].slice(0, 10);
+  // Named files found in the user's Library come from there (on either browser); the rest from their computer.
+  const library = libraryHits.slice(0, 5);
+  const files = namedFiles(req.goal).filter((f) => !library.some((l) => l.name === f));
+  const libraryNote = library.length
+    ? [`From your Library: ${library.map((l) => l.name).join(', ')}. ARO saves a copy in the browser's folder just before the upload, after you say yes.`]
+    : [];
   if (!hasBrowser) {
     const setup = 'install ARO Bridge (Create with tools → Connect your computer), run `aro-bridge add browser` once, keep `aro-bridge` running, then ask me again';
     // The user's own browser was asked for, or the task needs files from their computer: the setup steps.
@@ -511,7 +534,7 @@ export function proposeBrowserTask(req: { url: string; goal: string; explicit: b
       return {
         reply: req.explicit
           ? `To work on websites in your own browser, ${setup}. ARO asks you before it sends anything, and you do human checks, card and sign-in fields yourself.${cloud ? ' Or ask again without "my browser" and ARO can use its cloud browser instead.' : ''}`
-          : `Uploading files needs the browser on your own computer: ${setup}. ARO's cloud browser can do this task without the files.`,
+          : `${files.join(', ')} ${files.length === 1 ? 'is' : 'are'} not in your Library, so ${files.length === 1 ? 'it needs' : 'they need'} the browser on your own computer: ${setup}. Or add ${files.length === 1 ? 'it' : 'them'} to your Library and ask again: ARO's cloud browser can upload files from there.`,
       };
     }
     if (!cloud) return null;
@@ -523,9 +546,10 @@ export function proposeBrowserTask(req: { url: string; goal: string; explicit: b
         'ARO asks you first before it opens another site, ticks a declaration or sends a form. Each request shows what will be sent.',
         'At a human check (CAPTCHA), card, bank or sign-in fields, or a payment button, ARO stops and tells you: those need the browser on your own computer. ARO never tries to pass a human check.',
         'Only the details in your message are used. ARO asks when something is missing, and it never sends the same form twice.',
-        'Up to 30 minutes for one task, and 12 cloud browser tasks a day. Uploading files needs your own computer.',
+        'Up to 30 minutes for one task, and 12 cloud browser tasks a day.',
+        ...libraryNote,
       ],
-      jobs: [{ engine: 'browser.task', title: `Work on ${host}`, input: { goal: req.goal, start_url: req.url, where: 'cloud' } }],
+      jobs: [{ engine: 'browser.task', title: `Work on ${host}`, input: { goal: req.goal, start_url: req.url, where: 'cloud', ...(library.length ? { library } : {}) } }],
       intro: `I can do this in ARO's cloud browser. Approve the plan and I'll start on ${host}; I'll stop and ask you before anything is sent.`,
     };
   }
@@ -536,11 +560,12 @@ export function proposeBrowserTask(req: { url: string; goal: string; explicit: b
       'ARO asks you first before it opens another site, uploads a file, ticks a declaration or sends a form. Each request shows what will be sent.',
       'You do human checks (CAPTCHA), card, bank and sign-in fields and payment buttons yourself in the browser window, then tap Carry on. ARO never tries to pass a human check.',
       'Only the details in your message are used. ARO asks when something is missing, and it never sends the same form twice.',
+      ...libraryNote,
       files.length
         ? `Files: ${files.join(', ')}. They must be in the ARO Browser Files folder on your computer.`
-        : 'To upload a file, put it in the ARO Browser Files folder on your computer and name it in your message.',
-    ],
-    jobs: [{ engine: 'browser.task', title: `Work on ${host}`, input: { goal: req.goal, start_url: req.url, ...(files.length ? { files } : {}) } }],
+        : library.length ? '' : 'To upload a file, name it in your message: a file in your Library, or one in the ARO Browser Files folder on your computer.',
+    ].filter(Boolean),
+    jobs: [{ engine: 'browser.task', title: `Work on ${host}`, input: { goal: req.goal, start_url: req.url, ...(files.length ? { files } : {}), ...(library.length ? { library } : {}) } }],
     intro: `I can do this in the browser on your computer. Approve the plan and I'll start on ${host}; I'll stop and ask you before anything is sent.`,
   };
 }

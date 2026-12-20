@@ -48,7 +48,7 @@ import { extractMemories, hasMemoryCue, kindOf, memoryBlock, MEMORY_OFF_NOTE, pa
 import { condenseConversation } from '../_shared/summary.ts';
 import { helpBlock, matchHelp, type Overview } from '../_shared/aro_help.ts';
 import { verificationMarkdown, verifyAnswer, worthVerifying } from '../_shared/verify.ts';
-import { browserTaskRequest, type LibraryModel, planBlock, propose3d, proposeBrowserTask, proposeImage, proposePlan, stripPlanBlocks } from '../_shared/orchestrator.ts';
+import { browserTaskRequest, type LibraryModel, matchLibraryFiles, namedFiles, planBlock, propose3d, proposeBrowserTask, proposeImage, proposePlan, stripPlanBlocks } from '../_shared/orchestrator.ts';
 import { BridgeRegistry } from '../_shared/bridge.ts';
 import { imageEnabled, MAX_REFERENCES } from '../aro-jobs/image_engine.ts';
 import { cloudFromEnv } from '../_shared/cloud_computer.ts';
@@ -195,6 +195,25 @@ async function libraryAssets(db: Db, user: string, kind: 'model3d' | 'audio'): P
     return (Array.isArray(list) ? list : []).filter((a: any) => typeof a?.id === 'string' && a.has_file !== false).map((a) => ({ id: a.id, title: String(a.title ?? '') }));
   } catch (err) {
     console.warn(`ai-router: the ${kind} assets could not be listed`, err instanceof Error ? err.message : err);
+    return [];
+  }
+}
+
+/** The user's Library files a message names ("my cv.pdf"), for a browser upload. Never blocks a chat. */
+async function libraryFilesNamed(db: Db, user: string, names: string[]): Promise<{ id: string; name: string }[]> {
+  if (!names.length) return [];
+  try {
+    const found: LibraryModel[] = [];
+    for (const name of names.slice(0, 5)) {
+      const query = name.replace(/\.[a-z0-9]{1,5}$/i, '').slice(0, 80);
+      const list = await db.rpc<any[]>('aro_asset_list', { p_user: user, p_filter: { query, limit: 10 } });
+      for (const a of Array.isArray(list) ? list : []) {
+        if (typeof a?.id === 'string' && a.has_file !== false && !found.some((f) => f.id === a.id)) found.push({ id: a.id, title: String(a.title ?? '') });
+      }
+    }
+    return matchLibraryFiles(names, found);
+  } catch (err) {
+    console.warn('ai-router: Library files could not be looked up', err instanceof Error ? err.message : err);
     return [];
   }
 }
@@ -365,7 +384,7 @@ export async function handleRequest(req: Request, deps: RouterDeps): Promise<Res
     if (browserAsk) {
       const reg = await BridgeRegistry.load(db, user.uid).catch(() => null);
       const hasBrowser = !!reg?.tools.some((t) => t.remoteName === 'browser_navigate');
-      const task = proposeBrowserTask(browserAsk, hasBrowser, !hasBrowser && !!cloudFromEnv(env));
+      const task = proposeBrowserTask(browserAsk, hasBrowser, !hasBrowser && !!cloudFromEnv(env), await libraryFilesNamed(db, user.uid, namedFiles(browserAsk.goal)));
       if (task) {
         const meta = { traceId: crypto.randomUUID(), routed: 'aro-browser' };
         if ('reply' in task) return orchestratorStream(task.reply, meta);

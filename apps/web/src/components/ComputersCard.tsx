@@ -19,7 +19,7 @@ const BROWSER_STEPS = [
   'Install Google Chrome and Node.js 18 or newer.',
   'Connect your computer (below), then on that computer run: node aro-bridge.mjs add browser',
   'Start the bridge: node aro-bridge.mjs. A Chrome window opens when ARO first uses it; you can watch it and take over at any time.',
-  'Files ARO may upload go in the “ARO Browser Files” folder in your home folder.',
+  'Files ARO may upload: name a file from your ARO Library in your message, or put it in the “ARO Browser Files” folder in your home folder.',
   'To stay signed in to sites between starts, add it with: node aro-bridge.mjs add browser --keep-sign-ins. You sign in yourself in the window; the sign-ins stay on that computer and ARO never receives them. Delete them with: node aro-bridge.mjs forget-sign-ins',
 ];
 const BROWSER_RULES = 'ARO asks before opening a new site, sending a form, uploading a file or ticking a declaration, and never sends a form twice. '

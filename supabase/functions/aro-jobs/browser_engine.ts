@@ -22,8 +22,12 @@
 // and waits while it starts (about a minute), uses only that session, and ends it when the task is done. A session
 // switches itself off after a few idle minutes, e.g. while the user decides on an approval: the next step starts a new
 // one and opens the page again (a fresh browser, so anything typed is filled in again). The user can't reach the page
-// in the cloud, so at a human check or card, bank or sign-in fields the task stops and says so; uploads need the
-// user's own computer.
+// in the cloud, so at a human check or card, bank or sign-in fields the task stops and says so.
+//
+// Files: input.files are names in the ARO Browser Files folder on the user's computer (not in the cloud);
+// input.library are files from the user's ARO Library ({ id, name }), on either browser. Just before an approved
+// upload, ARO makes a 10-minute download link for each Library file and the bridge saves it into its uploads folder
+// (aro_fetch_file, bridge 1.6.0 or newer); the upload then uses that copy.
 
 import { BridgeCallExpired, BridgeRegistry, BridgeStillRunning } from '../_shared/bridge.ts';
 import { ARO_SITES, loadSiteRules, type SiteEntry, siteRuleFor } from '../_shared/browser/sites.ts';
@@ -45,6 +49,10 @@ const PAGE_CHARS = 7_000;
 const CALL_WAIT_MS = 60_000;
 /** A send queued this long ago with no answer is treated as "may have been sent". */
 const SEND_STALE_MS = 12 * 3600_000;
+const MAX_LIBRARY_FILES = 5;
+const LIBRARY_LINK_SECONDS = 600;
+const FETCH_TOOL = 'aro_fetch_file';
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export type TaskStateName = 'RUNNING' | 'WAITING_FOR_APPROVAL' | 'WAITING_FOR_USER' | 'RESUMING' | 'COMPLETED';
 
@@ -70,6 +78,9 @@ interface Pending {
   at?: string;
   /** Times the computer never picked it up (a fresh key each time, as it never ran). */
   requeues?: number;
+  /** Library files saved on the computer for this upload: name → path there; and the save call under way. */
+  staged?: Record<string, string>;
+  fetchCall?: { name: string; id: string };
 }
 
 interface Waiting {
@@ -165,8 +176,19 @@ export function validateBrowserTask(input: Record<string, any>): string | null {
     return 'Files are up to 10 file names from your ARO Browser Files folder.';
   }
   if (input.where !== undefined && input.where !== 'computer' && input.where !== 'cloud') return 'Where must be computer or cloud.';
-  if (input.where === 'cloud' && Array.isArray(input.files) && input.files.length) return 'Uploading files needs the browser on your own computer.';
+  if (input.library !== undefined && (!Array.isArray(input.library) || input.library.length > MAX_LIBRARY_FILES ||
+    input.library.some((f: any) => !f || typeof f.id !== 'string' || !UUID.test(f.id) || typeof f.name !== 'string' || !f.name.trim() || f.name.length > 120))) {
+    return `Library files are up to ${MAX_LIBRARY_FILES} files from your ARO Library.`;
+  }
+  if (input.where === 'cloud' && Array.isArray(input.files) && input.files.length) {
+    return 'Files from your computer need the browser on your own computer. Files in your ARO Library work in the cloud browser too.';
+  }
   return null;
+}
+
+/** The Library files this task may upload. */
+function libraryFiles(input: Record<string, any>): { id: string; name: string }[] {
+  return Array.isArray(input.library) ? input.library.filter((f: any) => typeof f?.id === 'string' && typeof f?.name === 'string') : [];
 }
 
 function parseCheckpoint(raw: Record<string, any>, input: Record<string, any>): TaskCheckpoint {
@@ -386,6 +408,10 @@ async function act(s: TaskCheckpoint, job: JobInput, ctx: JobContext): Promise<S
     s.pending = undefined;
     return next(s, 'think', 'Choosing the next step');
   }
+  if (p.tool === 'browser_file_upload' && !p.callId) {
+    const waiting = await stageLibraryFiles(s, p, job, ctx, pc);
+    if (waiting) return waiting;
+  }
   let out;
   try {
     if (!p.callId) {
@@ -439,6 +465,64 @@ async function act(s: TaskCheckpoint, job: JobInput, ctx: JobContext): Promise<S
   }
   s.pending = undefined;
   return next(s, 'look', 'Reading the page');
+}
+
+/** An upload that can't go ahead: the model hears why and chooses again. */
+function uploadFailed(s: TaskCheckpoint, p: Pending, why: string): StepResult {
+  addLog(s, { tool: p.tool, what: p.what, result: 'failed', note: clip(why, 200) });
+  s.notes.push(`[ARO: "${p.what}" failed: ${clip(why, 400)}]`);
+  s.pending = undefined;
+  return next(s, 'think', 'Choosing the next step');
+}
+
+const OLD_BRIDGE = 'The browser can\'t take files from your Library yet: download ARO Bridge again from the app (1.6.0 or newer) and restart it.';
+
+/**
+ * Before an upload: saves each Library file it names on the computer (or the cloud browser) and swaps the name for
+ * that copy's path. null when the upload can go ahead; otherwise the step to take (still saving, or failed).
+ */
+async function stageLibraryFiles(
+  s: TaskCheckpoint, p: Pending, job: JobInput, ctx: JobContext, pc: { reg: BridgeRegistry; tools: Map<string, string> },
+): Promise<StepResult | null> {
+  const lib = libraryFiles(job.input);
+  const paths = (Array.isArray(p.args.paths) ? p.args.paths : []).map((x) => str(x, 300));
+  const wanted = paths.filter((x) => lib.some((f) => f.name === x));
+  if (!wanted.length) return null;
+  const nav = pc.reg.tools.find((t) => t.name === pc.tools.get('browser_navigate'));
+  const fetchTool = pc.reg.tools.find((t) => t.remoteName === FETCH_TOOL && t.server === nav?.server)?.name;
+  if (!fetchTool) return uploadFailed(s, p, OLD_BRIDGE);
+  if (!ctx.db || !ctx.storage) return uploadFailed(s, p, "ARO can't reach your Library right now.");
+  p.staged = p.staged ?? {};
+  for (const [i, fileName] of wanted.entries()) {
+    if (p.staged[fileName]) continue;
+    if (p.fetchCall?.name !== fileName) {
+      const file = lib.find((f) => f.name === fileName)!;
+      const where = await ctx.db.rpc<{ bucket?: string; path?: string } | null>('aro_asset_file', { p_user: job.userId, p_id: file.id });
+      if (!where?.bucket || !where.path) return uploadFailed(s, p, `"${fileName}" is no longer in your Library.`);
+      const url = await ctx.storage.signedDownloadUrl(where.bucket, where.path, LIBRARY_LINK_SECONDS);
+      const q = await pc.reg.enqueueOnce(fetchTool, { url, name: fileName }, `browser:${p.key}:file${i}${p.requeues ? `#${p.requeues}` : ''}`);
+      p.fetchCall = { name: fileName, id: q.id };
+    }
+    let out;
+    try {
+      out = await pc.reg.result(p.fetchCall!.id, waitOpts(ctx), fetchTool);
+    } catch (err) {
+      if (err instanceof BridgeStillRunning) return next(s, 'act', `Getting ${fileName} from your Library`, { yield: true });
+      if (err instanceof BridgeCallExpired) {
+        p.fetchCall = undefined;
+        p.requeues = (p.requeues ?? 0) + 1;
+        return waitFor(s, { kind: 'computer', text: noComputerText(s) }, 'resume');
+      }
+      if (err instanceof McpError) return uploadFailed(s, p, `"${fileName}" couldn't be saved for the upload: ${err.message}`);
+      throw err;
+    }
+    const saved = out.text.match(/^Saved: (.+)$/m)?.[1]?.trim();
+    if (!saved) return uploadFailed(s, p, `"${fileName}" couldn't be saved for the upload.`);
+    p.staged[fileName] = saved;
+    p.fetchCall = undefined;
+  }
+  p.args = { ...p.args, paths: paths.map((x) => p.staged![x] ?? x) };
+  return null;
 }
 
 /** A step that may or may not have run: never repeated. A send is recorded so it can't be pressed again. */
@@ -519,9 +603,12 @@ async function captureFrame(s: TaskCheckpoint, job: JobInput, ctx: JobContext, p
 }
 
 function prompt(s: TaskCheckpoint, job: JobInput): string {
-  const files = Array.isArray(job.input.files) && job.input.files.length
+  const lib = libraryFiles(job.input);
+  const files = (Array.isArray(job.input.files) && job.input.files.length
     ? `\nFiles you may upload (exact names, in the user's ARO Browser Files folder): ${job.input.files.map((f: string) => JSON.stringify(f)).join(', ')}`
-    : '';
+    : '') + (lib.length
+    ? `\nFiles from the user's ARO Library you may upload (use these exact names as the paths): ${lib.map((f) => JSON.stringify(f.name)).join(', ')}`
+    : '');
   const steps = s.log.slice(-15).map((e) => `${e.n}. ${e.what} — ${e.result}${e.note ? ` (${e.note})` : ''}`).join('\n') || '(none yet)';
   const sent = s.browser.submits.map((x) => `- ${x.key.split('|')[1] ?? x.key}: ${x.outcome}${x.reference ? ` (reference ${x.reference})` : ''}`).join('\n');
   return [

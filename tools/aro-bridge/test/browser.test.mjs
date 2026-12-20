@@ -104,3 +104,52 @@ test('hidden tools are never offered or run; paths outside the folder are refuse
     s.stop();
   }
 });
+
+test('aro_fetch_file: saves a Library file from ARO only, inside the uploads folder, at most 25 MB', async () => {
+  const { fetchIntoFolder, FETCH_MAX_BYTES } = await import('../aro-bridge.mjs');
+  const { readFileSync } = await import('node:fs');
+  const folder = mkdtempSync(join(tmpdir(), 'arob-fetch-'));
+  const origin = 'https://p.supabase.co';
+  const seen = [];
+  const ok = (body, headers = {}) => async (url, init) => {
+    seen.push({ url, redirect: init.redirect });
+    return new Response(body, { status: 200, headers });
+  };
+  const path = await fetchIntoFolder(folder, { url: `${origin}/storage/v1/object/sign/assets/u/cv.pdf?token=t`, name: 'My CV.pdf' }, origin, ok('PDF!'));
+  assert.equal(path, join(folder, '.aro-library', 'My CV.pdf'));
+  assert.equal(readFileSync(path, 'utf8'), 'PDF!');
+  assert.ok(insideFolder(folder, path), 'the browser may upload it');
+  assert.equal(seen[0].redirect, 'error', 'a redirect elsewhere is refused');
+  if (process.platform !== 'win32') assert.equal(statSync(path).mode & 0o777, 0o600);
+
+  await assert.rejects(fetchIntoFolder(folder, { url: 'https://evil.example/x', name: 'a.pdf' }, origin, ok('x')), /only come from ARO/);
+  await assert.rejects(fetchIntoFolder(folder, { url: `${origin}/x`, name: '../a.pdf' }, origin, ok('x')), /can't be saved/);
+  await assert.rejects(fetchIntoFolder(folder, { url: 'not a url', name: 'a.pdf' }, origin, ok('x')), /not a download link/);
+  await assert.rejects(fetchIntoFolder(folder, { url: `${origin}/x`, name: 'a.pdf' }, origin, ok('x', { 'content-length': String(FETCH_MAX_BYTES + 1) })), /larger than 25 MB/);
+  const big = new Uint8Array(FETCH_MAX_BYTES + 1);
+  await assert.rejects(fetchIntoFolder(folder, { url: `${origin}/x`, name: 'big.bin' }, origin, ok(big)), /larger than 25 MB/);
+  assert.ok(!existsSync(join(folder, '.aro-library', 'big.bin')), 'nothing is written when it is too large');
+  await assert.rejects(fetchIntoFolder(folder, { url: `${origin}/x`, name: 'a.pdf' }, origin, async () => new Response('no', { status: 403 })), /answered 403/);
+});
+
+test('aro_fetch_file is offered only on a server with an uploads folder and a known ARO address', async () => {
+  const folder = mkdtempSync(join(tmpdir(), 'arob-fetch2-'));
+  const origin = 'https://p.supabase.co';
+  const withFolder = new StdioServer('browser', { ...FAKE, cwd: folder }, { fileOrigin: origin, fetchImpl: async () => new Response('hi') });
+  try {
+    const tools = await withFolder.start();
+    const fetchTool = tools.find((t) => t.name === 'aro_fetch_file');
+    assert.ok(fetchTool && !fetchTool.readOnly);
+    const out = await withFolder.call('aro_fetch_file', { url: `${origin}/f`, name: 'note.txt' });
+    assert.match(out.content[0].text, /^Saved: .*\.aro-library[\\/]note\.txt$/);
+  } finally {
+    withFolder.stop();
+  }
+  const plain = new StdioServer('other', FAKE, { fileOrigin: origin });
+  try {
+    assert.ok(!(await plain.start()).some((t) => t.name === 'aro_fetch_file'));
+    await assert.rejects(plain.call('aro_fetch_file', { url: `${origin}/f`, name: 'n.txt' }), /can't take files/);
+  } finally {
+    plain.stop();
+  }
+});
