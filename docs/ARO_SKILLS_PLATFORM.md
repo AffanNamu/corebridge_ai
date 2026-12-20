@@ -914,6 +914,9 @@ each page action needs, never the model or the page.**
   - `test/browser_task_card_test.dart` checks the cards in the app (5 tests, screenshots in both themes).
 - **Engine status:** preview, no credits (the browser runs on the user's computer; model calls count against their plan
   like a Workspace chat). It becomes live after a run on a real computer with Google Chrome.
+- **Live status:** the migration is applied to the live database (2026-12-20; checked: the `browser.task` engine row,
+  the `idem_key` column and its unique index, and both functions callable by the server only). `aro-jobs` and
+  `ai-router` are deployed with it and answer 401 when signed out.
 
 **Not done yet in stage 7:**
 
