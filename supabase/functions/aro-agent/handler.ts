@@ -84,6 +84,8 @@ import { ciDecision, type InstallSaver, PACKAGE_CHECKED_TOOLS, type SandboxRun, 
 import { PROGRESS_NOTES_RULE, FollowThrough, isAroNote, SilenceCounter, withNudge } from '../_shared/progress_notes.ts';
 import { SPOKEN_INPUT_CODE_RULE, SPOKEN_INPUT_RULE } from '../_shared/spoken.ts';
 import { keyForRequest } from '../_shared/provider_keys.ts';
+import { MeterSink } from '../_shared/metering.ts';
+import type { ToolMeterEvent } from '../_shared/registry/executor.ts';
 import { ARO_OFFLINE_MESSAGE, pauseService, withoutUnfundedRunpod } from '../_shared/gpu_status.ts';
 
 export interface AgentDeps {
@@ -579,9 +581,11 @@ export async function handleRequest(req: Request, deps: AgentDeps): Promise<Resp
         for (const r of mcp.report) send({ type: 'status', text: reportLine(r) });
         send({ type: 'mcp', servers: mcp.report });
       }
+      const meter = new MeterSink();
       try {
         status = await runAgent(agentState, endpoints, source, send, {
           capabilities, platform,
+          meter: meter.add,
           mcp,
           services,
           accounts: db && !deps.wrapSource ? { db, user: user.uid, githubApp: !!githubAppConfig(env) } : undefined,
@@ -619,7 +623,11 @@ export async function handleRequest(req: Request, deps: AgentDeps): Promise<Resp
           await refund(db, user.uid, aro.aroModel, aro.authorization.via).catch((e) => console.error('aro-agent: refund failed', e));
         }
       } finally {
-        send({ type: 'usage', traceId, steps: progress.modelTurns, tokens: progress.tokens, maxTokens: caps.maxTokens });
+        // Store the run's resource events before the stream ends, so callers that
+        // wait for the end know they are saved.
+        const resources = meter.summary();
+        await meter.flush(db, user.uid, traceId);
+        send({ type: 'usage', traceId, steps: progress.modelTurns, tokens: progress.tokens, maxTokens: caps.maxTokens, resources });
         dropImages(agentState.transcript); // pictures are never stored or sent back
         agentState.transcript = compactTranscript(agentState.transcript, caps.transcriptChars);
         send({ type: 'state', state: agentState });
@@ -647,6 +655,8 @@ export interface RunCaps {
 
 interface RunOptions {
   fetchImpl?: typeof fetch;
+  /** Receives one event per tool call that ran (stage 4 metering). */
+  meter?: (event: ToolMeterEvent) => void;
   deadline: number;
   now: () => number;
   progress?: { modelTurns: number; tokens: number };
@@ -739,6 +749,7 @@ export async function runAgent(
   const runner = new ToolRunner(source, state, (event) => send(event), options.web,
     options.sandbox ? { ...options.sandbox, now: options.now, deadline: () => options.deadline } : undefined);
   runner.mcp = options.mcp;
+  runner.meter = options.meter;
   runner.services = options.services;
   if (!state.ci) runner.accounts = options.accounts;
   runner.saveScreenshots = options.saveScreenshots;

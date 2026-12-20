@@ -1,6 +1,6 @@
 # ARO Skills Platform: shared skills, any model, many workers, live actions
 
-**Status: stage 1 (ARO Discuss), most of stage 2 (registry and one executor) and the core of stage 3 (your own keys on the server) are built; the rest is a proposal.**
+**Status: stage 1 (ARO Discuss), most of stage 2 (registry and one executor) and the core of stage 3 (your own keys on the server) are built, and stage 4 has begun (tool usage is recorded); the rest is a proposal.**
 See section 11 for what each stage has. This document answers four engineering notes together, because they need the
 same foundation:
 
@@ -601,7 +601,7 @@ Each stage ships on its own, with tests. Stages that cost money are approved fir
 | 1 | **ARO Discuss** (docs/ARO_DISCUSS.md), **built** | Modes, pinned text, suggestions and versions | No |
 | 2 | **Registry and one executor**, **built except skills in Workspace and chat** | Manifest, `_shared/registry/`, `runTool`, metering hook. aro-agent and aro-studio moved onto it with **no behaviour change** (existing suites must pass). Skills available in Workspace and chat. | No |
 | 3 | **BYO API on the server**, **core built** (see below) | `aro_provider_keys`, sealed keys, custom OpenAI-compatible endpoints, capability profiles, one-time move off Firestore, JSON-protocol mode | No |
-| 4 | **Metering and efficiency** | `aro_resource_events`, plan budgets, page, search and document caches, file-read dedupe, task notes. **Baseline measured first.** | No (bench runs use free or existing budget) |
+| 4 | **Metering and efficiency**, **metering built; efficiency changes not started** | `aro_resource_events`, plan budgets, page, search and document caches, file-read dedupe, task notes. **Baseline measured first.** | No (bench runs use free or existing budget) |
 | 5 | **Fan-out** | Planner, `agent.worker`, `plan.merge`, concurrency caps, partial results. First workload: research 100 books (test A). | Model tokens for the test runs |
 | 6 | **Office outputs** | XLSX and PPTX skills with checks in the sandbox (open, recalculate, render slides) | No |
 | 7 | **Browser foundation** | Browser host (on the user's computer first), sessions, agent actions, `browser.task`, checkpoints. Tested against ARO's own test site (forms, uploads, a fake challenge page), never real third-party submissions. | No for the bridge; cloud hosting needs approval and a price |
@@ -706,6 +706,55 @@ applying:
   it yet.
 - **JSON-protocol mode** (section 4.2).
 
+
+### What stage 4 built so far
+
+- **Table:** `supabase/migrations/20270107000000_aro_resource_events.sql`, `aro_resource_events`. It is the table from
+  section 8.1, with:
+  - the tool, the surface and the operation class added;
+  - `funded_by`, `cost_usd`, `plan_id` and `job_id` left out until something fills them.
+
+  It is locked like the other tables. Rows older than 180 days are removed by `aro_resource_events_prune`. Deleting an
+  account deletes its rows.
+- **Units (`_shared/metering.ts`):**
+
+  | Kind | Counted for |
+  |---|---|
+  | `sandbox_seconds` | Sandbox tools |
+  | `browser_seconds` | Browser tools |
+  | `gpu_seconds` | GPU tools (cloud Blender) |
+  | `search_request` | `web_search` |
+  | `web_fetch` | `read_webpage` and `lookup_docs` |
+  | `service_call` | Calls to a connected service (GitHub, Supabase, Firebase) |
+  | `bridge_call` | Calls through ARO Bridge |
+  | `tool_call` | Everything else |
+
+  Seconds are the time the call took, as measured by `runTool`. For cloud Blender that includes waiting in the queue,
+  so it is an upper bound on GPU time.
+- **Writing:** ARO Code and Workspace give each request a `MeterSink`. It collects one event per tool call that ran
+  (at most 500), and writes them in one database call just before the stream ends, so once a caller sees the end, the
+  rows are stored. That one call is the only time metering adds. A write that fails is logged and dropped; metering
+  never fails a request.
+- **Joining with model usage:** each row carries the request's trace id, the same as `aro_usage_events`, so a task's
+  model tokens and tool use can be added up.
+- **Showing it:**
+  - the request's `usage` event now has `resources`: calls, failed calls, seconds, characters returned, capped results,
+    and totals by kind;
+  - the `usage` action of `ai-router` returns `resources`: the user's totals by kind and their ten most-used tools.
+- **Tests:** `supabase/functions/tests/metering_test.ts` checks:
+  - the units;
+  - the summary, the cap, writing once, and that a failed write does not throw;
+  - the database summaries, and that another user's trace stays empty;
+  - an ARO Code request that stores its calls under its trace id and reports them.
+
+**Not done yet in stage 4:**
+
+- **Charging.** Nothing is priced or charged from these rows yet (section 8.2).
+- **App and web screens** that show the totals.
+- **Background job engines** do not report usage yet.
+- **The baseline (section 7.2).** It needs bench runs on paid models, so it waits for approval and a price.
+- **The efficiency changes in section 7.1** (caches, "already read", task notes, budgets). They come after the baseline,
+  so each one can be measured against it.
 
 ---
 

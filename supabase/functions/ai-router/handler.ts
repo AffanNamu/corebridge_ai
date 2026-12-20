@@ -244,11 +244,13 @@ export async function handleRequest(req: Request, deps: RouterDeps): Promise<Res
     try {
       const days = Number.isInteger(body.days) ? body.days : 30;
       const admin = isAdmin(user.uid, env);
-      const [usage, allowance] = await Promise.all([
+      const [usage, allowance, resources] = await Promise.all([
         db.rpc('aro_user_usage', { p_user: user.uid, p_days: days }),
         admin ? Promise.resolve(null) : db.rpc('aro_token_check', { p_user: user.uid }).catch(() => null),
+        // What tool calls used (stage 4 metering); null where it isn't set up yet.
+        db.rpc('aro_resource_usage', { p_user: user.uid, p_days: days }).catch(() => null),
       ]);
-      return jsonResponse({ usage, allowance, is_admin: admin });
+      return jsonResponse({ usage, allowance, resources, is_admin: admin });
     } catch (err) {
       console.error('usage failed:', err instanceof Error ? err.message : err);
       return errorResponse("Couldn't load your usage. Try again shortly.", 502);

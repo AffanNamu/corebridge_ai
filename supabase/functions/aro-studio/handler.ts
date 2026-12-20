@@ -58,6 +58,7 @@ import {
 } from './cloud_blender.ts';
 import { createWorkspace, MAX_TRUSTED, parseWorkspace, type WorkspaceState } from './state.ts';
 import { runTool, type ToolMeterEvent } from '../_shared/registry/executor.ts';
+import { MeterSink } from '../_shared/metering.ts';
 import { FollowThrough, PROGRESS_NOTES_RULE, SilenceCounter, withNudge } from '../_shared/progress_notes.ts';
 import { SPOKEN_INPUT_RULE } from '../_shared/spoken.ts';
 import { checkConnection, CONNECT_PROMPT_LINE, CONNECT_TOOL } from '../_shared/integrations/connect_check.ts';
@@ -598,6 +599,7 @@ export async function handleRequest(req: Request, deps: StudioDeps): Promise<Res
       let status: StudioStatus | 'error' = 'completed';
       const progress = { modelTurns: 0, tokens: 0 };
       if (aroNotice) send({ type: 'status', text: aroNotice });
+      const meter = new MeterSink();
       try {
         const mcp = await loadMcp({
           db, env, user: user.uid, legacy: mcpServers, net: { fetchImpl: deps.fetchImpl, resolve: deps.resolveDns }, stored: body.mcp_stored !== false,
@@ -620,6 +622,7 @@ export async function handleRequest(req: Request, deps: StudioDeps): Promise<Res
           : undefined;
         status = await runStudio(state, {
           endpoints, mcp, bridge, cloud, vision, send, now, sleep: deps.sleep, fetchImpl: deps.fetchImpl,
+          meter: meter.add,
           accounts: db ? { db, user: user.uid, githubApp: !!githubAppConfig(env) } : undefined,
           deadline,
           maxSteps: Math.min(MAX_STEPS_PER_REQUEST * 2, limits.agent_max_steps ?? MAX_STEPS_PER_REQUEST),
@@ -644,7 +647,11 @@ export async function handleRequest(req: Request, deps: StudioDeps): Promise<Res
           await refund(db, user.uid, aro.aroModel, aro.authorization.via).catch((e) => console.error('aro-studio: refund failed', e));
         }
       } finally {
-        send({ type: 'usage', traceId, steps: progress.modelTurns, tokens: progress.tokens });
+        // Store the run's resource events before the stream ends, so callers that
+        // wait for the end know they are saved.
+        const resources = meter.summary();
+        await meter.flush(db, user.uid, traceId);
+        send({ type: 'usage', traceId, steps: progress.modelTurns, tokens: progress.tokens, resources });
         state.transcript = compactTranscript(state.transcript);
         send({ type: 'state', state });
         send({ type: 'done', status });
