@@ -1097,8 +1097,11 @@ Migration: `20270110000000_aro_cloud_computer.sql`.
   `<uploads folder>/.aro-library/`. The upload uses that copy.
 - An older bridge without `aro_fetch_file`, or a file no longer in the Library: the upload fails with the reason, and
   the model chooses again.
-- The cloud browser image is rebuilt with the new bridge by CI; the RunPod endpoint must then be pinned to the new
-  image before cloud uploads work.
+- The cloud browser image was rebuilt with bridge 1.6.0 by CI (self-test passed:
+  `ghcr.io/affannamu/aro-cloud-browser@sha256:897fd0df…021ab`), and the RunPod endpoint `ibq00z7ixx763v` is pinned
+  to it (2026-12-20; still 0 to 3 workers, nothing else changed).
+- Not run live yet: an upload from the Library in a real task. It needs the functions deployed, which waits for the
+  site-rules migration.
 
 **Kept sign-ins on the user's computer (built, bridge 1.5.0):**
 
