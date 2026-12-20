@@ -27,6 +27,14 @@ still apply).
 | Mistral AI | `api.mistral.ai/v1` | `/models` | Only models that can chat |
 | xAI (Grok) | `api.x.ai/v1` | `/models` | |
 | Moonshot AI (Kimi) | `api.moonshot.ai/v1` | `/models` | |
+| Felo API | `openapi.felo.ai/api/v1` | `/models` | Also lists image, video, speech and decision models; only `model_kind: chat` is kept |
+| Requesty | `router.requesty.ai/v1` | `/models` | A wrong key gets 403 |
+| Vercel AI Gateway | `ai-gateway.vercel.sh/v1` | `/models` | |
+| DeepInfra | `api.deepinfra.com/v1/openai` | `/models` | Open models |
+| Novita AI | `api.novita.ai/openai/v1` | `/models` | The list is public, so the key is checked with `/v3/user` first |
+| Nebius Token Factory | `api.tokenfactory.nebius.com/v1` | `/models` | Open models |
+| Hyperbolic | `api.hyperbolic.xyz/v1` | `/models` | Open models |
+| Z.ai (GLM) | `api.z.ai/api/paas/v4` | `/models` | |
 
 The list lives in one place: `supabase/functions/_shared/llm/catalog.ts` (server) and
 `apps/mobile/lib/core/constants/ai_providers.dart` / `apps/web/src/lib/provider_keys.ts` (screens). The server sends the
@@ -47,7 +55,12 @@ How it works:
 
 **Tested only with fake providers so far.** No real OpenRouter, Bedrock or other key has been used yet. Known
 endpoint answers to a made-up key (2026-12-20): 401 from OpenRouter, Groq, Together, Fireworks, DeepSeek, Mistral,
-Cerebras, Moonshot and Bedrock; 400 from xAI.
+Cerebras, Moonshot, Bedrock, Felo, Vercel, DeepInfra, Nebius, Hyperbolic and Z.ai; 403 from Requesty and Novita
+(`/v3/user`); 400 from xAI.
+
+Not added yet, because a key can't be checked without spending money: NVIDIA (`integrate.api.nvidia.com`), SambaNova
+and SiliconFlow answer `/models` without a key and have no free key check. MiniMax and Cohere's compatibility API were
+not confirmed to list models.
 
 ## 2. ARO's own OpenRouter account
 
@@ -57,7 +70,7 @@ as for any ARO call.
 
 **Setup (the owner does this; never paste the key in chat):**
 
-1. Apply migration `supabase/migrations/20270111000000_aro_more_providers.sql`. It lets the keys table hold the new
+1. Migration `supabase/migrations/20270111000000_aro_more_providers.sql` (applied 2026-12-20). It lets the keys table hold the new
    providers and makes the cost log use OpenRouter's own price. Without it, ARO-on-OpenRouter calls are logged at $0
    and new provider keys can't be saved.
 2. On openrouter.ai, make a key for ARO **with a credit limit** (for example the daily budget × 30).
@@ -71,8 +84,12 @@ as for any ARO call.
 | `ARO_OPENROUTER_MODELS` | none | JSON, a model per ARO model, e.g. `{"aro-code":"<model id>"}` |
 | `ARO_OPENROUTER_ORDER` | first | `backup`: use ARO's own server first, OpenRouter only if it fails |
 | `ARO_SITE_URL` | none | An `https://` site address sent to OpenRouter as `HTTP-Referer` |
+| `ARO_OPENROUTER_ZDR` | off | `true`: Zero Data Retention endpoints only |
 
-Every request also sends `X-OpenRouter-Title: ARO AI`.
+Every request also sends `X-OpenRouter-Title: ARO AI` and `provider: {"data_collection": "deny"}`, so OpenRouter uses
+only hosts that don't collect the data (the privacy policy, section 3, promises this). Set `ARO_OPENROUTER_ZDR=true` to
+also ask for Zero Data Retention endpoints only. Both can make some models unavailable; ARO then falls back to the next
+endpoint. A user's own OpenRouter key is not changed: that user's own OpenRouter privacy settings apply.
 
 **Cost:** OpenRouter puts the price of each answer in `usage.cost`. The cost log records it (`served_by =
 'openrouter'`), so the daily budget and its alerts see the real spend. `qwen/qwen3.8-flash` was $0.15 per million input

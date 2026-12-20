@@ -8,7 +8,7 @@
 // Amazon Bedrock needs a region. Its saved credential is "<region>|<key>" (bedrockCredential), so one text field
 // still carries everything a request needs; the app shows only the region and the key's last four characters.
 
-import type { HubProviderId } from './types.ts';
+import { HUB_PROVIDER_IDS, type HubProviderId } from './types.ts';
 
 type Env = (name: string) => string | undefined;
 
@@ -97,11 +97,55 @@ export const HUB_PROVIDERS: Record<HubProviderId, HubProvider> = {
     blurb: "Moonshot's Kimi models.",
     baseUrl: () => 'https://api.moonshot.ai/v1', modelsPath: '/models', vision: /vision|kimi-k[2-9]|vl/i, keep: 20,
   },
+  // Added 2026-12-20. Each answered a made-up key with 401 or 403 (Novita: its /models is public, so the key is checked
+  // with /v3/user first).
+  felo: {
+    id: 'felo', name: 'Felo API', group: 'many', keysUrl: 'https://openapi.felo.ai/console/api-keys',
+    blurb: 'One key for 100+ chat models (Claude, GPT, Gemini, DeepSeek, GLM and open models), billed per call.',
+    baseUrl: () => 'https://openapi.felo.ai/api/v1', modelsPath: '/models', vision: COMMON_VISION, keep: 40,
+  },
+  requesty: {
+    id: 'requesty', name: 'Requesty', group: 'many', keysUrl: 'https://app.requesty.ai',
+    blurb: 'A model router: one key for many providers.',
+    baseUrl: () => 'https://router.requesty.ai/v1', modelsPath: '/models', vision: COMMON_VISION, keep: 40,
+  },
+  vercel: {
+    id: 'vercel', name: 'Vercel AI Gateway', group: 'many',
+    keysUrl: 'https://vercel.com/d?to=%2F%5Bteam%5D%2F%7E%2Fai%2Fapi-keys',
+    blurb: 'One AI Gateway key for models from many providers.',
+    baseUrl: () => 'https://ai-gateway.vercel.sh/v1', modelsPath: '/models', vision: COMMON_VISION, keep: 40,
+  },
+  deepinfra: {
+    id: 'deepinfra', name: 'DeepInfra', group: 'many', keysUrl: 'https://deepinfra.com/dash/keys',
+    blurb: 'Open models (Llama, DeepSeek, Qwen, Kimi, GLM, Gemma and more).',
+    baseUrl: () => 'https://api.deepinfra.com/v1/openai', modelsPath: '/models', vision: COMMON_VISION, keep: 30,
+  },
+  novita: {
+    id: 'novita', name: 'Novita AI', group: 'many', keysUrl: 'https://novita.ai/settings/key-management',
+    blurb: 'Open models at low prices.',
+    baseUrl: () => 'https://api.novita.ai/openai/v1', modelsPath: '/models', checkUrl: 'https://api.novita.ai/v3/user',
+    vision: COMMON_VISION, keep: 30,
+  },
+  nebius: {
+    id: 'nebius', name: 'Nebius Token Factory', group: 'many', keysUrl: 'https://tokenfactory.nebius.com',
+    blurb: 'Open models hosted in Europe and the US.',
+    baseUrl: () => 'https://api.tokenfactory.nebius.com/v1', modelsPath: '/models', vision: COMMON_VISION, keep: 30,
+  },
+  hyperbolic: {
+    id: 'hyperbolic', name: 'Hyperbolic', group: 'many', keysUrl: 'https://app.hyperbolic.ai/settings',
+    blurb: 'Open models on GPUs priced by the token.',
+    baseUrl: () => 'https://api.hyperbolic.xyz/v1', modelsPath: '/models', vision: COMMON_VISION, keep: 30,
+  },
+  zai: {
+    id: 'zai', name: 'Z.ai (GLM)', group: 'maker', keysUrl: 'https://z.ai/manage-apikey/apikey-list',
+    blurb: "Z.ai's GLM models.",
+    baseUrl: () => 'https://api.z.ai/api/paas/v4', modelsPath: '/models', vision: /glm-[4-9](\.\d)?v|vision/i, keep: 20,
+  },
 };
 
 /** What the app needs to show the list (no functions). */
 export function hubCatalogue() {
-  return Object.values(HUB_PROVIDERS).map(({ id, name, keysUrl, group, blurb }) => ({
+  return HUB_PROVIDER_IDS.map((id) => HUB_PROVIDERS[id]).map(({ id, name, keysUrl, group, blurb }) => ({
     id, name, keysUrl, group, blurb, ...(id === 'bedrock' ? { needsRegion: true, regions: BEDROCK_REGIONS } : {}),
   }));
 }
@@ -139,7 +183,7 @@ export function openRouterHeaders(env?: Env): Record<string, string> {
 }
 
 const NOT_CHAT =
-  /(embed|whisper|tts|speech|audio|transcri|rerank|moderation|guard|safeguard|dall-e|flux|stable-diffusion|sdxl|imagen|lyria|veo|sora|nano-banana|image-gen|-ocr|ocr-|text-to|music|video-gen)/i;
+  /(embed|bge-|whisper|tts|speech|audio|transcri|rerank|moderation|guard|safeguard|dall-e|flux|stable-diffusion|sdxl|imagen|lyria|veo|sora|nano-banana|image-gen|-ocr|ocr-|text-to|music|video-gen)/i;
 
 const FAMILIES = [
   /claude|anthropic/i, /(^|\/)(openai\/)?gpt|o[1-9]-/i, /gemini|google/i, /grok|x-ai/i, /deepseek/i, /qwen/i,
@@ -153,7 +197,9 @@ interface Listed {
 
 /** Model records from a /models answer: OpenAI's {data: [...]}, or a bare array (Together). Chat models only. */
 export function chatModelsFrom(data: unknown): Listed[] {
-  const list = Array.isArray(data) ? data : Array.isArray((data as any)?.data) ? (data as any).data : [];
+  const d = data as any;
+  // Felo's catalogue nests the list: {data: {models: [...]}}.
+  const list = Array.isArray(d) ? d : Array.isArray(d?.data) ? d.data : Array.isArray(d?.data?.models) ? d.data.models : [];
   const out: Listed[] = [];
   for (const m of list) {
     const id = typeof m?.id === 'string' ? m.id : '';
@@ -163,6 +209,8 @@ export function chatModelsFrom(data: unknown): Listed[] {
     // Together: type; Mistral: capabilities; OpenRouter / Hugging Face: architecture.
     if (typeof m.type === 'string' && !['chat', 'language', 'code'].includes(m.type)) continue;
     if (m.capabilities && m.capabilities.completion_chat === false) continue;
+    // Felo: model_kind is chat, image_generation, video_generation, decisions, audio_speech or audio_transcription.
+    if (typeof m.model_kind === 'string' && m.model_kind !== 'chat') continue;
     const outs = m.architecture?.output_modalities;
     if (Array.isArray(outs) && (outs.length !== 1 || outs[0] !== 'text')) continue;
     out.push({ id, created: typeof m.created === 'number' ? m.created : undefined });

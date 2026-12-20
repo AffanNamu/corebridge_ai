@@ -5,7 +5,7 @@
 import { assert, assertEquals, assertStringIncludes } from 'jsr:@std/assert@1';
 import { handleRequest as keys } from '../aro-keys/handler.ts';
 import { handleRequest as router } from '../ai-router/handler.ts';
-import { aroEndpoints, ARO_OPENROUTER_DEFAULT_MODEL } from '../_shared/aro.ts';
+import { aroEndpoints, aroOpenRouter, ARO_OPENROUTER_DEFAULT_MODEL } from '../_shared/aro.ts';
 import { logUsage } from '../_shared/cost.ts';
 import { bedrockCredential, chatModelsFrom, HUB_PROVIDERS, hubCatalogue, isBedrockRegion, rankHub } from '../_shared/llm/catalog.ts';
 import { streamChat } from '../_shared/llm/chat_stream.ts';
@@ -60,9 +60,19 @@ function providers(right = KEY) {
     seen.push({ url, auth, title: headers.get('x-openrouter-title'), body });
     const ok = auth === `Bearer ${right}`;
     // xAI says 400 to a wrong key (checked against the live API, 2026-12-20).
-    if (!ok) return new Response('{"error":"Incorrect API key"}', { status: url.startsWith('https://api.x.ai/') ? 400 : 401 });
+    // Requesty and Novita say 403 (checked against the live APIs, 2026-12-20).
+    const refused = url.startsWith('https://api.x.ai/') ? 400 : /^https:\/\/(router\.requesty\.ai|api\.novita\.ai)\//.test(url) ? 403 : 401;
+    if (!ok) return new Response('{"error":"Incorrect API key"}', { status: refused });
     if (url === 'https://openrouter.ai/api/v1/models/user') return Response.json(OR_MODELS);
     if (url === 'https://huggingface.co/api/whoami-v2') return Response.json({ name: 'someone' });
+    if (url === 'https://openapi.felo.ai/api/v1/models') {
+      return Response.json({ data: [
+        { id: 'claude-opus-5-5', model_kind: 'chat' }, { id: 'deepseek-v4.1-flash', model_kind: 'chat' },
+        { id: 'wan-3.0', model_kind: 'video_generation' }, { id: 'gemini-decision-2', model_kind: 'decisions' },
+        { id: 'kokoro-82m', model_kind: 'audio_speech' }, { id: 'claude-fable-5.2:batch', model_kind: 'chat' },
+      ] });
+    }
+    if (url === 'https://api.novita.ai/v3/user') return Response.json({ user_id: 'someone' });
     if (url === 'https://router.huggingface.co/v1/models') return Response.json({ data: [{ id: 'deepseek-ai/DeepSeek-V4.1-Flash' }, { id: 'Qwen/Qwen4-35B-A3B' }] });
     if (url === 'https://api.together.xyz/v1/models') {
       return Response.json([{ id: 'meta-llama/Llama-4-Scout', type: 'chat' }, { id: 'BAAI/bge-large', type: 'embedding' }, { id: 'black-forest-labs/FLUX.2', type: 'image' }]);
@@ -83,7 +93,7 @@ function providers(right = KEY) {
 }
 
 Deno.test('catalogue: every provider is a known id, has a key page and an https base URL', () => {
-  assertEquals(HUB_PROVIDER_IDS.length, 11);
+  assertEquals(HUB_PROVIDER_IDS.length, 19);
   for (const id of HUB_PROVIDER_IDS) {
     assert(isProviderId(id), id);
     assert(KEY_PROVIDERS.includes(id), id);
@@ -142,6 +152,17 @@ Deno.test('model lists: the published URLs, the key checked where the list is pu
   seen.length = 0;
   assertEquals((await listModels('huggingface', KEY, 'chat', fetchImpl)).length, 2);
   assertEquals(seen.map((s) => s.url), ['https://huggingface.co/api/whoami-v2', 'https://router.huggingface.co/v1/models']);
+  // Felo: chat models only (it also lists image, video, speech and decision models).
+  assertEquals(await listModels('felo', KEY, 'chat', fetchImpl), ['claude-opus-5-5', 'deepseek-v4.1-flash']);
+  // Novita's model list is public, so the key is checked first.
+  seen.length = 0;
+  assertEquals(await listModels('novita', KEY, 'chat', fetchImpl), ['some-model-large']);
+  assertEquals(seen.map((s) => s.url), ['https://api.novita.ai/v3/user', 'https://api.novita.ai/openai/v1/models']);
+  for (const [id, url] of [['requesty', 'https://router.requesty.ai/v1'], ['vercel', 'https://ai-gateway.vercel.sh/v1'],
+    ['deepinfra', 'https://api.deepinfra.com/v1/openai'], ['nebius', 'https://api.tokenfactory.nebius.com/v1'],
+    ['hyperbolic', 'https://api.hyperbolic.xyz/v1'], ['zai', 'https://api.z.ai/api/paas/v4'], ['felo', 'https://openapi.felo.ai/api/v1']] as const) {
+    assertEquals(resolveEndpoints(id, 'm', KEY)[0]!.baseUrl, url);
+  }
   assertEquals(await listModels('openrouter', KEY, 'vision', fetchImpl), ['anthropic/claude-opus-5.5', 'anthropic/claude-sonnet-5.5', 'qwen/qwen3.8-flash', 'meta-llama/llama-4-maverick']);
 });
 
@@ -213,16 +234,21 @@ Deno.test({ name: 'other providers: xAI 400 means a wrong key; catalogue action;
   const xai = await keys(call({ action: 'provider_save', provider: 'xai', key: 'xai-wrong-0123456789abcdef' }), deps);
   assertEquals(xai.status, 400);
   assertStringIncludes((await xai.json()).error, "xAI (Grok) didn't accept this key");
+  const requesty = await keys(call({ action: 'provider_save', provider: 'requesty', key: 'rq-wrong-0123456789abcdef' }), deps);
+  assertEquals(requesty.status, 400, '403 is a refused key too');
+  const felo = await (await keys(call({ action: 'provider_save', provider: 'felo', key: KEY }), deps)).json();
+  assertEquals(felo.key.profile.models, ['claude-opus-5-5', 'deepseek-v4.1-flash']);
+  assertEquals(felo.key.profile.visionModels, ['claude-opus-5-5']);
   const groq = await (await keys(call({ action: 'provider_save', provider: 'groq', key: KEY }), deps)).json();
   assertEquals(groq.key.profile.models, ['some-model-large'], 'speech models left out');
 
   const catalogue = await (await keys(call({ action: 'provider_catalog' }), deps)).json();
-  assertEquals(catalogue.providers.length, 11);
+  assertEquals(catalogue.providers.length, 19);
   assertEquals(catalogue.providers[0].name, 'OpenRouter');
   assertEquals((await keys(call({ action: 'provider_save', provider: 'perplexity', key: KEY }), deps)).status, 400);
   const bad = await router(chat({ provider: 'nope', messages: [] }), deps);
   assertEquals(bad.status, 400);
-  assertStringIncludes((await bad.json()).error, 'openrouter, bedrock');
+  assertStringIncludes((await bad.json()).error, 'openrouter, felo, bedrock');
 }});
 
 Deno.test('ARO on its own OpenRouter: first by default, after ARO\'s server as a backup, per-model choice, pictures', () => {
@@ -259,6 +285,12 @@ Deno.test('ARO on OpenRouter: no vLLM template fields, the reported cost is read
   assertEquals(events.find((e) => e.type === 'usage'), { type: 'usage', input: 12, output: 5, cached: 0, costUsd: 0.0021 });
   assertEquals(seen[0]!.body.chat_template_kwargs, undefined);
   assertEquals(seen[0]!.title, 'ARO AI');
+  // Privacy policy: ARO's own account asks OpenRouter for hosts that don't store or train on prompts.
+  assertEquals(seen[0]!.body.provider, { data_collection: 'deny' });
+  assertEquals(aroOpenRouter('text', 'aro-1.5', env({ ARO_OPENROUTER_API_KEY: 'k', ARO_OPENROUTER_ZDR: 'true' }))!.extraBody,
+    { provider: { data_collection: 'deny', zdr: true } });
+  // A user's own OpenRouter key keeps that user's own OpenRouter privacy settings.
+  assertEquals(resolveEndpoints('openrouter', 'openrouter/auto', KEY)[0]!.extraBody, undefined);
 });
 
 Deno.test({ name: 'ARO on OpenRouter counts towards the daily budget; your own OpenRouter key does not', ...opts, fn: async () => {

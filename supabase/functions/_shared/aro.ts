@@ -227,6 +227,9 @@ export function aroOpenRouter(kind: string, servedName: string, env: Env): Endpo
   return {
     provider: 'aro', kind: 'openai', baseUrl: HUB_PROVIDERS.openrouter.baseUrl(), apiKey: key, model,
     servedBy: 'openrouter', headers: openRouterHeaders(env),
+    // Privacy policy promise: only hosts that don't store prompts or train on them (OpenRouter provider routing,
+    // data_collection "deny"). ARO_OPENROUTER_ZDR=true also asks for Zero Data Retention endpoints only.
+    extraBody: { provider: { data_collection: 'deny', ...(env('ARO_OPENROUTER_ZDR')?.trim() === 'true' ? { zdr: true } : {}) } },
   };
 }
 

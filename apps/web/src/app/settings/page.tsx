@@ -49,19 +49,27 @@ const PROVIDER_FIELDS: ProviderField[] = [
 const HUB_FIELDS: ProviderField[] = [
   { key: 'openrouter', label: 'OpenRouter', placeholder: 'sk-or-v1-...', helpUrl: 'https://openrouter.ai/keys',
     blurb: 'One key for hundreds of models: Claude, GPT, Gemini, Grok, DeepSeek, Qwen, Llama and more.' },
+  { key: 'felo', label: 'Felo API', placeholder: 'API key', helpUrl: 'https://openapi.felo.ai/console/api-keys', blurb: 'One key for 100+ chat models (Claude, GPT, Gemini, DeepSeek, GLM and open models), billed per call.' },
   { key: 'bedrock', label: 'Amazon Bedrock', placeholder: 'Amazon Bedrock API key', helpUrl: 'https://console.aws.amazon.com/bedrock/home#/api-keys',
     blurb: 'An Amazon Bedrock API key and its AWS region.', regions: BEDROCK_REGIONS },
+  { key: 'requesty', label: 'Requesty', placeholder: 'API key', helpUrl: 'https://app.requesty.ai', blurb: 'A model router: one key for many providers.' },
+  { key: 'vercel', label: 'Vercel AI Gateway', placeholder: 'API key', helpUrl: 'https://vercel.com/d?to=%2F%5Bteam%5D%2F%7E%2Fai%2Fapi-keys', blurb: 'One AI Gateway key for models from many providers.' },
   { key: 'huggingface', label: 'Hugging Face', placeholder: 'hf_...', helpUrl: 'https://huggingface.co/settings/tokens',
     blurb: 'Open models from many hosts with one Hugging Face token.' },
   { key: 'together', label: 'Together AI', placeholder: 'API key', helpUrl: 'https://api.together.ai/settings/api-keys',
     blurb: 'Open models: Llama, DeepSeek, Qwen, Kimi, GLM and more.' },
   { key: 'fireworks', label: 'Fireworks AI', placeholder: 'fw_...', helpUrl: 'https://fireworks.ai/account/api-keys', blurb: 'Fast open models.' },
+  { key: 'deepinfra', label: 'DeepInfra', placeholder: 'API key', helpUrl: 'https://deepinfra.com/dash/keys', blurb: 'Open models: Llama, DeepSeek, Qwen, Kimi, GLM, Gemma and more.' },
+  { key: 'novita', label: 'Novita AI', placeholder: 'API key', helpUrl: 'https://novita.ai/settings/key-management', blurb: 'Open models at low prices.' },
+  { key: 'nebius', label: 'Nebius Token Factory', placeholder: 'API key', helpUrl: 'https://tokenfactory.nebius.com', blurb: 'Open models hosted in Europe and the US.' },
+  { key: 'hyperbolic', label: 'Hyperbolic', placeholder: 'API key', helpUrl: 'https://app.hyperbolic.ai/settings', blurb: 'Open models on GPUs priced by the token.' },
   { key: 'groq', label: 'Groq', placeholder: 'gsk_...', helpUrl: 'https://console.groq.com/keys', blurb: 'Very fast answers from open models.' },
   { key: 'cerebras', label: 'Cerebras', placeholder: 'csk-...', helpUrl: 'https://cloud.cerebras.ai', blurb: 'Very fast answers from open models.' },
   { key: 'deepseek', label: 'DeepSeek', placeholder: 'sk-...', helpUrl: 'https://platform.deepseek.com/api_keys', blurb: "DeepSeek's own models." },
   { key: 'mistral', label: 'Mistral AI', placeholder: 'API key', helpUrl: 'https://console.mistral.ai/api-keys', blurb: "Mistral's own models." },
   { key: 'xai', label: 'xAI (Grok)', placeholder: 'xai-...', helpUrl: 'https://console.x.ai', blurb: "xAI's Grok models." },
   { key: 'moonshot', label: 'Moonshot AI (Kimi)', placeholder: 'sk-...', helpUrl: 'https://platform.moonshot.ai/console/api-keys', blurb: "Moonshot's Kimi models." },
+  { key: 'zai', label: 'Z.ai (GLM)', placeholder: 'API key', helpUrl: 'https://z.ai/manage-apikey/apikey-list', blurb: "Z.ai's GLM models." },
 ];
 
 export default function SettingsPage() {

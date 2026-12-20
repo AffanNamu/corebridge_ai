@@ -724,7 +724,7 @@ applying:
 
 - **Custom OpenAI-compatible base URLs.** These need every model call (streaming, tools, completion) to go through
   pinned egress, not only the key check. Instead, a fixed list of providers with many models was added (OpenRouter,
-  Amazon Bedrock and nine others, each with a fixed address); see `docs/AI_PROVIDERS.md`. Any other address is still
+  Amazon Bedrock, Felo and sixteen others, each with a fixed address); see `docs/AI_PROVIDERS.md`. Any other address is still
   refused.
 - **Fuller capability profiles** (tools, vision, context size) and **monthly caps.** Only the model list is stored.
 - **Background jobs using the user's key.** The key is now on the server, so this is possible, but no job engine uses

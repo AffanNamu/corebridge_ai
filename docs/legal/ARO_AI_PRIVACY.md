@@ -17,7 +17,10 @@
 > | Answer cache: one-off questions, hashed, no user link, 6 hours | `_shared/cost.ts` `cacheable`, `aro_cost_settings.cache_ttl_seconds` |
 > | Country, for the ARO 3D territory rule and terms records | `_shared/territory.ts`, `aro_terms_acceptances` |
 > | Delete my account removes Supabase rows and files, Firestore data and the sign-in | `aro_account_delete`, `aro-account`, app/web Settings |
-> | Providers | `_shared/llm/providers.ts`, `_shared/web.ts`, `file-process` (Cloudinary), `_shared/docs_lookup.ts` (Context7) |
+> | Providers | `_shared/llm/providers.ts`, `_shared/llm/catalog.ts`, `_shared/web.ts`, `file-process` (Cloudinary), `_shared/docs_lookup.ts` (Context7) |
+> | Open models run by ARO on rented GPUs (RunPod); makers receive no requests | `training/serverless/aro-models.endpoint.json` (vLLM), `infra/` workers. vLLM's own usage stats (hardware and model type, no prompts) are on unless `VLLM_NO_USAGE_STATS=1` |
+> | ARO's own OpenRouter calls ask for hosts that don't collect data | `_shared/aro.ts` `aroOpenRouter` (`provider.data_collection: "deny"`), `docs/AI_PROVIDERS.md` |
+> | Your own API keys: encrypted, hint only, deleted on remove or account deletion | `_shared/provider_keys.ts`, `aro_provider_keys`, `aro_account_tables()` |
 > | No ads, no analytics or tracking SDKs | `apps/mobile/pubspec.yaml`, `apps/web/package.json` |
 
 <!-- published:start -->
@@ -31,6 +34,16 @@ Group), which is responsible for your data ("we").
 across other apps or websites. Your chats train ARO models only if you turn that on. You can delete your account and data
 yourself, at any time, in Settings.
 
+**At a glance: where your request goes**
+
+| When you use | Your request goes to | Who can see it |
+|---|---|---|
+| ARO's own models (ARO 1.5, ARO Code, ARO Research, ARO Translate, and ARO's image, 3D, voice and video tools) | ARO's servers, which run open models on computers we rent | ARO, and the companies that run those computers for us (section 3). If they are unavailable, a backup model from section 4 may answer |
+| ARO's own models, when we serve them through OpenRouter | OpenRouter, and a host it chooses that does not collect your data | ARO, OpenRouter and that host (section 3) |
+| Claude, ChatGPT, Gemini or Qwen | That company | ARO and that company |
+| A provider you connect with your own API key | That provider | ARO and that provider, under your own agreement with it |
+| Web search | A search provider: only the search words | ARO and that search provider |
+
 ## 1. What we collect
 
 **Account.** Your email address, your password (stored by Google Firebase in a form we cannot read), and your display
@@ -39,6 +52,11 @@ name if you add one.
 **What you put in and what ARO makes.** Your chats and messages, files and photos you upload, your projects and Library
 items (documents, images, music, videos, 3D models, code), and the settings you choose. If you connect GitHub or other
 tools, the access token you give and the repositories and files ARO works on for you.
+
+**Your own API keys, if you add them.** If you connect a provider with your own key (for example OpenRouter, Amazon
+Bedrock, Felo or Groq), we keep the key encrypted on our servers. It is used only for your own requests to that provider,
+it is never shown back to you or anyone else in full (only a short hint of it), and it is deleted when you remove it or
+delete your account. That provider bills you directly.
 
 **Memory, if you turn it on.** Facts ARO remembers about you across chats. Memory is off unless you turn it on; you can
 see and delete everything it holds in Settings → Memory.
@@ -62,13 +80,41 @@ except when you choose to share a photo or file.
   (Our legitimate interest in a safe, reliable service.)
 * **To improve ARO models, only if you agree:** with **Help improve ARO** on (Settings → Data & Privacy), your ARO 1.5
   chats and feedback may be used to train future ARO models. Names, emails, phone numbers and similar details are removed
-  first. Chats with Claude, ChatGPT, Gemini or Qwen are never used for this, nor are your Library files. You can turn it
-  off at any time. (Your consent.)
+  first. Chats with Claude, ChatGPT, Gemini or Qwen, chats with any model you use with your own API key, and your Library
+  files are never used for this. You can turn it off at any time. (Your consent.)
 * **To follow the law** and answer lawful requests from authorities. (Legal obligation.)
 
 We do not make decisions with legal or similarly significant effects about you by automated means alone.
 
-## 3. Who we share it with
+## 3. ARO and open models
+
+ARO is built on **open models**: AI models whose makers publish the model itself (its "weights") so that anyone can run
+it. Most of ARO's own models, and the engines behind ARO's image, 3D, voice and video tools, are open models that we have
+chosen, often trained further, and run ourselves. Open models are also offered by many of the providers you can connect
+with your own key. This is what that means for your data:
+
+* **When ARO runs an open model itself**, your request is processed on ARO's servers and on cloud computers (GPUs) that we
+  rent from RunPod. An open model is a file we run, not a service: **the people and companies who made the model do not
+  receive your messages, files or results.** RunPod runs those computers for us under its terms for business customers. The
+  software we use to run models may report technical statistics (such as the type of computer and model) to its makers,
+  never your messages.
+* **When ARO serves its own models through OpenRouter**, your request goes to OpenRouter and to a company that hosts the
+  model for OpenRouter. We ask OpenRouter to use only hosts that **do not collect your data**. Some of them may keep a
+  request for a short time to prevent abuse, and requests may be checked for illegal content such as child sexual abuse
+  material where the law requires it. Your answer is still shown as ARO's, and your plan's limits still apply.
+* **When you connect a provider with your own API key** and choose one of its models (open or not), your request goes to
+  that provider under **your own agreement with it**. Its terms and privacy policy decide what it keeps and whether it
+  trains on your requests; some free plans do. Please read them before you connect it. We send it only what that request
+  needs.
+* **Training is the same for every model:** your chats help train ARO models only if **Help improve ARO** is on, only
+  your ARO 1.5 chats, and with personal details removed first (section 2). We never send your data to the makers
+  of an open model to train their models.
+* **Publishing models:** open models can be shared with everyone. If we publish an ARO model's weights for anyone to
+  download, we will not train that model on your chats unless we have first said so in this policy and you have agreed.
+* **Open models can be wrong.** Like any AI, they can make mistakes or produce unexpected content; check important answers
+  (see the terms of service).
+
+## 4. Who we share it with
 
 We share your data only with the service providers that run ARO AI for us, and only what each one needs:
 
@@ -78,8 +124,8 @@ We share your data only with the service providers that run ARO AI for us, and o
 | Supabase | Our database, file storage and servers (Library, projects, jobs, memory, credits) |
 | RunPod | The GPUs that run ARO's own models, ARO 3D and video rendering |
 | Anthropic, OpenAI, Google (Gemini), Alibaba Cloud (Qwen) | Answer your request when you choose one of their models, or when ARO needs a backup model |
-| OpenRouter | Runs some of ARO's own models for us, and answers your request when you connect your own OpenRouter key |
-| Amazon Web Services (Amazon Bedrock), Hugging Face, Together AI, Fireworks AI, Groq, Cerebras, DeepSeek, Mistral AI, xAI, Moonshot AI | Answer your request only when you connect your own key for that provider and choose one of its models |
+| OpenRouter, and the hosts it chooses | Run some of ARO's own models for us (only hosts that don't collect your data), and answer your request when you connect your own OpenRouter key |
+| Amazon Web Services (Amazon Bedrock), Felo, Requesty, Vercel (AI Gateway), Hugging Face, Together AI, Fireworks AI, DeepInfra, Novita AI, Nebius, Hyperbolic, Groq, Cerebras, DeepSeek, Mistral AI, xAI, Moonshot AI, Z.ai | Answer your request only when you connect your own key for that provider and choose one of its models |
 | Tavily, Serper, Brave Search, DuckDuckGo | Web search, when you ask ARO to search the web (only the search words are sent) |
 | Cloudinary | Storing and resizing images you attach |
 | GitHub, and other tools you connect | Only when you connect them, to do what you ask there |
@@ -91,52 +137,54 @@ merger or sale of our business (in which case this policy still applies to your 
 
 **We never sell your personal data or share it for advertising.**
 
-## 4. Where your data is processed
+## 5. Where your data is processed
 
 Our providers run servers in several countries, including the United States and the European Union, so your data may be
 processed outside the country where you live. When the law requires it, we rely on safeguards such as the providers'
-standard contractual clauses.
+standard contractual clauses. Some providers you can connect with your own key are based in other countries, including
+China (for example DeepSeek), and process your requests there under their own policies.
 
-## 5. How long we keep it
+## 6. How long we keep it
 
 * **Your account, chats, Library and settings:** until you delete them or delete your account.
 * **After you delete your account:** your data is removed from our live systems straight away, and from backups within
   30 days.
+* **Your own API keys:** until you remove them or delete your account.
 * **Usage records:** while your account exists. Totals without your identity (for example daily costs) are kept longer.
 * **Short-lived copies:** answers to one-off short questions may be kept for up to 6 hours to answer the same question
   faster; they are stored under a one-way code of the question, not under your name.
 * **Training:** if you allowed training and then turn it off or delete your account, your chats are not used in any new
   training. An ARO model already trained cannot have single examples removed from it.
 
-## 6. Your choices and rights
+## 7. Your choices and rights
 
 In Settings you can turn **Help improve ARO** and **Memory** on or off, delete single chats or all of them, delete Library
-items, disconnect GitHub and other tools, and **delete your account** with all its data.
+items, remove your own API keys, disconnect GitHub and other tools, and **delete your account** with all its data.
 
 Depending on where you live (for example under the GDPR in Europe, the UK GDPR, the Nigeria Data Protection Act, the
 California Consumer Privacy Act and similar laws), you also have the right to ask for a copy of your data, to correct it,
 to delete it, to move it to another service, to object to or limit how we use it, and to withdraw consent at any time.
-To use these rights, contact us (section 10); we answer within 30 days and will not treat you differently for asking. You
+To use these rights, contact us (section 11); we answer within 30 days and will not treat you differently for asking. You
 can also complain to the data protection authority where you live.
 
-## 7. Security
+## 8. Security
 
 Your data is encrypted in transit and stored with providers that encrypt it at rest. Each account can reach only its own
 data; your Library files are shared only through short-lived private links. No system is perfectly secure; if a breach affects your
 data, we will tell you and the authorities as the law requires.
 
-## 8. Children
+## 9. Children
 
 ARO AI is not for children under 13 (or the higher age your country sets for using online services without a parent's
 consent). We do not knowingly collect children's data; if you think a child has given us data, contact us and we will
 delete it.
 
-## 9. Changes to this policy
+## 10. Changes to this policy
 
 When we change this policy, we update the date at the top and tell you in the app before the change affects you. If a
 change needs your consent, we ask for it.
 
-## 10. Contact
+## 11. Contact
 
 {{CONTACT}}
 
