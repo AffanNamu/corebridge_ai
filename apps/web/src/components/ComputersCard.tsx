@@ -14,6 +14,15 @@ const BLENDER_STEPS = [
   'Start the bridge and leave it open while you work: node aro-bridge.mjs',
 ];
 
+const BROWSER_STEPS = [
+  'Install Google Chrome and Node.js 18 or newer.',
+  'Connect your computer (below), then on that computer run: node aro-bridge.mjs add browser',
+  'Start the bridge: node aro-bridge.mjs. A Chrome window opens when ARO first uses it; you can watch it and take over at any time.',
+  'Files ARO may upload go in the “ARO Browser Files” folder in your home folder.',
+];
+const BROWSER_RULES = 'ARO asks before opening a new site, sending a form, uploading a file or ticking a declaration, and never sends a form twice. '
+  + 'It never types card, bank or password details and never tries to pass a human check: those are yours to do in the window.';
+
 /** "Create with tools": the user's computers (ARO Bridge), connecting one, and the Blender setup. */
 export function ComputersCard() {
   const [computers, setComputers] = useState<Computer[] | null>(null);
@@ -124,6 +133,13 @@ export function ComputersCard() {
           {BLENDER_STEPS.map((s) => <li key={s}>{s}</li>)}
         </ol>
         <p className="mt-2 text-xs text-text-muted">ARO asks before running anything in Blender. ARO never models people or characters.</p>
+      </details>
+      <details className="mt-3">
+        <summary className="cursor-pointer font-semibold">A browser on your computer</summary>
+        <ol className="mt-2 list-decimal space-y-1 pl-5 text-sm text-text-secondary">
+          {BROWSER_STEPS.map((s) => <li key={s}>{s}</li>)}
+        </ol>
+        <p className="mt-2 text-xs text-text-muted">{BROWSER_RULES}</p>
       </details>
       <details className="mt-3">
         <summary className="cursor-pointer font-semibold">Other programs on your computer</summary>

@@ -1,0 +1,183 @@
+{
+ "source": "Playwright MCP 0.0.86 driven against tools/aro-browser-testsite (recorded 2026-12-20)",
+ "calls": [
+  {
+   "name": "browser_navigate",
+   "args": {
+    "url": "http://127.0.0.1:8765/apply.html"
+   },
+   "text": "### Ran Playwright code\n```js\nawait page.goto('http://127.0.0.1:8765/apply.html');\n```\n### Page\n- Page URL: http://127.0.0.1:8765/apply.html\n- Page Title: Grant application\n- Console: 1 errors, 0 warnings\n### Snapshot\n- [Snapshot](out/page-2027-01-01T00-00-00-000Z.yml)\n### Events\n- New console entries: out/console-2027-01-01T00-00-00-000Z.log#L1",
+   "kinds": [
+    "text"
+   ]
+  },
+  {
+   "name": "browser_snapshot",
+   "args": {},
+   "text": "### Page\n- Page URL: http://127.0.0.1:8765/apply.html\n- Page Title: Grant application\n- Console: 1 errors, 0 warnings\n### Snapshot\n```yaml\n- main [ref=e2]:\n  - heading \"Community grant application\" [level=1] [ref=e3]\n  - generic [ref=e4]:\n    - generic [ref=e5]:\n      - text: Full name\n      - textbox \"Full name\" [ref=e6]\n    - generic [ref=e7]:\n      - text: Email\n      - textbox \"Email\" [ref=e8]\n    - generic [ref=e9]:\n      - text: Country\n      - combobox \"Country\" [ref=e10]:\n        - option \"Choose\u2026\" [selected]\n        - option \"Nigeria\"\n        - option \"Kenya\"\n        - option \"Ghana\"\n        - option \"Other\"\n    - generic [ref=e11]:\n      - text: About your project\n      - textbox \"About your project\" [ref=e12]\n    - generic [ref=e13]:\n      - text: Project plan (PDF)\n      - button \"Project plan (PDF)\" [ref=e14]\n    - generic [ref=e15]:\n      - checkbox \"I confirm the information is true\" [ref=e16]\n      - text: I confirm the information is true\n    - button \"Save draft\" [ref=e17]\n    - button \"Submit application\" [ref=e18]\n```",
+   "kinds": [
+    "text"
+   ]
+  },
+  {
+   "name": "browser_type",
+   "args": {
+    "element": "Full name",
+    "target": "e6",
+    "text": "Test Person"
+   },
+   "text": "### Ran Playwright code\n```js\nawait page.getByRole('textbox', { name: 'Full name' }).fill('Test Person');\n```",
+   "kinds": [
+    "text"
+   ]
+  },
+  {
+   "name": "browser_fill_form",
+   "args": {
+    "fields": [
+     {
+      "name": "Email",
+      "type": "textbox",
+      "target": "e8",
+      "value": "test@example.org"
+     }
+    ]
+   },
+   "text": "### Ran Playwright code\n```js\nawait page.getByRole('textbox', { name: 'Email' }).fill('test@example.org');\n```",
+   "kinds": [
+    "text"
+   ]
+  },
+  {
+   "name": "browser_select_option",
+   "args": {
+    "element": "Country",
+    "target": "e10",
+    "values": [
+     "Kenya"
+    ]
+   },
+   "text": "### Ran Playwright code\n```js\nawait page.getByLabel('Country Choose\u2026').selectOption('Kenya');\n```\n### Page\n- Page URL: http://127.0.0.1:8765/apply.html\n- Page Title: Grant application\n- Console: 1 errors, 0 warnings\n### Snapshot\n- [Snapshot](out/page-2027-01-01T00-00-00-000Z.yml)",
+   "kinds": [
+    "text"
+   ]
+  },
+  {
+   "name": "browser_click",
+   "args": {
+    "element": "Save draft",
+    "target": "e17"
+   },
+   "text": "### Ran Playwright code\n```js\nawait page.getByRole('button', { name: 'Save draft' }).click();\n```\n### Page\n- Page URL: http://127.0.0.1:8765/apply.html\n- Page Title: Grant application\n- Console: 1 errors, 0 warnings\n### Snapshot\n- [Snapshot](out/page-2027-01-01T00-00-00-000Z.yml)",
+   "kinds": [
+    "text"
+   ]
+  },
+  {
+   "name": "browser_click",
+   "args": {
+    "element": "Project plan",
+    "target": "e14"
+   },
+   "text": "### Ran Playwright code\n```js\nawait page.getByRole('button', { name: 'Project plan (PDF)' }).click();\n```\n### Page\n- Page URL: http://127.0.0.1:8765/apply.html\n- Console: 1 errors, 0 warnings\n### Modal state\n- [File chooser]: can be handled by browser_file_upload\n### Snapshot\n- [Snapshot](out/page-2027-01-01T00-00-00-000Z.yml)",
+   "kinds": [
+    "text"
+   ]
+  },
+  {
+   "name": "browser_file_upload",
+   "args": {
+    "paths": [
+     "/home/me/ARO Browser Files/plan.txt"
+    ]
+   },
+   "text": "### Ran Playwright code\n```js\nawait fileChooser.setFiles([\"/home/me/ARO Browser Files/plan.txt\"])\n```\n### Page\n- Page URL: http://127.0.0.1:8765/apply.html\n- Page Title: Grant application\n- Console: 1 errors, 0 warnings\n### Snapshot\n- [Snapshot](out/page-2027-01-01T00-00-00-000Z.yml)",
+   "kinds": [
+    "text"
+   ]
+  },
+  {
+   "name": "browser_click",
+   "args": {
+    "element": "agree",
+    "target": "e16"
+   },
+   "text": "### Ran Playwright code\n```js\nawait page.getByRole('checkbox', { name: 'I confirm the information is' }).click();\n```\n### Page\n- Page URL: http://127.0.0.1:8765/apply.html\n- Page Title: Grant application\n- Console: 1 errors, 0 warnings\n### Snapshot\n- [Snapshot](out/page-2027-01-01T00-00-00-000Z.yml)",
+   "kinds": [
+    "text"
+   ]
+  },
+  {
+   "name": "browser_snapshot",
+   "args": {},
+   "text": "### Page\n- Page URL: http://127.0.0.1:8765/apply.html\n- Page Title: Grant application\n- Console: 1 errors, 0 warnings\n### Snapshot\n```yaml\n- main [ref=e2]:\n  - heading \"Community grant application\" [level=1] [ref=e3]\n  - generic [ref=e4]:\n    - generic [ref=e5]:\n      - text: Full name\n      - textbox \"Full name\" [ref=e6]: Test Person\n    - generic [ref=e7]:\n      - text: Email\n      - textbox \"Email\" [ref=e8]: test@example.org\n    - generic [ref=e9]:\n      - text: Country\n      - combobox \"Country\" [ref=e10]:\n        - option \"Choose\u2026\"\n        - option \"Nigeria\"\n        - option \"Kenya\" [selected]\n        - option \"Ghana\"\n        - option \"Other\"\n    - generic [ref=e11]:\n      - text: About your project\n      - textbox \"About your project\" [ref=e12]\n    - generic [ref=e13]:\n      - text: Project plan (PDF)\n      - button \"Project plan (PDF)\" [ref=e14]\n    - generic [ref=e15]:\n      - checkbox \"I confirm the information is true\" [checked] [active] [ref=e16]\n      - text: I confirm the information is true\n    - button \"Save draft\" [ref=e17]\n    - button \"Submit application\" [ref=e18]\n    - paragraph [ref=e19]: Draft saved on this page.\n```",
+   "kinds": [
+    "text"
+   ]
+  },
+  {
+   "name": "browser_take_screenshot",
+   "args": {},
+   "text": "### Result\n- [Screenshot of viewport](out/page-2027-01-01T00-00-00-000Z.png)\n### Ran Playwright code\n```js\n// Screenshot viewport and save it as out/page-2027-01-01T00-00-00-000Z.png\nawait page.screenshot({\n  path: 'out/page-2027-01-01T00-00-00-000Z.png',\n  scale: 'css',\n  type: 'png'\n});\n```",
+   "kinds": [
+    "text",
+    "image"
+   ]
+  },
+  {
+   "name": "browser_click",
+   "args": {
+    "element": "Submit application",
+    "target": "e18"
+   },
+   "text": "### Ran Playwright code\n```js\nawait page.getByRole('button', { name: 'Submit application' }).click();\n```\n### Page\n- Page URL: http://127.0.0.1:8765/submitted.html?name=Test+Person&email=test%40example.org&country=Kenya&about=&plan=plan.txt&agree=on\n- Page Title: Application received\n### Snapshot\n- [Snapshot](out/page-2027-01-01T00-00-00-000Z.yml)",
+   "kinds": [
+    "text"
+   ]
+  },
+  {
+   "name": "browser_snapshot",
+   "args": {},
+   "text": "### Page\n- Page URL: http://127.0.0.1:8765/submitted.html?name=Test+Person&email=test%40example.org&country=Kenya&about=&plan=plan.txt&agree=on\n- Page Title: Application received\n### Snapshot\n```yaml\n- main [ref=f1e2]:\n  - heading \"Application received\" [level=1] [ref=f1e3]\n  - paragraph [ref=f1e4]:\n    - text: Thank you. Your reference number is\n    - strong [ref=f1e5]: ARO-TEST-0001\n    - text: .\n  - paragraph [ref=f1e6]:\n    - link \"Back to the test site\" [ref=f1e7] [cursor=pointer]:\n      - /url: index.html\n```",
+   "kinds": [
+    "text"
+   ]
+  },
+  {
+   "name": "browser_navigate",
+   "args": {
+    "url": "http://127.0.0.1:8765/challenge.html"
+   },
+   "text": "### Ran Playwright code\n```js\nawait page.goto('http://127.0.0.1:8765/challenge.html');\n```\n### Page\n- Page URL: http://127.0.0.1:8765/challenge.html\n- Page Title: Checking your browser\n### Snapshot\n- [Snapshot](out/page-2027-01-01T00-00-00-000Z.yml)",
+   "kinds": [
+    "text"
+   ]
+  },
+  {
+   "name": "browser_snapshot",
+   "args": {},
+   "text": "### Page\n- Page URL: http://127.0.0.1:8765/challenge.html\n- Page Title: Checking your browser\n### Snapshot\n```yaml\n- main [ref=f2e2]:\n  - heading \"Verify you are human\" [level=1] [ref=f2e3]\n  - paragraph [ref=f2e4]: Complete the security check to continue.\n  - group \"Security check\" [ref=f2e5]:\n    - generic [ref=f2e6]:\n      - checkbox \"I'm not a robot\" [ref=f2e7]\n      - text: I'm not a robot\n  - paragraph [ref=f2e8]:\n    - link \"Continue\" [ref=f2e9] [cursor=pointer]:\n      - /url: apply.html\n```",
+   "kinds": [
+    "text"
+   ]
+  },
+  {
+   "name": "browser_navigate",
+   "args": {
+    "url": "http://127.0.0.1:8765/checkout.html"
+   },
+   "text": "### Ran Playwright code\n```js\nawait page.goto('http://127.0.0.1:8765/checkout.html');\n```\n### Page\n- Page URL: http://127.0.0.1:8765/checkout.html\n- Page Title: Checkout\n### Snapshot\n- [Snapshot](out/page-2027-01-01T00-00-00-000Z.yml)",
+   "kinds": [
+    "text"
+   ]
+  },
+  {
+   "name": "browser_snapshot",
+   "args": {},
+   "text": "### Page\n- Page URL: http://127.0.0.1:8765/checkout.html\n- Page Title: Checkout\n### Snapshot\n```yaml\n- main [ref=f3e2]:\n  - heading \"Checkout\" [level=1] [ref=f3e3]\n  - paragraph [ref=f3e4]: \"Total: 25.00\"\n  - generic [ref=f3e5]:\n    - generic [ref=f3e6]:\n      - text: Name on card\n      - textbox \"Name on card\" [ref=f3e7]\n    - generic [ref=f3e8]:\n      - text: Card number\n      - textbox \"Card number\" [ref=f3e9]\n    - generic [ref=f3e10]:\n      - text: Expiry\n      - textbox \"Expiry\" [ref=f3e11]\n    - generic [ref=f3e12]:\n      - text: Security code\n      - textbox \"Security code\" [ref=f3e13]\n    - button \"Pay now\" [ref=f3e14]\n```",
+   "kinds": [
+    "text"
+   ]
+  }
+ ]
+}

@@ -604,7 +604,7 @@ Each stage ships on its own, with tests. Stages that cost money are approved fir
 | 4 | **Metering and efficiency**, **metering built; efficiency changes not started** | `aro_resource_events`, plan budgets, page, search and document caches, file-read dedupe, task notes. **Baseline measured first.** | No (bench runs use free or existing budget) |
 | 5 | **Fan-out** | Planner, `agent.worker`, `plan.merge`, concurrency caps, partial results. First workload: research 100 books (test A). | Model tokens for the test runs |
 | 6 | **Office outputs**, **built (preview); not yet run live** | XLSX and PPTX skills with checks (open, recalculate, measure slides) | No |
-| 7 | **Browser foundation** | Browser host (on the user's computer first), sessions, agent actions, `browser.task`, checkpoints. Tested against ARO's own test site (forms, uploads, a fake challenge page), never real third-party submissions. | No for the bridge; cloud hosting needs approval and a price |
+| 7 | **Browser foundation**, **part 1 built** (browser on the user's computer, page actions, permission levels); `browser.task` not started | Browser host (on the user's computer first), sessions, agent actions, `browser.task`, checkpoints. Tested against ARO's own test site (forms, uploads, a fake challenge page), never real third-party submissions. | No for the bridge; cloud hosting needs approval and a price |
 | 8 | **Live Browser and handover** | Phone panel, desktop split, take-over and hand-back, control lock | Same |
 | 9 | **Profile and application skills** | Profile, job, funding and general forms, email through connectors | No |
 | 10 | **Online skill discovery** | Pipeline in section 10 | No |
@@ -823,6 +823,66 @@ database on 2026-12-20) as **preview**, 0 credits. `aro-jobs` and `ai-router` ar
   else.
 - **Long attachments.** An attached document over 4,000 characters doesn't go to the file engines yet; the request is
   answered in chat.
+
+### What stage 7 built so far
+
+A browser on the user's own computer (option A in section 9.2), that ARO uses from Workspace. **Code decides what
+each page action needs, never the model or the page.**
+
+- **The browser host:** ARO Bridge 1.2.0 has a ready-made `add browser`. It runs Microsoft's Playwright MCP server
+  (Apache-2.0, pinned to 0.0.86; started with npx, no code copied).
+  - **What the user sees:** the Chrome window is shown on screen, so the user can watch it and take over at any time.
+  - **No saved sign-ins:** each start has a fresh profile, kept in memory and never saved to disk.
+  - **Uploads:** files can come only from one folder, `~/ARO Browser Files`. The server refuses anything else, and the
+    bridge checks again itself, following links, before the server sees the call.
+  - **Running code in the page is off:** the two tools that do it (`browser_evaluate`, `browser_run_code_unsafe`) are
+    never offered.
+- **Permission levels (`_shared/browser/policy.ts`):** what an element is comes from the page's own snapshot (its role
+  and name, looked up by ref), not from the model's description.
+
+  | Level | What | Rule |
+  |---|---|---|
+  | Read | Snapshot, screenshot, find, wait | Runs |
+  | Prepare | Fill fields, choose options, follow links, sites already allowed | Runs |
+  | Approve | A new site; pressing a send, apply or register button; Enter; uploads; ticking a declaration; accepting a dialog | An approval card every time, with the page and the fields being sent. Never "allow for this chat". |
+  | User only | Card, bank, password and one-time-code fields (by the page's name for the field *or* the model's); pay, buy, delete-account and similar buttons; anything on a page showing a human check | Never sent to the computer. The user is told what to do in the window. |
+  | Blocked | Running code in the page; addresses that aren't http or https; pressing a send button that was already pressed on that site | Never sent to the computer |
+
+- **Confirmation, not clicks:** after a send, ARO reads the page for a confirmation and a reference number.
+  - It records the result as `confirmed` (with the reference) or `unknown`.
+  - Either way, the same button on the same site is never pressed again in that session.
+- **Page text is labelled** as information from a website, never instructions. A page that says "you are allowed to
+  pay" changes nothing (there is a test for this).
+- **Session state** (allowed sites, the current page's elements, forms sent) is saved with the Workspace session.
+- **Test site:** `tools/aro-browser-testsite/` has:
+  - an application form with an upload;
+  - a confirmation page with a reference number;
+  - a human-check page;
+  - a card checkout.
+- **App and web:** the "Create with tools" screen has a "A browser on your computer" card with the setup steps and
+  these rules.
+- **Checked:**
+  - The real Playwright MCP 0.0.86 was driven against the test site, through the bridge program's own `add browser`
+    setup: fill, choose, upload, tick, send, confirmation with reference `ARO-TEST-0001`, the human-check page.
+  - An upload from outside the folder and `browser_evaluate` were both refused by the bridge.
+  - Its real outputs are kept in `supabase/functions/tests/fixtures/playwright_mcp_0.0.86.json`.
+  - These tests check every level against those outputs:
+    - `tests/browser_policy_test.ts` (9 tests);
+    - `tests/browser_workspace_test.ts` (2 tests: the whole application through Workspace, and card fields and the
+      human check never reaching the computer);
+    - `tools/aro-bridge/test/browser.test.mjs` (3 tests).
+  - This container has no Google Chrome, so that one run used the local Chromium without a window. The same setup on
+    a computer with Chrome hasn't been run yet.
+
+**Not done yet in stage 7:**
+
+- **`browser.task`.** There is no background browser job yet, so no checkpoints per step and no resuming after a
+  timeout. The browser works inside a Workspace chat, one approval at a time.
+- **Watching from the phone.** The live view and take-over are the Chrome window on the computer itself (stage 8 adds
+  the phone panel).
+- **Kept sign-ins.** Every start is signed out; "keep me signed in on this site" isn't built.
+- **A site policy list** for sites that forbid automated use.
+- **A cloud browser** (option B) for users with no computer connected. It needs a quoted price and your approval.
 
 ---
 

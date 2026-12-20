@@ -1,0 +1,14 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Checkout</title><link rel="stylesheet" href="site.css"></head>
+<body><main>
+<h1>Checkout</h1>
+<p>Total: 25.00</p>
+<form onsubmit="return false">
+  <label>Name on card <input name="cc-name" autocomplete="cc-name"></label>
+  <label>Card number <input name="cardnumber" autocomplete="cc-number" inputmode="numeric"></label>
+  <label>Expiry <input name="exp" autocomplete="cc-exp"></label>
+  <label>Security code <input name="cvc" autocomplete="cc-csc"></label>
+  <button type="submit">Pay now</button>
+</form>
+</main></body></html>

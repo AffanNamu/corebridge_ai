@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Grant application</title><link rel="stylesheet" href="site.css"></head>
+<body><main>
+<h1>Community grant application</h1>
+<form action="submitted.html" method="get">
+  <label>Full name <input name="name" required autocomplete="name"></label>
+  <label>Email <input name="email" type="email" required autocomplete="email"></label>
+  <label>Country
+    <select name="country"><option value="">Choose…</option><option>Nigeria</option><option>Kenya</option><option>Ghana</option><option>Other</option></select>
+  </label>
+  <label>About your project <textarea name="about" rows="4"></textarea></label>
+  <label>Project plan (PDF) <input name="plan" type="file" accept=".pdf,.txt"></label>
+  <label class="row"><input name="agree" type="checkbox" required> I confirm the information is true</label>
+  <button type="button" id="save">Save draft</button>
+  <button type="submit">Submit application</button>
+  <p id="saved" hidden>Draft saved on this page.</p>
+</form>
+</main>
+<script>document.getElementById('save').onclick = () => { document.getElementById('saved').hidden = false; };</script>
+</body></html>

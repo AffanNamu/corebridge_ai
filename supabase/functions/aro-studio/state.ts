@@ -5,6 +5,7 @@ import type { AgentMessage, ToolCall, ToolResult } from '../_shared/llm/tool_cha
 import type { CloudBuild } from './cloud_blender.ts';
 import { parseFormats } from '../_shared/model_files.ts';
 import { animationSettings } from '../_shared/animation.ts';
+import { type BrowserState, parseBrowserState } from '../_shared/browser/policy.ts';
 
 export interface WorkspaceState {
   version: 1;
@@ -19,6 +20,8 @@ export interface WorkspaceState {
   run?: PendingTools;
   /** Cloud Blender builds still running (collected with cloud_blender_result). */
   cloudBuilds?: CloudBuild[];
+  /** The browser on the user's computer: allowed sites, the current page, forms sent (_shared/browser/policy.ts). */
+  browser?: BrowserState;
 }
 
 export interface PendingTools {
@@ -66,6 +69,7 @@ export function parseWorkspace(raw: unknown): WorkspaceState | string {
     trusted: Array.isArray(s.trusted) ? s.trusted.filter((t) => typeof t === 'string').map((t) => t.slice(0, 60)).slice(0, MAX_TRUSTED) : [],
     checkpoint: Number.isInteger(s.checkpoint) && s.checkpoint >= 0 ? s.checkpoint : 0,
     ...(run ? { run } : {}),
+    ...(parseBrowserState(s.browser) ? { browser: parseBrowserState(s.browser) } : {}),
     cloudBuilds: Array.isArray(s.cloudBuilds)
       ? s.cloudBuilds.filter((b) => typeof b?.jobId === 'string' && /^blender-[0-9a-f-]{36}$/.test(String(b?.id)) && typeof b?.title === 'string')
         .slice(-10).map((b) => {

@@ -128,6 +128,14 @@ class _WorkspaceHomeScreenState extends ConsumerState<WorkspaceHomeScreen> {
             const _SectionTitle('Ready-made tools'),
             BlenderSetupCard(ready: hasBlender),
             const _ToolCard(
+              icon: Icons.language_rounded,
+              title: 'A browser on your computer',
+              body: 'Needs Google Chrome and Node.js. On that computer: node aro-bridge.mjs add browser, then start the bridge. '
+                  'A Chrome window opens that you can watch and take over. Files ARO may upload go in the "ARO Browser Files" folder.\n'
+                  'ARO asks before opening a new site, sending a form, uploading a file or ticking a declaration, and never sends a form twice. '
+                  'It never types card, bank or password details and never tries to pass a human check: those are yours to do in the window.',
+            ),
+            const _ToolCard(
               icon: Icons.terminal_rounded,
               title: 'Other programs on your computer',
               body: 'Any MCP server that runs on your computer works through ARO Bridge. Add it on that computer:\n'

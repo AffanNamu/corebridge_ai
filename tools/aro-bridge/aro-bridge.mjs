@@ -3,6 +3,7 @@
 //
 //   node aro-bridge.mjs pair <CODE>          connect this computer to your ARO account (code from the ARO app)
 //   node aro-bridge.mjs add blender          add Blender (needs Blender with the blender-mcp add-on, and uv)
+//   node aro-bridge.mjs add browser          add a Chrome window ARO can use (needs Google Chrome)
 //   node aro-bridge.mjs add <name> -- <command> [args...]   add any MCP server that runs over stdio
 //   node aro-bridge.mjs add-http <name> <address> [--key-header <Header>] [--key-prefix "<word> "] [--key-env <VAR>]
 //                                            let a custom connector in ARO reach a service on your network
@@ -22,13 +23,13 @@
 // Needs Node.js 18 or newer. No installs.
 
 import { spawn } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { homedir, hostname } from 'node:os';
-import { dirname, join } from 'node:path';
+import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { pathToFileURL } from 'node:url';
 
-export const VERSION = '1.1.0';
+export const VERSION = '1.2.0';
 const DEFAULT_URL = '__ARO_BRIDGE_URL__';
 const PROTOCOL = '2025-06-18';
 const CALL_TIMEOUT_MS = 120_000;
@@ -56,7 +57,24 @@ export const PRESETS = {
     command: 'npx', args: ['-y', '@modelcontextprotocol/server-filesystem'], needsFolder: true,
     help: 'Lets ARO read and write files in the folder you name (and nowhere else). Needs Node.js.',
   },
+  // A Chrome window ARO can use (Playwright MCP, Apache-2.0). It is shown on screen, so you can watch it and take
+  // over at any time. Each start has a fresh profile kept in memory: no saved sign-ins, nothing left behind. ARO can
+  // upload only the files you put in the uploads folder. ARO decides on its server which page actions need your
+  // approval; the two tools that would run any code in the page are never offered.
+  browser: {
+    command: 'npx', args: ['-y', '@playwright/mcp@0.0.86', '--isolated'], uploads: true,
+    readOnly: ['browser_snapshot', 'browser_take_screenshot', 'browser_console_messages', 'browser_network_requests',
+      'browser_network_request', 'browser_find', 'browser_wait_for'],
+    hidden: ['browser_evaluate', 'browser_run_code_unsafe'],
+    help: 'Opens a Chrome window that ARO uses and you can watch (Google Chrome must be installed). Put files ARO may ' +
+      'upload in the uploads folder shown above. Needs Node.js; the first start downloads Playwright MCP.',
+  },
 };
+
+/** The one folder the browser may upload from (and save its page snapshots and screenshots in). */
+export function uploadsFolder(home = homedir()) {
+  return join(home, 'ARO Browser Files');
+}
 
 export function configPath(home = homedir()) {
   return join(process.env.ARO_BRIDGE_HOME || join(home, '.aro-bridge'), 'config.json');
@@ -98,7 +116,15 @@ export function serverFromArgs(args) {
   if (preset.needsFolder && !rest[0]) return `Name the folder ARO may use, e.g. add ${name} ~/Documents/aro`;
   const server = { command: preset.command, args: [...preset.args, ...(preset.needsFolder ? [rest[0]] : [])] };
   if (preset.readOnly) server.readOnly = preset.readOnly;
-  return { name, server, help: preset.help };
+  if (preset.hidden) server.hidden = preset.hidden;
+  let help = preset.help;
+  if (preset.uploads) {
+    const folder = uploadsFolder();
+    server.cwd = folder;
+    server.args.push('--output-dir', join(folder, '.aro-output'));
+    help = `Uploads folder: ${folder}\n  ${help}`;
+  }
+  return { name, server, help };
 }
 
 /**
@@ -217,8 +243,10 @@ export class StdioServer {
   }
 
   async start() {
+    if (this.spec.cwd && !existsSync(this.spec.cwd)) mkdirSync(this.spec.cwd, { recursive: true });
     const proc = this.spawnImpl(this.spec.command, this.spec.args ?? [], {
       stdio: ['pipe', 'pipe', 'pipe'],
+      ...(this.spec.cwd ? { cwd: this.spec.cwd } : {}),
       env: { ...process.env, ...(this.spec.env ?? {}) },
       shell: process.platform === 'win32',
     });
@@ -246,7 +274,7 @@ export class StdioServer {
     for (let page = 0; page < 5; page++) {
       const res = await this.request('tools/list', cursor ? { cursor } : {});
       for (const t of res?.tools ?? []) {
-        if (typeof t?.name !== 'string') continue;
+        if (typeof t?.name !== 'string' || (this.spec.hidden ?? []).includes(t.name)) continue;
         this.tools.push({
           server: this.name, name: t.name,
           description: String(t.description ?? t.title ?? '').slice(0, 400),
@@ -315,6 +343,13 @@ export class StdioServer {
   }
 
   async call(tool, args) {
+    if ((this.spec.hidden ?? []).includes(tool)) throw new Error(`${this.name}.${tool} is turned off on this computer.`);
+    // A server with its own folder (the browser): files it is given must be inside that folder.
+    if (this.spec.cwd && Array.isArray(args?.paths)) {
+      for (const p of args.paths) {
+        if (!insideFolder(this.spec.cwd, String(p))) throw new Error(`${this.name} can only use files in ${this.spec.cwd}. Put the file there first.`);
+      }
+    }
     if (!this.proc) await this.start();
     return await this.request('tools/call', { name: tool, arguments: args ?? {} });
   }
@@ -322,6 +357,18 @@ export class StdioServer {
   stop() {
     this.proc?.kill();
     this.proc = null;
+  }
+}
+
+/** True when [path] (relative to [folder], or absolute) is inside [folder], after following links. */
+export function insideFolder(folder, path) {
+  try {
+    const root = realpathSync(folder);
+    const target = realpathSync(isAbsolute(path) ? path : resolve(folder, path));
+    const rel = relative(root, target);
+    return rel !== '' && !rel.startsWith('..') && !isAbsolute(rel);
+  } catch {
+    return false; // missing files are refused too
   }
 }
 
