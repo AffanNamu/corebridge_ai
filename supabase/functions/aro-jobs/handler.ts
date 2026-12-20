@@ -8,7 +8,7 @@
 //   job_submit    { engine, title?, input, project_id?, conversation_id?, connection_id? }  → { plan }  (started at once;
 //                 connection_id only for code.project: the job gets its own sealed copy of that connection's key, never
 //                 stored in the job; older apps send github_token instead)
-//   job_reply     { id, reply: { approve?, choice?, note? } }  → { job }  (answers a job waiting for you)
+//   job_reply     { id, reply: { approve?, choice?, note?, resume?, answer?, key? } }  → { job }  (answers a job waiting for you)
 //   audit_list    { job_id?, limit? }          → { entries }  (your audit log: builds, keys, answers, commits, blocks)
 //
 // job_submit, kit_submit and video_remake take an optional request_id (8-100 letters, digits, - or _): the same id
@@ -397,12 +397,16 @@ export async function handleRequest(req: Request, deps: JobsDeps): Promise<Respo
         if (typeof r.approve === 'boolean') reply.approve = r.approve;
         if (typeof r.choice === 'string' && r.choice.trim()) reply.choice = r.choice.trim().slice(0, 2000);
         if (typeof r.note === 'string' && r.note.trim()) reply.note = r.note.trim().slice(0, 2000);
+        // A browser task: "I've done it, carry on", a typed answer, and the key of the card being answered.
+        if (r.resume === true) reply.resume = true;
+        if (typeof r.answer === 'string' && r.answer.trim()) reply.answer = r.answer.trim().slice(0, 2000);
+        if (Object.keys(reply).length && typeof r.key === 'string' && /^[A-Za-z0-9-]{4,40}$/.test(r.key)) reply.key = r.key;
         if (!Object.keys(reply).length) throw new BadRequest('Send your answer as reply.');
         const out = await db.rpc<any>('aro_job_reply', { p_user: uid, p_job: id, p_reply: reply });
         if (out?.job) {
           await audit(typeof reply.approve === 'boolean' ? (reply.approve ? 'build.approved' : 'build.declined') : 'build.answered', id,
             typeof out.job.output?.waiting?.text === 'string' ? out.job.output.waiting.text : null,
-            typeof reply.choice === 'string' ? { answer: String(reply.choice).slice(0, 200) } : {});
+            typeof reply.choice === 'string' ? { answer: String(reply.choice).slice(0, 200) } : reply.resume ? { resumed: true } : {});
           kick([out.job]);
         }
         return result(out, ['Job not found.']);

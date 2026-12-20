@@ -83,6 +83,7 @@ const ENGINES: Record<string, [title: string, description: string, category: Ski
   'video.clip': ['Cut a clip', 'Cut a vertical short with captions.', 'video', 'sandbox', 'preview'],
   'sheet.xlsx': ['Excel workbook', 'An Excel workbook with working formulas, checked before it is saved.', 'data', 'none', 'preview'],
   'slides.pptx': ['Slide deck', 'A PowerPoint deck whose text is measured to fit every slide.', 'presentation', 'none', 'preview'],
+  'browser.task': ['Browser task', "Works a website in the browser on the user's computer, step by step, asking before it sends anything.", 'computer', 'bridge', 'preview'],
   'code.project': ['Background build', 'ARO Code working on a repository in the background.', 'code', 'sandbox', 'live'],
   'bench.models': ['Model test bench', 'Admin: compare models on coding tasks.', 'code', 'sandbox', 'live'],
 };

@@ -604,7 +604,7 @@ Each stage ships on its own, with tests. Stages that cost money are approved fir
 | 4 | **Metering and efficiency**, **metering built; efficiency changes not started** | `aro_resource_events`, plan budgets, page, search and document caches, file-read dedupe, task notes. **Baseline measured first.** | No (bench runs use free or existing budget) |
 | 5 | **Fan-out** | Planner, `agent.worker`, `plan.merge`, concurrency caps, partial results. First workload: research 100 books (test A). | Model tokens for the test runs |
 | 6 | **Office outputs**, **built (preview); not yet run live** | XLSX and PPTX skills with checks (open, recalculate, measure slides) | No |
-| 7 | **Browser foundation**, **part 1 built** (browser on the user's computer, page actions, permission levels); `browser.task` not started | Browser host (on the user's computer first), sessions, agent actions, `browser.task`, checkpoints. Tested against ARO's own test site (forms, uploads, a fake challenge page), never real third-party submissions. | No for the bridge; cloud hosting needs approval and a price |
+| 7 | **Browser foundation**, **parts 1 and 2 built** (browser on the user's computer, page actions, permission levels; the `browser.task` background job with checkpoints, waits and no double sends) | Browser host (on the user's computer first), sessions, agent actions, `browser.task`, checkpoints. Tested against ARO's own test site (forms, uploads, a fake challenge page), never real third-party submissions. | No for the bridge; cloud hosting needs approval and a price |
 | 8 | **Live Browser and handover** | Phone panel, desktop split, take-over and hand-back, control lock | Same |
 | 9 | **Profile and application skills** | Profile, job, funding and general forms, email through connectors | No |
 | 10 | **Online skill discovery** | Pipeline in section 10 | No |
@@ -874,10 +874,51 @@ each page action needs, never the model or the page.**
   - This container has no Google Chrome, so that one run used the local Chromium without a window. The same setup on
     a computer with Chrome hasn't been run yet.
 
+**Part 2: `browser.task`, the background browser job** (`aro-jobs/browser_engine.ts`, migration
+`20270109000000_aro_browser_task.sql`):
+
+- **Starting one:** in chat, a message with a web address and a form task ("fill in the application at https://… for
+  me", or anything "in my browser") becomes a plan to approve (`proposeBrowserTask` in `_shared/orchestrator.ts`).
+  - It is offered only when a computer with the browser is connected. "In my browser" with no browser gets the setup
+    steps; any other message is answered in chat as before.
+  - Approving the plan allows its first site. File names in the message (`plan.pdf`, or `"My CV.pdf"` in quotes) are
+    the only files it may upload, from the ARO Browser Files folder.
+- **A checkpoint after every step** (the job's `step_state`): the page, the step number, the fields filled (names only,
+  never what was typed), the files uploaded, each action with its own key, the user's approvals and the steps so far.
+- **Code does the simple steps:** opening the first page and reading the page after every action make no model call.
+  The model is asked only to choose the next action, from the page text (labelled as information from a website).
+- **Waiting for the user:** the same permission levels as in Workspace (`_shared/browser/policy.ts`).
+  - Approve: the job waits with a card (Allow / No) that shows the page and the fields being sent.
+  - User only, and any page showing a human check: the job waits for the user to do it in the browser window and tap
+    "I've done it, carry on". The human check is caught by code before any model call.
+  - Missing details: the model asks (`ask_user`); the user's answer comes back to it.
+  - Each card has a key, so an answer to an old card changes nothing.
+- **Never twice:** each action is queued on the computer with its own key (`aro_bridge_enqueue_once`). A step that runs
+  again after a forced stop or a timeout gets the first call back instead of a new one.
+  - If the computer took a send and never answered, the send is recorded as `unknown`, the page is read, and pressing
+    it again is refused.
+  - If the computer never took the call, nothing ran, so it is queued again once the user taps Try again.
+- **Result:** a report in the Library: what was sent, confirmed with the reference or "may not have been sent", every
+  step, the fields filled and the files uploaded.
+- **App and web:** the plan card shows the waiting card under the task (`browser_task_card.dart`,
+  `BrowserWaitCard.tsx`).
+- **Task states** (`output.task_state`): RUNNING, WAITING_FOR_APPROVAL, WAITING_FOR_USER, RESUMING, COMPLETED.
+- **Checked:** `tests/browser_task_test.ts` (9 tests) runs the job against a fake computer answering with the real
+  recorded Playwright outputs:
+  - the whole grant application with three approvals, an upload and a confirmed send (reference `ARO-TEST-0001`);
+  - a forced stop while sending, then a timeout, then the answer: one Submit call in total;
+  - a send the computer took and never answered: reported as unknown, and the model's second press refused;
+  - the human check handed to the user and back, resuming at the same step, then card fields handed over too;
+  - a new site declined;
+  - chat routing, and `job_reply` passing only the browser answers and the card key.
+  - `test/browser_task_card_test.dart` checks the cards in the app (5 tests, screenshots in both themes).
+- **Engine status:** preview, no credits (the browser runs on the user's computer; model calls count against their plan
+  like a Workspace chat). It becomes live after a run on a real computer with Google Chrome.
+
 **Not done yet in stage 7:**
 
-- **`browser.task`.** There is no background browser job yet, so no checkpoints per step and no resuming after a
-  timeout. The browser works inside a Workspace chat, one approval at a time.
+- **A run on a real computer.** The job has only run against the fake computer with recorded outputs. The bridge's
+  browser itself ran for real in this container (Chromium, no window).
 - **Watching from the phone.** The live view and take-over are the Chrome window on the computer itself (stage 8 adds
   the phone panel).
 - **Kept sign-ins.** Every start is signed out; "keep me signed in on this site" isn't built.

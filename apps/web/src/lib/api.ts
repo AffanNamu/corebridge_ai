@@ -201,6 +201,8 @@ export interface Job {
   error_message: string | null;
   asset_id: string | null;
   created_at: string;
+  /** What the job shows while it runs (e.g. a browser task's waiting card), and its result when done. */
+  output?: Record<string, any>;
 }
 
 export interface Plan {

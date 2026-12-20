@@ -7,6 +7,7 @@ import '../../core/di/providers.dart';
 import '../../core/theme/app_theme.dart';
 import '../../domain/entities/aro_job.dart';
 import 'asset_widgets.dart';
+import 'browser_task_card.dart';
 import 'chat_result.dart';
 import 'image_plan.dart';
 import 'terms_sheet.dart';
@@ -132,6 +133,10 @@ class _PlanCardState extends ConsumerState<PlanCard> {
             },
       onOpenResult: _openResult,
       resultBuilder: (job) => ChatResultCard(key: ValueKey('result-${job.assetId}'), assetId: job.assetId!),
+      onReply: (job, reply) => _act(() async {
+        await jobs.replyJob(job.id, reply);
+        return jobs.getPlan(plan.id);
+      }),
     );
   }
 }
@@ -165,6 +170,9 @@ class PlanCardView extends StatelessWidget {
   /// Shows a finished job's result inside the chat (preview + Download). Without it, an "Open result" button.
   final Widget Function(AroJob job)? resultBuilder;
 
+  /// Answers a job that waits for the user (a browser task's approval, hand-back or question).
+  final void Function(AroJob job, Map<String, dynamic> reply)? onReply;
+
   const PlanCardView({
     super.key,
     required this.plan,
@@ -174,6 +182,7 @@ class PlanCardView extends StatelessWidget {
     this.onAnswerInChat,
     required this.onOpenResult,
     this.resultBuilder,
+    this.onReply,
   });
 
   Widget _stateIcon(AroJob job) => switch (job.state) {
@@ -187,7 +196,7 @@ class PlanCardView extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final running = plan.isRunning;
+    final running = plan.isRunning || plan.jobs.any((j) => BrowserWait.of(j) != null);
     final cancelled = plan.state == 'cancelled' || (plan.jobs.isNotEmpty && plan.jobs.every((j) => j.state == JobState.cancelled));
     final headline = plan.isProposed
         ? 'Plan · waiting for your approval'
@@ -239,7 +248,9 @@ class PlanCardView extends StatelessWidget {
                         Text(job.title, style: TextStyle(color: AppColors.textPrimary, fontSize: 13.5)),
                         if (job.state != JobState.waitingForUserApproval)
                           Text(job.statusLine,
-                              style: TextStyle(color: job.state == JobState.failed ? AppColors.error : AppColors.textMuted, fontSize: 12)),
+                              style: TextStyle(color: job.state == JobState.failed ? AppColors.error : AppColors.textMuted, fontSize: 12))
+                        else if (BrowserWait.of(job) != null)
+                          Text('Waiting for you · step ${job.output['step'] ?? ''}', style: TextStyle(color: AppColors.warning, fontSize: 12)),
                       ],
                     ),
                   ),
@@ -248,6 +259,9 @@ class PlanCardView extends StatelessWidget {
                 ],
               ),
             ),
+          for (final job in plan.jobs)
+            if (BrowserWait.of(job) case final wait? when onReply != null)
+              BrowserWaitView(key: ValueKey('wait-${wait.key}'), job: job, wait: wait, busy: busy, onReply: (r) => onReply!(job, r)),
           for (final job in plan.jobs)
             if (job.state == JobState.completed && job.assetId != null && resultBuilder != null) resultBuilder!(job),
           for (final note in plan.notes)

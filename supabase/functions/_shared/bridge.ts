@@ -145,6 +145,13 @@ export class BridgeStillRunning extends Error {
   }
 }
 
+/** The computer didn't finish a call in time. `claimed`: it had picked the call up, so it may have run. */
+export class BridgeCallExpired extends McpError {
+  constructor(readonly claimed: boolean) {
+    super('Your computer did not answer in time (is aro-bridge still running?).');
+  }
+}
+
 /** The tools of the user's online bridges, for one agent run. */
 export class BridgeRegistry {
   readonly tools: McpTool[] = [];
@@ -198,6 +205,20 @@ export class BridgeRegistry {
     return await this.result(queued.id, wait, name);
   }
 
+  /**
+   * Queues the call once for this key: the same key gives back the first call instead of a new one (a step run again
+   * after a timeout never repeats what it did). The caller waits for it with result().
+   */
+  async enqueueOnce(name: string, args: Record<string, unknown>, key: string): Promise<{ id: string; existing: boolean }> {
+    const at = this.where.get(name);
+    if (!at) throw new McpError(`Unknown tool "${name}".`);
+    const queued = await this.db.rpc<{ id?: string; existing?: boolean; error?: string }>('aro_bridge_enqueue_once', {
+      p_user: this.user, p_bridge: at.bridge, p_server: at.server, p_tool: at.remote, p_args: args, p_key: key,
+    });
+    if (!queued?.id) throw new McpError(queued?.error ?? "Couldn't send the call to your computer.");
+    return { id: queued.id, existing: queued.existing === true };
+  }
+
   /** Waits for a queued call. Throws BridgeStillRunning when the wait runs out first. */
   async result(callId: string, wait: BridgeWait = {}, label = 'The tool'): Promise<ToolOutput> {
     const row = await waitForCall(this.db, this.user, callId, wait, label);
@@ -214,10 +235,10 @@ export async function waitForCall(db: Db, user: string, callId: string, wait: Br
   const until = Math.min(now() + (wait.maxMs ?? 90_000), wait.deadline ?? Infinity);
   let delay = 400;
   while (true) {
-    const row = await db.rpc<{ status: string; result: any; server: string } | null>('aro_bridge_call_get', { p_user: user, p_call: callId });
+    const row = await db.rpc<{ status: string; result: any; server: string; claimed?: boolean } | null>('aro_bridge_call_get', { p_user: user, p_call: callId });
     if (!row) throw new McpError('That tool call was not found.');
     if (row.status === 'done' || row.status === 'failed') return row;
-    if (row.status === 'expired') throw new McpError('Your computer did not answer in time (is aro-bridge still running?).');
+    if (row.status === 'expired') throw new BridgeCallExpired(row.claimed !== false);
     if (now() + delay > until) throw new BridgeStillRunning(callId, label);
     await sleep(delay);
     delay = Math.min(delay * 1.5, 2_000);

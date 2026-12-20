@@ -413,6 +413,55 @@ export function proposeOffice(text: string): PlanProposal | null {
   };
 }
 
+// ------------------------------------------------------------------ browser tasks
+
+const URL_IN = /\bhttps?:\/\/[^\s<>"'`)\]]+/i;
+/** Work on a form or a booking, for the user. */
+const FORM_DO = /\b(fill (it |this |the form )?(in|out)|complete (the|this|my) (form|application|registration)|submit (the|this|my)|apply (for|to|on)|register (me|for|on)|sign me up|enrol+ (me|in)|book (me|a|an|the))\b/i;
+/** The user names the browser on their own computer. */
+const MY_BROWSER = /\b(in|with|using|on|through) (my|the) (own )?(browser|computer|laptop|pc|chrome|desktop)\b/i;
+/** File names: one word ("plan.pdf"), or in quotes when they have spaces ("My CV.pdf"). */
+const FILE_NAME = /["“]([^"”\n]{1,80}\.(?:pdf|docx?|odt|rtf|txt|png|jpe?g|webp|csv|xlsx?))["”]|\b([\w][\w.()-]{0,80}\.(?:pdf|docx?|odt|rtf|txt|png|jpe?g|webp|csv|xlsx?))\b/gi;
+
+/** "Fill in the application at https://… for me": the URL and the goal, or null when this is not a browser task. */
+export function browserTaskRequest(text: string): { url: string; goal: string; explicit: boolean } | null {
+  const t = text.trim();
+  if (t.length < 12 || t.length > 3_000 || HOW_TO.test(t)) return null;
+  const url = t.match(URL_IN)?.[0]?.replace(/[.,;:!?]+$/, '');
+  if (!url) return null;
+  const explicit = MY_BROWSER.test(t);
+  if (!explicit && !FORM_DO.test(t)) return null;
+  return { url, goal: t, explicit };
+}
+
+/** The plan for a browser task on the user's computer, or how to set it up when no browser is connected. */
+export function proposeBrowserTask(req: { url: string; goal: string; explicit: boolean }, hasBrowser: boolean): PlanProposal | OrchestratorReply | null {
+  let host = '';
+  try { host = new URL(req.url).hostname; } catch { return null; }
+  if (!hasBrowser) {
+    // Only an explicit "in my browser" gets the setup steps; anything else is answered in chat as before.
+    return req.explicit
+      ? { reply: 'To work on websites for you, ARO uses the browser on your own computer. Install ARO Bridge (Create with tools → Connect your computer), run `aro-bridge add browser` once, keep `aro-bridge` running, then ask me again. ARO asks you before it sends anything, and you do human checks, card and sign-in fields yourself.' }
+      : null;
+  }
+  const goal = req.goal.replace(URL_IN, ' ');
+  const files = [...new Set([...goal.matchAll(FILE_NAME)].map((m) => (m[1] ?? m[2]).trim()))].slice(0, 10);
+  return {
+    title: `Browser task: ${host}`,
+    summary: `ARO opens ${host} in the browser on your computer and works through it step by step, saving each step so it can carry on after a break.`,
+    notes: [
+      'ARO asks you first before it opens another site, uploads a file, ticks a declaration or sends a form. Each request shows what will be sent.',
+      'You do human checks (CAPTCHA), card, bank and sign-in fields and payment buttons yourself in the browser window, then tap Carry on. ARO never tries to pass a human check.',
+      'Only the details in your message are used. ARO asks when something is missing, and it never sends the same form twice.',
+      files.length
+        ? `Files: ${files.join(', ')}. They must be in the ARO Browser Files folder on your computer.`
+        : 'To upload a file, put it in the ARO Browser Files folder on your computer and name it in your message.',
+    ],
+    jobs: [{ engine: 'browser.task', title: `Work on ${host}`, input: { goal: req.goal, start_url: req.url, ...(files.length ? { files } : {}) } }],
+    intro: `I can do this in the browser on your computer. Approve the plan and I'll start on ${host}; I'll stop and ask you before anything is sent.`,
+  };
+}
+
 export function proposePlan(
   text: string,
   opts: { animation3d?: boolean; voice?: boolean; showcase?: boolean; models?: LibraryModel[]; songs?: LibraryModel[] } = {},

@@ -24,6 +24,7 @@ import { benchModels } from './bench_engine.ts';
 import { codeProject } from './code_engine.ts';
 import { clipCut, clipsFind } from './clips_engine.ts';
 import { sheetXlsx, slidesPptx } from './office_engine.ts';
+import { browserTask } from './browser_engine.ts';
 import { sourcesBlock } from './sources.ts';
 
 export type JobState = 'planning' | 'running' | 'processing' | 'reviewing';
@@ -74,6 +75,10 @@ export interface JobContext {
   onOutage?(service: string, reason: string, detail: Record<string, unknown>): Promise<void>;
   /** Records a model call's usage. */
   onUsage?(u: { model: string; servedBy: string; input?: number; output?: number; latencyMs: number }): void;
+  /** Waiting between checks on a call to the user's computer (tests pass one that answers as the computer). */
+  sleep?: (ms: number) => Promise<void>;
+  /** The clock those waits use (tests pass one that moves with sleep). */
+  now?: () => number;
   /** DNS for the network guard when reading from connected tools (tests pass a fake). */
   resolveDns?: Resolver;
 }
@@ -437,6 +442,8 @@ export const LIVE_ENGINES: Record<string, JobEngine> = {
   [clipCut.id]: clipCut,
   [sheetXlsx.id]: sheetXlsx,
   [slidesPptx.id]: slidesPptx,
+  // The browser on the user's computer (ARO Bridge), step by step with checkpoints.
+  [browserTask.id]: browserTask,
   // Admin only (aro-jobs/handler.ts): the model test bench.
   'bench.models': benchModels(),
   // ARO Code background builds (the GitHub token is sealed separately by aro-jobs/handler.ts).

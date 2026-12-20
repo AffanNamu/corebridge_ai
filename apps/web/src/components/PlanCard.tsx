@@ -8,6 +8,8 @@ import { ImagePlanView, isImagePlan } from './ImagePlan';
 import { JobStateGlyph } from './Icons';
 import { Lock, Sparkles } from 'lucide-react';
 import { useTermsGate } from './TermsDialog';
+import { BrowserWaitCard } from './BrowserWaitCard';
+import { browserWaitOf } from '@/lib/browserTask';
 
 
 /** A plan ARO proposed (an ```aro-plan block): approve it, watch it run; finished results show here with Download.
@@ -31,6 +33,7 @@ export function PlanCard({ planId, onOpenAsset, onAnswerInChat, inChat = false, 
 
   useEffect(() => { load(); }, [load]);
   const running = !!plan && plan.jobs.some((j) => !TERMINAL.has(j.state) && j.state !== 'waiting_for_user_approval');
+  const waiting = !!plan && plan.jobs.some((j) => browserWaitOf(j));
   useEffect(() => {
     if (!running) return;
     const slow = Date.now() - started.current > 120_000;
@@ -43,6 +46,18 @@ export function PlanCard({ planId, onOpenAsset, onAnswerInChat, inChat = false, 
     setBusy(true);
     try {
       setPlan((await gate(() => callFn<{ plan: Plan }>('aro-jobs', action, { plan_id: planId, ...(browserCountry() ? { country: browserCountry() } : {}) }))).plan);
+    } catch (e) {
+      alert(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const reply = async (job: Job, r: Record<string, unknown>) => {
+    setBusy(true);
+    try {
+      await callFn('aro-jobs', 'job_reply', { id: job.id, reply: r });
+      await load();
     } catch (e) {
       alert(e instanceof Error ? e.message : String(e));
     } finally {
@@ -80,10 +95,16 @@ export function PlanCard({ planId, onOpenAsset, onAnswerInChat, inChat = false, 
             <span className="flex w-5 justify-center pt-0.5"><JobStateGlyph state={j.state} /></span>
             <div className="flex-1">
               <div className="text-text-primary">{j.title}</div>
-              {j.state !== 'waiting_for_user_approval' && <div className={j.state === 'failed' ? 'text-error' : 'text-text-muted'}>{status(j)}</div>}
+              {j.state !== 'waiting_for_user_approval'
+                ? <div className={j.state === 'failed' ? 'text-error' : 'text-text-muted'}>{status(j)}</div>
+                : browserWaitOf(j) && <div className="text-warning">Waiting for you · step {String(j.output?.step ?? '')}</div>}
             </div>
           </li>
         ))}
+        {plan.jobs.map((j) => {
+          const w = browserWaitOf(j);
+          return w ? <li key={`wait-${w.key}`}><BrowserWaitCard job={j} wait={w} busy={busy} onReply={(r) => reply(j, r)} /></li> : null;
+        })}
         {plan.notes.map((n) => <li key={n} className="flex gap-3 text-sm italic text-text-muted"><Lock size={14} aria-hidden className="mt-0.5 w-5 shrink-0" />{n}</li>)}
       </ul>
       {plan.jobs.filter((j) => j.state === 'completed' && j.asset_id).map((j) => <ChatResult key={j.id} assetId={j.asset_id!} onOpen={onOpenAsset} />)}
@@ -94,7 +115,7 @@ export function PlanCard({ planId, onOpenAsset, onAnswerInChat, inChat = false, 
           {onAnswerInChat && <button className="btn text-text-secondary" disabled={busy} onClick={async () => { await act('plan_cancel'); onAnswerInChat(); }}>Answer in chat instead</button>}
         </div>
       )}
-      {running && <div className="mt-2 text-right"><button className="text-sm text-text-secondary" disabled={busy} onClick={() => act('plan_cancel')}>Cancel</button></div>}
+      {(running || waiting) && <div className="mt-2 text-right"><button className="text-sm text-text-secondary" disabled={busy} onClick={() => act('plan_cancel')}>Cancel</button></div>}
     </div>
   );
 }

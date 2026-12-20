@@ -48,7 +48,8 @@ import { extractMemories, hasMemoryCue, kindOf, memoryBlock, MEMORY_OFF_NOTE, pa
 import { condenseConversation } from '../_shared/summary.ts';
 import { helpBlock, matchHelp, type Overview } from '../_shared/aro_help.ts';
 import { verificationMarkdown, verifyAnswer, worthVerifying } from '../_shared/verify.ts';
-import { type LibraryModel, planBlock, propose3d, proposeImage, proposePlan, stripPlanBlocks } from '../_shared/orchestrator.ts';
+import { browserTaskRequest, type LibraryModel, planBlock, propose3d, proposeBrowserTask, proposeImage, proposePlan, stripPlanBlocks } from '../_shared/orchestrator.ts';
+import { BridgeRegistry } from '../_shared/bridge.ts';
 import { imageEnabled, MAX_REFERENCES } from '../aro-jobs/image_engine.ts';
 import { MUSIC_VIDEO, OWN_MODEL, OWN_SONG, showcaseEnabled } from '../_shared/showcase.ts';
 import { cloudBlenderEnabled } from '../aro-studio/cloud_blender.ts';
@@ -345,6 +346,29 @@ export async function handleRequest(req: Request, deps: RouterDeps): Promise<Res
       }).catch((e) => (console.warn('plan creation failed', e), null));
       if (!created?.plan) return orchestratorStream(created?.error ?? 'I could not prepare the clips plan just now. Try again in a moment.', meta);
       return orchestratorStream(clips.intro, { ...meta, plan: created.plan.id }, created.plan);
+    }
+
+    // A browser task ("fill in the application at https://… for me"): a plan to approve, run in the browser on the
+    // user's own computer (aro-jobs/browser_engine.ts). The user's computers are looked up only for such a request.
+    const browserAsk = last ? browserTaskRequest(textOf(last.content)) : null;
+    if (browserAsk) {
+      const reg = await BridgeRegistry.load(db, user.uid).catch(() => null);
+      const hasBrowser = !!reg?.tools.some((t) => t.remoteName === 'browser_navigate');
+      const task = proposeBrowserTask(browserAsk, hasBrowser);
+      if (task) {
+        const meta = { traceId: crypto.randomUUID(), routed: 'aro-browser' };
+        if ('reply' in task) return orchestratorStream(task.reply, meta);
+        const created = await db.rpc<{ plan?: { id: string }; error?: string }>('aro_job_plan_create', {
+          p_user: user.uid,
+          p_plan: {
+            title: task.title, summary: task.summary, notes: task.notes, jobs: task.jobs,
+            conversation_id: typeof body.conversationId === 'string' ? body.conversationId.slice(0, 128) : null,
+          },
+          p_approve: false,
+        }).catch((e) => (console.warn('plan creation failed', e), null));
+        if (!created?.plan) return orchestratorStream(created?.error ?? 'I could not prepare the browser plan just now. Try again in a moment.', meta);
+        return orchestratorStream(task.intro, { ...meta, plan: created.plan.id }, created.plan);
+      }
     }
 
     // ARO Image: "draw…", "make a logo…", or a photo with "remove the background" starts a plan at once (the price is in
