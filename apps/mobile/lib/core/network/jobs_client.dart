@@ -7,6 +7,7 @@ import 'dart:ui' show PlatformDispatcher;
 import 'package:firebase_auth/firebase_auth.dart';
 
 import '../../domain/entities/aro_job.dart';
+import '../../domain/entities/aro_profile.dart';
 
 /// Calls the aro-jobs Edge Function: plans ARO proposed, background jobs and their progress.
 class JobsClient {
@@ -112,6 +113,25 @@ class JobsClient {
           const [])
       .map((e) => AroJob.fromMap(Map<String, dynamic>.from(e as Map)))
       .toList();
+
+  // ------------------------------------------------------------------ profile and applications (stage 9)
+
+  Future<AroProfile> profile() async => AroProfile.fromMap(await call('profile_get'));
+
+  /// Saves the whole profile; [version] is the one edited (an older one fails: "changed on another device").
+  Future<AroProfile> saveProfile(Map<String, dynamic> data, int version) async =>
+      AroProfile.fromMap(await call('profile_save', {'profile': data, 'version': version}));
+
+  Future<void> deleteProfile() => call('profile_delete');
+
+  Future<List<AroApplication>> applications({int limit = 100}) async => [
+        for (final a in ((await call('application_list', {'limit': limit}))['applications'] as List? ?? const []))
+          AroApplication.fromMap(Map<String, dynamic>.from(a as Map)),
+      ];
+
+  Future<void> updateApplication(String id, Map<String, dynamic> patch) => call('application_update', {'id': id, ...patch});
+
+  Future<void> deleteApplication(String id) => call('application_delete', {'id': id});
 
   Future<AroJob> cancelJob(String id) async => AroJob.fromMap(Map<String, dynamic>.from((await call('job_cancel', {'id': id}))['job'] as Map));
 

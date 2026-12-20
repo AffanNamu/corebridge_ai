@@ -28,6 +28,12 @@
 // input.library are files from the user's ARO Library ({ id, name }), on either browser. Just before an approved
 // upload, ARO makes a 10-minute download link for each Library file and the bridge saves it into its uploads folder
 // (aro_fetch_file, bridge 1.6.0 or newer); the upload then uses that copy.
+//
+// Application skills (stage 9, _shared/profile/): input.skill picks a way of working (job, funding, registration,
+// booking) that is added to the model's instructions. With input.use_profile, the task first shows the user what of
+// their saved profile it would use and waits (kind 'profile'); only the parts they tick reach the model, as a snapshot
+// kept with the task, and their profile documents become Library files it may upload (each upload still asks). When a
+// skill task ends, it is recorded in the user's Applications list: "submitted" only when the site confirmed the send.
 
 import { BridgeCallExpired, BridgeRegistry, BridgeStillRunning } from '../_shared/bridge.ts';
 import { ARO_SITES, loadSiteRules, type SiteEntry, siteRuleFor } from '../_shared/browser/sites.ts';
@@ -40,6 +46,8 @@ import {
 } from '../_shared/browser/policy.ts';
 import type { JobContext, JobEngine, JobInput, StepResult } from './engines.ts';
 import { SCREENSHOT_BUCKET } from '../_shared/screenshots.ts';
+import { isEmptyProfile, isIsoDate, parseProfile, pickParts, type Profile, type ProfilePart, PROFILE_PARTS, profileParts, profileText } from '../_shared/profile/profile.ts';
+import { APPLICATION_SKILLS, type ApplicationSkillId, isApplicationSkill, skillPrompt } from '../_shared/profile/skills.ts';
 import { CLOUD_START_MS, cloudFromEnv, startCloudComputer, stopCloudComputer } from '../_shared/cloud_computer.ts';
 
 export const MAX_ACTIONS = 40;
@@ -85,11 +93,21 @@ interface Pending {
 }
 
 interface Waiting {
-  kind: 'approval' | 'user' | 'question' | 'computer' | 'control' | 'paused';
+  kind: 'approval' | 'user' | 'question' | 'computer' | 'control' | 'paused' | 'profile';
   text: string;
   details?: string[];
+  /** kind 'profile': the profile part each line of details stands for. */
+  parts?: ProfilePart[];
   key: string;
 }
+
+/** The user's profile for this task: what they agreed to share (a snapshot), or that they said no / have none. */
+type ProfileUse =
+  | { state: 'used'; text: string; parts: ProfilePart[]; docs: { id: string; name: string }[]; at: string }
+  | { state: 'declined' | 'none'; at: string };
+
+/** What the model reported about the opportunity when it finished (application skills). */
+interface AppFacts { title?: string; organisation?: string; opportunity?: string; eligibility?: string; deadline?: string }
 
 export interface TaskCheckpoint {
   browser: BrowserState;
@@ -113,6 +131,10 @@ export interface TaskCheckpoint {
   cloud?: { bridge: string; at: string; seen?: boolean };
   /** The browser offers the take-over tool (ARO Bridge 1.7.0 or newer), as last seen. */
   takeover?: boolean;
+  /** Stage 9: the profile decision, and the profile shown on the consent card while ARO waits for it. */
+  profile?: ProfileUse;
+  profileOffer?: Profile;
+  app?: AppFacts;
 }
 
 const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
@@ -141,7 +163,19 @@ export const ACTION_TOOLS: ToolDefinition[] = [
   { name: 'browser_navigate', description: 'Open a web address.', parameters: { type: 'object', properties: { url: { type: 'string', maxLength: 2000 } }, required: ['url'], additionalProperties: false } },
   { name: 'browser_navigate_back', description: 'Go back to the previous page.', parameters: { type: 'object', properties: {}, additionalProperties: false } },
   { name: 'ask_user', description: 'Ask the user something you need and cannot find (missing or unclear details). The task waits for their answer.', parameters: { type: 'object', properties: { question: { type: 'string', minLength: 3, maxLength: 500 } }, required: ['question'], additionalProperties: false } },
-  { name: 'finish', description: 'End the task: the goal is done, or it cannot be done. Say plainly what happened.', parameters: { type: 'object', properties: { summary: { type: 'string', minLength: 3, maxLength: 1500 } }, required: ['summary'], additionalProperties: false } },
+  {
+    name: 'finish', description: 'End the task: the goal is done, or it cannot be done. Say plainly what happened. For an application, also give what you learned about the opportunity.',
+    parameters: {
+      type: 'object', properties: {
+        summary: { type: 'string', minLength: 3, maxLength: 1500 },
+        title: { type: 'string', maxLength: 200, description: 'The job, grant, event or appointment, as the site names it.' },
+        organisation: { type: 'string', maxLength: 200, description: 'The employer, funder or organiser.' },
+        opportunity: { type: 'string', enum: ['open', 'upcoming', 'closed', 'uncertain'] },
+        eligibility: { type: 'string', enum: ['likely_eligible', 'needs_checking'] },
+        deadline: { type: 'string', maxLength: 10, description: 'Closing date as YYYY-MM-DD, when the site gives one.' },
+      }, required: ['summary'], additionalProperties: false,
+    },
+  },
 ];
 
 const SYSTEM = [
@@ -183,15 +217,20 @@ export function validateBrowserTask(input: Record<string, any>): string | null {
     input.library.some((f: any) => !f || typeof f.id !== 'string' || !UUID.test(f.id) || typeof f.name !== 'string' || !f.name.trim() || f.name.length > 120))) {
     return `Library files are up to ${MAX_LIBRARY_FILES} files from your ARO Library.`;
   }
+  if (input.skill !== undefined && !isApplicationSkill(input.skill)) return `Skill must be one of: ${APPLICATION_SKILLS.map((x) => x.id).join(', ')}.`;
+  if (input.use_profile !== undefined && typeof input.use_profile !== 'boolean') return 'use_profile must be true or false.';
   if (input.where === 'cloud' && Array.isArray(input.files) && input.files.length) {
     return 'Files from your computer need the browser on your own computer. Files in your ARO Library work in the cloud browser too.';
   }
   return null;
 }
 
-/** The Library files this task may upload. */
-function libraryFiles(input: Record<string, any>): { id: string; name: string }[] {
-  return Array.isArray(input.library) ? input.library.filter((f: any) => typeof f?.id === 'string' && typeof f?.name === 'string') : [];
+/** The Library files this task may upload: those given with the task, and the profile documents the user agreed to. */
+function libraryFiles(input: Record<string, any>, s?: TaskCheckpoint): { id: string; name: string }[] {
+  const given: { id: string; name: string }[] = Array.isArray(input.library)
+    ? input.library.filter((f: any) => typeof f?.id === 'string' && typeof f?.name === 'string') : [];
+  const docs = s?.profile?.state === 'used' ? s.profile.docs : [];
+  return [...given, ...docs.filter((d) => !given.some((g) => g.name === d.name || g.id === d.id))];
 }
 
 function parseCheckpoint(raw: Record<string, any>, input: Record<string, any>): TaskCheckpoint {
@@ -222,7 +261,34 @@ function parseCheckpoint(raw: Record<string, any>, input: Record<string, any>): 
     cloud: raw.cloud && typeof raw.cloud.bridge === 'string' && typeof raw.cloud.at === 'string'
       ? { bridge: raw.cloud.bridge.slice(0, 64), at: raw.cloud.at.slice(0, 40), ...(raw.cloud.seen === true ? { seen: true } : {}) } : undefined,
     ...(raw.takeover === true ? { takeover: true } : {}),
+    ...(parseUse(raw.profile) ? { profile: parseUse(raw.profile) } : {}),
+    ...(raw.profileOffer && typeof raw.profileOffer === 'object' && 'profile' in parseProfile(raw.profileOffer)
+      ? { profileOffer: (parseProfile(raw.profileOffer) as { profile: Profile }).profile } : {}),
+    ...(raw.app && typeof raw.app === 'object' ? { app: appFacts(raw.app) } : {}),
   };
+}
+
+function parseUse(raw: any): ProfileUse | undefined {
+  if (!raw || typeof raw !== 'object' || typeof raw.at !== 'string') return undefined;
+  if (raw.state === 'declined' || raw.state === 'none') return { state: raw.state, at: raw.at.slice(0, 40) };
+  if (raw.state !== 'used' || typeof raw.text !== 'string') return undefined;
+  return {
+    state: 'used', text: raw.text.slice(0, 60_000), at: raw.at.slice(0, 40),
+    parts: Array.isArray(raw.parts) ? raw.parts.filter((p: unknown) => PROFILE_PARTS.includes(p as ProfilePart)) : [],
+    docs: Array.isArray(raw.docs) ? raw.docs.filter((d: any) => typeof d?.id === 'string' && UUID.test(d.id) && typeof d?.name === 'string').slice(0, 10) : [],
+  };
+}
+
+/** The model's facts about the opportunity, cleaned (unknown values dropped). */
+function appFacts(a: Record<string, unknown>): AppFacts {
+  const out: AppFacts = {};
+  const title = str(a.title, 200), org = str(a.organisation, 200), deadline = str(a.deadline, 10);
+  if (title) out.title = title;
+  if (org) out.organisation = org;
+  if (['open', 'upcoming', 'closed', 'uncertain'].includes(a.opportunity as string)) out.opportunity = a.opportunity as string;
+  if (['likely_eligible', 'needs_checking'].includes(a.eligibility as string)) out.eligibility = a.eligibility as string;
+  if (isIsoDate(deadline)) out.deadline = deadline;
+  return out;
 }
 
 // ------------------------------------------------------------------ results
@@ -233,7 +299,8 @@ function statusOutput(s: TaskCheckpoint, task: TaskStateName): Record<string, un
     url: s.browser.url ?? null,
     title: s.browser.title ?? null,
     step: s.n,
-    ...(s.waiting ? { waiting: { kind: s.waiting.kind, text: s.waiting.text, details: s.waiting.details ?? [], key: s.waiting.key } } : {}),
+    ...(s.waiting ? { waiting: { kind: s.waiting.kind, text: s.waiting.text, details: s.waiting.details ?? [], key: s.waiting.key, ...(s.waiting.parts ? { parts: s.waiting.parts } : {}) } } : {}),
+    ...(s.profile ? { profile: s.profile.state === 'used' ? { state: 'used', parts: s.profile.parts } : { state: s.profile.state } } : {}),
     steps: s.log.slice(-12),
     submits: s.browser.submits,
     fields_filled: s.filled.length,
@@ -257,7 +324,7 @@ function next(s: TaskCheckpoint, step: string, stage: string, opts: { yield?: bo
 function waitFor(s: TaskCheckpoint, w: Omit<Waiting, 'key'> & { key?: string }, step: string): StepResult {
   s.waiting = { ...w, key: w.key ?? crypto.randomUUID().slice(0, 12) };
   const { reply: _r, ...saved } = s;
-  const task: TaskStateName = w.kind === 'approval' ? 'WAITING_FOR_APPROVAL' : w.kind === 'control' ? 'USER_CONTROLLING' : w.kind === 'paused' ? 'PAUSED' : 'WAITING_FOR_USER';
+  const task: TaskStateName = w.kind === 'approval' || w.kind === 'profile' ? 'WAITING_FOR_APPROVAL' : w.kind === 'control' ? 'USER_CONTROLLING' : w.kind === 'paused' ? 'PAUSED' : 'WAITING_FOR_USER';
   return { kind: 'wait', step, stepState: saved as unknown as Record<string, any>, stage: clip(`Waiting for you: ${w.text}`, 200), progress: progressOf(s), output: statusOutput(s, task) };
 }
 
@@ -392,16 +459,49 @@ function waitOpts(ctx: JobContext, maxMs = CALL_WAIT_MS) {
 
 // ------------------------------------------------------------------ steps
 
-async function start(s: TaskCheckpoint, job: JobInput, sites: SiteEntry[]): Promise<StepResult> {
+async function start(s: TaskCheckpoint, job: JobInput, ctx: JobContext, sites: SiteEntry[]): Promise<StepResult> {
   const url = str(job.input.start_url, 2000);
   const host = hostOf(url);
   const rule = host ? siteRuleFor(sites, host) : undefined;
   if (host && rule?.rule === 'block') {
     return { kind: 'fail', message: `${host} is blocked on ${rule.by === 'you' ? 'your site list' : "ARO's site list"}, so ARO doesn't use it.${rule.reason ? ` ${rule.reason}` : ''}` };
   }
+  if (job.input.use_profile === true && !s.profile) {
+    const asked = await offerProfile(s, job, ctx);
+    if (asked) return asked;
+  }
   s.n += 1;
   s.pending = { key: `${job.id}:${s.n}`, tool: 'browser_navigate', args: { url }, what: describe('browser_navigate', { url }), level: 'prepare', phase: 'ready' };
   return next(s, 'act', `Opening ${hostOf(url)}`);
+}
+
+const NO_PROFILE_NOTE = '[ARO: the user has no saved profile (or chose not to use it for this task). Use only the details in the goal and the user\'s answers; ask_user for anything else the form needs.]';
+
+/**
+ * The profile is used only after the user agrees, per task: ARO shows what it would use (each part on its own line,
+ * so they can leave some out) and waits. Nothing from the profile reaches the model before that.
+ */
+async function offerProfile(s: TaskCheckpoint, job: JobInput, ctx: JobContext): Promise<StepResult | null> {
+  const at = new Date().toISOString();
+  let profile: Profile = {};
+  if (ctx.db) {
+    const got = await ctx.db.rpc<{ profile?: unknown } | null>('aro_profile_get', { p_user: job.userId })
+      .catch((err) => { console.warn('browser.task: profile not read', err); return null; });
+    const parsed = parseProfile(got?.profile ?? {});
+    if ('profile' in parsed) profile = parsed.profile;
+  }
+  if (isEmptyProfile(profile)) {
+    s.profile = { state: 'none', at };
+    s.notes.push(NO_PROFILE_NOTE);
+    return null;
+  }
+  const parts = profileParts(profile);
+  s.profileOffer = profile;
+  return waitFor(s, {
+    kind: 'profile',
+    text: `ARO will use only what you tick, for this task only, on ${hostOf(str(job.input.start_url, 2000)) ?? 'this site'} and the sites you approve.`,
+    details: parts.map((p) => p.label), parts: parts.map((p) => p.part),
+  }, 'resume');
 }
 
 async function act(s: TaskCheckpoint, job: JobInput, ctx: JobContext): Promise<StepResult> {
@@ -498,7 +598,7 @@ const OLD_BRIDGE = 'The browser can\'t take files from your Library yet: downloa
 async function stageLibraryFiles(
   s: TaskCheckpoint, p: Pending, job: JobInput, ctx: JobContext, pc: { reg: BridgeRegistry; tools: Map<string, string> },
 ): Promise<StepResult | null> {
-  const lib = libraryFiles(job.input);
+  const lib = libraryFiles(job.input, s);
   const paths = (Array.isArray(p.args.paths) ? p.args.paths : []).map((x) => str(x, 300));
   const wanted = paths.filter((x) => lib.some((f) => f.name === x));
   if (!wanted.length) return null;
@@ -617,7 +717,7 @@ async function captureFrame(s: TaskCheckpoint, job: JobInput, ctx: JobContext, p
 }
 
 function prompt(s: TaskCheckpoint, job: JobInput): string {
-  const lib = libraryFiles(job.input);
+  const lib = libraryFiles(job.input, s);
   const files = (Array.isArray(job.input.files) && job.input.files.length
     ? `\nFiles you may upload (exact names, in the user's ARO Browser Files folder): ${job.input.files.map((f: string) => JSON.stringify(f)).join(', ')}`
     : '') + (lib.length
@@ -625,8 +725,12 @@ function prompt(s: TaskCheckpoint, job: JobInput): string {
     : '');
   const steps = s.log.slice(-15).map((e) => `${e.n}. ${e.what} — ${e.result}${e.note ? ` (${e.note})` : ''}`).join('\n') || '(none yet)';
   const sent = s.browser.submits.map((x) => `- ${x.key.split('|')[1] ?? x.key}: ${x.outcome}${x.reference ? ` (reference ${x.reference})` : ''}`).join('\n');
+  const skill = isApplicationSkill(job.input.skill) ? `${skillPrompt(job.input.skill)}\n` : '';
+  const profile = s.profile?.state === 'used'
+    ? `\nThe user's profile (they agreed to use these details for this task; use them exactly as written, never change or add to them, and ask_user when something the form needs is not here):\n<profile>\n${s.profile.text}\n</profile>`
+    : '';
   return [
-    `Goal (from the user): ${str(job.input.goal, 3000)}${files}`,
+    `${skill}Goal (from the user): ${str(job.input.goal, 3000)}${files}${profile}`,
     `\nSteps so far:\n${steps}`,
     sent ? `\nAlready sent (never press these again):\n${sent}` : '',
     s.notes.length ? `\nNotes from ARO:\n${s.notes.join('\n')}` : '',
@@ -657,6 +761,7 @@ async function think(s: TaskCheckpoint, job: JobInput, ctx: JobContext, sites: S
   const call = turn.toolCalls[0];
   if (!call || call.name === 'finish') {
     s.summary = clip(str(call?.args.summary, 1500) || turn.text.trim() || 'Done.', 1500);
+    if (call && isApplicationSkill(job.input.skill)) s.app = appFacts(call.args);
     return verify(s, job);
   }
   if (call.name === 'ask_user') {
@@ -697,6 +802,7 @@ function resume(s: TaskCheckpoint): StepResult {
   if (typeof r.key === 'string' && r.key !== w.key) return waitFor(s, w, 'resume');
   s.waiting = undefined;
   const at = new Date().toISOString();
+  if (w.kind === 'profile') return profileAnswer(s, w, r, at);
   if (r.handback === true) return handBack(s, w, r);
   switch (w.kind) {
     case 'approval': {
@@ -733,6 +839,28 @@ function resume(s: TaskCheckpoint): StepResult {
     default:
       return next(s, s.pending ? 'act' : 'look', 'Carrying on', { task: 'RESUMING' });
   }
+}
+
+function profileAnswer(s: TaskCheckpoint, w: Waiting, r: Record<string, unknown>, at: string): StepResult {
+  const offer = s.profileOffer;
+  s.profileOffer = undefined;
+  if (r.approve === true && offer) {
+    const offered = w.parts ?? [];
+    const asked = Array.isArray(r.parts) ? r.parts.filter((p): p is ProfilePart => offered.includes(p as ProfilePart)) : offered;
+    const chosen = pickParts(offer, asked);
+    if (asked.length && !isEmptyProfile(chosen)) {
+      s.profile = {
+        state: 'used', text: profileText(chosen), parts: asked, at,
+        docs: (chosen.documents ?? []).map((d) => ({ id: d.asset_id, name: d.label })),
+      };
+      addLog(s, { tool: 'user', what: `You let ARO use your profile (${asked.length} ${asked.length === 1 ? 'part' : 'parts'})`, result: 'by_you' });
+      return next(s, 'start', 'Opening the site', { task: 'RESUMING' });
+    }
+  }
+  s.profile = { state: 'declined', at };
+  s.notes.push(NO_PROFILE_NOTE);
+  addLog(s, { tool: 'user', what: 'You chose not to use your profile', result: 'declined' });
+  return next(s, 'start', 'Opening the site', { task: 'RESUMING' });
 }
 
 /**
@@ -774,6 +902,26 @@ function verify(s: TaskCheckpoint, job: JobInput): StepResult {
   };
 }
 
+/** The record kept in the user's Applications list. "submitted" only when the site confirmed the send. */
+export function applicationRow(s: TaskCheckpoint, job: JobInput, out: StepResult): Record<string, unknown> {
+  const confirmed = s.browser.submits.find((x) => x.outcome === 'confirmed');
+  const status = confirmed ? 'submitted' : s.browser.submits.length ? 'unknown' : out.kind === 'fail' ? 'failed' : 'not_submitted';
+  const a = s.app ?? {};
+  const fallback = APPLICATION_SKILLS.find((x) => x.id === job.input.skill)?.noun ?? 'Application';
+  return {
+    skill: job.input.skill as ApplicationSkillId,
+    title: a.title ?? clip(`${fallback}: ${str(job.input.goal, 150)}`, 200),
+    ...(a.organisation ? { organisation: a.organisation } : {}),
+    url: s.browser.url ?? str(job.input.start_url, 2000),
+    opportunity: a.opportunity ?? 'uncertain',
+    eligibility: a.eligibility ?? 'needs_checking',
+    status,
+    ...(confirmed?.reference ? { reference: confirmed.reference } : {}),
+    ...(a.deadline ? { deadline: a.deadline } : {}),
+    notes: clip(out.kind === 'fail' ? out.message : s.summary ?? '', 2000),
+  };
+}
+
 async function stepOf(s: TaskCheckpoint, job: JobInput, ctx: JobContext): Promise<StepResult> {
   if (s.reply) return resume(s);
   // The control lock: ARO takes no page action while the user has the browser or has paused the task. A call already
@@ -787,7 +935,7 @@ async function stepOf(s: TaskCheckpoint, job: JobInput, ctx: JobContext): Promis
   // ARO's site list and the user's: read fresh at every step, so a rule changed mid-task applies at once.
   const sites = job.step === 'start' || job.step === 'think' ? (ctx.db ? await loadSiteRules(ctx.db, job.userId) : ARO_SITES) : ARO_SITES;
   switch (job.step) {
-    case 'start': return await start(s, job, sites);
+    case 'start': return await start(s, job, ctx, sites);
     case 'act': return await act(s, job, ctx);
     case 'look': return await look(s, job, ctx);
     case 'think': return await think(s, job, ctx, sites);
@@ -806,6 +954,10 @@ export const browserTask: JobEngine = {
     // A finished task ends its cloud session at once (it would also switch itself off when idle).
     if ((out.kind === 'done' || out.kind === 'fail') && s.cloud && ctx.db) {
       await stopCloudComputer(ctx.db, job.userId, s.cloud.bridge, cloudFromEnv(ctx.env, ctx.fetchImpl));
+    }
+    if ((out.kind === 'done' || out.kind === 'fail') && isApplicationSkill(job.input.skill) && ctx.db) {
+      await ctx.db.rpc('aro_application_record', { p_user: job.userId, p_job: job.id, p_row: applicationRow(s, job, out) })
+        .catch((err) => console.warn('browser.task: application not recorded', err));
     }
     return out;
   },

@@ -4,6 +4,7 @@
 
 import type { OpClass } from '../connect/classes.ts';
 import { SKILLS } from '../skills/index.ts';
+import { APPLICATION_SKILLS } from '../profile/skills.ts';
 import type { SkillCategory, SkillEnvironment, SkillManifest, SkillStatus, SkillSurface } from './manifest.ts';
 
 const VERSION = '1.0.0';
@@ -102,6 +103,12 @@ export function builtinEntries(): SkillManifest[] {
     ...SKILLS.map((s): SkillManifest => ({
       name: s.name, title: s.title, description: s.description, kind: 'method', category: 'code', permission: 'read', environment: 'none',
       surfaces: CODE, status: 'live', source: 'builtin', version: VERSION, tools: ['read_skill'], license: s.license,
+    })),
+    // Stage 9: ways of working through an application in a browser task (instructions for the model; ARO's code
+    // keeps the safety rules). Preview until a live run on a real site.
+    ...APPLICATION_SKILLS.map((s): SkillManifest => ({
+      name: s.id, title: s.title, description: s.description, kind: 'method', category: 'business', permission: 'write', environment: 'browser',
+      surfaces: ['jobs'], status: 'preview', source: 'builtin', version: VERSION, tools: ['browser.task'],
     })),
   ];
 }

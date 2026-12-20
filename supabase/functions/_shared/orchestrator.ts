@@ -33,6 +33,7 @@ export interface OrchestratorReply {
 }
 
 import { LANGUAGE_NAMES, pickVoice, SUPPORTED_LANGUAGES_TEXT, VOICES, voiceHints, wantsVoiceover } from './voice.ts';
+import { APPLICATION_SKILLS, ASKS_FOR_PROFILE, detectSkill } from './profile/skills.ts';
 import { releaseKit } from './kits.ts';
 import { wantsWeb } from './web.ts';
 import { lengthFromText } from '../aro-jobs/model3d_engine.ts';
@@ -527,6 +528,18 @@ export function proposeBrowserTask(
   const libraryNote = library.length
     ? [`From your Library: ${library.map((l) => l.name).join(', ')}. ARO saves a copy in the browser's folder just before the upload, after you say yes.`]
     : [];
+  // Stage 9: an application (job, funding, registration, booking) works through its skill, and may use the profile.
+  const skillId = detectSkill(req.goal);
+  const skill = APPLICATION_SKILLS.find((x) => x.id === skillId);
+  const useProfile = !!skill || ASKS_FOR_PROFILE.test(req.goal);
+  const detailsNote = useProfile
+    ? 'Before it starts, ARO shows you what from your profile it would use, and you choose. Nothing else is used: it asks when something is missing, never makes details up, and it never sends the same form twice.'
+    : 'Only the details in your message are used. ARO asks when something is missing, and it never sends the same form twice.';
+  const skillNotes = skill
+    ? [`${skill.title}: ARO checks that it is open and whether you are likely eligible (it can't promise acceptance), and keeps a record in your Applications list.`]
+    : [];
+  const extra = { ...(skill ? { skill: skill.id } : {}), ...(useProfile ? { use_profile: true } : {}) };
+  const title = `${skill ? skill.title : 'Browser task'}: ${host}`;
   if (!hasBrowser) {
     const setup = 'install ARO Bridge (Create with tools → Connect your computer), run `aro-bridge add browser` once, keep `aro-bridge` running, then ask me again';
     // The user's own browser was asked for, or the task needs files from their computer: the setup steps.
@@ -539,33 +552,35 @@ export function proposeBrowserTask(
     }
     if (!cloud) return null;
     return {
-      title: `Browser task: ${host}`,
+      title,
       summary: `ARO opens ${host} in its cloud browser and works through it step by step, saving each step so it can carry on after a break.`,
       notes: [
         "Runs in ARO's cloud browser: a fresh browser that starts for this task only and is switched off when it is done or idle. It keeps no sign-ins or cookies.",
         'ARO asks you first before it opens another site, ticks a declaration or sends a form. Each request shows what will be sent.',
         'At a human check (CAPTCHA), card, bank or sign-in fields, or a payment button, ARO stops and tells you: those need the browser on your own computer. ARO never tries to pass a human check.',
-        'Only the details in your message are used. ARO asks when something is missing, and it never sends the same form twice.',
+        detailsNote,
+        ...skillNotes,
         'Up to 30 minutes for one task, and 12 cloud browser tasks a day.',
         ...libraryNote,
       ],
-      jobs: [{ engine: 'browser.task', title: `Work on ${host}`, input: { goal: req.goal, start_url: req.url, where: 'cloud', ...(library.length ? { library } : {}) } }],
+      jobs: [{ engine: 'browser.task', title: `Work on ${host}`, input: { goal: req.goal, start_url: req.url, where: 'cloud', ...(library.length ? { library } : {}), ...extra } }],
       intro: `I can do this in ARO's cloud browser. Approve the plan and I'll start on ${host}; I'll stop and ask you before anything is sent.`,
     };
   }
   return {
-    title: `Browser task: ${host}`,
+    title,
     summary: `ARO opens ${host} in the browser on your computer and works through it step by step, saving each step so it can carry on after a break.`,
     notes: [
       'ARO asks you first before it opens another site, uploads a file, ticks a declaration or sends a form. Each request shows what will be sent.',
       'You do human checks (CAPTCHA), card, bank and sign-in fields and payment buttons yourself in the browser window, then tap Carry on. ARO never tries to pass a human check.',
-      'Only the details in your message are used. ARO asks when something is missing, and it never sends the same form twice.',
+      detailsNote,
+      ...skillNotes,
       ...libraryNote,
       files.length
         ? `Files: ${files.join(', ')}. They must be in the ARO Browser Files folder on your computer.`
         : library.length ? '' : 'To upload a file, name it in your message: a file in your Library, or one in the ARO Browser Files folder on your computer.',
     ].filter(Boolean),
-    jobs: [{ engine: 'browser.task', title: `Work on ${host}`, input: { goal: req.goal, start_url: req.url, ...(files.length ? { files } : {}), ...(library.length ? { library } : {}) } }],
+    jobs: [{ engine: 'browser.task', title: `Work on ${host}`, input: { goal: req.goal, start_url: req.url, ...(files.length ? { files } : {}), ...(library.length ? { library } : {}), ...extra } }],
     intro: `I can do this in the browser on your computer. Approve the plan and I'll start on ${host}; I'll stop and ask you before anything is sent.`,
   };
 }

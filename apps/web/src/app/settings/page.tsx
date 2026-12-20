@@ -139,6 +139,15 @@ export default function SettingsPage() {
             </ul>
           </section>
 
+          <section className="card mt-6 p-5" aria-labelledby="profile">
+            <h2 id="profile" className="text-lg font-semibold text-text-primary">Your profile &amp; applications</h2>
+            <p className="mt-1 mb-4 text-sm text-text-secondary">
+              Details ARO may use for job, funding and other applications. A task asks you first and uses only what you tick. The Applications
+              list shows what ARO applied for, and whether the site confirmed it.
+            </p>
+            <a className="btn-ghost inline-flex" href="/profile">Open your profile</a>
+          </section>
+
           <section className="card mt-6 p-5" aria-labelledby="tools">
             <h2 id="tools" className="text-lg font-semibold text-text-primary">Connected tools</h2>
             <p className="mt-1 mb-4 text-sm text-text-secondary">

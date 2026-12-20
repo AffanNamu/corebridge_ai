@@ -26,6 +26,7 @@ import '../screens/video_studio_screen.dart';
 import '../../data/local/local_cache.dart';
 import '../screens/history_screen.dart';
 import '../screens/knowledge_base_screen.dart';
+import '../screens/profile_screen.dart';
 import '../screens/memory_screen.dart';
 import '../screens/plan_screen.dart';
 import '../screens/project_detail_screen.dart';
@@ -149,6 +150,7 @@ final routerProvider = Provider<GoRouter>((ref) {
           GoRoute(path: '/aro-github', builder: (context, state) => const AroGitHubScreen()),
           GoRoute(path: '/connected-tools', builder: (context, state) => const ConnectedToolsScreen()),
           GoRoute(path: '/memory', builder: (context, state) => const MemoryScreen()),
+          GoRoute(path: '/profile', builder: (context, state) => const ProfileScreen()),
           GoRoute(path: '/api-providers', builder: (context, state) => const ApiProvidersScreen()),
           GoRoute(path: '/usage-stats', builder: (context, state) => const UsageStatsScreen()),
           GoRoute(path: '/plan', builder: (context, state) => const PlanScreen()),

@@ -265,6 +265,13 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                 onTap: _pickContextLength,
               ),
               _row(
+                icon: Icons.badge_outlined,
+                label: 'Your profile & applications',
+                subtitle: 'Details ARO may use for job, funding and other applications (it asks first), and what it applied for.',
+                trailing: Icon(Icons.chevron_right_rounded, color: AppColors.textMuted),
+                onTap: () => context.push('/profile'),
+              ),
+              _row(
                 icon: Icons.hub_outlined,
                 label: 'ARO on GitHub',
                 subtitle: 'Mention @aro in an issue or pull request and ARO does the work. Make API keys here.',

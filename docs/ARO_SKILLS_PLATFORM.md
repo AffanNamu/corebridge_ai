@@ -630,7 +630,7 @@ Each stage ships on its own, with tests. Stages that cost money are approved fir
 | 6 | **Office outputs**, **built (preview); not yet run live** | XLSX and PPTX skills with checks (open, recalculate, measure slides) | No |
 | 7 | **Browser foundation**, **parts 1 to 3 built** (browser on the user's computer, page actions, permission levels; the `browser.task` background job with checkpoints, waits and no double sends; the ARO Cloud Browser that starts only on request) | Browser host (on the user's computer first), sessions, agent actions, `browser.task`, checkpoints. Tested against ARO's own test site (forms, uploads, a fake challenge page), never real third-party submissions. | No for the bridge; cloud hosting needs approval and a price |
 | 8 | **Live Browser and handover**, **take-over built and live (preview); phone panel and desktop split not started** | Phone panel, desktop split, take-over and hand-back, control lock | Same |
-| 9 | **Profile and application skills** | Profile, job, funding and general forms, email through connectors | No |
+| 9 | **Profile and application skills**, **profile and four skills built (preview, migration not applied); email and search not started** | Profile, job, funding and general forms, email through connectors | No |
 | 10 | **Online skill discovery** | Pipeline in section 10 | No |
 | 11 | **Desktop computer use**, **part 1 built (preview)** (docs/DESKTOP.md): ARO Bridge `add desktop` over NVIDIA's NOCA controllers, code-decided permissions in Workspace | Through the bridge | No |
 
@@ -1220,6 +1220,51 @@ ARO never acts on the page while you have it.
 - **The docked phone panel and the desktop split view** (section 9.7). Take-over shows inside the chat card for now.
 - **The cloud browser while you have control.** It still switches off after 3 idle minutes of waiting; a long
   take-over there would need it kept on (and paid for) while you work.
+
+### What stage 9 built so far
+
+Your profile and four application skills are built (preview). The migration is written and tested but **not yet
+applied live**.
+
+- **The profile** (migration `20270115000000_aro_profile.sql`, table `aro_profile`, one row per user, at most 64 KB):
+  - About you (name, email, phone, city, country, headline), education, work history, skills, languages, links,
+    standard answers and documents (files already in your Library).
+  - Checked on save (`_shared/profile/profile.ts`): unknown fields, bad emails, dates, links and file ids are refused,
+    and so is anything that looks like a secret (card numbers, IBANs, "password:", "PIN:" and similar).
+  - Saves carry a version, so two devices can't overwrite each other ("Your profile changed on another device...").
+  - Edited in Settings, **Your profile & applications**, in the app and on the web (`/profile`). The audit log
+    records which parts changed, never their values.
+- **Consent, once per task** (`aro-jobs/browser_engine.ts`, waiting kind `profile`):
+  - Before a task that uses the profile starts, ARO shows the parts it would use as tick boxes ("ARO will use only
+    what you tick, for this task only, on <site> and the sites you approve.").
+  - Only the ticked parts reach the model, as a copy kept in the task's checkpoint. Saying no, or having no profile,
+    lets the task go on with only the details in your message.
+  - Approved documents can be uploaded by the task; each upload still asks first.
+  - The model is told to use the details exactly as written and to ask you when the form needs something that isn't
+    there. It never invents qualifications or history.
+- **The skills** (`_shared/profile/skills.ts`, registry kind `method`, category `business`, status `preview`):
+  `job-application`, `funding-opportunity-application`, `online-registration` and `appointment-booking`.
+  - Chat picks one from the message (funding first, then job applications, bookings, registrations), and the plan
+    card says what will happen.
+  - Each adds its steps to the task prompt: check the opportunity is open and whether you are likely eligible, list
+    what's missing, fill in, get approval, submit, check the confirmation.
+- **Applications list** (table `aro_applications`):
+  - Every skill task leaves one record: title, organisation, site, opportunity (open, upcoming, closed, uncertain),
+    eligibility (likely eligible, needs checking), deadline, reference and the saved record document.
+  - Status: **submitted** only when the site confirmed it, **unknown** when it was sent without a confirmation,
+    **failed** or **not submitted**. You can mark it sent or withdrawn, or remove it.
+  - Both tables are in account deletion's list (45 tables). RLS is on; the functions run for the service role only.
+- **Tests:**
+  - Server: `tests/profile_test.ts` (9 tests): checks, consent with only the ticked parts, decline, no profile, CV
+    upload from the Library, the record, and chat plans. The full suite passes (826).
+  - App: `test/profile_test.dart` (7 tests; 298 in all). Web: type check and a browser run of the editor, the consent
+    card and the list.
+
+**Not done yet in stage 9:**
+
+- **Applying migration `20270115000000` and deploying** `aro-jobs` and `ai-router` (needs approval).
+- **Email through connectors** (sending an application by email, Level 3).
+- **Finding opportunities without a link** (search first, then apply).
 
 ---
 

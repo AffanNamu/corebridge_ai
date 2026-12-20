@@ -22,6 +22,15 @@
 //   browser_input { id, actions: [{ type: tap, x, y } | { type: text, text } | { type: key, key } | { type: scroll, dx?, dy }
 //                 | { type: back }] }  → { frame?: { mime, data }, url?, title? }  (only while the user has control and the
 //                 task waits; no actions: a fresh picture. Nothing typed is kept: _shared/browser/control.ts)
+//   profile_get                                → { profile, version, updated_at }  (platform stage 9: the user's details for
+//                 applications; used by a task only after the user agrees on that task)
+//   profile_save  { profile, version }         → { profile, version, updated_at }  (the whole profile; version is the one
+//                 edited: an older one answers 409 { conflict: true }. Documents must be files in the user's Library)
+//   profile_delete                             → { deleted }
+//   application_list { limit? }                → { applications }  (what application tasks did: submitted only when the
+//                 site confirmed it)
+//   application_update { id, status?, opportunity?, deadline?, notes? }  → { ok }
+//   application_delete { id }                  → { deleted }
 //   kit_submit    { kit: "release", input: { idea, style?, languages? } }  → { plan, project }  (started at once)
 //   refresh_derived { asset_id }               → { plan }     (re-make what was made from an asset, with its current version)
 //   video_remake  { asset_id, aspect }         → { plan }     (the same ARO video in another shape: 16:9, 9:16 or 1:1)
@@ -55,6 +64,7 @@ import { isConnectionId, openConnection, type OpenConnection, sourceFor } from '
 import { ProviderError } from '../_shared/integrations/errors.ts';
 import { providerInfo } from '../_shared/integrations/registry.ts';
 import { runJobs } from './runner.ts';
+import { isIsoDate, looksSecret, parseProfile, profileParts } from '../_shared/profile/profile.ts';
 import { remakeJob } from './video_engine.ts';
 import { model3dFromEnv } from './model3d_engine.ts';
 import { imageFromEnv } from './image_engine.ts';
@@ -107,6 +117,35 @@ const MAX_BUILDS = 5;
 const MAX_BUILDS_PER_REPO = 1;
 
 class BadRequest extends Error {}
+
+const APP_STATUS = ['submitted', 'unknown', 'not_submitted', 'failed', 'withdrawn'];
+const APP_OPPORTUNITY = ['open', 'upcoming', 'closed', 'uncertain'];
+
+/** What the user may change on an application record, checked; a reason when something is wrong. */
+export function applicationPatch(body: Record<string, any>): Record<string, unknown> | string {
+  const patch: Record<string, unknown> = {};
+  if (body.status !== undefined) {
+    if (!APP_STATUS.includes(body.status)) return `Status must be one of: ${APP_STATUS.join(', ')}.`;
+    patch.status = body.status;
+  }
+  if (body.opportunity !== undefined) {
+    if (!APP_OPPORTUNITY.includes(body.opportunity)) return `Opportunity must be one of: ${APP_OPPORTUNITY.join(', ')}.`;
+    patch.opportunity = body.opportunity;
+  }
+  if (body.deadline !== undefined) {
+    if (body.deadline === null || body.deadline === '') patch.deadline = null;
+    else if (!isIsoDate(body.deadline)) {
+      return 'Deadline must be a date (YYYY-MM-DD).';
+    } else patch.deadline = body.deadline;
+  }
+  if (body.notes !== undefined) {
+    if (body.notes !== null && (typeof body.notes !== 'string' || body.notes.length > 2000)) return 'Notes are up to 2,000 characters.';
+    if (typeof body.notes === 'string' && looksSecret(body.notes)) return 'Notes look like they hold a card number, bank account or password: leave those out.';
+    patch.notes = body.notes ?? null;
+  }
+  if (!Object.keys(patch).length) return 'Nothing to change.';
+  return patch;
+}
 
 /** Checks the user's GitHub token can see and push to the repository before a background build starts. */
 async function githubAccessProblem(token: string, owner: string, name: string, fetchImpl: typeof fetch): Promise<{ status: number; error: string } | null> {
@@ -428,6 +467,8 @@ export async function handleRequest(req: Request, deps: JobsDeps): Promise<Respo
         // A browser task: "I've done it, carry on", a typed answer, and the key of the card being answered.
         if (r.resume === true) reply.resume = true;
         if (typeof r.answer === 'string' && r.answer.trim()) reply.answer = r.answer.trim().slice(0, 2000);
+        // The profile card: which parts the user ticked (names only; the engine keeps those it offered).
+        if (Array.isArray(r.parts) && r.parts.length <= 20 && r.parts.every((p: unknown) => typeof p === 'string' && /^[a-z]{2,20}$/.test(p))) reply.parts = r.parts;
         if (Object.keys(reply).length && typeof r.key === 'string' && /^[A-Za-z0-9-]{4,40}$/.test(r.key)) reply.key = r.key;
         if (!Object.keys(reply).length) throw new BadRequest('Send your answer as reply.');
         const out = await db.rpc<any>('aro_job_reply', { p_user: uid, p_job: id, p_reply: reply });
@@ -596,6 +637,42 @@ export async function handleRequest(req: Request, deps: JobsDeps): Promise<Respo
         const out = await sendUserInput(db, uid, id, taskBrowser(ok), actions, { ...(deps.sleep ? { sleep: deps.sleep } : {}), ...(deps.now ? { now: deps.now } : {}) });
         if ('error' in out) return errorResponse(out.error, out.status);
         return jsonResponse(out);
+      }
+      case 'profile_get':
+        return jsonResponse(await db.rpc<any>('aro_profile_get', { p_user: uid }));
+      case 'profile_save': {
+        const parsed = parseProfile(body.profile);
+        if ('error' in parsed) throw new BadRequest(parsed.error);
+        if (!Number.isInteger(body.version) || body.version < 0) throw new BadRequest('Send the version you edited.');
+        for (const d of parsed.profile.documents ?? []) {
+          const file = await db.rpc<{ bucket?: string } | null>('aro_asset_file', { p_user: uid, p_id: d.asset_id });
+          if (!file?.bucket) throw new BadRequest(`"${d.label}" is not a file in your Library.`);
+        }
+        const out = await db.rpc<any>('aro_profile_save', { p_user: uid, p_data: parsed.profile, p_version: body.version });
+        if (out?.error) return jsonResponse({ error: out.error, ...(out.conflict ? { conflict: true } : {}) }, out.conflict ? 409 : 400);
+        await audit('profile.saved', null, null, { parts: profileParts(parsed.profile).map((p) => p.part) });
+        return jsonResponse(out);
+      }
+      case 'profile_delete': {
+        const deleted = await db.rpc<boolean>('aro_profile_delete', { p_user: uid });
+        if (deleted) await audit('profile.deleted', null, null);
+        return jsonResponse({ deleted: !!deleted });
+      }
+      case 'application_list': {
+        const limit = Number.isInteger(body.limit) ? Math.min(Math.max(body.limit, 1), 500) : 100;
+        return jsonResponse({ applications: await db.rpc<any[]>('aro_application_list', { p_user: uid, p_limit: limit }) ?? [] });
+      }
+      case 'application_update': {
+        const id = uuid(body.id, 'application id');
+        const patch = applicationPatch(body);
+        if (typeof patch === 'string') throw new BadRequest(patch);
+        const out = await db.rpc<any>('aro_application_update', { p_user: uid, p_id: id, p_patch: patch });
+        if (out?.error) return errorResponse(out.error, 404);
+        return jsonResponse({ ok: true });
+      }
+      case 'application_delete': {
+        const id = uuid(body.id, 'application id');
+        return jsonResponse({ deleted: !!(await db.rpc<boolean>('aro_application_delete', { p_user: uid, p_id: id })) });
       }
       case 'audit_list': {
         const filter: Record<string, unknown> = {};
