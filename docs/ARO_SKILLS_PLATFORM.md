@@ -691,11 +691,11 @@ had, so a request names the provider and the server finds the key. No `keyId` is
     the key, chat and model listing with the saved key, removal, the move, and refusals.
   - `apps/mobile/test/provider_keys_test.dart`: the entity, the move, and the screen in both themes.
 
-**Live status:** the four functions are deployed. The migration is **not applied to the live database yet**, because
-that needs the owner's approval. Until it is, nothing breaks:
-- Requests that carry a key work as before.
-- The app keeps any key it still holds.
-- Saving a new key on the server fails with an error and changes nothing.
+**Live status:** the four functions are deployed, and the migration is applied to the live database. Checked after
+applying:
+- the table exists, with row-level security on;
+- it is in the account-deletion list;
+- signed-out users (anon) can't call the key functions.
 
 **Not done yet in stage 3:**
 
