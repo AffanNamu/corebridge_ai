@@ -1100,8 +1100,8 @@ Migration: `20270110000000_aro_cloud_computer.sql`.
 - The cloud browser image was rebuilt with bridge 1.6.0 by CI (self-test passed:
   `ghcr.io/affannamu/aro-cloud-browser@sha256:897fd0df…021ab`), and the RunPod endpoint `ibq00z7ixx763v` is pinned
   to it (2026-12-20; still 0 to 3 workers, nothing else changed).
-- Not run live yet: an upload from the Library in a real task. It needs the functions deployed, which waits for the
-  site-rules migration.
+- Deployed: `aro-jobs` and `ai-router` went live on 2026-12-20. Not run live yet: an upload from the Library in a
+  real task. Users who set up the bridge earlier must download it again (1.6.0) to get `aro_fetch_file`.
 
 **Kept sign-ins on the user's computer (built, bridge 1.5.0):**
 
@@ -1139,6 +1139,9 @@ Migration: `20270110000000_aro_cloud_computer.sql`.
   tools → "A browser on your computer". Both add, change and remove rules and show ARO's list with its reason.
 - **If the list can't be read** (a database error), the browser step fails and retries rather than running without
   the user's rules.
+- **Live (2026-12-20):** migration `20270113000000` is applied (RLS on, functions callable by the service role only,
+  the table is in account deletion's list), and `aro-bridge`, `aro-studio`, `aro-jobs` and `ai-router` are deployed.
+  A set-and-read check ran in a rolled-back transaction; each function answers 401 when signed out.
 
 **Not done yet in stage 7:**
 
