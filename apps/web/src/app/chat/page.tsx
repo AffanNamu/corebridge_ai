@@ -1,7 +1,7 @@
 'use client';
 
 import {
-  addDoc, collection, doc, limit, onSnapshot, orderBy, query, updateDoc, where,
+  addDoc, collection, deleteField, doc, limit, onSnapshot, orderBy, query, setDoc, updateDoc, where,
 } from 'firebase/firestore';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
@@ -19,7 +19,12 @@ import { DOCUMENT_ACCEPT, documentBlock, MAX_CHAT_DOCUMENT_CHARS, readAttachment
 import { DocumentChip, ReadingChip, UserBubble } from '@/components/DocumentCards';
 import { firebase } from '@/lib/firebase';
 import { parseSteps, settleSteps, stepDuration, THINK_STEP_MIN_MS, upsertStep, type WorkStep } from '@/lib/steps';
-import { Globe, Link2, Paperclip, SendHorizontal, ShieldCheck, Sparkles, Zap } from 'lucide-react';
+import { CorrectDialog, DiscussDialog, DiscussionBar, SuggestionCards, VersionsDialog } from '@/components/Discuss';
+import {
+  accept, type Approach, approachInfo, type Discussion, fromMap, reject, restore, startDiscussion, stripSuggestions, toMap, toRequest,
+  withApproach, withNote,
+} from '@/lib/discuss';
+import { Globe, Link2, MessagesSquare, Paperclip, SendHorizontal, ShieldCheck, Sparkles, Zap } from 'lucide-react';
 
 // Same Firestore layout as the app: conversations/{id} and conversations/{id}/items/{id}.
 interface Conversation { id: string; title: string; updatedAt: number }
@@ -53,6 +58,11 @@ function Chat() {
   const [reading, setReading] = useState<string | null>(null);
   const [attachError, setAttachError] = useState<string | null>(null);
   const picker = useRef<HTMLInputElement>(null);
+  /** ARO Discuss: the text being discussed in this chat, and which of its dialogs is open. */
+  const [discussion, setDiscussion] = useState<Discussion | null>(null);
+  const [discussFrom, setDiscussFrom] = useState<string | null>(null);
+  const [showVersions, setShowVersions] = useState(false);
+  const [correcting, setCorrecting] = useState(false);
 
   // Conversation list.
   useEffect(() => {
@@ -72,6 +82,21 @@ function Chat() {
     }))));
   }, [conversationId]);
 
+  // The discussion saved on the open conversation (shared with the app); a new chat starts without one.
+  useEffect(() => {
+    if (!conversationId) { setDiscussion(null); return; }
+    return onSnapshot(doc(firebase().db, 'conversations', conversationId), (snap) => setDiscussion(fromMap(snap.data()?.discussion)), () => {});
+  }, [conversationId]);
+
+  /** Keeps a change to the discussion on screen and on the conversation (null ends it). */
+  const saveDiscussion = useCallback((d: Discussion | null, cid: string | null = conversationId) => {
+    setDiscussion(d);
+    if (!cid) return;
+    const ref = doc(firebase().db, 'conversations', cid);
+    (d ? setDoc(ref, { discussion: toMap(d) }, { merge: true }) : updateDoc(ref, { discussion: deleteField() }))
+      .catch(() => setStatus("Couldn't save the discussion. Your changes stay here for now."));
+  }, [conversationId]);
+
   useEffect(() => { bottom.current?.scrollIntoView({ behavior: 'smooth' }); }, [messages, live, pending]);
   // A message that failed to save belongs to the chat it was sent in, not the next one opened.
   // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -79,8 +104,9 @@ function Chat() {
   // Wake ARO's model when the chat opens, so the first answer starts sooner (the user typing wakes it again).
   useEffect(() => { warmAro(); }, []);
 
-  const send = useCallback(async (text: string, opts: { orchestrate?: boolean } = {}) => {
+  const send = useCallback(async (text: string, opts: { orchestrate?: boolean; discussion?: Discussion | null } = {}) => {
     if (!user || !text.trim() || sending) return;
+    const disc = opts.discussion !== undefined ? opts.discussion : discussion;
     setSending(true);
     setStatus(null);
     setHints([]);
@@ -93,7 +119,8 @@ function Chat() {
     try {
       if (!cid) {
         const ref = await addDoc(collection(db, 'conversations'), {
-          ownerId: user.uid, projectId: null, title: text.trim().replace(/\s+/g, ' ').slice(0, 60), pinnedMessageIds: [], createdAt: now, updatedAt: now,
+          ownerId: user.uid, projectId: null, title: (disc?.title ?? text.trim().replace(/\s+/g, ' ')).slice(0, 60), pinnedMessageIds: [], createdAt: now, updatedAt: now,
+          ...(disc ? { discussion: toMap(disc) } : {}),
         });
         cid = ref.id;
         router.replace(`/chat/?c=${cid}`);
@@ -107,7 +134,7 @@ function Chat() {
       let steps: WorkStep[] = [];
       // "Thought for 8s": from the last step (or the send) to the first word of the answer.
       let waitingSince = Date.now();
-      for await (const ev of streamChat({ messages: [...history, { role: 'user', content: text }], conversationId: cid, orchestrate: opts.orchestrate, webSearch: web, verify, mode: mode || undefined })) {
+      for await (const ev of streamChat({ messages: [...history, { role: 'user', content: text }], conversationId: cid, orchestrate: disc ? false : opts.orchestrate, webSearch: web, verify, mode: mode || undefined, discussion: disc ? toRequest(disc) : undefined })) {
         if (ev.type === 'delta') {
           if (!answer) {
             const ms = Date.now() - waitingSince;
@@ -128,6 +155,8 @@ function Chat() {
           role: 'assistant', content: answer, thinking: '', isStreaming: false, createdAt: Date.now(), provider: 'aro', ...(model ? { model } : {}), ...(servedBy ? { servedBy } : {}),
           ...(saved.length ? { steps: saved } : {}),
         });
+        // ARO has now read the text (no need to restate its reading) and checked it if Verify asked for that.
+        if (disc && (!disc.started || disc.checkPending)) saveDiscussion({ ...disc, started: true, checkPending: false }, cid);
       }
       await updateDoc(doc(db, 'conversations', cid), { updatedAt: Date.now() });
       setLive(null);
@@ -137,7 +166,35 @@ function Chat() {
     } finally {
       setSending(false);
     }
-  }, [user, sending, conversationId, messages, router, web, verify, mode]);
+  }, [user, sending, conversationId, messages, router, web, verify, mode, discussion, saveDiscussion]);
+
+  /** Starts discussing a text: it is pinned to this chat and ARO answers the chosen approach at once. */
+  const startDiscuss = (text: string, a: Approach) => {
+    const d = startDiscussion(text, a);
+    setDiscussFrom(null);
+    saveDiscussion(d);
+    send(approachInfo(a).starter, { discussion: d });
+  };
+
+  /** One tap on an approach chip: switch and ask for it. */
+  const changeApproach = (a: Approach) => {
+    if (!discussion || sending) return;
+    const d = withApproach(discussion, a);
+    saveDiscussion(d);
+    send(approachInfo(a).starter, { discussion: d });
+  };
+
+  const correctReading = (note: string) => {
+    if (!discussion) return;
+    const d = withNote(discussion, note);
+    setCorrecting(false);
+    saveDiscussion(d);
+    send(`You misread part of my text. What I mean: ${note}`, { discussion: d });
+  };
+
+  const endDiscussion = () => {
+    if (window.confirm('End the discussion? Your text and its versions are removed from this chat; the messages stay.')) saveDiscussion(null);
+  };
 
   // A prompt handed over from a Studio page (?prompt=…) is sent once, in a new chat.
   useEffect(() => {
@@ -232,8 +289,15 @@ function Chat() {
                   <div className={`min-w-0 flex-1 ${m.error ? 'text-error' : ''}`}>
                     <div className="mb-1 text-xs text-text-muted">ARO AI</div>
                     {!m.error && <WorkSteps steps={m.steps ?? []} working={!!m.streaming} waiting={!m.content} startedAt={m.createdAt} />}
-                    {m.content ? <Markdown text={m.content} onOpenAsset={setOpenAsset} onAnswerInChat={() => answerInChat(i)} /> : !m.streaming && <span className="text-text-muted">{status ?? 'Thinking…'}</span>}
-                    {m.content && !m.streaming && !m.error && <AnswerActions text={m.content} rating={m.rating} onRate={m.id === 'live' ? undefined : (r) => rate(m, r)} />}
+                    {m.content ? <Markdown text={m.error ? m.content : stripSuggestions(m.content)} onOpenAsset={setOpenAsset} onAnswerInChat={() => answerInChat(i)} /> : !m.streaming && <span className="text-text-muted">{status ?? 'Thinking…'}</span>}
+                    {m.content && !m.streaming && !m.error && (
+                      <SuggestionCards answer={m.content} discussion={discussion}
+                        onAccept={(s) => discussion && saveDiscussion(accept(discussion, s))} onReject={(s) => discussion && saveDiscussion(reject(discussion, s))} />
+                    )}
+                    {m.content && !m.streaming && !m.error && (
+                      <AnswerActions text={stripSuggestions(m.content)} rating={m.rating} onRate={m.id === 'live' ? undefined : (r) => rate(m, r)}
+                        onDiscuss={() => setDiscussFrom(stripSuggestions(m.content))} />
+                    )}
                   </div>
                 </div>
               )
@@ -253,6 +317,10 @@ function Chat() {
           </div>
         </div>
         <form className="border-t border-border p-3" onSubmit={(e) => { e.preventDefault(); submit(); }}>
+          {discussion && (
+            <DiscussionBar discussion={discussion} busy={sending} onApproach={changeApproach} onOpen={() => setShowVersions(true)}
+              onCorrect={() => setCorrecting(true)} onEnd={endDiscussion} />
+          )}
           {(docs.length > 0 || reading || attachError) && (
             <div className="mx-auto mb-2 flex max-w-3xl flex-wrap gap-2" data-testid="attached-documents">
               {docs.map((d, i) => <DocumentChip key={`${d.name}-${i}`} doc={d} onRemove={() => setDocs((xs) => xs.filter((_, j) => j !== i))} />)}
@@ -273,6 +341,8 @@ function Chat() {
           </div>
           <div className="mx-auto mt-2 flex max-w-3xl gap-2 text-xs">
             <button type="button" onClick={() => setWeb(!web)} className={`rounded-full border px-3 py-1 ${web ? 'border-accent bg-accent/10 text-text-primary' : 'border-border text-text-muted'}`}><Globe size={14} aria-hidden className="mr-1 inline -mt-0.5" />Web</button>
+            <button type="button" onClick={() => setDiscussFrom('')} title="Paste or import your own text and talk it through with ARO"
+              className="rounded-full border border-border px-3 py-1 text-text-muted hover:text-text-primary"><MessagesSquare size={14} aria-hidden className="mr-1 inline -mt-0.5" />Discuss a text</button>
             <button type="button" onClick={() => setVerify(!verify)} className={`rounded-full border px-3 py-1 ${verify ? 'border-accent bg-accent/10 text-text-primary' : 'border-border text-text-muted'}`}><ShieldCheck size={14} aria-hidden className="mr-1 inline -mt-0.5" />Verify</button>
             <select
               aria-label="How ARO answers"
@@ -288,6 +358,11 @@ function Chat() {
         </form>
       </section>
       {openAsset && <AssetDialog assetId={openAsset} onClose={() => setOpenAsset(null)} />}
+      {discussFrom !== null && <DiscussDialog initialText={discussFrom} onStart={startDiscuss} onClose={() => setDiscussFrom(null)} />}
+      {showVersions && discussion && (
+        <VersionsDialog discussion={discussion} onClose={() => setShowVersions(false)} onRestore={(i) => saveDiscussion(restore(discussion, discussion.versions[i]!))} />
+      )}
+      {correcting && <CorrectDialog onSend={correctReading} onClose={() => setCorrecting(false)} />}
     </div>
   );
 }

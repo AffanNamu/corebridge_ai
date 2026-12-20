@@ -1,7 +1,8 @@
 # ARO Discuss: talking through the user's own text
 
-**Status: proposal, not built.** Nothing in this document is live yet. It describes how to add the feature to the
-existing chat without a second AI system.
+**Status: built (steps 1 to 4 of section 8), not yet evaluated.** The backend is deployed in `ai-router`, and the app and
+web chat have it. The quality evaluation in section 7 has not been run, so nothing here claims ARO is good at debate
+yet. Section 9 lists what was built and where it differs from the plan below.
 
 The idea: the user brings a thought, an argument, a message or a draft. ARO helps them understand it, question it,
 defend it and say it better, while the words stay theirs.
@@ -170,3 +171,52 @@ The set includes texts in several languages and cultures, because ARO is for a g
 4. Web parity.
 5. Evaluation run on ARO 1.5 and one hosted model. Results published in this document before anything is called
    "good at debate".
+
+## 9. What was built
+
+**Backend** (deployed):
+- `supabase/functions/_shared/discuss.ts` holds everything in one place, instead of `chat_modes.ts`:
+  - the seven approaches and the shared rules;
+  - `parseDiscussion`, which caps the text at 60,000 characters and the reading notes at 6;
+  - for long texts, an outline plus the passages that best match the question;
+  - `discussionBlock`, which pins the text in the system message;
+  - `parseSuggestions`, which keeps only edits whose original words are in the text word for word.
+- `ai-router/handler.ts`:
+  - takes `discussion` and pins it in the system message, which context fitting and summaries never trim;
+  - while a discussion is open, ignores the chat mode, the answer cache and the orchestrator;
+  - for Verify, runs the existing claim checker (`verifyAnswer`) on the user's text before answering, and gives the
+    verdicts to the model;
+  - after a Develop answer, sends a `suggestions` frame with the validated edits.
+- Tests: `supabase/functions/tests/discuss_test.ts`. The full Deno suite passes (722 tests).
+
+**App** (`apps/mobile`):
+- `domain/entities/discussion.dart` keeps the versions:
+  - the original is always kept as version 1, up to 8 versions in all;
+  - accepting an edit makes a new version marked "edited by you";
+  - going back to an earlier version adds it again as the newest, so nothing is deleted.
+- The discussion is saved on the conversation in Firestore, under `discussion`.
+- Ways to start a discussion:
+  - "Discuss a text" in the composer's attach menu;
+  - "Discuss this" on an answer, as a button or in the long-press menu;
+  - "Discuss in chat" in the Artifacts menu.
+- Library does not have a Discuss entry yet.
+- Pinned card above the composer, with Correct and End buttons and one-tap approach chips.
+- Suggestion cards with Accept and Reject. A versions sheet compares each version with the one before it; a changed
+  phrase is shown removed, then new.
+- Tests: `test/discuss_test.dart`, with screenshots in light and dark. The full Flutter suite passes.
+
+**Web** (`apps/web`):
+- `src/lib/discuss.ts` applies the same rules and saves in the same Firestore layout as the app. Suggestion keys
+  match, so an edit decided on one shows as decided on the other.
+- `src/components/Discuss.tsx` and the chat page provide:
+  - a Discuss dialog, opened from "Discuss a text" under the composer or "Discuss this" on an answer;
+  - the pinned bar with approach chips;
+  - suggestion cards;
+  - the versions dialog;
+  - "Correct how ARO read it".
+
+**Not done yet:**
+- The quality evaluation (section 7, about 60 texts per model). It needs paid model runs, so it waits for approval of
+  the cost.
+- A Library entry for Discuss.
+

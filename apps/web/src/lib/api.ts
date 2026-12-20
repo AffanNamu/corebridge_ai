@@ -91,6 +91,8 @@ export async function* streamChat(params: {
   verify?: boolean;
   /** Chat mode: how ARO answers. */
   mode?: ChatMode;
+  /** ARO Discuss: the user's text pinned for this turn (lib/discuss.ts toRequest). */
+  discussion?: Record<string, unknown>;
   signal?: AbortSignal;
 }): AsyncGenerator<ChatEvent> {
   const res = await fetch(`${functionsUrl()}/ai-router`, {
@@ -104,6 +106,7 @@ export async function* streamChat(params: {
       ...(params.webSearch ? { webSearch: true } : {}),
       ...(params.verify ? { verify: true } : {}),
       ...(params.mode ? { mode: params.mode } : {}),
+      ...(params.discussion ? { discussion: params.discussion } : {}),
     }),
   });
   if (!res.ok || !res.body) {

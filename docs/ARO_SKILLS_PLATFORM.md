@@ -597,7 +597,7 @@ Each stage ships on its own, with tests. Stages that cost money are approved fir
 
 | # | Stage | Builds | Costs money? |
 |---|---|---|---|
-| 1 | **ARO Discuss** (docs/ARO_DISCUSS.md) | Modes, pinned text, suggestions and versions | No |
+| 1 | **ARO Discuss** (docs/ARO_DISCUSS.md), **built** | Modes, pinned text, suggestions and versions | No |
 | 2 | **Registry and one executor** | Manifest, `_shared/registry/`, `runTool`, metering hook. aro-agent and aro-studio moved onto it with **no behaviour change** (existing suites must pass). Skills available in Workspace and chat. | No |
 | 3 | **BYO API on the server** | `aro_provider_keys`, sealed keys, custom OpenAI-compatible endpoints, capability profiles, one-time move off Firestore, JSON-protocol mode | No |
 | 4 | **Metering and efficiency** | `aro_resource_events`, plan budgets, page, search and document caches, file-read dedupe, task notes. **Baseline measured first.** | No (bench runs use free or existing budget) |

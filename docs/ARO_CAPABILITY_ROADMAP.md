@@ -118,7 +118,7 @@ Each step ships on its own and is tested. Anything that costs money is approved 
 
 Two proposals cover the next layer. Each starts with an audit of what exists and ends with decisions for you:
 
-- [ARO_DISCUSS.md](ARO_DISCUSS.md): **ARO Discuss.** The user brings their own text, and ARO discusses, challenges,
+- [ARO_DISCUSS.md](ARO_DISCUSS.md): **ARO Discuss (built; quality evaluation not run yet).** The user brings their own text, and ARO discusses, challenges,
   debates, analyses, develops, interprets or verifies it. The user's words stay theirs: suggestions are accepted one by
   one, and the original is kept. It is built inside the existing chat.
 - [ARO_SKILLS_PLATFORM.md](ARO_SKILLS_PLATFORM.md): **ARO Skills Platform.** It covers:

@@ -1,11 +1,15 @@
 'use client';
 
-import { Check, Copy, ThumbsDown, ThumbsUp } from 'lucide-react';
+import { Check, Copy, MessagesSquare, ThumbsDown, ThumbsUp } from 'lucide-react';
 import { useState } from 'react';
 import { ReadAloud } from './ReadAloud';
 
 /** Under one of ARO's answers: copy, read aloud and 👍 / 👎 (tap the same one again to clear it). */
-export function AnswerActions({ text, rating, onRate }: { text: string; rating?: number | null; onRate?: (rating: number | null) => void }) {
+export function AnswerActions({ text, rating, onRate, onDiscuss }: {
+  text: string; rating?: number | null; onRate?: (rating: number | null) => void;
+  /** "Discuss this": talk through this answer's text with ARO (docs/ARO_DISCUSS.md). */
+  onDiscuss?: () => void;
+}) {
   const [copied, setCopied] = useState(false);
   const copy = async () => {
     try {
@@ -22,6 +26,11 @@ export function AnswerActions({ text, rating, onRate }: { text: string; rating?:
         {copied ? <Check size={15} aria-hidden /> : <Copy size={15} aria-hidden />}
       </button>
       <ReadAloud text={text} />
+      {onDiscuss && (
+        <button type="button" className={`${btn} ${tone(false)}`} onClick={onDiscuss} aria-label="Discuss this" title="Discuss this">
+          <MessagesSquare size={15} aria-hidden />
+        </button>
+      )}
       {onRate && (
         <>
           <button type="button" className={`${btn} ${tone(rating === 1)}`} aria-pressed={rating === 1} aria-label="Good answer" title="Good answer"
