@@ -38,7 +38,7 @@ const firebaseTarget = {
   bucket: { type: 'string', maxLength: 222, description: 'Storage bucket, e.g. my-app.appspot.com or my-app.firebasestorage.app.' },
 };
 
-const SUPABASE_TOOLS: ToolDefinition[] = [
+export const SUPABASE_TOOLS: ToolDefinition[] = [
   {
     name: 'supabase_projects',
     description: "Lists the user's connected Supabase projects (reference, name, region, status).",
@@ -87,7 +87,7 @@ const SUPABASE_TOOLS: ToolDefinition[] = [
   },
 ];
 
-const FIREBASE_TOOLS: ToolDefinition[] = [
+export const FIREBASE_TOOLS: ToolDefinition[] = [
   {
     name: 'firebase_rules',
     description: 'Reads the live security rules of a Firebase project. With service (firestore or storage) it returns that rules file and its ' +

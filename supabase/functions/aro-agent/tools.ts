@@ -27,6 +27,7 @@ import {
 } from '../_shared/sandbox.ts';
 import { ASK_TOOL, PLAN_TOOL, planFromArgs } from './plan.ts';
 import { SKILLS, skillByName } from '../_shared/skills/index.ts';
+import { runTool, type ToolMeterEvent } from '../_shared/registry/executor.ts';
 import { type AgentState, type FileBase, type KeepJob, MAX_ENV_TOOLS, MAX_FILE_BASES, MAX_KEEP_JOBS } from './state.ts';
 import {
   applyPatch, editableText, fromLogical, gitDiff, lineCounts, merge3, PatchError, revertHunk, scopeProblem, splitLines, toLogical,
@@ -542,6 +543,8 @@ export interface WebPlan {
 const shellQuote = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
 
 export class ToolRunner {
+  /** Receives one event per tool call that ran (registry executor); unset, nothing is recorded. */
+  meter?: (event: ToolMeterEvent) => void;
   private tree: TreeEntry[] | null = null;
   private treeTruncated = false;
   private sandboxRuns = 0;
@@ -654,19 +657,23 @@ export class ToolRunner {
   async run(call: ToolCall): Promise<ToolResult> {
     const invalid = this.check(call);
     if (invalid) return invalid;
-    for (let attempt = 1; ; attempt++) {
-      try {
-        return { id: call.id, name: call.name, content: await this.dispatch(call) };
-      } catch (err) {
-        const transient = err instanceof ProviderError ? err.transient : false;
-        if (transient && READ_ONLY.has(call.name) && attempt < MAX_TOOL_RETRIES) {
-          await new Promise((r) => setTimeout(r, 250 * 2 ** attempt));
-          continue;
+    const mcpTool = isMcpToolName(call.name) ? this.mcp?.get(call.name) : undefined;
+    // Every call goes through the one executor (docs/ARO_SKILLS_PLATFORM.md section 3.4).
+    return await runTool({ surface: 'code', meter: this.meter, connected: mcpTool ? { cls: mcpTool.cls } : undefined }, call, async () => {
+      for (let attempt = 1; ; attempt++) {
+        try {
+          return { id: call.id, name: call.name, content: await this.dispatch(call) };
+        } catch (err) {
+          const transient = err instanceof ProviderError ? err.transient : false;
+          if (transient && READ_ONLY.has(call.name) && attempt < MAX_TOOL_RETRIES) {
+            await new Promise((r) => setTimeout(r, 250 * 2 ** attempt));
+            continue;
+          }
+          const message = err instanceof Error ? err.message : String(err);
+          return { id: call.id, name: call.name, content: message, isError: true };
         }
-        const message = err instanceof Error ? err.message : String(err);
-        return { id: call.id, name: call.name, content: message, isError: true };
       }
-    }
+    });
   }
 
   /** Schema check only: an error result for an invalid call, or null when it may run. */

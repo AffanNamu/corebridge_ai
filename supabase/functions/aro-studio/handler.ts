@@ -56,6 +56,7 @@ import {
   startBuild,
 } from './cloud_blender.ts';
 import { createWorkspace, MAX_TRUSTED, parseWorkspace, type WorkspaceState } from './state.ts';
+import { runTool, type ToolMeterEvent } from '../_shared/registry/executor.ts';
 import { FollowThrough, PROGRESS_NOTES_RULE, SilenceCounter, withNudge } from '../_shared/progress_notes.ts';
 import { SPOKEN_INPUT_RULE } from '../_shared/spoken.ts';
 import { checkConnection, CONNECT_PROMPT_LINE, CONNECT_TOOL } from '../_shared/integrations/connect_check.ts';
@@ -256,6 +257,8 @@ export interface StudioRun {
   cloud?: CloudContext;
   /** The model reads images, so pictures from tools are attached to their results for it to check its work. */
   vision?: boolean;
+  /** Receives one event per tool call that ran (registry executor). */
+  meter?: (event: ToolMeterEvent) => void;
 }
 
 /** Pictures from one tool call that the model gets (base64 characters each); bigger ones are shown to the user only. */
@@ -331,6 +334,7 @@ async function runStudioInner(
   const execute = async (call: ToolCall): Promise<ToolResult> => {
     const tool = find(call.name);
     send({ type: 'tool', id: call.id, name: call.name, server: tool?.server ?? null, input: clip(argsPreview(call.args, 600).join('\n'), 600) });
+    const result = await runTool({ surface: 'studio', meter: run.meter, connected: tool ? { cls: tool.cls } : undefined }, call, async () => {
     let result: ToolResult;
     try {
       if (run.cloud && [CLOUD_BLENDER_TOOL.name, CLOUD_ANIMATION_TOOL.name, CLOUD_BLENDER_RESULT_TOOL.name].includes(call.name)) {
@@ -376,6 +380,8 @@ async function runStudioInner(
         : err instanceof McpError ? err.message : `The tool failed: ${err instanceof Error ? err.message : String(err)}`;
       result = { id: call.id, name: call.name, content: message, isError: !(err instanceof BridgeStillRunning) };
     }
+    return result;
+    });
     send({ type: 'tool_result', id: call.id, name: call.name, ok: !result.isError, output: clip(result.content) });
     return result;
   };

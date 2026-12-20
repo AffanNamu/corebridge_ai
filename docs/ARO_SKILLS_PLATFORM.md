@@ -1,7 +1,8 @@
 # ARO Skills Platform: shared skills, any model, many workers, live actions
 
-**Status: proposal, not built.** This document answers four engineering notes together, because they need the same
-foundation:
+**Status: stage 1 (ARO Discuss) and most of stage 2 (registry and one executor) are built; the rest is a proposal.**
+See section 11 for what each stage has. This document answers four engineering notes together, because they need the
+same foundation:
 
 1. Universal Skills Engine, model-independent execution and multi-agent orchestration
 2. Token optimisation, execution efficiency and credits
@@ -598,7 +599,7 @@ Each stage ships on its own, with tests. Stages that cost money are approved fir
 | # | Stage | Builds | Costs money? |
 |---|---|---|---|
 | 1 | **ARO Discuss** (docs/ARO_DISCUSS.md), **built** | Modes, pinned text, suggestions and versions | No |
-| 2 | **Registry and one executor** | Manifest, `_shared/registry/`, `runTool`, metering hook. aro-agent and aro-studio moved onto it with **no behaviour change** (existing suites must pass). Skills available in Workspace and chat. | No |
+| 2 | **Registry and one executor**, **built except skills in Workspace and chat** | Manifest, `_shared/registry/`, `runTool`, metering hook. aro-agent and aro-studio moved onto it with **no behaviour change** (existing suites must pass). Skills available in Workspace and chat. | No |
 | 3 | **BYO API on the server** | `aro_provider_keys`, sealed keys, custom OpenAI-compatible endpoints, capability profiles, one-time move off Firestore, JSON-protocol mode | No |
 | 4 | **Metering and efficiency** | `aro_resource_events`, plan budgets, page, search and document caches, file-read dedupe, task notes. **Baseline measured first.** | No (bench runs use free or existing budget) |
 | 5 | **Fan-out** | Planner, `agent.worker`, `plan.merge`, concurrency caps, partial results. First workload: research 100 books (test A). | Model tokens for the test runs |
@@ -611,6 +612,46 @@ Each stage ships on its own, with tests. Stages that cost money are approved fir
 
 The order puts the parts everything else depends on first (registry, keys, metering), and the parts with the most risk
 (acting on real websites, installing third-party skills) last.
+
+### What stage 2 built
+
+- **`_shared/registry/manifest.ts`:** the manifest from section 3.2, covering name, title, one-line description, kind,
+  category, the strictest operation class, environment, surfaces, status, source and version.
+- **`_shared/registry/builtin.ts`:** an entry for each of the following:
+  - every tool ARO Code and Workspace define (repository, sandbox, web, planning, service connections, cloud
+    Blender);
+  - every background job engine;
+  - every method skill (SKILL.md).
+
+  Engines whose live run is still waiting are `preview`: `3d.from_image`, `image.generate`, `video.blender` and the
+  clips engines. Only `live` entries are offered as available.
+- **`_shared/registry/index.ts`:**
+  - `manifestForTool`: a connected tool (MCP server, API, the user's computer) always gets its own entry, built from
+    the class ARO Connect gave it, even when it shares a name with a built-in tool;
+  - `catalogueLines(surface)`: one short line per available entry.
+- **`_shared/registry/executor.ts`, `runTool(ctx, call, run)`:**
+  - refuses a tool that is switched off, or that is not for this surface (for example a Workspace tool called from
+    ARO Code);
+  - turns a thrown error into a result the model can read;
+  - can cap the result's size;
+  - sends one meter event per call that ran: tool, class, environment, ok, time and size.
+
+  Approvals, schema checks and the ARO Connect firewall stay where they were.
+- **Callers:** `ToolRunner.run` in aro-agent and `execute` in aro-studio call `runTool`. Tool names and behaviour are
+  unchanged, and the full Deno suite passes. The `meter` hook is not connected to storage yet; stage 4
+  (`aro_resource_events`) connects it.
+- **Tests:** `supabase/functions/tests/registry_test.ts` checks:
+  - every tool the agents define has a live entry for its surface;
+  - every entry in the table has a tool behind it;
+  - every engine and method skill is listed;
+  - the operation classes are right;
+  - catalogue lines are short;
+  - the executor behaves as described;
+  - ARO Code calls are metered, and calls that fail the schema check are not.
+
+**Not done yet in stage 2:** method skills in Workspace and a tool loop in chat (section 3.5). Both change what those
+surfaces do, so they come with the work that needs them, not as part of this no-change refactor.
+
 
 ---
 
