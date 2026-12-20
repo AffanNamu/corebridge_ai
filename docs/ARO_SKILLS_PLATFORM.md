@@ -767,6 +767,10 @@ applying:
   - the request's `usage` event now has `resources`: calls, failed calls, seconds, characters returned, capped results,
     and totals by kind;
   - the `usage` action of `ai-router` returns `resources`: the user's totals by kind and their ten most-used tools.
+  - the app's **Usage & Stats** screen and the web **Usage** page show them in a "Tools ARO used for you" card: calls,
+    failed calls, each kind used (seconds shown as time) and the five most-used tools
+    (`apps/mobile/lib/presentation/widgets/tool_use_card.dart`, `apps/web/src/app/usage/page.tsx`; test
+    `apps/mobile/test/tool_use_card_test.dart`).
 - **Tests:** `supabase/functions/tests/metering_test.ts` checks:
   - the units;
   - the summary, the cap, writing once, and that a failed write does not throw;
@@ -776,7 +780,6 @@ applying:
 **Not done yet in stage 4:**
 
 - **Charging.** Nothing is priced or charged from these rows yet (section 8.2).
-- **App and web screens** that show the totals.
 - **Background job engines** do not report usage yet.
 - **The baseline (section 7.2).** It needs bench runs on paid models, so it waits for approval and a price.
 - **The efficiency changes in section 7.1** (caches, "already read", task notes, budgets). They come after the baseline,

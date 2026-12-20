@@ -5,6 +5,7 @@ import 'package:intl/intl.dart';
 import '../../core/di/providers.dart';
 import '../../core/theme/app_theme.dart';
 import '../widgets/geo_mesh_background.dart';
+import '../widgets/tool_use_card.dart';
 
 /// "Usage & Stats": what you used today and this month (requests, credits, tokens),
 /// where (chat, ARO Code, background jobs), day by day, per model, and your credit history.
@@ -71,6 +72,7 @@ class _UsageStatsScreenState extends ConsumerState<UsageStatsScreen> {
                     '${_int(_map(usage['jobs'])['completed'])} finished · ${_int(_map(usage['jobs'])['credits'])} credits',
                     style: TextStyle(color: AppColors.textSecondary),
                   )),
+                  if (usage['resources'] is Map) _section('Tools ARO used for you', ToolUseCard(resources: _map(usage['resources']))),
                   _section('Credits', _credits(usage)),
                   const SizedBox(height: 8),
                   Text('Days are counted in UTC, the same days your plan\'s daily limits use.',

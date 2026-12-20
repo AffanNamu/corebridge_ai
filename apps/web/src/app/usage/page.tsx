@@ -14,9 +14,56 @@ type Usage = {
   jobs: { completed: number; credits: number };
   ledger: { delta: number; reason: string; model_id: string | null; at: string }[];
 };
+/** What ARO's tools did (stage 4 metering): ai-router "usage" → resources. */
+type Resources = {
+  days: number; calls: number; failed: number; by_kind: Record<string, number>;
+  top_tools: { tool: string; calls: number; seconds: number }[];
+};
 type Overview = { plan?: { name: string }; models?: { id: string; name: string; included: boolean; daily_limit: number | null; used_today: number }[] };
 
 const compact = (n: number) => (n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${(n / 1e3).toFixed(1)}k` : String(n));
+
+const KINDS: [string, string][] = [
+  ['search_request', 'Web searches'], ['web_fetch', 'Pages read'], ['sandbox_seconds', 'Sandbox time'],
+  ['browser_seconds', 'Browser time'], ['gpu_seconds', 'GPU time'], ['service_call', 'Calls to connected services'],
+  ['bridge_call', 'Calls to your computer'], ['tool_call', 'Other tool calls'],
+];
+const duration = (seconds: number) => {
+  const s = Math.round(seconds);
+  return s < 60 ? `${s}s` : s < 3600 ? `${Math.floor(s / 60)}m ${s % 60}s` : `${Math.floor(s / 3600)}h ${Math.floor((s % 3600) / 60)}m`;
+};
+const toolName = (t: string) => {
+  const w = t.replace(/[_.]+/g, ' ').trim();
+  return w ? w.charAt(0).toUpperCase() + w.slice(1) : 'Tool';
+};
+
+function ToolUse({ r }: { r: Resources }) {
+  if (!r.calls) return <p className="text-sm text-text-muted">No tools used yet. When ARO searches the web, reads pages or works in ARO Code, it shows here.</p>;
+  const rows = KINDS.filter(([k]) => (r.by_kind?.[k] ?? 0) > 0)
+    .map(([k, label]) => {
+      const q = r.by_kind[k] ?? 0;
+      return [label, k.endsWith('_seconds') ? duration(q) : String(Math.round(q))];
+    });
+  return (
+    <div className="text-sm">
+      <div className="font-semibold">{r.calls} tool calls{r.failed ? ` · ${r.failed} failed` : ''}</div>
+      <dl className="mt-2 space-y-1">
+        {rows.map(([k, v]) => <div key={k} className="flex justify-between"><dt className="text-text-secondary">{k}</dt><dd>{v}</dd></div>)}
+      </dl>
+      {r.top_tools?.length > 0 && (
+        <>
+          <div className="mt-3 text-xs text-text-muted">Most used</div>
+          <dl className="mt-1 space-y-1">
+            {r.top_tools.slice(0, 5).map((t) => (
+              <div key={t.tool} className="flex justify-between"><dt className="text-text-secondary">{toolName(t.tool)}</dt><dd>{t.calls} · {duration(t.seconds)}</dd></div>
+            ))}
+          </dl>
+        </>
+      )}
+      <p className="mt-2 text-xs text-text-muted">Counted from the last {r.days || 30} days. Tool use itself isn&apos;t charged.</p>
+    </div>
+  );
+}
 
 function PeriodCard({ title, p }: { title: string; p: Period }) {
   const rows: [string, string][] = [
@@ -39,6 +86,7 @@ function PeriodCard({ title, p }: { title: string; p: Period }) {
 
 export default function UsagePage() {
   const [usage, setUsage] = useState<Usage | null>(null);
+  const [resources, setResources] = useState<Resources | null>(null);
   const [overview, setOverview] = useState<Overview>({});
   const [error, setError] = useState('');
 
@@ -46,10 +94,11 @@ export default function UsagePage() {
     setError('');
     try {
       const [u, o] = await Promise.all([
-        callFn<{ usage: Usage }>('ai-router', 'usage', { days: 30 }),
+        callFn<{ usage: Usage; resources?: Resources | null }>('ai-router', 'usage', { days: 30 }),
         callFn<Overview>('ai-router', 'overview').catch(() => ({})),
       ]);
       setUsage(u.usage);
+      setResources(u.resources ?? null);
       setOverview(o);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
@@ -107,6 +156,12 @@ export default function UsagePage() {
                 ))}
                 <div className="mt-2 text-sm text-text-secondary">Background jobs: {usage.jobs.completed} finished · {usage.jobs.credits} credits</div>
               </div>
+              {resources && (
+                <div className="rounded-2xl border border-border bg-surface p-4">
+                  <div className="mb-2 font-semibold">Tools ARO used for you</div>
+                  <ToolUse r={resources} />
+                </div>
+              )}
               <div className="rounded-2xl border border-border bg-surface p-4">
                 <div className="mb-2 font-semibold">Credits: {usage.credits}</div>
                 {usage.ledger.length === 0 && <p className="text-text-muted">No credit changes yet.</p>}
