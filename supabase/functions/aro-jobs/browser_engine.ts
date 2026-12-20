@@ -26,6 +26,7 @@
 // user's own computer.
 
 import { BridgeCallExpired, BridgeRegistry, BridgeStillRunning } from '../_shared/bridge.ts';
+import { ARO_SITES, loadSiteRules, type SiteEntry, siteRuleFor } from '../_shared/browser/sites.ts';
 import { McpError } from '../_shared/mcp.ts';
 import { chatWithTools, type ToolDefinition } from '../_shared/llm/tool_chat.ts';
 import {
@@ -355,8 +356,13 @@ function waitOpts(ctx: JobContext, maxMs = CALL_WAIT_MS) {
 
 // ------------------------------------------------------------------ steps
 
-async function start(s: TaskCheckpoint, job: JobInput): Promise<StepResult> {
+async function start(s: TaskCheckpoint, job: JobInput, sites: SiteEntry[]): Promise<StepResult> {
   const url = str(job.input.start_url, 2000);
+  const host = hostOf(url);
+  const rule = host ? siteRuleFor(sites, host) : undefined;
+  if (host && rule?.rule === 'block') {
+    return { kind: 'fail', message: `${host} is blocked on ${rule.by === 'you' ? 'your site list' : "ARO's site list"}, so ARO doesn't use it.${rule.reason ? ` ${rule.reason}` : ''}` };
+  }
   s.n += 1;
   s.pending = { key: `${job.id}:${s.n}`, tool: 'browser_navigate', args: { url }, what: describe('browser_navigate', { url }), level: 'prepare', phase: 'ready' };
   return next(s, 'act', `Opening ${hostOf(url)}`);
@@ -530,7 +536,7 @@ function prompt(s: TaskCheckpoint, job: JobInput): string {
   ].filter(Boolean).join('\n');
 }
 
-async function think(s: TaskCheckpoint, job: JobInput, ctx: JobContext): Promise<StepResult> {
+async function think(s: TaskCheckpoint, job: JobInput, ctx: JobContext, sites: SiteEntry[]): Promise<StepResult> {
   if (s.n >= MAX_ACTIONS || s.thinks >= MAX_THINKS) {
     s.summary = s.where === 'cloud'
       ? `ARO stopped after ${s.n} steps without finishing.`
@@ -559,7 +565,7 @@ async function think(s: TaskCheckpoint, job: JobInput, ctx: JobContext): Promise
     s.notes.push(`[ARO: ${call.name} is not an action you can use here.]`);
     return next(s, 'think', 'Choosing the next step');
   }
-  const verdict = classifyBrowserCall(s.browser, call.name, call.args);
+  const verdict = classifyBrowserCall(s.browser, call.name, call.args, sites);
   const what = describe(call.name, call.args, true);
   if (verdict.level === 'blocked') {
     addLog(s, { tool: call.name, what, result: 'refused', note: clip(verdict.reason, 200) });
@@ -643,11 +649,13 @@ function verify(s: TaskCheckpoint, job: JobInput): StepResult {
 
 async function stepOf(s: TaskCheckpoint, job: JobInput, ctx: JobContext): Promise<StepResult> {
   if (s.reply) return resume(s);
+  // ARO's site list and the user's: read fresh at every step, so a rule changed mid-task applies at once.
+  const sites = job.step === 'start' || job.step === 'think' ? (ctx.db ? await loadSiteRules(ctx.db, job.userId) : ARO_SITES) : ARO_SITES;
   switch (job.step) {
-    case 'start': return await start(s, job);
+    case 'start': return await start(s, job, sites);
     case 'act': return await act(s, job, ctx);
     case 'look': return await look(s, job, ctx);
-    case 'think': return await think(s, job, ctx);
+    case 'think': return await think(s, job, ctx, sites);
     case 'resume': return resume(s);
     default: return { kind: 'fail', message: `Unknown step ${job.step}.` };
   }

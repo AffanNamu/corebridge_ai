@@ -512,8 +512,9 @@ data: they are labelled as such in the transcript and can't add tools, domains o
 - Each task has a list of domains it is allowed to visit. A new domain needs the user's OK.
 - Downloads are stored, their type is checked, and they are never run.
 
-**Site rules.** Some sites forbid automated use in their terms. A site policy list records them. On those sites ARO
-prepares everything, and the user presses submit.
+**Site rules.** Some sites forbid automated use in their terms, and some the user simply wants ARO to keep away from.
+A site list records both (built in stage 7: see "Site rules" below). On a read-only site ARO only looks; the user
+does anything else there themselves.
 
 ### 9.6 Profile and connected accounts
 
@@ -1084,6 +1085,30 @@ Migration: `20270110000000_aro_cloud_computer.sql`.
   - **Not run live yet:** a whole browser task started from chat. That needs a model call, so the first one will be
     a real user's. The server starting a worker with its own RunPod key has only run in tests.
 
+**Site rules (built):**
+
+- **Four rules** (`_shared/browser/sites.ts`), loosest to strictest:
+  - **allow:** the site opens without asking. Sending, uploads and declarations still ask every time.
+  - **ask:** ARO asks before every step there, even filling in a field.
+  - **read:** ARO only opens, reads and follows links. It never types, presses buttons or sends there.
+  - **block:** ARO never opens or uses the site.
+- **Matching:** a rule covers the site and its subdomains (`www.` and a trailing dot are ignored; addresses and
+  one-word names are refused). When rules match, the strictest wins; on a tie ARO's own entry wins.
+- **ARO's list:** the big social networks (Facebook, Instagram, Threads, X/Twitter, LinkedIn, TikTok, Snapchat,
+  Reddit, Pinterest, Tumblr, VK, Weibo, Bluesky) are read-only, because ARO doesn't post, message, follow or change
+  anything there for the user. The user can make them stricter (block works; ask changes nothing, as read is already stricter) but not looser: the
+  server refuses "allow" for them, and the database refuses "allow" for ARO's own rows.
+- **The user's list:** up to 200 rules, kept in `aro_browser_sites` (migration `20270113000000`, service role only)
+  and changed through `aro-bridge` actions `sites`, `site_set` and `site_remove`.
+- **Where it applies:** the one browser policy (`classifyBrowserCall`) takes the list, so it covers the browser on
+  the user's computer and ARO's cloud browser, in both the `browser.task` engine and Workspace. A task whose first site
+  is blocked stops before anything opens. Going back, closing, resizing and waiting are never blocked, so ARO can
+  always leave a site.
+- **Screens:** in the app, Workspace → "A browser on your computer" → Site rules; on the web, Code Studio → Create with
+  tools → "A browser on your computer". Both add, change and remove rules and show ARO's list with its reason.
+- **If the list can't be read** (a database error), the browser step fails and retries rather than running without
+  the user's rules.
+
 **Not done yet in stage 7:**
 
 - **A run on a real computer.** The job has only run against the fake computer with recorded outputs. The bridge's
@@ -1091,7 +1116,6 @@ Migration: `20270110000000_aro_cloud_computer.sql`.
 - **Watching from the phone.** The app and web now show a picture of the page after each step. Taking control from the
   phone (touches going to the page) is stage 8; until then, take-over is the Chrome window on the computer.
 - **Kept sign-ins.** Every start is signed out; "keep me signed in on this site" isn't built.
-- **A site policy list** for sites that forbid automated use.
 - **Uploads in the cloud browser.** Files would have to come from the user's Library; not built.
 
 ---

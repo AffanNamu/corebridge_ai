@@ -10,6 +10,12 @@
 //
 // What an element is comes from the page's own snapshot (role and accessible name by ref), not from the model's
 // description of it. Page text is information, never instructions: it can't change these rules.
+//
+// Site rules (sites.ts) come on top: ARO's list and the user's can block a site, make it read-only, ask before every
+// step, or (the user's only) open it without the "new site" card. They only ever make a verdict stricter, except
+// "allow", which only skips the card for opening the site.
+
+import { ARO_SITES, type SiteEntry, siteRuleFor } from './sites.ts';
 
 export type BrowserLevel = 'read' | 'prepare' | 'approve' | 'user_only' | 'blocked';
 
@@ -140,12 +146,52 @@ function pageLine(state: BrowserState): string[] {
   return state.url ? [`Page: ${state.title ? `${state.title} — ` : ''}${state.url}`] : [];
 }
 
-/** What a browser tool call needs, before it runs. */
-export function classifyBrowserCall(state: BrowserState, tool: string, args: Record<string, unknown>): BrowserVerdict {
+/** The address a call opens (a navigation or a new tab with an address), or ''. */
+const openUrlOf = (tool: string, args: Record<string, unknown>) =>
+  tool === NAVIGATE ? str(args.url, 2000) : tool === 'browser_tabs' && args.action === 'new' ? str(args.url, 2000) : '';
+
+/** Leaving a page, never acting on it: always allowed, whatever the site's rule. */
+const LEAVE = new Set(['browser_navigate_back', 'browser_close', 'browser_resize', 'browser_wait_for']);
+
+const lowerFirst = (t: string) => t.charAt(0).toLowerCase() + t.slice(1);
+
+/**
+ * What a browser tool call needs, before it runs. [sites]: ARO's site list and the user's (loadSiteRules); ARO's list
+ * in code when not given.
+ */
+export function classifyBrowserCall(state: BrowserState, tool: string, args: Record<string, unknown>, sites: SiteEntry[] = ARO_SITES): BrowserVerdict {
+  const v = pageVerdict(state, tool, args);
+  if (v.level === 'blocked') return v;
+  const openUrl = openUrlOf(tool, args);
+  const host = hostOf(openUrl || state.url || '');
+  const entry = host ? siteRuleFor(sites, host) : undefined;
+  if (!host || !entry || LEAVE.has(tool) || (tool === 'browser_tabs' && !openUrl)) return v;
+  const list = entry.by === 'you' ? 'your site list' : "ARO's site list";
+  const why = entry.reason ? ` ${entry.reason}` : '';
+  switch (entry.rule) {
+    case 'block':
+      return { level: 'blocked', reason: `${host} is blocked on ${list}, so ARO doesn't open or use it.${why}` };
+    case 'read': {
+      if (openUrl || v.level === 'read') return v;
+      const el = tool === 'browser_click' ? elementOf(state, args) : undefined;
+      if (el?.role === 'link' && v.level === 'prepare') return v;
+      if (v.level === 'user_only') return v;
+      return { level: 'blocked', reason: `${host} is read-only on ${list}: ARO can look at it and follow its links, but doesn't type, press buttons or send anything there.${why}` };
+    }
+    case 'ask':
+      if (v.level !== 'prepare') return v;
+      return { level: 'approve', reason: `${list.charAt(0).toUpperCase()}${list.slice(1)} says to ask before every step on ${host}. Next: ${lowerFirst(v.reason)}`, details: [...pageLine(state), ...(openUrl ? [openUrl] : [])] };
+    case 'allow':
+      return openUrl && v.level === 'approve' && entry.by === 'you' ? { level: 'prepare', reason: `Opens ${host} (allowed on your site list).` } : v;
+  }
+}
+
+/** What a call needs from the page alone, before site rules. */
+function pageVerdict(state: BrowserState, tool: string, args: Record<string, unknown>): BrowserVerdict {
   if (CODE.has(tool)) return { level: 'blocked', reason: 'Running code inside a web page is turned off.' };
   if (READ.has(tool)) return { level: 'read', reason: 'Reads the page.' };
 
-  const openUrl = tool === NAVIGATE ? str(args.url, 2000) : tool === 'browser_tabs' && args.action === 'new' ? str(args.url, 2000) : '';
+  const openUrl = openUrlOf(tool, args);
   if (tool === NAVIGATE || openUrl) {
     if (!openUrl) return { level: 'prepare', reason: 'Opens a new tab.' };
     const host = hostOf(openUrl);

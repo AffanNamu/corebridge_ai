@@ -16,6 +16,7 @@ import '../../domain/entities/agent_session.dart';
 import '../../core/network/tool_servers_client.dart';
 import '../../domain/entities/user_api_keys.dart';
 import '../../domain/entities/workspace_session.dart';
+import '../widgets/browser_sites_sheet.dart';
 import '../widgets/connect_card.dart';
 import '../widgets/model_picker_chip.dart';
 import '../widgets/repo_picker.dart';
@@ -127,9 +128,14 @@ class _WorkspaceHomeScreenState extends ConsumerState<WorkspaceHomeScreen> {
             const SizedBox(height: 24),
             const _SectionTitle('Ready-made tools'),
             BlenderSetupCard(ready: hasBlender),
-            const _ToolCard(
+            _ToolCard(
               icon: Icons.language_rounded,
               title: 'A browser on your computer',
+              action: TextButton.icon(
+                icon: const Icon(Icons.shield_outlined, size: 18),
+                label: const Text('Site rules'),
+                onPressed: () => showBrowserSites(context, ref),
+              ),
               body: 'Needs Google Chrome and Node.js. On that computer: node aro-bridge.mjs add browser, then start the bridge. '
                   'A Chrome window opens that you can watch and take over. Files ARO may upload go in the "ARO Browser Files" folder.\n'
                   'ARO asks before opening a new site, sending a form, uploading a file or ticking a declaration, and never sends a form twice. '

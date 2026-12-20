@@ -69,6 +69,27 @@ Future<Map<String, dynamic>> _post(String base, String fn, Map<String, dynamic> 
   }
 }
 
+/// One rule on the browser's site list (aro-bridge `sites`). [rule] is allow, ask, read or block; [byAro] rows come
+/// from ARO's own list and can't be removed, only made stricter.
+class BrowserSite {
+  final String host;
+  final String rule;
+  final bool byAro;
+  final String? reason;
+  const BrowserSite({required this.host, required this.rule, this.byAro = false, this.reason});
+
+  factory BrowserSite.fromMap(Map<String, dynamic> m, {bool byAro = false}) =>
+      BrowserSite(host: m['host'] as String? ?? '', rule: m['rule'] as String? ?? 'ask', byAro: byAro, reason: m['reason'] as String?);
+}
+
+/// The user's site rules plus ARO's list, and how many rules the user may keep.
+class BrowserSiteList {
+  final List<BrowserSite> mine;
+  final List<BrowserSite> aro;
+  final int max;
+  const BrowserSiteList({this.mine = const [], this.aro = const [], this.max = 200});
+}
+
 /// ARO Bridge (connect your computer) and Workspace mode (aro-studio): ARO Code without GitHub.
 class StudioClient {
   final String supabaseFunctionsBaseUrl;
@@ -91,6 +112,21 @@ class StudioClient {
   }
 
   Future<void> removeComputer(String id) => _post(supabaseFunctionsBaseUrl, 'aro-bridge', {'action': 'revoke', 'id': id});
+
+  Future<BrowserSiteList> sites() async {
+    final out = await _post(supabaseFunctionsBaseUrl, 'aro-bridge', {'action': 'sites'});
+    List<BrowserSite> read(Object? v, bool byAro) =>
+        (v as List? ?? const []).whereType<Map>().map((m) => BrowserSite.fromMap(Map<String, dynamic>.from(m), byAro: byAro)).toList();
+    return BrowserSiteList(mine: read(out['mine'], false), aro: read(out['aro'], true), max: (out['max'] as num?)?.toInt() ?? 200);
+  }
+
+  /// Saves a rule; returns the host as the server stored it (lowercase, no www).
+  Future<String> setSite(String host, String rule) async {
+    final out = await _post(supabaseFunctionsBaseUrl, 'aro-bridge', {'action': 'site_set', 'host': host, 'rule': rule});
+    return out['host'] as String? ?? host;
+  }
+
+  Future<void> removeSite(String host) => _post(supabaseFunctionsBaseUrl, 'aro-bridge', {'action': 'site_remove', 'host': host});
 
   /// Streams a Workspace run. Events: status, text, tool, tool_result, image, tools, confirm, error, usage, state, done.
   Stream<AgentEvent> run({

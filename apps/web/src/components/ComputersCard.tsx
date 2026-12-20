@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { SiteRules } from './SiteRules';
 import { type Computer, listComputers, type Pairing, pairStart, removeComputer, serversOf } from '@/lib/bridge';
 
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
@@ -149,6 +150,7 @@ export function ComputersCard() {
           {BROWSER_STEPS.map((s) => <li key={s}>{s}</li>)}
         </ol>
         <p className="mt-2 text-xs text-text-muted">{BROWSER_RULES}</p>
+        <SiteRules />
       </details>
       <details className="mt-3">
         <summary className="cursor-pointer font-semibold">Apps on your computer (preview)</summary>

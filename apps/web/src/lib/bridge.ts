@@ -27,3 +27,24 @@ export function serversOf(c: Computer): string {
   for (const t of c.tools ?? []) counts.set(t.server, (counts.get(t.server) ?? 0) + 1);
   return [...counts].map(([s, n]) => `${s} (${n})`).join(', ');
 }
+
+/** The browser's site rules (aro-bridge `sites`): allow, ask, read or block. ARO's own list can only be made stricter. */
+export type SiteRule = 'allow' | 'ask' | 'read' | 'block';
+export const SITE_RULES: SiteRule[] = ['allow', 'ask', 'read', 'block'];
+export interface SiteList {
+  mine: { host: string; rule: SiteRule }[];
+  aro: { host: string; rule: SiteRule; reason: string | null }[];
+  max: number;
+}
+
+export const listSites = () => callFn<SiteList>('aro-bridge', 'sites');
+export const setSite = (host: string, rule: SiteRule) => callFn<{ ok: boolean; host: string }>('aro-bridge', 'site_set', { host, rule });
+export const removeSite = (host: string) => callFn('aro-bridge', 'site_remove', { host });
+
+export const SITE_RULE_LABEL: Record<SiteRule, string> = { allow: 'Allowed', ask: 'Ask every step', read: 'Read only', block: 'Blocked' };
+export const SITE_RULE_MEANING: Record<SiteRule, string> = {
+  allow: 'Opens without asking. Sending, uploads and declarations still ask every time.',
+  ask: 'Asks you before every step, even filling in a field.',
+  read: 'Only looks and follows links. Never types, presses buttons or sends.',
+  block: 'Never opened or used.',
+};

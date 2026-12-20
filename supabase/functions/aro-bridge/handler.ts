@@ -4,6 +4,9 @@
 //   pair_start            → { code, expires_at, commands: { mac_linux, windows }, script_url }
 //   list                  → { bridges: [{ id, name, online, last_seen, tools }] }
 //   revoke { id }         → { ok }
+//   sites                 → { mine: [{ host, rule }], aro: [{ host, rule, reason }], max }   the browser's site rules
+//   site_set { host, rule } → { ok, host }     rule: allow | ask | read | block
+//   site_remove { host }  → { ok }
 // From the aro-bridge program:
 //   pair { code, name }                     (no sign-in; the code works once) → { token, id }
 //   poll { tools? }       Bearer <token>    → { call: { id, server, tool, args } | null }   waits up to `wait` s
@@ -16,6 +19,7 @@ import { dbFromEnv } from '../_shared/db.ts';
 import type { VerifiedUser } from '../_shared/firebase-auth.ts';
 import { CORS_HEADERS, errorResponse, jsonResponse } from '../_shared/http.ts';
 import { BRIDGE_SCRIPT, BRIDGE_VERSION } from './script.ts';
+import { ARO_SITES, loadSiteRules, MAX_USER_SITES, normalizeHost, SITE_RULES } from '../_shared/browser/sites.ts';
 
 export interface BridgeDeps {
   verify: (req: Request) => Promise<VerifiedUser | null>;
@@ -132,6 +136,31 @@ export async function handleRequest(req: Request, deps: BridgeDeps): Promise<Res
   if (action === 'revoke') {
     if (typeof body.id !== 'string' || !/^[0-9a-f-]{36}$/.test(body.id)) return errorResponse('Invalid id', 400);
     return jsonResponse({ ok: (await db.rpc<boolean>('aro_bridge_revoke', { p_user: user.uid, p_id: body.id })) === true });
+  }
+  if (action === 'sites') {
+    const all = await loadSiteRules(db, user.uid);
+    return jsonResponse({
+      mine: all.filter((e) => e.by === 'you').map(({ host, rule }) => ({ host, rule })),
+      aro: all.filter((e) => e.by === 'aro').map(({ host, rule, reason }) => ({ host, rule, reason: reason ?? null })),
+      max: MAX_USER_SITES,
+    });
+  }
+  if (action === 'site_set') {
+    const host = normalizeHost(body.host);
+    if (!host) return errorResponse('Type a website address, like example.com.', 400);
+    if (!SITE_RULES.includes(body.rule)) return errorResponse('Choose allow, ask, read or block.', 400);
+    const aro = ARO_SITES.find((e) => host === e.host || host.endsWith(`.${e.host}`));
+    if (aro && body.rule === 'allow') {
+      return errorResponse(`${aro.host} is read-only on ARO's site list. You can make it stricter, not looser.`, 400);
+    }
+    const out = await db.rpc<{ ok?: boolean; error?: string }>('aro_browser_site_set', { p_user: user.uid, p_host: host, p_rule: body.rule });
+    if (!out?.ok) return errorResponse(out?.error ?? "Couldn't save the rule.", 400);
+    return jsonResponse({ ok: true, host });
+  }
+  if (action === 'site_remove') {
+    const host = normalizeHost(body.host);
+    if (!host) return errorResponse('Type a website address, like example.com.', 400);
+    return jsonResponse({ ok: (await db.rpc<boolean>('aro_browser_site_remove', { p_user: user.uid, p_host: host })) === true });
   }
   return errorResponse('Unknown action', 400);
 }

@@ -29,6 +29,7 @@
 import { agentEndpoint, type AroResolution, canTryNext, resolveAro } from '../_shared/aro.ts';
 import { BridgeRegistry, BridgeStillRunning, type ToolImage } from '../_shared/bridge.ts';
 import { browserResultText, type BrowserVerdict, classifyBrowserCall, emptyBrowserState, isBrowserTool, observeBrowserResult } from '../_shared/browser/policy.ts';
+import { loadSiteRules, type SiteEntry } from '../_shared/browser/sites.ts';
 import { classifyDesktopCall, desktopResultText, type DesktopVerdict, emptyDesktopState, isDesktopTool, MAX_APPS, observeDesktopResult } from '../_shared/desktop/policy.ts';
 import { aroContextTokens, gate, GateError, type GateResult, logUsage, type UsageEvent } from '../_shared/cost.ts';
 import { type Db, dbFromEnv } from '../_shared/db.ts';
@@ -269,6 +270,8 @@ export interface StudioRun {
   accounts?: { db: Db; user: string; githubApp: boolean };
   mcp?: McpRegistry;
   bridge?: BridgeRegistry;
+  /** ARO's site list and the user's, for the browser on their computer (ARO's list in code when absent). */
+  sites?: SiteEntry[];
   send: (frame: Record<string, unknown>) => void;
   deadline: number;
   now: () => number;
@@ -352,7 +355,7 @@ async function runStudioInner(
   // The desktop on the user's computer (NOCA controllers through the bridge): the same levels (_shared/desktop/policy.ts).
   const browserVerdict = (call: ToolCall, tool: McpTool | undefined): BrowserVerdict | DesktopVerdict | null =>
     !tool || !run.bridge?.get(call.name) ? null
-    : isBrowserTool(tool.remoteName) ? classifyBrowserCall(state.browser ??= emptyBrowserState(), tool.remoteName, call.args)
+    : isBrowserTool(tool.remoteName) ? classifyBrowserCall(state.browser ??= emptyBrowserState(), tool.remoteName, call.args, run.sites)
     : isDesktopTool(tool.remoteName) ? classifyDesktopCall(state.desktop ??= emptyDesktopState(), tool.remoteName, call.args)
     : null;
   /** A browser action ARO won't do. [announce]: also show it as a step (when execute() isn't showing it). */
@@ -702,6 +705,7 @@ export async function handleRequest(req: Request, deps: StudioDeps): Promise<Res
         const bridge = db && body.bridge !== false
           ? await BridgeRegistry.load(db, user.uid, new Set(mcp?.tools.map((t) => t.name) ?? [])).catch(() => undefined)
           : undefined;
+        const sites = db && bridge?.tools.some((t) => isBrowserTool(t.remoteName)) ? await loadSiteRules(db, user.uid) : undefined;
         const servers = [
           ...(mcp?.report.map((r) => ({ server: r.server, where: 'online', ok: r.ok, tools: r.tools ?? 0, held: r.held ?? 0, error: r.error })) ?? []),
           ...(bridge?.bridges.flatMap((b) => [...new Set(b.tools.map((t) => t.server))].map((s) => ({
@@ -716,7 +720,7 @@ export async function handleRequest(req: Request, deps: StudioDeps): Promise<Res
           ? { user: user.uid, sessionId: state.sessionId, db, storage, sandbox: { env, fetchImpl: deps.fetchImpl, now, sleep: deps.sleep }, now, deadline, send, vision }
           : undefined;
         status = await runStudio(state, {
-          endpoints, mcp, bridge, cloud, vision, send, now, sleep: deps.sleep, fetchImpl: deps.fetchImpl,
+          endpoints, mcp, bridge, sites, cloud, vision, send, now, sleep: deps.sleep, fetchImpl: deps.fetchImpl,
           meter: meter.add,
           accounts: db ? { db, user: user.uid, githubApp: !!githubAppConfig(env) } : undefined,
           deadline,
