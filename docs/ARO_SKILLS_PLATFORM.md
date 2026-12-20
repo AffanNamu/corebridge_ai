@@ -953,6 +953,7 @@ each page action needs, never the model or the page.**
 - **Live status:** the migration is applied to the live database (2026-12-20; checked: the `browser.task` engine row,
   the `idem_key` column and its unique index, and both functions callable by the server only). `aro-jobs` and
   `ai-router` are deployed with it and answer 401 when signed out.
+  `aro-jobs` was deployed again with the page pictures (2026-12-20; answers 401 when signed out).
 
 **Not done yet in stage 7:**
 
