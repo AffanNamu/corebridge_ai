@@ -63,6 +63,13 @@ export function checkPackage(bytes: Uint8Array, kind: 'xlsx' | 'pptx'): PackageC
     }
   }
 
+  // Workbooks inside a deck (chart data) get the same check.
+  for (const n of names) {
+    if (!/^ppt\/embeddings\/.+\.xlsx$/.test(n)) continue;
+    const inner = checkPackage(files[n]!, 'xlsx');
+    for (const p of inner.problems) problems.push(`${n}: ${p}`);
+  }
+
   let text = '';
   try {
     text = kind === 'xlsx' ? xlsxText(bytes) : pptxText(bytes);

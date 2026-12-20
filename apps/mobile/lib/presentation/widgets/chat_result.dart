@@ -100,21 +100,23 @@ class _ChatResultCardState extends ConsumerState<ChatResultCard> {
 
 String _count(int n, String one) => n == 1 ? '1 $one' : '$n ${one}s';
 
-/// What was checked in a workbook or deck ARO made ("2 sheets · 14 formulas checked"), from its saved details.
+/// What was checked in a workbook or deck ARO made ("2 sheets · 14 formulas checked · 1 chart"), from its saved details.
 String? officeSummary(AroAsset a) {
   final checks = a.meta['checks'];
   if (checks is! Map) return null;
+  final charts = (checks['charts'] as num?)?.toInt() ?? 0;
+  final c = charts > 0 ? _count(charts, 'chart') : null;
   if (a.mime.contains('spreadsheetml')) {
     final sheets = (a.meta['sheets'] as List?)?.length ?? 0;
     final formulas = (checks['formulas'] as num?)?.toInt() ?? 0;
     final bad = (checks['formula_problems'] as List?)?.length ?? 0;
     final f = formulas == 0 ? null : bad == 0 ? '${_count(formulas, 'formula')} checked' : '${_count(bad, 'formula')} ${bad == 1 ? 'shows' : 'show'} an error';
-    return [_count(sheets, 'sheet'), if (f != null) f].join(' · ');
+    return [_count(sheets, 'sheet'), if (f != null) f, if (c != null) c].join(' · ');
   }
   if (a.mime.contains('presentationml')) {
     final slides = (checks['slides'] as num?)?.toInt() ?? 0;
     final fit = (checks['slides_fit'] as num?)?.toInt() ?? slides;
-    return '${_count(slides, 'slide')} · ${fit == slides ? 'every slide fits' : 'text may overflow on ${_count(slides - fit, 'slide')}'}';
+    return [_count(slides, 'slide'), if (c != null) c, fit == slides ? 'every slide fits' : 'text may overflow on ${_count(slides - fit, 'slide')}'].join(' · ');
   }
   return null;
 }

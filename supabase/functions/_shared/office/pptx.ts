@@ -2,14 +2,18 @@
 // light or dark look. Before a deck is saved, every text box is measured: the font size is chosen so the text fits,
 // and text that would not fit even at the smallest size is reported, so the writer can split the slide.
 //
-// Layouts: title, section, bullets, two_column, table. Right-to-left scripts (Arabic, Hebrew, ...) are set right to
-// left. Speaker notes go on each slide's notes page.
+// Layouts: title, section, bullets, two_column, table, chart. Right-to-left scripts (Arabic, Hebrew, ...) are set right
+// to left. Speaker notes go on each slide's notes page. A chart slide carries its numbers in a small workbook inside the
+// deck, so "Edit data" works in PowerPoint.
 
 import { strToU8, zipSync } from 'npm:fflate@0.8.2';
 import { esc, XML_HEAD } from './xml.ts';
+import { CHART_CONTENT_TYPE, CHART_REL, type ChartData, chartProblem, chartXml } from './chart.ts';
+import { buildWorkbook } from './xlsx.ts';
+import { colLetters } from './formula.ts';
 
-export type SlideLayout = 'title' | 'section' | 'bullets' | 'two_column' | 'table';
-export const SLIDE_LAYOUTS: SlideLayout[] = ['title', 'section', 'bullets', 'two_column', 'table'];
+export type SlideLayout = 'title' | 'section' | 'bullets' | 'two_column' | 'table' | 'chart';
+export const SLIDE_LAYOUTS: SlideLayout[] = ['title', 'section', 'bullets', 'two_column', 'table', 'chart'];
 
 export interface Bullet {
   text: string;
@@ -34,6 +38,8 @@ export interface SlideSpec {
   right?: Column;
   /** Table slides: a header row and body rows. */
   table?: { columns: string[]; rows: string[][] };
+  /** Chart slides: the chart (its title is the slide title), and an optional one-line caption in `subtitle`. */
+  chart?: Omit<ChartData, 'title'>;
   /** Speaker notes. */
   notes?: string;
 }
@@ -185,6 +191,12 @@ export function deckSpecProblem(spec: DeckSpec): string | null {
       }
       texts.push(...t.columns.map(String), ...t.rows.flat().map(String));
     }
+    if (s.layout === 'chart') {
+      if (!s.chart) return `${n} needs a chart.`;
+      const p = chartProblem({ ...s.chart, title: undefined });
+      if (p) return `${n}: ${p}`;
+      texts.push(...s.chart.categories.map(String), ...s.chart.series.map((x) => String(x.name)));
+    }
     if (texts.some((x) => typeof x === 'string' && x.length > DECK_LIMITS.textChars)) return `${n} has a piece of text longer than ${DECK_LIMITS.textChars} characters.`;
     if (s.notes !== undefined && (typeof s.notes !== 'string' || s.notes.length > DECK_LIMITS.notesChars)) return `${n}'s notes are too long.`;
   }
@@ -256,7 +268,8 @@ const toParas = (list: (string | Bullet)[], heading?: string): Para[] => {
 const TITLE_SIZES = [36, 32, 28, 26, 24];
 const BODY_SIZES = [26, 24, 22, 20, 18, 16, 14];
 
-function slideXml(s: SlideSpec, index: number, total: number, look: Look, problems: SlideProblem[]): { xml: string; bodySize?: number } {
+function slideXml(s: SlideSpec, index: number, total: number, look: Look, problems: SlideProblem[]): { xml: string; bodySize?: number; chart?: boolean } {
+  let hasChart = false;
   let id = 1;
   const ids = { next: () => ++id };
   const shapes: string[] = [];
@@ -348,6 +361,23 @@ function slideXml(s: SlideSpec, index: number, total: number, look: Look, proble
           rows.map((r, ri) => `<a:tr h="${e(hs[ri]!)}">${r.map((c) => cellXml(c, ri === 0, ri > 0 && ri % 2 === 0)).join('')}</a:tr>`).join('') +
           '</a:tbl></a:graphicData></a:graphic></p:graphicFrame>',
       );
+    } else if (s.layout === 'chart') {
+      const caption = s.subtitle?.trim() ?? '';
+      let chartH = height;
+      if (caption) {
+        const cs = fitSize([{ text: caption }], W - 2 * M, 40, [18, 16, 14]);
+        if (cs === null) fail('The caption is too long; keep it to one short line.');
+        shapes.push(textShape(ids, 'Caption', [M, H - 52 - 40, W - 2 * M, 40], paraXml({ text: caption }, cs ?? 14, look.muted, look.accent, false), { anchor: 'b' }));
+        chartH -= 48;
+      }
+      const fid = ids.next();
+      hasChart = true;
+      shapes.push(
+        `<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="${fid}" name="Chart ${fid}"/><p:cNvGraphicFramePr><a:graphicFrameLocks noGrp="1"/></p:cNvGraphicFramePr><p:nvPr/></p:nvGraphicFramePr>` +
+          `<p:xfrm><a:off x="${e(M)}" y="${e(top)}"/><a:ext cx="${e(W - 2 * M)}" cy="${e(chartH)}"/></p:xfrm>` +
+          '<a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/chart">' +
+          `<c:chart xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" r:id="${CHART_RID}"/></a:graphicData></a:graphic></p:graphicFrame>`,
+      );
     }
   }
   // Slide number, bottom right.
@@ -356,7 +386,33 @@ function slideXml(s: SlideSpec, index: number, total: number, look: Look, proble
 
   const xml = XML_HEAD + `<p:sld ${NS}><p:cSld><p:bg><p:bgPr>${fill(bg)}<a:effectLst/></p:bgPr></p:bg>` +
     `<p:spTree>${GROUP}${shapes.join('')}</p:spTree></p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:sld>`;
-  return { xml, bodySize };
+  return { xml, bodySize, chart: hasChart };
+}
+
+/** The slide's relationship id for its chart (rId1 is the layout, rId2 the notes). */
+const CHART_RID = 'rId3';
+
+/**
+ * A chart slide's chart part and the workbook that holds its numbers (column A: labels, then one column per series),
+ * so the chart's references point at real cells.
+ */
+function chartParts(c: NonNullable<SlideSpec['chart']>, look: Look, now: Date): { chart: string; workbook: Uint8Array } {
+  const rows = c.categories.map((cat, i) => [String(cat), ...c.series.map((x) => x.values[i] ?? null)]);
+  const workbook = buildWorkbook({
+    title: 'Chart data',
+    sheets: [{ name: 'Sheet1', columns: [{ title: 'Label', format: 'text' }, ...c.series.map((x) => ({ title: x.name, format: 'number' as const }))], rows }],
+  }, now).bytes;
+  const last = c.categories.length + 1;
+  const data: ChartData = {
+    ...c,
+    title: undefined,
+    series: c.series.map((x, i) => {
+      const col = colLetters(i + 2);
+      return { ...x, ref: { name: `Sheet1!$${col}$1`, categories: `Sheet1!$A$2:$A$${last}`, values: `Sheet1!$${col}$2:$${col}$${last}` } };
+    }),
+  };
+  const colors = [look.accent, '0EA5E9', '10B981', 'F59E0B', 'EF4444', '8B5CF6', '14B8A6', 'EC4899'];
+  return { chart: chartXml(data, { colors, text: look.text, grid: look.line }, 'rId1'), workbook };
 }
 
 function themeXml(look: Look): string {
@@ -422,12 +478,22 @@ export function buildDeck(spec: DeckSpec, now = new Date()): BuiltDeck {
   const total = spec.slides.length;
   const slidesOut: BuiltDeck['slides'] = [];
   const hasNotes = spec.slides.some((s) => s.notes?.trim());
+  const charts: number[] = [];
 
   spec.slides.forEach((s, i) => {
     const n = i + 1;
-    const { xml, bodySize } = slideXml(s, n, total, look, problems);
+    const { xml, bodySize, chart } = slideXml(s, n, total, look, problems);
     files[`ppt/slides/slide${n}.xml`] = strToU8(xml);
     const rels = [REL('rId1', 'slideLayout', '../slideLayouts/slideLayout1.xml')];
+    if (chart && s.chart) {
+      const k = charts.length + 1;
+      charts.push(k);
+      const parts = chartParts(s.chart, look, now);
+      files[`ppt/charts/chart${k}.xml`] = strToU8(parts.chart);
+      files[`ppt/embeddings/Microsoft_Excel_Worksheet${k}.xlsx`] = parts.workbook;
+      files[`ppt/charts/_rels/chart${k}.xml.rels`] = strToU8(RELS(REL('rId1', 'package', `../embeddings/Microsoft_Excel_Worksheet${k}.xlsx`)));
+      rels.push(`<Relationship Id="${CHART_RID}" Type="${CHART_REL}" Target="../charts/chart${k}.xml"/>`);
+    }
     if (s.notes?.trim()) {
       files[`ppt/notesSlides/notesSlide${n}.xml`] = strToU8(notesXml(s.notes));
       files[`ppt/notesSlides/_rels/notesSlide${n}.xml.rels`] = strToU8(RELS(
@@ -487,6 +553,7 @@ export function buildDeck(spec: DeckSpec, now = new Date()): BuiltDeck {
   files['[Content_Types].xml'] = strToU8(
     XML_HEAD + '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">' +
       '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/>' +
+      (charts.length ? '<Default Extension="xlsx" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"/>' : '') +
       ov('ppt/presentation.xml', 'presentationml.presentation.main+xml') +
       ov('ppt/slideMasters/slideMaster1.xml', 'presentationml.slideMaster+xml') +
       ov('ppt/slideLayouts/slideLayout1.xml', 'presentationml.slideLayout+xml') +
@@ -496,6 +563,7 @@ export function buildDeck(spec: DeckSpec, now = new Date()): BuiltDeck {
         ov(`ppt/slides/slide${i + 1}.xml`, 'presentationml.slide+xml') +
         (s.notes?.trim() ? ov(`ppt/notesSlides/notesSlide${i + 1}.xml`, 'presentationml.notesSlide+xml') : '')
       ).join('') +
+      charts.map((k) => `<Override PartName="/ppt/charts/chart${k}.xml" ContentType="${CHART_CONTENT_TYPE}"/>`).join('') +
       '<Override PartName="/docProps/core.xml" ContentType="application/vnd.openxmlformats-package.core-properties+xml"/>' +
       ov('docProps/app.xml', 'extended-properties+xml') +
       '</Types>',

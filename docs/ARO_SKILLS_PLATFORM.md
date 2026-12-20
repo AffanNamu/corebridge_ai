@@ -816,6 +816,24 @@ database on 2026-12-20) as **preview**, 0 credits. `aro-jobs` and `ai-router` ar
   - **Every text box is measured.** The text is made smaller, step by step, down to a readable floor. Text that still
     doesn't fit is reported for that slide.
   - Rendered with LibreOffice in both looks, an Arabic slide included, and checked by eye.
+- **Charts (`_shared/office/chart.ts`):** column, bar, line and pie charts, written as real Office charts that users can
+  edit, not pictures.
+  - **In a workbook,** the model names a sheet's label column and number columns by their titles, up to 4 charts a
+    sheet. The chart points at the sheet's cells (formula columns included), so it follows the data when a number
+    changes. It also carries the worked-out values, so it shows in viewers that don't recalculate. Charts sit to the
+    right of the table.
+  - **In a deck,** a `chart` slide has the chart, with an optional one-line takeaway under it. The numbers are kept in a
+    small workbook inside the deck, so PowerPoint's "Edit data" opens them. The chart takes the deck's look: its
+    accent colour, text colour and grid lines.
+  - A chart that can't be drawn is never a broken chart. Examples: a pie with negative numbers, a column of text, or a
+    column that isn't in the table.
+    - In a workbook, it is left out.
+    - In a deck, its numbers are shown as a table instead.
+
+    The result says which chart and why.
+  - The opening check also opens each workbook inside a deck.
+  - Checked with LibreOffice (rendered in both looks, an Arabic bar chart included, and looked at), openpyxl and
+    python-pptx (each chart read back with its kind and values).
 - **Opening check (`_shared/office/check.ts`):** before a file is saved, ARO unzips it and checks:
   - every part is well-formed XML;
   - the content types match the parts;
@@ -829,24 +847,24 @@ database on 2026-12-20) as **preview**, 0 credits. `aro-jobs` and `ai-router` ar
 
   | File | The line says |
   |---|---|
-  | Workbook | "2 sheets · 14 formulas checked", or how many formulas show an error |
-  | Deck | "9 slides · every slide fits", or "text may overflow on 2 slides" |
+  | Workbook | "2 sheets · 14 formulas checked · 1 chart", or how many formulas show an error |
+  | Deck | "9 slides · 2 charts · every slide fits", or "text may overflow on 2 slides" |
 - **Tests:**
-  - `supabase/functions/tests/office_test.ts`, 8 tests. It covers:
+  - `supabase/functions/tests/office_test.ts`, 12 tests. It covers:
     - the formulas;
     - workbook layout and its errors;
     - slide fit, right-to-left text and speaker notes;
     - the opening check;
     - both engines with a fix turn;
     - a deck that still overflows;
-    - chat routing and the registry.
-  - `apps/mobile/test/office_files_test.dart`: the result cards in both themes.
+    - chat routing and the registry;
+    - charts: cell links and cached values, the workbook inside a deck, charts left out or shown as a table.
+  - `apps/mobile/test/office_files_test.dart`: the result cards in both themes, with chart counts.
 
 **Not done yet in stage 6:**
 
 - **A live run.** The engines stay in preview until one has run on the live service.
 - **Slide pictures.** Slides aren't rendered to pictures in the sandbox; the fit check measures the text instead.
-- **Charts** in workbooks and decks.
 - **Web lookups.** Facts come only from the message and its attachments; the model puts in placeholders for anything
   else.
 - **Long attachments.** An attached document over 4,000 characters doesn't go to the file engines yet; the request is

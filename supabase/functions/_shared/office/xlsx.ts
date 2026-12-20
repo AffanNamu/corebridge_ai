@@ -8,6 +8,7 @@
 import { zipSync, strToU8 } from 'npm:fflate@0.8.2';
 import { type CellValue, colLetters, compile, type Compiled, formatNumber, isError } from './formula.ts';
 import { esc, XML_HEAD } from './xml.ts';
+import { CHART_COLORS, CHART_CONTENT_TYPE, CHART_REL, CHART_TYPES, type ChartData, type ChartType, chartProblem, chartXml } from './chart.ts';
 
 export type ColumnFormat = 'text' | 'number' | 'integer' | 'decimal' | 'money' | 'percent' | 'date';
 export const COLUMN_FORMATS: ColumnFormat[] = ['text', 'number', 'integer', 'decimal', 'money', 'percent', 'date'];
@@ -21,10 +22,20 @@ export interface ColumnSpec {
   width?: number;
 }
 
+/** A chart of this sheet's table: one column gives the labels, other columns the numbers (by column title). */
+export interface SheetChartSpec {
+  type: ChartType;
+  title?: string;
+  category: string;
+  values: string[];
+}
+
 export interface SheetSpec {
   name: string;
   columns: ColumnSpec[];
   rows: Cell[][];
+  /** Charts placed to the right of the table, linked to its cells. */
+  charts?: SheetChartSpec[];
 }
 
 export interface WorkbookSpec {
@@ -32,7 +43,7 @@ export interface WorkbookSpec {
   sheets: SheetSpec[];
 }
 
-export const LIMITS = { sheets: 12, columns: 50, rows: 5_000, cellChars: 2_000 };
+export const LIMITS = { sheets: 12, columns: 50, rows: 5_000, cellChars: 2_000, charts: 4 };
 
 export interface FormulaProblem {
   sheet: string;
@@ -49,6 +60,9 @@ export interface BuiltWorkbook {
   problems: FormulaProblem[];
   /** The calculated value of every formula cell, by "Sheet!A1". */
   values: Record<string, CellValue>;
+  /** Charts written, and charts left out with the reason (for example, no numbers in the columns they show). */
+  charts: { sheet: string; title: string; type: ChartType }[];
+  chartProblems: { sheet: string; chart: string; problem: string }[];
 }
 
 /** Problems with the description itself (shape and limits), before anything is built. */
@@ -66,6 +80,24 @@ export function workbookSpecProblem(spec: WorkbookSpec): string | null {
     }
     if (!Array.isArray(s.rows)) return `${label} needs rows.`;
     if (s.rows.length > LIMITS.rows) return `${label} has more than ${LIMITS.rows} rows.`;
+    if (s.charts !== undefined) {
+      if (!Array.isArray(s.charts)) return `${label}'s charts must be a list.`;
+      if (s.charts.length > LIMITS.charts) return `${label} can have at most ${LIMITS.charts} charts.`;
+      const titles = new Set(s.columns.map((c) => c.title.trim().toLowerCase()));
+      for (const ch of s.charts) {
+        if (!ch || !CHART_TYPES.includes(ch.type)) return `${label} has a chart of an unknown kind; use ${CHART_TYPES.join(', ')}.`;
+        if (typeof ch.category !== 'string' || !titles.has(ch.category.trim().toLowerCase())) {
+          return `${label} has a chart whose label column "${ch.category}" is not one of its columns.`;
+        }
+        if (!Array.isArray(ch.values) || !ch.values.length) return `${label} has a chart with no value columns.`;
+        for (const v of ch.values) {
+          if (typeof v !== 'string' || !titles.has(v.trim().toLowerCase())) return `${label} has a chart whose value column "${v}" is not one of its columns.`;
+        }
+        if (ch.type === 'pie' && ch.values.length !== 1) return `${label} has a pie chart with more than one value column.`;
+        if (ch.values.length > 6) return `${label} has a chart with more than 6 value columns.`;
+        if (ch.title !== undefined && (typeof ch.title !== 'string' || ch.title.length > 120)) return `${label} has a chart title that is too long.`;
+      }
+    }
     for (const r of s.rows) {
       if (!Array.isArray(r)) return `${label} has a row that is not a list.`;
       if (r.length > s.columns.length) return `${label} has a row longer than its columns.`;
@@ -200,6 +232,10 @@ export function buildWorkbook(spec: WorkbookSpec, now = new Date()): BuiltWorkbo
   const values: Record<string, CellValue> = {};
   const sheetsOut: BuiltWorkbook['sheets'] = [];
   const files: Record<string, Uint8Array> = {};
+  const chartsOut: BuiltWorkbook['charts'] = [];
+  const chartProblems: BuiltWorkbook['chartProblems'] = [];
+  const drawings: number[] = [];
+  let chartCount = 0;
 
   spec.sheets.forEach((s, si) => {
     const name = names[si]!;
@@ -249,6 +285,72 @@ export function buildWorkbook(spec: WorkbookSpec, now = new Date()): BuiltWorkbo
       return `<col min="${i + 1}" max="${i + 1}" width="${w}" customWidth="1"/>`;
     }).join('');
     const range = `A1:${colLetters(lastCol)}${lastRow}`;
+
+    // Charts: data from this sheet's cells (formula values included), linked by reference, placed right of the table.
+    const anchors: string[] = [];
+    const chartRels: string[] = [];
+    for (const ch of s.charts ?? []) {
+      const colOf = (t: string) => s.columns.findIndex((c) => c.title.trim().toLowerCase() === t.trim().toLowerCase()) + 1;
+      const catCol = colOf(ch.category);
+      const sheetRef = quoteSheet(name);
+      const span = (c: number) => `${sheetRef}!$${colLetters(c)}$2:$${colLetters(c)}$${Math.max(2, lastRow)}`;
+      const shown = (v: CellValue) => (v === null ? '' : isError(v) ? v.error : typeof v === 'number' ? formatNumber(v) : String(v));
+      const data: ChartData = {
+        type: ch.type,
+        title: ch.title?.trim() || undefined,
+        categories: s.rows.map((_, ri) => shown(valueAt(si, catCol, ri + 2))),
+        series: ch.values.map((t) => {
+          const c = colOf(t);
+          return {
+            name: s.columns[c - 1]!.title,
+            values: s.rows.map((_, ri) => {
+              const v = valueAt(si, c, ri + 2);
+              return typeof v === 'number' && Number.isFinite(v) ? v : null;
+            }),
+            ref: { name: `${sheetRef}!$${colLetters(c)}$1`, categories: span(catCol), values: span(c) },
+          };
+        }),
+      };
+      const label = ch.title?.trim() || `${ch.values.join(', ')} by ${ch.category}`;
+      const problem = chartProblem(data);
+      if (problem) {
+        chartProblems.push({ sheet: name, chart: label, problem });
+        continue;
+      }
+      chartCount++;
+      files[`xl/charts/chart${chartCount}.xml`] = strToU8(chartXml(data, { colors: CHART_COLORS, text: '374151', grid: 'D9DEE7' }));
+      chartsOut.push({ sheet: name, title: label, type: ch.type });
+      // Each chart is 8 columns wide and 16 rows high, stacked down the right of the table.
+      const left = lastCol + 1;
+      const top = anchors.length * 17;
+      const rid = `rId${anchors.length + 1}`;
+      anchors.push(
+        `<xdr:twoCellAnchor editAs="oneCell"><xdr:from><xdr:col>${left}</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>${top}</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:from>` +
+          `<xdr:to><xdr:col>${left + 8}</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>${top + 16}</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:to>` +
+          `<xdr:graphicFrame macro=""><xdr:nvGraphicFramePr><xdr:cNvPr id="${anchors.length + 2}" name="Chart ${anchors.length + 1}"/><xdr:cNvGraphicFramePr/></xdr:nvGraphicFramePr>` +
+          '<xdr:xfrm><a:off x="0" y="0"/><a:ext cx="0" cy="0"/></xdr:xfrm><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/chart">' +
+          `<c:chart xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" r:id="${rid}"/></a:graphicData></a:graphic></xdr:graphicFrame><xdr:clientData/></xdr:twoCellAnchor>`,
+      );
+      chartRels.push(`<Relationship Id="${rid}" Type="${CHART_REL}" Target="../charts/chart${chartCount}.xml"/>`);
+    }
+    let drawingXml = '';
+    if (anchors.length) {
+      drawings.push(si + 1);
+      files[`xl/drawings/drawing${si + 1}.xml`] = strToU8(
+        XML_HEAD + '<xdr:wsDr xmlns:xdr="http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing" ' +
+          'xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">' +
+          anchors.join('') + '</xdr:wsDr>',
+      );
+      files[`xl/drawings/_rels/drawing${si + 1}.xml.rels`] = strToU8(
+        XML_HEAD + `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${chartRels.join('')}</Relationships>`,
+      );
+      files[`xl/worksheets/_rels/sheet${si + 1}.xml.rels`] = strToU8(
+        XML_HEAD + '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
+          `<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/drawing" Target="../drawings/drawing${si + 1}.xml"/></Relationships>`,
+      );
+      drawingXml = '<drawing r:id="rId1"/>';
+    }
+
     files[`xl/worksheets/sheet${si + 1}.xml`] = strToU8(
       XML_HEAD +
         '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">' +
@@ -258,7 +360,7 @@ export function buildWorkbook(spec: WorkbookSpec, now = new Date()): BuiltWorkbo
         '</sheetView></sheetViews><sheetFormatPr defaultRowHeight="15"/>' +
         `<cols>${cols}</cols><sheetData>${rowsXml.join('')}</sheetData>` +
         `<autoFilter ref="${range}"/>` +
-        '<pageMargins left="0.7" right="0.7" top="0.75" bottom="0.75" header="0.3" footer="0.3"/></worksheet>',
+        '<pageMargins left="0.7" right="0.7" top="0.75" bottom="0.75" header="0.3" footer="0.3"/>' + drawingXml + '</worksheet>',
     );
     sheetsOut.push({ name, rows: s.rows.length, columns: lastCol, formulas });
   });
@@ -275,6 +377,8 @@ export function buildWorkbook(spec: WorkbookSpec, now = new Date()): BuiltWorkbo
       names.map((_, i) =>
         `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>`
       ).join('') +
+      drawings.map((d) => `<Override PartName="/xl/drawings/drawing${d}.xml" ContentType="application/vnd.openxmlformats-officedocument.drawing+xml"/>`).join('') +
+      Array.from({ length: chartCount }, (_, i) => `<Override PartName="/xl/charts/chart${i + 1}.xml" ContentType="${CHART_CONTENT_TYPE}"/>`).join('') +
       '<Override PartName="/docProps/core.xml" ContentType="application/vnd.openxmlformats-package.core-properties+xml"/>' +
       '<Override PartName="/docProps/app.xml" ContentType="application/vnd.openxmlformats-officedocument.extended-properties+xml"/>' +
       '</Types>',
@@ -320,7 +424,7 @@ export function buildWorkbook(spec: WorkbookSpec, now = new Date()): BuiltWorkbo
   );
   files['xl/styles.xml'] = strToU8(STYLES_XML);
 
-  return { bytes: zipSync(files, { level: 6, mtime: now }), sheets: sheetsOut, problems, values };
+  return { bytes: zipSync(files, { level: 6, mtime: now }), sheets: sheetsOut, problems, values, charts: chartsOut, chartProblems };
 }
 
 function shownLength(v: CellValue, fmt: ColumnFormat): number {

@@ -396,7 +396,7 @@ export function proposeOffice(text: string): PlanProposal | null {
   if (sheet) {
     return {
       title: `Workbook: ${topic(t)}`,
-      summary: 'ARO builds an Excel workbook with headers, formats and live formulas, works out every formula, checks the file opens and saves it to your Library.',
+      summary: 'ARO builds an Excel workbook with headers, formats, live formulas and charts where they help, works out every formula, checks the file opens and saves it to your Library.',
       notes,
       jobs: [{ engine: 'sheet.xlsx', title: 'Build the workbook', input: { brief: t } }],
       intro: "On it: I'm building the workbook now. It will be in your Library in a minute or so.",

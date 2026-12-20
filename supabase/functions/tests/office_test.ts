@@ -6,6 +6,7 @@ import { strFromU8, unzipSync, zipSync } from 'npm:fflate@0.8.2';
 import { compile, type Grid, isError } from '../_shared/office/formula.ts';
 import { buildWorkbook, cleanSheetNames, dateSerial } from '../_shared/office/xlsx.ts';
 import { buildDeck, fitSize, wrapLines } from '../_shared/office/pptx.ts';
+import { chartProblem } from '../_shared/office/chart.ts';
 import { checkPackage } from '../_shared/office/check.ts';
 import { xmlProblem } from '../_shared/office/xml.ts';
 import { proposeOffice, proposePlan } from '../_shared/orchestrator.ts';
@@ -290,3 +291,108 @@ Deno.test('chat routing: files are made when asked for, not when asked about', (
   const reg = builtinEntries().filter((e) => e.name === 'sheet.xlsx' || e.name === 'slides.pptx');
   assertEquals(reg.map((e) => [e.name, e.status, e.category]), [['sheet.xlsx', 'preview', 'data'], ['slides.pptx', 'preview', 'presentation']]);
 });
+
+// ------------------------------------------------------------------ charts
+
+Deno.test('charts: workbook charts link to their cells and carry the worked-out values; unusable charts are reported', () => {
+  const built = buildWorkbook({
+    sheets: [{
+      name: 'Sales Q1',
+      columns: [{ title: 'Month' }, { title: 'Revenue', format: 'money' }, { title: 'Costs', format: 'money' }, { title: 'Profit', format: 'money' }, { title: 'Note' }],
+      rows: [['Jan', 1200, 800, '=B2-C2', 'a'], ['Feb', 1500, 900, '=B3-C3', 'b'], ['Mar', 1800, null, '=B4-C4', 'c']],
+      charts: [
+        { type: 'column', title: 'Revenue and costs', category: 'Month', values: ['Revenue', 'costs'] },
+        { type: 'line', category: 'Month', values: ['Profit'] },
+        { type: 'pie', title: 'Notes', category: 'Month', values: ['Note'] },
+      ],
+    }],
+  });
+  assertEquals(built.charts.map((c) => [c.title, c.type]), [['Revenue and costs', 'column'], ['Profit by Month', 'line']]);
+  assertEquals(built.chartProblems, [{ sheet: 'Sales Q1', chart: 'Notes', problem: 'The series "Note" has no numbers.' }]);
+  const zip = unzipSync(built.bytes);
+  const col = strFromU8(zip['xl/charts/chart1.xml']!);
+  assertStringIncludes(col, '<c:barDir val="col"/>');
+  assertStringIncludes(col, "<c:f>'Sales Q1'!$B$2:$B$4</c:f>");
+  assertStringIncludes(col, "<c:f>'Sales Q1'!$A$2:$A$4</c:f>");
+  assert(!col.includes('<c:pt idx="2"><c:v>0</c:v>'), 'an empty cost cell is a gap, not a zero');
+  const line = strFromU8(zip['xl/charts/chart2.xml']!);
+  assertStringIncludes(line, '<c:lineChart>');
+  assertStringIncludes(line, '<c:pt idx="0"><c:v>400</c:v></c:pt><c:pt idx="1"><c:v>600</c:v></c:pt><c:pt idx="2"><c:v>1800</c:v></c:pt>');
+  assertStringIncludes(strFromU8(zip['xl/worksheets/sheet1.xml']!), '<drawing r:id="rId1"/>');
+  assertEquals((strFromU8(zip['xl/drawings/drawing1.xml']!).match(/<xdr:twoCellAnchor/g) ?? []).length, 2);
+  assertStringIncludes(strFromU8(zip['[Content_Types].xml']!), '/xl/charts/chart2.xml');
+  assert(checkPackage(built.bytes, 'xlsx').ok);
+});
+
+Deno.test('charts: a chart slide carries its numbers in an embedded workbook that opens; chart data is checked', () => {
+  const built = buildDeck({
+    title: 'Charts',
+    look: 'dark',
+    slides: [
+      { layout: 'chart', title: 'Revenue mix', subtitle: 'App is half', chart: { type: 'pie', categories: ['App', 'Web', 'API'], series: [{ name: 'Share', values: [50, 30, 20] }] } },
+      { layout: 'chart', title: 'المبيعات', chart: { type: 'bar', categories: ['الشمال', 'الجنوب'], series: [{ name: 'Units', values: [320, null] }] } },
+    ],
+  });
+  assertEquals(built.problems, []);
+  const zip = unzipSync(built.bytes);
+  const pie = strFromU8(zip['ppt/charts/chart1.xml']!);
+  assertStringIncludes(pie, '<c:pieChart>');
+  assertStringIncludes(pie, '<c:f>Sheet1!$B$2:$B$4</c:f>');
+  assertStringIncludes(pie, '<c:externalData r:id="rId1">');
+  assertStringIncludes(strFromU8(zip['ppt/charts/_rels/chart1.xml.rels']!), '../embeddings/Microsoft_Excel_Worksheet1.xlsx');
+  assertStringIncludes(strFromU8(zip['ppt/slides/_rels/slide1.xml.rels']!), '../charts/chart1.xml');
+  const embedded = zip['ppt/embeddings/Microsoft_Excel_Worksheet2.xlsx']!;
+  const inner = checkPackage(embedded, 'xlsx');
+  assert(inner.ok, inner.problems.join(' '));
+  assertStringIncludes(inner.text, 'الشمال');
+  assertStringIncludes(strFromU8(zip['ppt/charts/chart2.xml']!), '<c:barDir val="bar"/>');
+  assert(checkPackage(built.bytes, 'pptx').ok);
+
+  assertEquals(chartProblem({ type: 'pie', categories: ['a', 'b'], series: [{ name: 'x', values: [3, -1] }] }), 'A pie chart cannot show negative values.');
+  assertEquals(chartProblem({ type: 'line', categories: ['a'], series: [{ name: 'x', values: [1, 2] }] }), 'The series "x" needs one value per category (1).');
+  assertEquals(chartProblem({ type: 'column', categories: ['a'], series: [{ name: 'x', values: [null] }] }), 'The series "x" has no numbers.');
+  assertEquals(chartProblem({ type: 'column', categories: ['a'], series: [{ name: 'x', values: [4] }] }), null);
+});
+
+Deno.test({ name: 'sheet.xlsx: charts the model asks for are drawn; a chart naming a missing column is left out and reported', ...pg, fn: async () => {
+  const { db, job, stored } = await runEngine('sheet.xlsx', { brief: 'Monthly revenue with a chart' }, [{
+    name: 'submit_workbook',
+    args: {
+      title: 'Revenue',
+      sheets: [{
+        name: 'Revenue', columns: [{ title: 'Month', format: 'text' }, { title: 'Revenue', format: 'money' }],
+        rows: [['Jan', '1,200'], ['Feb', '1500']],
+        charts: [{ type: 'column', title: 'Revenue by month', category: 'Month', values: ['Revenue'] }, { type: 'line', category: 'Month', values: ['Profit'] }],
+      }],
+    },
+  }]);
+  assertEquals(job.state, 'completed');
+  assertEquals(job.output.summary, 'Revenue: 1 sheet, 2 rows, 1 chart; left out a chart (line chart: "Profit" is not one of the sheet\'s columns).');
+  assertEquals(job.output.charts, [{ sheet: 'Revenue', title: 'Revenue by month', type: 'column' }]);
+  assertEquals(job.output.checks.charts, 1);
+  const zip = unzipSync(stored.get(job.output.storage_path)!.body);
+  assertStringIncludes(strFromU8(zip['xl/charts/chart1.xml']!), '<c:v>1200</c:v>');
+  await db.pg.close();
+} });
+
+Deno.test({ name: 'slides.pptx: chart slides are drawn; a chart that cannot be drawn shows its numbers as a table', ...pg, fn: async () => {
+  const { db, job, stored } = await runEngine('slides.pptx', { brief: 'Results deck' }, [{
+    name: 'submit_deck',
+    args: {
+      title: 'Results',
+      slides: [
+        { layout: 'chart', title: 'Revenue', subtitle: 'Up 50%', chart: { type: 'line', categories: ['Jan', 'Feb', 'Mar'], series: [{ name: 'Revenue', values: ['1,000', '', '1500'] }] } },
+        { layout: 'chart', title: 'Change', chart: { type: 'pie', categories: ['A', 'B'], series: [{ name: 'Change', values: ['5', '-2'] }] } },
+      ],
+    },
+  }]);
+  assertEquals(job.state, 'completed');
+  assertEquals(job.output.summary, 'Results: 2 slides, light look, 1 chart, every slide measured and fits; slide 2 shows a table instead of a chart.');
+  assertEquals(job.output.checks.chart_problems, [{ slide: 2, problem: 'the chart was shown as a table: A pie chart cannot show negative values.' }]);
+  const zip = unzipSync(stored.get(job.output.storage_path)!.body);
+  const line = strFromU8(zip['ppt/charts/chart1.xml']!);
+  assertStringIncludes(line, '<c:pt idx="0"><c:v>1000</c:v></c:pt><c:pt idx="2"><c:v>1500</c:v></c:pt>');
+  assertFalse('ppt/charts/chart2.xml' in zip);
+  assertStringIncludes(strFromU8(zip['ppt/slides/slide2.xml']!), '<a:t>-2</a:t>');
+  await db.pg.close();
+} });

@@ -62,6 +62,13 @@ void main() {
     expect(officeSummary(_workbook(bad: 1)), '2 sheets · 1 formula shows an error');
     expect(officeSummary(_deck()), '9 slides · every slide fits');
     expect(officeSummary(_deck(fit: 7)), '9 slides · text may overflow on 2 slides');
+    final charted = AroAsset(
+      id: 'a3', kind: AssetKind.dataset, title: 'Sales', mime: _xlsx, updatedAt: DateTime(2027),
+      meta: {'sheets': [{'name': 'Sales'}], 'checks': {'formulas': 3, 'formula_problems': [], 'charts': 2}},
+    );
+    expect(officeSummary(charted), '1 sheet · 3 formulas checked · 2 charts');
+    final chartDeck = AroAsset(id: 'a4', kind: AssetKind.document, title: 'Results', mime: _pptx, updatedAt: DateTime(2027), meta: {'checks': {'slides': 6, 'slides_fit': 6, 'charts': 1}});
+    expect(officeSummary(chartDeck), '6 slides · 1 chart · every slide fits');
     expect(officeSummary(AroAsset(id: 'x', kind: AssetKind.document, title: 'Notes', updatedAt: DateTime(2027))), isNull);
     expect(kindForMime(_xlsx), AssetKind.dataset);
     expect(kindForMime(_pptx), AssetKind.document);
