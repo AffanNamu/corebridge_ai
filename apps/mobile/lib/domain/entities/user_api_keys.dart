@@ -29,6 +29,10 @@ class UserApiKeys {
   /// GitHub username the token belongs to (shown in the app).
   final String? githubLogin;
 
+  /// Keys kept on ARO's server (sealed; the app never gets them back): provider → last four characters.
+  /// An empty hint means none. The four key fields above are only for keys not yet moved there.
+  final Map<String, String> serverKeys;
+
   const UserApiKeys({
     this.claude,
     this.openai,
@@ -42,6 +46,7 @@ class UserApiKeys {
     this.defaultProvider,
     this.github,
     this.githubLogin,
+    this.serverKeys = const {},
   });
 
   factory UserApiKeys.fromMap(Map<String, dynamic>? map) {
@@ -59,6 +64,9 @@ class UserApiKeys {
       defaultProvider: map['defaultProvider'] as String?,
       github: map['github'] as String?,
       githubLogin: map['githubLogin'] as String?,
+      serverKeys: map['serverKeys'] is Map
+          ? Map<String, dynamic>.from(map['serverKeys'] as Map).map((k, v) => MapEntry(k, v is String ? v : ''))
+          : const {},
     );
   }
 
@@ -76,6 +84,7 @@ class UserApiKeys {
       if (defaultProvider != null) 'defaultProvider': defaultProvider,
       if (github != null) 'github': github,
       if (githubLogin != null) 'githubLogin': githubLogin,
+      if (serverKeys.isNotEmpty) 'serverKeys': serverKeys,
     };
   }
 
@@ -83,6 +92,18 @@ class UserApiKeys {
   static bool requiresKey(String provider) => provider != 'aro';
 
   bool get hasGitHub => (github ?? '').trim().isNotEmpty;
+
+  /// Whether the user has a key for this provider, on the server or (not yet moved) in the app.
+  bool hasKeyFor(String provider) => (forProvider(provider) ?? '').trim().isNotEmpty || serverHint(provider).isNotEmpty;
+
+  /// The last four characters of the key saved on the server, or ''.
+  String serverHint(String provider) => serverKeys[provider] ?? '';
+
+  /// This with the provider's key held on the server ([hint] '' when removed) and no copy kept in the app.
+  UserApiKeys withServerKey(String provider, String hint) {
+    final base = UserApiKeys.fromMap({...toMap(), provider: ''});
+    return base.copyWith(serverKeys: {...serverKeys, provider: hint});
+  }
 
   String? forProvider(String provider) {
     switch (provider) {
@@ -140,6 +161,7 @@ class UserApiKeys {
     String? defaultProvider,
     String? github,
     String? githubLogin,
+    Map<String, String>? serverKeys,
   }) {
     return UserApiKeys(
       claude: claude ?? this.claude,
@@ -154,6 +176,7 @@ class UserApiKeys {
       defaultProvider: defaultProvider ?? this.defaultProvider,
       github: github ?? this.github,
       githubLogin: githubLogin ?? this.githubLogin,
+      serverKeys: serverKeys ?? this.serverKeys,
     );
   }
 }

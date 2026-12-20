@@ -6,6 +6,8 @@ export interface UserApiKeys {
   openai?: string;
   gemini?: string;
   qwen?: string;
+  /** Keys kept on ARO's server (never sent back): provider → last four characters; '' means none. */
+  serverKeys?: Record<string, string>;
 }
 
 const USERS_COLLECTION = 'users';

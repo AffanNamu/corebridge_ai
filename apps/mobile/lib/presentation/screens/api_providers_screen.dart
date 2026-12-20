@@ -1,6 +1,8 @@
 import 'dart:async';
+import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../core/network/aro_keys_client.dart';
 import '../../core/constants/ai_models.dart';
 import '../../core/di/providers.dart';
 import '../../core/theme/app_theme.dart';
@@ -42,14 +44,28 @@ class _ApiProvidersScreenState extends ConsumerState<ApiProvidersScreen> {
   Future<void> _load() async {
     final uid = ref.read(firebaseServiceProvider).currentUserId;
     if (uid == null) return;
-    final keys = await ref.read(userSettingsRepositoryProvider).getApiKeys(uid);
+    var keys = await ref.read(userSettingsRepositoryProvider).getApiKeys(uid);
+    // Keys from before they were kept on the server move there once, and leave Firestore.
+    try {
+      keys = await moveProviderKeysToServer(
+        client: ref.read(aroKeysClientProvider),
+        save: (k) => ref.read(userSettingsRepositoryProvider).saveApiKeys(uid, k),
+        keys: keys,
+      );
+    } catch (_) {
+      // They keep working from the app until the move succeeds next time.
+    }
     if (mounted) setState(() {
       _keys = keys;
       _isLoading = false;
     });
   }
 
-  String? _keyFor(String provider) => _keys.forProvider(provider);
+  bool _hasKey(String provider) => _keys.hasKeyFor(provider);
+
+  void _snack(String text) {
+    if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
+  }
 
   String _providerName(String key) {
     if (key == 'aro') return 'ARO';
@@ -114,9 +130,8 @@ class _ApiProvidersScreenState extends ConsumerState<ApiProvidersScreen> {
     }
   }
 
+  /// Asks the provider which models the key can use. An empty [apiKey] means the key saved on the server.
   Future<void> _autoDetectModel(String providerKey, String apiKey) async {
-    if (apiKey.trim().isEmpty) return;
-
     setState(() => _detectingProvider = providerKey);
     try {
       final models = await ref.read(aiRouterClientProvider).listModels(
@@ -161,19 +176,25 @@ class _ApiProvidersScreenState extends ConsumerState<ApiProvidersScreen> {
   }
 
   Future<void> _showKeyDialog(_ProviderMeta provider, {bool isEdit = false}) async {
-    final controller = TextEditingController(text: isEdit ? (_keyFor(provider.key) ?? '') : '');
+    // The saved key never comes back from the server: editing means pasting a new one.
+    final controller = TextEditingController();
+    final hint = _keys.serverHint(provider.key);
 
     final result = await showDialog<String>(
       context: context,
       builder: (dialogContext) => AlertDialog(
         backgroundColor: AppColors.surfaceRaised,
-        title: Text(isEdit ? 'Update ${provider.name} key' : 'Connect ${provider.name}'),
+        title: Text(isEdit ? 'Replace ${provider.name} key' : 'Connect ${provider.name}'),
         content: TextField(
           controller: controller,
           obscureText: true,
           autofocus: true,
           style: TextStyle(color: AppColors.textPrimary),
-          decoration: const InputDecoration(hintText: 'Paste your API key'),
+          decoration: InputDecoration(
+            hintText: isEdit ? 'Paste a new key' : 'Paste your API key',
+            helperText: isEdit && hint.isNotEmpty ? 'The saved key ends in $hint.' : 'Checked with the provider, then kept sealed on ARO\'s server.',
+            helperMaxLines: 2,
+          ),
         ),
         actions: [
           TextButton(onPressed: () => Navigator.pop(dialogContext), child: const Text('Cancel')),
@@ -186,7 +207,18 @@ class _ApiProvidersScreenState extends ConsumerState<ApiProvidersScreen> {
     );
 
     if (result != null && result.isNotEmpty) {
-      var updated = _applyKey(_keys, provider.key, result);
+      setState(() => _detectingProvider = provider.key);
+      SavedProviderKey saved;
+      try {
+        saved = await ref.read(aroKeysClientProvider).saveProviderKey(provider.key, result);
+      } catch (e) {
+        _snack(e is HttpException ? e.message : "Couldn't save the key. Check your connection and try again.");
+        if (mounted) setState(() => _detectingProvider = null);
+        return;
+      }
+      var updated = _keys.withServerKey(provider.key, saved.hint);
+      if (saved.models.isNotEmpty) updated = _applyModel(updated, provider.key, saved.models.first);
+      if (provider.key == 'qwen' && saved.visionModels.isNotEmpty) updated = updated.copyWith(qwenVisionModel: saved.visionModels.first);
       // First-ever connected provider becomes the default automatically
       // — most users only ever connect one, and this way "def is the
       // one in the chat screen" holds true without an extra tap.
@@ -195,7 +227,8 @@ class _ApiProvidersScreenState extends ConsumerState<ApiProvidersScreen> {
         updated = updated.copyWith(defaultProvider: provider.key);
       }
       await _save(updated);
-      unawaited(_autoDetectModel(provider.key, result));
+      if (mounted) setState(() => _detectingProvider = null);
+      _snack(saved.models.isEmpty ? 'Key saved.' : 'Key saved. Using ${saved.models.first}.');
     }
   }
 
@@ -259,7 +292,15 @@ class _ApiProvidersScreenState extends ConsumerState<ApiProvidersScreen> {
     );
 
     if (confirmed == true) {
-      var updated = _applyKey(_keys, provider.key, '');
+      if (_keys.serverHint(provider.key).isNotEmpty) {
+        try {
+          await ref.read(aroKeysClientProvider).removeProviderKey(provider.key);
+        } catch (_) {
+          _snack("Couldn't remove the key. Check your connection and try again.");
+          return;
+        }
+      }
+      var updated = _keys.withServerKey(provider.key, '');
       updated = _applyModel(updated, provider.key, '');
       if (provider.key == 'qwen') updated = updated.copyWith(qwenVisionModel: '');
       // Clear the default if this provider WAS the default — leaving a
@@ -268,23 +309,6 @@ class _ApiProvidersScreenState extends ConsumerState<ApiProvidersScreen> {
         updated = updated.copyWith(defaultProvider: '');
       }
       await _save(updated);
-    }
-  }
-
-  /// Returns [base] with the provider's key set. Taking the base explicitly
-  /// lets several changes be chained without losing earlier ones.
-  static UserApiKeys _applyKey(UserApiKeys base, String providerKey, String value) {
-    switch (providerKey) {
-      case 'claude':
-        return base.copyWith(claude: value);
-      case 'openai':
-        return base.copyWith(openai: value);
-      case 'gemini':
-        return base.copyWith(gemini: value);
-      case 'qwen':
-        return base.copyWith(qwen: value);
-      default:
-        return base;
     }
   }
 
@@ -305,8 +329,8 @@ class _ApiProvidersScreenState extends ConsumerState<ApiProvidersScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final connected = _providers.where((p) => (_keyFor(p.key) ?? '').isNotEmpty).toList();
-    final available = _providers.where((p) => (_keyFor(p.key) ?? '').isEmpty).toList();
+    final connected = _providers.where((p) => _hasKey(p.key)).toList();
+    final available = _providers.where((p) => !_hasKey(p.key)).toList();
 
     return Scaffold(
       appBar: AppBar(title: const Text('API Providers')),
@@ -324,8 +348,9 @@ class _ApiProvidersScreenState extends ConsumerState<ApiProvidersScreen> {
                 const SizedBox(height: 16),
                 Row(
                   children: [
-                    Text('Connected Providers', style: Theme.of(context).textTheme.titleLarge),
-                    const Spacer(),
+                    Expanded(
+                      child: Text('Connected Providers', maxLines: 1, overflow: TextOverflow.ellipsis, style: Theme.of(context).textTheme.titleLarge),
+                    ),
                     if (available.isNotEmpty)
                       TextButton.icon(
                         onPressed: () => _showAddProviderSheet(available),
@@ -367,7 +392,7 @@ class _ApiProvidersScreenState extends ConsumerState<ApiProvidersScreen> {
                             Text('Your keys are safe and secure', style: Theme.of(context).textTheme.bodyLarge),
                             const SizedBox(height: 2),
                             Text(
-                              'Keys are stored in your private Firestore user profile and only ever leave your account to reach the provider you chose, via ARO AI\'s Edge Function router.',
+                              'Each key is checked with its provider, then kept encrypted on ARO\'s server. It is never shown again or sent back to the app; ARO opens it only to call the provider you chose.',
                               style: Theme.of(context).textTheme.labelSmall,
                             ),
                           ],
@@ -407,11 +432,13 @@ class _ApiProvidersScreenState extends ConsumerState<ApiProvidersScreen> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Row(
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 2,
+                  crossAxisAlignment: WrapCrossAlignment.center,
                   children: [
-                    Text(provider.name, style: TextStyle(color: AppColors.textPrimary, fontWeight: FontWeight.w600)),
+                    Text(provider.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: AppColors.textPrimary, fontWeight: FontWeight.w600)),
                     if (isDefault) ...[
-                      const SizedBox(width: 6),
                       Container(
                         padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
                         decoration: BoxDecoration(color: AppColors.accent.withValues(alpha: 0.15), borderRadius: BorderRadius.circular(6)),
@@ -423,7 +450,9 @@ class _ApiProvidersScreenState extends ConsumerState<ApiProvidersScreen> {
                 if (isDetecting)
                   Text('Detecting your model…', style: TextStyle(color: AppColors.textMuted, fontSize: 12))
                 else
-                  Text('Model: $resolvedModel', style: TextStyle(color: AppColors.textMuted, fontSize: 12)),
+                  Text('Model: $resolvedModel', maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: AppColors.textMuted, fontSize: 12)),
+                if (_keys.serverHint(provider.key).isNotEmpty)
+                  Text('Key •••• ${_keys.serverHint(provider.key)}', style: TextStyle(color: AppColors.textMuted, fontSize: 12)),
               ],
             ),
           ),
@@ -451,13 +480,13 @@ class _ApiProvidersScreenState extends ConsumerState<ApiProvidersScreen> {
             onSelected: (value) {
               if (value == 'edit') _showKeyDialog(provider, isEdit: true);
               if (value == 'model') _showModelDialog(provider);
-              if (value == 'redetect') _autoDetectModel(provider.key, _keyFor(provider.key) ?? '');
+              if (value == 'redetect') _autoDetectModel(provider.key, _keys.forProvider(provider.key) ?? '');
               if (value == 'setDefault') _setDefault(provider.key);
               if (value == 'remove') _removeKey(provider);
             },
             itemBuilder: (context) => [
               if (!isDefault) const PopupMenuItem(value: 'setDefault', child: Text('Set as default')),
-              const PopupMenuItem(value: 'edit', child: Text('Edit key')),
+              const PopupMenuItem(value: 'edit', child: Text('Replace key')),
               const PopupMenuItem(value: 'model', child: Text('Edit model')),
               const PopupMenuItem(value: 'redetect', child: Text('Re-detect model')),
               const PopupMenuItem(value: 'remove', child: Text('Remove key')),

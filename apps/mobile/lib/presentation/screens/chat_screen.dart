@@ -1,6 +1,9 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import '../../core/network/aro_keys_client.dart';
 import '../../core/di/providers.dart';
 import '../../core/providers/conversation_provider.dart';
 import '../../core/providers/discussion_provider.dart';
@@ -104,6 +107,12 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
 
     try {
       final apiKeys = await ref.read(userSettingsRepositoryProvider).getApiKeys(uid);
+      // Keys from before they were kept on the server move there once (and leave Firestore).
+      unawaited(moveProviderKeysToServer(
+        client: ref.read(aroKeysClientProvider),
+        save: (k) => ref.read(userSettingsRepositoryProvider).saveApiKeys(uid, k),
+        keys: apiKeys,
+      ).then((_) {}, onError: (_) {}));
       final defaultProvider = apiKeys.defaultProvider;
       if (defaultProvider != null && defaultProvider.isNotEmpty) {
         final match = availableModels.where((m) => m.provider == defaultProvider);

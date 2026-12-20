@@ -40,9 +40,10 @@ class SendMessageUseCase {
 
     final apiKeys = await _userSettingsRepository.getApiKeys(uid);
     // ARO 1.5 runs on ARO AI's own server — no user key involved.
-    final apiKey = UserApiKeys.requiresKey(provider) ? apiKeys.forProvider(provider) : '';
+    // A key saved on the server isn't sent: the server uses it when the request has none.
+    final apiKey = UserApiKeys.requiresKey(provider) ? (apiKeys.forProvider(provider) ?? '') : '';
 
-    if (UserApiKeys.requiresKey(provider) && (apiKey == null || apiKey.trim().isEmpty)) {
+    if (UserApiKeys.requiresKey(provider) && !apiKeys.hasKeyFor(provider)) {
       throw StateError('No API key set for $provider. Add one in Settings → AI Providers.');
     }
 
@@ -73,7 +74,7 @@ class SendMessageUseCase {
       history: historyMaps,
       userMessage: userMessage,
       attachments: attachments,
-      apiKey: apiKey ?? '',
+      apiKey: apiKey,
       thinkingEnabled: thinkingEnabled,
       webSearch: webSearch,
       mode: mode,

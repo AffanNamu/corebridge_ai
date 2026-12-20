@@ -22,9 +22,10 @@ export async function* streamAssistantReply(params: {
 
   const idToken = await user.getIdToken();
   const apiKeys = await getUserApiKeys(user.uid);
-  const apiKey = apiKeys[params.provider];
+  // A key saved on the server isn't sent: ai-router uses it when the request has none.
+  const apiKey = apiKeys[params.provider] ?? '';
 
-  if (!apiKey) {
+  if (!apiKey && !apiKeys.serverKeys?.[params.provider]) {
     throw new Error(
       `No API key set for ${params.provider}. Add one in Settings → AI Providers.`,
     );

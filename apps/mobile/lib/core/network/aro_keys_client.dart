@@ -3,6 +3,8 @@ import 'dart:io';
 
 import 'package:firebase_auth/firebase_auth.dart';
 
+import '../../domain/entities/user_api_keys.dart';
+
 /// An ARO API key, as listed (the key itself is shown only once, when it is made).
 class AroApiKey {
   final String id;
@@ -67,4 +69,59 @@ class AroKeysClient {
   }
 
   Future<bool> revoke(String id) async => (await _call('revoke', {'id': id}))['revoked'] == true;
+
+  /// Saves the user's own key for an AI provider on the server, after the provider accepts it.
+  /// The key is never returned; the result has its last four characters and the models it can use.
+  Future<SavedProviderKey> saveProviderKey(String provider, String key) async =>
+      SavedProviderKey.fromMap(Map<String, dynamic>.from((await _call('provider_save', {'provider': provider, 'key': key}))['key'] as Map));
+
+  Future<bool> removeProviderKey(String provider) async => (await _call('provider_remove', {'provider': provider}))['removed'] == true;
+
+  /// The one-time move of keys the app kept in Firestore. Returns the providers that moved.
+  Future<List<String>> moveProviderKeys(Map<String, String> keys) async =>
+      ((await _call('provider_move', {'keys': keys}))['moved'] as List? ?? const []).map((p) => p.toString()).toList();
+}
+
+/// A provider key as the server describes it: never the key itself.
+class SavedProviderKey {
+  final String provider;
+  final String hint;
+  final List<String> models;
+  final List<String> visionModels;
+
+  const SavedProviderKey({required this.provider, required this.hint, this.models = const [], this.visionModels = const []});
+
+  factory SavedProviderKey.fromMap(Map<String, dynamic> m) {
+    final profile = m['profile'] is Map ? Map<String, dynamic>.from(m['profile'] as Map) : const <String, dynamic>{};
+    List<String> list(Object? v) => v is List ? v.map((e) => e.toString()).toList() : const [];
+    return SavedProviderKey(
+      provider: m['provider'] as String? ?? '',
+      hint: m['hint'] as String? ?? '',
+      models: list(profile['models']),
+      visionModels: list(profile['visionModels']),
+    );
+  }
+}
+
+/// Moves keys the app still keeps in Firestore to the server, then clears them from Firestore.
+/// Safe to call often: it does nothing when there is nothing left to move.
+Future<UserApiKeys> moveProviderKeysToServer({
+  required AroKeysClient client,
+  required Future<void> Function(UserApiKeys) save,
+  required UserApiKeys keys,
+}) async {
+  final local = <String, String>{
+    for (final p in const ['claude', 'openai', 'gemini', 'qwen'])
+      if ((keys.forProvider(p) ?? '').trim().isNotEmpty) p: keys.forProvider(p)!.trim(),
+  };
+  if (local.isEmpty) return keys;
+  final moved = await client.moveProviderKeys(local);
+  if (moved.isEmpty) return keys;
+  var updated = keys;
+  for (final p in moved) {
+    final key = local[p]!;
+    updated = updated.withServerKey(p, key.length > 4 ? key.substring(key.length - 4) : key);
+  }
+  await save(updated);
+  return updated;
 }

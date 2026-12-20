@@ -464,7 +464,7 @@ class _WorkspaceScreenState extends ConsumerState<WorkspaceScreen> {
     final keys = await ref.read(userSettingsRepositoryProvider).getApiKeys(uid);
     final option = ref.read(selectedModelProvider);
     final apiKey = UserApiKeys.requiresKey(option.provider) ? (keys.forProvider(option.provider) ?? '') : '';
-    if (UserApiKeys.requiresKey(option.provider) && apiKey.trim().isEmpty) {
+    if (UserApiKeys.requiresKey(option.provider) && !keys.hasKeyFor(option.provider)) {
       _snack('No API key for ${option.label}. Add one in API Providers, or pick ARO.');
       return;
     }

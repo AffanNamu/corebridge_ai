@@ -337,7 +337,7 @@ class _RepoAgentScreenState extends ConsumerState<RepoAgentScreen> {
     }
     final option = ref.read(selectedModelProvider);
     final apiKey = UserApiKeys.requiresKey(option.provider) ? (keys.forProvider(option.provider) ?? '') : '';
-    if (UserApiKeys.requiresKey(option.provider) && apiKey.trim().isEmpty) {
+    if (UserApiKeys.requiresKey(option.provider) && !keys.hasKeyFor(option.provider)) {
       takeBack('No API key for ${option.label}. Add one in API Providers, or pick ARO 1.5.');
       return;
     }

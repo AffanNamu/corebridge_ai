@@ -30,6 +30,7 @@ import { agentEndpoint, type AroResolution, canTryNext, resolveAro } from '../_s
 import { BridgeRegistry, BridgeStillRunning, type ToolImage } from '../_shared/bridge.ts';
 import { aroContextTokens, gate, GateError, type GateResult, logUsage, type UsageEvent } from '../_shared/cost.ts';
 import { type Db, dbFromEnv } from '../_shared/db.ts';
+import { keyForRequest } from '../_shared/provider_keys.ts';
 import { isAdmin, refund } from '../_shared/entitlements.ts';
 import type { VerifiedUser } from '../_shared/firebase-auth.ts';
 import { CORS_HEADERS, errorResponse, SSE_DONE, SSE_HEADERS, sseFrame } from '../_shared/http.ts';
@@ -567,7 +568,7 @@ export async function handleRequest(req: Request, deps: StudioDeps): Promise<Res
       const stronger = agentEndpoint(env);
       if (stronger) endpoints = [stronger, ...endpoints];
     } else {
-      endpoints = resolveEndpoints(body.provider, body.model, body.apiKey, 'agent', env);
+      endpoints = resolveEndpoints(body.provider, body.model, await keyForRequest(db, user.uid, body.provider, body.apiKey, env), 'agent', env);
     }
   } catch (err) {
     return err instanceof ProviderError ? errorResponse(err.message, err.status) : errorResponse('Bad request', 400);

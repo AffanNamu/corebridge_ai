@@ -1,6 +1,6 @@
 # ARO Skills Platform: shared skills, any model, many workers, live actions
 
-**Status: stage 1 (ARO Discuss) and most of stage 2 (registry and one executor) are built; the rest is a proposal.**
+**Status: stage 1 (ARO Discuss), most of stage 2 (registry and one executor) and the core of stage 3 (your own keys on the server) are built; the rest is a proposal.**
 See section 11 for what each stage has. This document answers four engineering notes together, because they need the
 same foundation:
 
@@ -32,7 +32,7 @@ Every capability below has one of these statuses, used throughout:
 |---|---|---|---|
 | Provider adapters | **Works** | `_shared/llm/tool_chat.ts`, `chat_stream.ts`, `types.ts` | One tool-calling turn normalised across Anthropic (Messages API) and Chat Completions (OpenAI, Qwen, Gemini's OpenAI surface, ARO on vLLM). Provider-specific data (Gemini thought signatures, Claude thinking blocks) is replayed exactly. **This is already the model gateway.** |
 | Central ARO router | **Works** | `_shared/aro.ts` | Picks general, coding, research or translation; checks the plan (`aro_authorize`); falls back to ARO 1.5, then the backup. |
-| BYOK (Claude, OpenAI, Gemini, Qwen) | **Partly** | `llm/providers.ts`, app `api_providers_screen.dart` | Keys are stored in Firestore (owner-only rules) and **sent from the app with every request**. They are not encrypted on the server, so background jobs can't use them, and there are no custom base URLs or self-hosted endpoints. Good: a BYOK request only ever goes to the user's own provider, so there is no silent switch to an ARO-funded model. |
+| BYOK (Claude, OpenAI, Gemini, Qwen) | **Partly** (stage 3 moved keys to the server; this row is the audit before it) | `llm/providers.ts`, app `api_providers_screen.dart` | Keys are stored in Firestore (owner-only rules) and **sent from the app with every request**. They are not encrypted on the server, so background jobs can't use them, and there are no custom base URLs or self-hosted endpoints. Good: a BYOK request only ever goes to the user's own provider, so there is no silent switch to an ARO-funded model. |
 | Model capability profiles | **Missing** | | Nothing records whether a model supports tools, vision, streaming or its context size. Code branches on provider names instead. |
 | Models without tool calling | **Missing** | | Such models can chat but can't use tools. |
 
@@ -600,7 +600,7 @@ Each stage ships on its own, with tests. Stages that cost money are approved fir
 |---|---|---|---|
 | 1 | **ARO Discuss** (docs/ARO_DISCUSS.md), **built** | Modes, pinned text, suggestions and versions | No |
 | 2 | **Registry and one executor**, **built except skills in Workspace and chat** | Manifest, `_shared/registry/`, `runTool`, metering hook. aro-agent and aro-studio moved onto it with **no behaviour change** (existing suites must pass). Skills available in Workspace and chat. | No |
-| 3 | **BYO API on the server** | `aro_provider_keys`, sealed keys, custom OpenAI-compatible endpoints, capability profiles, one-time move off Firestore, JSON-protocol mode | No |
+| 3 | **BYO API on the server**, **core built** (see below) | `aro_provider_keys`, sealed keys, custom OpenAI-compatible endpoints, capability profiles, one-time move off Firestore, JSON-protocol mode | No |
 | 4 | **Metering and efficiency** | `aro_resource_events`, plan budgets, page, search and document caches, file-read dedupe, task notes. **Baseline measured first.** | No (bench runs use free or existing budget) |
 | 5 | **Fan-out** | Planner, `agent.worker`, `plan.merge`, concurrency caps, partial results. First workload: research 100 books (test A). | Model tokens for the test runs |
 | 6 | **Office outputs** | XLSX and PPTX skills with checks in the sandbox (open, recalculate, render slides) | No |
@@ -651,6 +651,60 @@ The order puts the parts everything else depends on first (registry, keys, meter
 
 **Not done yet in stage 2:** method skills in Workspace and a tool loop in chat (section 3.5). Both change what those
 surfaces do, so they come with the work that needs them, not as part of this no-change refactor.
+
+### What stage 3 built
+
+The plan in section 5.1 was simplified where the app did not need more yet: one key per provider, as the app has always
+had, so a request names the provider and the server finds the key. No `keyId` is needed.
+
+- **Table:** `supabase/migrations/20270106000000_aro_provider_keys.sql`, `aro_provider_keys(user_id, provider,
+  sealed_key, key_hint, profile, created_at, updated_at, last_used_at)`.
+  - One row per user and provider; saving again replaces it, and removing deletes it.
+  - Locked like the other key tables: RLS on, nothing for anon or authenticated, service role only through
+    `aro_provider_key_save`, `_list`, `_take` and `_remove`.
+  - `_list` never returns the sealed key. `_take` records use at most once a minute.
+  - Deleting an account deletes its keys (`aro_account_tables`).
+- **Sealing:** `_shared/provider_keys.ts` seals with `secret_box` (AES-256-GCM, `ARO_SECRETS_KEY`, rotation through
+  `ARO_SECRETS_KEY_PREVIOUS`). The seal is bound to `provider-key:<user>:<provider>`, so a sealed value copied to another
+  user or provider does not open.
+- **Check before saving:** the key is checked by listing the provider's models. That call is free, so no tiny paid call
+  is made. A refused key (401 or 403) is not saved, and the user is told so. The models found are stored in the profile
+  and set as the model in the app.
+- **`aro-keys`:** new actions `provider_save`, `provider_list`, `provider_remove` and `provider_move`. No action ever
+  returns a key.
+- **Use:** `ai-router` (chat and model listing), `aro-agent` and `aro-studio` use the saved key when a request has no
+  `apiKey`. Older apps that still send `apiKey` keep working. A missing key gives the same "Add one in Settings → AI
+  Providers" message as before.
+- **Move off Firestore:**
+  - The app moves any key still in `users/{uid}.apiKeys` when Chat or API Providers opens. The web does it when
+    Settings opens.
+  - The move saves without the provider check, so a key that worked keeps working.
+  - Only after the server has it is the Firestore copy blanked. Firestore keeps the last four characters
+    (`apiKeys.serverKeys`) for display.
+  - The GitHub token is not part of this move; it moved to ARO Connect earlier.
+- **App and web:**
+  - API Providers (app) and Settings (web) show `Key •••• abcd` and offer Replace and Remove. They never show the saved
+    key.
+  - A refused key shows the provider's reason.
+- **Tests:**
+  - `supabase/functions/tests/provider_keys_test.ts`: sealing, binding to the user, a wrong server key, listing without
+    the key, chat and model listing with the saved key, removal, the move, and refusals.
+  - `apps/mobile/test/provider_keys_test.dart`: the entity, the move, and the screen in both themes.
+
+**Live status:** the four functions are deployed. The migration is **not applied to the live database yet**, because
+that needs the owner's approval. Until it is, nothing breaks:
+- Requests that carry a key work as before.
+- The app keeps any key it still holds.
+- Saving a new key on the server fails with an error and changes nothing.
+
+**Not done yet in stage 3:**
+
+- **Custom OpenAI-compatible base URLs.** These need every model call (streaming, tools, completion) to go through
+  pinned egress, not only the key check. The table allows only the four providers until that is done.
+- **Fuller capability profiles** (tools, vision, context size) and **monthly caps.** Only the model list is stored.
+- **Background jobs using the user's key.** The key is now on the server, so this is possible, but no job engine uses
+  it yet.
+- **JSON-protocol mode** (section 4.2).
 
 
 ---

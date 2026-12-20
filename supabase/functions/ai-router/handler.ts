@@ -91,6 +91,7 @@ import { streamChat } from '../_shared/llm/chat_stream.ts';
 import { Capability, listModels } from '../_shared/llm/list_models.ts';
 import { resolveEndpoints } from '../_shared/llm/providers.ts';
 import { ARO_OFFLINE_MESSAGE, pauseService, withoutUnfundedRunpod } from '../_shared/gpu_status.ts';
+import { keyForRequest } from '../_shared/provider_keys.ts';
 import { type ChatMessage, type ContentPart, type Endpoint, isProviderId, ProviderError, textOf } from '../_shared/llm/types.ts';
 
 export interface RouterDeps {
@@ -262,7 +263,8 @@ export async function handleRequest(req: Request, deps: RouterDeps): Promise<Res
   if (body.action === 'listModels') {
     try {
       const capability: Capability = body.capability === 'vision' ? 'vision' : 'chat';
-      const models = await listModels(provider, body.apiKey, capability, deps.fetchImpl, deps.env);
+      const apiKey = await keyForRequest(db, user.uid, provider, body.apiKey, env);
+      const models = await listModels(provider, apiKey, capability, deps.fetchImpl, deps.env);
       return jsonResponse({ models });
     } catch (err) {
       return providerErrorResponse(err);
@@ -402,7 +404,7 @@ export async function handleRequest(req: Request, deps: RouterDeps): Promise<Res
         endpoints = funded.endpoints;
       }
     } else {
-      endpoints = resolveEndpoints(provider, body.model, body.apiKey, 'chat', env);
+      endpoints = resolveEndpoints(provider, body.model, await keyForRequest(db, user.uid, provider, body.apiKey, env), 'chat', env);
     }
   } catch (err) {
     return providerErrorResponse(err);

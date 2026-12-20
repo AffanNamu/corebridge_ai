@@ -8,18 +8,14 @@ import { ToolsButton } from '@/components/ToolServers';
 import { RequireAuth } from '@/lib/auth';
 import { firebase } from '@/lib/firebase';
 import { ThemePicker } from '@/lib/theme';
+import { type ProviderField, ProviderRow } from '@/components/ProviderKeys';
 import {
-  getUserApiKeys,
-  saveUserApiKeys,
-  type UserApiKeys,
-} from '@/data/repositories_impl/user-settings-repository';
-
-interface ProviderField {
-  key: keyof UserApiKeys;
-  label: string;
-  placeholder: string;
-  helpUrl: string;
-}
+  type KeyProvider,
+  listProviderKeys,
+  moveProviderKeys,
+  type SavedProviderKey,
+  setServerHint,
+} from '@/lib/provider_keys';
 
 const PROVIDER_FIELDS: ProviderField[] = [
   {
@@ -50,9 +46,9 @@ const PROVIDER_FIELDS: ProviderField[] = [
 
 export default function SettingsPage() {
   const [uid, setUid] = useState<string | null>(null);
-  const [apiKeys, setApiKeys] = useState<UserApiKeys>({});
-  const [isSaving, setIsSaving] = useState(false);
-  const [savedMessage, setSavedMessage] = useState(false);
+  const [saved, setSaved] = useState<Partial<Record<KeyProvider, SavedProviderKey>>>({});
+  const [loaded, setLoaded] = useState(false);
+  const [loadError, setLoadError] = useState('');
 
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(firebase().auth, async (user) => {
@@ -60,28 +56,20 @@ export default function SettingsPage() {
         return;
       }
       setUid(user.uid);
-      const keys = await getUserApiKeys(user.uid);
-      setApiKeys(keys);
+      try {
+        // Keys from before they were kept on the server move there once, and leave Firestore.
+        await moveProviderKeys(user.uid).catch(() => []);
+        const keys = await listProviderKeys();
+        setSaved(Object.fromEntries(keys.map((k) => [k.provider, k])));
+      } catch (e) {
+        setLoadError(e instanceof Error ? e.message : "Couldn't load your keys.");
+      } finally {
+        setLoaded(true);
+      }
     });
 
     return unsubscribe;
   }, []);
-
-  const handleSave = async () => {
-    if (!uid) {
-      return;
-    }
-
-    setIsSaving(true);
-
-    try {
-      await saveUserApiKeys(uid, apiKeys);
-      setSavedMessage(true);
-      setTimeout(() => setSavedMessage(false), 2000);
-    } finally {
-      setIsSaving(false);
-    }
-  };
 
   return (
     <RequireAuth>
@@ -122,39 +110,27 @@ export default function SettingsPage() {
           <section className="card mt-6 p-5" aria-labelledby="providers">
             <h2 id="providers" className="text-lg font-semibold text-text-primary">AI providers</h2>
             <p className="mt-1 text-sm text-text-secondary">
-              Add your own API keys for each provider you want to use. Keys are stored privately on your account and sent only to
-              that provider when you chat.
+              Use your own key for any of these providers. Each key is checked with its provider, then kept encrypted on ARO&apos;s
+              server. It is never shown again or sent back to your browser; ARO opens it only to call the provider you chose.
             </p>
-            <div className="mt-5 space-y-5">
+            {loadError && <p role="alert" className="mt-3 text-sm text-error">{loadError}</p>}
+            <div className="mt-5 space-y-3">
               {PROVIDER_FIELDS.map((field) => (
-                <div key={field.key}>
-                  <label htmlFor={`key-${field.key}`} className="mb-1 flex items-center justify-between text-sm font-medium text-text-primary">
-                    {field.label}
-                    <a href={field.helpUrl} target="_blank" rel="noreferrer" className="text-xs font-normal text-accent-text hover:underline">
-                      Get a key
-                    </a>
-                  </label>
-                  <input
-                    id={`key-${field.key}`}
-                    type="password"
-                    value={apiKeys[field.key] ?? ''}
-                    onChange={(e) => {
-                      const value = e.target.value;
-                      setApiKeys((prev) => ({ ...prev, [field.key]: value }));
-                    }}
-                    placeholder={field.placeholder}
-                    className="input"
-                    autoComplete="off"
-                    spellCheck={false}
-                  />
-                </div>
+                <ProviderRow
+                  key={field.key}
+                  field={field}
+                  saved={saved[field.key]}
+                  disabled={!uid || !loaded}
+                  onSaved={async (k) => {
+                    setSaved((prev) => ({ ...prev, [field.key]: k }));
+                    if (uid) await setServerHint(uid, field.key, k.hint, k.profile.models?.[0] ?? '').catch(() => {});
+                  }}
+                  onRemoved={async () => {
+                    setSaved((prev) => ({ ...prev, [field.key]: undefined }));
+                    if (uid) await setServerHint(uid, field.key, '', '').catch(() => {});
+                  }}
+                />
               ))}
-            </div>
-            <div className="mt-6 flex items-center gap-3">
-              <button onClick={handleSave} disabled={isSaving || !uid} className="btn-primary">
-                {isSaving ? 'Saving…' : 'Save keys'}
-              </button>
-              {savedMessage && <span role="status" className="text-sm text-success">Saved.</span>}
             </div>
           </section>
         </div>

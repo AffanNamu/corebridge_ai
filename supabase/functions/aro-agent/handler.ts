@@ -83,6 +83,7 @@ import {
 import { ciDecision, type InstallSaver, PACKAGE_CHECKED_TOOLS, type SandboxRun, toolDefinitions, ToolRunner } from './tools.ts';
 import { PROGRESS_NOTES_RULE, FollowThrough, isAroNote, SilenceCounter, withNudge } from '../_shared/progress_notes.ts';
 import { SPOKEN_INPUT_CODE_RULE, SPOKEN_INPUT_RULE } from '../_shared/spoken.ts';
+import { keyForRequest } from '../_shared/provider_keys.ts';
 import { ARO_OFFLINE_MESSAGE, pauseService, withoutUnfundedRunpod } from '../_shared/gpu_status.ts';
 
 export interface AgentDeps {
@@ -352,7 +353,7 @@ export async function handleRequest(req: Request, deps: AgentDeps): Promise<Resp
         endpoints = funded.endpoints;
       }
     } else {
-      endpoints = resolveEndpoints(body.provider, body.model, body.apiKey, 'agent', env);
+      endpoints = resolveEndpoints(body.provider, body.model, await keyForRequest(db, user.uid, body.provider, body.apiKey, env), 'agent', env);
     }
   } catch (err) {
     return err instanceof ProviderError ? errorResponse(err.message, err.status) : errorResponse('Bad request', 400);

@@ -4,17 +4,27 @@
 //   create { name }  → { key: { id, name, prefix, created_at }, secret }  (the secret is shown only now)
 //   list             → { keys }
 //   revoke { id }    → { revoked }
+//
+// Your own AI provider keys (Claude, OpenAI, Gemini, Qwen), sealed on the server (_shared/provider_keys.ts):
+//   provider_save { provider, key }       → { key: { provider, hint, profile, ... } }  (checked with the provider first)
+//   provider_list                         → { keys }   (never the keys themselves)
+//   provider_remove { provider }          → { removed }
+//   provider_move { keys: { claude?, ... } } → { moved: [provider], failed: [provider] }
+//       The one-time move from Firestore: saved without a check, so a key that worked keeps working.
 
 import { generateKey, hashKey } from '../_shared/api_keys.ts';
 import type { Db } from '../_shared/db.ts';
 import { dbFromEnv } from '../_shared/db.ts';
 import type { VerifiedUser } from '../_shared/firebase-auth.ts';
 import { CORS_HEADERS, errorResponse, jsonResponse } from '../_shared/http.ts';
+import { isKeyProvider, KEY_PROVIDERS, KeyProblem, listProviderKeys, removeProviderKey, saveProviderKey } from '../_shared/provider_keys.ts';
 
 export interface KeysDeps {
   verify: (req: Request) => Promise<VerifiedUser | null>;
   env?: (name: string) => string | undefined;
   db?: Db | null;
+  /** Used to check a provider key (listing its models). */
+  fetchImpl?: typeof fetch;
 }
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -49,10 +59,40 @@ export async function handleRequest(req: Request, deps: KeysDeps): Promise<Respo
         if (typeof body.id !== 'string' || !UUID.test(body.id)) return errorResponse('Invalid id.', 400);
         return jsonResponse({ revoked: await db.rpc('aro_api_key_revoke', { p_user: user.uid, p_id: body.id }) });
       }
+      case 'provider_save': {
+        if (!isKeyProvider(body.provider)) return errorResponse('Unknown provider.', 400);
+        if (typeof body.key !== 'string') return errorResponse('Paste a key.', 400);
+        const key = await saveProviderKey(db, user.uid, body.provider, body.key, { env, fetchImpl: deps.fetchImpl });
+        return jsonResponse({ key });
+      }
+      case 'provider_list':
+        return jsonResponse({ keys: await listProviderKeys(db, user.uid) });
+      case 'provider_remove': {
+        if (!isKeyProvider(body.provider)) return errorResponse('Unknown provider.', 400);
+        return jsonResponse({ removed: await removeProviderKey(db, user.uid, body.provider) });
+      }
+      case 'provider_move': {
+        const given = body.keys && typeof body.keys === 'object' ? body.keys as Record<string, unknown> : {};
+        const moved: string[] = [];
+        const failed: string[] = [];
+        for (const provider of KEY_PROVIDERS) {
+          const value = given[provider];
+          if (typeof value !== 'string' || !value.trim()) continue;
+          try {
+            await saveProviderKey(db, user.uid, provider, value, { env, check: false });
+            moved.push(provider);
+          } catch (err) {
+            if (err instanceof KeyProblem && err.status === 503) throw err;
+            failed.push(provider);
+          }
+        }
+        return jsonResponse({ moved, failed });
+      }
       default:
         return errorResponse('Unknown action.', 400);
     }
   } catch (err) {
+    if (err instanceof KeyProblem) return errorResponse(err.message, err.status);
     console.error('aro-keys failed:', err instanceof Error ? err.message : err);
     return errorResponse('Something went wrong. Try again.', 500);
   }
