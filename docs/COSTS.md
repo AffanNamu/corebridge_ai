@@ -168,7 +168,11 @@ Prompts and answers are **never** stored there.
 How the cost is estimated:
 - **ARO (`served_by = 'aro'`):** latency × `gpu_usd_per_second`. This is an upper bound, because batching shares a GPU between requests.
 - **Backup API:** tokens × `fallback_usd_per_mtok_in/out`. Set these to your backup provider's prices.
-- **Bring-your-own-key:** $0 to us, since the user's key pays; tokens are still recorded.
+- **ARO's own OpenRouter (`served_by = 'openrouter'`, provider `aro`):** the exact price OpenRouter reports in the answer
+  (`usage.cost`, in US dollars). If an answer has no price, tokens × `fallback_usd_per_mtok_in/out`. Needs migration
+  `20270111000000`. See `docs/AI_PROVIDERS.md`.
+- **Bring-your-own-key** (including a user's own OpenRouter, Bedrock or other key): $0 to us, since the user's key pays;
+  tokens are still recorded.
 
 `aro_spend_daily` keeps the running total for each UTC day.
 

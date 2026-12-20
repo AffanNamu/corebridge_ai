@@ -8,6 +8,7 @@
 
 import type { Db } from './db.ts';
 import { type Authorization, authorize, denialMessage, refund } from './entitlements.ts';
+import { HUB_PROVIDERS, openRouterHeaders } from './llm/catalog.ts';
 import { ARO_SYSTEM_PROMPT } from './llm/providers.ts';
 import { type ChatMessage, type Endpoint, ProviderError, textOf } from './llm/types.ts';
 
@@ -194,13 +195,48 @@ export async function resolveAro(
 /**
  * Endpoints to try, in order: the model on its server, then (for text
  * specialists) ARO 1.5 on the same server, then the backup model.
+ *
+ * ARO's own OpenRouter account (ARO_OPENROUTER_API_KEY, a Supabase secret) can serve ARO's models too: first by
+ * default (always on, paid per token, no GPU start-up wait), or after ARO's own server with
+ * ARO_OPENROUTER_ORDER=backup. The user's plan, token allowance and the daily budget apply as for any ARO call;
+ * OpenRouter's reported cost is what is counted (aro_log_usage, served_by 'openrouter').
  */
 export const ARO_REPETITION_PENALTY = 1.1;
+
+/** OpenRouter model for ARO's text models when ARO_OPENROUTER_MODEL isn't set. Reads pictures too. */
+export const ARO_OPENROUTER_DEFAULT_MODEL = 'qwen/qwen3.8-flash';
+
+/** ARO's own OpenRouter endpoint for one ARO model, or null when it isn't set up. */
+export function aroOpenRouter(kind: string, servedName: string, env: Env): Endpoint | null {
+  const key = cleanKey(env('ARO_OPENROUTER_API_KEY'));
+  if (!key) return null;
+  const text = env('ARO_OPENROUTER_MODEL')?.trim() || ARO_OPENROUTER_DEFAULT_MODEL;
+  let model = text;
+  if (kind === 'vision') {
+    model = env('ARO_OPENROUTER_VISION_MODEL')?.trim() || (HUB_PROVIDERS.openrouter.vision.test(text) ? text : '');
+    if (!model) return null;
+  } else {
+    // ARO_OPENROUTER_MODELS: {"aro-code": "<openrouter model>", ...} for a different model per ARO model.
+    try {
+      const map = JSON.parse(env('ARO_OPENROUTER_MODELS') || '{}');
+      if (typeof map?.[servedName] === 'string' && map[servedName].trim()) model = map[servedName].trim();
+    } catch {
+      console.warn('ARO_OPENROUTER_MODELS is not JSON; using ARO_OPENROUTER_MODEL for every ARO model.');
+    }
+  }
+  return {
+    provider: 'aro', kind: 'openai', baseUrl: HUB_PROVIDERS.openrouter.baseUrl(), apiKey: key, model,
+    servedBy: 'openrouter', headers: openRouterHeaders(env),
+  };
+}
 
 export function aroEndpoints(kind: string, servedName: string, env: Env): Endpoint[] {
   const endpoints: Endpoint[] = [];
   const key = cleanKey(env('ARO_MODEL_API_KEY')) || 'aro-no-key';
   const strip = (url: string) => url.replace(/\/+$/, '');
+  const openRouter = aroOpenRouter(kind, servedName, env);
+  const openRouterFirst = openRouter && (env('ARO_OPENROUTER_ORDER') ?? '').trim().toLowerCase() !== 'backup';
+  if (openRouter && openRouterFirst) endpoints.push(openRouter);
 
   if (kind === 'vision') {
     const url = env('ARO_VISION_BASE_URL')?.trim();
@@ -210,6 +246,7 @@ export function aroEndpoints(kind: string, servedName: string, env: Env): Endpoi
         model: servedName, servedBy: 'aro',
       });
     }
+    if (openRouter && !openRouterFirst) endpoints.push(openRouter);
   } else {
     const url = env('ARO_MODEL_BASE_URL')?.trim();
     if (url) {
@@ -221,6 +258,7 @@ export function aroEndpoints(kind: string, servedName: string, env: Env): Endpoi
         endpoints.push({ provider: 'aro', kind: 'openai', baseUrl: strip(url), apiKey: key, model: 'aro-1.5', servedBy: 'aro', extraBody });
       }
     }
+    if (openRouter && !openRouterFirst) endpoints.push(openRouter);
     const fallbackUrl = env('ARO_FALLBACK_BASE_URL')?.trim();
     const fallbackModel = env('ARO_FALLBACK_MODEL')?.trim();
     if (fallbackUrl && fallbackModel) {

@@ -1,10 +1,12 @@
 // Resolves a provider choice from the app into concrete endpoints.
 //
 // - claude / openai / gemini / qwen: BYOK — the user's own key, sent per request.
+// - openrouter, bedrock, groq, … (_shared/llm/catalog.ts): BYOK too, all on the OpenAI API.
 // - aro: ARO AI's own models — resolved by _shared/aro.ts, which checks the
 //   user's plan first. They never go through this function.
 
-import { Endpoint, ProviderError, ProviderId } from './types.ts';
+import { HUB_PROVIDERS, hubTarget, openRouterHeaders } from './catalog.ts';
+import { Endpoint, isHubProvider, ProviderError, ProviderId } from './types.ts';
 
 export const ARO_DISPLAY_NAME = 'ARO 1.5';
 
@@ -16,7 +18,7 @@ type Env = (name: string) => string | undefined;
 
 const defaultEnv: Env = (name) => Deno.env.get(name);
 
-const BYOK_BASE_URLS: Record<Exclude<ProviderId, 'aro'>, string> = {
+const BYOK_BASE_URLS: Record<'claude' | 'openai' | 'gemini' | 'qwen', string> = {
   claude: 'https://api.anthropic.com/v1',
   openai: 'https://api.openai.com/v1',
   gemini: 'https://generativelanguage.googleapis.com/v1beta',
@@ -62,6 +64,15 @@ export function resolveEndpoints(
     );
   }
   if (!model?.trim()) throw new ProviderError('Missing model', 400, false);
+
+  if (isHubProvider(provider)) {
+    const target = hubTarget(provider, key);
+    if (!target.key) throw new ProviderError(`No API key provided for ${HUB_PROVIDERS[provider].name}. Add one in Settings → AI Providers.`, 400, false);
+    return [{
+      provider, kind: 'openai', baseUrl: target.baseUrl, apiKey: target.key, model: model.trim(), servedBy: provider,
+      ...(provider === 'openrouter' ? { headers: openRouterHeaders(env) } : {}),
+    }];
+  }
 
   if (provider === 'gemini') {
     return [{

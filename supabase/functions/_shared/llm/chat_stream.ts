@@ -174,8 +174,8 @@ export function toOpenAIContent(content: string | ContentPart[]): unknown {
 
 function openAIThinkingFields(endpoint: Endpoint, thinking: boolean): Record<string, unknown> {
   if (endpoint.provider === 'qwen') return { enable_thinking: thinking };
-  // ARO runs Qwen3 under vLLM; its chat template takes enable_thinking.
-  if (endpoint.provider === 'aro') return { chat_template_kwargs: { enable_thinking: thinking } };
+  // ARO runs Qwen3 under vLLM; its chat template takes enable_thinking. Not when OpenRouter serves an ARO model.
+  if (endpoint.provider === 'aro' && endpoint.servedBy !== 'openrouter') return { chat_template_kwargs: { enable_thinking: thinking } };
   return {};
 }
 
@@ -198,7 +198,7 @@ async function* streamOpenAI(
 
   const response = await post(
     `${endpoint.baseUrl}/chat/completions`,
-    { Authorization: `Bearer ${endpoint.apiKey}` },
+    { ...(endpoint.headers ?? {}), Authorization: `Bearer ${endpoint.apiKey}` },
     body,
     options,
     label,
@@ -227,6 +227,8 @@ async function* streamOpenAI(
         input: event.usage.prompt_tokens,
         output: event.usage.completion_tokens ?? 0,
         cached: event.usage.prompt_tokens_details?.cached_tokens ?? 0,
+        // OpenRouter reports what the call cost, in US dollars (usage.cost).
+        ...(typeof event.usage.cost === 'number' && event.usage.cost >= 0 ? { costUsd: event.usage.cost } : {}),
       };
     }
     const finish = event.choices?.[0]?.finish_reason;

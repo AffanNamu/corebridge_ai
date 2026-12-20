@@ -113,6 +113,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
         save: (k) => ref.read(userSettingsRepositoryProvider).saveApiKeys(uid, k),
         keys: apiKeys,
       ).then((_) {}, onError: (_) {}));
+      ref.read(connectedProvidersProvider.notifier).state = apiKeys.connectedHub;
       final defaultProvider = apiKeys.defaultProvider;
       if (defaultProvider != null && defaultProvider.isNotEmpty) {
         final match = availableModels.where((m) => m.provider == defaultProvider);

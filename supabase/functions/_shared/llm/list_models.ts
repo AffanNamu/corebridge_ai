@@ -2,8 +2,9 @@
 // Called by the app right after a key is saved (ApiProvidersScreen).
 
 import { shortError } from '../http.ts';
+import { chatModelsFrom, HUB_PROVIDERS, hubTarget, openRouterHeaders, rankHub } from './catalog.ts';
 import { qwenBaseUrl } from './providers.ts';
-import { ProviderError, ProviderId } from './types.ts';
+import { isHubProvider, ProviderError, ProviderId } from './types.ts';
 
 export type Capability = 'chat' | 'vision';
 
@@ -21,6 +22,17 @@ export async function listModels(
 
   const key = apiKey?.trim();
   if (!key) throw new ProviderError(`No API key provided for ${provider}.`, 400, false);
+
+  if (isHubProvider(provider)) {
+    const entry = HUB_PROVIDERS[provider];
+    const target = hubTarget(provider, key);
+    const auth = { Authorization: `Bearer ${target.key}`, ...(provider === 'openrouter' ? openRouterHeaders(env) : {}) };
+    // Some lists are public: ask an endpoint that needs the key first, so a wrong key is caught when it is saved.
+    if (entry.checkUrl) await getJson(fetchImpl, entry.checkUrl, auth);
+    const url = /^https:\/\//.test(entry.modelsPath) ? entry.modelsPath : `${target.baseUrl}${entry.modelsPath}`;
+    const models = rankHub(chatModelsFrom(await getJson(fetchImpl, url, auth)), entry.keep);
+    return capability === 'vision' ? models.filter((id) => entry.vision.test(id)) : models;
+  }
 
   switch (provider) {
     case 'claude': {

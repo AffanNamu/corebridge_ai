@@ -5,13 +5,27 @@ import { doc, getDoc, setDoc } from 'firebase/firestore';
 import { callFn } from './api';
 import { firebase } from './firebase';
 
-export const KEY_PROVIDERS = ['claude', 'openai', 'gemini', 'qwen'] as const;
+/** One key, many models (supabase/functions/_shared/llm/catalog.ts): OpenRouter, Amazon Bedrock and others. */
+export const HUB_PROVIDERS = [
+  'openrouter', 'bedrock', 'huggingface', 'together', 'fireworks', 'groq', 'cerebras', 'deepseek', 'mistral', 'xai', 'moonshot',
+] as const;
+export const KEY_PROVIDERS = ['claude', 'openai', 'gemini', 'qwen', ...HUB_PROVIDERS] as const;
 export type KeyProvider = (typeof KEY_PROVIDERS)[number];
+
+export function isHubProvider(p: string): boolean {
+  return (HUB_PROVIDERS as readonly string[]).includes(p);
+}
+
+/** Regions offered for Amazon Bedrock (any AWS region works). */
+export const BEDROCK_REGIONS = [
+  'us-east-1', 'us-east-2', 'us-west-2', 'eu-central-1', 'eu-west-1', 'eu-west-2', 'eu-north-1',
+  'ap-south-1', 'ap-northeast-1', 'ap-southeast-1', 'ap-southeast-2', 'sa-east-1',
+];
 
 export interface SavedProviderKey {
   provider: KeyProvider;
   hint: string;
-  profile: { models?: string[]; visionModels?: string[]; checked?: boolean };
+  profile: { models?: string[]; visionModels?: string[]; checked?: boolean; region?: string };
   created_at: string;
   updated_at: string;
   last_used_at: string | null;
@@ -21,9 +35,9 @@ export async function listProviderKeys(): Promise<SavedProviderKey[]> {
   return (await callFn<{ keys: SavedProviderKey[] }>('aro-keys', 'provider_list')).keys ?? [];
 }
 
-/** Checked with the provider first; throws its message when the key is refused. */
-export async function saveProviderKey(provider: KeyProvider, key: string): Promise<SavedProviderKey> {
-  return (await callFn<{ key: SavedProviderKey }>('aro-keys', 'provider_save', { provider, key })).key;
+/** Checked with the provider first; throws its message when the key is refused. `region` is for Amazon Bedrock. */
+export async function saveProviderKey(provider: KeyProvider, key: string, region?: string): Promise<SavedProviderKey> {
+  return (await callFn<{ key: SavedProviderKey }>('aro-keys', 'provider_save', { provider, key, ...(region ? { region } : {}) })).key;
 }
 
 export async function removeProviderKey(provider: KeyProvider): Promise<boolean> {
@@ -33,7 +47,11 @@ export async function removeProviderKey(provider: KeyProvider): Promise<boolean>
 /** The hint map the app reads from Firestore (users/{uid}.apiKeys.serverKeys), kept in step with the server. */
 export async function setServerHint(uid: string, provider: KeyProvider, hint: string, model?: string): Promise<void> {
   const fields: Record<string, unknown> = { [provider]: '', serverKeys: { [provider]: hint } };
-  if (model !== undefined) fields[`${provider}Model`] = model;
+  // The app keeps the many-model providers' models in one map (UserApiKeys.models).
+  if (model !== undefined) {
+    if (isHubProvider(provider)) fields.models = { [provider]: model };
+    else fields[`${provider}Model`] = model;
+  }
   await setDoc(doc(firebase().db, 'users', uid), { apiKeys: fields, updatedAt: Date.now() }, { merge: true });
 }
 
@@ -42,7 +60,7 @@ export async function moveProviderKeys(uid: string): Promise<KeyProvider[]> {
   const snap = await getDoc(doc(firebase().db, 'users', uid));
   const stored = (snap.data()?.apiKeys ?? {}) as Record<string, unknown>;
   const local: Partial<Record<KeyProvider, string>> = {};
-  for (const p of KEY_PROVIDERS) {
+  for (const p of KEY_PROVIDERS.filter((k) => !isHubProvider(k))) {
     const v = stored[p];
     if (typeof v === 'string' && v.trim()) local[p] = v.trim();
   }

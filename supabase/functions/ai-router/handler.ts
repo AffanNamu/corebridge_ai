@@ -94,7 +94,7 @@ import { Capability, listModels } from '../_shared/llm/list_models.ts';
 import { resolveEndpoints } from '../_shared/llm/providers.ts';
 import { ARO_OFFLINE_MESSAGE, pauseService, withoutUnfundedRunpod } from '../_shared/gpu_status.ts';
 import { keyForRequest } from '../_shared/provider_keys.ts';
-import { type ChatMessage, type ContentPart, type Endpoint, isProviderId, ProviderError, textOf } from '../_shared/llm/types.ts';
+import { type ChatMessage, type ContentPart, type Endpoint, isProviderId, PROVIDER_LIST_TEXT, ProviderError, textOf } from '../_shared/llm/types.ts';
 
 export interface RouterDeps {
   verify: (req: Request) => Promise<VerifiedUser | null>;
@@ -261,7 +261,7 @@ export async function handleRequest(req: Request, deps: RouterDeps): Promise<Res
 
   const provider = body?.provider;
   if (!isProviderId(provider)) {
-    return errorResponse('provider must be one of: aro, claude, openai, gemini, qwen', 400);
+    return errorResponse(`provider must be one of: ${PROVIDER_LIST_TEXT}`, 400);
   }
 
   if (body.action === 'listModels') {
@@ -974,8 +974,12 @@ export async function streamWithFallback(
   for (const [index, endpoint] of endpoints.entries()) {
     let started = false;
     let usage: Usage | undefined;
-    const addUsage = (u: { input: number; output: number; cached?: number }) => {
-      usage = { input: (usage?.input ?? 0) + u.input, output: (usage?.output ?? 0) + u.output, cached: (usage?.cached ?? 0) + (u.cached ?? 0) };
+    const addUsage = (u: { input: number; output: number; cached?: number; costUsd?: number }) => {
+      const cost = u.costUsd === undefined && usage?.costUsd === undefined ? undefined : (usage?.costUsd ?? 0) + (u.costUsd ?? 0);
+      usage = {
+        input: (usage?.input ?? 0) + u.input, output: (usage?.output ?? 0) + u.output, cached: (usage?.cached ?? 0) + (u.cached ?? 0),
+        ...(cost === undefined ? {} : { costUsd: cost }),
+      };
     };
     const meta = () => sseFrame({ meta: { servedBy: endpoint.servedBy, model: endpoint.model, ...metaExtra } });
     try {

@@ -7,12 +7,13 @@
 // Older apps still send `apiKey` with each request; that keeps working. A request without one uses the saved key.
 
 import type { Db } from './db.ts';
+import { BEDROCK_REGIONS, bedrockCredential, HUB_PROVIDERS, isBedrockRegion } from './llm/catalog.ts';
 import { listModels } from './llm/list_models.ts';
-import { ProviderError, type ProviderId } from './llm/types.ts';
+import { HUB_PROVIDER_IDS, isHubProvider, ProviderError, type ProviderId } from './llm/types.ts';
 import { openAny, seal, secretKey } from './secret_box.ts';
 
 export type KeyProvider = Exclude<ProviderId, 'aro'>;
-export const KEY_PROVIDERS: readonly KeyProvider[] = ['claude', 'openai', 'gemini', 'qwen'];
+export const KEY_PROVIDERS: readonly KeyProvider[] = ['claude', 'openai', 'gemini', 'qwen', ...HUB_PROVIDER_IDS];
 
 type Env = (name: string) => string | undefined;
 
@@ -23,7 +24,7 @@ export function isKeyProvider(value: unknown): value is KeyProvider {
 export interface SavedProviderKey {
   provider: KeyProvider;
   hint: string;
-  profile: { models?: string[]; visionModels?: string[]; checked?: boolean };
+  profile: { models?: string[]; visionModels?: string[]; checked?: boolean; region?: string };
   created_at: string;
   updated_at: string;
   last_used_at: string | null;
@@ -58,33 +59,48 @@ export interface SaveOptions {
   check?: boolean;
   fetchImpl?: typeof fetch;
   env?: Env;
+  /** Amazon Bedrock only: the key's AWS region (default us-east-1). */
+  region?: string;
 }
 
 /** Checks, seals and saves a key. Returns what the app may see. */
 export async function saveProviderKey(db: Db, user: string, provider: KeyProvider, rawKey: string, opts: SaveOptions = {}): Promise<SavedProviderKey> {
   const env = opts.env ?? ((name: string) => Deno.env.get(name));
-  const key = rawKey.trim();
-  const problem = keyTextProblem(key);
+  let key = rawKey.trim();
+  const problem = keyTextProblem(provider === 'bedrock' ? bedrockCredential(key).key : key);
   if (problem) throw new KeyProblem(problem);
+  const profile: SavedProviderKey['profile'] = { checked: opts.check !== false };
+  if (provider === 'bedrock') {
+    // Saved as "<region>|<key>" so a request has both (catalog.ts bedrockCredential).
+    const region = opts.region === undefined || opts.region === '' ? bedrockCredential(key).region : opts.region;
+    if (!isBedrockRegion(region)) throw new KeyProblem(`That isn't an AWS region. Use one like ${BEDROCK_REGIONS.slice(0, 3).join(', ')}.`);
+    key = `${region}|${bedrockCredential(key).key}`;
+    profile.region = region;
+  }
   const box = await secretKey(env);
   if (!box) throw new KeyProblem("Saving keys isn't set up on the server yet.", 503);
 
-  const profile: SavedProviderKey['profile'] = { checked: opts.check !== false };
   if (opts.check !== false) {
     try {
-      profile.models = (await listModels(provider, key, 'chat', opts.fetchImpl, env)).slice(0, 20);
-      if (provider === 'qwen') {
+      const keep = isHubProvider(provider) ? HUB_PROVIDERS[provider].keep : 20;
+      profile.models = (await listModels(provider, key, 'chat', opts.fetchImpl, env)).slice(0, keep);
+      if (isHubProvider(provider)) {
+        const vision = HUB_PROVIDERS[provider].vision;
+        profile.visionModels = profile.models.filter((id) => vision.test(id)).slice(0, 10);
+      } else if (provider === 'qwen') {
         profile.visionModels = (await listModels(provider, key, 'vision', opts.fetchImpl, env).catch(() => [])).slice(0, 10);
       }
     } catch (err) {
       const status = err instanceof ProviderError ? err.status : 0;
-      if (status === 401 || status === 403) throw new KeyProblem(`${providerName(provider)} didn't accept this key. Check that you copied all of it.`);
+      // xAI answers 400 to a wrong key; a model list has no other way to be a bad request.
+      if (status === 401 || status === 403 || (status === 400 && isHubProvider(provider))) throw new KeyProblem(`${providerName(provider)} didn't accept this key. Check that you copied all of it.`);
       throw new KeyProblem(`Couldn't reach ${providerName(provider)} to check this key. Try again in a moment.`, 502);
     }
   }
   const sealed = await seal(box, key, context(user, provider));
+  const hint = keyHint(provider === 'bedrock' ? bedrockCredential(key).key : key);
   return await db.rpc<SavedProviderKey>('aro_provider_key_save', {
-    p_user: user, p_provider: provider, p_sealed: sealed, p_hint: keyHint(key), p_profile: profile,
+    p_user: user, p_provider: provider, p_sealed: sealed, p_hint: hint, p_profile: profile,
   });
 }
 
@@ -127,5 +143,6 @@ export async function keyForRequest(
 }
 
 export function providerName(provider: KeyProvider): string {
+  if (isHubProvider(provider)) return HUB_PROVIDERS[provider].name;
   return { claude: 'Anthropic', openai: 'OpenAI', gemini: 'Google Gemini', qwen: 'Qwen' }[provider];
 }

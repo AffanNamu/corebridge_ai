@@ -1,4 +1,5 @@
 import '../../core/constants/ai_models.dart';
+import '../../core/constants/ai_providers.dart';
 
 /// Per-user, per-provider API keys, model strings, a default provider
 /// choice, and the user's GitHub connection for the ARO coding agent.
@@ -33,6 +34,10 @@ class UserApiKeys {
   /// An empty hint means none. The four key fields above are only for keys not yet moved there.
   final Map<String, String> serverKeys;
 
+  /// The model to use for OpenRouter, Amazon Bedrock and the other many-model providers: provider → model id,
+  /// and '<provider>.vision' → a model of theirs that reads pictures.
+  final Map<String, String> models;
+
   const UserApiKeys({
     this.claude,
     this.openai,
@@ -47,6 +52,7 @@ class UserApiKeys {
     this.github,
     this.githubLogin,
     this.serverKeys = const {},
+    this.models = const {},
   });
 
   factory UserApiKeys.fromMap(Map<String, dynamic>? map) {
@@ -67,6 +73,9 @@ class UserApiKeys {
       serverKeys: map['serverKeys'] is Map
           ? Map<String, dynamic>.from(map['serverKeys'] as Map).map((k, v) => MapEntry(k, v is String ? v : ''))
           : const {},
+      models: map['models'] is Map
+          ? Map<String, dynamic>.from(map['models'] as Map).map((k, v) => MapEntry(k, v is String ? v : ''))
+          : const {},
     );
   }
 
@@ -85,6 +94,7 @@ class UserApiKeys {
       if (github != null) 'github': github,
       if (githubLogin != null) 'githubLogin': githubLogin,
       if (serverKeys.isNotEmpty) 'serverKeys': serverKeys,
+      if (models.isNotEmpty) 'models': models,
     };
   }
 
@@ -95,6 +105,9 @@ class UserApiKeys {
 
   /// Whether the user has a key for this provider, on the server or (not yet moved) in the app.
   bool hasKeyFor(String provider) => (forProvider(provider) ?? '').trim().isNotEmpty || serverHint(provider).isNotEmpty;
+
+  /// The many-model providers (OpenRouter, Amazon Bedrock, …) the user has a key for.
+  Set<String> get connectedHub => AiProviders.hub.map((p) => p.id).where(hasKeyFor).toSet();
 
   /// The last four characters of the key saved on the server, or ''.
   String serverHint(String provider) => serverKeys[provider] ?? '';
@@ -128,6 +141,10 @@ class UserApiKeys {
       if (vision != null && vision.isNotEmpty) return vision;
       return AiModels.visionModelFor(provider, AiModels.qwenDefault);
     }
+    if (hasImages && AiProviders.isHub(provider)) {
+      final vision = models['$provider.vision']?.trim();
+      if (vision != null && vision.isNotEmpty) return vision;
+    }
     final override = _modelOverrideFor(provider)?.trim();
     if (override != null && override.isNotEmpty) return override;
     return AiModels.defaultFor(provider);
@@ -144,9 +161,13 @@ class UserApiKeys {
       case 'qwen':
         return qwenModel;
       default:
-        return null;
+        return models[provider];
     }
   }
+
+  /// This with [model] as the provider's model (and [vision] as its picture model, when given). '' clears it.
+  UserApiKeys withHubModel(String provider, String model, {String? vision}) =>
+      copyWith(models: {...models, provider: model, if (vision != null) '$provider.vision': vision});
 
   UserApiKeys copyWith({
     String? claude,
@@ -162,6 +183,7 @@ class UserApiKeys {
     String? github,
     String? githubLogin,
     Map<String, String>? serverKeys,
+    Map<String, String>? models,
   }) {
     return UserApiKeys(
       claude: claude ?? this.claude,
@@ -177,6 +199,7 @@ class UserApiKeys {
       github: github ?? this.github,
       githubLogin: githubLogin ?? this.githubLogin,
       serverKeys: serverKeys ?? this.serverKeys,
+      models: models ?? this.models,
     );
   }
 }

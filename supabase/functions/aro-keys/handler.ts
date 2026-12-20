@@ -5,8 +5,11 @@
 //   list             → { keys }
 //   revoke { id }    → { revoked }
 //
-// Your own AI provider keys (Claude, OpenAI, Gemini, Qwen), sealed on the server (_shared/provider_keys.ts):
-//   provider_save { provider, key }       → { key: { provider, hint, profile, ... } }  (checked with the provider first)
+// Your own AI provider keys, sealed on the server (_shared/provider_keys.ts): Claude, OpenAI, Gemini, Qwen, and the
+// many-model providers in _shared/llm/catalog.ts (OpenRouter, Amazon Bedrock, Hugging Face, Groq, …):
+//   provider_catalog                      → { providers: [{ id, name, keysUrl, group, blurb, needsRegion?, regions? }] }
+//   provider_save { provider, key, region? } → { key: { provider, hint, profile, ... } }  (checked with the provider first;
+//                                            region is for Amazon Bedrock)
 //   provider_list                         → { keys }   (never the keys themselves)
 //   provider_remove { provider }          → { removed }
 //   provider_move { keys: { claude?, ... } } → { moved: [provider], failed: [provider] }
@@ -17,6 +20,7 @@ import type { Db } from '../_shared/db.ts';
 import { dbFromEnv } from '../_shared/db.ts';
 import type { VerifiedUser } from '../_shared/firebase-auth.ts';
 import { CORS_HEADERS, errorResponse, jsonResponse } from '../_shared/http.ts';
+import { hubCatalogue } from '../_shared/llm/catalog.ts';
 import { isKeyProvider, KEY_PROVIDERS, KeyProblem, listProviderKeys, removeProviderKey, saveProviderKey } from '../_shared/provider_keys.ts';
 
 export interface KeysDeps {
@@ -62,9 +66,12 @@ export async function handleRequest(req: Request, deps: KeysDeps): Promise<Respo
       case 'provider_save': {
         if (!isKeyProvider(body.provider)) return errorResponse('Unknown provider.', 400);
         if (typeof body.key !== 'string') return errorResponse('Paste a key.', 400);
-        const key = await saveProviderKey(db, user.uid, body.provider, body.key, { env, fetchImpl: deps.fetchImpl });
+        if (body.region !== undefined && typeof body.region !== 'string') return errorResponse('Invalid region.', 400);
+        const key = await saveProviderKey(db, user.uid, body.provider, body.key, { env, fetchImpl: deps.fetchImpl, region: body.region });
         return jsonResponse({ key });
       }
+      case 'provider_catalog':
+        return jsonResponse({ providers: hubCatalogue() });
       case 'provider_list':
         return jsonResponse({ keys: await listProviderKeys(db, user.uid) });
       case 'provider_remove': {
@@ -93,6 +100,10 @@ export async function handleRequest(req: Request, deps: KeysDeps): Promise<Respo
     }
   } catch (err) {
     if (err instanceof KeyProblem) return errorResponse(err.message, err.status);
+    // The database lists the providers it takes; a newer function can be live before that list grows.
+    if (/aro_provider_keys_provider_check/.test(err instanceof Error ? err.message : String(err))) {
+      return errorResponse("Keys for this provider can't be saved yet. Try again later.", 503);
+    }
     console.error('aro-keys failed:', err instanceof Error ? err.message : err);
     return errorResponse('Something went wrong. Try again.', 500);
   }

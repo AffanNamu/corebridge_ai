@@ -7,6 +7,8 @@
 ///
 /// Last verified: July 29, 2026 — re-check provider docs periodically,
 /// since these strings change every few weeks in this market.
+import 'ai_providers.dart';
+
 class AiModels {
   AiModels._();
 
@@ -50,7 +52,8 @@ class AiModels {
       case 'qwen':
         return qwenDefault;
       default:
-        throw ArgumentError('Unknown provider: $provider');
+        // OpenRouter, Amazon Bedrock and the other many-model providers: the model detected for the key wins.
+        return AiProviders.defaultModel(provider);
     }
   }
 

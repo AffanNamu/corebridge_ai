@@ -21,7 +21,7 @@
 > | No ads, no analytics or tracking SDKs | `apps/mobile/pubspec.yaml`, `apps/web/package.json` |
 
 <!-- published:start -->
-Version: 2026-12-07
+Version: 2026-12-20
 
 This policy explains what personal data ARO AI collects, why, who we share it with, how long we keep it, and the choices
 and rights you have. ARO AI (the app, the website and the ARO models) is provided by **Nassara CoreTech Ventures** (ARO
@@ -78,6 +78,8 @@ We share your data only with the service providers that run ARO AI for us, and o
 | Supabase | Our database, file storage and servers (Library, projects, jobs, memory, credits) |
 | RunPod | The GPUs that run ARO's own models, ARO 3D and video rendering |
 | Anthropic, OpenAI, Google (Gemini), Alibaba Cloud (Qwen) | Answer your request when you choose one of their models, or when ARO needs a backup model |
+| OpenRouter | Runs some of ARO's own models for us, and answers your request when you connect your own OpenRouter key |
+| Amazon Web Services (Amazon Bedrock), Hugging Face, Together AI, Fireworks AI, Groq, Cerebras, DeepSeek, Mistral AI, xAI, Moonshot AI | Answer your request only when you connect your own key for that provider and choose one of its models |
 | Tavily, Serper, Brave Search, DuckDuckGo | Web search, when you ask ARO to search the web (only the search words are sent) |
 | Cloudinary | Storing and resizing images you attach |
 | GitHub, and other tools you connect | Only when you connect them, to do what you ask there |

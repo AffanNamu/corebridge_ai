@@ -40,7 +40,7 @@ import { resolveEndpoints } from '../_shared/llm/providers.ts';
 import {
   type AgentMessage, type AssistantTurn, chatWithTools, dropImages, seesImages, type ToolCall, type ToolDefinition, type ToolResult, withoutImages,
 } from '../_shared/llm/tool_chat.ts';
-import { type Endpoint, isProviderId, ProviderError } from '../_shared/llm/types.ts';
+import { type Endpoint, isProviderId, PROVIDER_LIST_TEXT, ProviderError } from '../_shared/llm/types.ts';
 import { FIND_TOOLS, McpError, type McpRegistry, type McpTool, parseMcpServers, toolsPromptList } from '../_shared/mcp.ts';
 import { classLine, decide, mayAllowForChat } from '../_shared/connect/classes.ts';
 import { loadMcp } from '../_shared/connect/mcp_store.ts';
@@ -606,7 +606,7 @@ export async function handleRequest(req: Request, deps: StudioDeps): Promise<Res
   } catch {
     return errorResponse('Invalid JSON body', 400);
   }
-  if (!isProviderId(body?.provider)) return errorResponse('provider must be one of: aro, claude, openai, gemini, qwen', 400);
+  if (!isProviderId(body?.provider)) return errorResponse(`provider must be one of: ${PROVIDER_LIST_TEXT}`, 400);
   const message = typeof body.message === 'string' ? body.message.trim() : '';
   if (message.length > MAX_MESSAGE_CHARS) return errorResponse('Message is too long', 400);
   if (!message && body.continue !== true) return errorResponse('Send a message or continue: true', 400);

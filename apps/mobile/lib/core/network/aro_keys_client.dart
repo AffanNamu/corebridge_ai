@@ -72,8 +72,9 @@ class AroKeysClient {
 
   /// Saves the user's own key for an AI provider on the server, after the provider accepts it.
   /// The key is never returned; the result has its last four characters and the models it can use.
-  Future<SavedProviderKey> saveProviderKey(String provider, String key) async =>
-      SavedProviderKey.fromMap(Map<String, dynamic>.from((await _call('provider_save', {'provider': provider, 'key': key}))['key'] as Map));
+  /// [region] is for Amazon Bedrock (an AWS region such as us-east-1).
+  Future<SavedProviderKey> saveProviderKey(String provider, String key, {String? region}) async => SavedProviderKey.fromMap(
+      Map<String, dynamic>.from((await _call('provider_save', {'provider': provider, 'key': key, if (region != null) 'region': region}))['key'] as Map));
 
   Future<bool> removeProviderKey(String provider) async => (await _call('provider_remove', {'provider': provider}))['removed'] == true;
 

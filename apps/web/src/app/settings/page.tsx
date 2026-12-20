@@ -10,6 +10,7 @@ import { firebase } from '@/lib/firebase';
 import { ThemePicker } from '@/lib/theme';
 import { type ProviderField, ProviderRow } from '@/components/ProviderKeys';
 import {
+  BEDROCK_REGIONS,
   type KeyProvider,
   listProviderKeys,
   moveProviderKeys,
@@ -44,6 +45,25 @@ const PROVIDER_FIELDS: ProviderField[] = [
   },
 ];
 
+/** One key, many models: the same list as the server's (_shared/llm/catalog.ts) and the app's. */
+const HUB_FIELDS: ProviderField[] = [
+  { key: 'openrouter', label: 'OpenRouter', placeholder: 'sk-or-v1-...', helpUrl: 'https://openrouter.ai/keys',
+    blurb: 'One key for hundreds of models: Claude, GPT, Gemini, Grok, DeepSeek, Qwen, Llama and more.' },
+  { key: 'bedrock', label: 'Amazon Bedrock', placeholder: 'Amazon Bedrock API key', helpUrl: 'https://console.aws.amazon.com/bedrock/home#/api-keys',
+    blurb: 'An Amazon Bedrock API key and its AWS region.', regions: BEDROCK_REGIONS },
+  { key: 'huggingface', label: 'Hugging Face', placeholder: 'hf_...', helpUrl: 'https://huggingface.co/settings/tokens',
+    blurb: 'Open models from many hosts with one Hugging Face token.' },
+  { key: 'together', label: 'Together AI', placeholder: 'API key', helpUrl: 'https://api.together.ai/settings/api-keys',
+    blurb: 'Open models: Llama, DeepSeek, Qwen, Kimi, GLM and more.' },
+  { key: 'fireworks', label: 'Fireworks AI', placeholder: 'fw_...', helpUrl: 'https://fireworks.ai/account/api-keys', blurb: 'Fast open models.' },
+  { key: 'groq', label: 'Groq', placeholder: 'gsk_...', helpUrl: 'https://console.groq.com/keys', blurb: 'Very fast answers from open models.' },
+  { key: 'cerebras', label: 'Cerebras', placeholder: 'csk-...', helpUrl: 'https://cloud.cerebras.ai', blurb: 'Very fast answers from open models.' },
+  { key: 'deepseek', label: 'DeepSeek', placeholder: 'sk-...', helpUrl: 'https://platform.deepseek.com/api_keys', blurb: "DeepSeek's own models." },
+  { key: 'mistral', label: 'Mistral AI', placeholder: 'API key', helpUrl: 'https://console.mistral.ai/api-keys', blurb: "Mistral's own models." },
+  { key: 'xai', label: 'xAI (Grok)', placeholder: 'xai-...', helpUrl: 'https://console.x.ai', blurb: "xAI's Grok models." },
+  { key: 'moonshot', label: 'Moonshot AI (Kimi)', placeholder: 'sk-...', helpUrl: 'https://platform.moonshot.ai/console/api-keys', blurb: "Moonshot's Kimi models." },
+];
+
 export default function SettingsPage() {
   const [uid, setUid] = useState<string | null>(null);
   const [saved, setSaved] = useState<Partial<Record<KeyProvider, SavedProviderKey>>>({});
@@ -70,6 +90,23 @@ export default function SettingsPage() {
 
     return unsubscribe;
   }, []);
+
+  const row = (field: ProviderField) => (
+    <ProviderRow
+      key={field.key}
+      field={field}
+      saved={saved[field.key]}
+      disabled={!uid || !loaded}
+      onSaved={async (k) => {
+        setSaved((prev) => ({ ...prev, [field.key]: k }));
+        if (uid) await setServerHint(uid, field.key, k.hint, k.profile.models?.[0] ?? '').catch(() => {});
+      }}
+      onRemoved={async () => {
+        setSaved((prev) => ({ ...prev, [field.key]: undefined }));
+        if (uid) await setServerHint(uid, field.key, '', '').catch(() => {});
+      }}
+    />
+  );
 
   return (
     <RequireAuth>
@@ -115,22 +152,14 @@ export default function SettingsPage() {
             </p>
             {loadError && <p role="alert" className="mt-3 text-sm text-error">{loadError}</p>}
             <div className="mt-5 space-y-3">
-              {PROVIDER_FIELDS.map((field) => (
-                <ProviderRow
-                  key={field.key}
-                  field={field}
-                  saved={saved[field.key]}
-                  disabled={!uid || !loaded}
-                  onSaved={async (k) => {
-                    setSaved((prev) => ({ ...prev, [field.key]: k }));
-                    if (uid) await setServerHint(uid, field.key, k.hint, k.profile.models?.[0] ?? '').catch(() => {});
-                  }}
-                  onRemoved={async () => {
-                    setSaved((prev) => ({ ...prev, [field.key]: undefined }));
-                    if (uid) await setServerHint(uid, field.key, '', '').catch(() => {});
-                  }}
-                />
-              ))}
+              {PROVIDER_FIELDS.map(row)}
+            </div>
+            <h3 className="mt-8 text-base font-semibold text-text-primary">One key, many models</h3>
+            <p className="mt-1 text-sm text-text-secondary">
+              OpenRouter, Amazon Bedrock and other providers that give one key for many models. Bring your own key: you pay the provider directly.
+            </p>
+            <div className="mt-4 space-y-3">
+              {HUB_FIELDS.map(row)}
             </div>
           </section>
         </div>

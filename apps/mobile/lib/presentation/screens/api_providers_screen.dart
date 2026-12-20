@@ -2,8 +2,11 @@ import 'dart:async';
 import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:url_launcher/url_launcher.dart';
 import '../../core/network/aro_keys_client.dart';
 import '../../core/constants/ai_models.dart';
+import '../../core/constants/ai_providers.dart';
+import '../../core/providers/selected_model_provider.dart';
 import '../../core/di/providers.dart';
 import '../../core/theme/app_theme.dart';
 import '../../domain/entities/user_api_keys.dart';
@@ -20,7 +23,18 @@ class _ProviderMeta {
   final String name;
   final Color color;
   final IconData icon;
-  const _ProviderMeta(this.key, this.name, this.color, this.icon);
+
+  /// The many-model providers (OpenRouter, Amazon Bedrock, …): one line about them, where to get a key, a region.
+  final HubProvider? hub;
+  const _ProviderMeta(this.key, this.name, this.color, this.icon, [this.hub]);
+
+  bool get isHub => hub != null;
+}
+
+_ProviderMeta _hubMeta(HubProvider p) {
+  const colors = {'many': Color(0xFF7C5CFF), 'fast': Color(0xFFF5A524), 'maker': Color(0xFF14B8A6)};
+  const icons = {'many': Icons.hub_outlined, 'fast': Icons.bolt_rounded, 'maker': Icons.memory_rounded};
+  return _ProviderMeta(p.id, p.name, colors[p.group]!, icons[p.group]!, p);
 }
 
 class _ApiProvidersScreenState extends ConsumerState<ApiProvidersScreen> {
@@ -28,11 +42,12 @@ class _ApiProvidersScreenState extends ConsumerState<ApiProvidersScreen> {
   bool _isLoading = true;
   String? _detectingProvider;
 
-  static const _providers = [
-    _ProviderMeta('claude', 'Anthropic (Claude)', Color(0xFFD97757), Icons.auto_awesome_rounded),
-    _ProviderMeta('openai', 'OpenAI', Color(0xFF10A37F), Icons.bubble_chart_rounded),
-    _ProviderMeta('gemini', 'Google Gemini', Color(0xFF4285F4), Icons.diamond_rounded),
-    _ProviderMeta('qwen', 'Qwen (Alibaba)', Color(0xFF6236FF), Icons.hub_rounded),
+  static final _providers = [
+    const _ProviderMeta('claude', 'Anthropic (Claude)', Color(0xFFD97757), Icons.auto_awesome_rounded),
+    const _ProviderMeta('openai', 'OpenAI', Color(0xFF10A37F), Icons.bubble_chart_rounded),
+    const _ProviderMeta('gemini', 'Google Gemini', Color(0xFF4285F4), Icons.diamond_rounded),
+    const _ProviderMeta('qwen', 'Qwen (Alibaba)', Color(0xFF6236FF), Icons.hub_rounded),
+    for (final p in AiProviders.hub) _hubMeta(p),
   ];
 
   @override
@@ -55,10 +70,13 @@ class _ApiProvidersScreenState extends ConsumerState<ApiProvidersScreen> {
     } catch (_) {
       // They keep working from the app until the move succeeds next time.
     }
-    if (mounted) setState(() {
-      _keys = keys;
-      _isLoading = false;
-    });
+    if (mounted) {
+      ref.read(connectedProvidersProvider.notifier).state = keys.connectedHub;
+      setState(() {
+        _keys = keys;
+        _isLoading = false;
+      });
+    }
   }
 
   bool _hasKey(String provider) => _keys.hasKeyFor(provider);
@@ -115,6 +133,7 @@ class _ApiProvidersScreenState extends ConsumerState<ApiProvidersScreen> {
     final uid = ref.read(firebaseServiceProvider).currentUserId;
     if (uid == null) return;
     await ref.read(userSettingsRepositoryProvider).saveApiKeys(uid, updated);
+    ref.read(connectedProvidersProvider.notifier).state = updated.connectedHub;
     if (mounted) setState(() => _keys = updated);
   }
 
@@ -145,14 +164,18 @@ class _ApiProvidersScreenState extends ConsumerState<ApiProvidersScreen> {
 
       // Qwen keeps its vision-capable models under separate ids, so detect
       // one too — images sent with Qwen use it (UserApiKeys.modelFor).
-      if (providerKey == 'qwen') {
+      if (providerKey == 'qwen' || AiProviders.isHub(providerKey)) {
         try {
           final visionModels = await ref.read(aiRouterClientProvider).listModels(
                 provider: providerKey,
                 apiKey: apiKey,
                 capability: 'vision',
               );
-          if (visionModels.isNotEmpty) updated = updated.copyWith(qwenVisionModel: visionModels.first);
+          if (visionModels.isNotEmpty) {
+            updated = providerKey == 'qwen'
+                ? updated.copyWith(qwenVisionModel: visionModels.first)
+                : updated.withHubModel(providerKey, updated.models[providerKey] ?? models.first, vision: visionModels.first);
+          }
         } catch (_) {
           // Text chat still works without a detected vision model.
         }
@@ -179,23 +202,51 @@ class _ApiProvidersScreenState extends ConsumerState<ApiProvidersScreen> {
     // The saved key never comes back from the server: editing means pasting a new one.
     final controller = TextEditingController();
     final hint = _keys.serverHint(provider.key);
+    final needsRegion = provider.hub?.needsRegion ?? false;
+    var region = AiProviders.bedrockRegions.first;
 
+    final keyField = TextField(
+      controller: controller,
+      obscureText: true,
+      autofocus: true,
+      style: TextStyle(color: AppColors.textPrimary),
+      decoration: InputDecoration(
+        hintText: isEdit ? 'Paste a new key' : 'Paste your API key',
+        helperText: isEdit && hint.isNotEmpty ? 'The saved key ends in $hint.' : 'Checked with the provider, then kept sealed on ARO\'s server.',
+        helperMaxLines: 2,
+      ),
+    );
     final result = await showDialog<String>(
       context: context,
       builder: (dialogContext) => AlertDialog(
         backgroundColor: AppColors.surfaceRaised,
         title: Text(isEdit ? 'Replace ${provider.name} key' : 'Connect ${provider.name}'),
-        content: TextField(
-          controller: controller,
-          obscureText: true,
-          autofocus: true,
-          style: TextStyle(color: AppColors.textPrimary),
-          decoration: InputDecoration(
-            hintText: isEdit ? 'Paste a new key' : 'Paste your API key',
-            helperText: isEdit && hint.isNotEmpty ? 'The saved key ends in $hint.' : 'Checked with the provider, then kept sealed on ARO\'s server.',
-            helperMaxLines: 2,
-          ),
-        ),
+        content: !provider.isHub
+            ? keyField
+            : Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(provider.hub!.blurb, style: TextStyle(color: AppColors.textMuted, fontSize: 13)),
+                  TextButton.icon(
+                    style: TextButton.styleFrom(padding: EdgeInsets.zero, visualDensity: VisualDensity.compact),
+                    onPressed: () => launchUrl(Uri.parse(provider.hub!.keysUrl), mode: LaunchMode.externalApplication),
+                    icon: const Icon(Icons.open_in_new_rounded, size: 16),
+                    label: Text('Get a key from ${provider.name}'),
+                  ),
+                  if (needsRegion) ...[
+                    DropdownButtonFormField<String>(
+                      initialValue: region,
+                      isExpanded: true,
+                      decoration: const InputDecoration(labelText: 'AWS region of the key'),
+                      items: [for (final r in AiProviders.bedrockRegions) DropdownMenuItem(value: r, child: Text(r))],
+                      onChanged: (v) => region = v ?? region,
+                    ),
+                    const SizedBox(height: 8),
+                  ],
+                  keyField,
+                ],
+              ),
         actions: [
           TextButton(onPressed: () => Navigator.pop(dialogContext), child: const Text('Cancel')),
           FilledButton(
@@ -210,7 +261,7 @@ class _ApiProvidersScreenState extends ConsumerState<ApiProvidersScreen> {
       setState(() => _detectingProvider = provider.key);
       SavedProviderKey saved;
       try {
-        saved = await ref.read(aroKeysClientProvider).saveProviderKey(provider.key, result);
+        saved = await ref.read(aroKeysClientProvider).saveProviderKey(provider.key, result, region: needsRegion ? region : null);
       } catch (e) {
         _snack(e is HttpException ? e.message : "Couldn't save the key. Check your connection and try again.");
         if (mounted) setState(() => _detectingProvider = null);
@@ -219,6 +270,9 @@ class _ApiProvidersScreenState extends ConsumerState<ApiProvidersScreen> {
       var updated = _keys.withServerKey(provider.key, saved.hint);
       if (saved.models.isNotEmpty) updated = _applyModel(updated, provider.key, saved.models.first);
       if (provider.key == 'qwen' && saved.visionModels.isNotEmpty) updated = updated.copyWith(qwenVisionModel: saved.visionModels.first);
+      if (provider.isHub) {
+        updated = updated.withHubModel(provider.key, updated.models[provider.key] ?? '', vision: saved.visionModels.isEmpty ? '' : saved.visionModels.first);
+      }
       // First-ever connected provider becomes the default automatically
       // — most users only ever connect one, and this way "def is the
       // one in the chat screen" holds true without an extra tap.
@@ -246,7 +300,9 @@ class _ApiProvidersScreenState extends ConsumerState<ApiProvidersScreen> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(
-              'Enter the exact model string your API key works with. Leave blank to use auto-detection / the current default ($currentDefault).',
+              currentDefault.isEmpty
+                  ? 'Enter the exact model id your key works with, as ${provider.name} writes it. Leave blank to use the one detected for your key.'
+                  : 'Enter the exact model string your API key works with. Leave blank to use auto-detection / the current default ($currentDefault).',
               style: TextStyle(color: AppColors.textMuted, fontSize: 13),
             ),
             const SizedBox(height: 12),
@@ -303,6 +359,7 @@ class _ApiProvidersScreenState extends ConsumerState<ApiProvidersScreen> {
       var updated = _keys.withServerKey(provider.key, '');
       updated = _applyModel(updated, provider.key, '');
       if (provider.key == 'qwen') updated = updated.copyWith(qwenVisionModel: '');
+      if (provider.isHub) updated = updated.withHubModel(provider.key, '', vision: '');
       // Clear the default if this provider WAS the default — leaving a
       // default pointing at a removed key would silently break Chat.
       if (_keys.defaultProvider == provider.key) {
@@ -323,7 +380,7 @@ class _ApiProvidersScreenState extends ConsumerState<ApiProvidersScreen> {
       case 'qwen':
         return base.copyWith(qwenModel: value);
       default:
-        return base;
+        return AiProviders.isHub(providerKey) ? base.withHubModel(providerKey, value) : base;
     }
   }
 
@@ -331,6 +388,8 @@ class _ApiProvidersScreenState extends ConsumerState<ApiProvidersScreen> {
   Widget build(BuildContext context) {
     final connected = _providers.where((p) => _hasKey(p.key)).toList();
     final available = _providers.where((p) => !_hasKey(p.key)).toList();
+    final availableCore = available.where((p) => !p.isHub).toList();
+    final availableHub = available.where((p) => p.isHub).toList();
 
     return Scaffold(
       appBar: AppBar(title: const Text('API Providers')),
@@ -367,11 +426,22 @@ class _ApiProvidersScreenState extends ConsumerState<ApiProvidersScreen> {
                   )
                 else
                   ...connected.map((p) => _buildProviderTile(p, isDefault: p.key == _keys.defaultProvider)),
-                if (available.isNotEmpty) ...[
+                if (availableCore.isNotEmpty) ...[
                   const SizedBox(height: 24),
                   Text('Available Providers', style: Theme.of(context).textTheme.titleLarge),
                   const SizedBox(height: 8),
-                  ...available.map((p) => _buildAvailableTile(p)),
+                  ...availableCore.map((p) => _buildAvailableTile(p)),
+                ],
+                if (availableHub.isNotEmpty) ...[
+                  const SizedBox(height: 24),
+                  Text('One key, many models', style: Theme.of(context).textTheme.titleLarge),
+                  const SizedBox(height: 4),
+                  Text(
+                    'OpenRouter, Amazon Bedrock and other providers that give one key for many models. Bring your own key: you pay the provider directly.',
+                    style: TextStyle(color: AppColors.textMuted, fontSize: 12),
+                  ),
+                  const SizedBox(height: 8),
+                  ...availableHub.map((p) => _buildAvailableTile(p)),
                 ],
                 const SizedBox(height: 24),
                 Container(
@@ -517,7 +587,16 @@ class _ApiProvidersScreenState extends ConsumerState<ApiProvidersScreen> {
           ),
           const SizedBox(width: 12),
           Expanded(
-            child: Text(provider.name, style: TextStyle(color: AppColors.textPrimary, fontWeight: FontWeight.w600)),
+            child: provider.isHub
+                ? Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(provider.name, style: TextStyle(color: AppColors.textPrimary, fontWeight: FontWeight.w600)),
+                      const SizedBox(height: 2),
+                      Text(provider.hub!.blurb, maxLines: 2, overflow: TextOverflow.ellipsis, style: TextStyle(color: AppColors.textMuted, fontSize: 12)),
+                    ],
+                  )
+                : Text(provider.name, style: TextStyle(color: AppColors.textPrimary, fontWeight: FontWeight.w600)),
           ),
           TextButton(
             onPressed: () => _showKeyDialog(provider),
@@ -533,9 +612,10 @@ class _ApiProvidersScreenState extends ConsumerState<ApiProvidersScreen> {
       context: context,
       backgroundColor: AppColors.surfaceRaised,
       shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(AppRadii.xl))),
+      isScrollControlled: true,
       builder: (sheetContext) => SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
+        child: ListView(
+          shrinkWrap: true,
           children: available.map((p) => ListTile(
             leading: Icon(p.icon, color: p.color),
             title: Text(p.name),

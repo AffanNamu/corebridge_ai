@@ -180,6 +180,8 @@ export interface Usage {
   input: number;
   output: number;
   cached?: number;
+  /** What the provider says the call cost (OpenRouter reports it). */
+  costUsd?: number;
 }
 
 export interface UsageEvent {
@@ -227,6 +229,7 @@ export async function logUsage(
         input_tokens: Math.round(event.usage?.input ?? 0),
         output_tokens: Math.round(event.usage?.output ?? 0),
         cached_tokens: Math.round(event.usage?.cached ?? 0),
+        ...(typeof event.usage?.costUsd === 'number' && Number.isFinite(event.usage.costUsd) ? { cost_usd: event.usage.costUsd } : {}),
         latency_ms: Math.round(event.latencyMs),
         status: event.status ?? 'ok',
       },

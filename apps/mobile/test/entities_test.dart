@@ -86,7 +86,14 @@ void main() {
     // Voice and Creative are used from their own screens, not the chat picker.
     expect(aro, isNot(contains('aro-voice')));
     expect(aro, isNot(contains('aro-creative')));
-    expect(availableModels.where((m) => !m.isAro).map((m) => m.provider), ['claude', 'openai', 'gemini', 'qwen']);
+    final core = ['claude', 'openai', 'gemini', 'qwen'];
+    expect(availableModels.where((m) => !m.isAro).map((m) => m.provider).take(4), core);
+    // Hub providers (OpenRouter, Bedrock, …) are listed after them, but the picker shows one only once its key is saved.
+    expect(availableModels.where((m) => !m.isAro).map((m) => m.provider), containsAll(['openrouter', 'bedrock']));
+    final shown = pickerModels(const {}, availableModels.first).where((m) => !m.isAro).map((m) => m.provider);
+    expect(shown, core);
+    final withOr = pickerModels(const {'openrouter'}, availableModels.first).where((m) => !m.isAro).map((m) => m.provider);
+    expect(withOr, [...core, 'openrouter']);
     expect(availableModels.where((m) => m.supportsVision && m.isAro).map((m) => m.aroModel), ['auto', 'aro-vision']);
   });
 

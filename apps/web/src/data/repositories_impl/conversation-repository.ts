@@ -1,5 +1,6 @@
 import { firebase } from '@/lib/firebase';
 import { functionsUrl } from '@/lib/api';
+import type { KeyProvider } from '@/lib/provider_keys';
 import { getUserApiKeys } from './user-settings-repository';
 
 interface ChatMessage {
@@ -13,7 +14,7 @@ interface ChatMessage {
  * Throws a clear error if that provider's key hasn't been set yet.
  */
 export async function* streamAssistantReply(params: {
-  provider: 'claude' | 'openai' | 'gemini' | 'qwen';
+  provider: KeyProvider;
   model: string;
   messages: ChatMessage[];
 }): AsyncGenerator<string> {
@@ -23,9 +24,10 @@ export async function* streamAssistantReply(params: {
   const idToken = await user.getIdToken();
   const apiKeys = await getUserApiKeys(user.uid);
   // A key saved on the server isn't sent: ai-router uses it when the request has none.
-  const apiKey = apiKeys[params.provider] ?? '';
+  const apiKey = (apiKeys as Record<string, unknown>)[params.provider];
+  const sent = typeof apiKey === 'string' ? apiKey : '';
 
-  if (!apiKey && !apiKeys.serverKeys?.[params.provider]) {
+  if (!sent && !apiKeys.serverKeys?.[params.provider]) {
     throw new Error(
       `No API key set for ${params.provider}. Add one in Settings → AI Providers.`,
     );
@@ -41,7 +43,7 @@ export async function* streamAssistantReply(params: {
       provider: params.provider,
       model: params.model,
       messages: params.messages,
-      apiKey,
+      apiKey: sent,
     }),
   });
 

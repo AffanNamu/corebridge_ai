@@ -11,6 +11,7 @@ class ModelPickerChip extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final selected = ref.watch(selectedModelProvider);
+    final connected = ref.watch(connectedProvidersProvider);
     final thinkingEnabled = ref.watch(thinkingModeEnabledProvider);
     final webEnabled = ref.watch(webSearchEnabledProvider);
     final docsOnly = ref.watch(knowledgeOnlyProvider);
@@ -25,7 +26,7 @@ class ModelPickerChip extends ConsumerWidget {
           color: AppColors.surfaceRaised,
           offset: const Offset(0, -8),
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(AppRadii.md)),
-          itemBuilder: (context) => availableModels
+          itemBuilder: (context) => pickerModels(connected, selected)
               .map((option) => PopupMenuItem(
                     value: option,
                     child: Row(

@@ -53,7 +53,7 @@ import {
   type AgentMessage, type AssistantTurn, chatWithTools, dropImages, seesImages, type ToolCall, type ToolDefinition, type ToolResult, type UserImage,
   withoutImages,
 } from '../_shared/llm/tool_chat.ts';
-import { type Endpoint, isProviderId, ProviderError } from '../_shared/llm/types.ts';
+import { type Endpoint, isProviderId, PROVIDER_LIST_TEXT, ProviderError } from '../_shared/llm/types.ts';
 import { CODE_REVIEW_CHECKLIST, formatIssues, type Review, REVIEW_RULES, runReview } from '../_shared/review.ts';
 import { type SandboxDeps, sandboxConfigured } from '../_shared/sandbox.ts';
 import { APPROVE, approvalQuestion, changesRepo, planFromArgs, fallbackPlan, formatPlan, MAX_PLAN_REFUSALS, needsApproval, planScope } from './plan.ts';
@@ -288,7 +288,7 @@ export async function handleRequest(req: Request, deps: AgentDeps): Promise<Resp
     return errorResponse('Invalid JSON body', 400);
   }
 
-  if (!isProviderId(body?.provider)) return errorResponse('provider must be one of: aro, claude, openai, gemini, qwen', 400);
+  if (!isProviderId(body?.provider)) return errorResponse(`provider must be one of: ${PROVIDER_LIST_TEXT}`, 400);
   const connectionId = isConnectionId(body.connectionId) ? body.connectionId : undefined;
   const githubToken = typeof body.githubToken === 'string' ? body.githubToken.trim() : '';
   if (!connectionId && !githubToken && !deps.makeSource) return errorResponse('Connect a code host first: Settings → Connections.', 400);

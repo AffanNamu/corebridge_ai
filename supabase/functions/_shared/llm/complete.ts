@@ -34,7 +34,7 @@ export async function completeText(endpoints: Endpoint[], system: string, user: 
     try {
       const res = await doFetch(`${endpoint.baseUrl}/chat/completions`, {
         method: 'POST',
-        headers: { 'content-type': 'application/json', Authorization: `Bearer ${endpoint.apiKey}` },
+        headers: { ...(endpoint.headers ?? {}), 'content-type': 'application/json', Authorization: `Bearer ${endpoint.apiKey}` },
         body: JSON.stringify({
           model: endpoint.model,
           messages: [{ role: 'system', content: system }, { role: 'user', content: user }],

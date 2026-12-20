@@ -1,8 +1,27 @@
 // Provider-neutral types used by ai-router (chat) and aro-agent (tools).
 
-export type ProviderId = 'aro' | 'claude' | 'openai' | 'gemini' | 'qwen';
+/**
+ * Providers that speak the OpenAI API and serve many models with one key (_shared/llm/catalog.ts):
+ * aggregators (OpenRouter, Hugging Face), clouds (Amazon Bedrock) and fast or open-model hosts.
+ */
+export type HubProviderId =
+  | 'openrouter' | 'bedrock' | 'groq' | 'together' | 'fireworks' | 'deepseek' | 'mistral' | 'xai'
+  | 'cerebras' | 'moonshot' | 'huggingface';
 
-export const PROVIDER_IDS: readonly ProviderId[] = ['aro', 'claude', 'openai', 'gemini', 'qwen'];
+export const HUB_PROVIDER_IDS: readonly HubProviderId[] = [
+  'openrouter', 'bedrock', 'groq', 'together', 'fireworks', 'deepseek', 'mistral', 'xai', 'cerebras', 'moonshot', 'huggingface',
+];
+
+export type ProviderId = 'aro' | 'claude' | 'openai' | 'gemini' | 'qwen' | HubProviderId;
+
+export const PROVIDER_IDS: readonly ProviderId[] = ['aro', 'claude', 'openai', 'gemini', 'qwen', ...HUB_PROVIDER_IDS];
+
+export function isHubProvider(value: unknown): value is HubProviderId {
+  return typeof value === 'string' && (HUB_PROVIDER_IDS as readonly string[]).includes(value);
+}
+
+/** For error messages: "provider must be one of: …". */
+export const PROVIDER_LIST_TEXT = PROVIDER_IDS.join(', ');
 
 export function isProviderId(value: unknown): value is ProviderId {
   return typeof value === 'string' && (PROVIDER_IDS as readonly string[]).includes(value);
@@ -41,12 +60,14 @@ export interface Endpoint {
   servedBy: string;
   /** Extra JSON merged into OpenAI-compatible request bodies. */
   extraBody?: Record<string, unknown>;
+  /** Extra request headers (e.g. OpenRouter's optional app attribution). Never a key: that is apiKey. */
+  headers?: Record<string, string>;
 }
 
 export type StreamEvent =
   | { type: 'content' | 'thinking'; text: string }
   /** Token usage for the whole reply, when the provider reports it (last event). */
-  | { type: 'usage'; input: number; output: number; cached?: number }
+  | { type: 'usage'; input: number; output: number; cached?: number; costUsd?: number }
   /** Why the answer ended: 'length' when it hit the max-tokens cap (it was cut), else the provider's reason. */
   | { type: 'stop'; reason: string };
 
