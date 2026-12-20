@@ -137,6 +137,13 @@ async function withFreshToken(
     const next = again ? parseAppCredential(again) : null;
     return next ? withFreshToken(db, env, user, conn, next, fetchImpl, Date.now(), true) : ended();
   }
+  // This request may have read the token before another one refreshed it and let go of the claim. GitHub rotates the
+  // refresh token, so refreshing with the old one would fail: use what is saved now.
+  const saved = await openConnectionRaw(db, env, user, conn.id).then((raw) => raw ? parseAppCredential(raw) : null).catch(() => null);
+  if (saved && saved.refresh !== c.refresh) {
+    await db.rpc('aro_connection_refresh_release', { p_user: user, p_id: conn.id }).catch(() => {});
+    return withFreshToken(db, env, user, conn, saved, fetchImpl, Date.now(), true);
+  }
   try {
     const next = await refreshCredential(cfg, c, fetchImpl, now);
     const key = await secretKey(env);

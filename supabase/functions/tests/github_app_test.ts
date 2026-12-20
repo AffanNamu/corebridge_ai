@@ -174,6 +174,26 @@ Deno.test('Connect GitHub: an expired token is refreshed once, even when two req
   const log = await db.sql<{ action: string }>("select action from aro_audit_log where action like 'connection.%' order by id");
   assertEquals(log.map((r) => r.action), ['connection.added'], 'a refresh is not a change the user made');
 
+  // A slow request read the old token, but reaches the refresh only after another request has refreshed and saved:
+  // it uses the saved token instead of refreshing again with the used-up refresh token.
+  await expireSoon(db, id);
+  let open!: () => void;
+  const gate = new Promise<void>((r) => open = r);
+  const slowDb = new Proxy(db, {
+    get: (t, k) => k === 'rpc'
+      ? (name: string, args: unknown) => name === 'aro_connection_refresh_claim' ? gate.then(() => t.rpc(name, args as never)) : t.rpc(name, args as never)
+      : Reflect.get(t, k),
+  });
+  const slow = openConnection(slowDb, env, 'u1', id, gh.fetch);
+  await new Promise((r) => setTimeout(r, 50));
+  assertEquals((await openConnection(db, env, 'u1', id, gh.fetch))!.credential, 'ghu_4');
+  open();
+  const late = await slow;
+  assertEquals(late!.credential, 'ghu_4');
+  assertEquals(late!.status, 'ok', 'still connected');
+  assertEquals(gh.s.refreshes, 2, 'one refresh, not two');
+  assertEquals((await call(db, { action: 'list' }, gh.fetch)).connections[0].status, 'ok');
+
   // GitHub stops accepting the refresh (the user removed the app): the connection asks to connect again.
   await expireSoon(db, id);
   gh.s.refresh = 'revoked';

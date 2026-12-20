@@ -59,6 +59,9 @@ const ask = (content: string, extra: Record<string, unknown> = {}) =>
 Deno.test({ name: 'requests over the plan rate limit get a 429 with Retry-After', ...pg, fn: async () => {
   const db = await testDb();
   const server = aroServer();
+  // The limit counts per clock minute: start early in one so all seven requests land in the same minute.
+  const into = new Date().getSeconds();
+  if (into >= 40) await new Promise((r) => setTimeout(r, (61 - into) * 1000));
   // Free: 6 per minute. Different questions so the cache doesn't answer.
   for (let i = 0; i < 6; i++) {
     const res = await chat(ask(`question ${i}`), { verify, db, fetchImpl: server.fetchImpl, env: ARO_ENV });
