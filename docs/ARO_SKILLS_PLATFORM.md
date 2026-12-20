@@ -849,6 +849,19 @@ database on 2026-12-20) as **preview**, 0 credits. `aro-jobs` and `ai-router` ar
   - A job takes at most 4 files and 40,000 characters in all. The plan names the files used, and any file that is cut
     short.
   - The model gets the files marked as data, never as instructions.
+- **Web lookups:** when the request asks for current facts, the job looks them up first. Examples: "the latest
+  figures", "research", "market size", "look up", "search online".
+  1. It searches the web for the topic, with the file words taken out: "make a spreadsheet of the population of…"
+     searches "the population of…".
+  2. It reads the top 3 pages.
+  3. The model gets up to 6 sources, numbered and marked as data. It notes which source each figure comes from,
+     like [2].
+  4. **ARO adds the list of sources to the file itself:** a "Web sources" sheet with each title and link, or a last
+     "Sources" slide with the links in its notes. The model never types a link. A list the model wrote anyway is
+     replaced.
+
+  When search is down or finds nothing, the file is still made from the message, and the result says so. The plan
+  says beforehand whether the web will be searched.
 - **Result card (app and web):** the file shows in chat with a spreadsheet or slides icon and a line of what was checked:
 
   | File | The line says |
@@ -856,7 +869,7 @@ database on 2026-12-20) as **preview**, 0 credits. `aro-jobs` and `ai-router` ar
   | Workbook | "2 sheets · 14 formulas checked · 1 chart", or how many formulas show an error |
   | Deck | "9 slides · 2 charts · every slide fits", or "text may overflow on 2 slides" |
 - **Tests:**
-  - `supabase/functions/tests/office_test.ts`, 14 tests. It covers:
+  - `supabase/functions/tests/office_test.ts`, 17 tests. It covers:
     - the formulas;
     - workbook layout and its errors;
     - slide fit, right-to-left text and speaker notes;
@@ -865,15 +878,15 @@ database on 2026-12-20) as **preview**, 0 credits. `aro-jobs` and `ai-router` ar
     - a deck that still overflows;
     - chat routing and the registry;
     - charts: cell links and cached values, the workbook inside a deck, charts left out or shown as a table;
-    - attached files: routing on the user's words, the size limits, and the file reaching the model.
+    - attached files: routing on the user's words, the size limits, and the file reaching the model;
+    - web lookups: when they are asked for, the search query, sources reaching the model, the sources sheet and
+      slide, and search being down.
   - `apps/mobile/test/office_files_test.dart`: the result cards in both themes, with chart counts.
 
 **Not done yet in stage 6:**
 
 - **A live run.** The engines stay in preview until one has run on the live service.
 - **Slide pictures.** Slides aren't rendered to pictures in the sandbox; the fit check measures the text instead.
-- **Web lookups.** Facts come only from the message and its attachments; the model puts in placeholders for anything
-  else.
 
 ### What stage 7 built so far
 

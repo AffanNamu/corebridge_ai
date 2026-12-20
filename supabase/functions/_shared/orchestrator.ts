@@ -34,6 +34,7 @@ export interface OrchestratorReply {
 
 import { LANGUAGE_NAMES, pickVoice, SUPPORTED_LANGUAGES_TEXT, VOICES, voiceHints, wantsVoiceover } from './voice.ts';
 import { releaseKit } from './kits.ts';
+import { wantsWeb } from './web.ts';
 import { lengthFromText } from '../aro-jobs/model3d_engine.ts';
 import { aspectFromBrief, secondsFromBrief } from '../aro-jobs/video_engine.ts';
 import { AD_DEFAULTS, adFacts, adSubject, isAdRequest } from './video/ad.ts';
@@ -375,6 +376,9 @@ export interface AttachedDocument {
   text: string;
 }
 
+/** Office files that need facts from the web: "the latest", "research", "market size", "look up". */
+const LOOKUP = /\b(research(ed)?|look(ing)? (it |them |these |those )?up|latest|newest|up[- ]to[- ]date|real (data|figures|numbers|prices)|market (size|share|data)|statistics|current (prices?|rates?|figures|data|population|rankings?))\b/i;
+
 /** How much attached text a background job takes with it: at most 4 files and 40,000 characters in all. */
 export const MATERIAL_LIMITS = { documents: 4, chars: 40_000 };
 
@@ -427,12 +431,15 @@ export function proposeOffice(text: string, documents: AttachedDocument[] = []):
   const deck = DECK.test(t);
   if (!sheet && !deck) return null;
   const { material, cut } = jobMaterial(documents);
+  const web = wantsWeb(t) || LOOKUP.test(t);
   const notes = [
-    'Facts come from your message and any files you attached; nothing is looked up on the web for this file yet.',
+    web
+      ? 'ARO searches the web for the facts, uses them with your message and any files you attached, and lists the sources it read in the file.'
+      : 'Facts come from your message and any files you attached. Say "look up" or "latest" for ARO to search the web too.',
     ...(material.length ? [`Built from ${material.map((d) => `"${d.name}"`).join(', ')}.`] : []),
     ...(cut.length ? [`Only the first part of ${cut.map((n) => `"${n}"`).join(', ')} is used: the files are long.`] : []),
   ];
-  const input = (extra: Record<string, unknown> = {}) => ({ brief: t, ...extra, ...(material.length ? { material } : {}) });
+  const input = (extra: Record<string, unknown> = {}) => ({ brief: t, ...extra, ...(material.length ? { material } : {}), ...(web ? { web: true } : {}) });
   // Both named ("a spreadsheet and slides"): the workbook, then the deck.
   if (sheet && deck) {
     return {
