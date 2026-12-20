@@ -434,18 +434,40 @@ export function browserTaskRequest(text: string): { url: string; goal: string; e
   return { url, goal: t, explicit };
 }
 
-/** The plan for a browser task on the user's computer, or how to set it up when no browser is connected. */
-export function proposeBrowserTask(req: { url: string; goal: string; explicit: boolean }, hasBrowser: boolean): PlanProposal | OrchestratorReply | null {
+/**
+ * The plan for a browser task on the user's computer; with no browser connected, a plan for ARO's cloud browser when
+ * the server has one (`cloud`), else how to set up their own (for an explicit "in my browser" only).
+ */
+export function proposeBrowserTask(req: { url: string; goal: string; explicit: boolean }, hasBrowser: boolean, cloud = false): PlanProposal | OrchestratorReply | null {
   let host = '';
   try { host = new URL(req.url).hostname; } catch { return null; }
-  if (!hasBrowser) {
-    // Only an explicit "in my browser" gets the setup steps; anything else is answered in chat as before.
-    return req.explicit
-      ? { reply: 'To work on websites for you, ARO uses the browser on your own computer. Install ARO Bridge (Create with tools → Connect your computer), run `aro-bridge add browser` once, keep `aro-bridge` running, then ask me again. ARO asks you before it sends anything, and you do human checks, card and sign-in fields yourself.' }
-      : null;
-  }
   const goal = req.goal.replace(URL_IN, ' ');
   const files = [...new Set([...goal.matchAll(FILE_NAME)].map((m) => (m[1] ?? m[2]).trim()))].slice(0, 10);
+  if (!hasBrowser) {
+    const setup = 'install ARO Bridge (Create with tools → Connect your computer), run `aro-bridge add browser` once, keep `aro-bridge` running, then ask me again';
+    // The user's own browser was asked for, or the task needs files from their computer: the setup steps.
+    if (req.explicit || (cloud && files.length)) {
+      return {
+        reply: req.explicit
+          ? `To work on websites in your own browser, ${setup}. ARO asks you before it sends anything, and you do human checks, card and sign-in fields yourself.${cloud ? ' Or ask again without "my browser" and ARO can use its cloud browser instead.' : ''}`
+          : `Uploading files needs the browser on your own computer: ${setup}. ARO's cloud browser can do this task without the files.`,
+      };
+    }
+    if (!cloud) return null;
+    return {
+      title: `Browser task: ${host}`,
+      summary: `ARO opens ${host} in its cloud browser and works through it step by step, saving each step so it can carry on after a break.`,
+      notes: [
+        "Runs in ARO's cloud browser: a fresh browser that starts for this task only and is switched off when it is done or idle. It keeps no sign-ins or cookies.",
+        'ARO asks you first before it opens another site, ticks a declaration or sends a form. Each request shows what will be sent.',
+        'At a human check (CAPTCHA), card, bank or sign-in fields, or a payment button, ARO stops and tells you: those need the browser on your own computer. ARO never tries to pass a human check.',
+        'Only the details in your message are used. ARO asks when something is missing, and it never sends the same form twice.',
+        'Up to 30 minutes for one task, and 12 cloud browser tasks a day. Uploading files needs your own computer.',
+      ],
+      jobs: [{ engine: 'browser.task', title: `Work on ${host}`, input: { goal: req.goal, start_url: req.url, where: 'cloud' } }],
+      intro: `I can do this in ARO's cloud browser. Approve the plan and I'll start on ${host}; I'll stop and ask you before anything is sent.`,
+    };
+  }
   return {
     title: `Browser task: ${host}`,
     summary: `ARO opens ${host} in the browser on your computer and works through it step by step, saving each step so it can carry on after a break.`,

@@ -12,6 +12,8 @@
 //                                            let a custom connector in ARO reach a service on your network
 //   node aro-bridge.mjs remove <name> | list | unpair
 //   node aro-bridge.mjs [run] [--confirm] [--verbose]
+//   node aro-bridge.mjs cloud                ARO's cloud computer only (infra/cloud_browser): a headless browser for
+//                                            one session, set up from the environment; it stops when idle
 //
 // How it works: this program starts the MCP servers you added, tells ARO which tools they have, and asks ARO for
 // work (outbound HTTPS only: nothing listens on your computer, no ports are opened). ARO can call the tools of the
@@ -27,12 +29,12 @@
 
 import { spawn } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
-import { homedir, hostname } from 'node:os';
+import { homedir, hostname, tmpdir } from 'node:os';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { pathToFileURL } from 'node:url';
 
-export const VERSION = '1.3.0';
+export const VERSION = '1.4.0';
 const DEFAULT_URL = '__ARO_BRIDGE_URL__';
 const PROTOCOL = '2025-06-18';
 const CALL_TIMEOUT_MS = 120_000;
@@ -698,6 +700,40 @@ export function trimResult(result) {
   return out;
 }
 
+// ------------------------------------------------------------------ ARO's cloud computer
+
+/**
+ * The settings of a cloud session (ARO's cloud computer, infra/cloud_browser): one headless browser, a token that works
+ * for this session only, and when to switch off. Nothing is read from or saved to disk. Returns an error message when
+ * something is missing.
+ */
+export function cloudConfig(env = process.env) {
+  const url = String(env.ARO_BRIDGE_URL ?? '').trim();
+  const token = String(env.ARO_CLOUD_TOKEN ?? '').trim();
+  if (!/^https:\/\/[^\s]+$/.test(url)) return 'ARO_BRIDGE_URL must be the https address of the aro-bridge function.';
+  if (!/^arob_[a-z2-7]{40}$/.test(token)) return 'ARO_CLOUD_TOKEN is missing or not a bridge token.';
+  const idle = Number(env.ARO_CLOUD_IDLE_SECONDS ?? 180);
+  const max = Number(env.ARO_CLOUD_MAX_MINUTES ?? 30);
+  const folder = join(tmpdir(), 'aro-cloud');
+  // ARO_CLOUD_MCP: the Playwright MCP program installed in the image; elsewhere npx fetches the same version.
+  const [command, ...pre] = env.ARO_CLOUD_MCP ? ['node', env.ARO_CLOUD_MCP] : ['npx', '-y', '@playwright/mcp@0.0.86'];
+  const preset = PRESETS.browser;
+  return {
+    url, token, id: '', http: {},
+    servers: {
+      browser: {
+        command, cwd: folder,
+        args: [...pre, '--isolated', '--headless', '--browser', 'chromium', '--no-sandbox', '--output-dir', join(folder, '.aro-output'),
+          // ARO_CLOUD_CHROME: a Chromium already on the machine (for tests outside the image).
+          ...(env.ARO_CLOUD_CHROME ? ['--executable-path', env.ARO_CLOUD_CHROME] : [])],
+        readOnly: preset.readOnly, hidden: preset.hidden,
+      },
+    },
+    idleMs: Math.max(30, Math.min(Number.isFinite(idle) ? idle : 180, 1800)) * 1000,
+    maxMs: Math.max(1, Math.min(Number.isFinite(max) ? max : 30, 120)) * 60_000,
+  };
+}
+
 async function api(url, body, token, fetchImpl = fetch) {
   const res = await fetchImpl(url, {
     method: 'POST',
@@ -741,7 +777,8 @@ const ask = (question) => new Promise((resolve) => {
 });
 
 /** The main loop: start the servers, report their tools, then take and run calls until stopped. */
-export async function run(config, { confirm = false, verbose = false, fetchImpl = fetch, log = console.log, once = false, spawnImpl, desktopRequestImpl } = {}) {
+export async function run(config, { confirm = false, verbose = false, fetchImpl = fetch, log = console.log, once = false, spawnImpl, desktopRequestImpl,
+  idleMs = 0, maxMs = 0, now = Date.now } = {}) {
   if (!config.token) throw new Error('Pair this computer first: node aro-bridge.mjs pair <CODE> (get a code in ARO: Connected tools → Connect your computer).');
   const names = Object.keys(config.servers);
   const httpNames = Object.keys(config.http ?? {}).filter((n) => HTTP_NAME.test(n));
@@ -768,7 +805,13 @@ export async function run(config, { confirm = false, verbose = false, fetchImpl 
   log(`ARO Bridge ${VERSION} is running. Leave this window open while ARO uses your tools. Stop with Ctrl+C.`);
   let sendTools = true;
   let failures = 0;
+  // A cloud session switches off after idleMs without work, and after maxMs in all.
+  const started = now();
+  let lastWork = started;
+  let stopped = '';
   while (true) {
+    if (idleMs && now() - lastWork >= idleMs) { stopped = `No work for ${Math.round(idleMs / 1000)} s: switching off.`; break; }
+    if (maxMs && now() - started >= maxMs) { stopped = 'The session reached its time limit: switching off.'; break; }
     let call;
     try {
       const out = await api(config.url, { action: 'poll', wait: once ? 0 : 20, ...(sendTools ? { tools } : {}) }, config.token, fetchImpl);
@@ -776,13 +819,18 @@ export async function run(config, { confirm = false, verbose = false, fetchImpl 
       failures = 0;
       call = out.call;
     } catch (err) {
-      if (err.status === 401) throw new Error(err.message);
+      if (err.status === 401) {
+        // A cloud session ends when ARO stops it (its token stops working).
+        if (idleMs || maxMs) { stopped = 'ARO ended this session.'; break; }
+        throw new Error(err.message);
+      }
       failures++;
       const wait = Math.min(5_000 * failures, 60_000);
       log(`Can't reach ARO (${err.message}). Trying again in ${wait / 1000} s.`);
       await new Promise((r) => setTimeout(r, wait));
       continue;
     }
+    if (call) lastWork = now();
     if (call && call.tool === HTTP_TOOL) {
       const service = config.http?.[call.server];
       log(`→ ${call.server} ${call.args?.method ?? ''} ${String(call.args?.path ?? '').split('?')[0]}`);
@@ -833,9 +881,12 @@ export async function run(config, { confirm = false, verbose = false, fetchImpl 
         log(`  Couldn't send the result to ARO: ${err.message}`);
       }
     }
+    if (call) lastWork = now();
     if (once) break;
   }
   for (const s of servers.values()) s.stop();
+  if (stopped) log(stopped);
+  return stopped;
 }
 
 export async function main(argv = process.argv.slice(2), { log = console.log, fetchImpl = fetch, readKey = askKey } = {}) {
@@ -905,10 +956,17 @@ export async function main(argv = process.argv.slice(2), { log = console.log, fe
     }
     case 'run':
       return await run({ ...config, url }, { confirm: flags.has('--confirm'), verbose: flags.has('--verbose'), fetchImpl, log });
+    case 'cloud': {
+      const cloud = cloudConfig();
+      if (typeof cloud === 'string') throw new Error(cloud);
+      mkdirSync(cloud.servers.browser.cwd, { recursive: true });
+      const { idleMs, maxMs, ...cfg } = cloud;
+      return await run(cfg, { verbose: flags.has('--verbose'), fetchImpl, log, idleMs, maxMs });
+    }
     case 'version':
       return log(VERSION);
     default:
-      throw new Error(`Unknown command "${command}". Commands: pair, add, add-http, remove, list, unpair, run`);
+      throw new Error(`Unknown command "${command}". Commands: pair, add, add-http, remove, list, unpair, run, cloud`);
   }
 }
 

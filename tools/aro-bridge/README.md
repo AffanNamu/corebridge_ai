@@ -14,6 +14,7 @@ node aro-bridge.mjs add-http <name> <address> [--key-header H] [--key-prefix "Be
                                                         # a service on your network, for a custom connector
 node aro-bridge.mjs [--confirm] [--verbose]             # run; leave it open while ARO works
 node aro-bridge.mjs list | remove <name> | unpair
+node aro-bridge.mjs cloud                               # ARO's cloud browser worker only (infra/cloud_browser)
 ```
 
 Tests: `node --test tools/aro-bridge/test/*.test.mjs`. After changing the program, run
@@ -34,3 +35,11 @@ path before the server sees the call, and the two tools that would run code in t
 on its server which page actions need your approval (`supabase/functions/_shared/browser/policy.ts`). Never typed by
 ARO: card, bank and password details, one-time codes; never passed by ARO: human checks.
 
+
+## ARO's cloud browser (`cloud`)
+
+Not for your computer: this is what a worker of the ARO Cloud Browser runs (`infra/cloud_browser`). It needs
+`ARO_BRIDGE_URL` and a one-session token in `ARO_CLOUD_TOKEN` (ARO makes it for one browser task; it is never saved).
+It runs one headless Chromium with the same rules as `add browser`, and switches itself off after
+`ARO_CLOUD_IDLE_SECONDS` with no work (default 180), at `ARO_CLOUD_MAX_MINUTES` (default 30), or as soon as ARO ends
+the session (the token then gets 401). For a local run, `ARO_CLOUD_CHROME` can point at a Chromium binary.

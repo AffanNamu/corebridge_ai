@@ -16,6 +16,14 @@
 //   the reference number when there is one.
 //
 // Task states (output.task_state): RUNNING, WAITING_FOR_APPROVAL, WAITING_FOR_USER, RESUMING, COMPLETED.
+//
+// ARO Cloud Browser (input.where = 'cloud', _shared/cloud_computer.ts): the same task in a browser in ARO's cloud, for
+// users whose own computer isn't connected. The engine starts one cloud session when the task first needs the browser
+// and waits while it starts (about a minute), uses only that session, and ends it when the task is done. A session
+// switches itself off after a few idle minutes, e.g. while the user decides on an approval: the next step starts a new
+// one and opens the page again (a fresh browser, so anything typed is filled in again). The user can't reach the page
+// in the cloud, so at a human check or card, bank or sign-in fields the task stops and says so; uploads need the
+// user's own computer.
 
 import { BridgeCallExpired, BridgeRegistry, BridgeStillRunning } from '../_shared/bridge.ts';
 import { McpError } from '../_shared/mcp.ts';
@@ -26,6 +34,7 @@ import {
 } from '../_shared/browser/policy.ts';
 import type { JobContext, JobEngine, JobInput, StepResult } from './engines.ts';
 import { SCREENSHOT_BUCKET } from '../_shared/screenshots.ts';
+import { CLOUD_START_MS, cloudFromEnv, startCloudComputer, stopCloudComputer } from '../_shared/cloud_computer.ts';
 
 export const MAX_ACTIONS = 40;
 export const MAX_THINKS = 30;
@@ -85,6 +94,10 @@ export interface TaskCheckpoint {
   reply?: Record<string, unknown>;
   /** The latest picture of the page for the live view (never of sign-in or payment pages). */
   frame?: { path: string; url: string; at: string };
+  /** Where the browser runs: the user's own computer, or ARO's cloud browser. */
+  where: 'computer' | 'cloud';
+  /** The cloud session this task uses (`seen`: it has answered at least once). */
+  cloud?: { bridge: string; at: string; seen?: boolean };
 }
 
 const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
@@ -150,6 +163,8 @@ export function validateBrowserTask(input: Record<string, any>): string | null {
   if (input.files !== undefined && (!Array.isArray(input.files) || input.files.length > 10 || input.files.some((f: unknown) => typeof f !== 'string' || !f.trim() || f.length > 200))) {
     return 'Files are up to 10 file names from your ARO Browser Files folder.';
   }
+  if (input.where !== undefined && input.where !== 'computer' && input.where !== 'cloud') return 'Where must be computer or cloud.';
+  if (input.where === 'cloud' && Array.isArray(input.files) && input.files.length) return 'Uploading files needs the browser on your own computer.';
   return null;
 }
 
@@ -177,6 +192,9 @@ function parseCheckpoint(raw: Record<string, any>, input: Record<string, any>): 
     frame: raw.frame && typeof raw.frame.path === 'string' && typeof raw.frame.url === 'string' && typeof raw.frame.at === 'string'
       ? { path: raw.frame.path.slice(0, 300), url: raw.frame.url.slice(0, 2000), at: raw.frame.at.slice(0, 40) } : undefined,
     reply: raw.reply && typeof raw.reply === 'object' ? raw.reply : undefined,
+    where: input.where === 'cloud' ? 'cloud' : 'computer',
+    cloud: raw.cloud && typeof raw.cloud.bridge === 'string' && typeof raw.cloud.at === 'string'
+      ? { bridge: raw.cloud.bridge.slice(0, 64), at: raw.cloud.at.slice(0, 40), ...(raw.cloud.seen === true ? { seen: true } : {}) } : undefined,
   };
 }
 
@@ -194,6 +212,7 @@ function statusOutput(s: TaskCheckpoint, task: TaskStateName): Record<string, un
     fields_filled: s.filled.length,
     ...(s.frame ? { frame_url: s.frame.url, frame_at: s.frame.at } : {}),
     live: !!(s.browser.flags.payment || s.browser.flags.signin) ? 'hidden' : 'shown',
+    where: s.where,
   };
 }
 
@@ -244,15 +263,91 @@ function browserTools(reg: BridgeRegistry): Map<string, string> {
   return m;
 }
 
-async function computer(job: JobInput, ctx: JobContext): Promise<{ reg: BridgeRegistry; tools: Map<string, string> } | null> {
+async function computer(s: TaskCheckpoint, job: JobInput, ctx: JobContext): Promise<{ reg: BridgeRegistry; tools: Map<string, string> } | null> {
   if (!ctx.db) return null;
-  const reg = await BridgeRegistry.load(ctx.db, job.userId).catch(() => null);
+  // A cloud task uses its own session only, never the user's computers (and theirs never use a cloud session).
+  if (s.where === 'cloud' && !s.cloud) return null;
+  const reg = await BridgeRegistry.load(ctx.db, job.userId, undefined, undefined, s.where === 'cloud' ? s.cloud!.bridge : undefined).catch(() => null);
   if (!reg) return null;
   const tools = browserTools(reg);
-  return tools.has('browser_navigate') && tools.has('browser_snapshot') ? { reg, tools } : null;
+  if (!tools.has('browser_navigate') || !tools.has('browser_snapshot')) return null;
+  if (s.cloud) s.cloud.seen = true;
+  return { reg, tools };
 }
 
 const NO_COMPUTER = 'Start aro-bridge with the browser on your computer (aro-bridge add browser), then tap Try again.';
+const CLOUD_GONE = 'The cloud browser stopped answering. Tap Try again to start it again.';
+const noComputerText = (s: TaskCheckpoint) => (s.where === 'cloud' ? CLOUD_GONE : NO_COMPUTER);
+const onIt = (s: TaskCheckpoint) => (s.where === 'cloud' ? 'in the cloud browser' : 'on your computer');
+
+/**
+ * No browser to use right now. The user's own computer: wait for them to start it. The cloud: start a session and
+ * wait while it starts; when the session this task had has switched off, start another and open the page again.
+ */
+async function noComputer(s: TaskCheckpoint, job: JobInput, ctx: JobContext, step: string): Promise<StepResult> {
+  if (s.where !== 'cloud') return waitFor(s, { kind: 'computer', text: NO_COMPUTER }, 'resume');
+  const deps = cloudFromEnv(ctx.env, ctx.fetchImpl);
+  if (!deps || !ctx.db) return waitFor(s, { kind: 'computer', text: "ARO's cloud browser is not available right now. Try again later, or connect your own computer." }, 'resume');
+  const db = ctx.db;
+  const didNotStart = async () => {
+    await stopCloudComputer(db, job.userId, s.cloud!.bridge, deps);
+    s.cloud = undefined;
+    return waitFor(s, { kind: 'computer', text: "The cloud browser didn't start. Tap Try again in a few minutes, or connect your own computer." }, 'resume');
+  };
+  if (s.cloud && !s.cloud.seen) return (await awaitCloud(s, job, ctx, step)) ?? await didNotStart();
+  // It had been working and has switched itself off (idle while the task waited): end it and start a fresh one.
+  const reopen = !!s.cloud;
+  if (s.cloud) {
+    await stopCloudComputer(db, job.userId, s.cloud.bridge, deps);
+    s.cloud = undefined;
+  }
+  const r = await startCloudComputer(db, job.userId, deps);
+  if ('error' in r) return waitFor(s, { kind: 'computer', text: r.error }, 'resume');
+  if (r.existing) return waitFor(s, { kind: 'computer', text: 'Another task is using the cloud browser right now. Tap Try again when it has finished.' }, 'resume');
+  const now = ctx.now?.() ?? Date.now();
+  s.cloud = { bridge: r.id, at: new Date(now).toISOString() };
+  if (reopen) {
+    const p = s.pending;
+    // The old browser took a send and switched off before answering: it may have been sent, so it is never repeated.
+    if (p?.callId && p.submitKey) unknownOutcome(s, p, 'the cloud browser switched off before it answered');
+    const url = s.browser.url;
+    if (url && !(s.pending?.tool === 'browser_navigate' && !s.pending.callId)) {
+      s.pending = { key: `${job.id}:reopen:${s.n}:${now}`, tool: 'browser_navigate', args: { url }, what: describe('browser_navigate', { url }), level: 'prepare', phase: 'ready' };
+    } else if (s.pending) {
+      s.pending.callId = undefined;
+      if (s.pending.phase === 'sending') s.pending.phase = 'ready';
+    }
+    s.notes.push('[ARO: the cloud browser was switched off while it waited and started again. The page was opened again and anything typed into it is gone: fill it in again before you send it.]');
+    step = s.pending ? 'act' : 'look';
+  }
+  return (await awaitCloud(s, job, ctx, step)) ?? await didNotStart();
+}
+
+/**
+ * Waits (checking every few seconds) while the task's cloud session starts. The step to run once it is ready, the
+ * same step to run again later when this run is short of time, or null when it never came up.
+ */
+async function awaitCloud(s: TaskCheckpoint, job: JobInput, ctx: JobContext, step: string): Promise<StepResult | null> {
+  const sleep = ctx.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
+  const clock = () => ctx.now?.() ?? Date.now();
+  while (ctx.timeLeft() > 25_000) {
+    const list = await ctx.db!.rpc<{ id: string; online: boolean; tools: unknown }[] | null>('aro_bridge_list', { p_user: job.userId }).catch(() => undefined);
+    if (list !== undefined) {
+      const info = (list ?? []).find((b) => b.id === s.cloud!.bridge);
+      const ready = info?.online && Array.isArray(info.tools) && info.tools.some((t: any) => t?.name === 'browser_navigate');
+      if (ready) return next(s, step, 'The cloud browser is ready');
+      if (!info || clock() - Date.parse(s.cloud!.at) > CLOUD_START_MS) return null;
+    }
+    await sleep(5_000);
+  }
+  return next(s, step, 'Starting the cloud browser (about a minute)', { yield: true });
+}
+
+/** In the cloud the user can't reach the page: the task ends at a step only they may do. */
+function cloudStop(s: TaskCheckpoint, job: JobInput, reason: string): StepResult {
+  s.summary = `ARO stopped here: ${clip(reason, 400)} The cloud browser can't hand the page to you, so to finish this, run the task in the browser on your own computer (aro-bridge add browser).`;
+  return verify(s, job);
+}
 
 function waitOpts(ctx: JobContext, maxMs = CALL_WAIT_MS) {
   return { maxMs: Math.max(1_000, Math.min(maxMs, ctx.timeLeft() - 12_000)), ...(ctx.sleep ? { sleep: ctx.sleep } : {}), ...(ctx.now ? { now: ctx.now } : {}) };
@@ -276,8 +371,8 @@ async function act(s: TaskCheckpoint, job: JobInput, ctx: JobContext): Promise<S
     p.at = new Date().toISOString();
     return next(s, 'act', p.what);
   }
-  const pc = await computer(job, ctx);
-  if (!pc) return waitFor(s, { kind: 'computer', text: NO_COMPUTER }, 'resume');
+  const pc = await computer(s, job, ctx);
+  if (!pc) return noComputer(s, job, ctx, 'act');
   const name = pc.tools.get(p.tool);
   if (!name) {
     addLog(s, { tool: p.tool, what: p.what, result: 'failed', note: 'not offered by the browser on your computer' });
@@ -297,16 +392,16 @@ async function act(s: TaskCheckpoint, job: JobInput, ctx: JobContext): Promise<S
     }
     out = await pc.reg.result(p.callId, waitOpts(ctx), name);
   } catch (err) {
-    if (err instanceof BridgeStillRunning) return next(s, 'act', `${p.what} (still running on your computer)`, { yield: true });
+    if (err instanceof BridgeStillRunning) return next(s, 'act', `${p.what} (still running ${onIt(s)})`, { yield: true });
     if (err instanceof BridgeCallExpired) {
       if (!err.claimed) {
         // The computer never picked it up, so it never ran: it is queued again (with a new key) once the user resumes.
         p.callId = undefined;
         p.requeues = (p.requeues ?? 0) + 1;
         p.phase = 'ready';
-        return waitFor(s, { kind: 'computer', text: `Your computer didn't pick up "${p.what}". ${NO_COMPUTER}` }, 'resume');
+        return waitFor(s, { kind: 'computer', text: s.where === 'cloud' ? CLOUD_GONE : `Your computer didn't pick up "${p.what}". ${NO_COMPUTER}` }, 'resume');
       }
-      return unknownOutcome(s, p, 'your computer took the step but never answered');
+      return unknownOutcome(s, p, s.where === 'cloud' ? 'the cloud browser took the step but never answered' : 'your computer took the step but never answered');
     }
     if (err instanceof McpError) {
       addLog(s, { tool: p.tool, what: p.what, result: 'failed', note: clip(err.message, 200) });
@@ -352,14 +447,14 @@ function unknownOutcome(s: TaskCheckpoint, p: Pending, why: string): StepResult 
 }
 
 async function look(s: TaskCheckpoint, job: JobInput, ctx: JobContext): Promise<StepResult> {
-  const pc = await computer(job, ctx);
-  if (!pc) return waitFor(s, { kind: 'computer', text: NO_COMPUTER }, 'resume');
+  const pc = await computer(s, job, ctx);
+  if (!pc) return noComputer(s, job, ctx, 'look');
   let out;
   try {
     out = await pc.reg.call(pc.tools.get('browser_snapshot')!, {}, waitOpts(ctx, 45_000));
   } catch (err) {
-    if (err instanceof BridgeStillRunning) return next(s, 'look', 'Reading the page (your computer is slow to answer)', { yield: true });
-    if (err instanceof BridgeCallExpired) return waitFor(s, { kind: 'computer', text: NO_COMPUTER }, 'resume');
+    if (err instanceof BridgeStillRunning) return next(s, 'look', `Reading the page (${s.where === 'cloud' ? 'the cloud browser' : 'your computer'} is slow to answer)`, { yield: true });
+    if (err instanceof BridgeCallExpired) return waitFor(s, { kind: 'computer', text: noComputerText(s) }, 'resume');
     if (err instanceof McpError) {
       s.notes.push(`[ARO: the page could not be read: ${clip(err.message, 300)}]`);
       s.page = undefined;
@@ -374,6 +469,7 @@ async function look(s: TaskCheckpoint, job: JobInput, ctx: JobContext): Promise<
   await captureFrame(s, job, ctx, pc);
   if (s.browser.flags.challenge) {
     // Code hands over at a human check, before any model call.
+    if (s.where === 'cloud') return cloudStop(s, job, 'this page shows a human check (CAPTCHA), and ARO never tries to pass these.');
     return waitFor(s, {
       kind: 'user',
       text: 'This page shows a human check. ARO never tries to pass these: complete it yourself in the browser window on your computer, then tap Carry on.',
@@ -436,7 +532,9 @@ function prompt(s: TaskCheckpoint, job: JobInput): string {
 
 async function think(s: TaskCheckpoint, job: JobInput, ctx: JobContext): Promise<StepResult> {
   if (s.n >= MAX_ACTIONS || s.thinks >= MAX_THINKS) {
-    s.summary = `ARO stopped after ${s.n} steps without finishing. The page is still open in the browser on your computer.`;
+    s.summary = s.where === 'cloud'
+      ? `ARO stopped after ${s.n} steps without finishing.`
+      : `ARO stopped after ${s.n} steps without finishing. The page is still open in the browser on your computer.`;
     return verify(s, job);
   }
   const endpoint = ctx.endpoints[0];
@@ -471,6 +569,7 @@ async function think(s: TaskCheckpoint, job: JobInput, ctx: JobContext): Promise
   s.n += 1;
   if (verdict.level === 'user_only') {
     s.pending = undefined;
+    if (s.where === 'cloud') return cloudStop(s, job, verdict.reason);
     return waitFor(s, { kind: 'user', text: verdict.reason, details: verdict.details }, 'resume');
   }
   s.pending = {
@@ -542,20 +641,29 @@ function verify(s: TaskCheckpoint, job: JobInput): StepResult {
   };
 }
 
+async function stepOf(s: TaskCheckpoint, job: JobInput, ctx: JobContext): Promise<StepResult> {
+  if (s.reply) return resume(s);
+  switch (job.step) {
+    case 'start': return await start(s, job);
+    case 'act': return await act(s, job, ctx);
+    case 'look': return await look(s, job, ctx);
+    case 'think': return await think(s, job, ctx);
+    case 'resume': return resume(s);
+    default: return { kind: 'fail', message: `Unknown step ${job.step}.` };
+  }
+}
+
 export const browserTask: JobEngine = {
   id: 'browser.task',
   firstStep: 'start',
   validate: validateBrowserTask,
   async step(job, ctx) {
     const s = parseCheckpoint(job.stepState ?? {}, job.input);
-    if (s.reply) return resume(s);
-    switch (job.step) {
-      case 'start': return await start(s, job);
-      case 'act': return await act(s, job, ctx);
-      case 'look': return await look(s, job, ctx);
-      case 'think': return await think(s, job, ctx);
-      case 'resume': return resume(s);
-      default: return { kind: 'fail', message: `Unknown step ${job.step}.` };
+    const out = await stepOf(s, job, ctx);
+    // A finished task ends its cloud session at once (it would also switch itself off when idle).
+    if ((out.kind === 'done' || out.kind === 'fail') && s.cloud && ctx.db) {
+      await stopCloudComputer(ctx.db, job.userId, s.cloud.bridge, cloudFromEnv(ctx.env, ctx.fetchImpl));
     }
+    return out;
   },
 };

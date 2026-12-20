@@ -51,6 +51,7 @@ import { verificationMarkdown, verifyAnswer, worthVerifying } from '../_shared/v
 import { browserTaskRequest, type LibraryModel, planBlock, propose3d, proposeBrowserTask, proposeImage, proposePlan, stripPlanBlocks } from '../_shared/orchestrator.ts';
 import { BridgeRegistry } from '../_shared/bridge.ts';
 import { imageEnabled, MAX_REFERENCES } from '../aro-jobs/image_engine.ts';
+import { cloudFromEnv } from '../_shared/cloud_computer.ts';
 import { MUSIC_VIDEO, OWN_MODEL, OWN_SONG, showcaseEnabled } from '../_shared/showcase.ts';
 import { cloudBlenderEnabled } from '../aro-studio/cloud_blender.ts';
 import { requestCountry, territoryProblem } from '../_shared/territory.ts';
@@ -349,12 +350,13 @@ export async function handleRequest(req: Request, deps: RouterDeps): Promise<Res
     }
 
     // A browser task ("fill in the application at https://… for me"): a plan to approve, run in the browser on the
-    // user's own computer (aro-jobs/browser_engine.ts). The user's computers are looked up only for such a request.
+    // user's own computer (aro-jobs/browser_engine.ts), or in ARO's cloud browser when none is connected. The user's
+    // computers are looked up only for such a request.
     const browserAsk = last ? browserTaskRequest(textOf(last.content)) : null;
     if (browserAsk) {
       const reg = await BridgeRegistry.load(db, user.uid).catch(() => null);
       const hasBrowser = !!reg?.tools.some((t) => t.remoteName === 'browser_navigate');
-      const task = proposeBrowserTask(browserAsk, hasBrowser);
+      const task = proposeBrowserTask(browserAsk, hasBrowser, !hasBrowser && !!cloudFromEnv(env));
       if (task) {
         const meta = { traceId: crypto.randomUUID(), routed: 'aro-browser' };
         if ('reply' in task) return orchestratorStream(task.reply, meta);

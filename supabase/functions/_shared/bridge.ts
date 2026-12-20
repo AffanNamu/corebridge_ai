@@ -103,6 +103,8 @@ export interface BridgeInfo {
   last_seen: string | null;
   created_at: string;
   tools: BridgeTool[];
+  /** 'cloud': an ARO Cloud Browser session (aro_cloud_start), used only by the task that started it. */
+  kind?: 'computer' | 'cloud';
 }
 
 export interface ToolImage {
@@ -160,13 +162,17 @@ export class BridgeRegistry {
 
   private constructor(private readonly db: Db, private readonly user: string) {}
 
-  /** Online bridges only. Tool names that clash with ones already taken (`taken`) are skipped. */
-  static async load(db: Db, user: string, taken: Set<string> = new Set(), max = MAX_BRIDGE_TOOLS): Promise<BridgeRegistry> {
+  /**
+   * Online bridges only. Tool names that clash with ones already taken (`taken`) are skipped. The user's own computers
+   * unless `only` names one bridge (a browser task's cloud session): cloud sessions are never picked up by accident.
+   */
+  static async load(db: Db, user: string, taken: Set<string> = new Set(), max = MAX_BRIDGE_TOOLS, only?: string): Promise<BridgeRegistry> {
     const reg = new BridgeRegistry(db, user);
     const list = (await db.rpc<BridgeInfo[] | null>('aro_bridge_list', { p_user: user })) ?? [];
     // Newest first: when two computers offer the same server, the newer one wins.
     for (const b of list) {
       if (!b.online) continue;
+      if (only ? b.id !== only : b.kind === 'cloud') continue;
       const tools = parseBridgeTools(b.tools);
       reg.bridges.push({ ...b, tools });
       for (const t of tools) {
@@ -262,7 +268,7 @@ export interface BridgeHttpResponse {
 
 /** Which of the user's online computers offers a local HTTP service, if any (newest first). */
 export async function bridgeForService(db: Db, user: string, service: string): Promise<{ id: string; name: string; online: boolean } | null> {
-  const list = (await db.rpc<BridgeInfo[] | null>('aro_bridge_list', { p_user: user })) ?? [];
+  const list = ((await db.rpc<BridgeInfo[] | null>('aro_bridge_list', { p_user: user })) ?? []).filter((b) => b.kind !== 'cloud');
   const offering = list.filter((b) => parseBridgeTools(b.tools).some((t) => t.http && t.server === service));
   const b = offering.find((x) => x.online) ?? offering[0];
   return b ? { id: b.id, name: b.name, online: b.online } : null;

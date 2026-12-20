@@ -125,7 +125,8 @@ export async function handleRequest(req: Request, deps: BridgeDeps): Promise<Res
     return jsonResponse({ code, expires_at: out.expires_at, commands: pairCommands(url, code), version: BRIDGE_VERSION });
   }
   if (action === 'list') {
-    const rows = (await db.rpc<any[] | null>('aro_bridge_list', { p_user: user.uid })) ?? [];
+    // The user's own computers only: an ARO Cloud Browser session belongs to the task that started it.
+    const rows = ((await db.rpc<any[] | null>('aro_bridge_list', { p_user: user.uid })) ?? []).filter((b) => b?.kind !== 'cloud');
     return jsonResponse({ bridges: rows.map((b) => ({ ...b, tools: parseBridgeTools(b.tools) })), version: BRIDGE_VERSION });
   }
   if (action === 'revoke') {

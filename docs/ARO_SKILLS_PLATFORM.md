@@ -627,7 +627,7 @@ Each stage ships on its own, with tests. Stages that cost money are approved fir
 | 4 | **Metering and efficiency**, **metering built; efficiency changes not started** | `aro_resource_events`, plan budgets, page, search and document caches, file-read dedupe, task notes. **Baseline measured first.** | No (bench runs use free or existing budget) |
 | 5 | **Fan-out** | Planner, `agent.worker`, `plan.merge`, concurrency caps, partial results. First workload: research 100 books (test A). | Model tokens for the test runs |
 | 6 | **Office outputs**, **built (preview); not yet run live** | XLSX and PPTX skills with checks (open, recalculate, measure slides) | No |
-| 7 | **Browser foundation**, **parts 1 and 2 built** (browser on the user's computer, page actions, permission levels; the `browser.task` background job with checkpoints, waits and no double sends) | Browser host (on the user's computer first), sessions, agent actions, `browser.task`, checkpoints. Tested against ARO's own test site (forms, uploads, a fake challenge page), never real third-party submissions. | No for the bridge; cloud hosting needs approval and a price |
+| 7 | **Browser foundation**, **parts 1 to 3 built** (browser on the user's computer, page actions, permission levels; the `browser.task` background job with checkpoints, waits and no double sends; the ARO Cloud Browser that starts only on request) | Browser host (on the user's computer first), sessions, agent actions, `browser.task`, checkpoints. Tested against ARO's own test site (forms, uploads, a fake challenge page), never real third-party submissions. | No for the bridge; cloud hosting needs approval and a price |
 | 8 | **Live Browser and handover** | Phone panel, desktop split, take-over and hand-back, control lock | Same |
 | 9 | **Profile and application skills** | Profile, job, funding and general forms, email through connectors | No |
 | 10 | **Online skill discovery** | Pipeline in section 10 | No |
@@ -955,6 +955,77 @@ each page action needs, never the model or the page.**
   `ai-router` are deployed with it and answer 401 when signed out.
   `aro-jobs` was deployed again with the page pictures (2026-12-20; answers 401 when signed out).
 
+**Part 3: the ARO Cloud Browser** (option B in section 9.2, for users whose own computer isn't connected).
+Code: `_shared/cloud_computer.ts`, `aro-jobs/browser_engine.ts`, `infra/cloud_browser/`, ARO Bridge 1.4.0 `cloud`.
+Migration: `20270110000000_aro_cloud_computer.sql`.
+
+- **It runs only on request.** The RunPod endpoint keeps no worker waiting (0 minimum workers). A worker starts only
+  when a browser task needs the browser, and it switches itself off:
+  - after 3 idle minutes;
+  - at 30 minutes;
+  - or at once, when ARO ends the session because the task is done.
+  - **Cost to ARO:** 2 vCPU and 8 GB (cpu3g), about $0.10 an hour while running and $0 idle, so at most about $0.05
+    for one task.
+- **Starting one:** with no browser of their own connected, a form task in chat becomes a plan for the cloud browser
+  (`where: 'cloud'`).
+  - Their own browser always comes first.
+  - "In my browser" still gets the setup steps, with a note that the cloud browser can do it instead.
+  - A task with files to upload gets the setup steps: uploads need their own computer.
+- **How a session works:**
+  1. ARO makes a one-session bridge token and stores only its hash (`aro_cloud_start`).
+  2. ARO asks the endpoint for one worker with that token.
+  3. The worker runs `aro-bridge cloud`, with one headless Chromium (Playwright MCP 0.0.86, the same rules as
+     `add browser`: a fresh profile, page code off).
+  4. When ARO ends the session (`aro_cloud_stop`), the token stops working: the worker sees 401 and switches off. Its
+     RunPod job is cancelled too. A token also stops working at its end time, the time limit plus 10 minutes.
+- **Separate from the user's computers:**
+  - The task uses only its own session (`BridgeRegistry.load(..., only)`).
+  - Workspace and tasks on their own computer never see a cloud session.
+  - The app's computer list doesn't show cloud sessions, and they don't count toward the 5 computers.
+- **Limits:**
+  - One session at a time per user. A second task waits ("Another task is using the cloud browser").
+  - 12 sessions a day per user.
+  - A session whose worker has gone silent for 2 minutes (or never came up in 8) is ended before the next start.
+- **When it switched itself off while waiting** (the user taking a while over an approval), the next step:
+  1. starts a fresh session;
+  2. opens the page again;
+  3. tells the model that anything typed is gone and must be filled in again.
+
+  An approved send on the old page is not pressed on the new empty form. A send the old browser took and never
+  answered is recorded as `unknown`, never repeated.
+- **What the user can't do in the cloud:** reach the page. So at a human check, or at card, bank or sign-in fields and
+  payment buttons, the task stops and says to run it on their own computer. Code does this before any model call
+  for a human check. Phone take-over (stage 8) would change this.
+- **The image** (`infra/cloud_browser/Dockerfile`, built by `.github/workflows/cloud-browser-image.yml` to
+  `ghcr.io/affannamu/aro-cloud-browser`):
+  - Contents: Python 3.12 with `runpod` 1.12.0, Node 22.11.0 (checked against its SHA-256 list), Playwright MCP
+    0.0.86 with its Chrome for Testing build, Noto fonts for every script, and the bridge program.
+  - The browser runs as an ordinary user, not root.
+  - CI runs the handler's tests and a self-test with no network before pushing: open a page, read it, fill a field,
+    take the page picture.
+- **Checked:**
+  - `tests/cloud_browser_test.ts` (7 tests), against a fake RunPod and worker answering with the recorded Playwright
+    outputs:
+    - it starts only when the job runs, uses only its own session, and is ended and cancelled when done (the token
+      then gets 401);
+    - other tasks and the app list never see it;
+    - the silent-worker clean-up, the daily limit, and a failed start leaving nothing behind;
+    - switched off during an approval: a fresh session, the page opened again, nothing sent;
+    - a human check stops the task before any model call;
+    - a worker that never comes up gives a plain message;
+    - plans, input checks and settings.
+  - `tools/aro-bridge/test/cloud.test.mjs` (3 tests): idle and time-limit switch-off, and 401 ends the session.
+  - `infra/cloud_browser/tests/test_handler.py` (3 tests).
+  - The image was built in this container and its offline self-test passed: "23 tools, page read, field filled,
+    picture 11 KB".
+- **Server settings:**
+  - `ARO_CLOUD_BROWSER_ENDPOINT_ID` (or `ARO_CLOUD_BROWSER_URL`).
+  - The RunPod key: `ARO_CLOUD_BROWSER_RUNPOD_API_KEY`, or else the existing `SANDBOX_API_KEY` or `ARO_MODEL_API_KEY`.
+  - `ARO_CLOUD_BROWSER=off` switches it off.
+  - Without an endpoint, chat offers no cloud plans.
+- **Live status:** the migration is applied to the live database (2026-12-20; checked: the three new columns and
+  `aro_bridge_live`, `aro_cloud_start`, `aro_cloud_attach`, `aro_cloud_stop`).
+
 **Not done yet in stage 7:**
 
 - **A run on a real computer.** The job has only run against the fake computer with recorded outputs. The bridge's
@@ -963,7 +1034,7 @@ each page action needs, never the model or the page.**
   phone (touches going to the page) is stage 8; until then, take-over is the Chrome window on the computer.
 - **Kept sign-ins.** Every start is signed out; "keep me signed in on this site" isn't built.
 - **A site policy list** for sites that forbid automated use.
-- **A cloud browser** (option B) for users with no computer connected. It needs a quoted price and your approval.
+- **Uploads in the cloud browser.** Files would have to come from the user's Library; not built.
 
 ---
 

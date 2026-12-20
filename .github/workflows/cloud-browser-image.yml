@@ -1,0 +1,85 @@
+name: Cloud browser image
+
+# Builds ARO's cloud computer (infra/cloud_browser/Dockerfile): one headless Chromium through Playwright MCP, driven by
+# ARO Bridge in its cloud mode. Proves it before pushing: the handler's unit tests and a self-test that opens a page,
+# reads it, fills a field and takes a picture, all with NO network. Then publishes to GitHub Container Registry so the
+# RunPod endpoint (no worker kept waiting) can run it by digest. CPU only, free for a public repository.
+
+on:
+  push:
+    branches: [aro-ai-v1, master]
+    paths:
+      - infra/cloud_browser/**
+      - tools/aro-bridge/aro-bridge.mjs
+      - .github/workflows/cloud-browser-image.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cloud-browser-image-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  image:
+    name: Build · offline self-test · push to GHCR
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write  # publish ghcr.io/<owner>/aro-cloud-browser; nothing else
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Image name
+        run: |
+          owner=$(echo "${{ github.repository_owner }}" | tr '[:upper:]' '[:lower:]')
+          echo "IMAGE=ghcr.io/${owner}/aro-cloud-browser" >> "$GITHUB_ENV"
+          echo "TAG=sha-${GITHUB_SHA::12}" >> "$GITHUB_ENV"
+
+      - name: Build
+        run: |
+          docker build -f infra/cloud_browser/Dockerfile \
+            --label "org.opencontainers.image.source=https://github.com/${{ github.repository }}" \
+            --label "org.opencontainers.image.revision=${GITHUB_SHA}" \
+            --label "org.opencontainers.image.description=ARO Cloud Browser (headless Chromium through Playwright MCP, ARO Bridge cloud mode)" \
+            --label "org.opencontainers.image.licenses=Apache-2.0" \
+            -t "$IMAGE:$TAG" .
+          docker image ls "$IMAGE"
+
+      - name: Handler tests, offline
+        run: docker run --rm --network none -v "$PWD/infra/cloud_browser:/t:ro" -w /t "$IMAGE:$TAG" python -B -m unittest discover -s /t/tests -v
+
+      - name: Self-test, offline (open, read, fill, picture)
+        run: docker run --rm --network none "$IMAGE:$TAG" node /opt/aro-cloud/selftest.mjs
+
+      - name: Push
+        run: |
+          echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+          docker push "$IMAGE:$TAG"
+          ref=$(docker inspect --format '{{index .RepoDigests 0}}' "$IMAGE:$TAG")
+          docker logout ghcr.io
+          size=$(docker image inspect --format '{{.Size}}' "$IMAGE:$TAG")
+          {
+            echo "### Cloud browser image"
+            echo
+            echo "- tag: \`$IMAGE:$TAG\`"
+            echo "- **pin this in RunPod:** \`$ref\`"
+            echo "- unpacked size: $((size / 1000000)) MB"
+          } >> "$GITHUB_STEP_SUMMARY"
+          echo "::notice title=Cloud browser image::$ref"
+
+      - name: Can RunPod pull it without a password?
+        run: |
+          repo="${IMAGE#ghcr.io/}"
+          token=$(curl -fsS "https://ghcr.io/token?scope=repository:${repo}:pull" | jq -r '.token // empty' || true)
+          code=$(curl -s -o /dev/null -w '%{http_code}' -H "Authorization: Bearer ${token}" \
+            -H "Accept: application/vnd.oci.image.index.v1+json,application/vnd.oci.image.manifest.v1+json,application/vnd.docker.distribution.manifest.v2+json" \
+            "https://ghcr.io/v2/${repo}/manifests/${TAG}")
+          if [ "$code" = "200" ]; then
+            echo "- anonymous pull: **yes** (RunPod needs no registry credential)" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "- anonymous pull: **no** (HTTP $code). Make the package public or give RunPod a registry credential." >> "$GITHUB_STEP_SUMMARY"
+            echo "::warning title=Cloud browser image is private::Anonymous pull returned HTTP $code"
+          fi
