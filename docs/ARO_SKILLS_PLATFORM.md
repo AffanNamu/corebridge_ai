@@ -630,7 +630,7 @@ Each stage ships on its own, with tests. Stages that cost money are approved fir
 | 6 | **Office outputs**, **built (preview); not yet run live** | XLSX and PPTX skills with checks (open, recalculate, measure slides) | No |
 | 7 | **Browser foundation**, **parts 1 to 3 built** (browser on the user's computer, page actions, permission levels; the `browser.task` background job with checkpoints, waits and no double sends; the ARO Cloud Browser that starts only on request) | Browser host (on the user's computer first), sessions, agent actions, `browser.task`, checkpoints. Tested against ARO's own test site (forms, uploads, a fake challenge page), never real third-party submissions. | No for the bridge; cloud hosting needs approval and a price |
 | 8 | **Live Browser and handover**, **take-over built and live (preview); phone panel and desktop split not started** | Phone panel, desktop split, take-over and hand-back, control lock | Same |
-| 9 | **Profile and application skills**, **profile and four skills built (preview, migration not applied); email and search not started** | Profile, job, funding and general forms, email through connectors | No |
+| 9 | **Profile and application skills**, **profile and four skills built and live (preview); email and search not started** | Profile, job, funding and general forms, email through connectors | No |
 | 10 | **Online skill discovery** | Pipeline in section 10 | No |
 | 11 | **Desktop computer use**, **part 1 built (preview)** (docs/DESKTOP.md): ARO Bridge `add desktop` over NVIDIA's NOCA controllers, code-decided permissions in Workspace | Through the bridge | No |
 
@@ -1223,8 +1223,7 @@ ARO never acts on the page while you have it.
 
 ### What stage 9 built so far
 
-Your profile and four application skills are built (preview). The migration is written and tested but **not yet
-applied live**.
+Your profile and four application skills are built (preview) and live.
 
 - **The profile** (migration `20270115000000_aro_profile.sql`, table `aro_profile`, one row per user, at most 64 KB):
   - About you (name, email, phone, city, country, headline), education, work history, skills, languages, links,
@@ -1260,9 +1259,14 @@ applied live**.
   - App: `test/profile_test.dart` (7 tests; 298 in all). Web: type check and a browser run of the editor, the consent
     card and the list.
 
+- **Live (2026-12-20):**
+  - Migration `20270115000000` is applied: RLS is on for both tables, the seven functions are callable by the
+    service role only, and account deletion lists 45 tables. A rolled-back save and read returned version 1.
+  - `aro-jobs` and `ai-router` are deployed; each answers 401 when signed out. `aro-studio` and `aro-agent` were not
+    redeployed: the skills run only as Jobs, so their copies of the registry don't need the new entries yet.
+
 **Not done yet in stage 9:**
 
-- **Applying migration `20270115000000` and deploying** `aro-jobs` and `ai-router` (needs approval).
 - **Email through connectors** (sending an application by email, Level 3).
 - **Finding opportunities without a link** (search first, then apply).
 
