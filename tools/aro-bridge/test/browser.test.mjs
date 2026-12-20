@@ -1,22 +1,23 @@
 // node --test tools/aro-bridge/test/*.test.mjs
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, mkdtempSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { browserProfileFolder, forgetSignIns, insideFolder, main, loadConfig, profileInUse, serverFromArgs, StdioServer, uploadsFolder } from '../aro-bridge.mjs';
+import { browserProfileFolder, checkInput, forgetSignIns, insideFolder, main, loadConfig, POSITION_TOOLS, profileInUse, serverFromArgs, StdioServer, uploadsFolder, withTakeover } from '../aro-bridge.mjs';
 
 const FAKE = { command: process.execPath, args: [fileURLToPath(new URL('./fake_mcp_server.mjs', import.meta.url))] };
 
 test('add browser: pinned Playwright MCP, a fresh profile, its own folder, code-running tools hidden', () => {
   const b = serverFromArgs(['browser']);
   assert.equal(b.server.command, 'npx');
-  assert.deepEqual(b.server.args.slice(0, 3), ['-y', '@playwright/mcp@0.0.86', '--isolated']);
+  assert.deepEqual(b.server.args.slice(0, 4), ['-y', '@playwright/mcp@0.0.86', '--isolated', '--caps=vision']);
+  assert.equal(b.server.takeover, true);
   assert.ok(!b.server.args.includes('--headless'), 'the window is shown, so the user can watch and take over');
   assert.equal(b.server.cwd, uploadsFolder());
   assert.deepEqual(b.server.args.slice(-2), ['--output-dir', join(uploadsFolder(), '.aro-output')]);
-  assert.deepEqual(b.server.hidden, ['browser_evaluate', 'browser_run_code_unsafe']);
+  assert.deepEqual(b.server.hidden, ['browser_evaluate', 'browser_run_code_unsafe', ...POSITION_TOOLS]);
   assert.ok(b.server.readOnly.includes('browser_snapshot') && !b.server.readOnly.includes('browser_click'));
   assert.match(b.help, /Uploads folder: .*ARO Browser Files/);
 });
@@ -27,7 +28,7 @@ test('add browser --keep-sign-ins: its own profile on this computer instead of a
   const at = b.server.args.indexOf('--user-data-dir');
   assert.equal(b.server.args[at + 1], browserProfileFolder());
   assert.equal(b.server.keepSignIns, true);
-  assert.deepEqual(b.server.hidden, ['browser_evaluate', 'browser_run_code_unsafe'], 'page code stays off');
+  assert.deepEqual(b.server.hidden, ['browser_evaluate', 'browser_run_code_unsafe', ...POSITION_TOOLS], 'page code stays off');
   assert.match(b.help, /on this computer only: ARO never receives them/);
   assert.match(b.help, /forget-sign-ins/);
   assert.match(serverFromArgs(['blender'], { keepSignIns: true }), /only for the browser/);
@@ -151,5 +152,76 @@ test('aro_fetch_file is offered only on a server with an uploads folder and a kn
     await assert.rejects(plain.call('aro_fetch_file', { url: `${origin}/f`, name: 'n.txt' }), /can't take files/);
   } finally {
     plain.stop();
+  }
+});
+
+const PW = { command: process.execPath, args: [fileURLToPath(new URL('./fake_playwright.mjs', import.meta.url))] };
+
+test('take-over: a browser set up by an older bridge gets it; other servers do not', () => {
+  const old = withTakeover({ command: 'npx', args: ['-y', '@playwright/mcp@0.0.86', '--isolated'], hidden: ['browser_evaluate', 'browser_run_code_unsafe'] });
+  assert.equal(old.takeover, true);
+  assert.ok(old.args.includes('--caps=vision'));
+  for (const t of POSITION_TOOLS) assert.ok(old.hidden.includes(t), t);
+  assert.deepEqual(withTakeover({ command: 'uvx', args: ['blender-mcp'] }), { command: 'uvx', args: ['blender-mcp'] });
+  // An explicit --caps choice is left alone.
+  assert.deepEqual(withTakeover({ command: 'npx', args: ['@playwright/mcp@0.0.86', '--caps=pdf'] }).args, ['@playwright/mcp@0.0.86', '--caps=pdf']);
+});
+
+test('take-over input is checked: places, keys, text length, kinds', () => {
+  assert.deepEqual(checkInput([{ type: 'tap', x: 10.4, y: 20 }, { type: 'scroll', dy: -300 }]), [{ type: 'tap', x: 10, y: 20 }, { type: 'scroll', dx: 0, dy: -300 }]);
+  assert.throws(() => checkInput([{ type: 'tap', x: -1, y: 0 }]), /place on the page/);
+  assert.throws(() => checkInput([{ type: 'key', key: 'F12' }]), /isn't available/);
+  assert.throws(() => checkInput([{ type: 'text', text: 'x'.repeat(501) }]), /can't be typed/);
+  assert.throws(() => checkInput([{ type: 'text', text: 'a\u0007' }]), /can't be typed/);
+  assert.throws(() => checkInput([{ type: 'eval', code: '1' }]), /Use tap, text, key, scroll or back/);
+  assert.throws(() => checkInput(Array(21).fill({ type: 'back' })), /at most 20/);
+});
+
+test('aro_user_input: the user\'s taps and typing reach the page, then a picture; position tools stay hidden from ARO', async () => {
+  const folder = mkdtempSync(join(tmpdir(), 'arob-take-'));
+  const out = join(folder, '.aro-output');
+  mkdirSync(out);
+  const log = join(folder, 'calls.log');
+  process.env.FAKE_PW_LOG = log;
+  const s = new StdioServer('browser', { ...PW, cwd: folder, takeover: true, args: [...PW.args, '--output-dir', out] });
+  try {
+    const tools = (await s.start()).map((t) => t.name);
+    assert.ok(tools.includes('aro_user_input'));
+    assert.ok(!tools.some((t) => t.startsWith('browser_mouse')), 'ARO is never offered clicks by position');
+    assert.ok(!tools.includes('browser_evaluate'));
+    await assert.rejects(s.call('browser_mouse_click_xy', { x: 1, y: 1 }), /turned off on this computer/);
+
+    writeFileSync(join(out, 'keep-me.txt'), 'x');
+    const r = await s.call('aro_user_input', { actions: [{ type: 'tap', x: 120, y: 80 }, { type: 'text', text: '4242 4242' }, { type: 'key', key: 'Tab' },
+      { type: 'scroll', dy: 400 }, { type: 'back' }] });
+    // Playwright writes a page note while the input runs; it may hold what was typed.
+    assert.equal(r.content[0].type, 'text');
+    assert.match(r.content[0].text, /### Done[\s\S]*Page URL: https:\/\/shop\.example\/checkout/);
+    assert.deepEqual(r.content[1], { type: 'image', data: '/9j/4AAQ', mimeType: 'image/jpeg' });
+    const calls = readFileSync(log, 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+    assert.deepEqual(calls.map((c) => c.name), ['browser_mouse_click_xy', 'browser_type', 'browser_press_key', 'browser_mouse_wheel', 'browser_navigate_back', 'browser_take_screenshot']);
+    assert.deepEqual(calls[1].args, { target: ':focus', text: '4242 4242', slowly: true });
+    assert.deepEqual(readdirSync(out), ['keep-me.txt'], 'only page notes are removed');
+
+    // A failed step stops the rest and says why, still with a picture.
+    writeFileSync(log, '');
+    const bad = await s.call('aro_user_input', { actions: [{ type: 'tap', x: 9999, y: 1 }, { type: 'text', text: 'never' }] });
+    assert.equal(bad.isError, true);
+    assert.match(bad.content[0].text, /The page closed/);
+    assert.deepEqual(readFileSync(log, 'utf8').trim().split('\n').map((l) => JSON.parse(l).name), ['browser_mouse_click_xy', 'browser_take_screenshot']);
+    await assert.rejects(s.call('aro_user_input', { actions: [{ type: 'key', key: 'F5' }] }), /isn't available/);
+  } finally {
+    s.stop();
+    delete process.env.FAKE_PW_LOG;
+  }
+});
+
+test('aro_user_input is only on a browser with take-over', async () => {
+  const s = new StdioServer('blender', { ...FAKE });
+  try {
+    assert.ok(!(await s.start()).some((t) => t.name === 'aro_user_input'));
+    await assert.rejects(s.call('aro_user_input', { actions: [] }), /can't be used by taking control/);
+  } finally {
+    s.stop();
   }
 });

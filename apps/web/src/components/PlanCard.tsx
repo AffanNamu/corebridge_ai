@@ -11,6 +11,8 @@ import { useTermsGate } from './TermsDialog';
 import { BrowserWaitCard } from './BrowserWaitCard';
 import { browserLiveOf, browserWaitOf } from '@/lib/browserTask';
 import { BrowserLiveView } from './BrowserLiveView';
+import type { ControlOp, UserAction } from './BrowserTakeover';
+import type { BrowserFrame } from '@/lib/browserTask';
 
 
 /** A plan ARO proposed (an ```aro-plan block): approve it, watch it run; finished results show here with Download.
@@ -66,6 +68,24 @@ export function PlanCard({ planId, onOpenAsset, onAnswerInChat, inChat = false, 
     }
   };
 
+  /** Take control of a browser task's page, hand it back, pause, carry on or stop it. */
+  const control = async (job: Job, op: ControlOp) => {
+    setBusy(true);
+    try {
+      if (op === 'cancel') await callFn('aro-jobs', 'job_cancel', { id: job.id });
+      else await callFn('aro-jobs', 'browser_control', { id: job.id, op });
+      await load();
+    } catch (e) {
+      alert(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const input = async (job: Job, actions: UserAction[]): Promise<BrowserFrame> => {
+    const out = await callFn<{ frame: { mime: string; data: string }; url?: string; title?: string }>('aro-jobs', 'browser_input', { id: job.id, actions });
+    return { ...out.frame, url: out.url, title: out.title };
+  };
+
   const pictures = inChat && (plan ? isImagePlan(plan) : kind === 'image' && !error);
   if (pictures) {
     return <>{dialog}<ImagePlanView plan={plan} busy={busy} onApprove={() => act('plan_approve')} onCancel={() => act('plan_cancel')} onOpenAsset={onOpenAsset} /></>;
@@ -104,11 +124,12 @@ export function PlanCard({ planId, onOpenAsset, onAnswerInChat, inChat = false, 
         ))}
         {plan.jobs.map((j) => {
           const l = browserLiveOf(j);
-          return l ? <li key={`live-${j.id}`}><BrowserLiveView job={j} live={l} /></li> : null;
+          return l ? <li key={`live-${j.id}`}><BrowserLiveView job={j} live={l} busy={busy} onControl={(op) => control(j, op)} onInput={(a) => input(j, a)} /></li> : null;
         })}
         {plan.jobs.map((j) => {
           const w = browserWaitOf(j);
-          return w ? <li key={`wait-${w.key}`}><BrowserWaitCard job={j} wait={w} busy={busy} onReply={(r) => reply(j, r)} /></li> : null;
+          // The take-over bar answers these.
+          return w && w.kind !== 'control' && w.kind !== 'paused' ? <li key={`wait-${w.key}`}><BrowserWaitCard job={j} wait={w} busy={busy} onReply={(r) => reply(j, r)} /></li> : null;
         })}
         {plan.notes.map((n) => <li key={n} className="flex gap-3 text-sm italic text-text-muted"><Lock size={14} aria-hidden className="mt-0.5 w-5 shrink-0" />{n}</li>)}
       </ul>

@@ -629,7 +629,7 @@ Each stage ships on its own, with tests. Stages that cost money are approved fir
 | 5 | **Fan-out** | Planner, `agent.worker`, `plan.merge`, concurrency caps, partial results. First workload: research 100 books (test A). | Model tokens for the test runs |
 | 6 | **Office outputs**, **built (preview); not yet run live** | XLSX and PPTX skills with checks (open, recalculate, measure slides) | No |
 | 7 | **Browser foundation**, **parts 1 to 3 built** (browser on the user's computer, page actions, permission levels; the `browser.task` background job with checkpoints, waits and no double sends; the ARO Cloud Browser that starts only on request) | Browser host (on the user's computer first), sessions, agent actions, `browser.task`, checkpoints. Tested against ARO's own test site (forms, uploads, a fake challenge page), never real third-party submissions. | No for the bridge; cloud hosting needs approval and a price |
-| 8 | **Live Browser and handover** | Phone panel, desktop split, take-over and hand-back, control lock | Same |
+| 8 | **Live Browser and handover**, **take-over built (preview); migration not yet applied** | Phone panel, desktop split, take-over and hand-back, control lock | Same |
 | 9 | **Profile and application skills** | Profile, job, funding and general forms, email through connectors | No |
 | 10 | **Online skill discovery** | Pipeline in section 10 | No |
 | 11 | **Desktop computer use**, **part 1 built (preview)** (docs/DESKTOP.md): ARO Bridge `add desktop` over NVIDIA's NOCA controllers, code-decided permissions in Workspace | Through the bridge | No |
@@ -1037,7 +1037,8 @@ Migration: `20270110000000_aro_cloud_computer.sql`.
   answered is recorded as `unknown`, never repeated.
 - **What the user can't do in the cloud:** reach the page. So at a human check, or at card, bank or sign-in fields and
   payment buttons, the task stops and says to run it on their own computer. Code does this before any model call
-  for a human check. Phone take-over (stage 8) would change this.
+  for a human check. Stage 8 changes this: with a cloud browser on bridge 1.7.0, the task waits and you tap
+  **Take control** to do that part yourself from the app.
 - **The image** (`infra/cloud_browser/Dockerfile`, built by `.github/workflows/cloud-browser-image.yml` to
   `ghcr.io/affannamu/aro-cloud-browser`):
   - Contents: Python 3.12 with `runpod` 1.12.0, Node 22.11.0 (checked against its SHA-256 list), Playwright MCP
@@ -1148,9 +1149,70 @@ Migration: `20270110000000_aro_cloud_computer.sql`.
 - **A run on a real computer.** The job has only run against the fake computer with recorded outputs. The bridge's
   browser itself ran for real in this container (Chromium, no window).
 - **Watching from the phone.** The app and web now show a picture of the page after each step. Taking control from the
-  phone (touches going to the page) is stage 8; until then, take-over is the Chrome window on the computer.
+  phone is built in stage 8 (below).
 - **Kept sign-ins in the cloud browser.** It starts signed out every time. Keeping sign-ins there would mean storing
   cookies on ARO's servers; that needs a decision first.
+
+### What stage 8 built so far
+
+You can take the page from ARO, use it yourself from the app or the web, and hand it back. The server keeps a lock, so
+ARO never acts on the page while you have it.
+
+- **The lock** (migration `20270114000000_aro_browser_control.sql`, table `aro_browser_control`, one row per task):
+  - The owner is `aro`, `user` (you took control) or `paused`. With no row, ARO has it.
+  - Only your own unfinished `browser.task` can be locked, at most 500 changes per task. The table is in account
+    deletion's list. RLS is on; the functions run for the service role only.
+- **ARO checks the lock before it decides** (`aro-jobs/browser_engine.ts`):
+  - It checks before choosing the next step, and before acting on a step it has chosen but not yet sent. An action
+    already on its way to the browser finishes; nothing new starts.
+  - If you have control, the task waits ("You have control…"); if paused, it waits ("Paused…").
+- **Your input** (`aro-jobs` action `browser_input`, `_shared/browser/control.ts`):
+  - Accepted only while you have control and the task is waiting, so ARO and you never act at the same time. Right
+    after you take control, ARO may need a moment to finish its step; the app retries by itself.
+  - Taps (page coordinates), text (up to 500 characters at a time), a fixed list of keys, scroll and Back; at most
+    20 actions per send. Anything else is refused.
+  - It goes to the bridge as one call, `aro_user_input`, which returns a fresh picture. The picture goes straight
+    back to the app and is not stored.
+  - **What you type is not kept.** The bridge call's arguments and result are wiped as soon as the answer arrives
+    (`aro_bridge_call_forget`, which touches only `aro_user_input` calls). The activity log records only that you
+    took control and how many inputs you sent.
+- **Hand back:**
+  - ARO resumes. If you used the page, it drops a step it had chosen but not sent (logged as "dropped: you used the
+    page"), reads the page again and is told you changed it.
+  - If you didn't touch the page, it carries on where it was: an approval card is still waiting for your answer.
+- **Card, bank, password and code values never reach a model.** The page text ARO reads now hides the values of
+  those fields (`scrubSnapshot` in `_shared/browser/policy.ts`). This matters now that you can type card details
+  yourself while ARO's browser is open.
+- **Human checks and sign-in fields:** with take-over available, the task waits and says to tap Take control,
+  instead of stopping (cloud) or pointing only at the computer's window.
+- **ARO Bridge 1.7.0** (`tools/aro-bridge/aro-bridge.mjs`):
+  - Starts Playwright MCP with `--caps=vision` so it can click by position. Those mouse tools are hidden from ARO
+    and refused if called; only `aro_user_input`, which ARO can't call either, uses them.
+  - Older saved browser settings are upgraded when the bridge starts. Notes Playwright writes to disk during your
+    input (page snapshots that would hold what you typed) are deleted right after.
+  - Older bridges keep working; Take control then says to update to 1.7.0.
+- **App and web:**
+  - Under a running browser task: **Take control**, **Pause** and **Stop**. With control: **Hand back to ARO**. When
+    paused: **Carry on**.
+  - With control, the page picture is yours: tap it to tap the page (pinch to zoom in the app), type into the
+    tapped field, and use Tab, Enter, Delete, Space, Up/Down scroll, Back and Esc. On the web you can also click the
+    picture and type with your keyboard, or scroll over it. The picture refreshes every 4 seconds.
+- **Tests:**
+  - Server: `tests/browser_control_test.ts` (7 tests) runs the real handler against a fake computer: take, input,
+    wipe, hand back, pause, limits, older bridges, and the hidden card values.
+  - Bridge: `tools/aro-bridge/test/browser.test.mjs` with a fake Playwright.
+  - App: `test/browser_takeover_test.dart` (8 tests).
+  - The bridge's input ran for real in this container (Chromium, no window): a tap, a card number, Tab and a name
+    landed in the right fields, the picture came back, and no page notes were left.
+
+**Not done yet in stage 8:**
+
+- **Applying it live.** The migration needs your approval; then `aro-jobs`, `aro-studio`, `ai-router` and
+  `aro-bridge` are deployed, and the cloud browser image is rebuilt with bridge 1.7.0.
+- **A run on a real computer and a phone.** Only the fake computer and this container's Chromium so far.
+- **The docked phone panel and the desktop split view** (section 9.7). Take-over shows inside the chat card for now.
+- **The cloud browser while you have control.** It still switches off after 3 idle minutes of waiting; a long
+  take-over there would need it kept on (and paid for) while you work.
 
 ---
 

@@ -32,10 +32,11 @@
 import { BridgeCallExpired, BridgeRegistry, BridgeStillRunning } from '../_shared/bridge.ts';
 import { ARO_SITES, loadSiteRules, type SiteEntry, siteRuleFor } from '../_shared/browser/sites.ts';
 import { McpError } from '../_shared/mcp.ts';
+import { controlOwner } from '../_shared/browser/control.ts';
 import { chatWithTools, type ToolDefinition } from '../_shared/llm/tool_chat.ts';
 import {
   type BrowserState, type BrowserVerdict, classifyBrowserCall, emptyBrowserState, observeBrowserResult, parseBrowserState,
-  snapshotText,
+  scrubSnapshot, snapshotText, USER_INPUT_TOOL,
 } from '../_shared/browser/policy.ts';
 import type { JobContext, JobEngine, JobInput, StepResult } from './engines.ts';
 import { SCREENSHOT_BUCKET } from '../_shared/screenshots.ts';
@@ -54,7 +55,7 @@ const LIBRARY_LINK_SECONDS = 600;
 const FETCH_TOOL = 'aro_fetch_file';
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-export type TaskStateName = 'RUNNING' | 'WAITING_FOR_APPROVAL' | 'WAITING_FOR_USER' | 'RESUMING' | 'COMPLETED';
+export type TaskStateName = 'RUNNING' | 'WAITING_FOR_APPROVAL' | 'WAITING_FOR_USER' | 'USER_CONTROLLING' | 'PAUSED' | 'RESUMING' | 'COMPLETED';
 
 export interface LogEntry {
   n: number;
@@ -84,7 +85,7 @@ interface Pending {
 }
 
 interface Waiting {
-  kind: 'approval' | 'user' | 'question' | 'computer';
+  kind: 'approval' | 'user' | 'question' | 'computer' | 'control' | 'paused';
   text: string;
   details?: string[];
   key: string;
@@ -110,6 +111,8 @@ export interface TaskCheckpoint {
   where: 'computer' | 'cloud';
   /** The cloud session this task uses (`seen`: it has answered at least once). */
   cloud?: { bridge: string; at: string; seen?: boolean };
+  /** The browser offers the take-over tool (ARO Bridge 1.7.0 or newer), as last seen. */
+  takeover?: boolean;
 }
 
 const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
@@ -218,6 +221,7 @@ function parseCheckpoint(raw: Record<string, any>, input: Record<string, any>): 
     where: input.where === 'cloud' ? 'cloud' : 'computer',
     cloud: raw.cloud && typeof raw.cloud.bridge === 'string' && typeof raw.cloud.at === 'string'
       ? { bridge: raw.cloud.bridge.slice(0, 64), at: raw.cloud.at.slice(0, 40), ...(raw.cloud.seen === true ? { seen: true } : {}) } : undefined,
+    ...(raw.takeover === true ? { takeover: true } : {}),
   };
 }
 
@@ -236,6 +240,7 @@ function statusOutput(s: TaskCheckpoint, task: TaskStateName): Record<string, un
     ...(s.frame ? { frame_url: s.frame.url, frame_at: s.frame.at } : {}),
     live: !!(s.browser.flags.payment || s.browser.flags.signin) ? 'hidden' : 'shown',
     where: s.where,
+    takeover: s.takeover === true,
   };
 }
 
@@ -252,7 +257,7 @@ function next(s: TaskCheckpoint, step: string, stage: string, opts: { yield?: bo
 function waitFor(s: TaskCheckpoint, w: Omit<Waiting, 'key'> & { key?: string }, step: string): StepResult {
   s.waiting = { ...w, key: w.key ?? crypto.randomUUID().slice(0, 12) };
   const { reply: _r, ...saved } = s;
-  const task: TaskStateName = w.kind === 'approval' ? 'WAITING_FOR_APPROVAL' : 'WAITING_FOR_USER';
+  const task: TaskStateName = w.kind === 'approval' ? 'WAITING_FOR_APPROVAL' : w.kind === 'control' ? 'USER_CONTROLLING' : w.kind === 'paused' ? 'PAUSED' : 'WAITING_FOR_USER';
   return { kind: 'wait', step, stepState: saved as unknown as Record<string, any>, stage: clip(`Waiting for you: ${w.text}`, 200), progress: progressOf(s), output: statusOutput(s, task) };
 }
 
@@ -280,9 +285,11 @@ function report(s: TaskCheckpoint, goal: string): string {
 // ------------------------------------------------------------------ the computer
 
 /** The user's browser tools: Playwright tool name → this run's tool name. */
-function browserTools(reg: BridgeRegistry): Map<string, string> {
+export function browserTools(reg: BridgeRegistry): Map<string, string> {
   const m = new Map<string, string>();
-  for (const t of reg.tools) if (t.remoteName?.startsWith('browser_') && !m.has(t.remoteName)) m.set(t.remoteName, t.name);
+  for (const t of reg.tools) {
+    if ((t.remoteName?.startsWith('browser_') || t.remoteName === USER_INPUT_TOOL || t.remoteName === FETCH_TOOL) && !m.has(t.remoteName)) m.set(t.remoteName, t.name);
+  }
   return m;
 }
 
@@ -295,6 +302,7 @@ async function computer(s: TaskCheckpoint, job: JobInput, ctx: JobContext): Prom
   const tools = browserTools(reg);
   if (!tools.has('browser_navigate') || !tools.has('browser_snapshot')) return null;
   if (s.cloud) s.cloud.seen = true;
+  s.takeover = tools.has(USER_INPUT_TOOL);
   return { reg, tools };
 }
 
@@ -302,6 +310,12 @@ const NO_COMPUTER = 'Start aro-bridge with the browser on your computer (aro-bri
 const CLOUD_GONE = 'The cloud browser stopped answering. Tap Try again to start it again.';
 const noComputerText = (s: TaskCheckpoint) => (s.where === 'cloud' ? CLOUD_GONE : NO_COMPUTER);
 const onIt = (s: TaskCheckpoint) => (s.where === 'cloud' ? 'in the cloud browser' : 'on your computer');
+/** Where the user does a step themselves, with take-over (bridge 1.7.0+): from the app, or the window on their computer. */
+const inTakeover = (s: TaskCheckpoint) => (s.where === 'cloud' ? ' after tapping Take control' : ' (tap Take control, or use the browser window on your computer)');
+/** How the user does a step themselves: take control from the app (bridge 1.7.0+), or the window on their computer. */
+const yourself = (s: TaskCheckpoint) => (s.takeover
+  ? (s.where === 'cloud' ? 'tap Take control and do it yourself' : 'tap Take control, or use the browser window on your computer, and do it yourself')
+  : 'do it yourself in the browser window on your computer');
 
 /**
  * No browser to use right now. The user's own computer: wait for them to start it. The cloud: start a session and
@@ -555,14 +569,14 @@ async function look(s: TaskCheckpoint, job: JobInput, ctx: JobContext): Promise<
   const { notes } = observeBrowserResult(s.browser, 'browser_snapshot', {}, out.text, { level: 'read', reason: '' });
   s.notes.push(...notes);
   const yaml = out.text.match(/```yaml\n([\s\S]*?)```/)?.[1] ?? '';
-  s.page = clip(yaml || out.text, PAGE_CHARS);
+  s.page = clip(scrubSnapshot(yaml || out.text), PAGE_CHARS);
   await captureFrame(s, job, ctx, pc);
   if (s.browser.flags.challenge) {
     // Code hands over at a human check, before any model call.
-    if (s.where === 'cloud') return cloudStop(s, job, 'this page shows a human check (CAPTCHA), and ARO never tries to pass these.');
+    if (s.where === 'cloud' && !s.takeover) return cloudStop(s, job, 'this page shows a human check (CAPTCHA), and ARO never tries to pass these.');
     return waitFor(s, {
       kind: 'user',
-      text: 'This page shows a human check. ARO never tries to pass these: complete it yourself in the browser window on your computer, then tap Carry on.',
+      text: `This page shows a human check. ARO never tries to pass these: ${yourself(s)}, then tap Carry on.`,
       details: s.browser.url ? [`Page: ${s.browser.title ? `${s.browser.title} — ` : ''}${s.browser.url}`] : [],
     }, 'resume');
   }
@@ -662,8 +676,8 @@ async function think(s: TaskCheckpoint, job: JobInput, ctx: JobContext, sites: S
   s.n += 1;
   if (verdict.level === 'user_only') {
     s.pending = undefined;
-    if (s.where === 'cloud') return cloudStop(s, job, verdict.reason);
-    return waitFor(s, { kind: 'user', text: verdict.reason, details: verdict.details }, 'resume');
+    if (s.where === 'cloud' && !s.takeover) return cloudStop(s, job, verdict.reason);
+    return waitFor(s, { kind: 'user', text: s.takeover ? verdict.reason.replace(' in the browser window', inTakeover(s)) : verdict.reason, details: verdict.details }, 'resume');
   }
   s.pending = {
     key: `${job.id}:${s.n}`, tool: call.name, args: call.args, what, level: verdict.level,
@@ -683,6 +697,7 @@ function resume(s: TaskCheckpoint): StepResult {
   if (typeof r.key === 'string' && r.key !== w.key) return waitFor(s, w, 'resume');
   s.waiting = undefined;
   const at = new Date().toISOString();
+  if (r.handback === true) return handBack(s, w, r);
   switch (w.kind) {
     case 'approval': {
       const p = s.pending;
@@ -720,6 +735,31 @@ function resume(s: TaskCheckpoint): StepResult {
   }
 }
 
+/**
+ * The user gave control back (or carried on after a pause). If they used the page, whatever ARO had planned may no
+ * longer fit: an action not yet sent is dropped and ARO reads the page again before choosing. A send already on its
+ * way is still collected (never sent twice).
+ */
+function handBack(s: TaskCheckpoint, w: Waiting, r: Record<string, unknown>): StepResult {
+  const used = Number.isInteger(r.inputs) && (r.inputs as number) > 0;
+  if (used) {
+    addLog(s, { tool: 'user', what: `You used the page (${r.inputs} ${r.inputs === 1 ? 'action' : 'actions'})`, result: 'by_you' });
+    if (s.pending && s.pending.phase !== 'sending') {
+      addLog(s, { tool: s.pending.tool, what: s.pending.what, result: 'declined', note: 'dropped: you used the page' });
+      s.pending = undefined;
+    }
+    s.notes.push('[ARO: the user took control and used the page themselves. Read it and carry on from where it is now; anything planned before may no longer fit.]');
+  } else if (w.kind === 'user') {
+    addLog(s, { tool: 'user', what: clip(`You: ${w.text.split(':')[0]}`, 120), result: 'by_you' });
+    s.notes.push('[ARO: the user says they did it themselves. Read the page and carry on from where it is now.]');
+  }
+  if (!used && w.kind === 'approval' && s.pending) return waitFor(s, w, 'resume');
+  if (!used && w.kind === 'question') return waitFor(s, w, 'resume');
+  if (s.pending?.phase === 'sending') return next(s, 'act', s.pending.what, { task: 'RESUMING' });
+  if (s.pending?.phase === 'ready') return next(s, 'act', s.pending.what, { task: 'RESUMING' });
+  return next(s, 'look', 'Reading the page', { task: 'RESUMING' });
+}
+
 function verify(s: TaskCheckpoint, job: JobInput): StepResult {
   const unknown = s.browser.submits.filter((x) => x.outcome !== 'confirmed');
   if (unknown.length && !/may not have been sent|not sure|check the site/i.test(s.summary ?? '')) {
@@ -736,6 +776,14 @@ function verify(s: TaskCheckpoint, job: JobInput): StepResult {
 
 async function stepOf(s: TaskCheckpoint, job: JobInput, ctx: JobContext): Promise<StepResult> {
   if (s.reply) return resume(s);
+  // The control lock: ARO takes no page action while the user has the browser or has paused the task. A call already
+  // on its way is still collected.
+  const deciding = job.step === 'think' || (job.step === 'act' && s.pending?.phase === 'ready');
+  if (deciding && ctx.db) {
+    const owner = await controlOwner(ctx.db, job.userId, job.id);
+    if (owner === 'user') return waitFor(s, { kind: 'control', text: 'You have control. Use the page, then tap Hand back to ARO.' }, 'resume');
+    if (owner === 'paused') return waitFor(s, { kind: 'paused', text: 'Paused. Tap Carry on when you want ARO to continue.' }, 'resume');
+  }
   // ARO's site list and the user's: read fresh at every step, so a rule changed mid-task applies at once.
   const sites = job.step === 'start' || job.step === 'think' ? (ctx.db ? await loadSiteRules(ctx.db, job.userId) : ARO_SITES) : ARO_SITES;
   switch (job.step) {

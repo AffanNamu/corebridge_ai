@@ -41,6 +41,9 @@ class AroJob extends Equatable {
   final DateTime? createdAt;
   final DateTime? completedAt;
 
+  /// A browser task's control lock while it runs: {owner: aro|user|paused, inputs, …}. Null for other jobs.
+  final Map<String, dynamic>? control;
+
   const AroJob({
     required this.id,
     this.planId,
@@ -56,6 +59,7 @@ class AroJob extends Equatable {
     this.output = const {},
     this.createdAt,
     this.completedAt,
+    this.control,
   });
 
   factory AroJob.fromMap(Map<String, dynamic> m) => AroJob(
@@ -73,7 +77,11 @@ class AroJob extends Equatable {
         output: m['output'] is Map ? Map<String, dynamic>.from(m['output'] as Map) : const {},
         createdAt: _date(m['created_at']),
         completedAt: _date(m['completed_at']),
+        control: m['control'] is Map ? Map<String, dynamic>.from(m['control'] as Map) : null,
       );
+
+  /// Who is using a browser task's page: 'aro', 'user' (took control) or 'paused'.
+  String get controlOwner => switch (control?['owner']) { 'user' => 'user', 'paused' => 'paused', _ => 'aro' };
 
   /// What to show under the title right now.
   String get statusLine {
@@ -83,7 +91,7 @@ class AroJob extends Equatable {
   }
 
   @override
-  List<Object?> get props => [id, state, stage, progress, errorMessage, assetId];
+  List<Object?> get props => [id, state, stage, progress, errorMessage, assetId, controlOwner];
 }
 
 /// A plan ARO proposed: one or more jobs, approved together.
@@ -125,4 +133,14 @@ class AroPlan extends Equatable {
 
   @override
   List<Object?> get props => [id, state, jobs, notes];
+}
+
+/// A picture of the page after the user's own input while they control a browser task. It comes straight back to
+/// the app and is never saved.
+class BrowserFrame {
+  final List<int> bytes;
+  final String mime;
+  final String url;
+  final String title;
+  const BrowserFrame({required this.bytes, required this.mime, this.url = '', this.title = ''});
 }

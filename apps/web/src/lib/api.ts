@@ -203,6 +203,8 @@ export interface Job {
   created_at: string;
   /** What the job shows while it runs (e.g. a browser task's waiting card), and its result when done. */
   output?: Record<string, any>;
+  /** A running browser task's control lock: who is using the page (ARO, the user, or nobody while paused). */
+  control?: { owner: 'aro' | 'user' | 'paused'; inputs?: number } | null;
 }
 
 export interface Plan {

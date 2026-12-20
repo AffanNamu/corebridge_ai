@@ -154,6 +154,23 @@ class JobsClient {
   /// Answers a job that waits for the user: {approve: bool} for an approval, {choice: '…'} for a question.
   Future<AroJob> replyJob(String id, Map<String, dynamic> reply) async =>
       AroJob.fromMap(Map<String, dynamic>.from((await call('job_reply', {'id': id, 'reply': reply}))['job'] as Map));
+
+  /// Takes control of a browser task's page ('take'), pauses ARO ('pause') or gives it back ('give_back').
+  Future<AroJob> browserControl(String id, String op) async =>
+      AroJob.fromMap(Map<String, dynamic>.from((await call('browser_control', {'id': id, 'op': op}))['job'] as Map));
+
+  /// Sends the user's own taps, typing and keys to the page they control, and returns a fresh picture of it.
+  /// An empty list only asks for the picture.
+  Future<BrowserFrame> browserInput(String id, List<Map<String, dynamic>> actions) async {
+    final out = await call('browser_input', {'id': id, 'actions': actions});
+    final frame = Map<String, dynamic>.from(out['frame'] as Map);
+    return BrowserFrame(
+      bytes: base64Decode(frame['data'] as String),
+      mime: (frame['mime'] as String?) ?? 'image/jpeg',
+      url: (out['url'] as String?) ?? '',
+      title: (out['title'] as String?) ?? '',
+    );
+  }
 }
 
 /// A random id for one request, reused when the same request is sent again (see JobsClient.submitBuild).

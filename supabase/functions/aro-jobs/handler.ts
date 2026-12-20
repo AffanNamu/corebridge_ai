@@ -16,6 +16,12 @@
 //   job_list      { conversation_id?, active?, limit? }  → { jobs }
 //   job_get       { id }                       → { job }      (with its events)
 //   job_cancel    { id }                       → { job }
+//   browser_control { id, op: take | pause | give_back }  → { job }  (a browser task's control lock, platform stage 8:
+//                 take: the user has the browser, ARO waits; pause: nobody acts; give_back: ARO carries on, reading the
+//                 page again first. Browser tasks come back with control: { owner, since, inputs, changes })
+//   browser_input { id, actions: [{ type: tap, x, y } | { type: text, text } | { type: key, key } | { type: scroll, dx?, dy }
+//                 | { type: back }] }  → { frame?: { mime, data }, url?, title? }  (only while the user has control and the
+//                 task waits; no actions: a fresh picture. Nothing typed is kept: _shared/browser/control.ts)
 //   kit_submit    { kit: "release", input: { idea, style?, languages? } }  → { plan, project }  (started at once)
 //   refresh_derived { asset_id }               → { plan }     (re-make what was made from an asset, with its current version)
 //   video_remake  { asset_id, aspect }         → { plan }     (the same ARO video in another shape: 16:9, 9:16 or 1:1)
@@ -59,6 +65,7 @@ import { sandboxConfigured } from '../_shared/sandbox.ts';
 import { storageFromEnv } from '../_shared/storage.ts';
 import { releaseKit, validateReleaseKit } from '../_shared/kits.ts';
 import { clipsEnabled, clipsPlan } from '../_shared/clips.ts';
+import { controlState, parseUserActions, sendUserInput, taskBrowser } from '../_shared/browser/control.ts';
 
 const WORK_ACTIONS = new Set(['plan_approve', 'job_submit', 'job_reply', 'kit_submit', 'refresh_derived', 'video_remake']);
 
@@ -84,6 +91,8 @@ export interface JobsDeps {
   bootedAt?: number;
   /** Ask for the current ARO AI terms (18 and older) before any use. The entry point turns it on; tests leave it off. */
   requireTerms?: boolean;
+  /** Waiting for the browser's answer to a take-over input (tests pass a fake computer's clock). */
+  sleep?: (ms: number) => Promise<void>;
 }
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -143,6 +152,14 @@ function aroEndpointsOrNone(engine: JobEngine | undefined, env: (name: string) =
   } catch {
     return [];
   }
+}
+
+/** Browser tasks that haven't finished come back with who has their browser (the control lock). */
+async function withControl(db: Db, uid: string, jobs: any[]): Promise<any[]> {
+  return await Promise.all(jobs.map(async (j) => {
+    if (j?.engine !== 'browser.task' || ['completed', 'failed', 'cancelled'].includes(j.state)) return j;
+    return { ...j, control: await controlState(db, uid, j.id).catch(() => null) };
+  }));
 }
 
 function result(out: any, status404 = ['Plan not found.', 'Job not found.']): Response {
@@ -275,6 +292,7 @@ export async function handleRequest(req: Request, deps: JobsDeps): Promise<Respo
         const plan = await db.rpc<any>('aro_job_plan_get', { p_user: uid, p_plan: uuid(body.plan_id, 'plan id') });
         if (!plan) return errorResponse('Plan not found.', 404);
         kick(plan.jobs ?? []);
+        if (Array.isArray(plan.jobs)) plan.jobs = await withControl(db, uid, plan.jobs);
         return jsonResponse({ plan });
       }
       case 'plan_approve': {
@@ -534,19 +552,50 @@ export async function handleRequest(req: Request, deps: JobsDeps): Promise<Respo
         if (typeof body.engine === 'string' && /^[a-z0-9.]{1,40}$/.test(body.engine)) filter.engine = body.engine;
         const jobs = await db.rpc<any[]>('aro_job_list', { p_user: uid, p_filter: filter });
         kick((jobs ?? []).slice(0, 5));
-        return jsonResponse({ jobs });
+        return jsonResponse({ jobs: await withControl(db, uid, jobs ?? []) });
       }
       case 'job_get': {
         const job = await db.rpc<any>('aro_job_get', { p_user: uid, p_job: uuid(body.id, 'job id') });
         if (!job) return errorResponse('Job not found.', 404);
         kick([job]);
-        return jsonResponse({ job });
+        return jsonResponse({ job: (await withControl(db, uid, [job]))[0] });
       }
       case 'job_cancel': {
         const id = uuid(body.id, 'job id');
         const out = await db.rpc<any>('aro_job_cancel', { p_user: uid, p_job: id });
         if (out?.job) await audit('job.cancelled', id, out.job.title ?? null, { engine: out.job.engine ?? null });
         return result(out);
+      }
+      case 'browser_control': {
+        const id = uuid(body.id, 'job id');
+        const owner = body.op === 'take' ? 'user' : body.op === 'pause' ? 'paused' : body.op === 'give_back' ? 'aro' : null;
+        if (!owner) throw new BadRequest('Use take, pause or give_back.');
+        const set = await db.rpc<any>('aro_browser_control_set', { p_user: uid, p_job: id, p_owner: owner });
+        if (set?.error) return errorResponse(set.error, set.error === 'Browser task not found.' ? 404 : 409);
+        if (set.before !== owner) {
+          await audit(owner === 'user' ? 'browser.control_taken' : owner === 'paused' ? 'browser.paused' : 'browser.control_returned', id, null,
+            owner === 'aro' ? { inputs: Number(set.inputs) || 0 } : {});
+        }
+        let job = await db.rpc<any>('aro_job_get', { p_user: uid, p_job: id });
+        // Giving back (or carrying on) wakes a waiting task: it reads the page again before it chooses.
+        if (owner === 'aro' && set.before !== 'aro' && job?.state === 'waiting_for_user_approval') {
+          const key = job.output?.waiting?.key;
+          const reply = { resume: true, handback: true, inputs: Number(set.inputs) || 0, ...(typeof key === 'string' ? { key } : {}) };
+          const out = await db.rpc<any>('aro_job_reply', { p_user: uid, p_job: id, p_reply: reply });
+          if (out?.job) job = out.job;
+          kick([job]);
+        }
+        return jsonResponse({ job: (await withControl(db, uid, [job]))[0] });
+      }
+      case 'browser_input': {
+        const id = uuid(body.id, 'job id');
+        const actions = parseUserActions(body.actions);
+        if (typeof actions === 'string') throw new BadRequest(actions);
+        const ok = await db.rpc<any>('aro_browser_control_input', { p_user: uid, p_job: id, p_count: actions.length > 0 });
+        if (ok?.error) return errorResponse(ok.error, ok.error === 'Browser task not found.' ? 404 : 409);
+        const out = await sendUserInput(db, uid, id, taskBrowser(ok), actions, { ...(deps.sleep ? { sleep: deps.sleep } : {}), ...(deps.now ? { now: deps.now } : {}) });
+        if ('error' in out) return errorResponse(out.error, out.status);
+        return jsonResponse(out);
       }
       case 'audit_list': {
         const filter: Record<string, unknown> = {};

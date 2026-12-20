@@ -2,7 +2,7 @@ import type { Job } from './api';
 
 /** What a browser task (engine browser.task) waits for: an approval, the user doing it in the browser, an answer, or the computer. */
 export interface BrowserWait {
-  kind: 'approval' | 'user' | 'question' | 'computer';
+  kind: 'approval' | 'user' | 'question' | 'computer' | 'control' | 'paused';
   text: string;
   details: string[];
   key: string;
@@ -12,7 +12,7 @@ export function browserWaitOf(job: Job): BrowserWait | null {
   if (job.engine !== 'browser.task' || job.state !== 'waiting_for_user_approval') return null;
   const w = job.output?.waiting as Record<string, unknown> | undefined;
   if (!w || typeof w.key !== 'string' || typeof w.text !== 'string') return null;
-  const kind = (['approval', 'user', 'question', 'computer'] as const).find((k) => k === w.kind) ?? 'user';
+  const kind = (['approval', 'user', 'question', 'computer', 'control', 'paused'] as const).find((k) => k === w.kind) ?? 'user';
   return { kind, text: w.text, details: Array.isArray(w.details) ? w.details.map(String) : [], key: w.key };
 }
 
@@ -26,7 +26,18 @@ export interface BrowserLive {
   frameAt?: string;
   hidden: boolean;
   steps: { what: string; result: string }[];
+  /** The page can be used from here (Take control): ARO Bridge 1.7.0 or newer, or ARO's cloud browser. */
+  takeover: boolean;
 }
+
+/** Who is using a browser task's page: 'aro', 'user' (took control) or 'paused'. */
+export function controlOwner(job: Job): 'aro' | 'user' | 'paused' {
+  const o = job.control?.owner;
+  return o === 'user' || o === 'paused' ? o : 'aro';
+}
+
+/** A picture of the page after the user's own input; it comes straight back and is never saved. */
+export interface BrowserFrame { mime: string; data: string; url?: string; title?: string }
 
 export function browserLiveOf(job: Job): BrowserLive | null {
   if (job.engine !== 'browser.task') return null;
@@ -45,6 +56,7 @@ export function browserLiveOf(job: Job): BrowserLive | null {
       ? o.steps.filter((s): s is Record<string, unknown> => !!s && typeof (s as Record<string, unknown>).what === 'string')
         .map((s) => ({ what: s.what as string, result: str(s.result) ?? 'done' }))
       : [],
+    takeover: o.takeover === true,
   };
 }
 

@@ -16,6 +16,8 @@ export function BrowserWaitCard({ job, wait, busy, onReply }: {
     question: { Icon: HelpCircle, title: 'ARO needs a detail from you' },
     computer: { Icon: Monitor, title: 'Your computer is not answering' },
     user: { Icon: Hand, title: 'Your turn, in the browser on your computer' },
+    control: { Icon: Hand, title: 'You have control' },
+    paused: { Icon: Hand, title: 'Paused' },
   }[wait.kind];
   const url = typeof job.output?.url === 'string' ? job.output.url : '';
   return (

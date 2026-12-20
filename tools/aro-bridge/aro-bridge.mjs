@@ -31,13 +31,13 @@
 // Needs Node.js 18 or newer. No installs.
 
 import { spawn } from 'node:child_process';
-import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { homedir, hostname, tmpdir } from 'node:os';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { pathToFileURL } from 'node:url';
 
-export const VERSION = '1.6.0';
+export const VERSION = '1.7.0';
 const DEFAULT_URL = '__ARO_BRIDGE_URL__';
 const PROTOCOL = '2025-06-18';
 const CALL_TIMEOUT_MS = 120_000;
@@ -50,6 +50,18 @@ const HTTP_TIMEOUT_MS = 30_000;
 export const FETCH_TOOL = 'aro_fetch_file';
 export const FETCH_MAX_BYTES = 25 * 1024 * 1024;
 const FETCH_TIMEOUT_MS = 120_000;
+/**
+ * The bridge's take-over tool on the browser: the user's own taps, typing, keys and scrolling, sent from the ARO app
+ * while they have control (ARO's server checks that). It answers with a picture of the page. ARO's model never gets
+ * it, nor Playwright's position tools it uses (they stay hidden).
+ */
+export const INPUT_TOOL = 'aro_user_input';
+export const POSITION_TOOLS = ['browser_mouse_click_xy', 'browser_mouse_down', 'browser_mouse_drag_xy', 'browser_mouse_move_xy',
+  'browser_mouse_up', 'browser_mouse_wheel'];
+const INPUT_KEYS = new Set(['Enter', 'Tab', 'Shift+Tab', 'Backspace', 'Delete', 'Escape', 'ArrowUp', 'ArrowDown', 'ArrowLeft',
+  'ArrowRight', 'Home', 'End', 'PageUp', 'PageDown', 'Space']);
+const INPUT_MAX_ACTIONS = 20;
+const INPUT_MAX_TEXT = 500;
 const MAX_HTTP_BODY = 1_000_000;
 const MAX_HTTP_ANSWER = 2_000_000;
 const HTTP_NAME = /^[a-z0-9][a-z0-9_-]{0,39}$/;
@@ -75,10 +87,10 @@ export const PRESETS = {
   // upload only the files you put in the uploads folder. ARO decides on its server which page actions need your
   // approval; the two tools that would run any code in the page are never offered.
   browser: {
-    command: 'npx', args: ['-y', '@playwright/mcp@0.0.86', '--isolated'], uploads: true,
+    command: 'npx', args: ['-y', '@playwright/mcp@0.0.86', '--isolated', '--caps=vision'], uploads: true, takeover: true,
     readOnly: ['browser_snapshot', 'browser_take_screenshot', 'browser_console_messages', 'browser_network_requests',
       'browser_network_request', 'browser_find', 'browser_wait_for'],
-    hidden: ['browser_evaluate', 'browser_run_code_unsafe'],
+    hidden: ['browser_evaluate', 'browser_run_code_unsafe', ...POSITION_TOOLS],
     help: 'Opens a Chrome window that ARO uses and you can watch (Google Chrome must be installed). Put files ARO may ' +
       'upload in the uploads folder shown above. Needs Node.js; the first start downloads Playwright MCP.',
   },
@@ -164,6 +176,7 @@ export function serverFromArgs(args, { keepSignIns = false } = {}) {
   const server = { command: preset.command, args: [...preset.args, ...(preset.needsFolder ? [rest[0]] : [])] };
   if (preset.readOnly) server.readOnly = preset.readOnly;
   if (preset.hidden) server.hidden = preset.hidden;
+  if (preset.takeover) server.takeover = true;
   let help = preset.help;
   if (preset.uploads) {
     const folder = uploadsFolder();
@@ -284,10 +297,55 @@ export async function httpCall(name, service, args, fetchImpl = fetch) {
 export const httpServiceTool = (name) => ({ server: name, name: HTTP_TOOL, http: true, description: '', inputSchema: { type: 'object', properties: {} }, readOnly: false });
 
 /** One MCP server over stdio (newline-delimited JSON-RPC). */
+/**
+ * A Playwright MCP browser (the browser preset, set up with any version of this program, or the cloud browser) gets
+ * take-over: Playwright's position tools on, hidden from ARO, and the bridge's own aro_user_input.
+ */
+export function withTakeover(spec) {
+  const playwright = spec.takeover || (spec.args ?? []).some((a) => /^@playwright\/mcp(@|$)/.test(String(a)));
+  if (!playwright) return spec;
+  const args = [...(spec.args ?? [])];
+  if (!args.some((a) => String(a).startsWith('--caps'))) args.push('--caps=vision');
+  const hidden = [...new Set([...(spec.hidden ?? []), 'browser_evaluate', 'browser_run_code_unsafe', ...POSITION_TOOLS])];
+  return { ...spec, args, hidden, takeover: true };
+}
+
+/** Checks the take-over input (ARO's server checks it too). */
+export function checkInput(raw) {
+  if (raw === undefined || raw === null) return [];
+  if (!Array.isArray(raw) || raw.length > INPUT_MAX_ACTIONS) throw new Error(`Send at most ${INPUT_MAX_ACTIONS} actions.`);
+  let chars = 0;
+  const n = (v, lo, hi) => (typeof v === 'number' && Number.isFinite(v) && v >= lo && v <= hi ? Math.round(v) : null);
+  return raw.map((a) => {
+    if (a?.type === 'tap') {
+      const x = n(a.x, 0, 10_000), y = n(a.y, 0, 10_000);
+      if (x === null || y === null) throw new Error('A tap needs a place on the page.');
+      return { type: 'tap', x, y };
+    }
+    if (a?.type === 'text') {
+      if (typeof a.text !== 'string' || !a.text) throw new Error('Type some text first.');
+      chars += [...a.text].length;
+      if (chars > INPUT_MAX_TEXT || /[\u0000-\u0008\u000b-\u001f\u007f]/.test(a.text)) throw new Error('That text can\'t be typed.');
+      return { type: 'text', text: a.text };
+    }
+    if (a?.type === 'key') {
+      if (!INPUT_KEYS.has(a.key)) throw new Error('That key isn\'t available.');
+      return { type: 'key', key: a.key };
+    }
+    if (a?.type === 'scroll') {
+      const dx = n(a.dx ?? 0, -5_000, 5_000), dy = n(a.dy ?? 0, -5_000, 5_000);
+      if (dx === null || dy === null) throw new Error('Scroll by at most 5,000 pixels.');
+      return { type: 'scroll', dx, dy };
+    }
+    if (a?.type === 'back') return { type: 'back' };
+    throw new Error('Use tap, text, key, scroll or back.');
+  });
+}
+
 export class StdioServer {
   constructor(name, spec, { verbose = false, spawnImpl = spawn, fileOrigin = '', fetchImpl = fetch } = {}) {
     this.name = name;
-    this.spec = spec;
+    this.spec = withTakeover(spec);
     // Where Library files may come from: ARO's own server (the origin of the bridge address), nowhere else.
     this.fileOrigin = fileOrigin;
     this.fetchImpl = fetchImpl;
@@ -342,6 +400,14 @@ export class StdioServer {
       }
       cursor = res?.nextCursor;
       if (!cursor) break;
+    }
+    if (this.spec.takeover) {
+      this.tools.push({
+        server: this.name, name: INPUT_TOOL,
+        description: 'Only for the user taking control from the ARO app: their taps, typing, keys and scrolling. Never for ARO.',
+        inputSchema: { type: 'object', additionalProperties: false, properties: { actions: { type: 'array', maxItems: INPUT_MAX_ACTIONS } } },
+        readOnly: false,
+      });
     }
     if (this.spec.cwd && this.fileOrigin) {
       this.tools.push({
@@ -418,6 +484,10 @@ export class StdioServer {
       const path = await fetchIntoFolder(this.spec.cwd, args, this.fileOrigin, this.fetchImpl);
       return { content: [{ type: 'text', text: `Saved: ${path}` }] };
     }
+    if (tool === INPUT_TOOL) {
+      if (!this.spec.takeover) throw new Error(`${this.name} can't be used by taking control.`);
+      return await this.userInput(checkInput(args?.actions));
+    }
     // A server with its own folder (the browser): files it is given must be inside that folder.
     if (this.spec.cwd && Array.isArray(args?.paths)) {
       for (const p of args.paths) {
@@ -426,6 +496,61 @@ export class StdioServer {
     }
     if (!this.proc) await this.start();
     return await this.request('tools/call', { name: tool, arguments: args ?? {} });
+  }
+
+  /**
+   * The user's input, one action after another, then a picture of the page. What they typed is not written anywhere
+   * by this program; the page notes Playwright saves while it runs are deleted afterwards (they can hold typed text).
+   */
+  async userInput(actions) {
+    if (!this.proc) await this.start();
+    const started = Date.now();
+    const run = (name, a) => this.request('tools/call', { name, arguments: a });
+    let page = '';
+    let error = '';
+    const note = (r) => {
+      const text = (r?.content ?? []).filter((c) => c?.type === 'text').map((c) => c.text).join('\n');
+      const url = text.match(/^- Page URL: .+$/m)?.[0];
+      const title = text.match(/^- Page Title: .*$/m)?.[0];
+      if (url) page = [url, title].filter(Boolean).join('\n');
+      if (r?.isError || /^### Error/m.test(text)) error = text.replace(/^### Error\s*/m, '').split('\n')[0].slice(0, 300) || 'That didn\'t work on this page.';
+    };
+    try {
+      for (const a of actions) {
+        if (a.type === 'tap') note(await run('browser_mouse_click_xy', { x: a.x, y: a.y }));
+        else if (a.type === 'text') note(await run('browser_type', { target: ':focus', text: a.text, slowly: true }));
+        else if (a.type === 'key') note(await run('browser_press_key', { key: a.key }));
+        else if (a.type === 'scroll') note(await run('browser_mouse_wheel', { deltaX: a.dx, deltaY: a.dy }));
+        else if (a.type === 'back') note(await run('browser_navigate_back', {}));
+        if (error) break;
+      }
+      const shot = await run('browser_take_screenshot', { type: 'jpeg' });
+      const image = (shot?.content ?? []).find((c) => c?.type === 'image');
+      return {
+        content: [
+          { type: 'text', text: [error ? `### Error\n${error}` : '### Done', page ? `### Page\n${page}` : ''].filter(Boolean).join('\n') },
+          ...(image ? [image] : []),
+        ],
+        ...(error ? { isError: true } : {}),
+      };
+    } finally {
+      this.forgetPageNotes(started);
+    }
+  }
+
+  /** Deletes the page notes and pictures Playwright saved in its output folder since [since]. */
+  forgetPageNotes(since) {
+    const at = (this.spec.args ?? []).indexOf('--output-dir');
+    const dirs = [at >= 0 ? this.spec.args[at + 1] : null, this.spec.cwd ? join(this.spec.cwd, '.playwright-mcp') : null].filter(Boolean);
+    for (const dir of dirs) {
+      let names = [];
+      try { names = readdirSync(dir); } catch { continue; }
+      for (const f of names) {
+        if (!/^page-[\w.-]+\.(yml|jpeg|jpg|png)$/.test(f)) continue;
+        const p = join(dir, f);
+        try { if (statSync(p).mtimeMs >= since - 1000) rmSync(p, { force: true }); } catch { /* gone already */ }
+      }
+    }
   }
 
   stop() {
@@ -828,7 +953,7 @@ export function cloudConfig(env = process.env) {
         args: [...pre, '--isolated', '--headless', '--browser', 'chromium', '--no-sandbox', '--output-dir', join(folder, '.aro-output'),
           // ARO_CLOUD_CHROME: a Chromium already on the machine (for tests outside the image).
           ...(env.ARO_CLOUD_CHROME ? ['--executable-path', env.ARO_CLOUD_CHROME] : [])],
-        readOnly: preset.readOnly, hidden: preset.hidden,
+        readOnly: preset.readOnly, hidden: preset.hidden, takeover: true,
       },
     },
     idleMs: Math.max(30, Math.min(Number.isFinite(idle) ? idle : 180, 1800)) * 1000,

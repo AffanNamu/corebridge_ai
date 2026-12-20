@@ -138,6 +138,15 @@ class _PlanCardState extends ConsumerState<PlanCard> {
         await jobs.replyJob(job.id, reply);
         return jobs.getPlan(plan.id);
       }),
+      onBrowserControl: (job, op) => _act(() async {
+        if (op == 'cancel') {
+          await jobs.cancelJob(job.id);
+        } else {
+          await jobs.browserControl(job.id, op);
+        }
+        return jobs.getPlan(plan.id);
+      }),
+      onBrowserInput: (job, actions) => jobs.browserInput(job.id, actions),
     );
   }
 }
@@ -177,6 +186,12 @@ class PlanCardView extends StatelessWidget {
   /// The browser task's page picture, for tests (the app loads it from the job's signed link).
   final ImageProvider? browserFrame;
 
+  /// Take control of a browser task's page, hand it back, pause, carry on or stop it.
+  final void Function(AroJob job, String op)? onBrowserControl;
+
+  /// The user's own input while they control the page; returns a fresh picture.
+  final Future<BrowserFrame> Function(AroJob job, List<Map<String, dynamic>> actions)? onBrowserInput;
+
   const PlanCardView({
     super.key,
     required this.plan,
@@ -188,6 +203,8 @@ class PlanCardView extends StatelessWidget {
     this.resultBuilder,
     this.onReply,
     this.browserFrame,
+    this.onBrowserControl,
+    this.onBrowserInput,
   });
 
   Widget _stateIcon(AroJob job) => switch (job.state) {
@@ -265,9 +282,18 @@ class PlanCardView extends StatelessWidget {
               ),
             ),
           for (final job in plan.jobs)
-            if (BrowserLive.of(job) case final live?) BrowserLiveView(key: ValueKey('live-${job.id}'), job: job, live: live, frame: browserFrame),
+            if (BrowserLive.of(job) case final live?)
+              BrowserLiveView(
+                key: ValueKey('live-${job.id}'),
+                job: job,
+                live: live,
+                frame: browserFrame,
+                busy: busy,
+                onControl: onBrowserControl == null ? null : (op) => onBrowserControl!(job, op),
+                onInput: onBrowserInput == null ? null : (actions) => onBrowserInput!(job, actions),
+              ),
           for (final job in plan.jobs)
-            if (BrowserWait.of(job) case final wait? when onReply != null)
+            if (BrowserWait.of(job) case final wait? when onReply != null && wait.kind != 'control' && wait.kind != 'paused')
               BrowserWaitView(key: ValueKey('wait-${wait.key}'), job: job, wait: wait, busy: busy, onReply: (r) => onReply!(job, r)),
           for (final job in plan.jobs)
             if (job.state == JobState.completed && job.assetId != null && resultBuilder != null) resultBuilder!(job),

@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../../core/theme/app_theme.dart';
 import '../../domain/entities/aro_job.dart';
+import 'browser_takeover.dart';
 
 /// One step of a browser task, from the job's output (`steps`).
 class BrowserStep {
@@ -23,6 +24,9 @@ class BrowserLive {
   final String? frameAt;
   final bool hidden;
   final List<BrowserStep> steps;
+
+  /// The page can be used from the app (Take control).
+  final bool takeover;
   const BrowserLive({
     required this.url,
     required this.title,
@@ -32,6 +36,7 @@ class BrowserLive {
     this.frameAt,
     required this.hidden,
     required this.steps,
+    this.takeover = false,
   });
 
   static BrowserLive? of(AroJob job) {
@@ -51,6 +56,7 @@ class BrowserLive {
       frameAt: o['frame_at'] as String?,
       hidden: o['live'] == 'hidden',
       steps: steps,
+      takeover: o['takeover'] == true,
     );
   }
 
@@ -70,7 +76,14 @@ class BrowserLiveView extends StatefulWidget {
 
   /// The page picture; by default loaded from the job's signed link. Tests pass their own.
   final ImageProvider? frame;
-  const BrowserLiveView({super.key, required this.job, required this.live, this.frame});
+
+  /// Take control, hand back, pause, carry on or stop ('take', 'give_back', 'pause', 'cancel'). Without it, no buttons.
+  final void Function(String op)? onControl;
+
+  /// Sends the user's own input while they have control.
+  final BrowserInputFn? onInput;
+  final bool busy;
+  const BrowserLiveView({super.key, required this.job, required this.live, this.frame, this.onControl, this.onInput, this.busy = false});
 
   @override
   State<BrowserLiveView> createState() => _BrowserLiveViewState();
@@ -102,7 +115,17 @@ class _BrowserLiveViewState extends State<BrowserLiveView> with SingleTickerProv
     super.dispose();
   }
 
-  (String, Color) get _badge => switch (widget.job.state) {
+  bool get _finished => widget.job.state.isTerminal;
+
+  (String, Color) get _badge => _finished
+      ? _stateBadge
+      : switch (widget.job.controlOwner) {
+          'user' => ('You have control', AppColors.accentText),
+          'paused' => ('Paused', AppColors.warning),
+          _ => _stateBadge,
+        };
+
+  (String, Color) get _stateBadge => switch (widget.job.state) {
         JobState.completed => ('Done', AppColors.success),
         JobState.failed => ('Stopped', AppColors.error),
         JobState.cancelled => ('Cancelled', AppColors.textMuted),
@@ -195,7 +218,10 @@ class _BrowserLiveViewState extends State<BrowserLiveView> with SingleTickerProv
               ]),
             ),
           ),
-          // The page.
+          // The page: yours to use while you have control.
+          if (!_finished && widget.job.controlOwner == 'user' && widget.onInput != null)
+            BrowserTakeoverPanel(key: ValueKey('takeover-${widget.job.id}'), onInput: widget.onInput!)
+          else
           Padding(
             padding: const EdgeInsets.fromLTRB(10, 10, 10, 0),
             child: ClipRRect(
@@ -220,6 +246,8 @@ class _BrowserLiveViewState extends State<BrowserLiveView> with SingleTickerProv
               )),
             ),
           ),
+          if (!_finished && widget.onControl != null)
+            BrowserControlBar(owner: widget.job.controlOwner, takeover: l.takeover, busy: widget.busy, onControl: widget.onControl!),
           // Step count, fields and the step list.
           InkWell(
             borderRadius: const BorderRadius.vertical(bottom: Radius.circular(22)),

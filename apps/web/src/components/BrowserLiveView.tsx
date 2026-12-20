@@ -2,15 +2,23 @@
 
 import { useState } from 'react';
 import { Ban, Check, ChevronDown, CircleAlert, CircleHelp, Globe, Info, Lock, NotebookPen, ScanSearch, ShieldCheck, User, Zap } from 'lucide-react';
-import { ACTIVE, type Job } from '@/lib/api';
-import { addressParts, type BrowserLive } from '@/lib/browserTask';
+import { ACTIVE, type Job, TERMINAL } from '@/lib/api';
+import { addressParts, type BrowserFrame, type BrowserLive, controlOwner } from '@/lib/browserTask';
+import { BrowserControlBar, BrowserTakeoverPanel, type ControlOp, type UserAction } from './BrowserTakeover';
 
-/** The ARO Browser: a live view of the page ARO is working on in the browser on the user's computer. */
-export function BrowserLiveView({ job, live }: { job: Job; live: BrowserLive }) {
+/** The ARO Browser: a live view of the page ARO is working on in the browser on the user's computer. With `onControl`,
+ *  the buttons to take control, pause, hand back or stop; with `onInput`, the page is yours to use while you have control. */
+export function BrowserLiveView({ job, live, onControl, onInput, busy = false }: {
+  job: Job; live: BrowserLive; onControl?: (op: ControlOp) => void; onInput?: (actions: UserAction[]) => Promise<BrowserFrame>; busy?: boolean;
+}) {
   const [open, setOpen] = useState(false);
   const { secure, host, rest } = addressParts(live.url);
   const active = ACTIVE.has(job.state);
-  const badge = job.state === 'completed' ? { text: 'Done', cls: 'text-success bg-success/15', dot: 'bg-success' }
+  const finished = TERMINAL.has(job.state);
+  const owner = controlOwner(job);
+  const badge = !finished && owner === 'user' ? { text: 'You have control', cls: 'text-accent-text bg-accent/15', dot: 'bg-accent' }
+    : !finished && owner === 'paused' ? { text: 'Paused', cls: 'text-warning bg-warning/15', dot: 'bg-warning' }
+    : job.state === 'completed' ? { text: 'Done', cls: 'text-success bg-success/15', dot: 'bg-success' }
     : job.state === 'failed' ? { text: 'Stopped', cls: 'text-error bg-error/15', dot: 'bg-error' }
     : job.state === 'cancelled' ? { text: 'Cancelled', cls: 'text-text-muted bg-border/60', dot: 'bg-text-muted' }
     : job.state === 'waiting_for_user_approval' ? { text: 'Your turn', cls: 'text-warning bg-warning/15', dot: 'bg-warning' }
@@ -39,6 +47,7 @@ export function BrowserLiveView({ job, live }: { job: Job; live: BrowserLive }) 
           <span className="truncate"><span className="font-semibold text-text-primary">{host}</span><span className="text-text-muted">{rest}</span></span>
         </div>
       </div>
+      {!finished && owner === 'user' && onInput ? <BrowserTakeoverPanel key={job.id} onInput={onInput} /> : (
       <div className="px-2.5 pt-2.5">
         <div className="relative aspect-[4/3.4] overflow-hidden rounded-2xl sm:aspect-[16/10]">
           {live.hidden ? (
@@ -59,6 +68,8 @@ export function BrowserLiveView({ job, live }: { job: Job; live: BrowserLive }) 
           )}
         </div>
       </div>
+      )}
+      {!finished && onControl && <BrowserControlBar owner={owner} takeover={live.takeover} busy={busy} onControl={onControl} />}
       <button type="button" disabled={!live.steps.length} onClick={() => setOpen((o) => !o)}
         className="flex w-full items-center gap-3 px-3.5 py-2.5 text-left text-[13px] font-semibold text-text-secondary">
         <span className="flex min-w-0 flex-1 flex-wrap gap-x-3.5 gap-y-1">
