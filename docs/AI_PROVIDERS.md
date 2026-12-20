@@ -72,9 +72,8 @@ separate from section 1: there a user brings their own key and pays the provider
 **Setup (the owner does this; never paste a key in chat):**
 
 1. Migrations `20270111000000_aro_more_providers.sql` (applied 2026-12-20) and
-   `20270112000000_aro_cloud_providers.sql` (**not applied yet**). The second makes the cost log record the price of
-   ARO calls served by Felo and Bedrock. Until it is applied, those calls are logged at $0 and the daily budget can't see
-   them, so set the Felo and Bedrock keys only after it is applied.
+   `20270112000000_aro_cloud_providers.sql` (applied 2026-12-20). The second makes the cost log record the price of
+   ARO calls served by Felo and Bedrock.
 2. Make each key **with a spending limit** where the provider offers one (for example the daily budget × 30).
 3. Supabase → Edge Functions → Secrets, one secret per account you want to use:
 
