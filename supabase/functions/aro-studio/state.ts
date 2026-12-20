@@ -6,6 +6,7 @@ import type { CloudBuild } from './cloud_blender.ts';
 import { parseFormats } from '../_shared/model_files.ts';
 import { animationSettings } from '../_shared/animation.ts';
 import { type BrowserState, parseBrowserState } from '../_shared/browser/policy.ts';
+import { type DesktopState, parseDesktopState } from '../_shared/desktop/policy.ts';
 
 export interface WorkspaceState {
   version: 1;
@@ -22,6 +23,8 @@ export interface WorkspaceState {
   cloudBuilds?: CloudBuild[];
   /** The browser on the user's computer: allowed sites, the current page, forms sent (_shared/browser/policy.ts). */
   browser?: BrowserState;
+  /** The desktop on the user's computer: windows and views seen, apps allowed for this chat (_shared/desktop/policy.ts). */
+  desktop?: DesktopState;
 }
 
 export interface PendingTools {
@@ -70,6 +73,7 @@ export function parseWorkspace(raw: unknown): WorkspaceState | string {
     checkpoint: Number.isInteger(s.checkpoint) && s.checkpoint >= 0 ? s.checkpoint : 0,
     ...(run ? { run } : {}),
     ...(parseBrowserState(s.browser) ? { browser: parseBrowserState(s.browser) } : {}),
+    ...(parseDesktopState(s.desktop) ? { desktop: parseDesktopState(s.desktop) } : {}),
     cloudBuilds: Array.isArray(s.cloudBuilds)
       ? s.cloudBuilds.filter((b) => typeof b?.jobId === 'string' && /^blender-[0-9a-f-]{36}$/.test(String(b?.id)) && typeof b?.title === 'string')
         .slice(-10).map((b) => {

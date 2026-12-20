@@ -136,6 +136,15 @@ class _WorkspaceHomeScreenState extends ConsumerState<WorkspaceHomeScreen> {
                   'It never types card, bank or password details and never tries to pass a human check: those are yours to do in the window.',
             ),
             const _ToolCard(
+              icon: Icons.desktop_windows_rounded,
+              title: 'Apps on your computer (preview)',
+              body: 'ARO can look at a window, click, type and press keys in desktop apps through NVIDIA\'s open-source NOCA '
+                  'controllers, which you install and run on your computer. Then: node aro-bridge.mjs add desktop --token-file <file> '
+                  '--ca <certificate>. Add --terminal to let ARO run commands too.\n'
+                  'ARO asks before its first click or typing in each app, before every Enter and every command. It never looks at '
+                  'password managers and never signs in, types passwords or card numbers: you do those steps yourself.',
+            ),
+            const _ToolCard(
               icon: Icons.terminal_rounded,
               title: 'Other programs on your computer',
               body: 'Any MCP server that runs on your computer works through ARO Bridge. Add it on that computer:\n'

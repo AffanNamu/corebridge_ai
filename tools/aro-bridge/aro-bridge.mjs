@@ -4,6 +4,9 @@
 //   node aro-bridge.mjs pair <CODE>          connect this computer to your ARO account (code from the ARO app)
 //   node aro-bridge.mjs add blender          add Blender (needs Blender with the blender-mcp add-on, and uv)
 //   node aro-bridge.mjs add browser          add a Chrome window ARO can use (needs Google Chrome)
+//   node aro-bridge.mjs add desktop --token-file <file> [--ca <cert.pem>] [--computer <https://…>] [--terminal [<https://…>]]
+//                                            let ARO see and use windows on this computer through NVIDIA's NOCA
+//                                            controllers, which you run here (docs/DESKTOP.md)
 //   node aro-bridge.mjs add <name> -- <command> [args...]   add any MCP server that runs over stdio
 //   node aro-bridge.mjs add-http <name> <address> [--key-header <Header>] [--key-prefix "<word> "] [--key-env <VAR>]
 //                                            let a custom connector in ARO reach a service on your network
@@ -29,7 +32,7 @@ import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { pathToFileURL } from 'node:url';
 
-export const VERSION = '1.2.0';
+export const VERSION = '1.3.0';
 const DEFAULT_URL = '__ARO_BRIDGE_URL__';
 const PROTOCOL = '2025-06-18';
 const CALL_TIMEOUT_MS = 120_000;
@@ -99,6 +102,12 @@ export function saveConfig(config, path = configPath()) {
   } catch { /* Windows */ }
 }
 
+/** One line about an added server, for `add` and `list` (never the token). */
+export function describeServer(spec) {
+  if (spec.builtin === 'desktop') return `NOCA computer controller at ${spec.computer}${spec.terminal ? `, terminal at ${spec.terminal}` : ''} (token file ${spec.tokenFile})`;
+  return [spec.command, ...(spec.args ?? [])].join(' ');
+}
+
 const SERVER_NAME = /^[A-Za-z0-9][A-Za-z0-9_-]{0,39}$/;
 
 /** Parses `add` arguments into a server entry, or returns an error message. */
@@ -112,7 +121,7 @@ export function serverFromArgs(args) {
     return { name, server: { command, args: cmdArgs } };
   }
   const preset = PRESETS[name.toLowerCase()];
-  if (!preset) return `There is no ready-made "${name}". Ready-made: ${Object.keys(PRESETS).join(', ')}. Or: add ${name} -- <command> [args...]`;
+  if (!preset) return `There is no ready-made "${name}". Ready-made: ${[...Object.keys(PRESETS), 'desktop'].join(', ')}. Or: add ${name} -- <command> [args...]`;
   if (preset.needsFolder && !rest[0]) return `Name the folder ARO may use, e.g. add ${name} ~/Documents/aro`;
   const server = { command: preset.command, args: [...preset.args, ...(preset.needsFolder ? [rest[0]] : [])] };
   if (preset.readOnly) server.readOnly = preset.readOnly;
@@ -360,6 +369,301 @@ export class StdioServer {
   }
 }
 
+// ---------------------------------------------------------------------------------------------------------------
+// The desktop: windows, clicks and typing on this computer, and (if you add it) a terminal.
+//
+// This program doesn't control the screen itself. It talks to NVIDIA's NOCA controllers (github.com/NVIDIA/NOCA,
+// Apache-2.0), which you install and start on this computer: the computer controller (port 8000) and, only if you
+// want it, the terminal controller (port 8002). They take HTTPS calls with a token; the token stays in its file on
+// this computer and is never sent to ARO. ARO sees only what these tools return: window names, screenshots of the
+// window it asked for, and the outcome of each action.
+//
+// ARO decides on its server what each action needs (most ask you first, every terminal command asks you first). This
+// program adds two checks of its own: it acts only on a screen view it fetched itself, and it never looks at or
+// touches password managers.
+
+export const DESKTOP_DEFAULTS = { computer: 'https://localhost:8000', terminal: 'https://localhost:8002' };
+const DESKTOP_TIMEOUT_MS = 60_000;
+const MAX_VIEWS = 50;
+/** Apps whose windows hold passwords: never shown to ARO, never touched. */
+export const SECRET_APPS = /\b(1password|bitwarden|keepass(xc)?|lastpass|dashlane|keeper|enpass|nordpass|roboform|proton ?pass|keychain access|passwords?|seahorse|kwallet(manager)?|credential manager)\b/i;
+
+/** Parses `add desktop` arguments, or returns an error message. */
+export function desktopFromArgs(argv) {
+  const opt = (flag) => {
+    const at = argv.indexOf(flag);
+    return at >= 0 ? argv[at + 1] : undefined;
+  };
+  const computer = opt('--computer') ?? DESKTOP_DEFAULTS.computer;
+  const withTerminal = argv.includes('--terminal');
+  const terminalAt = argv.indexOf('--terminal');
+  const terminal = withTerminal ? (argv[terminalAt + 1] && !argv[terminalAt + 1].startsWith('--') ? argv[terminalAt + 1] : DESKTOP_DEFAULTS.terminal) : undefined;
+  const ca = opt('--ca');
+  const tokenFile = opt('--token-file');
+  for (const [label, u] of [['--computer', computer], ['--terminal', terminal]]) {
+    if (u === undefined) continue;
+    try {
+      if (new URL(u).protocol !== 'https:') return `${label} must be an https:// address (the NOCA controllers only speak HTTPS).`;
+    } catch {
+      return `${label} is not an address: ${u}`;
+    }
+  }
+  if (!tokenFile) return 'Give the NOCA token file: add desktop --token-file <file> --ca <server-cert.pem>. See docs/DESKTOP.md.';
+  if (!existsSync(tokenFile)) return `There is no token file at ${tokenFile}.`;
+  if (ca && !existsSync(ca)) return `There is no certificate file at ${ca}.`;
+  const server = { builtin: 'desktop', computer, tokenFile: resolve(tokenFile), ...(ca ? { ca: resolve(ca) } : {}), ...(terminal ? { terminal } : {}) };
+  return {
+    name: 'desktop', server,
+    help: `Start NOCA's computer controller${terminal ? ' and terminal controller' : ''} on this computer first (docs/DESKTOP.md). ` +
+      'ARO asks you before it clicks or types in an app you haven\'t allowed, and before every terminal command.',
+  };
+}
+
+const VIEW = { type: 'string', description: 'The view id from the latest desktop_screenshot (or from the last action\'s result).' };
+const DESKTOP_TOOLS = [
+  { name: 'desktop_windows', readOnly: true, description: 'List the open windows on the user\'s computer: app, title, whether it has focus, and its window id.',
+    inputSchema: { type: 'object', properties: { app: { type: 'string', description: 'Only windows of this app (optional).' } } } },
+  { name: 'desktop_screenshot', readOnly: true, description: 'A picture of one window. Returns a view id: clicks and typing use it, with x and y in that picture\'s pixels.',
+    inputSchema: { type: 'object', properties: { window: { type: 'string', description: 'The window id from desktop_windows.' } }, required: ['window'] } },
+  { name: 'desktop_click', description: 'Click at a point of the latest picture of a window. Returns a new picture.',
+    inputSchema: { type: 'object', properties: { view: VIEW, x: { type: 'number' }, y: { type: 'number' },
+      button: { type: 'string', enum: ['left', 'right', 'middle'] }, count: { type: 'integer', minimum: 1, maximum: 3 } }, required: ['view', 'x', 'y'] } },
+  { name: 'desktop_type', description: 'Type text into the focused field of the window in the view (click the field first). Returns a new picture.',
+    inputSchema: { type: 'object', properties: { view: VIEW, text: { type: 'string', maxLength: 2000 } }, required: ['view', 'text'] } },
+  { name: 'desktop_key', description: 'Press a key or a combination in the window in the view, e.g. "enter", "tab", "ctrl+s". Returns a new picture.',
+    inputSchema: { type: 'object', properties: { view: VIEW, keys: { type: 'string', maxLength: 60 } }, required: ['view', 'keys'] } },
+  { name: 'desktop_scroll', description: 'Scroll at a point of the latest picture. Returns a new picture.',
+    inputSchema: { type: 'object', properties: { view: VIEW, x: { type: 'number' }, y: { type: 'number' },
+      direction: { type: 'string', enum: ['up', 'down', 'left', 'right'] }, amount: { type: 'integer', minimum: 1, maximum: 20 } }, required: ['view', 'x', 'y', 'direction'] } },
+];
+const TERMINAL_TOOL = { name: 'terminal_run', description: 'Run one command in the terminal on the user\'s computer (a shell that keeps its folder between commands). The user approves every command.',
+  inputSchema: { type: 'object', properties: { command: { type: 'string', maxLength: 4000 }, working_directory: { type: 'string', maxLength: 500 },
+    timeout_s: { type: 'integer', minimum: 1, maximum: 100 } }, required: ['command'] } };
+
+/** Reads the token from the NOCA token file (the first line; a scoped line is "token<TAB>scopes"). */
+function nocaToken(spec) {
+  const line = readFileSync(spec.tokenFile, 'utf8').split(/\r?\n/).map((l) => l.trim()).find((l) => l && !l.startsWith('#'));
+  if (!line) throw new Error(`The token file ${spec.tokenFile} is empty.`);
+  return line.split('\t')[0].trim();
+}
+
+/** One HTTPS call to a NOCA controller: { status, json } or, with [binary], { status, body: Buffer }. */
+export async function nocaRequest(spec, base, method, path, body, { binary = false } = {}) {
+  const https = await import('node:https');
+  const url = new URL(path, base);
+  const payload = body === undefined ? undefined : Buffer.from(JSON.stringify(body));
+  return await new Promise((resolveP, reject) => {
+    const req = https.request(url, {
+      method,
+      headers: { authorization: `Bearer ${nocaToken(spec)}`, accept: binary ? '*/*' : 'application/json',
+        ...(payload ? { 'content-type': 'application/json', 'content-length': payload.length } : {}) },
+      ...(spec.ca ? { ca: readFileSync(spec.ca) } : {}),
+      timeout: DESKTOP_TIMEOUT_MS,
+    }, (res) => {
+      const chunks = [];
+      res.on('data', (c) => chunks.push(c));
+      res.on('end', () => {
+        const buf = Buffer.concat(chunks);
+        if (binary && res.statusCode === 200) return resolveP({ status: 200, body: buf });
+        let json;
+        try { json = JSON.parse(buf.toString('utf8')); } catch { json = undefined; }
+        resolveP({ status: res.statusCode, json });
+      });
+    });
+    req.on('timeout', () => req.destroy(new Error('The NOCA controller took too long to answer.')));
+    req.on('error', (err) => reject(err.code === 'ECONNREFUSED'
+      ? new Error(`Nothing answers at ${url.origin}. Start NOCA's controller on this computer (docs/DESKTOP.md).`) : err));
+    if (payload) req.write(payload);
+    req.end();
+  });
+}
+
+const oneLine = (v, n = 200) => String(v ?? '').replace(/[\r\n\t]+/g, ' ').slice(0, n);
+
+/** The desktop tools, served in this program (no separate process). Same shape as StdioServer. */
+export class DesktopServer {
+  constructor(name, spec, { requestImpl } = {}) {
+    this.name = name;
+    this.spec = spec;
+    this.request = requestImpl ?? ((base, method, path, body, opts) => nocaRequest(spec, base, method, path, body, opts));
+    this.proc = true; // always "running": nothing to restart
+    this.tools = [];
+    this.windows = new Map(); // root_id → { app, title }
+    this.views = new Map(); // state_id → root_id (only views this program fetched)
+  }
+
+  async start() {
+    const ready = await this.request(this.spec.computer, 'GET', '/health/live');
+    if (ready.status === 401 || ready.status === 403) throw new Error('The NOCA controller refused the token. Check --token-file.');
+    if (ready.status !== 200) throw new Error(`The NOCA computer controller isn't ready (HTTP ${ready.status}).`);
+    this.tools = [...DESKTOP_TOOLS, ...(this.spec.terminal ? [TERMINAL_TOOL] : [])].map((t) => ({
+      server: this.name, name: t.name, description: t.description, inputSchema: t.inputSchema, readOnly: t.readOnly === true,
+    }));
+    return this.tools;
+  }
+
+  stop() {}
+
+  async data(base, method, path, body) {
+    const res = await this.request(base, method, path, body);
+    const env = res.json;
+    if (env && env.ok === false) {
+      const e = env.error ?? {};
+      throw new Error(nocaMessage(e.code, e.message));
+    }
+    if (res.status === 401 || res.status === 403) throw new Error('The NOCA controller refused the token.');
+    if (res.status !== 200 || !env) throw new Error(`The NOCA controller answered HTTP ${res.status}.`);
+    return env.data ?? env;
+  }
+
+  async imageOf(image) {
+    if (!image) return null;
+    if (image.disposition === 'inline' && typeof image.base64 === 'string') return { data: image.base64, mimeType: image.media_type ?? 'image/png' };
+    if (image.disposition === 'artifact' && image.artifact_id) {
+      const res = await this.request(this.spec.computer, 'GET', `/artifacts/${encodeURIComponent(image.artifact_id)}`, undefined, { binary: true });
+      if (res.status === 200 && res.body) return { data: res.body.toString('base64'), mimeType: image.media_type ?? 'image/png' };
+    }
+    return null;
+  }
+
+  remember(stateId, rootId) {
+    this.views.set(stateId, rootId);
+    while (this.views.size > MAX_VIEWS) this.views.delete(this.views.keys().next().value);
+  }
+
+  windowLine(rootId) {
+    const w = this.windows.get(rootId) ?? {};
+    return `Window: ${oneLine(w.app, 60) || 'unknown app'} — "${oneLine(w.title, 120)}" (window ${rootId})`;
+  }
+
+  viewLines(stateId, rootId, geometry, ttlNote = true) {
+    const size = geometry ? `${geometry.image_width_px}×${geometry.image_height_px}` : '?';
+    return [this.windowLine(rootId), `View: ${stateId}`,
+      `The picture is ${size} pixels; give x and y in these pixels.${ttlNote ? ' Use this view soon: take a new screenshot if it has expired.' : ''}`];
+  }
+
+  async call(tool, args = {}, { callId } = {}) {
+    const computer = this.spec.computer;
+    if (tool === 'desktop_windows') {
+      const q = args.app ? `?app=${encodeURIComponent(String(args.app).slice(0, 80))}` : '';
+      const roots = (await this.data(computer, 'GET', `/accessibility/windows${q}`)).roots ?? [];
+      const lines = [];
+      for (const r of roots) {
+        if (!(r.capabilities ?? []).includes('visual_observe')) continue;
+        const secret = SECRET_APPS.test(`${r.app_name ?? ''} ${r.title ?? ''}`);
+        this.windows.set(r.root_id, { app: r.app_name ?? '', title: r.title ?? '', secret });
+        lines.push(secret
+          ? `- (a password manager: hidden from ARO)`
+          : `- ${oneLine(r.app_name, 60)} — "${oneLine(r.title, 120)}"${r.focused ? ' (focused)' : ''} window ${r.root_id}`);
+      }
+      return { content: [{ type: 'text', text: lines.length ? `Open windows:\n${lines.join('\n')}` : 'No windows ARO can see. Ask the user to open the app.' }] };
+    }
+    if (tool === 'desktop_screenshot') {
+      const rootId = String(args.window ?? '');
+      const w = this.windows.get(rootId);
+      if (!w) throw new Error('Unknown window id: call desktop_windows first and use one of its window ids.');
+      if (w.secret) throw new Error('ARO never looks at password managers.');
+      const st = (await this.data(computer, 'GET', `/screenshot/?root_id=${encodeURIComponent(rootId)}`)).state;
+      const stateId = st?.header?.state_id;
+      if (!stateId) throw new Error('The controller returned no view.');
+      this.remember(stateId, rootId);
+      const img = await this.imageOf(st.image);
+      return { content: [{ type: 'text', text: this.viewLines(stateId, rootId, st.geometry).join('\n') }, ...(img ? [{ type: 'image', ...img }] : [])] };
+    }
+    if (tool === 'terminal_run') {
+      if (!this.spec.terminal) throw new Error('The terminal isn\'t added on this computer (add desktop --terminal).');
+      const command = String(args.command ?? '');
+      if (!command.trim()) throw new Error('Give a command.');
+      const timeout = Math.min(100, Math.max(1, Number(args.timeout_s) || 60));
+      const out = await this.data(this.spec.terminal, 'POST', '/command/execute', {
+        command, timeout, ...(args.working_directory ? { working_directory: String(args.working_directory) } : {}),
+      });
+      const text = [`Exit code: ${out.return_code ?? 'unknown'}${out.success ? '' : ' (failed)'}`, `Folder: ${oneLine(out.working_directory, 300)}`,
+        String(out.output ?? '').slice(-50_000), ...(out.error ? [`Error: ${String(out.error).slice(0, 2_000)}`] : [])].join('\n');
+      return { content: [{ type: 'text', text }], isError: out.success === false };
+    }
+    const action = desktopAction(tool, args);
+    if (!action) throw new Error(`desktop has no tool ${tool}.`);
+    const stateId = String(args.view ?? '');
+    const rootId = this.views.get(stateId);
+    if (!rootId) throw new Error('Unknown view: take a desktop_screenshot of the window first and use its view id.');
+    if (this.windows.get(rootId)?.secret) throw new Error('ARO never touches password managers.');
+    const tx = await this.data(computer, 'POST', '/actions', {
+      state_id: stateId,
+      idempotency_key: `aro-${callId ?? `${Date.now()}-${Math.random().toString(36).slice(2)}`}`.slice(0, 120),
+      deadline_ms: 30_000,
+      actions: [action],
+    });
+    const r = tx.results?.[0] ?? {};
+    const outcome = outcomeOf(r);
+    const lines = [`Outcome: ${outcome.word}`, outcome.text];
+    const next = tx.final_successor;
+    let img = null;
+    if (next?.state_id && next.visual) {
+      this.remember(next.state_id, rootId);
+      img = await this.imageOf(next.visual.image);
+      lines.push(...this.viewLines(next.state_id, rootId, next.visual.geometry));
+    } else {
+      lines.push(this.windowLine(rootId), 'No new picture came back: take a new screenshot before the next action.');
+    }
+    return { content: [{ type: 'text', text: lines.join('\n') }, ...(img ? [{ type: 'image', ...img }] : [])], isError: outcome.word === 'refused' || outcome.word === 'failed' };
+  }
+}
+
+/** The NOCA action for a desktop tool call, or null. Coordinates are pixels of the view's picture. */
+export function desktopAction(tool, args) {
+  const point = () => {
+    const x = Number(args.x), y = Number(args.y);
+    if (!Number.isFinite(x) || !Number.isFinite(y) || x < 0 || y < 0) throw new Error('Give x and y in the picture\'s pixels.');
+    return { point: { space: 'capture_px', x, y } };
+  };
+  switch (tool) {
+    case 'desktop_click':
+      return { action: 'click', target: point(), button: ['left', 'right', 'middle'].includes(args.button) ? args.button : 'left',
+        count: Math.min(3, Math.max(1, Number(args.count) || 1)) };
+    case 'desktop_type': {
+      const text = String(args.text ?? '');
+      if (!text || text.length > 2000) throw new Error('Give text (up to 2000 characters).');
+      return { action: 'type_text', target: { focused: true }, text };
+    }
+    case 'desktop_key': {
+      const keys = String(args.keys ?? '').toLowerCase().split('+').map((k) => k.trim()).filter(Boolean);
+      if (!keys.length || keys.length > 5 || keys.some((k) => !/^[a-z0-9_]{1,20}$/.test(k))) throw new Error('Give keys like "enter", "tab" or "ctrl+s".');
+      return keys.length === 1 ? { action: 'key_press', target: { focused: true }, key: keys[0] } : { action: 'hotkey', target: { focused: true }, keys };
+    }
+    case 'desktop_scroll':
+      return { action: 'scroll', target: point(), direction: ['up', 'down', 'left', 'right'].includes(args.direction) ? args.direction : 'down',
+        amount: Math.min(20, Math.max(1, Number(args.amount) || 3)) };
+    default:
+      return null;
+  }
+}
+
+/** What happened to one action, in words ARO's server reads (the "Outcome:" line) and the model follows. */
+export function outcomeOf(r) {
+  const status = r?.execution?.status;
+  const why = r?.error?.message ? ` (${oneLine(r.error.message, 200)})` : '';
+  if (status === 'dispatched') {
+    return { word: 'sent', text: 'The input was sent to the window. That alone doesn\'t prove it worked: check the new picture.' };
+  }
+  if (status === 'unknown' || (r?.dispatched !== true && r?.execution?.native_call_started === true)) {
+    return { word: 'unknown', text: 'It is not known whether the input reached the window. Do not repeat it: look at the new picture first.' };
+  }
+  if (status === 'refused') {
+    return { word: 'refused', text: `The computer refused it before sending anything${why}. Take a new screenshot (the window may have moved, lost focus or been covered).` };
+  }
+  return { word: 'failed', text: `Nothing was sent${why}. Take a new screenshot before trying again.` };
+}
+
+/** A NOCA error in words for the model. */
+function nocaMessage(code, message) {
+  const c = String(code ?? '');
+  if (/expired|stale|unknown_state|state_not_found|generation|instance/.test(c)) return 'This view has expired or the window changed. Take a new screenshot.';
+  if (/focus|occlu|geometry|bounds|hit_test/.test(c)) return `The window isn't ready for that (${c}). Take a new screenshot; the user may need to bring the window to the front.`;
+  if (/idempotency_conflict/.test(c)) return 'This action was already sent with different details. Take a new screenshot.';
+  return `The computer controller refused it: ${oneLine(message || c, 200)}`;
+}
+
 /** True when [path] (relative to [folder], or absolute) is inside [folder], after following links. */
 export function insideFolder(folder, path) {
   try {
@@ -437,7 +741,7 @@ const ask = (question) => new Promise((resolve) => {
 });
 
 /** The main loop: start the servers, report their tools, then take and run calls until stopped. */
-export async function run(config, { confirm = false, verbose = false, fetchImpl = fetch, log = console.log, once = false, spawnImpl } = {}) {
+export async function run(config, { confirm = false, verbose = false, fetchImpl = fetch, log = console.log, once = false, spawnImpl, desktopRequestImpl } = {}) {
   if (!config.token) throw new Error('Pair this computer first: node aro-bridge.mjs pair <CODE> (get a code in ARO: Connected tools → Connect your computer).');
   const names = Object.keys(config.servers);
   const httpNames = Object.keys(config.http ?? {}).filter((n) => HTTP_NAME.test(n));
@@ -449,7 +753,8 @@ export async function run(config, { confirm = false, verbose = false, fetchImpl 
     log(`✓ ${n}: ${config.http[n].url} (for a custom connector in ARO)`);
   }
   for (const name of names) {
-    const s = new StdioServer(name, config.servers[name], { verbose, spawnImpl });
+    const spec = config.servers[name];
+    const s = spec.builtin === 'desktop' ? new DesktopServer(name, spec, { requestImpl: desktopRequestImpl }) : new StdioServer(name, spec, { verbose, spawnImpl });
     try {
       const t = await s.start();
       servers.set(name, s);
@@ -514,7 +819,7 @@ export async function run(config, { confirm = false, verbose = false, fetchImpl 
           const a = await ask(`Allow ${call.server}.${call.tool}? [y/N] `);
           if (a !== 'y' && a !== 'yes') throw new Error('The user declined this call on their computer.');
         }
-        result = trimResult(await server.call(call.tool, call.args));
+        result = trimResult(await server.call(call.tool, call.args, { callId: call.id }));
         ok = true;
       } catch (err) {
         result = { error: err.message };
@@ -569,10 +874,10 @@ export async function main(argv = process.argv.slice(2), { log = console.log, fe
       return;
     }
     case 'add': {
-      const parsed = serverFromArgs(args);
+      const parsed = args[0]?.toLowerCase() === 'desktop' ? desktopFromArgs(argv.slice(argv.indexOf(args[0]) + 1)) : serverFromArgs(args);
       if (typeof parsed === 'string') throw new Error(parsed);
       saveConfig({ ...config, url: url || config.url, servers: { ...config.servers, [parsed.name]: parsed.server } });
-      log(`✓ Added ${parsed.name}: ${[parsed.server.command, ...parsed.server.args].join(' ')}`);
+      log(`✓ Added ${parsed.name}: ${describeServer(parsed.server)}`);
       if (parsed.help) log(`  ${parsed.help}`);
       log('Start (or restart) the bridge with:  node aro-bridge.mjs');
       return;
@@ -588,8 +893,8 @@ export async function main(argv = process.argv.slice(2), { log = console.log, fe
     case 'list': {
       log(config.token ? 'Connected to ARO.' : 'Not paired yet.');
       const names = Object.keys(config.servers);
-      if (!names.length) log('No tools added. Ready-made: ' + Object.keys(PRESETS).join(', '));
-      for (const n of names) log(`  ${n}: ${[config.servers[n].command, ...(config.servers[n].args ?? [])].join(' ')}`);
+      if (!names.length) log('No tools added. Ready-made: ' + [...Object.keys(PRESETS), 'desktop'].join(', '));
+      for (const n of names) log(`  ${n}: ${describeServer(config.servers[n])}`);
       for (const [n, h] of Object.entries(config.http)) log(`  ${n}: ${h.url}${h.keyHeader ? ` (key in ${h.keyHeader})` : ''}  [service for a custom connector]`);
       return;
     }

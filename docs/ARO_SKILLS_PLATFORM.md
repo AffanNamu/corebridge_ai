@@ -567,6 +567,29 @@ a number.
 Desktop computer use runs through ARO Bridge on the user's computer: scripts and application APIs first. Screen
 control comes later, only for applications without an API, under the same permission, checkpoint and handover rules.
 
+**Part 1, built (preview):** see docs/DESKTOP.md.
+
+- **The controller:** NVIDIA's NOCA controllers (Apache-2.0), which the user runs on their own computer.
+  - Computer: windows, pictures, and input bound to a picture.
+  - Terminal: optional.
+  - ARO doesn't include NOCA's code. The bridge (`add desktop`, `DesktopServer` in `tools/aro-bridge/aro-bridge.mjs`)
+    is an HTTPS client of NOCA's documented API.
+  - NOCA's token stays in its file on the user's computer.
+- **Ideas taken from NOCA:**
+  - Every action is bound to the picture it was planned on (a view id), and returns a new picture.
+  - An accepted call isn't treated as proof that it worked.
+  - An unknown outcome is never repeated blindly.
+  - Each action has an idempotency key (ARO's call id).
+- **Permissions in code:** `_shared/desktop/policy.ts`, wired into Workspace next to the browser policy.
+  - Asks once per app ("allow for this chat" covers that app only).
+  - Asks every time for Enter, closing keys and terminal commands.
+  - The user does sign-in, payment and human-check windows themselves.
+  - Never: password managers, card numbers, or commands that read secrets.
+- **Checked for real** in this container: Xvfb and openbox, ARO's note test app (`tools/aro-desktop-testapp`), and the
+  terminal controller.
+- **Tests:** 7 bridge tests and 3 Deno tests, which replay the recorded controller answers.
+- **Not yet run** on a user's macOS or Windows computer.
+
 ---
 
 ## 10. Online skill discovery
@@ -608,7 +631,7 @@ Each stage ships on its own, with tests. Stages that cost money are approved fir
 | 8 | **Live Browser and handover** | Phone panel, desktop split, take-over and hand-back, control lock | Same |
 | 9 | **Profile and application skills** | Profile, job, funding and general forms, email through connectors | No |
 | 10 | **Online skill discovery** | Pipeline in section 10 | No |
-| 11 | **Desktop computer use** | Through the bridge | No |
+| 11 | **Desktop computer use**, **part 1 built (preview)** (docs/DESKTOP.md): ARO Bridge `add desktop` over NVIDIA's NOCA controllers, code-decided permissions in Workspace | Through the bridge | No |
 
 The order puts the parts everything else depends on first (registry, keys, metering), and the parts with the most risk
 (acting on real websites, installing third-party skills) last.

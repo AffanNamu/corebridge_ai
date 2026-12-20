@@ -9,6 +9,7 @@ One file, Node.js 18 or newer, no installs. See `docs/ARO_CODE_WORKSPACE.md`.
 node aro-bridge.mjs pair <CODE>                         # code from the ARO app: Code Studio → Create with tools
 node aro-bridge.mjs add blender                         # or: add <name> -- <command> [args...]
 node aro-bridge.mjs add browser                         # a Chrome window ARO can use (needs Google Chrome)
+node aro-bridge.mjs add desktop --token-file <file> --ca <cert.pem> [--terminal]   # apps on this computer (NOCA controllers)
 node aro-bridge.mjs add-http <name> <address> [--key-header H] [--key-prefix "Bearer "] [--key-env VAR]
                                                         # a service on your network, for a custom connector
 node aro-bridge.mjs [--confirm] [--verbose]             # run; leave it open while ARO works
@@ -17,6 +18,13 @@ node aro-bridge.mjs list | remove <name> | unpair
 
 Tests: `node --test tools/aro-bridge/test/*.test.mjs`. After changing the program, run
 `deno run --allow-read --allow-write scripts/build_bridge_script.ts` so the server hands out the new version.
+
+## Apps on this computer (`add desktop`)
+
+ARO can look at windows, click, type, press keys and (with `--terminal`) run commands through NVIDIA's NOCA controllers
+(github.com/NVIDIA/NOCA, Apache-2.0). You install and start them on this computer. The bridge calls them over HTTPS
+with their token, which stays in its file here. ARO asks before the first input in each app, before every Enter and
+every command, and never touches password managers. Setup and rules: docs/DESKTOP.md.
 
 ## The browser (`add browser`)
 

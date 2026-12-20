@@ -23,6 +23,15 @@ const BROWSER_STEPS = [
 const BROWSER_RULES = 'ARO asks before opening a new site, sending a form, uploading a file or ticking a declaration, and never sends a form twice. '
   + 'It never types card, bank or password details and never tries to pass a human check: those are yours to do in the window.';
 
+const DESKTOP_STEPS = [
+  'Install and start NVIDIA’s open-source NOCA computer controller on your computer (github.com/NVIDIA/NOCA, controllers folder). It needs a certificate and a token file: follow ARO’s desktop guide (docs/DESKTOP.md).',
+  'Connect your computer (below), then on that computer run: node aro-bridge.mjs add desktop --token-file <token file> --ca <server certificate>',
+  'To let ARO run terminal commands too, also start NOCA’s terminal controller and add --terminal.',
+  'Start the bridge: node aro-bridge.mjs. The token stays in its file on your computer; ARO never receives it.',
+];
+const DESKTOP_RULES = 'ARO asks before its first click or typing in each app, and before every Enter, closing key and terminal command. '
+  + 'It never looks at password managers, and never signs in or types passwords or card numbers: you do those steps yourself.';
+
 /** "Create with tools": the user's computers (ARO Bridge), connecting one, and the Blender setup. */
 export function ComputersCard() {
   const [computers, setComputers] = useState<Computer[] | null>(null);
@@ -140,6 +149,13 @@ export function ComputersCard() {
           {BROWSER_STEPS.map((s) => <li key={s}>{s}</li>)}
         </ol>
         <p className="mt-2 text-xs text-text-muted">{BROWSER_RULES}</p>
+      </details>
+      <details className="mt-3">
+        <summary className="cursor-pointer font-semibold">Apps on your computer (preview)</summary>
+        <ol className="mt-2 list-decimal space-y-1 pl-5 text-sm text-text-secondary">
+          {DESKTOP_STEPS.map((s) => <li key={s}>{s}</li>)}
+        </ol>
+        <p className="mt-2 text-xs text-text-muted">{DESKTOP_RULES}</p>
       </details>
       <details className="mt-3">
         <summary className="cursor-pointer font-semibold">Other programs on your computer</summary>
