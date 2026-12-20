@@ -78,6 +78,7 @@ import {
 import { isAdmin, overview, refund } from '../_shared/entitlements.ts';
 import type { VerifiedUser } from '../_shared/firebase-auth.ts';
 import { CHAT_MODES, parseChatMode } from '../_shared/chat_modes.ts';
+import { discussionBlock, factCheckLines, parseDiscussion, parseSuggestions } from '../_shared/discuss.ts';
 import { listToolConnections, loadMcp, reportLine } from '../_shared/connect/mcp_store.ts';
 import type { Resolver } from '../_shared/connect/net.ts';
 import { CHAT_READ_NOTE, connectHint, gatherReads, mentionedServers, notConnected, readsBlock, STUDIO_LIMITS } from '../_shared/connect/read_tools.ts';
@@ -508,8 +509,19 @@ export async function handleRequest(req: Request, deps: RouterDeps): Promise<Res
     finalMessages = withSystemBlock(finalMessages, helpBlock(help, overviewData));
   }
 
-  // Chat mode (one tap in the composer): Brainstorm, Teach me or Short answers.
-  const mode = parseChatMode(body.mode);
+  const metaExtra0: Record<string, unknown> = {};
+  // ARO Discuss (docs/ARO_DISCUSS.md): the user's own text, pinned in the system prompt on every turn, so summaries
+  // and context fitting never drop it. On ARO's small window a long text becomes an outline plus matching passages.
+  const discussion = parseDiscussion(body.discussion);
+  if (discussion) {
+    const window = aro ? Math.min(aroContextTokens(env), limits.context_tokens ?? Infinity) : Infinity;
+    const budgetChars = Number.isFinite(window) ? Math.floor(window * 0.4 * 3) : discussion.text.length;
+    finalMessages = withSystemBlock(finalMessages, discussionBlock(discussion, lastUserText, budgetChars));
+    metaExtra0.discussion = { approach: discussion.approach, version: discussion.version, partial: discussion.text.length > budgetChars };
+  }
+
+  // Chat mode (one tap in the composer): Brainstorm, Teach me or Short answers. A discussion's approach replaces it.
+  const mode = discussion ? undefined : parseChatMode(body.mode);
   if (mode) finalMessages = withSystemBlock(finalMessages, CHAT_MODES[mode].instructions);
   const modeCap = mode ? CHAT_MODES[mode].maxTokens : undefined;
 
@@ -555,6 +567,7 @@ export async function handleRequest(req: Request, deps: RouterDeps): Promise<Res
       },
     }
     : { traceId };
+  Object.assign(metaExtra, metaExtra0);
   if (kb.documents) metaExtra.knowledge = { documents: kb.documents, passages: passages.length, strict };
   if (memory.enabled) metaExtra.memory = { used: remembered.length };
   if (help.length) metaExtra.help = help.map((a) => a.id);
@@ -564,7 +577,7 @@ export async function handleRequest(req: Request, deps: RouterDeps): Promise<Res
   // ARO Verified: the user asked for the answer to be fact-checked.
   const verify = body.verify === true;
   if (verify) metaExtra.verify = true;
-  const useCache = aro !== undefined && !web && !verify && !toolServers.length && !missing.length && !mentionsDate(lastUserText) && !passages.length && !remembered.length && !command && !liveHelp &&
+  const useCache = aro !== undefined && !discussion && !web && !verify && !toolServers.length && !missing.length && !mentionsDate(lastUserText) && !passages.length && !remembered.length && !command && !liveHelp &&
     body.cache !== false && cacheable(finalMessages, thinking);
   const key = useCache ? await cacheKey(`${aro!.aroModel}\n${aro!.systemPrompt}`, finalMessages) : '';
   const logBase = {
@@ -572,7 +585,7 @@ export async function handleRequest(req: Request, deps: RouterDeps): Promise<Res
   };
 
   // Orchestrator: requests that need background work get a plan to approve instead of an answer.
-  const orchestrate = aro && db && !strict && body.orchestrate !== false;
+  const orchestrate = aro && db && !strict && !discussion && body.orchestrate !== false;
   // "a video of my car model": the user's 3D models are looked up only when the request speaks of one
   const showcase = !!orchestrate && showcaseEnabled(env);
   // The user's own model and song are looked up only when the request names them (a showcase film or music video).
@@ -651,6 +664,37 @@ export async function handleRequest(req: Request, deps: RouterDeps): Promise<Res
           return;
         }
 
+        // ARO Discuss, Verify: the user's own claims are checked against fresh sources before ARO answers, and the
+        // verdicts are given to the model to use as they are (never upgraded).
+        let textCheck: Awaited<ReturnType<typeof verifyAnswer>> | undefined;
+        if (discussion?.approach === 'verify' && discussion.check) {
+          controller.enqueue(sseFrame({ status: 'Checking the claims in your text…' }));
+          const checking = steps.start('verify', 'Checking the claims in your text');
+          const checkers = endpoints.some((e) => e.kind === 'openai' || e.kind === 'anthropic')
+            ? endpoints
+            : env('ARO_MODEL_BASE_URL') ? aroEndpoints('text', 'aro-1.5', env).slice(0, 1) : [];
+          const checkStarted = Date.now();
+          textCheck = await verifyAnswer("(The user submitted their own text and asked for its claims to be checked.)", discussion.text.slice(0, 12_000), {
+            endpoints: checkers,
+            web: { env, fetchImpl: deps.fetchImpl },
+            fetchImpl: deps.fetchImpl,
+            documents: [],
+          });
+          await logUsage(db, { ...logBase, model: checkers[0]?.model ?? endpoints[0].model, servedBy: checkers[0]?.servedBy ?? endpoints[0].servedBy, latencyMs: Date.now() - checkStarted, status: textCheck ? 'ok' : 'error' }, env, deps.fetchImpl);
+          if (textCheck) {
+            const supported = textCheck.claims.filter((c) => c.verdict === 'supported').length;
+            steps.done(checking, {
+              title: textCheck.claims.length
+                ? `Checked ${plural(textCheck.claims.length, 'claim')} in your text · ${supported} supported`
+                : 'Checked your text · no factual claims to check',
+              items: textCheck.sources,
+            });
+          } else {
+            steps.fail(checking, { title: "Couldn't check your text this time" });
+          }
+          finalMessages = withSystemBlock(finalMessages, `FACT-CHECK OF THE USER'S TEXT (computed by ARO from fetched sources; use these verdicts exactly):\n${factCheckLines(textCheck)}`);
+        }
+
         // Deterministic offloading: arithmetic and dates are computed by exact tools, not by the model.
         const computed = await computeForChat(finalMessages, endpoints, deps.fetchImpl);
         if (computed.block) {
@@ -707,6 +751,16 @@ export async function handleRequest(req: Request, deps: RouterDeps): Promise<Res
           controller.enqueue(sseFrame({ citations: check }));
           const extra = citationNote(check) + knowledgeSources(passages, check.cited);
           if (extra) controller.enqueue(sseFrame({ delta: extra }));
+        }
+
+        if (textCheck !== undefined) {
+          controller.enqueue(sseFrame({ verification: textCheck, verified: 'user_text' }));
+          controller.enqueue(sseFrame({ delta: verificationMarkdown(textCheck).replace('**ARO Verified', '**ARO Verified, your text').replace('this answer couldn\'t', 'your text couldn\'t') }));
+        }
+        // ARO Discuss, Develop: the suggested edits whose original words really are in the user's text.
+        if (discussion) {
+          const suggestions = parseSuggestions(answer, discussion.text);
+          if (suggestions.length) controller.enqueue(sseFrame({ suggestions }));
         }
 
         // ARO Verified: check the answer's key claims against fresh sources (and the documents it used).

@@ -50,6 +50,7 @@ abstract class ConversationRepository {
     bool knowledgeOnly,
     bool verify,
     bool orchestrate,
+    Map<String, dynamic>? discussion,
     CancelToken? cancelToken,
   });
 }

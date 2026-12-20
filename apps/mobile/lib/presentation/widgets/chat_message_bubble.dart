@@ -6,6 +6,7 @@ import 'package:url_launcher/url_launcher.dart';
 import '../../core/theme/app_theme.dart';
 import '../../domain/entities/message_entity.dart';
 import 'artifact_viewer_sheet.dart';
+import 'discuss_widgets.dart';
 import 'plan_card.dart';
 import 'read_aloud.dart';
 import 'work_steps.dart';
@@ -30,6 +31,12 @@ String? planIdFrom(String code) {
   }
 }
 
+/// A message as text to discuss: ARO's own blocks (plans, suggestions) and verification notes left out.
+String discussableText(String content) => content
+    .replaceAll(RegExp(r'```aro-[\w-]*\s*\n[\s\S]*?```'), '')
+    .replaceAll(RegExp(r'\n---\n\*\*ARO Verified[\s\S]*$'), '')
+    .trim();
+
 class ChatMessageBubble extends StatefulWidget {
   final MessageEntity message;
 
@@ -41,6 +48,9 @@ class ChatMessageBubble extends StatefulWidget {
   /// Called with 1 (👍) or -1 (👎). Null hides the feedback buttons.
   final void Function(int rating)? onRate;
 
+  /// "Discuss this": talk through this message's text with ARO (docs/ARO_DISCUSS.md). Null hides it.
+  final void Function(String text)? onDiscuss;
+
   const ChatMessageBubble({
     super.key,
     required this.message,
@@ -48,6 +58,7 @@ class ChatMessageBubble extends StatefulWidget {
     this.onRewrite,
     this.onRate,
     this.onAnswerInChat,
+    this.onDiscuss,
   });
 
   @override
@@ -107,6 +118,36 @@ class _ChatMessageBubbleState extends State<ChatMessageBubble> {
             ),
           ],
         ),
+      ),
+    );
+  }
+
+  /// Long-press on a message: copy it, or discuss it.
+  void _showMessageActions(String content) {
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: AppColors.surfaceRaised,
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(AppRadii.xl))),
+      builder: (sheet) => SafeArea(
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          ListTile(
+            leading: Icon(Icons.copy_rounded, color: AppColors.accentText),
+            title: const Text('Copy'),
+            onTap: () {
+              Navigator.pop(sheet);
+              Clipboard.setData(ClipboardData(text: content));
+            },
+          ),
+          ListTile(
+            leading: Icon(Icons.forum_outlined, color: AppColors.accentText),
+            title: const Text('Discuss this'),
+            subtitle: const Text('Challenge, debate, develop or check it with ARO'),
+            onTap: () {
+              Navigator.pop(sheet);
+              widget.onDiscuss!(discussableText(content));
+            },
+          ),
+        ]),
       ),
     );
   }
@@ -213,6 +254,12 @@ class _ChatMessageBubbleState extends State<ChatMessageBubble> {
       final planId = language == 'aro-plan' ? planIdFrom(code) : null;
       if (planId != null) {
         widgets.add(PlanCard(planId: planId, onAnswerInChat: widget.onAnswerInChat, inChat: true, kind: planKindFrom(code)));
+        lastEnd = match.end;
+        continue;
+      }
+      // ARO Discuss, Develop: suggested edits to the user's text, as cards with Accept and Reject.
+      if (language == 'aro-suggestions') {
+        widgets.add(SuggestionCards(block: code));
         lastEnd = match.end;
         continue;
       }
@@ -402,7 +449,9 @@ class _ChatMessageBubbleState extends State<ChatMessageBubble> {
           if (!isUser && steps.isNotEmpty) workSteps,
           if (!isUser && hasThinking) _buildThinkingSection(),
           if (content.isNotEmpty || isUser || hasImages)
-            Container(
+            GestureDetector(
+             onLongPress: widget.onDiscuss == null || content.trim().isEmpty ? null : () => _showMessageActions(content),
+             child: Container(
               margin: const EdgeInsets.symmetric(vertical: 6),
               padding: const EdgeInsets.all(14),
               constraints: BoxConstraints(maxWidth: MediaQuery.of(context).size.width * 0.82),
@@ -428,6 +477,7 @@ class _ChatMessageBubbleState extends State<ChatMessageBubble> {
                 ],
               ),
             ),
+            ),
           if (!isUser && !widget.message.isStreaming && !widget.isError && content.isNotEmpty)
             Padding(
               padding: const EdgeInsets.only(left: 4, bottom: 4),
@@ -441,6 +491,11 @@ class _ChatMessageBubbleState extends State<ChatMessageBubble> {
                     },
                   ),
                   ReadAloudButton(text: content),
+                  if (widget.onDiscuss != null)
+                    Tooltip(
+                      message: 'Discuss this',
+                      child: _MiniIconButton(icon: Icons.forum_outlined, onTap: () => widget.onDiscuss!(discussableText(content))),
+                    ),
                   if (widget.onRewrite != null) _MiniIconButton(icon: Icons.refresh_rounded, onTap: widget.onRewrite!),
                   if (widget.onRate != null) ...[
                     _MiniIconButton(

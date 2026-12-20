@@ -18,11 +18,15 @@ class ChatComposer extends ConsumerStatefulWidget {
   final bool isSending;
   final VoidCallback? onStop;
 
+  /// "Discuss a text" in the + menu (docs/ARO_DISCUSS.md). Null hides it.
+  final VoidCallback? onDiscuss;
+
   const ChatComposer({
     super.key,
     required this.onSend,
     required this.isSending,
     this.onStop,
+    this.onDiscuss,
   });
 
   @override
@@ -269,6 +273,16 @@ class _ChatComposerState extends ConsumerState<ChatComposer> {
                 _pickDocuments();
               },
             ),
+            if (widget.onDiscuss != null)
+              ListTile(
+                leading: Icon(Icons.forum_outlined, color: AppColors.accentText),
+                title: const Text('Discuss a text'),
+                subtitle: const Text('Bring your own thoughts or writing to challenge, debate or develop'),
+                onTap: () {
+                  Navigator.pop(sheetContext);
+                  widget.onDiscuss!();
+                },
+              ),
           ],
         ),
       ),

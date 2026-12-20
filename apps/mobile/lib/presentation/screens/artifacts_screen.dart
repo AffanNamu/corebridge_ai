@@ -2,7 +2,10 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
+import 'package:go_router/go_router.dart';
 import '../../core/di/providers.dart';
+import '../../core/providers/conversation_provider.dart';
+import '../../core/providers/discussion_provider.dart';
 import '../../core/providers/scaffold_key_provider.dart';
 import '../../core/theme/app_theme.dart';
 import '../../domain/entities/artifact_entity.dart';
@@ -102,6 +105,15 @@ class _ArtifactsScreenState extends ConsumerState<ArtifactsScreen> {
     if (text == null || !mounted) return;
     await Clipboard.setData(ClipboardData(text: text));
     if (mounted) _toast('Copied');
+  }
+
+  /// "Discuss in chat" (docs/ARO_DISCUSS.md): a new chat opens with this text in the Discuss sheet.
+  Future<void> _discuss(ArtifactEntity a) async {
+    final text = await _content(a);
+    if (text == null || text.trim().isEmpty || !mounted) return;
+    ref.read(activeConversationIdProvider.notifier).state = null;
+    ref.read(discussPrefillProvider.notifier).state = text;
+    context.go('/chat');
   }
 
   Future<void> _create() async {
@@ -291,6 +303,7 @@ class _ArtifactsScreenState extends ConsumerState<ArtifactsScreen> {
           artifact: a,
           onTap: () => _open(a),
           onCopy: () => _copy(a),
+          onDiscuss: () => _discuss(a),
           onEdit: () => _edit(a),
           onRename: () => _rename(a),
           onDelete: () => _confirmDelete(a),
@@ -358,6 +371,7 @@ class ArtifactCard extends StatelessWidget {
   final ArtifactEntity artifact;
   final VoidCallback onTap;
   final VoidCallback onCopy;
+  final VoidCallback? onDiscuss;
   final VoidCallback onEdit;
   final VoidCallback onRename;
   final VoidCallback onDelete;
@@ -367,6 +381,7 @@ class ArtifactCard extends StatelessWidget {
     required this.artifact,
     required this.onTap,
     required this.onCopy,
+    this.onDiscuss,
     required this.onEdit,
     required this.onRename,
     required this.onDelete,
@@ -396,6 +411,7 @@ class ArtifactCard extends StatelessWidget {
         GlassMoreButton(items: [
           GlassMenuItem('Open', Icons.open_in_full_rounded, onTap),
           GlassMenuItem('Copy', Icons.copy_rounded, onCopy),
+          if (onDiscuss != null) GlassMenuItem('Discuss in chat', Icons.forum_outlined, onDiscuss!),
           GlassMenuItem('Edit', Icons.edit_note_rounded, onEdit),
           GlassMenuItem('Rename', Icons.drive_file_rename_outline_rounded, onRename),
           GlassMenuItem('Delete', Icons.delete_outline_rounded, onDelete, danger: true),

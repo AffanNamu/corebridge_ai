@@ -22,6 +22,7 @@ class AiRouterClient {
     bool verify = false,
     String? conversationId,
     bool orchestrate = true,
+    Map<String, dynamic>? discussion,
     CancelToken? cancelToken,
   }) async* {
     if (supabaseFunctionsBaseUrl.trim().isEmpty) {
@@ -61,6 +62,7 @@ class AiRouterClient {
         if (verify) 'verify': true,
         if (conversationId != null) 'conversationId': conversationId,
         if (!orchestrate) 'orchestrate': false,
+        if (discussion != null) 'discussion': discussion,
       }));
       request.add(bodyBytes);
 

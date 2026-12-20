@@ -3,11 +3,13 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import '../../core/di/providers.dart';
 import '../../core/providers/conversation_provider.dart';
+import '../../core/providers/discussion_provider.dart';
 import '../../core/providers/selected_model_provider.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/utils/cancel_token.dart';
 import '../../domain/entities/ai_stream_event.dart';
 import '../../domain/entities/chat_attachment.dart';
+import '../../domain/entities/discussion.dart';
 import '../../domain/entities/message_entity.dart';
 import '../../domain/entities/work_step.dart';
 import '../widgets/chat_home.dart';
@@ -15,6 +17,8 @@ import '../widgets/geo_mesh_background.dart';
 import '../widgets/chat_composer.dart';
 import '../widgets/model_selector_bar.dart';
 import '../widgets/chat_message_bubble.dart';
+import '../widgets/discuss_widgets.dart';
+import '../widgets/glass.dart';
 import 'connected_tools_screen.dart';
 
 class ChatScreen extends ConsumerStatefulWidget {
@@ -46,6 +50,18 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
 
     if (_conversationId != null) {
       _loadExistingConversation(_conversationId!);
+    } else {
+      // A new chat starts without a text under discussion.
+      Future.microtask(() => ref.read(activeDiscussionProvider.notifier).state = null);
+    }
+
+    // "Discuss this" from Library or Artifacts: open the Discuss sheet with that text.
+    final toDiscuss = ref.read(discussPrefillProvider);
+    if (toDiscuss != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        ref.read(discussPrefillProvider.notifier).state = null;
+        if (mounted) _startDiscussion(toDiscuss);
+      });
     }
 
     if (!ref.read(defaultProviderAppliedProvider)) {
@@ -104,6 +120,13 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     setState(() => _isLoadingHistory = true);
     try {
       final messages = await ref.read(conversationRepositoryProvider).watchMessages(conversationId).first;
+      Discussion? discussion;
+      try {
+        discussion = await ref.read(discussionStoreProvider).load(conversationId);
+      } catch (_) {
+        discussion = null;
+      }
+      if (mounted) ref.read(activeDiscussionProvider.notifier).state = discussion;
       if (mounted) {
         setState(() {
           _messages.clear();
@@ -147,6 +170,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     final chatMode = ref.read(chatModeProvider);
     final knowledgeOnly = ref.read(knowledgeOnlyProvider);
     final verify = ref.read(verifyAnswersProvider);
+    final discussion = ref.read(activeDiscussionProvider);
 
     final userMessageId = DateTime.now().millisecondsSinceEpoch.toString();
 
@@ -192,6 +216,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
             success: (conversation) {
               _conversationId = conversation.id;
               ref.read(activeConversationIdProvider.notifier).state = conversation.id;
+              // The text under discussion is saved with the new conversation, so History brings it back.
+              if (discussion != null) ref.read(discussionStoreProvider).save(conversation.id, discussion).catchError((Object _) {});
             },
             error: (failure) {
               _conversationId = 'local-${DateTime.now().millisecondsSinceEpoch}';
@@ -229,6 +255,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
         knowledgeOnly: knowledgeOnly,
         verify: verify,
         orchestrate: orchestrate,
+        discussion: discussion?.toRequest(),
         cancelToken: cancelToken,
       )) {
         final index = _messages.indexWhere((m) => m.id == placeholderId);
@@ -287,6 +314,11 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
         if (!_showScrollToBottom) {
           WidgetsBinding.instance.addPostFrameCallback((_) => _scrollToBottom(animate: false));
         }
+      }
+      // ARO has now replied about the text: it won't restate its reading, and a Verify check isn't repeated.
+      final now = ref.read(activeDiscussionProvider);
+      if (discussion != null && now != null && !cancelToken.isCancelled && (!now.started || now.checkPending)) {
+        saveDiscussion(ref, now.copyWith(started: true, checkPending: false));
       }
     } catch (e) {
       final index = _messages.indexWhere((m) => m.id == placeholderId);
@@ -410,6 +442,52 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     );
   }
 
+  /// ARO Discuss: the user brings a text (typed, pasted, imported or from a message) and picks an approach.
+  Future<void> _startDiscussion([String initial = '']) async {
+    final draft = await showDiscussSheet(context, initialText: initial);
+    if (draft == null || !mounted || _isSending) return;
+    await saveDiscussion(ref, Discussion.start(draft.text, approach: draft.approach));
+    _send(draft.approach.starter, const []);
+  }
+
+  /// One tap on an approach chip: switch and ask for it at once.
+  void _changeApproach(DiscussApproach a) {
+    final d = ref.read(activeDiscussionProvider);
+    if (d == null || _isSending) return;
+    saveDiscussion(ref, d.withApproach(a));
+    _send(a.starter, const []);
+  }
+
+  /// The user corrects how ARO read the text; the correction is kept for the rest of the discussion.
+  Future<void> _correctReading() async {
+    final note = await showRenameDialog(context,
+        title: 'Correct how ARO read it',
+        initial: '',
+        hint: 'For example: I meant people who work at desks, not everyone.',
+        action: 'Tell ARO',
+        maxLength: 600,
+        maxLines: 4);
+    final d = ref.read(activeDiscussionProvider);
+    if (note == null || d == null || !mounted) return;
+    await saveDiscussion(ref, d.withNote(note));
+    if (!_isSending) _send('You misread part of my text. What I mean: $note', const []);
+  }
+
+  Future<void> _endDiscussion() async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (dialog) => AlertDialog(
+        title: const Text('End the discussion?'),
+        content: const Text('The text is unpinned from this chat. The conversation stays in History.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(dialog, false), child: const Text('Cancel')),
+          FilledButton(onPressed: () => Navigator.pop(dialog, true), child: const Text('End')),
+        ],
+      ),
+    );
+    if (ok == true && mounted) await saveDiscussion(ref, null);
+  }
+
   void _stopGenerating() {
     _activeCancelToken?.cancel();
   }
@@ -446,6 +524,11 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final discussion = ref.watch(activeDiscussionProvider);
+    // "New chat" while this screen stays open: the old discussion goes with the old conversation.
+    ref.listen<String?>(activeConversationIdProvider, (previous, next) {
+      if (next == null && previous != null) ref.read(activeDiscussionProvider.notifier).state = null;
+    });
     return Scaffold(
       body: Stack(
         children: [
@@ -480,6 +563,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                                     onRate: (!isError && message.role == MessageRole.assistant && !message.isStreaming && message.servedBy != null && !message.id.endsWith('-assistant'))
                                         ? (rating) => _rate(message, rating)
                                         : null,
+                                    onDiscuss: (!isError && !message.isStreaming) ? (text) => _startDiscussion(text) : null,
                                   );
                                 },
                               ),
@@ -492,10 +576,20 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                   ],
                 ),
               ),
+              if (discussion != null)
+                DiscussionBar(
+                  discussion: discussion,
+                  busy: _isSending,
+                  onApproach: _changeApproach,
+                  onOpen: () => showDiscussionTextSheet(context),
+                  onCorrect: _correctReading,
+                  onEnd: _endDiscussion,
+                ),
               ChatComposer(
                 onSend: _send,
                 isSending: _isSending,
                 onStop: _stopGenerating,
+                onDiscuss: () => _startDiscussion(),
               ),
             ],
           ),

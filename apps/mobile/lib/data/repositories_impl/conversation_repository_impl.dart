@@ -180,6 +180,7 @@ class ConversationRepositoryImpl implements ConversationRepository {
     bool knowledgeOnly = false,
     bool verify = false,
     bool orchestrate = true,
+    Map<String, dynamic>? discussion,
     CancelToken? cancelToken,
   }) {
     // `model` is already vision-capable when there are attachments — see
@@ -202,6 +203,7 @@ class ConversationRepositoryImpl implements ConversationRepository {
       verify: verify,
       conversationId: conversationId,
       orchestrate: orchestrate,
+      discussion: discussion,
       cancelToken: cancelToken,
     );
   }

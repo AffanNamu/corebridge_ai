@@ -31,6 +31,7 @@ class SendMessageUseCase {
     bool knowledgeOnly = false,
     bool verify = false,
     bool orchestrate = true,
+    Map<String, dynamic>? discussion,
     CancelToken? cancelToken,
   }) async* {
     if (provider == 'aro' && attachments.isNotEmpty && aroModel != 'auto' && aroModel != 'aro-vision') {
@@ -79,6 +80,7 @@ class SendMessageUseCase {
       knowledgeOnly: knowledgeOnly,
       verify: verify,
       orchestrate: orchestrate,
+      discussion: discussion,
       cancelToken: cancelToken,
     )) {
       if (event.type == AiStreamEventType.content && !answerStarted) {
