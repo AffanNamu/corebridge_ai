@@ -709,7 +709,8 @@ applying:
 
 ### What stage 4 built so far
 
-- **Table:** `supabase/migrations/20270107000000_aro_resource_events.sql`, `aro_resource_events`. It is the table from
+- **Table:** `supabase/migrations/20270107000000_aro_resource_events.sql`, `aro_resource_events` (applied to the live
+  database on 2026-12-20; row security on, no direct access). It is the table from
   section 8.1, with:
   - the tool, the surface and the operation class added;
   - `funded_by`, `cost_usd`, `plan_id` and `job_id` left out until something fills them.
@@ -759,8 +760,8 @@ applying:
 ### What stage 6 built
 
 Two job engines that make real Office files: `sheet.xlsx` (Excel workbook) and `slides.pptx` (slide deck). Both are
-in the registry and in `aro_engines` (`supabase/migrations/20270108000000_aro_office_engines.sql`) as **preview**,
-0 credits.
+in the registry and in `aro_engines` (`supabase/migrations/20270108000000_aro_office_engines.sql`, applied to the live
+database on 2026-12-20) as **preview**, 0 credits. `aro-jobs` and `ai-router` are deployed with them.
 
 - **How a file is made (`aro-jobs/office_engine.ts`):**
   1. The model fills in one tool call: `submit_workbook` (sheets, columns with a format, rows, formulas) or
