@@ -3,7 +3,7 @@
 import { AlertCircle, CheckCircle2, CircleDashed, FileText, GitCommitHorizontal, GitPullRequest, ListChecks, MessageCircleQuestion, Paperclip, SendHorizontal, Sparkles, Square, X, XCircle } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useAuth } from '@/lib/auth';
-import { type AgentEvent, changeRequestWord, connectionFor, eventText, getAutoPackages, loadSession, platformOf, type Repo, runCode, saveSession, type Session, setAutoPackages, type Step } from '@/lib/code';
+import { type AgentEvent, changeRequestWord, connectionFor, DROPPED_CONNECTION_MESSAGE, eventText, isDroppedConnection, getAutoPackages, loadSession, platformOf, type Repo, runCode, saveSession, type Session, setAutoPackages, type Step } from '@/lib/code';
 import { ChatResult } from './ChatResult';
 import { AnswerActions } from './AnswerActions';
 import { MicButton, type MicHandle } from './MicButton';
@@ -83,6 +83,11 @@ export function CodeChat({ sessionId, repo, onRepoChange, onSaved }: {
   const [images, setImages] = useState<ImageAttachment[]>([]);
   const picker = useRef<HTMLInputElement>(null);
   const abort = useRef<AbortController | null>(null);
+  // A new task's id until its first state comes back, so a run cut off early is found on the server.
+  const taskId = useRef<string | null>(null);
+  // The message a dropped run was cut off on, sent again by Continue when no state came back during that run.
+  const resendWith = useRef<{ message: string; images?: { mimeType: string; data: string }[] } | null>(null);
+  const resendOnContinue = useRef(false);
   const bottom = useRef<HTMLDivElement>(null);
   const activeRepo = session ? session.repo : repo;
 
@@ -143,18 +148,30 @@ export function CodeChat({ sessionId, repo, onRepoChange, onSaved }: {
     const tools = new Map<string, number>();
     let status = 'idle';
     let stateJson = s.stateJson;
+    let gotState = false;
+    const resend = resendOnContinue.current && !!opts.continueRun && !opts.message && !opts.confirm && !opts.answer && !!resendWith.current;
+    if (opts.message) resendWith.current = { message: opts.message, images: opts.images };
+    resendOnContinue.current = false;
+    const carriedMessage = !!opts.message || resend;
+    if (!stateJson && (!opts.continueRun || !taskId.current)) taskId.current = crypto.randomUUID();
     const ctl = new AbortController();
     abort.current = ctl;
     try {
       for await (const e of runCode({
-        uid: user.uid, repo: s.repo, github, message: opts.message, continueRun: opts.continueRun, confirm: opts.confirm, answer: opts.answer,
-        state: stateJson ? JSON.parse(stateJson) : undefined, signal: ctl.signal, images: opts.images, autoPackages,
+        uid: user.uid, repo: s.repo, github, message: resend ? resendWith.current?.message : opts.message, continueRun: opts.continueRun, confirm: opts.confirm, answer: opts.answer,
+        state: stateJson ? JSON.parse(stateJson) : undefined, signal: ctl.signal, images: resend ? resendWith.current?.images : opts.images, autoPackages,
+        sessionId: stateJson ? undefined : taskId.current ?? undefined, resend,
       })) {
         handle(e);
       }
     } catch (e) {
-      if (!ctl.signal.aborted) { status = 'error'; push({ kind: 'error', text: e instanceof Error ? e.message : String(e), ok: false, at: Date.now() }); }
-      else status = 'paused';
+      if (ctl.signal.aborted) status = 'paused';
+      else if (isDroppedConnection(e)) {
+        // Not a failure of the task: the server saved its progress, so offer Continue.
+        status = 'paused';
+        resendOnContinue.current = carriedMessage && !gotState;
+        push({ kind: 'status', text: DROPPED_CONNECTION_MESSAGE, ok: true, at: Date.now() });
+      } else { status = 'error'; push({ kind: 'error', text: e instanceof Error ? e.message : String(e), ok: false, at: Date.now() }); }
     } finally {
       if (opts.message && !ctl.signal.aborted && status !== 'error' && timeline.length === itemsBefore) {
         // The run ended without a word (e.g. the model never started): say so instead of leaving a lone bubble.
@@ -239,6 +256,7 @@ export function CodeChat({ sessionId, repo, onRepoChange, onSaved }: {
         case 'state': {
           const st = e.state as Record<string, unknown> | undefined;
           if (st) {
+            gotState = true;
             stateJson = JSON.stringify(st);
             const p = planFrom(st.plan);
             if (p) setPlan(p);

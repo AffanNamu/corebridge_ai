@@ -1,5 +1,6 @@
 'use client';
 
+import { type AgentEvent, readAgentStream } from './agent_stream';
 import { addDoc, collection, deleteField, doc, getDoc, setDoc, updateDoc } from 'firebase/firestore';
 import { callFn, functionsUrl } from './api';
 import { firebase } from './firebase';
@@ -271,7 +272,8 @@ export async function saveSession(uid: string, s: Session): Promise<string> {
 
 // ------------------------------------------------------------------ running
 
-export interface AgentEvent { type: string; [key: string]: unknown }
+export type { AgentEvent } from './agent_stream';
+export { DROPPED_CONNECTION_MESSAGE, isDroppedConnection } from './agent_stream';
 
 const movedFor = new Set<string>();
 
@@ -324,6 +326,11 @@ export async function* runCode(opts: {
   images?: { mimeType: string; data: string }[];
   /** The user's setting: new packages with no warning signs install without asking. */
   autoPackages?: boolean;
+  /** The task's id, sent while there is no state yet, so a run cut off early is found on the server. */
+  sessionId?: string;
+  /** The message is the one a dropped run was cut off on, sent again by Continue: the server ignores it when it
+   *  recovers a newer checkpoint (which already has it). */
+  resend?: boolean;
 }): AsyncGenerator<AgentEvent> {
   const user = firebase().auth.currentUser;
   if (!user) throw new Error('Sign in first.');
@@ -341,6 +348,8 @@ export async function* runCode(opts: {
     ...(opts.images?.length ? { images: opts.images } : {}),
     ...(opts.repo?.isNew && !opts.state && opts.message?.trim() ? { newProject: true } : {}),
     ...(opts.autoPackages ? { autoPackages: true } : {}),
+    ...(!opts.state && opts.sessionId ? { sessionId: opts.sessionId } : {}),
+    ...(opts.resend ? { resend: true } : {}),
   };
   if (opts.repo) Object.assign(body, { connectionId: opts.github, repo: { owner: opts.repo.owner, name: opts.repo.name }, baseBranch: opts.repo.defaultBranch, pushMode: 'branch' });
   const res = await fetch(`${functionsUrl()}/${opts.repo ? 'aro-agent' : 'aro-studio'}`, {
@@ -353,28 +362,7 @@ export async function* runCode(opts: {
     const err = await res.json().catch(() => ({}));
     throw new Error(err.error ?? `ARO Code error (${res.status})`);
   }
-  const reader = res.body.getReader();
-  const decoder = new TextDecoder();
-  let buffer = '';
-  for (;;) {
-    const { value, done } = await reader.read();
-    if (done) break;
-    buffer += decoder.decode(value, { stream: true });
-    const lines = buffer.split('\n');
-    buffer = lines.pop() ?? '';
-    for (const line of lines) {
-      const t = line.trim();
-      if (!t.startsWith('data:')) continue;
-      const payload = t.slice(5).trim();
-      if (!payload || payload === '[DONE]') continue;
-      try {
-        const e = JSON.parse(payload);
-        yield { ...e, type: typeof e.type === 'string' ? e.type : 'status' };
-      } catch {
-        // A partial or non-JSON line: skip it.
-      }
-    }
-  }
+  yield* readAgentStream(res.body, opts.signal);
 }
 
 /** The text of an event (as the app reads it). */

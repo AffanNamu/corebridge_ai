@@ -1,6 +1,7 @@
 // ARO Code after a dropped connection (phone locked, network changed): the run pauses with a plain message and
 // Continue, and every run of a task carries one session id so the server can pick up from its last saved step.
 import 'dart:io';
+import 'dart:ui' as ui;
 
 import 'package:corebridge_mobile/core/di/providers.dart';
 import 'package:corebridge_mobile/core/network/agent_client.dart';
@@ -19,6 +20,8 @@ import 'package:corebridge_mobile/domain/repositories/agent_session_repository.d
 import 'package:corebridge_mobile/domain/repositories/user_settings_repository.dart';
 import 'package:corebridge_mobile/presentation/screens/repo_agent_screen.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -103,12 +106,39 @@ class _Agent extends AgentClient {
   }
 }
 
+// ARO_SHOTS=<dir> saves a screenshot of the paused run.
+final _shots = Platform.environment['ARO_SHOTS'];
+
+Future<void> _font(String family, List<String> files) async {
+  var d = File(Platform.resolvedExecutable).parent;
+  while (!File('${d.path}/bin/cache/artifacts/material_fonts/Roboto-Regular.ttf').existsSync() && d.parent.path != d.path) {
+    d = d.parent;
+  }
+  final loader = FontLoader(family);
+  for (final f in files) {
+    final bytes = File('${d.path}/bin/cache/artifacts/material_fonts/$f').readAsBytesSync();
+    loader.addFont(Future.value(ByteData.view(bytes.buffer)));
+  }
+  await loader.load();
+}
+
 void main() {
+  setUpAll(() async {
+    if (_shots == null) return;
+    const roboto = ['Roboto-Regular.ttf', 'Roboto-Medium.ttf', 'Roboto-Bold.ttf'];
+    for (final family in ['Inter', 'Roboto', 'FlutterTest']) {
+      await _font(family, roboto);
+    }
+    await _font('MaterialIcons', ['MaterialIcons-Regular.otf']);
+    Directory(_shots!).createSync(recursive: true);
+  });
+  final shot = GlobalKey();
+
   const repo = GitHubRepo(provider: 'github', host: 'github.com', owner: 'acme', name: 'app', defaultBranch: 'main', isPrivate: true, canPush: true);
 
   testWidgets('a dropped connection pauses the run, and Continue resumes it with the same session id', (t) async {
     t.view.devicePixelRatio = 1;
-    t.view.physicalSize = const Size(390, 1400);
+    t.view.physicalSize = const Size(390, 844);
     addTearDown(t.view.reset);
     final agent = _Agent();
     await t.pumpWidget(ProviderScope(
@@ -121,7 +151,7 @@ void main() {
         agentSessionRepositoryProvider.overrideWithValue(_Sessions()),
         agentClientProvider.overrideWithValue(agent),
       ],
-      child: MaterialApp(theme: AppTheme.dark(), home: const RepoAgentScreen(repo: repo)),
+      child: RepaintBoundary(key: shot, child: MaterialApp(theme: AppTheme.dark(), home: const RepoAgentScreen(repo: repo))),
     ));
     await t.pump(const Duration(milliseconds: 300));
 
@@ -138,6 +168,14 @@ void main() {
     expect(find.text(droppedConnectionMessage), findsOneWidget);
     expect(find.textContaining('Connection closed while receiving data'), findsNothing);
     expect(find.text('Continue'), findsOneWidget);
+    if (_shots != null) {
+      await t.runAsync(() async {
+        final boundary = shot.currentContext!.findRenderObject()! as RenderRepaintBoundary;
+        final image = await boundary.toImage(pixelRatio: 2);
+        final png = await image.toByteData(format: ui.ImageByteFormat.png);
+        File('$_shots/aro-code-dropped.png').writeAsBytesSync(png!.buffer.asUint8List());
+      });
+    }
 
     await t.tap(find.text('Continue'));
     for (var i = 0; i < 10; i++) {
