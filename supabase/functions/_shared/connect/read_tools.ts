@@ -49,6 +49,43 @@ const hostLabel = (host: string) => {
   return parts[0] ?? '';
 };
 
+/** `word` in any case right after a cue word: "my gmail", "in Outlook". */
+const cuedAnyCase = (text: string, word: string) => new RegExp(`${B}${CUE}${escape(word)}${E}`, 'iu').test(text);
+
+/** Services people write in small letters ("my gmail"), by the address of their official connector. */
+const SERVICE_WORDS: Record<string, { title: string; words: string[] }> = {
+  'gmail.googleapis.com': { title: 'Gmail', words: ['gmail', 'google mail'] },
+  'graph.microsoft.com': { title: 'Outlook', words: ['outlook', 'hotmail', 'microsoft mail', 'office 365 mail', 'microsoft 365 mail'] },
+};
+/** "My email", "my inbox", "our mail": whichever mailbox is connected. */
+const MY_MAIL = /(?<![\p{L}\p{N}])(?:my|our)\s+(?:e-?mails?|mails?|inbox|mailbox)(?![\p{L}\p{N}])/iu;
+
+const namesService = (text: string, host: string) =>
+  (SERVICE_WORDS[host]?.words ?? []).some((w) => cuedAnyCase(text, w)) || (!!SERVICE_WORDS[host] && MY_MAIL.test(text));
+
+/**
+ * What chat tells the model when the user asks about their mail and no mailbox they named is connected (Gmail and
+ * Outlook are official connectors, so they aren't in the catalogue's Connect cards). Empty when nothing is missing.
+ */
+export function mailHint(text: string, connections: Connection[]): string {
+  const have = new Set(connections.filter((c) => c.kind === 'api').map((c) => c.host));
+  const named = Object.entries(SERVICE_WORDS).filter(([host, s]) => !have.has(host) && s.words.some((w) => cuedAnyCase(text, w))).map(([, s]) => s.title);
+  const anyMail = Object.keys(SERVICE_WORDS).some((h) => have.has(h));
+  const wanted = named.length ? named : (MY_MAIL.test(text) && !anyMail ? ['Gmail or Outlook'] : []);
+  if (!wanted.length) return '';
+  return `${wanted.join(' and ')} isn't connected to ARO, so you can't read that mail here. Tell the user in one sentence they can ` +
+    'connect it in Connected tools (Gmail or Outlook, then switch on Read messages), then ask again. Don\'t guess what their mail says.';
+}
+
+/** Mailboxes connected only to save drafts: the user switches on Read messages to let chat read them. */
+export function draftsOnlyNote(servers: Connection[], tools: McpTool[]): string {
+  const lacking = servers.filter((c) => SERVICE_WORDS[c.host] && !tools.some((t) => t.server === c.login && t.remoteName === 'list_messages'));
+  if (!lacking.length) return '';
+  const names = lacking.map((c) => c.login).join(' and ');
+  return `${names} is connected only to save drafts, so ARO can't read its mail yet. Tell the user in one sentence: open Connected ` +
+    `tools → ${lacking[0]!.login} → switch on Read messages and Save, then sign in again; then ask again. Don't guess what their mail says.`;
+}
+
 /**
  * The user's working tool servers a message is about: named the way the user named them, or by the service's own name
  * after a word like "my" or "in". "My tools" or "connected tools" means all of them (up to the Studio's limit).
@@ -57,7 +94,7 @@ export function mentionedServers(text: string, connections: Connection[], limit:
   const working = connections.filter((c) => (c.kind === 'mcp' || c.kind === 'api') && c.status === 'ok');
   if (/\b(?:my|connected)\s+tools?\b/i.test(text)) return working.slice(0, limit);
   return working.filter((c) => {
-    if (written(text, c.login)) return true;
+    if (written(text, c.login) || namesService(text, c.host)) return true;
     const label = hostLabel(c.host);
     return label.length > 2 && cued(text, capital(label));
   }).slice(0, limit);

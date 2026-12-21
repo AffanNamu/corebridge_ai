@@ -53,7 +53,10 @@ export interface OfficialOp {
   input: JsonSchema;
   /** Arbitrary input (e.g. a job's payload): ARO can't check every rule. */
   loose?: boolean;
-  request(args: Record<string, any>, ctx: OfficialCtx): OfficialRequest | Promise<OfficialRequest>;
+  /** The one request the operation makes. */
+  request?(args: Record<string, any>, ctx: OfficialCtx): OfficialRequest | Promise<OfficialRequest>;
+  /** In place of `request`: operations that read several things (a list, then each item), only through `ctx.fetch`. */
+  run?(args: Record<string, any>, ctx: OfficialCtx): Promise<unknown>;
   /** Financial operations: the price before the call. */
   quote?(args: Record<string, any>, ctx: OfficialCtx): Promise<Quote>;
   /** Trims the answer to what the model needs. */
@@ -71,7 +74,12 @@ export interface OfficialProvider {
   /** How the user signs in: a key ("bearer"), an AWS role, or OAuth (Gmail, Outlook). */
   auth: 'bearer' | 'aws_role' | 'oauth2';
   /** OAuth: where to sign in, what to ask for, and extra sign-in parameters (e.g. Google's offline access). */
-  oauth?: { authorizationUrl: string; tokenUrl: string; scopes: { name: string; description: string }[]; params?: Record<string, string> };
+  oauth?: {
+    authorizationUrl: string; tokenUrl: string;
+    /** `ops`: asked for only when the user picks one of these operations (reading mail, say). */
+    scopes: { name: string; description: string; ops?: string[] }[];
+    params?: Record<string, string>;
+  };
   keyHelp: string;
   ops: OfficialOp[];
   /** The operations for one connection (e.g. its default region); the same ids, inputs and classes as `ops`. */
@@ -91,6 +99,11 @@ export async function compileOfficial(p: OfficialProvider): Promise<ApiOp[]> {
     const draft = { id: o.id, method: o.method, path: o.path, summary: o.summary, description: o.description, params: [], input: o.input };
     return { ...draft, exact: !o.loose, cls: o.cls, reason: o.reason, flag: null, tags: ['official', p.id], hash: await opHash(draft) };
   }));
+}
+
+/** The sign-in scopes for the operations a user picked: every scope without `ops`, and those an operation needs. */
+export function scopesFor<T extends { name: string; ops?: string[] }>(scopes: T[], picked: string[]): T[] {
+  return scopes.filter((s) => !s.ops?.length || s.ops.some((o) => picked.includes(o)));
 }
 
 /** "4 h", "1 h", "90 s". */
@@ -194,13 +207,23 @@ export class OfficialClient implements ToolClient {
     const problems = validate(op.input, args);
     if (problems.length) throw new McpError(`Invalid arguments, so it was not run:\n- ${problems.join('\n- ')}`);
     const ctx = this.ctx();
-    let req: OfficialRequest;
-    try {
-      req = await op.request(args as Record<string, any>, ctx);
-    } catch (err) {
-      throw err instanceof McpError ? err : new McpError(`Not run: ${err instanceof Error ? err.message : 'the request could not be built'}`);
+    let answer: any;
+    if (op.run) {
+      try {
+        answer = await op.run(args as Record<string, any>, ctx);
+      } catch (err) {
+        throw err instanceof McpError ? err : new McpError(`Not run: ${err instanceof Error ? err.message : 'the request could not be built'}`);
+      }
+    } else {
+      let req: OfficialRequest;
+      try {
+        if (!op.request) throw new Error('the operation has no request');
+        req = await op.request(args as Record<string, any>, ctx);
+      } catch (err) {
+        throw err instanceof McpError ? err : new McpError(`Not run: ${err instanceof Error ? err.message : 'the request could not be built'}`);
+      }
+      answer = await this.send(req);
     }
-    const answer = await this.send(req);
     const shaped = op.shape ? op.shape(answer, args) : answer;
     let out = redact(stripInvisible(typeof shaped === 'string' ? shaped : JSON.stringify(shaped ?? null)).trim(), serverSecrets(this.config)) || '(no content)';
     if (out.length > MAX_RESULT_CHARS) out = `${out.slice(0, MAX_RESULT_CHARS)}\n… (cut; ask for less)`;

@@ -22,7 +22,7 @@ import { bridgeForService } from '../bridge.ts';
 import { isOpClass, type OpClass, stricter } from './classes.ts';
 import { officialById } from './official/index.ts';
 import { AWS_REGION, awsExternalId, checkRole, ROLE_ARN } from './official/aws.ts';
-import { compileOfficial } from './official/provider.ts';
+import { compileOfficial, scopesFor } from './official/provider.ts';
 import { compileCustom, type CustomCall, type CustomSpec, type CustomVia, parseCustomCalls, SERVICE_NAME, templateById } from './custom.ts';
 import { cleanText } from './firewall.ts';
 import { compileGraphql, introspect, schemaFromFile } from './graphql.ts';
@@ -406,13 +406,23 @@ export async function saveApi(
   }
   if (!kept.length) throw invalid('The description changed while you were choosing. Load it again.', 409);
 
-  const auth = viaBridge || aws ? { id: aws ? 'aws_role' : 'none', type: 'none' as const } : authInput ? storedAuth(authInput, imp) : row!.spec.auth;
+  let auth = viaBridge || aws ? { id: aws ? 'aws_role' : 'none', type: 'none' as const } : authInput ? storedAuth(authInput, imp) : row!.spec.auth;
+  // An official sign-in asks only for what the picked operations need (Gmail asks to read mail only when a reading
+  // operation is picked). Picking one that needs more than the saved sign-in has starts a new sign-in.
+  let wantsMore = false;
+  if (official?.oauth && auth.type === 'oauth2' && auth.oauth) {
+    const scopes = scopesFor(official.oauth.scopes, kept.map((o) => o.id)).map(({ name, description }) => ({ name, description }));
+    const had = new Set((auth.oauth.scopes ?? []).map((x: { name: string }) => x.name));
+    wantsMore = !authInput && scopes.some((x) => !had.has(x.name));
+    auth = { ...auth, oauth: { ...auth.oauth, scopes } };
+  }
   const app = authInput ? appOf(authInput) : undefined;
   const provider = 'api' as const;
   const accountId = await accountIdOf(base);
   if (!existing) await checkCanAdd(db, user, { ...config, url: base }, provider);
-  const keepOAuth = !authInput && existing?.auth === 'oauth';
-  const credential = keepOAuth
+  const keepCredential = !authInput && existing?.auth === 'oauth';
+  const keepOAuth = keepCredential && !wantsMore;
+  const credential = keepCredential
     ? existing!.credential
     : JSON.stringify({ url: base, headers: keys.headers, ...(keys.query ? { query: keys.query } : {}), ...(app ? { app } : {}), ...(viaBridge ? { bridge: custom!.service } : {}), ...(aws ? { aws } : {}) });
   const connection = await saveSealedConnection(db, env, user, {
@@ -429,10 +439,11 @@ export async function saveApi(
   const out = await syncAndReview(db, user, connection.id, kept, keptChoices);
   let signIn;
   if (auth.type === 'oauth2' && !keepOAuth) {
-    await db.rpc('aro_connection_mark', { p_user: user, p_id: connection.id, p_status: 'needs_reauth' });
+    // A new sign-in replaces the old one; asking for more keeps the old one working for the operations it covers.
+    if (!wantsMore) await db.rpc('aro_connection_mark', { p_user: user, p_id: connection.id, p_status: 'needs_reauth' });
     const conn = await openConnection(db, env, user, connection.id);
     signIn = await startApiSignIn(db, env, user, conn!, auth as AuthOption, net);
-    return { connection: { ...connection, status: 'needs_reauth' }, ops: out.ops, stale: out.stale + changed, signIn };
+    return { connection: wantsMore ? connection : { ...connection, status: 'needs_reauth' }, ops: out.ops, stale: out.stale + changed, signIn };
   }
   await db.rpc('aro_connection_checked', { p_user: user, p_id: connection.id, p_error: null }).catch(() => {});
   return { connection, ops: out.ops, stale: out.stale + changed };

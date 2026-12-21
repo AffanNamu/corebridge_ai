@@ -1292,7 +1292,7 @@ Your profile and four application skills are built (preview) and live.
   run of the email card.
 - **Live:** `aro-connect`, `aro-jobs` and `ai-router` are deployed; each answers 401 when signed out.
 - **Still to do:** register ARO's Google and Microsoft apps and set the four secrets above (until then, users connect
-  with their own app). Google may require a verification review before it lets many users grant `gmail.compose`.
+  with their own app). Google may require a verification review before it lets many users grant `gmail.compose`; `gmail.readonly` (asked only when the user switches on Read messages) is a restricted scope, and Google requires its security assessment before ARO's own app can offer it to more than 100 users.
 
 **Finding opportunities without a link (built and deployed 2026-12-21):**
 

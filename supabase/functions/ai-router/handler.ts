@@ -84,7 +84,7 @@ import { CHAT_MODES, parseChatMode } from '../_shared/chat_modes.ts';
 import { discussionBlock, factCheckLines, parseDiscussion, parseSuggestions } from '../_shared/discuss.ts';
 import { listToolConnections, loadMcp, reportLine } from '../_shared/connect/mcp_store.ts';
 import type { Resolver } from '../_shared/connect/net.ts';
-import { CHAT_READ_NOTE, connectHint, gatherReads, mentionedServers, notConnected, readsBlock, STUDIO_LIMITS } from '../_shared/connect/read_tools.ts';
+import { CHAT_READ_NOTE, connectHint, draftsOnlyNote, gatherReads, mailHint, mentionedServers, notConnected, readsBlock, STUDIO_LIMITS } from '../_shared/connect/read_tools.ts';
 import type { CatalogEntry } from '../_shared/connect/catalog.ts';
 import type { Connection } from '../_shared/integrations/connections.ts';
 import { CORS_HEADERS, jsonResponse, keepAlive, SSE_DONE, SSE_HEADERS, sseFrame } from '../_shared/http.ts';
@@ -133,6 +133,7 @@ async function readConnectedTools(
       steps.fail(step, { title: `Couldn't read from ${names}` });
       return [`The user asked about ${names}, but ARO couldn't read from it now.`, ...problems, 'Tell the user what happened in one sentence; don\'t guess its contents.'].join('\n');
     }
+    const draftsOnly = draftsOnlyNote(servers, registry.tools);
     const { results, tools } = await gatherReads({
       endpoints, text, registry, surface: 'live', limits, fetchImpl: deps.fetchImpl, deadline: Date.now() + 40_000,
     });
@@ -145,7 +146,8 @@ async function readConnectedTools(
       title: results.length ? `Read from ${names} · ${plural(results.length, 'call')}` : `Checked ${names} · nothing to read for this`,
       items: results.map((r) => ({ title: `${r.server} · ${r.tool}${r.ok ? '' : ' (failed)'}` })),
     });
-    return results.length ? readsBlock(results, limits, [...problems, CHAT_READ_NOTE].join('\n')) : [...problems, CHAT_READ_NOTE].join('\n');
+    const notes = [...problems, ...(draftsOnly ? [draftsOnly] : []), CHAT_READ_NOTE].join('\n');
+    return results.length ? readsBlock(results, limits, notes) : notes;
   } catch (e) {
     console.warn('ai-router: reading connected tools failed', e instanceof Error ? e.message : e);
     steps.fail(step, { title: `Couldn't read from ${names}` });
@@ -523,10 +525,12 @@ export async function handleRequest(req: Request, deps: RouterDeps): Promise<Res
   // service they name that isn't connected gets a Connect button.
   let toolServers: Connection[] = [];
   let missing: CatalogEntry[] = [];
+  let mailNote = '';
   if (connsDone) {
     const conns = connsDone;
     toolServers = mentionedServers(lastUserText, conns, STUDIO_LIMITS.chat.servers);
     missing = notConnected(lastUserText, conns);
+    mailNote = mailHint(lastUserText, conns);
   }
   const passages = kb.passages;
   const strict = knowledgeMode === 'strict';
@@ -773,6 +777,10 @@ export async function handleRequest(req: Request, deps: RouterDeps): Promise<Res
           const names = toolServers.map((c) => c.login).join(', ');
           controller.enqueue(sseFrame({ status: `Reading from ${names}…` }));
           finalMessages = withSystemBlock(finalMessages, await readConnectedTools(db!, env, user.uid, toolServers, lastUserText, endpoints, deps, steps, metaExtra));
+        }
+        if (mailNote) {
+          steps.record('connect', 'Your mailbox isn\'t connected');
+          finalMessages = withSystemBlock(finalMessages, mailNote);
         }
         if (missing.length) {
           for (const e of missing) steps.record('connect', `${e.label.replace(/\s*\(.*\)$/, '')} isn't connected`);
