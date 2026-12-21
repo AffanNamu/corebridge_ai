@@ -5,6 +5,7 @@
 import 'dart:io';
 import 'dart:ui' as ui;
 
+import 'package:corebridge_mobile/core/constants/free_models.dart';
 import 'package:corebridge_mobile/core/theme/app_theme.dart';
 import 'package:corebridge_mobile/core/theme/theme_controller.dart';
 import 'package:corebridge_mobile/domain/entities/message_entity.dart';
@@ -53,6 +54,17 @@ const _models = [
   'google/gemini-3.5-pro',
 ];
 
+const _feloModels = [
+  'claude-sonnet-5',
+  'gpt-6-mini',
+  'stealth/glyph-cluster',
+  'toolcall-fast:free',
+  'raven-1:free',
+];
+
+const _feloNoCredit = 'Your Felo API account doesn\'t have enough credit for "claude-sonnet-5".'
+    ' Choose a free model (marked Free) in Settings, AI Providers, Felo API, or add credit at Billing in the Felo API console.';
+
 const _noCredit = 'Your OpenRouter account doesn\'t have enough credit for "openrouter/auto" (it can pay for about 1000 tokens).'
     ' Choose a free model (marked Free) in Settings, AI Providers, OpenRouter,'
     ' or add credit at openrouter.ai/settings/credits.';
@@ -78,8 +90,10 @@ void _phone(WidgetTester t) {
 /// A page with a button that opens the sheet and shows what it returned.
 class _Opener extends StatefulWidget {
   final bool freeOnly;
+  final String providerName;
+  final String current;
   final Future<List<String>> Function() load;
-  const _Opener({required this.load, this.freeOnly = false});
+  const _Opener({required this.load, this.freeOnly = false, this.providerName = 'OpenRouter', this.current = 'openrouter/auto'});
   @override
   State<_Opener> createState() => _OpenerState();
 }
@@ -94,7 +108,7 @@ class _OpenerState extends State<_Opener> {
               key: const Key('open'),
               onPressed: () async {
                 final pick = await ModelPickerSheet.show(context,
-                    providerName: 'OpenRouter', current: 'openrouter/auto', load: widget.load, freeOnly: widget.freeOnly);
+                    providerName: widget.providerName, current: widget.current, load: widget.load, freeOnly: widget.freeOnly);
                 setState(() => result = pick == null ? 'none' : (pick.typeOwn ? 'type' : pick.model!));
               },
               child: const Text('Open'),
@@ -176,55 +190,51 @@ void main() {
   for (final mode in [ThemeMode.dark, ThemeMode.light]) {
     final theme = mode == ThemeMode.dark ? 'dark' : 'light';
     testWidgets('chat: the "no credit" message has a "Choose a free model" button ($theme)', (t) async {
-      _phone(t);
-      final key = GlobalKey();
-      String? went;
-      final router = GoRouter(routes: [
-        GoRoute(
-          path: '/',
-          builder: (_, __) => Scaffold(
-            body: SafeArea(
-              child: SingleChildScrollView(
-                padding: const EdgeInsets.all(12),
-                child: Column(children: [
-                  ChatMessageBubble(
-                    message: MessageEntity(id: 'u', conversationId: 'c', role: MessageRole.user, content: 'hi', createdAt: DateTime(2026)),
-                  ),
-                  ChatMessageBubble(
-                    isError: true,
-                    message: MessageEntity(id: 'e', conversationId: 'c', role: MessageRole.assistant, content: _noCredit, createdAt: DateTime(2026)),
-                  ),
-                ]),
-              ),
-            ),
-          ),
-        ),
-        GoRoute(path: '/api-providers', builder: (_, s) {
-          went = s.uri.toString();
-          return const Scaffold(body: Text('providers'));
-        }),
-      ]);
-      await t.pumpWidget(ProviderScope(
-        child: RepaintBoundary(
-          key: key,
-          child: MaterialApp.router(
-            debugShowCheckedModeBanner: false,
-            theme: AppTheme.light(),
-            darkTheme: AppTheme.dark(),
-            themeMode: mode,
-            builder: (context, child) => AroThemeScope(child: child!),
-            routerConfig: router,
-          ),
-        ),
-      ));
-      await t.pumpAndSettle();
-      expect(find.byKey(const Key('choose-free-model')), findsOneWidget);
-      await _shot(t, key, 'no-credit-$theme');
-      await t.tap(find.byKey(const Key('choose-free-model')));
-      await t.pumpAndSettle();
-      expect(went, '/api-providers?pick=openrouter&free=1');
+      await _noCreditButton(t, mode, _noCredit, 'no-credit-$theme', '/api-providers?pick=openrouter&free=1');
     });
   }
+
+  testWidgets('chat: Felo\'s "no credit" message opens Felo\'s free models', (t) async {
+    await _noCreditButton(t, ThemeMode.dark, _feloNoCredit, 'no-credit-felo-dark', '/api-providers?pick=felo&free=1');
+  });
+
+  for (final mode in [ThemeMode.dark, ThemeMode.light]) {
+    final theme = mode == ThemeMode.dark ? 'dark' : 'light';
+    testWidgets('Felo models: free ones marked by id, a zero-price one named by the server ($theme)', (t) async {
+      _phone(t);
+      freeModelIds
+        ..clear()
+        ..add('stealth/glyph-cluster');
+      addTearDown(freeModelIds.clear);
+      final key = GlobalKey();
+      await t.pumpWidget(_app(key, mode, _Opener(providerName: 'Felo API', current: 'claude-sonnet-5', load: () async => _feloModels)));
+      await t.tap(find.byKey(const Key('open')));
+      await t.pumpAndSettle();
+      expect(find.text('Felo API model'), findsOneWidget);
+      expect(find.text('Free'), findsNWidgets(3));
+      await _shot(t, key, 'model-picker-felo-$theme');
+      await t.tap(find.byKey(const Key('model-free-only')));
+      await t.pumpAndSettle();
+      expect(find.text('claude-sonnet-5'), findsNothing);
+      expect(find.text('stealth/glyph-cluster'), findsOneWidget);
+      expect(find.text('raven-1:free'), findsOneWidget);
+      await _shot(t, key, 'model-picker-felo-free-$theme');
+    });
+  }
+
+  test('free marks and the provider a "no credit" message names', () {
+    expect(isFreeModel('raven-1:free'), isTrue);
+    expect(isFreeModel('nvidia/nemotron-3.5-lightning-free'), isTrue);
+    expect(isFreeModel('x/freedom-7b'), isFalse);
+    expect(isFreeModel('recursive/flint-v1.1'), isFalse);
+    freeModelIds.add('recursive/flint-v1.1');
+    addTearDown(freeModelIds.clear);
+    expect(isFreeModel('recursive/flint-v1.1'), isTrue);
+    expect(providerInNoCreditMessage(_feloNoCredit), 'felo');
+    expect(providerInNoCreditMessage(_noCredit), 'openrouter');
+    expect(providerInNoCreditMessage('Your Vercel AI Gateway account doesn\'t have enough credit for "x". Choose a free model (marked Free) in Settings, AI Providers, Vercel AI Gateway, or add credit to your Vercel AI Gateway account.'), 'vercel');
+    expect(providerInNoCreditMessage('Choose a free model'), 'openrouter');
+  });
 
   testWidgets('other errors have no free-model button', (t) async {
     await t.pumpWidget(ProviderScope(
@@ -239,4 +249,54 @@ void main() {
     ));
     expect(find.byKey(const Key('choose-free-model')), findsNothing);
   });
+}
+
+Future<void> _noCreditButton(WidgetTester t, ThemeMode mode, String message, String shot, String wantRoute) async {
+  _phone(t);
+  final key = GlobalKey();
+  String? went;
+  final router = GoRouter(routes: [
+    GoRoute(
+      path: '/',
+      builder: (_, __) => Scaffold(
+        body: SafeArea(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.all(12),
+            child: Column(children: [
+              ChatMessageBubble(
+                message: MessageEntity(id: 'u', conversationId: 'c', role: MessageRole.user, content: 'hi', createdAt: DateTime(2026)),
+              ),
+              ChatMessageBubble(
+                isError: true,
+                message: MessageEntity(id: 'e', conversationId: 'c', role: MessageRole.assistant, content: message, createdAt: DateTime(2026)),
+              ),
+            ]),
+          ),
+        ),
+      ),
+    ),
+    GoRoute(path: '/api-providers', builder: (_, s) {
+      went = s.uri.toString();
+      return const Scaffold(body: Text('providers'));
+    }),
+  ]);
+  await t.pumpWidget(ProviderScope(
+    child: RepaintBoundary(
+      key: key,
+      child: MaterialApp.router(
+        debugShowCheckedModeBanner: false,
+        theme: AppTheme.light(),
+        darkTheme: AppTheme.dark(),
+        themeMode: mode,
+        builder: (context, child) => AroThemeScope(child: child!),
+        routerConfig: router,
+      ),
+    ),
+  ));
+  await t.pumpAndSettle();
+  expect(find.byKey(const Key('choose-free-model')), findsOneWidget);
+  await _shot(t, key, shot);
+  await t.tap(find.byKey(const Key('choose-free-model')));
+  await t.pumpAndSettle();
+  expect(went, wantRoute);
 }

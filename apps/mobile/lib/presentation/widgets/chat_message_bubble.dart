@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_markdown/flutter_markdown.dart';
 import 'package:go_router/go_router.dart';
 import 'package:url_launcher/url_launcher.dart';
+import '../../core/constants/free_models.dart';
 import '../../core/theme/app_theme.dart';
 import '../../domain/entities/message_entity.dart';
 import 'artifact_viewer_sheet.dart';
@@ -483,13 +484,13 @@ class _ChatMessageBubbleState extends State<ChatMessageBubble> {
               ),
             ),
             ),
-          // OpenRouter without credit: straight to its free models.
+          // A connected provider without credit: straight to that provider's free models.
           if (!isUser && widget.isError && content.contains('Choose a free model'))
             Padding(
               padding: const EdgeInsets.only(left: 4, bottom: 6),
               child: OutlinedButton.icon(
                 key: const Key('choose-free-model'),
-                onPressed: () => GoRouter.of(context).push('/api-providers?pick=openrouter&free=1'),
+                onPressed: () => GoRouter.of(context).push('/api-providers?pick=${providerInNoCreditMessage(content)}&free=1'),
                 icon: const Icon(Icons.savings_outlined, size: 18),
                 label: const Text('Choose a free model'),
               ),

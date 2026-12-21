@@ -91,7 +91,7 @@ import { CORS_HEADERS, jsonResponse, SSE_DONE, SSE_HEADERS, sseFrame } from '../
 import { plural, siteOf, StepTracker } from '../_shared/steps.ts';
 import { clipsEnabled, proposeClips, wantsClips } from '../_shared/clips.ts';
 import { streamChat } from '../_shared/llm/chat_stream.ts';
-import { Capability, listModels } from '../_shared/llm/list_models.ts';
+import { Capability, listModelsWithFree } from '../_shared/llm/list_models.ts';
 import { resolveEndpoints } from '../_shared/llm/providers.ts';
 import { ARO_OFFLINE_MESSAGE, pauseService, withoutUnfundedRunpod } from '../_shared/gpu_status.ts';
 import { keyForRequest } from '../_shared/provider_keys.ts';
@@ -290,8 +290,9 @@ export async function handleRequest(req: Request, deps: RouterDeps): Promise<Res
     try {
       const capability: Capability = body.capability === 'vision' ? 'vision' : 'chat';
       const apiKey = await keyForRequest(db, user.uid, provider, body.apiKey, env);
-      const models = await listModels(provider, apiKey, capability, deps.fetchImpl, deps.env);
-      return jsonResponse({ models });
+      // free: the listed models the provider marks free (the app shows a Free badge and a "Free only" filter).
+      const { models, free } = await listModelsWithFree(provider, apiKey, capability, deps.fetchImpl, deps.env);
+      return jsonResponse({ models, free });
     } catch (err) {
       return providerErrorResponse(err);
     }

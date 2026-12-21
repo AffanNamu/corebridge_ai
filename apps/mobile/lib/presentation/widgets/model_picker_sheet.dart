@@ -1,8 +1,8 @@
 import 'package:flutter/material.dart';
+import '../../core/constants/free_models.dart';
 import '../../core/theme/app_theme.dart';
 
-/// OpenRouter's free variants end in ":free" (they cost nothing; an account without credit can use only these).
-bool isFreeModel(String id) => id.endsWith(':free');
+export '../../core/constants/free_models.dart' show isFreeModel;
 
 /// What the sheet returns: a model id, or a request to type one.
 class ModelPick {

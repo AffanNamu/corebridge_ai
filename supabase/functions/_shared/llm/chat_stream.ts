@@ -2,7 +2,7 @@
 // ({type: 'content' | 'thinking', text}).
 
 import { readSseData, shortError } from '../http.ts';
-import { openRouterMaxTokens, openRouterProblem } from './openrouter.ts';
+import { hubMaxTokens, hubProblemFromLabel } from './openrouter.ts';
 import {
   callCost,
   ChatMessage,
@@ -82,7 +82,7 @@ async function post(
         true,
       );
     }
-    const plain = label === 'openrouter API' ? openRouterProblem(response.status, text, (body as any)?.model) : null;
+    const plain = hubProblemFromLabel(label, response.status, text, (body as any)?.model);
     throw new ProviderError(
       plain ?? `${label} error (${response.status}): ${shortError(text)}`,
       response.status,
@@ -197,7 +197,7 @@ async function* streamOpenAI(
     messages: messages.map((m) => ({ role: m.role, content: toOpenAIContent(m.content) })),
     ...(options.maxTokens ? { max_tokens: options.maxTokens } : {}),
     // Without a cap OpenRouter reserves the model's whole output size, which a small credit balance can't cover.
-    ...(!options.maxTokens && endpoint.provider === 'openrouter' ? { max_tokens: openRouterMaxTokens(options.thinking ?? false) } : {}),
+    ...(!options.maxTokens && hubMaxTokens(endpoint.provider, options.thinking ?? false) ? { max_tokens: hubMaxTokens(endpoint.provider, options.thinking ?? false) } : {}),
     ...openAIThinkingFields(endpoint, options.thinking ?? false),
     ...(endpoint.extraBody ?? {}),
   };

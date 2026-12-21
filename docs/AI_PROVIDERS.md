@@ -52,19 +52,35 @@ How it works:
   (`resolveEndpoints`). Only these fixed addresses are used; a custom address is still refused (see
   `ARO_SKILLS_PLATFORM.md`, stage 3).
 - **The picker** shows a provider only once its key is saved.
-- **OpenRouter's free models** (ids ending `:free`, or a zero price on every part) are kept besides the 40 best paid
-  ones (up to 40 more). `GET /api/v1/key` says whether the account has never bought credit (`is_free_tier`); then
-  the free models come first, so the model picked for a new key is a free one. Models that read pictures are taken
-  from the listing's `architecture.input_modalities`, so free picture models count too.
-- **Output cap:** with no cap, OpenRouter reserves the model's whole output size (65,536 tokens for some), which a
-  small or empty balance can't cover. Requests through a user's OpenRouter key now ask for at most 8,192 tokens
-  (16,000 with thinking) unless the caller sets a cap.
-- **Plain errors:** OpenRouter's 402 ("requires more credits") becomes "Your OpenRouter account doesn't have enough
-  credit for …, choose a free model …", and a 429 on a free model says the free daily limit was reached. In the
-  app the 402 message has a **Choose a free model** button that opens the model list with **Free only** on.
+- **Free models, on every one-key provider** (`_shared/llm/free_listing.ts`). Each marks them its own way, checked
+  against the live `/models` lists on 2026-12-21:
+
+  | Provider | How a free model is marked | Free chat models then |
+  |---|---|---|
+  | OpenRouter | id ends `:free`, or `pricing.prompt`/`completion` are `"0"` | many |
+  | Felo API | id ends `:free` (openapi.felo.ai/pricing: `raven-1:free`, `toolcall-fast:free`) | 2 (its free decision model isn't a chat model) |
+  | Vercel AI Gateway | `pricing.input` and `pricing.output` are `"0"` (some ids also end `-free`) | 5 |
+  | Requesty | `input_price` and `output_price` are 0 | 4 |
+  | Novita, DeepInfra, Hugging Face | a zero price (`input_token_price_per_m`; `metadata.pricing`; every host `is_free`) | none |
+
+  A missing price never counts as free. Free models are kept besides the best paid ones (up to 40 more) and named in
+  the answer (`listModels` → `free`; the saved key's `profile.free`), so the app and web can mark them even when
+  the id doesn't say. Paid models come first, except for an OpenRouter account that has never bought credit
+  (`GET /api/v1/key` → `is_free_tier`), where the free ones come first so a new key gets a model it can use.
+  OpenRouter's picture models are taken from `architecture.input_modalities`, so free picture models count too.
+  Groq, Cerebras, Mistral and others have free plans for the whole account, with limits, not free models; they
+  are listed as before.
+- **Output cap:** with no cap, a router reserves the model's whole output size (65,536 tokens for some), which a small
+  or empty balance can't cover. Requests through a user's OpenRouter, Felo, Requesty or Vercel key ask for at most
+  8,192 tokens (16,000 with thinking) unless the caller sets a cap.
+- **Plain errors:** a "no credit" answer from a connected provider (402, such as Felo's `INSUFFICIENT_CREDITS`, or
+  "insufficient credits/balance/funds" in a 400 or 403) becomes "Your <provider> account doesn't have enough credit
+  for …. Choose a free model (marked Free) in Settings, AI Providers, <provider>, or add credit …", and a 429 on a
+  free model says the free limit was reached. In the app that message has a **Choose a free model** button that opens
+  that provider's model list with **Free only** on.
 - **Choosing a model:** app: AI Providers → ⋯ → **Choose model** (the key's models, search, Free badges, Free only,
   Type a model id). Web: Settings → the key's **Model** list (Free and Paid groups). Free models allow a limited
-  number of messages a day (OpenRouter's limit, lower for accounts without credit).
+  number of messages a day (each provider sets the limit; OpenRouter's is lower for accounts without credit).
 
 **Tested only with fake providers so far.** No real OpenRouter, Bedrock or other key has been used yet. Known
 endpoint answers to a made-up key (2026-12-20): 401 from OpenRouter, Groq, Together, Fireworks, DeepSeek, Mistral,

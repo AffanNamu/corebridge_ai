@@ -36,8 +36,9 @@ export function ProviderRow({ field, saved, model, disabled, onSaved, onRemoved,
   const open = editing || !saved;
   const listed = saved?.profile.models ?? [];
   const current = model || listed[0] || '';
-  const free = listed.filter(isFreeModel);
-  const paid = listed.filter((m) => !isFreeModel(m));
+  const named = saved?.profile.free ?? [];
+  const free = listed.filter((m) => isFreeModel(m, named));
+  const paid = listed.filter((m) => !isFreeModel(m, named));
 
   const choose = async (m: string) => {
     if (!onModel || m === current) return;

@@ -8,7 +8,7 @@
 // Amazon Bedrock needs a region. Its saved credential is "<region>|<key>" (bedrockCredential), so one text field
 // still carries everything a request needs; the app shows only the region and the key's last four characters.
 
-import { isFreeListing } from './openrouter.ts';
+import { isFreeListing } from './free_listing.ts';
 import { HUB_PROVIDER_IDS, type HubProviderId } from './types.ts';
 
 type Env = (name: string) => string | undefined;
@@ -194,9 +194,9 @@ const FAMILIES = [
 export interface Listed {
   id: string;
   created?: number;
-  /** Costs nothing (OpenRouter's free models). */
+  /** Costs nothing (the listing marks it free: free_listing.ts). */
   free?: boolean;
-  /** The listing says it reads pictures (OpenRouter: architecture.input_modalities). */
+  /** The listing says it reads pictures (OpenRouter, Hugging Face: architecture.input_modalities). */
   image?: boolean;
 }
 

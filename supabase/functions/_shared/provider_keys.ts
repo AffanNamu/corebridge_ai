@@ -8,7 +8,7 @@
 
 import type { Db } from './db.ts';
 import { BEDROCK_REGIONS, bedrockCredential, HUB_PROVIDERS, isBedrockRegion } from './llm/catalog.ts';
-import { FREE_KEEP, listModels } from './llm/list_models.ts';
+import { FREE_KEEP, listModels, listModelsWithFree } from './llm/list_models.ts';
 import { HUB_PROVIDER_IDS, isHubProvider, ProviderError, type ProviderId } from './llm/types.ts';
 import { openAny, seal, secretKey } from './secret_box.ts';
 
@@ -24,7 +24,7 @@ export function isKeyProvider(value: unknown): value is KeyProvider {
 export interface SavedProviderKey {
   provider: KeyProvider;
   hint: string;
-  profile: { models?: string[]; visionModels?: string[]; checked?: boolean; region?: string };
+  profile: { models?: string[]; visionModels?: string[]; free?: string[]; checked?: boolean; region?: string };
   created_at: string;
   updated_at: string;
   last_used_at: string | null;
@@ -82,9 +82,11 @@ export async function saveProviderKey(db: Db, user: string, provider: KeyProvide
 
   if (opts.check !== false) {
     try {
-      // OpenRouter's free models are kept besides its best paid ones (list_models.ts).
-      const keep = isHubProvider(provider) ? HUB_PROVIDERS[provider].keep + (provider === 'openrouter' ? FREE_KEEP : 0) : 20;
-      profile.models = (await listModels(provider, key, 'chat', opts.fetchImpl, env)).slice(0, keep);
+      // Free models are kept besides the best paid ones (list_models.ts), and named so the app can mark them.
+      const keep = isHubProvider(provider) ? HUB_PROVIDERS[provider].keep + FREE_KEEP : 20;
+      const listed = await listModelsWithFree(provider, key, 'chat', opts.fetchImpl, env);
+      profile.models = listed.models.slice(0, keep);
+      if (listed.free.length) profile.free = listed.free.filter((id) => profile.models!.includes(id));
       if (provider === 'openrouter') {
         // OpenRouter's list says which models read pictures (its free ones too), so ask it.
         profile.visionModels = (await listModels(provider, key, 'vision', opts.fetchImpl, env).catch(() => [])).slice(0, 10);

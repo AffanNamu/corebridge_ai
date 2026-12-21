@@ -26,7 +26,7 @@ export const BEDROCK_REGIONS = [
 export interface SavedProviderKey {
   provider: KeyProvider;
   hint: string;
-  profile: { models?: string[]; visionModels?: string[]; checked?: boolean; region?: string };
+  profile: { models?: string[]; visionModels?: string[]; free?: string[]; checked?: boolean; region?: string };
   created_at: string;
   updated_at: string;
   last_used_at: string | null;
@@ -56,9 +56,12 @@ export async function setServerHint(uid: string, provider: KeyProvider, hint: st
   await setDoc(doc(firebase().db, 'users', uid), { apiKeys: fields, updatedAt: Date.now() }, { merge: true });
 }
 
-/** OpenRouter's free variants end in ":free": they cost nothing (an account without credit can use only these). */
-export function isFreeModel(id: string): boolean {
-  return id.endsWith(':free');
+/**
+ * A model the provider lists at no cost. Some mark it in the id (OpenRouter and Felo: ":free"; some Vercel models:
+ * "-free"); others only by a zero price, so the server names them in the saved key's profile (`free`).
+ */
+export function isFreeModel(id: string, named: readonly string[] = []): boolean {
+  return /(:|-)free$/i.test(id) || named.includes(id);
 }
 
 /** The model chosen for each provider, as the app keeps it (users/{uid}.apiKeys: models map, or <provider>Model). */

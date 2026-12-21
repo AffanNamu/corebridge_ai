@@ -3,7 +3,7 @@
 // surface) and ARO (vLLM) speak Chat Completions.
 
 import { shortError } from '../http.ts';
-import { openRouterMaxTokens, openRouterProblem } from './openrouter.ts';
+import { hubMaxTokens, hubProblemFromLabel } from './openrouter.ts';
 import { HUB_PROVIDERS } from './catalog.ts';
 import { callCost, type Endpoint, isHubProvider, isRetryableStatus, ProviderError } from './types.ts';
 
@@ -146,7 +146,7 @@ async function postJson(
   }
   const text = await response.text();
   if (!response.ok) {
-    const plain = label === 'openrouter API' ? openRouterProblem(response.status, text, (body as any)?.model) : null;
+    const plain = hubProblemFromLabel(label, response.status, text, (body as any)?.model);
     throw new ProviderError(
       plain ?? `${label} error (${response.status}): ${shortError(text)}`,
       response.status,
@@ -325,7 +325,7 @@ async function openAITurn(
       }
       : {}),
     ...(options.maxTokens ? { max_tokens: options.maxTokens } : {}),
-    ...(!options.maxTokens && endpoint.provider === 'openrouter' ? { max_tokens: openRouterMaxTokens(false) } : {}),
+    ...(!options.maxTokens && hubMaxTokens(endpoint.provider, false) ? { max_tokens: hubMaxTokens(endpoint.provider, false) } : {}),
     // DashScope rejects thinking on non-streaming calls.
     ...(endpoint.provider === 'qwen' ? { enable_thinking: false } : {}),
     ...(endpoint.extraBody ?? {}),

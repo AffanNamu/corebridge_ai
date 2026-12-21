@@ -11,8 +11,15 @@ export type Capability = 'chat' | 'vision';
 
 type Env = (name: string) => string | undefined;
 
-/** OpenRouter's free models kept besides the paid ones. */
+/** Free models kept besides the paid ones (any one-key provider). */
 export const FREE_KEEP = 40;
+
+/** What a key can use, best first, and which of those cost nothing. */
+export interface ModelList {
+  models: string[];
+  /** The listed models the provider marks free (a subset of models). */
+  free: string[];
+}
 
 export async function listModels(
   provider: ProviderId,
@@ -21,8 +28,18 @@ export async function listModels(
   fetchImpl: typeof fetch = fetch,
   env: Env = (name) => Deno.env.get(name),
 ): Promise<string[]> {
+  return (await listModelsWithFree(provider, apiKey, capability, fetchImpl, env)).models;
+}
+
+export async function listModelsWithFree(
+  provider: ProviderId,
+  apiKey: string | undefined,
+  capability: Capability = 'chat',
+  fetchImpl: typeof fetch = fetch,
+  env: Env = (name) => Deno.env.get(name),
+): Promise<ModelList> {
   // ARO's chat models; which ones a user may use is decided per request by their plan.
-  if (provider === 'aro') return ['auto', 'aro-1.5', 'aro-code', 'aro-research', 'aro-translate', 'aro-vision'];
+  if (provider === 'aro') return { models: ['auto', 'aro-1.5', 'aro-code', 'aro-research', 'aro-translate', 'aro-vision'], free: [] };
 
   const key = apiKey?.trim();
   if (!key) throw new ProviderError(`No API key provided for ${provider}.`, 400, false);
@@ -37,15 +54,20 @@ export async function listModels(
     const listed = chatModelsFrom(await getJson(fetchImpl, url, auth));
     const sees = (m: { id: string; image?: boolean }) => m.image ?? entry.vision.test(m.id);
     const pool = capability === 'vision' ? listed.filter(sees) : listed;
-    if (provider !== 'openrouter') return rankHub(pool, entry.keep);
-    // OpenRouter: the free models are kept as well as the best paid ones. An account that has never bought credit
-    // can only use free models, so they come first there (the first one becomes the key's model).
+    // Free models (free_listing.ts) are kept as well as the best paid ones, so a user without credit can pick one.
     const paid = rankHub(pool.filter((m) => !m.free), entry.keep);
     const free = rankHub(pool.filter((m) => m.free), FREE_KEEP);
-    const freeTier = await onFreeTier(fetchImpl, target.baseUrl, auth);
-    return freeTier ? [...free, ...paid] : [...paid, ...free];
+    if (!free.length) return { models: paid, free };
+    // An OpenRouter account that has never bought credit can only use free models, so they come first there (the
+    // first one becomes the key's model). Other providers don't say, so their paid models stay first.
+    const freeTier = provider === 'openrouter' ? await onFreeTier(fetchImpl, target.baseUrl, auth) : null;
+    return { models: freeTier ? [...free, ...paid] : [...paid, ...free], free };
   }
 
+  return { models: await otherModels(provider, key, capability, fetchImpl, env), free: [] };
+}
+
+async function otherModels(provider: ProviderId, key: string, capability: Capability, fetchImpl: typeof fetch, env: Env): Promise<string[]> {
   switch (provider) {
     case 'claude': {
       const data = await getJson(fetchImpl, 'https://api.anthropic.com/v1/models?limit=100', {
@@ -74,6 +96,7 @@ export async function listModels(
       return rankQwen(ids(data?.data), capability);
     }
   }
+  return [];
 }
 
 async function getJson(fetchImpl: typeof fetch, url: string, headers: Record<string, string>): Promise<any> {

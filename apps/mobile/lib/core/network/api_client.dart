@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:firebase_auth/firebase_auth.dart';
 import '../../domain/entities/ai_stream_event.dart';
 import '../../domain/entities/work_step.dart';
+import '../constants/free_models.dart';
 import '../utils/cancel_token.dart';
 
 class AiRouterClient {
@@ -192,6 +193,8 @@ class AiRouterClient {
 
       final decoded = jsonDecode(body) as Map<String, dynamic>;
       final models = (decoded['models'] as List?)?.cast<String>() ?? const <String>[];
+      // The ones the provider lists at no cost (its "Free" badge), when it marks them only by price.
+      freeModelIds.addAll((decoded['free'] as List?)?.whereType<String>() ?? const <String>[]);
       return models;
     } finally {
       client.close(force: true);
