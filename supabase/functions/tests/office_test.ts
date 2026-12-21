@@ -11,6 +11,8 @@ import { checkPackage } from '../_shared/office/check.ts';
 import { xmlProblem } from '../_shared/office/xml.ts';
 import { jobMaterial, proposeOffice, proposePlan, splitDocuments } from '../_shared/orchestrator.ts';
 import { builtinEntries } from '../_shared/registry/builtin.ts';
+import { coerce } from '../_shared/schema.ts';
+import { jsonInText } from '../aro-jobs/office_engine.ts';
 import { fileName, lookupQuery, PPTX_MIME, sheetXlsx, slidesPptx, XLSX_MIME } from '../aro-jobs/office_engine.ts';
 import type { WebDeps } from '../_shared/web.ts';
 import { LIVE_ENGINES } from '../aro-jobs/engines.ts';
@@ -161,8 +163,9 @@ Deno.test('open check: catches broken XML, missing parts and dangling links', ()
 
 // ------------------------------------------------------------------ engines
 
-/** A model that answers each call with the next tool call in `turns`. */
-function scripted(turns: { name: string; args: unknown }[]) {
+/** A model that answers each call with the next tool call in `turns` (or plain text, for a turn with `text`). */
+type Turn = { name: string; args: unknown } | { text: string };
+function scripted(turns: Turn[]) {
   const seen: any[] = [];
   const fetchImpl = (async (input: string | URL | Request, init?: RequestInit) => {
     const url = String(input);
@@ -170,6 +173,9 @@ function scripted(turns: { name: string; args: unknown }[]) {
     const body = JSON.parse(String(init?.body));
     seen.push(body);
     const t = turns[Math.min(seen.length - 1, turns.length - 1)]!;
+    if ('text' in t) {
+      return Response.json({ choices: [{ message: { role: 'assistant', content: t.text } }], usage: { prompt_tokens: 100, completion_tokens: 50 } });
+    }
     return Response.json({
       choices: [{ message: { role: 'assistant', content: null, tool_calls: [{ id: `c${seen.length}`, type: 'function', function: { name: t.name, arguments: JSON.stringify(t.args) } }] } }],
       usage: { prompt_tokens: 100, completion_tokens: 50 },
@@ -191,7 +197,7 @@ function memoryStorage() {
   return { storage, stored };
 }
 
-async function runEngine(engine: string, input: Record<string, unknown>, turns: { name: string; args: unknown }[], web: WebDeps = { env: () => undefined }) {
+async function runEngine(engine: string, input: Record<string, unknown>, turns: Turn[], web: WebDeps = { env: () => undefined }) {
   const db = await testDb();
   const model = scripted(turns);
   const { storage, stored } = memoryStorage();
@@ -517,3 +523,63 @@ Deno.test({ name: 'slides.pptx: a last Sources slide when the web was read; a no
   assertEquals(off.job.output.summary, "Cities: 2 slides, light look, every slide measured and fits. Web search wasn't reachable, so the facts come from your message only.");
   await off.db.pg.close();
 } });
+
+// Found in the live run of 2026-12-21: the model sent workbook cells as JSON numbers, the strict "every cell is text"
+// check refused the whole call three times, and the job failed with "The model did not describe the workbook".
+const budget = {
+  name: 'Budget', columns: [{ title: 'Month', format: 'text' }, { title: 'Income', format: 'money' }, { title: 'Costs', format: 'money' }, { title: 'Profit', format: 'money' }],
+  rows: [['Jan', 1200, 800.5, '=B2-C2'], ['Feb', '1,300', 900, '=B3-C3'], ['Total', null, null, '=SUM(D2:D3)']],
+};
+
+Deno.test({ name: 'sheet.xlsx: numbers sent as numbers (not text) are accepted the first time', ...pg, fn: async () => {
+  const { job, model } = await runEngine('sheet.xlsx', { brief: 'A small bakery budget' }, [
+    { name: 'submit_workbook', args: { title: 'Bakery budget', sheets: [budget] } },
+  ]);
+  assertEquals(job.state, 'completed');
+  assertEquals(model.seen.length, 1);
+  assertEquals(job.output.checks.formula_problems, []);
+} });
+
+Deno.test({ name: 'sheet.xlsx: an answer in text gets one reminder to call the tool; JSON written as text is used', ...pg, fn: async () => {
+  const reminded = await runEngine('sheet.xlsx', { brief: 'A small bakery budget' }, [
+    { text: 'Sure! Here is a plan for your workbook.' },
+    { name: 'submit_workbook', args: { title: 'Bakery budget', sheets: [budget] } },
+  ]);
+  assertEquals(reminded.job.state, 'completed');
+  assertEquals(reminded.model.seen.length, 2);
+  assertStringIncludes(reminded.model.seen[1].messages.at(-1).content, 'Call submit_workbook now');
+
+  const asText = await runEngine('sheet.xlsx', { brief: 'A small bakery budget' }, [
+    { text: 'Here it is:\n```json\n' + JSON.stringify({ name: 'submit_workbook', arguments: { title: 'Bakery budget', sheets: [budget] } }) + '\n```' },
+  ]);
+  assertEquals(asText.job.state, 'completed');
+  assertEquals(asText.model.seen.length, 1);
+} });
+
+Deno.test({ name: 'sheet.xlsx: a call with mistakes gets them back once; a model that never manages fails and says why', ...pg, fn: async () => {
+  const bad = { title: 'Bakery budget', sheets: [{ ...budget, columns: [{ title: 'Month', format: 'colour' }] }] };
+  const fixed = await runEngine('sheet.xlsx', { brief: 'A small bakery budget' }, [
+    { name: 'submit_workbook', args: bad },
+    { name: 'submit_workbook', args: { title: 'Bakery budget', sheets: [budget] } },
+  ]);
+  assertEquals(fixed.job.state, 'completed');
+  const back = fixed.model.seen[1].messages.at(-1);
+  assertEquals(back.role, 'tool');
+  assertStringIncludes(back.content, 'arguments.sheets[0].columns[0].format: must be one of');
+
+  const never = await runEngine('sheet.xlsx', { brief: 'A small bakery budget' }, [{ text: 'I cannot help with that.' }]);
+  assertEquals(never.job.state, 'failed');
+  assertEquals(never.job.error_message, 'The model did not describe the workbook (it answered without calling submit_workbook).');
+} });
+
+Deno.test('coerce: numbers become text where text is wanted, number-like text becomes numbers where numbers are wanted', () => {
+  const schema = { type: 'object', properties: { cells: { type: 'array', items: { type: 'string' } }, size: { type: 'number' }, on: { type: 'string' } } } as const;
+  assertEquals(coerce(schema, { cells: [1, 2.5, null, 'x', true], size: '1,200', on: false }), { cells: ['1', '2.5', '', 'x', 'true'], size: 1200, on: 'false' });
+  assertEquals(coerce(schema, { size: 'about ten' }), { size: 'about ten' });
+});
+
+Deno.test('jsonInText: finds JSON in a fence or bare, and unwraps arguments', () => {
+  assertEquals(jsonInText('Here:\n```json\n{"a":1}\n```'), { a: 1 });
+  assertEquals(jsonInText('ok {"name":"t","arguments":{"b":2}} done'), { b: 2 });
+  assertEquals(jsonInText('no json here'), undefined);
+});

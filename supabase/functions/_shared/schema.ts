@@ -68,3 +68,36 @@ export function validate(schema: JsonSchema, value: unknown, path = 'arguments')
   if (schema.enum && !schema.enum.includes(value)) errors.push(`${path}: must be one of ${schema.enum.map((e) => JSON.stringify(e)).join(', ')}`);
   return errors;
 }
+
+/**
+ * Mends the slips models make in tool arguments, guided by the schema, before validation: a number or true/false
+ * where text is wanted becomes that text, a null inside a list of texts becomes "", and text that is plainly a number
+ * ("1,250.5") where a number is wanted becomes the number. Nothing else changes; the result is a new value.
+ */
+export function coerce(schema: JsonSchema, value: unknown): unknown {
+  const type = schema.type;
+  if (type === 'object' && value && typeof value === 'object' && !Array.isArray(value)) {
+    const out: Record<string, unknown> = {};
+    for (const [key, v] of Object.entries(value as Record<string, unknown>)) {
+      const sub = schema.properties?.[key];
+      out[key] = sub ? coerce(sub, v) : v;
+    }
+    return out;
+  }
+  if (type === 'array' && Array.isArray(value)) {
+    const items = schema.items;
+    if (!items) return value;
+    return value.map((v) => (v === null && items.type === 'string' ? '' : coerce(items, v)));
+  }
+  if (type === 'string' && (typeof value === 'number' || typeof value === 'boolean')) {
+    return typeof value === 'number' && !Number.isFinite(value) ? value : String(value);
+  }
+  if ((type === 'number' || type === 'integer') && typeof value === 'string') {
+    const t = value.replace(/,/g, '').trim();
+    if (/^-?\d+(\.\d+)?$/.test(t)) {
+      const n = Number(t);
+      if (type === 'number' || Number.isInteger(n)) return n;
+    }
+  }
+  return value;
+}

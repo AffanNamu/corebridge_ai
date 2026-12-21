@@ -8,8 +8,8 @@
 // Web lookups (input.web): the job first searches the web and reads the top pages; the model gets them as numbered
 // sources, and ARO itself adds the list of sources to the file (a sheet or a last slide), so no link is made up.
 
-import { chatWithTools, type ToolDefinition } from '../_shared/llm/tool_chat.ts';
-import { type JsonSchema, validate } from '../_shared/schema.ts';
+import { type AgentMessage, chatWithTools, type ToolCall, type ToolDefinition } from '../_shared/llm/tool_chat.ts';
+import { coerce, type JsonSchema, validate } from '../_shared/schema.ts';
 import { CHART_LIMITS, CHART_TYPES, type ChartData, chartProblem } from '../_shared/office/chart.ts';
 import { checkPackage } from '../_shared/office/check.ts';
 import { SUPPORTED_FUNCTIONS } from '../_shared/office/formula.ts';
@@ -162,20 +162,73 @@ export function materialBlock(material: unknown): string {
     docs.map((d) => `--- ${String(d.name)} ---\n${String(d.text).trim()}`).join('\n\n');
 }
 
-/** One tool call from the model; null when it did not make a valid one. */
-async function ask(ctx: JobContext, system: string, user: string, tool: ToolDefinition, maxTokens: number): Promise<Record<string, any> | null> {
-  const started = Date.now();
-  const turn = await chatWithTools(ctx.endpoints[0]!, system, [{ role: 'user', text: user }], [tool], {
-    fetchImpl: ctx.fetchImpl,
-    maxTokens,
-    signal: AbortSignal.timeout(Math.max(5_000, Math.min(150_000, ctx.timeLeft() - 8_000))),
-  });
-  if (turn.usage) {
-    ctx.onUsage?.({ model: ctx.endpoints[0]!.model, servedBy: ctx.endpoints[0]!.servedBy, input: turn.usage.input, output: turn.usage.output, latencyMs: Date.now() - started });
+/** What an ask came back with: the tool's arguments, or why there are none (it goes into the job's message). */
+export type Asked = { args: Record<string, any>; why?: undefined } | { args: null; why: string };
+
+/** A JSON object the model wrote as text instead of calling the tool (fenced or bare; {"arguments": …} unwrapped). */
+export function jsonInText(text: string): Record<string, unknown> | undefined {
+  const fenced = /```(?:json)?\s*([\s\S]*?)```/.exec(text)?.[1];
+  const first = text.indexOf('{');
+  const bare = first >= 0 ? text.slice(first, text.lastIndexOf('}') + 1) : '';
+  for (const c of [fenced, bare]) {
+    if (!c?.trim().startsWith('{')) continue;
+    try {
+      const v = JSON.parse(c);
+      if (!v || typeof v !== 'object' || Array.isArray(v)) continue;
+      const inner = v.arguments ?? v.parameters;
+      return inner && typeof inner === 'object' && !Array.isArray(inner) ? inner : v;
+    } catch {
+      // not JSON; try the next form
+    }
   }
+  return undefined;
+}
+
+/** The tool's arguments from one turn: its call (or JSON written as text), mended by the schema, then checked. */
+export function argsFrom(turn: { text: string; toolCalls: ToolCall[] }, tool: ToolDefinition): { args?: Record<string, any>; errors?: string[]; call?: ToolCall } {
+  const schema = tool.parameters as unknown as JsonSchema;
   const call = turn.toolCalls.find((t) => t.name === tool.name);
-  if (!call || validate(tool.parameters as unknown as JsonSchema, call.args).length) return null;
-  return call.args;
+  const raw = call ? call.args : jsonInText(turn.text);
+  if (raw === undefined) return {};
+  const mended = coerce(schema, raw);
+  const errors = validate(schema, mended);
+  return errors.length ? { errors, call } : { args: mended as Record<string, any>, call };
+}
+
+/**
+ * Asks the model for one tool call. A turn without a usable call gets one more turn: the exact problems with its
+ * call, or a reminder to call the tool. Never more, so a job step stays within its time.
+ */
+async function ask(ctx: JobContext, system: string, user: string, tool: ToolDefinition, maxTokens: number): Promise<Asked> {
+  const transcript: AgentMessage[] = [{ role: 'user', text: user }];
+  let why = 'it gave no answer';
+  for (let round = 0; round < 2; round++) {
+    if (round > 0 && ctx.timeLeft() < 30_000) break;
+    const started = Date.now();
+    const turn = await chatWithTools(ctx.endpoints[0]!, system, transcript, [tool], {
+      fetchImpl: ctx.fetchImpl,
+      maxTokens,
+      signal: AbortSignal.timeout(Math.max(5_000, Math.min(150_000, ctx.timeLeft() - 8_000))),
+    });
+    if (turn.usage) {
+      ctx.onUsage?.({ model: ctx.endpoints[0]!.model, servedBy: ctx.endpoints[0]!.servedBy, input: turn.usage.input, output: turn.usage.output, latencyMs: Date.now() - started });
+    }
+    const got = argsFrom(turn, tool);
+    if (got.args) return { args: got.args };
+    const said: AgentMessage = { role: 'assistant', text: turn.text, toolCalls: got.call ? [got.call] : [], raw: turn.raw, rawKind: turn.rawKind };
+    if (got.errors) {
+      why = `its ${tool.name} call had ${got.errors.length === 1 ? 'a problem' : `${got.errors.length} problems`}: ${got.errors.slice(0, 3).join('; ')}`;
+      const fix = `Not accepted. Fix these and call ${tool.name} again with everything:\n${got.errors.slice(0, 20).join('\n')}`;
+      transcript.push(said, got.call
+        ? { role: 'tool', results: [{ id: got.call.id, name: tool.name, content: fix, isError: true, invalid: true }] }
+        : { role: 'user', text: fix });
+    } else {
+      const cut = !!turn.usage && turn.usage.output >= maxTokens * 0.98;
+      why = cut ? `its answer reached the length limit before it called ${tool.name}` : `it answered without calling ${tool.name}`;
+      transcript.push(said, { role: 'user', text: `Call ${tool.name} now with everything. Do not answer in text.` });
+    }
+  }
+  return { args: null, why };
 }
 
 async function save(ctx: JobContext, job: JobInput, title: string, ext: 'xlsx' | 'pptx', bytes: Uint8Array): Promise<{ path: string; sha: string }> {
@@ -345,8 +398,8 @@ export const sheetXlsx: JobEngine = {
     }
     const web = job.stepState?.web as WebLookup | undefined;
     if (job.step === 'write') {
-      const args = await ask(ctx, WORKBOOK_SYSTEM, `Brief:\n${brief}${sourcesBlock(job.sources)}${materialBlock(job.input.material)}${webBlock(web)}`, WORKBOOK_TOOL, 8_000);
-      if (!args) return { kind: 'retry', message: 'The model did not describe the workbook.' };
+      const { args, why } = await ask(ctx, WORKBOOK_SYSTEM, `Brief:\n${brief}${sourcesBlock(job.sources)}${materialBlock(job.input.material)}${webBlock(web)}`, WORKBOOK_TOOL, 8_000);
+      if (!args) return { kind: 'retry', message: `The model did not describe the workbook (${why}).` };
       spec = normalizeWorkbook(args);
       chartNotes = pruneCharts(spec);
       addSourcesSheet(spec, web);
@@ -365,7 +418,7 @@ export const sheetXlsx: JobEngine = {
       const problems = job.stepState.problems as FormulaProblem[];
       const user = `Brief:\n${brief}\n\nThe workbook you wrote (JSON):\n${clip(JSON.stringify(spec), 60_000)}\n\n` +
         `These formulas give an error. Submit the whole workbook again with each one fixed (keep everything else the same):\n${formulaList(problems)}`;
-      const args = await ask(ctx, WORKBOOK_SYSTEM, user, WORKBOOK_TOOL, 8_000).catch(() => null);
+      const { args } = await ask(ctx, WORKBOOK_SYSTEM, user, WORKBOOK_TOOL, 8_000).catch((): Asked => ({ args: null, why: '' }));
       const fixed = args ? normalizeWorkbook(args) : null;
       const fixedNotes = fixed ? pruneCharts(fixed) : [];
       if (fixed) addSourcesSheet(fixed, web);
@@ -607,8 +660,8 @@ export const slidesPptx: JobEngine = {
     }
     const web = job.stepState?.web as WebLookup | undefined;
     if (job.step === 'write') {
-      const args = await ask(ctx, DECK_SYSTEM, `Brief:\n${brief}${sourcesBlock(job.sources)}${materialBlock(job.input.material)}${webBlock(web)}`, DECK_TOOL, 6_000);
-      if (!args) return { kind: 'retry', message: 'The model did not describe the deck.' };
+      const { args, why } = await ask(ctx, DECK_SYSTEM, `Brief:\n${brief}${sourcesBlock(job.sources)}${materialBlock(job.input.material)}${webBlock(web)}`, DECK_TOOL, 6_000);
+      if (!args) return { kind: 'retry', message: `The model did not describe the deck (${why}).` };
       spec = normalizeDeck(args, look);
       chartNotes = chartsToTables(spec);
       addSourcesSlide(spec, web);
@@ -627,7 +680,7 @@ export const slidesPptx: JobEngine = {
       const problems = job.stepState.problems as SlideProblem[];
       const user = `Brief:\n${brief}\n\nThe deck you wrote (JSON):\n${clip(JSON.stringify(spec), 60_000)}\n\n` +
         `Some text does not fit. Submit the whole deck again with these fixed (shorten the text, or split a slide into two; keep the rest):\n${slideList(problems)}`;
-      const args = await ask(ctx, DECK_SYSTEM, user, DECK_TOOL, 6_000).catch(() => null);
+      const { args } = await ask(ctx, DECK_SYSTEM, user, DECK_TOOL, 6_000).catch((): Asked => ({ args: null, why: '' }));
       const fixed = args ? normalizeDeck(args, look) : null;
       const fixedNotes = fixed ? chartsToTables(fixed) : [];
       if (fixed) addSourcesSlide(fixed, web);
