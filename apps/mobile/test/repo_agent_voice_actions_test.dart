@@ -132,6 +132,8 @@ class _Agent extends AgentClient {
     Map<String, dynamic>? state,
     String? sessionId,
     bool resend = false,
+    String? carried,
+    String? carriedFrom,
     Map<String, dynamic>? confirm,
     Map<String, dynamic>? answer,
     bool? spec,

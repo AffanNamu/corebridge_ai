@@ -49,6 +49,7 @@ import { loadMcp } from '../_shared/connect/mcp_store.ts';
 import type { Resolver } from '../_shared/connect/net.ts';
 import { type StorageApi, storageFromEnv } from '../_shared/storage.ts';
 import { compactTranscript, isSessionId } from '../aro-agent/state.ts';
+import { openRepoEvent, openRepoResponse, repoToOpen, type userRepos } from '../_shared/repo_open.ts';
 import {
   CLOUD_ANIMATION_TOOL,
   CLOUD_BLENDER_RESULT_TOOL,
@@ -82,6 +83,8 @@ export interface StudioDeps {
   resolveDns?: Resolver;
   /** Ask for the current ARO AI terms (18 and older) before any use. The entry point turns it on; tests leave it off. */
   requireTerms?: boolean;
+  /** The user's repositories, for "open <repository>" (default: listed from their code-host connections). */
+  listRepos?: typeof userRepos;
 }
 
 const MAX_STEPS_PER_REQUEST = 25;
@@ -662,6 +665,11 @@ export async function handleRequest(req: Request, deps: StudioDeps): Promise<Res
   if (deps.requireTerms && db) {
     const needed = await serviceTermsNeeded(db, user.uid);
     if (needed) return jsonResponse(needed, 403);
+  }
+  // "Open corebridge ai and fix the login": the app opens that repository's code chat and sends the rest there.
+  if (message && db && !confirm && !state.run) {
+    const ask = await repoToOpen(db, env, user.uid, message, null, deps.fetchImpl, deps.listRepos);
+    if (ask) return openRepoResponse(openRepoEvent(ask));
   }
   let limits: GateResult;
   try {

@@ -50,6 +50,10 @@ class AiStreamEvent {
   /// ({catalog, label, auth}); the chat offers a Connect button.
   final List<Map<String, dynamic>> connect;
 
+  /// For [AiStreamEventType.meta]: the user asked to open one of their repositories ("open corebridge ai and fix
+  /// the login"); the chat offers to open it in ARO Code (the server's `open_repo` event).
+  final Map<String, dynamic>? openRepo;
+
   const AiStreamEvent({
     required this.type,
     this.text = '',
@@ -61,5 +65,6 @@ class AiStreamEvent {
     this.remaining,
     this.step,
     this.connect = const [],
+    this.openRepo,
   });
 }

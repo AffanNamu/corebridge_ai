@@ -18,13 +18,14 @@ import { RequireAuth, useAuth } from '@/lib/auth';
 import { DOCUMENT_ACCEPT, documentBlock, MAX_CHAT_DOCUMENT_CHARS, readAttachment, type TextAttachment } from '@/lib/attachments';
 import { DocumentChip, ReadingChip, UserBubble } from '@/components/DocumentCards';
 import { firebase } from '@/lib/firebase';
+import { carriedConversation, eventRepos, handOff, type OpenRepoEvent } from '@/lib/open_repo';
 import { parseSteps, settleSteps, stepDuration, THINK_STEP_MIN_MS, upsertStep, type WorkStep } from '@/lib/steps';
 import { CorrectDialog, DiscussDialog, DiscussionBar, SuggestionCards, VersionsDialog } from '@/components/Discuss';
 import {
   accept, type Approach, approachInfo, type Discussion, fromMap, reject, restore, startDiscussion, stripSuggestions, toMap, toRequest,
   withApproach, withNote,
 } from '@/lib/discuss';
-import { Globe, Link2, MessagesSquare, Paperclip, SendHorizontal, ShieldCheck, Sparkles, Zap } from 'lucide-react';
+import { FolderGit2, Globe, Link2, MessagesSquare, Paperclip, SendHorizontal, ShieldCheck, Sparkles, Zap } from 'lucide-react';
 
 // Same Firestore layout as the app: conversations/{id} and conversations/{id}/items/{id}.
 interface Conversation { id: string; title: string; updatedAt: number }
@@ -42,6 +43,8 @@ function Chat() {
   const [status, setStatus] = useState<string | null>(null);
   /** Services the last message named that aren't connected, and the one being connected. */
   const [hints, setHints] = useState<ConnectHint[]>([]);
+  // "Open corebridge ai and …": ARO offers to open that repository in ARO Code, carrying this conversation.
+  const [openRepo, setOpenRepo] = useState<OpenRepoEvent | null>(null);
   const [connecting, setConnecting] = useState<string | null>(null);
   const [web, setWeb] = useState(false);
   const [verify, setVerify] = useState(false);
@@ -110,6 +113,7 @@ function Chat() {
     setSending(true);
     setStatus(null);
     setHints([]);
+    setOpenRepo(null);
     const db = firebase().db;
     const now = Date.now();
     // On screen at once, with ARO's answer starting under it; saving happens behind.
@@ -147,7 +151,7 @@ function Chat() {
           waitingSince = Date.now();
           setLive((l) => (l ? { ...l, steps } : l));
         } else if (ev.type === 'status') setStatus(ev.text);
-        else { model = ev.model; servedBy = ev.servedBy; if (ev.notice) setStatus(ev.notice); if (ev.connect?.length) setHints(ev.connect); }
+        else { model = ev.model; servedBy = ev.servedBy; if (ev.notice) setStatus(ev.notice); if (ev.connect?.length) setHints(ev.connect); if (ev.openRepo) setOpenRepo(ev.openRepo); }
       }
       if (answer) {
         const saved = settleSteps(steps);
@@ -308,6 +312,19 @@ function Chat() {
                 {hints.map((h) => (
                   <button key={h.catalog} className="btn-primary inline-flex items-center gap-2 text-sm" onClick={() => setConnecting(h.catalog)}>
                     <Link2 size={16} aria-hidden />Connect {h.label}
+                  </button>
+                ))}
+              </div>
+            )}
+            {openRepo && !sending && (
+              <div className="ml-8 flex flex-wrap gap-2">
+                {eventRepos(openRepo).map((r) => (
+                  <button key={`${r.provider ?? 'github'}:${r.owner}/${r.name}`} className="btn-primary inline-flex items-center gap-2 text-sm"
+                    onClick={() => router.push(handOff({
+                      repo: r, task: openRepo.task ?? '', carriedFrom: 'chat',
+                      carried: carriedConversation(messages.filter((m) => !m.error).slice(-8).map((m) => ({ who: m.role === 'user' ? 'User' as const : 'ARO' as const, text: m.content }))),
+                    }))}>
+                    <FolderGit2 size={16} aria-hidden />Open {r.owner}/{r.name} in ARO Code
                   </button>
                 ))}
               </div>

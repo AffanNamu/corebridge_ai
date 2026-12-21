@@ -47,6 +47,7 @@ import type { SourceProvider } from '../_shared/integrations/source/provider.ts'
 import { type Capability, type CapabilityReport, capabilityNotes, mayTry } from '../_shared/integrations/types.ts';
 import { PROVIDERS, providerInfo } from '../_shared/integrations/registry.ts';
 import { unifiedDiff } from '../_shared/diff.ts';
+import { openRepoEvent, openRepoResponse, repoToOpen, type userRepos, withCarried } from '../_shared/repo_open.ts';
 import { CORS_HEADERS, errorResponse, jsonResponse, keepAlive, SSE_DONE, SSE_HEADERS, sseFrame } from '../_shared/http.ts';
 import { serviceTermsNeeded } from '../_shared/terms.ts';
 import { resolveEndpoints } from '../_shared/llm/providers.ts';
@@ -92,6 +93,8 @@ import { ARO_OFFLINE_MESSAGE, pauseService, withoutUnfundedRunpod } from '../_sh
 
 export interface AgentDeps {
   verify: (req: Request) => Promise<VerifiedUser | null>;
+  /** The user's repositories, for "open <repository>" (default: listed from their code-host connections). */
+  listRepos?: typeof userRepos;
   /** Where browser-check screenshots are stored (default: Supabase Storage from env; null: not stored). */
   storage?: StorageApi | null;
   env?: (name: string) => string | undefined;
@@ -313,6 +316,16 @@ export async function handleRequest(req: Request, deps: AgentDeps): Promise<Resp
     if (needed) return jsonResponse(needed, 403);
   }
 
+  // "Open bakery-site and fix the menu" in another repository's chat: the app opens that repository's chat and sends
+  // the rest there (docs/OPEN_FROM_CHAT.md). Not while ARO waits for an approval or an answer, and not in GitHub mode.
+  if (message && db && !body.ci && !body.confirm && !body.answer && !body.state?.run && !deps.wrapSource) {
+    const ask = await repoToOpen(db, env, user.uid, message, { owner, name }, deps.fetchImpl, deps.listRepos);
+    if (ask) {
+      const pending = body.state?.pending && typeof body.state.pending === 'object' ? Object.keys(body.state.pending).length : 0;
+      return openRepoResponse(openRepoEvent(ask, { owner, name, pending }));
+    }
+  }
+
   let limits: GateResult;
   try {
     limits = await gate(db, user.uid, body.provider === 'aro', isAdmin(user.uid, env));
@@ -492,6 +505,8 @@ export async function handleRequest(req: Request, deps: AgentDeps): Promise<Resp
       return errorResponse(hint, status === 401 || status === 404 ? status : 502);
     }
     state ??= createState(owner, name, baseBranch, pushMode, message);
+    // Opened from another chat: what was said there comes along with the first message.
+    if (!ci) message = withCarried(message, body.carried, body.carriedFrom, `${owner}/${name}`);
     // A caller-chosen session id (a background build uses its job id): a run cut off before its first state reached
     // the caller is recovered from the server checkpoint instead of starting again.
     if (isSessionId(body.sessionId)) state.sessionId = body.sessionId;

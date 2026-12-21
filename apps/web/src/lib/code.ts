@@ -331,6 +331,8 @@ export async function* runCode(opts: {
   /** The message is the one a dropped run was cut off on, sent again by Continue: the server ignores it when it
    *  recovers a newer checkpoint (which already has it). */
   resend?: boolean;
+  /** The conversation from the chat this repository was opened from (sent with the first message only). */
+  carried?: string; carriedFrom?: string;
 }): AsyncGenerator<AgentEvent> {
   const user = firebase().auth.currentUser;
   if (!user) throw new Error('Sign in first.');
@@ -350,6 +352,7 @@ export async function* runCode(opts: {
     ...(opts.autoPackages ? { autoPackages: true } : {}),
     ...(!opts.state && opts.sessionId ? { sessionId: opts.sessionId } : {}),
     ...(opts.resend ? { resend: true } : {}),
+    ...(!opts.state && opts.carried?.trim() ? { carried: opts.carried, ...(opts.carriedFrom ? { carriedFrom: opts.carriedFrom } : {}) } : {}),
   };
   if (opts.repo) Object.assign(body, { connectionId: opts.github, repo: { owner: opts.repo.owner, name: opts.repo.name }, baseBranch: opts.repo.defaultBranch, pushMode: 'branch' });
   const res = await fetch(`${functionsUrl()}/${opts.repo ? 'aro-agent' : 'aro-studio'}`, {

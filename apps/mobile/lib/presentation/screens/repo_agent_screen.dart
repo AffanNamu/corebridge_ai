@@ -42,7 +42,10 @@ class RepoAgentScreen extends ConsumerStatefulWidget {
   /// The repository was just created in ARO: the first message is a project to build from scratch.
   final bool newProject;
 
-  const RepoAgentScreen({super.key, required this.repo, this.initialSession, this.newProject = false});
+  /// Opened by name from another chat: sends its task here, with that chat's conversation.
+  final OpenRepoRequest? opening;
+
+  const RepoAgentScreen({super.key, required this.repo, this.initialSession, this.newProject = false, this.opening});
 
   /// Opens [session] from History: the repo is rebuilt from what the session saved.
   factory RepoAgentScreen.forSession(AgentSession session, {Key? key}) => RepoAgentScreen(
@@ -106,7 +109,30 @@ class _RepoAgentScreenState extends ConsumerState<RepoAgentScreen> {
     _loadAutoPackages();
     final initial = widget.initialSession;
     if (initial != null) WidgetsBinding.instance.addPostFrameCallback((_) => mounted ? _openSession(initial) : null);
+    final opening = widget.opening;
+    if (opening != null) {
+      _carried = opening.carried;
+      _carriedFrom = opening.carriedFrom;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        final from = opening.carriedFrom;
+        setState(() => _timeline.add(AgentTimelineItem(
+              kind: 'status',
+              text: 'Opened ${widget.repo.fullName}${from != null ? ' from $from' : ''}.'
+                  '${opening.task.isEmpty ? ' What should ARO do here?' : ''}',
+              at: DateTime.now(),
+            )));
+        if (opening.task.isNotEmpty) _run(message: opening.task);
+      });
+    }
   }
+
+  // Opened by name from another chat: that chat's conversation, sent with the first message here.
+  String? _carried;
+  String? _carriedFrom;
+
+  /// The repository the last run asked to open ("open bakery-site and …"): opened when the run ends.
+  Map<String, dynamic>? _openRepo;
 
   @override
   void dispose() {
@@ -427,6 +453,8 @@ class _RepoAgentScreenState extends ConsumerState<RepoAgentScreen> {
             state: stateJson == null ? null : jsonDecode(stateJson) as Map<String, dynamic>,
             sessionId: stateJson == null ? _firstRunId : null,
             resend: resend,
+            carried: stateJson == null ? _carried : null,
+            carriedFrom: stateJson == null ? _carriedFrom : null,
             cancelToken: cancelToken,
           );
 
@@ -543,6 +571,9 @@ class _RepoAgentScreenState extends ConsumerState<RepoAgentScreen> {
               } else {
                 _liveStatus = 'Running $label… ${event.data['summary'] ?? ''}'.trim();
               }
+            case 'open_repo':
+              _openRepo = event.data;
+              _timeline.add(AgentTimelineItem(kind: 'status', text: event.text, at: at));
             case 'question':
               final q = PendingQuestion.fromMap(event.data);
               _question = q;
@@ -558,6 +589,7 @@ class _RepoAgentScreenState extends ConsumerState<RepoAgentScreen> {
               final state = event.data['state'] as Map<String, dynamic>?;
               if (state != null) {
                 gotState = true;
+                _carried = null;
                 stateJson = jsonEncode(state);
                 workBranch = state['workBranch'] as String?;
                 commitCount = (state['commits'] as List?)?.length ?? commitCount;
@@ -617,8 +649,10 @@ class _RepoAgentScreenState extends ConsumerState<RepoAgentScreen> {
         timeline: List.of(_timeline),
         updatedAt: DateTime.now(),
       );
+      // A new chat whose only message opened another repository isn't kept in history.
+      final openOnly = _openRepo != null && session.id.isEmpty && stateJson == null;
       try {
-        session = await ref.read(agentSessionRepositoryProvider).save(session);
+        if (!openOnly) session = await ref.read(agentSessionRepositoryProvider).save(session);
       } catch (e) {
         // Keep the session in memory so the user can continue, but say it isn't in history.
         if (mounted) _showError(saveFailureMessage(e));
@@ -640,8 +674,14 @@ class _RepoAgentScreenState extends ConsumerState<RepoAgentScreen> {
           _cancelToken = null;
           _runStarted = null;
         });
-        // Messages queued while ARO was working go next, in order.
-        if (!cancelToken.isCancelled && _queue.isNotEmpty) {
+        final open = _openRepo;
+        _openRepo = null;
+        if (open != null) {
+          // The user asked for another repository: its chat opens with this conversation.
+          unawaited(openRepoFromChat(context, open,
+              carried: carriedConversation(_timeline.where((t) => t.kind != 'status').toList()), carriedFrom: widget.repo.fullName));
+        } else if (!cancelToken.isCancelled && _queue.isNotEmpty) {
+          // Messages queued while ARO was working go next, in order.
           final next = _queue.removeAt(0);
           unawaited(_run(outgoing: next));
         }

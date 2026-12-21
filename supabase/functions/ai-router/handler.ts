@@ -84,6 +84,7 @@ import { CHAT_MODES, parseChatMode } from '../_shared/chat_modes.ts';
 import { discussionBlock, factCheckLines, parseDiscussion, parseSuggestions } from '../_shared/discuss.ts';
 import { listToolConnections, loadMcp, reportLine } from '../_shared/connect/mcp_store.ts';
 import type { Resolver } from '../_shared/connect/net.ts';
+import { asksToOpen, openRepoEvent, repoToOpen, type userRepos } from '../_shared/repo_open.ts';
 import { CHAT_READ_NOTE, connectHint, draftsOnlyNote, gatherReads, mailHint, mentionedServers, notConnected, readsBlock, STUDIO_LIMITS } from '../_shared/connect/read_tools.ts';
 import type { CatalogEntry } from '../_shared/connect/catalog.ts';
 import type { Connection } from '../_shared/integrations/connections.ts';
@@ -100,6 +101,8 @@ import { keyForRequest } from '../_shared/provider_keys.ts';
 import { type ChatMessage, type ContentPart, type Endpoint, isProviderId, PROVIDER_LIST_TEXT, ProviderError, textOf } from '../_shared/llm/types.ts';
 
 export interface RouterDeps {
+  /** The user's repositories, for "open <repository>" (default: listed from their code-host connections). */
+  listRepos?: typeof userRepos;
   verify: (req: Request) => Promise<VerifiedUser | null>;
   env?: (name: string) => string | undefined;
   fetchImpl?: typeof fetch;
@@ -513,11 +516,15 @@ export async function handleRequest(req: Request, deps: RouterDeps): Promise<Res
   const connsRead = db && lastUserText.trim()
     ? listToolConnections(db, user.uid).catch(() => [] as Connection[])
     : Promise.resolve(null);
+  // "Open corebridge ai and fix the login": code work happens in ARO Code, so chat offers to open the repository there.
+  const openRead = db && asksToOpen(lastUserText)
+    ? repoToOpen(db, env, user.uid, lastUserText, null, deps.fetchImpl, deps.listRepos).catch(() => null)
+    : Promise.resolve(null);
   const memoryRead = db
     ? db.rpc<{ enabled: boolean; memories: string[] }>('aro_memory_context', { p_user: user.uid, p_terms: searchTerms(lastUserText), p_limit: 8 })
       .catch(() => null)
     : Promise.resolve(null);
-  const [kbDone, connsDone, memoryDone] = await Promise.all([kbRead, connsRead, memoryRead]);
+  const [kbDone, connsDone, memoryDone, openAsk] = await Promise.all([kbRead, connsRead, memoryRead, openRead]);
   kb = kbDone.r;
   const kbMs = kbDone.ms;
 
@@ -777,6 +784,17 @@ export async function handleRequest(req: Request, deps: RouterDeps): Promise<Res
           const names = toolServers.map((c) => c.login).join(', ');
           controller.enqueue(sseFrame({ status: `Reading from ${names}…` }));
           finalMessages = withSystemBlock(finalMessages, await readConnectedTools(db!, env, user.uid, toolServers, lastUserText, endpoints, deps, steps, metaExtra));
+        }
+        if (openAsk) {
+          const ev = openRepoEvent(openAsk);
+          metaExtra.openRepo = ev;
+          steps.record('connect', openAsk.kind === 'open' ? `Found ${openAsk.repo.owner}/${openAsk.repo.name}` : `Found ${openAsk.repos.length} repositories called ${openAsk.name}`);
+          finalMessages = withSystemBlock(finalMessages, openAsk.kind === 'open'
+            ? `The user asked to open their repository ${openAsk.repo.owner}/${openAsk.repo.name}. Code work happens in ARO Code, and the app ` +
+              `shows an "Open in ARO Code" button under your answer that takes the request there. In one or two sentences, say so. ` +
+              "Don't claim you opened, read or changed anything in it."
+            : `The user asked to open "${openAsk.name}", and more than one of their repositories has that name ` +
+              `(${openAsk.repos.map((r) => `${r.owner}/${r.name}`).join(', ')}). The app shows a button for each; ask which one in one sentence.`);
         }
         if (mailNote) {
           steps.record('connect', 'Your mailbox isn\'t connected');

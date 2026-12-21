@@ -17,6 +17,7 @@ import { EnvironmentStep, environmentStep } from './EnvironmentStep';
 import { ServicesButton } from './ServiceConnections';
 import { ToolsButton } from './ToolServers';
 import { BackgroundBuilds } from './BackgroundBuilds';
+import { carriedConversation, eventRepos, type OpenRepoEvent, type OpenRequest, takeHandOff } from '@/lib/open_repo';
 import { AgentPlanCard, type Plan, planFrom } from './AgentPlanCard';
 import { composeOutgoing, DOCUMENT_ACCEPT, type ImageAttachment, isLongPaste, lineCount, MAX_IMAGES, MAX_MESSAGE_CHARS, PASTED, readAttachment, type TextAttachment } from '@/lib/attachments';
 
@@ -49,11 +50,15 @@ const toolName = (n: unknown) => String(n ?? 'tool').replace(/^mcp_/, '').replac
 
 /** One code chat: ARO works in the chosen GitHub, GitLab or Bitbucket repository (or with your tools when there is none). The repository is
  *  picked at the top, like the model. Saved with the app's tasks, so it continues on either. */
-export function CodeChat({ sessionId, repo, onRepoChange, onSaved }: {
+export function CodeChat({ sessionId, repo, onRepoChange, onSaved, opened, onOpenRepo }: {
   sessionId: string | null;
   repo: Repo | null;
   onRepoChange: (repo: Repo | null) => void;
   onSaved: (id: string) => void;
+  /** Opened from another chat ("open corebridge ai and …"): picks up the handed-off task and conversation. */
+  opened?: boolean;
+  /** ARO was asked to open another repository: open its chat, carrying this conversation. */
+  onOpenRepo?: (req: OpenRequest) => void;
 }) {
   const { user } = useAuth();
   const [session, setSession] = useState<Session | null>(null);
@@ -89,7 +94,14 @@ export function CodeChat({ sessionId, repo, onRepoChange, onSaved }: {
   const resendWith = useRef<{ message: string; images?: { mimeType: string; data: string }[] } | null>(null);
   const resendOnContinue = useRef(false);
   const bottom = useRef<HTMLDivElement>(null);
-  const activeRepo = session ? session.repo : repo;
+  // Opened from another chat: its repository (with its host and connection), task and conversation.
+  const [opening, setOpening] = useState<OpenRequest | null>(null);
+  const openingTaken = useRef(false);
+  // The earlier conversation, sent with the first message only (cleared once the server keeps a state).
+  const carried = useRef<{ text: string; from?: string } | null>(null);
+  // The name fitted more than one repository: ARO asks which one.
+  const [choices, setChoices] = useState<(OpenRequest & { repos: Repo[] }) | null>(null);
+  const activeRepo = session ? session.repo : opening?.repo ?? repo;
 
   useEffect(() => {
     if (!sessionId) { setSession(null); setSteps([]); setApproval(null); setQuestion(null); setPlan(null); return; }
@@ -111,6 +123,8 @@ export function CodeChat({ sessionId, repo, onRepoChange, onSaved }: {
 
   const run = useCallback(async (opts: {
     message?: string; continueRun?: boolean; confirm?: Record<string, unknown>; answer?: Record<string, unknown>; note?: string;
+    /** A line shown before the user's message (e.g. "Opened acme/app from Workspace."). */
+    lead?: Step;
     /** What the user typed (their bubble) and what was attached, when the message carries files or pictures. */
     typed?: string; summary?: string; images?: { mimeType: string; data: string }[];
   }) => {
@@ -120,6 +134,7 @@ export function CodeChat({ sessionId, repo, onRepoChange, onSaved }: {
     const now = Date.now();
     const timeline = [...steps];
     const push = (step: Step) => { timeline.push(step); setSteps([...timeline]); };
+    if (opts.lead) push(opts.lead);
     if (opts.message) push({ kind: 'user', text: opts.typed || opts.summary || opts.message, ...(opts.summary ? { detail: opts.summary } : {}), ok: true, at: now });
     if (opts.note) push({ kind: 'user', text: opts.note, ok: true, at: now });
     setRunning(true);
@@ -145,6 +160,8 @@ export function CodeChat({ sessionId, repo, onRepoChange, onSaved }: {
     const itemsBefore = timeline.length;
     setApproval(null);
     setQuestion(null);
+    setChoices(null);
+    let openEvent = null as OpenRepoEvent | null; // set in handle()
     const tools = new Map<string, number>();
     let status = 'idle';
     let stateJson = s.stateJson;
@@ -161,6 +178,7 @@ export function CodeChat({ sessionId, repo, onRepoChange, onSaved }: {
         uid: user.uid, repo: s.repo, github, message: resend ? resendWith.current?.message : opts.message, continueRun: opts.continueRun, confirm: opts.confirm, answer: opts.answer,
         state: stateJson ? JSON.parse(stateJson) : undefined, signal: ctl.signal, images: resend ? resendWith.current?.images : opts.images, autoPackages,
         sessionId: stateJson ? undefined : taskId.current ?? undefined, resend,
+        ...(!stateJson && carried.current ? { carried: carried.current.text, carriedFrom: carried.current.from } : {}),
       })) {
         handle(e);
       }
@@ -179,15 +197,26 @@ export function CodeChat({ sessionId, repo, onRepoChange, onSaved }: {
         push({ kind: 'error', text: "ARO didn't answer this time, and nothing was changed. Send it again, or try later.", ok: false, at: Date.now() });
       }
       s = { ...s, status, stateJson, timeline, updatedAt: Date.now() };
-      try {
-        const id = await saveSession(user.uid, s);
-        s = { ...s, id };
-        if (!session?.id) onSaved(id);
-      } catch { /* the server keeps its own checkpoint; shown next time */ }
+      // A new chat that only asked to open another repository isn't kept: the work goes on in that one.
+      const openOnly = !!openEvent && !gotState && !session?.id;
+      if (!openOnly) {
+        try {
+          const id = await saveSession(user.uid, s);
+          s = { ...s, id };
+          if (!session?.id) onSaved(id);
+        } catch { /* the server keeps its own checkpoint; shown next time */ }
+      }
       setSession(s);
       setRunning(false);
       setLive(null);
       abort.current = null;
+      if (openEvent) {
+        const repos = eventRepos(openEvent);
+        const said = timeline.filter((t) => t.kind === 'user' || t.kind === 'text').map((t) => ({ who: t.kind === 'user' ? 'User' as const : 'ARO' as const, text: t.text }));
+        const req = { task: openEvent.task ?? '', carried: carriedConversation(said.slice(0, -1)), carriedFrom: activeRepo ? `${activeRepo.owner}/${activeRepo.name}` : 'Workspace' };
+        if (repos.length === 1 && repos[0]) onOpenRepo?.({ ...req, repo: repos[0] });
+        else if (repos.length > 1) setChoices({ ...req, repo: repos[0]!, repos });
+      }
     }
 
     function handle(e: AgentEvent) {
@@ -253,10 +282,12 @@ export function CodeChat({ sessionId, repo, onRepoChange, onSaved }: {
           break;
         }
         case 'error': status = 'error'; push({ kind: 'error', text: eventText(e), ok: false, at }); break;
+        case 'open_repo': openEvent = e as OpenRepoEvent; push({ kind: 'text', text: eventText(e), ok: true, at }); break;
         case 'state': {
           const st = e.state as Record<string, unknown> | undefined;
           if (st) {
             gotState = true;
+            carried.current = null;
             stateJson = JSON.stringify(st);
             const p = planFrom(st.plan);
             if (p) setPlan(p);
@@ -271,7 +302,29 @@ export function CodeChat({ sessionId, repo, onRepoChange, onSaved }: {
         }
       }
     }
-  }, [user, running, activeRepo, session, steps, onSaved]);
+  }, [user, running, activeRepo, session, steps, onSaved, onOpenRepo]);
+
+  // Opened from another chat: take the handed-off request once, then (with its repository active) start its task.
+  useEffect(() => {
+    if (!opened || !repo || sessionId || openingTaken.current) return;
+    openingTaken.current = true;
+    const req = takeHandOff(repo.owner, repo.name);
+    if (!req) return;
+    if (req.carried?.trim()) carried.current = { text: req.carried, ...(req.carriedFrom ? { from: req.carriedFrom } : {}) };
+    setOpening(req);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  const openingStarted = useRef(false);
+  useEffect(() => {
+    if (!opening || openingStarted.current || !user) return;
+    openingStarted.current = true;
+    const from = opening.carriedFrom ? ` from ${opening.carriedFrom}` : '';
+    const name = `${opening.repo.owner}/${opening.repo.name}`;
+    const lead: Step = { kind: 'status', text: `Opened ${name}${from}.${opening.task ? '' : ' What should ARO do here?'}`, ok: true, at: Date.now() };
+    if (opening.task) run({ message: opening.task, lead });
+    else setSteps([lead]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [opening, user]);
 
   const mic = useRef<MicHandle>(null);
   // Wake ARO's model when Code Studio opens and when the user starts typing, so the first step starts sooner.
@@ -390,6 +443,20 @@ export function CodeChat({ sessionId, repo, onRepoChange, onSaved }: {
                   <button key={o.label} className="rounded-xl border border-border px-3 py-2 text-left hover:bg-raised" onClick={() => run({ continueRun: true, answer: { id: question.id, choice: o.label }, note: o.label })}>
                     <span className="font-semibold">{o.label}</span>{o.recommended && <span className="ml-2 text-xs text-accent-text">Recommended</span>}
                     {o.description && <span className="block text-sm text-text-muted">{o.description}</span>}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+          {choices && !running && (
+            <div className="rounded-card border border-border bg-surface p-4">
+              <div className="mb-1 flex items-center gap-2 text-xs font-semibold text-accent-text"><MessageCircleQuestion size={16} aria-hidden />Which repository?</div>
+              <div className="mt-2 flex flex-col gap-2">
+                {choices.repos.map((r) => (
+                  <button key={`${r.provider ?? 'github'}:${r.host ?? ''}:${r.owner}/${r.name}`} className="rounded-xl border border-border px-3 py-2 text-left hover:bg-raised"
+                    onClick={() => { const { repos: _all, ...req } = choices; setChoices(null); onOpenRepo?.({ ...req, repo: r }); }}>
+                    <span className="font-semibold">{r.owner}/{r.name}</span>
+                    <span className="block text-sm text-text-muted">{r.description || platformOf(r)}</span>
                   </button>
                 ))}
               </div>

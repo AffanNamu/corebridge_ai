@@ -11,13 +11,15 @@ import { Shell } from '@/components/Shell';
 import { RequireAuth, useAuth } from '@/lib/auth';
 import { type Repo, repoName } from '@/lib/code';
 import { firebase } from '@/lib/firebase';
+import { handOff } from '@/lib/open_repo';
 import { FolderGit2, MessageSquare, Plus } from 'lucide-react';
 
 interface Task { id: string; title: string; repo: string; status: string; updatedAt: number }
 
 const STATUS: Record<string, string> = { paused: 'Paused', awaiting_confirmation: 'Waiting for your approval', awaiting_input: 'Waiting for your answer', error: 'Stopped with an error' };
 
-/** ?chat=new&repo=owner/name&branch=main opens a new code chat; ?chat=<id> a saved one; nothing: the Code Studio home. */
+/** ?chat=new&repo=owner/name&branch=main opens a new code chat (&open=1: opened from another chat, see lib/open_repo.ts);
+ *  ?chat=<id> a saved one; nothing: the Code Studio home. */
 function chatHref(repo: Repo | null): string {
   return repo ? `/code-studio/?chat=new&repo=${encodeURIComponent(repoName(repo))}&branch=${encodeURIComponent(repo.defaultBranch)}` : '/code-studio/?chat=new';
 }
@@ -37,6 +39,8 @@ function CodeStudio() {
           repo={repo}
           onRepoChange={(r) => router.push(chatHref(r))}
           onSaved={(id) => router.replace(`/code-studio/?chat=${id}`)}
+          opened={params?.get('open') === '1'}
+          onOpenRepo={(req) => router.push(handOff(req))}
         />
       </div>
     );

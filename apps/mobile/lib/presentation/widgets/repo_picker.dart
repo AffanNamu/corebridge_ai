@@ -5,6 +5,7 @@ import 'package:go_router/go_router.dart';
 import '../../core/di/providers.dart';
 import '../../core/theme/app_theme.dart';
 import '../../data/remote/github/github_api.dart';
+import '../../domain/entities/agent_session.dart';
 import '../../domain/entities/aro_connection.dart';
 import '../../domain/entities/github_repo.dart';
 
@@ -21,6 +22,79 @@ class RepoChoice {
 class NewProjectRepo {
   final GitHubRepo repo;
   const NewProjectRepo(this.repo);
+}
+
+/// A repository the user asked for by name in a chat ("open bakery-site and add a contact page"): its chat opens,
+/// sends [task] if there is one, and carries what was said before ([carried], from [carriedFrom]).
+class OpenRepoRequest {
+  final GitHubRepo repo;
+  final String task;
+  final String? carried;
+  final String? carriedFrom;
+  const OpenRepoRequest(this.repo, {this.task = '', this.carried, this.carriedFrom});
+}
+
+/// A repository as the server's `open_repo` event names it.
+GitHubRepo repoFromEvent(Map<String, dynamic> m) => GitHubRepo.fromConnect(m, connectionId: m['connectionId'] as String?);
+
+/// The conversation so far, for the chat of the repository opened next: the user's messages and ARO's answers.
+String carriedConversation(List<AgentTimelineItem> items, {int maxChars = 6000}) {
+  final lines = <String>[
+    for (final t in items)
+      if (t.kind == 'user' && t.text.trim().isNotEmpty)
+        'User: ${t.text.trim()}'
+      else if (t.kind == 'text' && t.text.trim().isNotEmpty)
+        'ARO: ${t.text.trim()}',
+  ];
+  final all = lines.join('\n');
+  return all.length > maxChars ? all.substring(all.length - maxChars) : all;
+}
+
+/// Acts on an `open_repo` event: opens that repository's chat in place of this one, or first asks which one when
+/// the name fits more than one.
+Future<void> openRepoFromChat(BuildContext context, Map<String, dynamic> data,
+    {String? carried, String? carriedFrom, bool replace = true}) async {
+  final task = (data['task'] as String? ?? '').trim();
+  GitHubRepo? repo;
+  final one = data['repo'];
+  if (one is Map) {
+    repo = repoFromEvent(Map<String, dynamic>.from(one));
+  } else {
+    final choices = [
+      for (final c in (data['choices'] as List? ?? const []))
+        if (c is Map) repoFromEvent(Map<String, dynamic>.from(c)),
+    ];
+    if (choices.isEmpty) return;
+    repo = await showModalBottomSheet<GitHubRepo>(
+      context: context,
+      backgroundColor: AppColors.surfaceRaised,
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(AppRadii.xl))),
+      builder: (sheet) => SafeArea(
+        child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(20, 18, 20, 6),
+            child: Text('Which repository?', style: TextStyle(color: AppColors.textPrimary, fontSize: 17, fontWeight: FontWeight.w700)),
+          ),
+          for (final r in choices)
+            ListTile(
+              key: ValueKey('open-choice-${r.fullName}'),
+              leading: Icon(Icons.source_outlined, color: AppColors.accentText),
+              title: Text(r.fullName, style: TextStyle(color: AppColors.textPrimary)),
+              subtitle: Text(r.platform, style: TextStyle(color: AppColors.textMuted, fontSize: 12)),
+              onTap: () => Navigator.of(sheet).pop(r),
+            ),
+          const SizedBox(height: 8),
+        ]),
+      ),
+    );
+  }
+  if (repo == null || !context.mounted) return;
+  final request = OpenRepoRequest(repo, task: task, carried: carried, carriedFrom: carriedFrom);
+  if (replace) {
+    context.pushReplacement('/code/repo', extra: request);
+  } else {
+    context.push('/code/repo', extra: request);
+  }
 }
 
 /// Opens the code chat for [repo]: the repository chat, or the workspace without a repository.

@@ -579,6 +579,9 @@ class _WorkspaceScreenState extends ConsumerState<WorkspaceScreen> {
               _confirm = e.data;
             case 'error':
               _timeline.add(AgentTimelineItem(kind: 'error', text: e.text, ok: false, at: at));
+            case 'open_repo':
+              _openRepo = e.data;
+              _timeline.add(AgentTimelineItem(kind: 'text', text: e.text, at: at));
             case 'state':
               gotState = true;
               stateJson = jsonEncode(e.data['state']);
@@ -600,8 +603,11 @@ class _WorkspaceScreenState extends ConsumerState<WorkspaceScreen> {
       }
     } finally {
       session = session.copyWith(status: status, stateJson: stateJson, timeline: _timeline, updatedAt: DateTime.now());
+      // A new workspace whose only message opened a repository isn't kept in history.
+      final open = _openRepo;
+      _openRepo = null;
       try {
-        session = await ref.read(workspaceSessionRepositoryProvider).save(session);
+        if (!(open != null && session.id.isEmpty && stateJson == null)) session = await ref.read(workspaceSessionRepositoryProvider).save(session);
       } catch (_) {/* shown next time; the server keeps a checkpoint too */}
       if (mounted) {
         setState(() {
@@ -609,9 +615,17 @@ class _WorkspaceScreenState extends ConsumerState<WorkspaceScreen> {
           _running = false;
           _live = null;
         });
+        // "Open corebridge ai and fix the login": that repository's chat opens with this conversation.
+        if (open != null) {
+          final carried = carriedConversation(_timeline.where((t) => t.text != open['text']).toList());
+          unawaited(openRepoFromChat(context, open, carried: carried, carriedFrom: 'Workspace'));
+        }
       }
     }
   }
+
+  /// The repository the last run asked to open: opened when the run ends.
+  Map<String, dynamic>? _openRepo;
 
   static String _toolLabel(Map<String, dynamic> d) {
     final name = (d['name'] as String? ?? '').replaceFirst(RegExp(r'^mcp_'), '');

@@ -16,6 +16,7 @@ import '../../domain/entities/discussion.dart';
 import '../../domain/entities/message_entity.dart';
 import '../../domain/entities/work_step.dart';
 import '../widgets/chat_home.dart';
+import '../widgets/repo_picker.dart' show openRepoFromChat;
 import '../widgets/geo_mesh_background.dart';
 import '../widgets/chat_composer.dart';
 import '../widgets/model_selector_bar.dart';
@@ -296,6 +297,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
             });
             _showRouterNotice(event);
             _offerConnect(event);
+            _offerOpenRepo(event, placeholderId);
             continue;
           case AiStreamEventType.step:
             setState(() {
@@ -368,6 +370,34 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
         content: Text('$label isn\'t connected to ARO yet.'),
         duration: const Duration(seconds: 10),
         action: SnackBarAction(label: 'Connect $label', onPressed: () => connectCatalogById(context, ref, c['catalog'] as String? ?? '')),
+      ),
+    );
+  }
+
+  /// The answer the open-repository button was offered for (meta can come more than once per answer).
+  String? _openOfferedFor;
+
+  /// "Open corebridge ai and fix the login": code work happens in ARO Code, so one tap opens the repository there
+  /// with the request (and this chat's last messages).
+  void _offerOpenRepo(AiStreamEvent event, String answerId) {
+    final data = event.openRepo;
+    if (data == null || !mounted || _openOfferedFor == answerId) return;
+    _openOfferedFor = answerId;
+    final repo = data['repo'];
+    final label = repo is Map ? '${repo['owner']}/${repo['name']}' : 'the repository';
+    final recent = _messages.where((m) => m.content.trim().isNotEmpty).toList();
+    final lines = [
+      for (final m in recent.length > 8 ? recent.sublist(recent.length - 8) : recent) '${m.role == MessageRole.user ? 'User' : 'ARO'}: ${m.content.trim()}',
+    ].join('\n');
+    final carried = lines.length > 6000 ? lines.substring(lines.length - 6000) : lines;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(repo is Map ? 'Open $label in ARO Code?' : 'More than one repository has that name.'),
+        duration: const Duration(seconds: 20),
+        action: SnackBarAction(
+          label: repo is Map ? 'Open in ARO Code' : 'Choose',
+          onPressed: () => openRepoFromChat(context, data, carried: carried, carriedFrom: 'chat', replace: false),
+        ),
       ),
     );
   }

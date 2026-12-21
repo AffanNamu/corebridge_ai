@@ -34,6 +34,10 @@ class AgentClient {
     /// recovers a newer checkpoint (which already has it).
     bool resend = false,
 
+    /// Opened from another chat ("open bakery-site and …"): what was said there, sent with the first message.
+    String? carried,
+    String? carriedFrom,
+
     /// Answer to a `confirm` event: {'id': callId, 'approve': bool}.
     Map<String, dynamic>? confirm,
 
@@ -86,6 +90,8 @@ class AgentClient {
         if (state != null) 'state': state,
         if (state == null && sessionId != null) 'sessionId': sessionId,
         if (resend) 'resend': true,
+        if (state == null && carried != null && carried.trim().isNotEmpty) 'carried': carried,
+        if (state == null && carriedFrom != null && carried != null && carried.trim().isNotEmpty) 'carriedFrom': carriedFrom,
         if (confirm != null) 'confirm': confirm,
         if (answer != null) 'answer': answer,
         if (spec != null && message != null && message.trim().isNotEmpty) 'spec': spec,

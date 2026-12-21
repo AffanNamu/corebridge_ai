@@ -230,6 +230,24 @@ Deno.test('Chat: reads from a server the user names (reading tools only) and ans
   await db.pg.close();
 });
 
+Deno.test('Chat: "open corebridge ai and fix the login" offers Open in ARO Code; "check my gmail" without Gmail says to connect it', pg, async () => {
+  const db = await testDb();
+  const repo = { provider: 'github', host: 'github.com', owner: 'AffanNamu', name: 'corebridge_ai', connectionId: crypto.randomUUID(), defaultBranch: 'main', private: true, canPush: true, description: null };
+  const model = chatModel([]);
+  const fetchImpl = ((_input: any, init?: RequestInit) => Promise.resolve(model.handler(JSON.parse(String(init!.body))))) as typeof fetch;
+  const ask = (text: string) => chat(new Request('http://localhost/ai-router', {
+    method: 'POST', body: JSON.stringify({ provider: 'openai', model: 'gpt-x', apiKey: 'sk-test', messages: [{ role: 'user', content: text }] }),
+  }), { verify, db, env, fetchImpl, resolveDns, listRepos: () => Promise.resolve([repo]) }).then((r) => r.text());
+  const text = await ask('open corebridge ai and fix the login');
+  assertStringIncludes(text, '"openRepo":{"type":"open_repo"');
+  assertStringIncludes(text, '"task":"fix the login"');
+  assertStringIncludes(model.answers[0].messages[0].content, 'Open in ARO Code');
+  const mail = await ask('check my gmail for messages from today');
+  assertFalse(mail.includes('openRepo'));
+  assertStringIncludes(model.answers[1].messages[0].content, "Gmail isn't connected to ARO");
+  await db.pg.close();
+});
+
 // ------------------------------------------------------------------ Research
 
 Deno.test('Research: a question naming a connected server reads from it first (reading only); the report cites it', pg, async () => {

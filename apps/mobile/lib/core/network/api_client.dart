@@ -106,6 +106,7 @@ class AiRouterClient {
                 notice: meta['notice'] as String?,
                 remaining: usage is Map ? (usage['remaining'] as num?)?.toInt() : null,
                 connect: [for (final c in (meta['connect'] as List? ?? const [])) if (c is Map) Map<String, dynamic>.from(c)],
+                openRepo: meta['openRepo'] is Map ? Map<String, dynamic>.from(meta['openRepo'] as Map) : null,
               );
               continue;
             }

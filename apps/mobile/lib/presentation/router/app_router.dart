@@ -92,6 +92,7 @@ final routerProvider = Provider<GoRouter>((ref) {
               final repo = state.extra;
               if (repo is AgentSession) return RepoAgentScreen.forSession(repo);
               if (repo is NewProjectRepo) return RepoAgentScreen(repo: repo.repo, newProject: true);
+              if (repo is OpenRepoRequest) return RepoAgentScreen(repo: repo.repo, opening: repo);
               return repo is GitHubRepo ? RepoAgentScreen(repo: repo) : const CodeScreen();
             },
           ),
