@@ -17,6 +17,7 @@ export type StepKind =
   | 'continue' // a long answer continued past the length cap
   | 'plan' // made a plan of background jobs
   | 'think' // worked out what a long spoken message means
+  | 'vision' // looked at the user's pictures
   | 'tools' // read from the user's connected tools
   | 'connect'; // a service the user named isn't connected
 

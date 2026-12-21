@@ -84,8 +84,11 @@ export const CHAT_MODES: { id: ChatMode; label: string; hint: string }[] = [
   { id: 'short', label: 'Short answers', hint: 'Straight to the point, a few lines' },
 ];
 
+/** A message's text, or its text and pictures (docs/VISION_GATEWAY.md). */
+export type ChatContent = string | ({ type: 'text'; text: string } | { type: 'image'; mimeType: string; data: string })[];
+
 export async function* streamChat(params: {
-  messages: { role: string; content: string }[];
+  messages: { role: string; content: ChatContent }[];
   model?: string;
   conversationId?: string;
   orchestrate?: boolean;

@@ -14,11 +14,11 @@ import { MicButton, type MicHandle } from '@/components/MicButton';
 import { MessageQueue } from '@/components/MessageQueue';
 import { RepoDialog } from '@/components/RepoPicker';
 import { Shell } from '@/components/Shell';
-import { CHAT_MODES, type ChatMode, type ConnectHint, streamChat, warmAro } from '@/lib/api';
+import { CHAT_MODES, type ChatContent, type ChatMode, type ConnectHint, streamChat, warmAro } from '@/lib/api';
 import { ToolsDialog } from '@/components/ToolServers';
 import { RequireAuth, useAuth } from '@/lib/auth';
-import { DOCUMENT_ACCEPT, documentBlock, MAX_CHAT_DOCUMENT_CHARS, readAttachment, type TextAttachment } from '@/lib/attachments';
-import { DocumentChip, ReadingChip, UserBubble } from '@/components/DocumentCards';
+import { DOCUMENT_ACCEPT, documentBlock, IMAGE_ACCEPT, type ImageAttachment, MAX_CHAT_DOCUMENT_CHARS, MAX_IMAGES, readAttachment, type TextAttachment } from '@/lib/attachments';
+import { DocumentChip, PictureChip, ReadingChip, UserBubble } from '@/components/DocumentCards';
 import { firebase } from '@/lib/firebase';
 import { carriedConversation, eventRepos, handOff, type OpenRepoEvent } from '@/lib/open_repo';
 import { setStudioPrefill, studioInfo, type StudioHint } from '@/lib/studio_hint';
@@ -33,6 +33,12 @@ import { ArrowRight, FolderGit2, Globe, Link2, MessagesSquare, Paperclip, SendHo
 // Same Firestore layout as the app: conversations/{id} and conversations/{id}/items/{id}.
 interface Conversation { id: string; title: string; updatedAt: number }
 interface Message { id: string; role: 'user' | 'assistant'; content: string; createdAt: number; streaming?: boolean; error?: boolean; steps?: WorkStep[]; rating?: number | null }
+
+/** A message waiting its turn. */
+interface Waiting { text: string; pictures?: ImageAttachment[] }
+
+/** Messages after a picture for which it is still sent along, so ARO can look at it again. */
+const PICTURE_TURNS = 5;
 
 function Chat() {
   const { user } = useAuth();
@@ -53,7 +59,7 @@ function Chat() {
   const closedStudios = useRef(new Set<string>());
   const [choosingRepo, setChoosingRepo] = useState<StudioHint | null>(null);
   /** Messages sent while ARO was still answering, in order. The next one goes when the answer is finished (`ready`). */
-  const [queue, setQueue] = useState<string[]>([]);
+  const [queue, setQueue] = useState<Waiting[]>([]);
   const [ready, setReady] = useState(false);
   const abort = useRef<AbortController | null>(null);
   const [connecting, setConnecting] = useState<string | null>(null);
@@ -69,6 +75,10 @@ function Chat() {
   const prompted = useRef(false);
   /** Documents attached to the next message, the one being read, and why one couldn't be attached. */
   const [docs, setDocs] = useState<TextAttachment[]>([]);
+  /** Pictures attached to the next message, and the ones sent in this visit by the time of their message. They stay in
+   *  this page only and are never saved. */
+  const [pics, setPics] = useState<ImageAttachment[]>([]);
+  const sentPics = useRef(new Map<number, ImageAttachment[]>());
   const [reading, setReading] = useState<string | null>(null);
   const [attachError, setAttachError] = useState<string | null>(null);
   const picker = useRef<HTMLInputElement>(null);
@@ -130,7 +140,7 @@ function Chat() {
   // Wake ARO's model when the chat opens, so the first answer starts sooner (the user typing wakes it again).
   useEffect(() => { warmAro(); }, []);
 
-  const send = useCallback(async (text: string, opts: { orchestrate?: boolean; discussion?: Discussion | null } = {}) => {
+  const send = useCallback(async (text: string, opts: { orchestrate?: boolean; discussion?: Discussion | null; pictures?: ImageAttachment[] } = {}) => {
     if (!user || !text.trim() || sending) return;
     const disc = opts.discussion !== undefined ? opts.discussion : discussion;
     setSending(true);
@@ -144,6 +154,7 @@ function Chat() {
     let done = false;
     const db = firebase().db;
     const now = Date.now();
+    if (opts.pictures?.length) sentPics.current.set(now, opts.pictures);
     // On screen at once, with ARO's answer starting under it; saving happens behind.
     setPending({ id: `pending-${now}`, role: 'user', content: text, createdAt: now });
     setLive({ id: 'live', role: 'assistant', content: '', createdAt: now, streaming: true, steps: [] });
@@ -158,7 +169,15 @@ function Chat() {
         cid = ref.id;
         router.replace(`/chat/?c=${cid}`);
       }
-      const history = messages.filter((m) => !m.error).slice(-30).map((m) => ({ role: m.role, content: m.content }));
+      const withPics = (content: string, at: number): ChatContent => {
+        const list = sentPics.current.get(at);
+        return list?.length ? [{ type: 'text', text: content }, ...list.map((p) => ({ type: 'image' as const, mimeType: p.mimeType, data: p.data }))] : content;
+      };
+      const past = messages.filter((m) => !m.error).slice(-30);
+      // The last pictures go along for a few more messages ("zoom in on the left").
+      const asked = past.filter((m) => m.role === 'user').slice(-PICTURE_TURNS);
+      const lastPics = opts.pictures?.length ? undefined : [...asked].reverse().find((m) => sentPics.current.has(m.createdAt))?.createdAt;
+      const history = past.map((m) => ({ role: m.role, content: m.role === 'user' && m.createdAt === lastPics ? withPics(m.content, m.createdAt) : m.content }));
       await addDoc(collection(db, 'conversations', cid, 'items'), { role: 'user', content: text, thinking: '', isStreaming: false, createdAt: now });
       setPending(null);
       let model: string | undefined;
@@ -166,7 +185,7 @@ function Chat() {
       let steps: WorkStep[] = [];
       // "Thought for 8s": from the last step (or the send) to the first word of the answer.
       let waitingSince = Date.now();
-      try { for await (const ev of streamChat({ signal: ctl.signal, messages: [...history, { role: 'user', content: text }], conversationId: cid, orchestrate: disc ? false : opts.orchestrate, webSearch: web, verify, mode: mode || undefined, discussion: disc ? toRequest(disc) : undefined })) {
+      try { for await (const ev of streamChat({ signal: ctl.signal, messages: [...history, { role: 'user', content: withPics(text, now) }], conversationId: cid, orchestrate: disc ? false : opts.orchestrate, webSearch: web, verify, mode: mode || undefined, discussion: disc ? toRequest(disc) : undefined })) {
         if (ev.type === 'delta') {
           if (!answer) {
             const ms = Date.now() - waitingSince;
@@ -209,7 +228,7 @@ function Chat() {
     const [next, ...rest] = queue;
     if (next === undefined || sending) return;
     setQueue(rest);
-    void send(next);
+    void send(next.text, { pictures: next.pictures });
   };
   // Answered: the first waiting message is next. After Stop or an error they keep waiting ("Send next now").
   useEffect(() => {
@@ -217,7 +236,10 @@ function Chat() {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ready, sending, queue]);
   /** Sends a message, or lets it wait its turn while ARO is still answering. */
-  const sendOrQueue = (text: string) => { if (sending) setQueue((q) => [...q, text]); else void send(text); };
+  const sendOrQueue = (text: string, pictures?: ImageAttachment[]) => {
+    if (sending) setQueue((q) => [...q, { text, pictures }]);
+    else void send(text, { pictures });
+  };
 
   /** This chat's last messages, for the ARO Code chat that opens from here. */
   const carried = () => carriedConversation(messages.filter((m) => !m.error).slice(-8).map((m) => ({ who: m.role === 'user' ? 'User' as const : 'ARO' as const, text: m.content })));
@@ -265,12 +287,21 @@ function Chat() {
     }
   }, [params, conversationId, user, send]);
 
-  /** Reads picked documents (PDF, Word, Excel, PowerPoint, text…) into the next message, within its room for document text. */
+  /** Adds picked, pasted or dropped files to the next message: pictures, and documents (PDF, Word, Excel, PowerPoint,
+   *  text…) within its room for document text. */
   const attach = async (list: FileList | File[]) => {
     setAttachError(null);
     let used = docs.reduce((n, d) => n + d.text.length, 0);
     let count = docs.length;
+    let picturesLeft = MAX_IMAGES - pics.length;
     for (const file of Array.from(list)) {
+      if (/^image\//.test(file.type)) {
+        if (picturesLeft <= 0) { setAttachError(`Attach at most ${MAX_IMAGES} pictures to one message.`); continue; }
+        const pic = await readAttachment(file);
+        if ('error' in pic) setAttachError(pic.error);
+        else if ('image' in pic) { picturesLeft--; setPics((xs) => [...xs, pic.image]); }
+        continue;
+      }
       if (count >= MAX_DOCUMENTS) { setAttachError(`Attach at most ${MAX_DOCUMENTS} documents to one message.`); break; }
       const room = MAX_CHAT_DOCUMENT_CHARS - used;
       if (room < 2_000) { setAttachError(`This message already carries as much document text as it can. Send it, then attach "${file.name}".`); break; }
@@ -278,31 +309,33 @@ function Chat() {
       const got = await readAttachment(file, room);
       setReading(null);
       if ('error' in got) { setAttachError(got.error); continue; }
-      if ('image' in got) { setAttachError(`"${file.name}" is a picture. Pictures work in ARO Code and the app for now.`); continue; }
+      if ('image' in got) { if (picturesLeft-- > 0) setPics((xs) => [...xs, got.image]); continue; }
       used += got.file.text.length;
       count++;
       setDocs((xs) => [...xs, got.file]);
     }
   };
 
-  /** Sends what was typed plus the attached documents, each as a "document" block the app shows as a card. */
+  /** Sends what was typed plus the pictures and the attached documents, each as a "document" block the app shows as a card. */
   const submit = () => {
-    if (reading || (!draft.trim() && !docs.length)) return;
+    if (reading || (!draft.trim() && !docs.length && !pics.length)) return;
     const typed = draft.trim();
     const parts = [
-      typed || (docs.length === 1 ? "I've attached a document." : docs.length ? `I've attached ${docs.length} documents.` : ''),
+      typed || (docs.length === 1 ? "I've attached a document." : docs.length ? `I've attached ${docs.length} documents.`
+        : pics.length > 1 ? 'What do these pictures show?' : 'What does this picture show?'),
       ...docs.map(documentBlock),
     ].filter(Boolean);
     mic.current?.stop();
     setDraft('');
     setDocs([]);
+    setPics([]);
     setAttachError(null);
-    sendOrQueue(parts.join('\n\n'));
+    sendOrQueue(parts.join('\n\n'), pics.length ? pics : undefined);
   };
 
   const answerInChat = (index: number) => {
     const question = [...messages.slice(0, index)].reverse().find((m) => m.role === 'user');
-    if (question) send(question.content, { orchestrate: false });
+    if (question) send(question.content, { orchestrate: false, pictures: sentPics.current.get(question.createdAt) });
   };
 
   const name = (user?.displayName || user?.email?.split('@')[0] || 'there').split(' ')[0];
@@ -342,7 +375,7 @@ function Chat() {
             )}
             {shown.map((m, i) => (
               m.role === 'user' ? (
-                <UserBubble key={m.id} content={m.content} />
+                <UserBubble key={m.id} content={m.content} pictures={sentPics.current.get(m.createdAt)} />
               ) : (
                 <div key={m.id} className="flex gap-3">
                   <Sparkles size={18} aria-hidden className="mt-1 shrink-0 text-accent-text" />
@@ -413,25 +446,27 @@ function Chat() {
             <DiscussionBar discussion={discussion} busy={sending} onApproach={changeApproach} onOpen={() => setShowVersions(true)}
               onCorrect={() => setCorrecting(true)} onEnd={endDiscussion} />
           )}
-          <MessageQueue messages={queue} onRemove={(i) => setQueue((q) => q.filter((_, j) => j !== i))} onSendNext={sending ? undefined : sendNext} />
-          {(docs.length > 0 || reading || attachError) && (
+          <MessageQueue messages={queue.map((q) => (q.pictures?.length ? `${q.text} · ${q.pictures.length === 1 ? '1 picture' : `${q.pictures.length} pictures`}` : q.text))} onRemove={(i) => setQueue((q) => q.filter((_, j) => j !== i))} onSendNext={sending ? undefined : sendNext} />
+          {(docs.length > 0 || pics.length > 0 || reading || attachError) && (
             <div className="mx-auto mb-2 flex max-w-3xl flex-wrap gap-2" data-testid="attached-documents">
+              {pics.map((p, i) => <PictureChip key={`p${i}`} image={p} onRemove={() => setPics((xs) => xs.filter((_, j) => j !== i))} />)}
               {docs.map((d, i) => <DocumentChip key={`${d.name}-${i}`} doc={d} onRemove={() => setDocs((xs) => xs.filter((_, j) => j !== i))} />)}
               {reading && <ReadingChip name={reading} />}
               {attachError && <p className="w-full text-xs text-error" role="alert">{attachError}</p>}
             </div>
           )}
           <div className="mx-auto flex max-w-3xl items-end gap-2 rounded-3xl border border-border bg-surface p-2">
-            <input ref={picker} type="file" multiple hidden accept={DOCUMENT_ACCEPT} data-testid="document-input"
+            <input ref={picker} type="file" multiple hidden accept={`${IMAGE_ACCEPT},${DOCUMENT_ACCEPT}`} data-testid="document-input"
               onChange={(e) => { if (e.target.files) void attach(e.target.files); e.target.value = ''; }} />
-            <button type="button" className="btn-ghost h-11 w-11 shrink-0 p-0" aria-label="Attach a document" title="Attach a document (PDF, Word, Excel, PowerPoint, text and more)"
+            <button type="button" className="btn-ghost h-11 w-11 shrink-0 p-0" aria-label="Attach pictures or documents" title="Attach pictures or documents (PDF, Word, Excel, PowerPoint, text and more)"
               onClick={() => picker.current?.click()}><Paperclip size={18} aria-hidden className="mx-auto" /></button>
             <textarea className="max-h-48 min-h-[44px] flex-1 resize-none bg-transparent px-3 py-2 outline-none" placeholder={sending ? 'Send more, ARO takes it next…' : 'Message ARO AI…'} rows={1} value={draft}
               onChange={(e) => { if (!draft && e.target.value) warmAro(); setDraft(e.target.value); }}
+              onPaste={(e) => { const files = Array.from(e.clipboardData.files); if (files.length) { e.preventDefault(); void attach(files); } }}
               onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); submit(); } }} />
             <MicButton ref={mic} value={draft} onChange={setDraft} />
             {sending && <button type="button" className="btn-ghost h-11 w-11 shrink-0 p-0" onClick={() => abort.current?.abort()} aria-label="Stop" title="Stop"><Square size={16} aria-hidden className="mx-auto" /></button>}
-            <button className="btn-primary h-11 w-11 p-0" disabled={!!reading || (!draft.trim() && !docs.length)} aria-label={sending ? 'Send when ARO finishes' : 'Send'}><SendHorizontal size={18} aria-hidden className="mx-auto" /></button>
+            <button className="btn-primary h-11 w-11 p-0" disabled={!!reading || (!draft.trim() && !docs.length && !pics.length)} aria-label={sending ? 'Send when ARO finishes' : 'Send'}><SendHorizontal size={18} aria-hidden className="mx-auto" /></button>
           </div>
           <div className="mx-auto mt-2 flex max-w-3xl gap-2 text-xs">
             <button type="button" onClick={() => setWeb(!web)} className={`rounded-full border px-3 py-1 ${web ? 'border-accent bg-accent/10 text-text-primary' : 'border-border text-text-muted'}`}><Globe size={14} aria-hidden className="mr-1 inline -mt-0.5" />Web</button>

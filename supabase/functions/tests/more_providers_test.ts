@@ -338,7 +338,7 @@ Deno.test('ARO on its own Felo and Amazon Bedrock accounts: order, region, model
 
   // Pictures: Felo's default reads them; Bedrock's default doesn't, so it sits out unless a vision model is set.
   const vision = aroEndpoints('vision', 'aro-vision', env(all));
-  assertEquals(vision.map((e) => e.servedBy), ['openrouter', 'felo']);
+  assertEquals(vision.map((e) => e.servedBy), ['openrouter', 'felo', 'runpod']); // the hosted model on ARO's RunPod key comes last
   assert(seesImages(vision[1]!));
   const bedrockVision = aroEndpoints('vision', 'aro-vision', env({ ARO_BEDROCK_API_KEY: 'k', ARO_BEDROCK_VISION_MODEL: 'qwen.qwen4-vl' }));
   assertEquals(bedrockVision.map((e) => [e.servedBy, e.model]), [['bedrock', 'qwen.qwen4-vl']]);

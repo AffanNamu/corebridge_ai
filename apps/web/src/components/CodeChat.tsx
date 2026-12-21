@@ -6,6 +6,7 @@ import { useAuth } from '@/lib/auth';
 import { type AgentEvent, changeRequestWord, connectionFor, DROPPED_CONNECTION_MESSAGE, eventText, isDroppedConnection, getAutoPackages, loadSession, platformOf, type Repo, runCode, saveSession, type Session, setAutoPackages, type Step } from '@/lib/code';
 import { ChatResult } from './ChatResult';
 import { AnswerActions } from './AnswerActions';
+import { PictureChip } from './DocumentCards';
 import { MessageQueue } from './MessageQueue';
 import { takeStudioPrefill } from '@/lib/studio_hint';
 import { MicButton, type MicHandle } from './MicButton';
@@ -21,7 +22,7 @@ import { ToolsButton } from './ToolServers';
 import { BackgroundBuilds } from './BackgroundBuilds';
 import { carriedConversation, eventRepos, type OpenRepoEvent, type OpenRequest, takeHandOff } from '@/lib/open_repo';
 import { AgentPlanCard, type Plan, planFrom } from './AgentPlanCard';
-import { composeOutgoing, DOCUMENT_ACCEPT, type ImageAttachment, isLongPaste, lineCount, MAX_IMAGES, MAX_MESSAGE_CHARS, PASTED, readAttachment, type TextAttachment } from '@/lib/attachments';
+import { composeOutgoing, DOCUMENT_ACCEPT, IMAGE_ACCEPT, type ImageAttachment, isLongPaste, lineCount, MAX_IMAGES, MAX_MESSAGE_CHARS, PASTED, readAttachment, type TextAttachment } from '@/lib/attachments';
 
 /** A message waiting its turn while ARO works. */
 interface Waiting { message: string; typed?: string; summary?: string; images?: { mimeType: string; data: string }[] }
@@ -407,7 +408,6 @@ export function CodeChat({ sessionId, repo, onRepoChange, onSaved, opened, onOpe
   const send = () => {
     if (!draft.trim() && !files.length && !images.length) return;
     mic.current?.stop();
-    if (images.length && !activeRepo) { setError('Pictures work in a repository task for now. Pick a repository at the top, or describe the picture.'); return; }
     const out = composeOutgoing(draft, files, images);
     if (out.text.length > MAX_MESSAGE_CHARS) { setError('That message is too long for one task (about 60k characters at most). Attach only the files that matter.'); return; }
     setDraft('');
@@ -541,14 +541,7 @@ export function CodeChat({ sessionId, repo, onRepoChange, onSaved, opened, onOpe
         <div className="glass mx-auto max-w-3xl rounded-[26px] p-2">
           {(images.length > 0 || files.length > 0) && (
             <div className="flex flex-wrap gap-2 px-1 pb-2">
-              {images.map((img, i) => (
-                <div key={`i${i}`} className="relative h-16 w-16 overflow-hidden rounded-lg border border-border">
-                  {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img src={`data:${img.mimeType};base64,${img.data}`} alt={img.name} className="h-full w-full object-cover" />
-                  <button type="button" aria-label={`Remove ${img.name}`} className="absolute right-0.5 top-0.5 rounded-full bg-black/80 p-0.5 text-white"
-                    onClick={() => setImages((xs) => xs.filter((_, j) => j !== i))}><X size={12} aria-hidden /></button>
-                </div>
-              ))}
+              {images.map((img, i) => <PictureChip key={`i${i}`} image={img} onRemove={() => setImages((xs) => xs.filter((_, j) => j !== i))} />)}
               {files.map((f, i) => (
                 <div key={`f${i}`} className="flex max-w-[16rem] items-center gap-2 rounded-xl bg-raised py-1.5 pl-2 pr-1">
                   <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-button text-on-accent"><FileText size={15} aria-hidden /></span>
@@ -563,7 +556,7 @@ export function CodeChat({ sessionId, repo, onRepoChange, onSaved, opened, onOpe
             </div>
           )}
           <div className="flex items-end gap-2">
-          <input ref={picker} type="file" multiple hidden accept={`image/png,image/jpeg,image/webp,image/gif,${DOCUMENT_ACCEPT}`}
+          <input ref={picker} type="file" multiple hidden accept={`${IMAGE_ACCEPT},${DOCUMENT_ACCEPT}`}
             onChange={(e) => { if (e.target.files) void attach(e.target.files); e.target.value = ''; }} />
           <button type="button" className="btn-ghost h-11 w-11 shrink-0 p-0" aria-label="Attach files or pictures" title="Attach files or pictures"
             onClick={() => picker.current?.click()}><Paperclip size={18} aria-hidden className="mx-auto" /></button>

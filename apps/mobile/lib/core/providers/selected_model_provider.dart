@@ -6,7 +6,6 @@ class AiModelOption {
   final String provider;
   final String label;
   final bool supportsThinking;
-  final bool supportsVision;
 
   /// For provider 'aro': which ARO capability ('auto' lets the server's router
   /// pick one). Null for the bring-your-own-key providers.
@@ -18,7 +17,6 @@ class AiModelOption {
     required this.provider,
     required this.label,
     this.supportsThinking = false,
-    this.supportsVision = false,
     this.aroModel,
   });
 
@@ -28,20 +26,20 @@ class AiModelOption {
 final availableModels = <AiModelOption>[
   // ARO, developed by ARO Group. "ARO 1.5 (Auto)" is first, so new users get
   // the central router: it picks the right ARO 1.5 capability for each request.
-  const AiModelOption(provider: 'aro', label: 'ARO 1.5 (Auto)', aroModel: 'auto', supportsThinking: true, supportsVision: true),
+  const AiModelOption(provider: 'aro', label: 'ARO 1.5 (Auto)', aroModel: 'auto', supportsThinking: true),
   const AiModelOption(provider: 'aro', label: 'ARO 1.5', aroModel: 'aro-1.5', supportsThinking: true),
   const AiModelOption(provider: 'aro', label: 'ARO 1.5 · Code', aroModel: 'aro-code', supportsThinking: true),
   const AiModelOption(provider: 'aro', label: 'ARO 1.5 · Research', aroModel: 'aro-research', supportsThinking: true),
   const AiModelOption(provider: 'aro', label: 'ARO 1.5 · Translate', aroModel: 'aro-translate'),
-  // Planned capability, not part of any released ARO generation yet; the server says so if picked.
-  const AiModelOption(provider: 'aro', label: 'Vision (coming soon)', aroModel: 'aro-vision', supportsVision: true),
-  const AiModelOption(provider: 'claude', label: 'Claude', supportsThinking: true, supportsVision: true),
-  const AiModelOption(provider: 'openai', label: 'ChatGPT', supportsThinking: false, supportsVision: true),
-  const AiModelOption(provider: 'gemini', label: 'Gemini', supportsThinking: true, supportsVision: true),
-  const AiModelOption(provider: 'qwen', label: 'Qwen', supportsThinking: true, supportsVision: true),
+  // ARO's own picture reader. Every other choice takes pictures too: a model that can't see gets ARO Vision's reading.
+  const AiModelOption(provider: 'aro', label: 'Vision', aroModel: 'aro-vision'),
+  const AiModelOption(provider: 'claude', label: 'Claude', supportsThinking: true),
+  const AiModelOption(provider: 'openai', label: 'ChatGPT', supportsThinking: false),
+  const AiModelOption(provider: 'gemini', label: 'Gemini', supportsThinking: true),
+  const AiModelOption(provider: 'qwen', label: 'Qwen', supportsThinking: true),
   // OpenRouter, Amazon Bedrock and the other many-model providers: shown once the user connects a key
   // (connectedProvidersProvider), so the picker stays short.
-  for (final p in AiProviders.hub) AiModelOption(provider: p.id, label: p.name, supportsVision: true),
+  for (final p in AiProviders.hub) AiModelOption(provider: p.id, label: p.name),
 ];
 
 /// The bring-your-own-key providers the user has a key for (set by Chat and the AI Providers screen).

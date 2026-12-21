@@ -27,6 +27,8 @@
 // the user and shown in the app.
 
 import { agentEndpoint, type AroResolution, canTryNext, resolveAro } from '../_shared/aro.ts';
+import { AgentPictures, parseUserImages, PICTURES_ONLY } from '../_shared/vision/agent.ts';
+import { preparePictures } from '../_shared/vision/gateway.ts';
 import { BridgeRegistry, BridgeStillRunning, type ToolImage } from '../_shared/bridge.ts';
 import { browserResultText, type BrowserVerdict, classifyBrowserCall, emptyBrowserState, isBrowserTool, observeBrowserResult } from '../_shared/browser/policy.ts';
 import { loadSiteRules, type SiteEntry } from '../_shared/browser/sites.ts';
@@ -298,6 +300,8 @@ export interface StudioRun {
   checkpoint?: (state: WorkspaceState, status: string) => Promise<unknown>;
   /** Cloud Blender (cloud_blender.ts), when enabled. */
   cloud?: CloudContext;
+  /** Pictures attached to the user's message: for the model itself, or read for it by ARO Vision. Never stored. */
+  pictures?: AgentPictures;
   /** The model reads images, so pictures from tools are attached to their results for it to check its work. */
   vision?: boolean;
   /** Receives one event per tool call that ran (registry executor). */
@@ -551,7 +555,8 @@ async function runStudioInner(
   state.autoRounds = input.message || input.confirm ? 0 : (state.autoRounds ?? 0) + 1;
   let tokens = 0;
   if (input.message) {
-    let text = input.message;
+    const asked = input.message;
+    let text = asked;
     let reading: Awaited<ReturnType<typeof understand>> = null;
     if (looksSpoken(text)) {
       send({ type: 'status', text: 'Working out what you mean…' });
@@ -572,7 +577,7 @@ async function runStudioInner(
       text = `${text}\n\n${compactedNote(out.folded)}`;
     }
     if (reading) text = `${text}\n\n${readingBlock(reading)}`;
-    state.transcript.push({ role: 'user', text });
+    state.transcript.push({ role: 'user', ...(run.pictures ? await run.pictures.forMessage(text, asked) : { text }) });
   }
   const last = state.transcript[state.transcript.length - 1];
   if (!last || last.role === 'assistant') return 'completed';
@@ -604,6 +609,7 @@ async function runStudioInner(
     } catch (err) {
       const failed = (err as { endpoint?: Endpoint }).endpoint ?? run.endpoints[0];
       await run.log?.({ model: failed.model, servedBy: failed.servedBy, latencyMs: run.now() - started, status: 'error' });
+      if (await run.pictures?.refused(err, state.transcript)) continue; // read for it instead; the same model goes on
       throw err;
     }
     step++;
@@ -660,7 +666,13 @@ export async function handleRequest(req: Request, deps: StudioDeps): Promise<Res
   if (!isProviderId(body?.provider)) return errorResponse(`provider must be one of: ${PROVIDER_LIST_TEXT}`, 400);
   let message = typeof body.message === 'string' ? body.message.trim() : '';
   if (message.length > MAX_MESSAGE_CHARS) return errorResponse('Message is too long', 400);
+  const images = parseUserImages(body.images);
+  if (typeof images === 'string') return errorResponse(images, 400);
+  if (images.length && !message) message = PICTURES_ONLY;
   if (!message && body.continue !== true) return errorResponse('Send a message or continue: true', 400);
+  const checked = await preparePictures(images);
+  if (typeof checked === 'string') return errorResponse(checked, 400);
+  let pictures = checked;
 
   let sent: WorkspaceState | undefined;
   if (body.state) {
@@ -694,7 +706,10 @@ export async function handleRequest(req: Request, deps: StudioDeps): Promise<Res
   }
   // Continue after a dropped connection sends the cut-off message again (resend), in case nothing was saved.
   // When a newer checkpoint was found, that message is already in it.
-  if (recovered && body.resend === true) message = '';
+  if (recovered && body.resend === true) {
+    message = '';
+    pictures = [];
+  }
   let state: WorkspaceState;
   if (sent) {
     state = sent;
@@ -809,6 +824,16 @@ export async function handleRequest(req: Request, deps: StudioDeps): Promise<Res
             ? Math.max(20_000, (Math.min(aroContextTokens(env), limits.context_tokens ?? Infinity) - (turnTokens ?? 0) - PROMPT_TOKENS) * 3)
             : undefined,
           progress, log,
+          pictures: pictures.length
+            ? new AgentPictures(pictures, endpoints[0], {
+              db, user: user.uid, admin: limits.admin === true, env, fetchImpl: deps.fetchImpl, conversationId: state.sessionId, surface: 'studio', traceId,
+              onStatus: (text) => send({ type: 'status', text }),
+              log: (c) => logUsage(db, {
+                traceId, userId: user.uid, surface: 'agent', provider: c.endpoint.provider, aroModel: c.endpoint.provider === 'aro' ? 'aro-vision' : undefined,
+                model: c.endpoint.model, servedBy: c.endpoint.servedBy, usage: c.usage, latencyMs: c.latencyMs, status: c.status,
+              }, env, deps.fetchImpl),
+            }, (text) => send({ type: 'status', text }))
+            : undefined,
           autoContinue: body.autoContinue === true,
           saveImages: storage ? (images) => saveImages(storage, user.uid, images, now()) : undefined,
           checkpoint: db

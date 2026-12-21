@@ -1,5 +1,5 @@
 {
-  "_doc": "ARO is ONE model family developed by ARO Group, released in generations (ARO 1.5, ARO 2.0, …). `generations` describes each generation: its identity, intelligence level, configuration, capabilities and roadmap. `models` are the capability entries the product exposes (ids are stable keys used by plans, purchases, usage, served adapter names and the app; they are not separate products): `aro-1.5` is the generation's general capability, `aro-code` / `aro-research` / `aro-translate` are ARO 1.5's coding, research and translation capabilities, and `aro-vision` / `aro-voice` / `aro-creative` are planned capabilities not yet available in any generation. Source of truth for training (training/aro_training/models.py), the Supabase seed and docs/MODELS.md. Statuses are defaults; admins change live status/limits in the admin dashboard. Auto-routing rules live in supabase/functions/_shared/aro.ts.",
+  "_doc": "ARO is ONE model family developed by ARO Group, released in generations (ARO 1.5, ARO 2.0, …). `generations` describes each generation: its identity, intelligence level, configuration, capabilities and roadmap. `models` are the capability entries the product exposes (ids are stable keys used by plans, purchases, usage, served adapter names and the app; they are not separate products): `aro-1.5` is the generation's general capability, `aro-code` / `aro-research` / `aro-translate` are ARO 1.5's coding, research and translation capabilities, `aro-vision` looks at pictures itself and reads them for models that can't see (docs/VISION_GATEWAY.md; served by a hosted model until its own weights are trained), and `aro-voice` / `aro-creative` are planned capabilities not yet available in any generation. Source of truth for training (training/aro_training/models.py), the Supabase seed and docs/MODELS.md. Statuses are defaults; admins change live status/limits in the admin dashboard. Auto-routing rules live in supabase/functions/_shared/aro.ts.",
   "family": {
     "name": "ARO",
     "developer": "ARO Group",
@@ -234,10 +234,10 @@
     {
       "id": "aro-vision",
       "name": "Vision",
-      "tagline": "Image understanding — planned capability",
+      "tagline": "Understands pictures, screenshots and documents, also for models that can't see",
       "generation": null,
       "capability": "vision",
-      "default_status": "planned",
+      "default_status": "preview",
       "chat_selectable": true,
       "modalities": {
         "input": [

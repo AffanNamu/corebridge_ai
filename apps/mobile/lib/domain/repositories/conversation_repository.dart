@@ -40,7 +40,7 @@ abstract class ConversationRepository {
     required String conversationId,
     required String provider,
     required String model,
-    required List<Map<String, String>> history,
+    required List<Map<String, dynamic>> history,
     required String userMessage,
     required List<ChatAttachment> attachments,
     required String apiKey,

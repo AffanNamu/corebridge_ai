@@ -142,6 +142,8 @@ class StudioClient {
     bool resend = false,
     /// Answer to a `confirm` event: {'id': callId, 'approve': bool, 'always': bool}.
     Map<String, dynamic>? confirm,
+    /// Pictures sent with a new message: [{'mimeType': 'image/png', 'data': base64}].
+    List<Map<String, String>> images = const [],
     CancelToken? cancelToken,
   }) async* {
     if (supabaseFunctionsBaseUrl.trim().isEmpty) {
@@ -171,6 +173,7 @@ class StudioClient {
         if (state == null && sessionId != null) 'sessionId': sessionId,
         if (resend) 'resend': true,
         if (confirm != null) 'confirm': confirm,
+        if (images.isNotEmpty) 'images': images,
       })));
       final response = await request.close();
       if (response.statusCode != 200) {

@@ -133,18 +133,9 @@ class UserApiKeys {
     }
   }
 
-  /// The model to call. When the message has images and the provider uses
-  /// separate vision models (Qwen), the detected vision model is preferred.
-  /// Model hubs (OpenRouter, Felo, ...) keep the user's own model: when it
-  /// can't see, the server has another model on the key read the picture for
-  /// it (a free one for a free model), so a picture never moves the chat to a
-  /// paid model the user didn't choose.
-  String modelFor(String provider, {bool hasImages = false}) {
-    if (hasImages && provider == 'qwen') {
-      final vision = qwenVisionModel?.trim();
-      if (vision != null && vision.isNotEmpty) return vision;
-      return AiModels.visionModelFor(provider, AiModels.qwenDefault);
-    }
+  /// The model to call. A picture never changes it: when the model can't see, the server has the picture read for it
+  /// (another model on the same key, or ARO Vision), so the user's own choice always writes the answer.
+  String modelFor(String provider) {
     final override = _modelOverrideFor(provider)?.trim();
     if (override != null && override.isNotEmpty) return override;
     return AiModels.defaultFor(provider);

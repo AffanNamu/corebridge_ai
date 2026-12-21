@@ -133,6 +133,9 @@ Deno.test('ARO is refused when the plans database is not configured', async () =
   assertStringIncludes((await res.json()).error, "plans aren't set up");
 });
 
+/** One white pixel. */
+const TINY_PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8/5+hHgAHggJ/PchI7wAAAABJRU5ErkJggg==';
+
 Deno.test('Claude streams text and thinking deltas, images become base64 blocks', async () => {
   let sentBody: any;
   let sentHeaders: Headers | undefined;
@@ -153,20 +156,22 @@ Deno.test('Claude streams text and thinking deltas, images become base64 blocks'
       thinkingEnabled: true,
       messages: [
         { role: 'system', content: 'be nice' },
-        { role: 'user', content: [{ type: 'text', text: 'what is this' }, { type: 'image', mimeType: 'image/png', data: 'AAA' }] },
+        { role: 'user', content: [{ type: 'text', text: 'what is this' }, { type: 'image', mimeType: 'image/png', data: TINY_PNG }] },
       ],
     }),
     { verify: verifyOk, fetchImpl },
   );
   const out = await frames(res);
-  assertEquals(out.slice(1, 3), [{ thinking: 'plan' }, { delta: 'A cat.' }]);
+  assertEquals(out[0], { status: 'Looking at the picture…' });
+  assertEquals((out[1] as any).meta.vision, { route: 'native', pictures: 1 });
+  assertEquals(out.slice(2, 4), [{ thinking: 'plan' }, { delta: 'A cat.' }]);
   assertEquals(sentHeaders?.get('x-api-key'), 'sk-ant');
   assertEquals(sentBody.system.split('\n\n')[0], 'be nice');
   assertStringIncludes(sentBody.system, '"report" or "rapport" for "repo"');
   // Current Claude models take adaptive thinking (a fixed budget is a 400 there).
   assertEquals(sentBody.thinking, { type: 'adaptive', display: 'summarized' });
   assertEquals(sentBody.cache_control, { type: 'ephemeral' });
-  assertEquals(sentBody.messages[0].content[1].source, { type: 'base64', media_type: 'image/png', data: 'AAA' });
+  assertEquals(sentBody.messages[0].content[1].source, { type: 'base64', media_type: 'image/png', data: TINY_PNG });
 });
 
 Deno.test('Gemini uses the native API with the key in a header, not the URL', async () => {

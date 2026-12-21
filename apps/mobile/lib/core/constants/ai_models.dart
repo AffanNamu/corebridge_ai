@@ -31,13 +31,6 @@ class AiModels {
   static const String qwenDefault = 'qwen3.7-max';
   static const String qwenFast = 'qwen-plus';
 
-  /// Last-resort fallback ONLY — used if a user has never connected a
-  /// Qwen key (so auto-detection has never run) but somehow still sends
-  /// an image, or if vision auto-detection itself fails. Once a key is
-  /// connected, UserApiKeys.qwenVisionModel (detected from the user's
-  /// own account) is always preferred over this.
-  static const String qwenVision = 'qwen-vl-max';
-
   /// Maps a provider key to its recommended default model.
   static String defaultFor(String provider) {
     switch (provider) {
@@ -54,26 +47,6 @@ class AiModels {
       default:
         // OpenRouter, Amazon Bedrock and the other many-model providers: the model detected for the key wins.
         return AiProviders.defaultModel(provider);
-    }
-  }
-
-  /// Returns the vision-capable model for a given provider.
-  /// If the provider's default model already supports vision, it returns that.
-  /// Otherwise, it swaps to a known vision model (e.g., Qwen VL).
-  static String visionModelFor(String provider, String fallbackModel) {
-    switch (provider) {
-      case 'qwen':
-        // Qwen's default (qwen3.7-max) is text-only, so we must swap to VL
-        return qwenVision;
-      case 'aro':
-      case 'claude':
-      case 'openai':
-      case 'gemini':
-        // The default models for these providers already support vision
-        return defaultFor(provider);
-      default:
-        // For any other/unknown provider, just stick with the selected model
-        return fallbackModel;
     }
   }
 }

@@ -38,7 +38,7 @@ Deno.test('which models read images', () => {
   assert(e('gemini', 'gemini-2.5-flash'));
   assert(e('qwen', 'qwen-vl-max'));
   assert(!e('qwen', 'qwen-plus'));
-  assert(!e('aro', 'aro-1.5'), 'ARO 1.5 reads text only (Vision is planned)');
+  assert(!e('aro', 'aro-1.5'), 'ARO 1.5 reads text only (ARO Vision reads pictures for it)');
 });
 
 Deno.test('pictures are dropped before saving, and never count against the text budget', () => {

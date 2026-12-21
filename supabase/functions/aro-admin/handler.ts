@@ -235,6 +235,9 @@ async function run(db: Db, admin: string, body: Record<string, unknown>): Promis
       });
     case 'costs':
       return db.rpc('aro_admin_costs', { p_days: int(body.days ?? 7, 'days', { min: 1, max: 365 }) });
+    case 'vision':
+      // How pictures were handled (docs/VISION_GATEWAY.md): counts and cost, never what they show.
+      return db.rpc('aro_vision_stats', { p_days: int(body.days ?? 30, 'days', { min: 1, max: 180 }) });
     case 'updateCostSettings':
       return db.rpc('aro_admin_update_cost_settings', { p_admin: admin, p_patch: costPatch(object(body.patch, 'patch')) });
     case 'services':

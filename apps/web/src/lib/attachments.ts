@@ -10,7 +10,10 @@ export const PASTE_CHARS = 300;
 export const PASTE_LINES = 8;
 export const MAX_IMAGES = 4;
 export const MAX_FILE_CHARS = 50_000;
-export const MAX_IMAGE_BYTES = 3 * 1024 * 1024;
+export const MAX_IMAGE_BYTES = 25 * 1024 * 1024;
+/** Pictures are sent at most this wide or tall (the same as the app). */
+export const MAX_IMAGE_SIDE = 1568;
+export const IMAGE_ACCEPT = 'image/png,image/jpeg,image/webp,image/gif';
 export const MAX_MESSAGE_CHARS = 60_000;
 export const MAX_DOCUMENT_BYTES = 10 * 1024 * 1024;
 /** Characters of document text one chat message carries (the chat server takes about 400k for a whole conversation). */
@@ -82,14 +85,39 @@ export async function readDocument(file: File, maxChars: number): Promise<{ file
   }
 }
 
+const toBlob = (c: HTMLCanvasElement, type: string, quality?: number) => new Promise<Blob | null>((done) => c.toBlob(done, type, quality));
+
+/** Draws a picture afresh: upright, small enough to send, and without the place and camera data photos carry. */
+async function readPicture(file: File): Promise<{ image: ImageAttachment } | { error: string }> {
+  try {
+    const bitmap = await createImageBitmap(file, { imageOrientation: 'from-image' });
+    const scale = Math.min(1, MAX_IMAGE_SIDE / Math.max(bitmap.width, bitmap.height));
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+    canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+    const pen = canvas.getContext('2d')!;
+    pen.imageSmoothingQuality = 'high';
+    pen.fillStyle = '#fff'; // behind transparent parts
+    pen.fillRect(0, 0, canvas.width, canvas.height);
+    pen.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+    bitmap.close();
+    // Screenshots stay PNG, so small text stays sharp; photos and very large ones go as JPEG.
+    const png = /png/i.test(file.type) ? await toBlob(canvas, 'image/png') : null;
+    const blob = png && png.size <= 1_500_000 ? png : await toBlob(canvas, 'image/jpeg', 0.88);
+    if (!blob) throw new Error('empty');
+    return { image: { name: file.name || 'picture', mimeType: blob.type, data: toBase64(new Uint8Array(await blob.arrayBuffer())) } };
+  } catch {
+    return { error: `"${file.name}" could not be opened. It may be damaged; try another copy.` };
+  }
+}
+
 /** Reads a picked or pasted file: a picture, a document, a text file, or why it can't be attached. */
 export async function readAttachment(file: File, maxChars = MAX_FILE_CHARS): Promise<{ image: ImageAttachment } | { file: TextAttachment } | { error: string }> {
   if (isImageFile(file)) {
-    if (file.size > MAX_IMAGE_BYTES) return { error: `"${file.name}" is too large (3 MB at most).` };
-    const bytes = new Uint8Array(await file.arrayBuffer());
-    const mimeType = file.type || (/\.png$/i.test(file.name) ? 'image/png' : /\.webp$/i.test(file.name) ? 'image/webp' : /\.gif$/i.test(file.name) ? 'image/gif' : 'image/jpeg');
-    return { image: { name: file.name || 'picture', mimeType, data: toBase64(bytes) } };
+    if (file.size > MAX_IMAGE_BYTES) return { error: `"${file.name}" is too large (25 MB at most).` };
+    return await readPicture(file);
   }
+  if (/^image\//.test(file.type) || /\.(heic|heif|tiff?|bmp|avif)$/i.test(file.name)) return { error: `"${file.name}" is a kind of picture ARO can't open. Save it as JPEG or PNG and attach that.` };
   if (isDocumentFile(file)) return readDocument(file, maxChars);
   let text: string;
   try {

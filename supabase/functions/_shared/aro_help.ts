@@ -31,7 +31,8 @@ export const HELP_ARTICLES: HelpArticle[] = [
     body: [
       'ARO is the AI assistant in the ARO AI app, developed by ARO Group. The current generation is ARO 1.5.',
       'ARO 1.5 has capabilities rather than separate products: general (ARO 1.5), Code, Research and Translate. Code, Research and Translate are in preview.',
-      'Planned capabilities that are NOT available yet: Vision (image understanding), Voice (speech) and Creative (media generation). Do not claim ARO can do these today.',
+      'Pictures: users can attach pictures (PNG, JPEG, WebP or GIF, up to 4 a message) in chat, ARO Code and Workspace with any model. A model that sees gets the picture; for one that does not, ARO Vision (preview) looks first and the model answers from its report. Small or blurred details can be missed.',
+      'Planned capabilities that are NOT available yet: Voice (speech) and Creative (media generation). Do not claim ARO can do these today.',
       'Right now ARO 1.5 · Code and ARO 1.5 · Translate run on the ARO 1.5 model with specialised instructions; dedicated versions are still being trained.',
       'In chat, users can also pick their own Claude, ChatGPT, Gemini or Qwen keys (see API providers); those answers come from that provider, not from ARO.',
     ].join('\n'),

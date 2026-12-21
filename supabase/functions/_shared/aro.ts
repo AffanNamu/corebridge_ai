@@ -19,8 +19,9 @@ export type AroModelId = typeof ARO_MODEL_IDS[number];
 // The ids are stable keys for capabilities, not separate products: aro-1.5 is
 // the current generation's general capability; aro-code, aro-research and
 // aro-translate are ARO 1.5's coding, research and translation capabilities;
-// aro-vision, aro-voice and aro-creative are planned capabilities that no
-// released generation has yet. Display names match models/catalog.json.
+// aro-vision looks at pictures, also for models that can't see
+// (docs/VISION_GATEWAY.md); aro-voice and aro-creative are planned capabilities
+// that no released generation has yet. Display names match models/catalog.json.
 export const CURRENT_GENERATION = 'ARO 1.5';
 
 const NAMES: Record<AroModelId, string> = {
@@ -137,14 +138,12 @@ export async function resolveAro(
   if (!db) {
     throw new ProviderError("ARO plans aren't set up on the server yet (Supabase database secrets are missing).", 503, false);
   }
+  // Auto sends a picture to ARO Vision. A model the user chose keeps the question: ARO Vision reads the picture for it.
   const images = hasImages(messages);
   const auto = !requested || requested === 'auto' || requested === 'aro';
   const route: Route = auto ? routeAroModel(messages, images) : { model: requested as AroModelId, reason: 'chosen' };
   if (!isAroModelId(route.model)) throw new ProviderError(`Unknown ARO model: ${requested}`, 400, false);
 
-  if (images && route.model !== 'aro-vision') {
-    throw new ProviderError(`${aroName(route.model)} reads text only. Pick Auto to send images, or another model that can read them.`, 400, false);
-  }
   if (route.model === 'aro-voice' || route.model === 'aro-creative') {
     throw new ProviderError(`${aroName(route.model)} isn't a chat capability — it's used from its own screen.`, 400, false);
   }
@@ -164,9 +163,9 @@ export async function resolveAro(
     auth = await check(aroModel);
   }
   if (!auth.allowed) {
-    if (images && auth.reason === 'model_unavailable') {
+    if (images && auto && auth.reason === 'model_unavailable') {
       throw new ProviderError(
-        "ARO can't read images yet (Vision is a planned capability). To ask about an image, pick Claude, ChatGPT, Gemini or Qwen.",
+        "ARO can't look at pictures right now. Try again later, or ask Claude, ChatGPT or Gemini about this one.",
         503,
         false,
       );
@@ -295,6 +294,27 @@ export function aroProviderOrder(env: Env): Array<AroCloudId | 'own'> {
   return order;
 }
 
+/** The hosted vision model on ARO's RunPod account, paid per call (also used by ARO 3D and ARO Image). US$ per million tokens. */
+export const HOSTED_VISION = { endpoint: 'moonshot-kimi', model: 'kimi-k2.6', price: { input: 0.95, output: 4 } };
+
+/**
+ * ARO Vision on a hosted model, when ARO already has a RunPod key (its own models run there, or ARO_VISION_RUNPOD_API_KEY).
+ * ARO_VISION_HOSTED=off turns it off; ARO_VISION_HOSTED_MODEL picks another model of that endpoint.
+ */
+export function hostedVision(env: Env): Endpoint | null {
+  if (env('ARO_VISION_HOSTED')?.trim().toLowerCase() === 'off') return null;
+  const onRunpod = /^https:\/\/api\.runpod\.ai\//.test(env('ARO_MODEL_BASE_URL')?.trim() ?? '');
+  const apiKey = cleanKey(env('ARO_VISION_RUNPOD_API_KEY')) || (onRunpod ? cleanKey(env('ARO_MODEL_API_KEY')) : '');
+  if (!apiKey) return null;
+  const model = env('ARO_VISION_HOSTED_MODEL')?.trim() || HOSTED_VISION.model;
+  return {
+    provider: 'aro', kind: 'openai', baseUrl: `https://api.runpod.ai/v2/${HOSTED_VISION.endpoint}/openai/v1`, apiKey, model, servedBy: 'runpod',
+    // Thinking off: a picture is described in seconds. This model takes only this temperature then.
+    extraBody: { thinking: { type: 'disabled' }, temperature: 0.6 },
+    ...(model === HOSTED_VISION.model ? { priceUsdPerMTok: HOSTED_VISION.price } : {}),
+  };
+}
+
 export function aroEndpoints(kind: string, servedName: string, env: Env): Endpoint[] {
   const endpoints: Endpoint[] = [];
   const key = cleanKey(env('ARO_MODEL_API_KEY')) || 'aro-no-key';
@@ -303,9 +323,13 @@ export function aroEndpoints(kind: string, servedName: string, env: Env): Endpoi
   const own = (): Endpoint[] => {
     if (kind === 'vision') {
       const url = env('ARO_VISION_BASE_URL')?.trim();
-      return url
-        ? [{ provider: 'aro', kind: 'openai', baseUrl: strip(url), apiKey: cleanKey(env('ARO_VISION_API_KEY')) || key, model: servedName, servedBy: 'aro' }]
-        : [];
+      const hosted = hostedVision(env);
+      return [
+        ...(url
+          ? [{ provider: 'aro' as const, kind: 'openai' as const, baseUrl: strip(url), apiKey: cleanKey(env('ARO_VISION_API_KEY')) || key, model: servedName, servedBy: 'aro' }]
+          : []),
+        ...(hosted ? [hosted] : []),
+      ];
     }
     const url = env('ARO_MODEL_BASE_URL')?.trim();
     if (!url) return [];
@@ -336,6 +360,7 @@ export function aroEndpoints(kind: string, servedName: string, env: Env): Endpoi
     }
   }
 
+  if (kind === 'vision') for (const e of endpoints) e.sees = true;
   if (endpoints.length === 0) {
     throw new ProviderError('The ARO model server is offline right now. Please try again later or pick another model.', 503, false);
   }

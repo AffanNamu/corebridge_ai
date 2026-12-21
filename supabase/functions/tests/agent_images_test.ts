@@ -1,5 +1,6 @@
 import { assert, assertEquals, assertStringIncludes } from 'jsr:@std/assert@1';
-import { handleRequest, parseUserImages } from '../aro-agent/handler.ts';
+import { handleRequest } from '../aro-agent/handler.ts';
+import { parseUserImages } from '../_shared/vision/agent.ts';
 import { readSseData } from '../_shared/http.ts';
 import { scriptedModel } from './agent_harness.ts';
 import { dropImages, toAnthropicMessages, toOpenAIMessages, withoutImages, type AgentMessage } from '../_shared/llm/tool_chat.ts';
@@ -74,14 +75,15 @@ Deno.test('a picture reaches a model that sees images, and is not kept in the sa
   assertStringIncludes(saved, '1 picture attached by the user');
 });
 
-Deno.test('a text-only model refuses pictures up front with a clear reason', async () => {
+Deno.test('a text-only model with nobody to read the picture says so, and the model is not asked', async () => {
   const model = scriptedModel([{ text: 'never called' }]);
   const res = await handleRequest(
     request({ ...base, model: 'gpt-3.5-turbo', message: 'Look at this', images: [{ mimeType: 'image/png', data: PNG }] }),
-    { verify, fetchImpl: githubFetch(model.handler) },
+    { verify, fetchImpl: githubFetch((body) => (body ? model.handler(body) : { data: [] })), db: null },
   );
-  assertEquals(res.status, 400);
-  assertStringIncludes((await res.json()).error, 'reads text only');
+  const out = await events(res);
+  assertStringIncludes(out.find((e) => e.type === 'error').message, "can't see pictures");
+  assertEquals(out.at(-1).status, 'error');
   assertEquals(model.seen.length, 0);
 });
 

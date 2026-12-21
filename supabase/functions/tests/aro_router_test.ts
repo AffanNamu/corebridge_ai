@@ -4,6 +4,7 @@ import { handleRequest as routerRequest } from '../ai-router/handler.ts';
 import { routeAroModel } from '../_shared/aro.ts';
 import { readSseData } from '../_shared/http.ts';
 import { testDb } from './pg.ts';
+import { jpegBase64 } from './vision_pictures.ts';
 
 const opts = { sanitizeResources: false, sanitizeOps: false };
 const USER = 'firebase-user-1';
@@ -124,15 +125,13 @@ Deno.test({ name: 'failed answers are refunded', ...opts, fn: async () => {
   assertEquals(usage[0].requests, 0);
 } });
 
-Deno.test({ name: 'images: Auto picks the Vision capability; text-only capabilities refuse them', ...opts, fn: async () => {
+Deno.test({ name: 'images: Auto picks the Vision capability, on ARO\'s own vision server when there is one', ...opts, fn: async () => {
   const db = await testDb();
-  const image = { role: 'user', content: [{ type: 'text', text: 'What is this?' }, { type: 'image', mimeType: 'image/png', data: 'AAA' }] };
-  const planned = await routerRequest(post({ provider: 'aro', model: 'auto', messages: [image] }), { verify, db, env: ARO_ENV });
-  assertEquals(planned.status, 503);
-  assertStringIncludes((await planned.json()).error, "ARO can't read images yet (Vision is a planned capability)");
-
-  const wrong = await routerRequest(post({ provider: 'aro', model: 'aro-1.5', messages: [image] }), { verify, db, env: ARO_ENV });
-  assertEquals(wrong.status, 400);
+  const image = { role: 'user', content: [{ type: 'text', text: 'What is this?' }, { type: 'image', mimeType: 'image/jpeg', data: jpegBase64() }] };
+  await db.rpc('aro_admin_update_model', { p_admin: 'admin', p_id: 'aro-vision', p_patch: { status: 'planned' } });
+  const off = await routerRequest(post({ provider: 'aro', model: 'auto', messages: [image] }), { verify, db, env: ARO_ENV });
+  assertEquals(off.status, 503);
+  assertStringIncludes((await off.json()).error, "ARO can't look at pictures right now");
 
   await db.rpc('aro_admin_update_model', { p_admin: 'admin', p_id: 'aro-vision', p_patch: { status: 'live' } });
   let visionUrl = '';
@@ -144,7 +143,8 @@ Deno.test({ name: 'images: Auto picks the Vision capability; text-only capabilit
     verify, db, fetchImpl: vision, env: env({ ARO_MODEL_BASE_URL: 'https://aro.example/v1', ARO_VISION_BASE_URL: 'https://vision.example/v1' }),
   }));
   assertEquals(visionUrl, 'https://vision.example/v1/chat/completions');
-  assertEquals(out[0].meta.aroModel, 'aro-vision');
+  const meta = out.find((f) => f.meta).meta;
+  assertEquals([meta.aroModel, meta.vision.route], ['aro-vision', 'native']);
 } });
 
 Deno.test({ name: 'overview action: plan, usage and admin flag for the app', ...opts, fn: async () => {

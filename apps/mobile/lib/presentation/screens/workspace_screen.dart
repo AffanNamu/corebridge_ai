@@ -24,8 +24,11 @@ import '../widgets/connect_card.dart';
 import '../widgets/live_work.dart';
 import '../widgets/model_picker_chip.dart';
 import '../widgets/repo_picker.dart';
-import '../widgets/composer_attachments.dart' show OutgoingMessage;
+import '../widgets/composer_attachments.dart';
 import '../widgets/message_queue.dart';
+
+/// The longest message the server takes here (aro-studio MAX_MESSAGE_CHARS), attached files included.
+const int maxWorkspaceMessageChars = 20000;
 
 /// Ideas to start from, shown as chips.
 const workspaceIdeas = [
@@ -458,6 +461,7 @@ class WorkspaceScreen extends ConsumerStatefulWidget {
 
 class _WorkspaceScreenState extends ConsumerState<WorkspaceScreen> {
   late final _input = TextEditingController(text: widget.starter ?? '');
+  final _attachments = ComposerAttachments();
   final _scroll = ScrollController();
   WorkspaceSession? _session;
   late final List<AgentTimelineItem> _timeline = [...?widget.session?.timeline];
@@ -471,17 +475,19 @@ class _WorkspaceScreenState extends ConsumerState<WorkspaceScreen> {
   bool _stopAsked = false;
 
   /// Messages sent while ARO was working, in order.
-  final List<String> _queue = [];
+  final List<OutgoingMessage> _queue = [];
   // A new task's id until its first state comes back, so a run cut off early is found on the server.
   String? _taskId;
   // The message a dropped run was cut off on, sent again by Continue when no state came back during that run.
   String? _resendMessage;
+  List<Map<String, String>> _resendImages = const [];
   bool _resendOnContinue = false;
 
   @override
   void initState() {
     super.initState();
     _session = widget.session;
+    _attachments.watch(_input);
     if (_session?.status == 'awaiting_confirmation' && _session?.stateJson != null) {
       // Ask the server to show the waiting approval again.
       WidgetsBinding.instance.addPostFrameCallback((_) => _run(continueRun: true));
@@ -492,6 +498,7 @@ class _WorkspaceScreenState extends ConsumerState<WorkspaceScreen> {
   void dispose() {
     _cancel?.cancel();
     _input.dispose();
+    _attachments.dispose();
     _scroll.dispose();
     super.dispose();
   }
@@ -502,13 +509,19 @@ class _WorkspaceScreenState extends ConsumerState<WorkspaceScreen> {
 
   /// Sends what is in the box, or lets it wait its turn while ARO works or waits for an approval.
   void _send() {
-    final text = _input.text.trim();
-    if (text.isEmpty) return;
+    if (_input.text.trim().isEmpty && _attachments.isEmpty) return;
+    final out = _attachments.preview(_input.text);
+    if (out.text.length > maxWorkspaceMessageChars) {
+      _snack('That message is too long (about ${maxWorkspaceMessageChars ~/ 1000}k characters at most). Attach only what matters.');
+      return;
+    }
     if (_busy || _confirm != null) {
       _input.clear();
-      setState(() => _queue.add(text));
+      _attachments.clear();
+      setState(() => _queue.add(out));
     } else {
-      _run(message: text);
+      // The box is emptied once the run can start, so a missing key loses nothing.
+      _run(outgoing: out);
     }
   }
 
@@ -517,11 +530,13 @@ class _WorkspaceScreenState extends ConsumerState<WorkspaceScreen> {
 
   void _sendNextWaiting() {
     if (_running || _confirm != null || _queue.isEmpty) return;
-    unawaited(_run(message: _queue.first, waited: true));
+    unawaited(_run(outgoing: _queue.first, waited: true));
   }
 
-  Future<void> _run({String? message, bool continueRun = false, Map<String, dynamic>? confirm, bool auto = false, bool waited = false}) async {
+  Future<void> _run({OutgoingMessage? outgoing, bool continueRun = false, Map<String, dynamic>? confirm, bool auto = false, bool waited = false}) async {
     if (_running) return;
+    final message = outgoing?.text;
+    final said = outgoing == null ? null : (outgoing.typed.isNotEmpty ? outgoing.typed : (outgoing.summary ?? outgoing.text));
     final uid = ref.read(firebaseServiceProvider).currentUserId;
     if (uid == null) return;
     // The next round of a long job keeps the timer; anything the user does starts a new one.
@@ -539,11 +554,12 @@ class _WorkspaceScreenState extends ConsumerState<WorkspaceScreen> {
     }
     await moveToolServersOnce(ref.read(mcpServersRepositoryProvider), ref.read(toolServersClientProvider), uid);
     final now = DateTime.now();
-    var session = _session ?? WorkspaceSession(id: '', ownerId: uid, title: (message ?? 'Workspace').split('\n').first, createdAt: now, updatedAt: now);
-    if (message != null) {
-      _timeline.add(AgentTimelineItem(kind: 'user', text: message, at: now));
+    var session = _session ?? WorkspaceSession(id: '', ownerId: uid, title: (said ?? 'Workspace').split('\n').first, createdAt: now, updatedAt: now);
+    if (outgoing != null) {
+      _timeline.add(AgentTimelineItem(kind: 'user', text: said!, detail: outgoing.summary, at: now));
       if (!waited) {
         _input.clear();
+        _attachments.clear();
       } else if (_queue.isNotEmpty) {
         _queue.removeAt(0);
       }
@@ -566,7 +582,10 @@ class _WorkspaceScreenState extends ConsumerState<WorkspaceScreen> {
     var stateJson = session.stateJson;
     var gotState = false;
     final resend = _resendOnContinue && continueRun && message == null && confirm == null;
-    if (message != null) _resendMessage = message;
+    if (outgoing != null) {
+      _resendMessage = message;
+      _resendImages = outgoing.imagePayload;
+    }
     _resendOnContinue = false;
     final carriedMessage = message != null || resend;
     if (stateJson == null && (!continueRun || _taskId == null)) _taskId = const Uuid().v4();
@@ -581,6 +600,7 @@ class _WorkspaceScreenState extends ConsumerState<WorkspaceScreen> {
             state: stateJson == null ? null : jsonDecode(stateJson) as Map<String, dynamic>,
             sessionId: stateJson == null ? _taskId : null,
             resend: resend,
+            images: resend ? _resendImages : (outgoing?.imagePayload ?? const []),
             cancelToken: cancel,
           );
       await for (final e in stream) {
@@ -671,7 +691,7 @@ class _WorkspaceScreenState extends ConsumerState<WorkspaceScreen> {
         if (open != null) {
           final carried = carriedConversation(_timeline.where((t) => t.text != open['text']).toList());
           unawaited(openRepoFromChat(context, open,
-              carried: carried, carriedFrom: 'Workspace', waiting: [for (final m in _queue) OutgoingMessage(text: m, typed: m)]));
+              carried: carried, carriedFrom: 'Workspace', waiting: [..._queue]));
         } else if (next) {
           unawaited(_run(continueRun: true, auto: true));
         } else if (status == 'completed' && !_stopAsked && !cancel.isCancelled) {
@@ -756,11 +776,19 @@ class _WorkspaceScreenState extends ConsumerState<WorkspaceScreen> {
             const SingleChildScrollView(scrollDirection: Axis.horizontal, child: ModelPickerChip(showChatMode: false)),
             const SizedBox(height: 6),
             MessageQueueView(
-              messages: _queue,
+              messages: [for (final m in _queue) m.typed.isNotEmpty ? m.typed : (m.summary ?? 'Attachment')],
               onRemove: (i) => setState(() => _queue.removeAt(i)),
               onSendNext: _busy || confirm != null ? null : _sendNextWaiting,
             ),
+            ComposerAttachmentsView(attachments: _attachments),
             Row(children: [
+              IconButton(
+                key: const ValueKey('workspace-attach'),
+                icon: Icon(Icons.add_circle_outline_rounded, color: AppColors.textSecondary),
+                tooltip: 'Attach files or pictures',
+                visualDensity: VisualDensity.compact,
+                onPressed: () => _attachments.showMenu(context),
+              ),
               Expanded(
                 child: TextField(
                   key: const ValueKey('workspace-input'),
@@ -863,7 +891,17 @@ class WorkspaceTimelineTile extends StatelessWidget {
             margin: const EdgeInsets.only(bottom: 10, left: 40),
             padding: const EdgeInsets.all(12),
             decoration: BoxDecoration(color: AppColors.accent.withValues(alpha: 0.18), borderRadius: BorderRadius.circular(AppRadii.md)),
-            child: Text(item.text),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.end, mainAxisSize: MainAxisSize.min, children: [
+              Text(item.text),
+              if (item.detail != null && item.detail != item.text) ...[
+                const SizedBox(height: 4),
+                Row(mainAxisSize: MainAxisSize.min, children: [
+                  Icon(Icons.attach_file_rounded, size: 14, color: AppColors.textSecondary),
+                  const SizedBox(width: 4),
+                  Flexible(child: Text(item.detail!, style: TextStyle(color: AppColors.textSecondary, fontSize: 12))),
+                ]),
+              ],
+            ]),
           ),
         );
       case 'worked':

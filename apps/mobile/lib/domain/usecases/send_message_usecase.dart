@@ -2,6 +2,7 @@ import '../../core/utils/cancel_token.dart';
 import '../entities/ai_stream_event.dart';
 import '../entities/chat_attachment.dart';
 import '../entities/message_entity.dart';
+import '../entities/picture_turns.dart';
 import '../entities/user_api_keys.dart';
 import '../entities/work_step.dart';
 import '../repositories/conversation_repository.dart';
@@ -34,10 +35,6 @@ class SendMessageUseCase {
     Map<String, dynamic>? discussion,
     CancelToken? cancelToken,
   }) async* {
-    if (provider == 'aro' && attachments.isNotEmpty && aroModel != 'auto' && aroModel != 'aro-vision') {
-      throw StateError('ARO 1.5 reads text only. To send images, pick ARO 1.5 (Auto), or Claude, ChatGPT, Gemini or Qwen.');
-    }
-
     final apiKeys = await _userSettingsRepository.getApiKeys(uid);
     // ARO 1.5 runs on ARO AI's own server — no user key involved.
     // A key saved on the server isn't sent: the server uses it when the request has none.
@@ -47,9 +44,8 @@ class SendMessageUseCase {
       throw StateError('No API key set for $provider. Add one in Settings → AI Providers.');
     }
 
-    final model = provider == 'aro'
-        ? (aroModel ?? 'auto')
-        : apiKeys.modelFor(provider, hasImages: attachments.isNotEmpty);
+    // Any model takes a picture: when it can't see, ARO Vision reads the picture for it on the server.
+    final model = provider == 'aro' ? (aroModel ?? 'auto') : apiKeys.modelFor(provider);
 
     await _conversationRepository.appendMessage(
       conversationId: conversationId,
@@ -57,7 +53,7 @@ class SendMessageUseCase {
       content: userMessage,
     );
 
-    final historyMaps = history.map((m) => {'role': m.role.name, 'content': m.content}).toList();
+    final historyMaps = historyTurns(history, keepPictures: attachments.isEmpty);
     final contentBuffer = StringBuffer();
     final thinkingBuffer = StringBuffer();
     String servedBy = provider;

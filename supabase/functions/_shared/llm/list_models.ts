@@ -68,60 +68,12 @@ export async function listModelsWithFree(
 }
 
 /** A one-key provider's chat models, as its own list describes them (free, reads pictures). */
-async function hubListing(provider: HubProviderId, key: string, fetchImpl: typeof fetch, env: Env) {
+export async function hubListing(provider: HubProviderId, key: string, fetchImpl: typeof fetch, env: Env) {
   const entry = HUB_PROVIDERS[provider];
   const target = hubTarget(provider, key);
   const auth = { Authorization: `Bearer ${target.key}`, ...(provider === 'openrouter' ? openRouterHeaders(env) : {}) };
   const url = /^https:\/\//.test(entry.modelsPath) ? entry.modelsPath : `${target.baseUrl}${entry.modelsPath}`;
   return chatModelsFrom(await getJson(fetchImpl, url, auth));
-}
-
-/** How many models may try to read a picture for a model that can't see. */
-export const PICTURE_READERS = 3;
-
-export interface PictureSight {
-  /** Whether the chosen model reads pictures itself; undefined when the provider's list doesn't say. */
-  sees: boolean | undefined;
-  /** Models on the same key that can read the picture for it, free ones first (paid ones only for a paid model). */
-  readers: Endpoint[];
-  /** The chosen model is free, so only free readers are offered. */
-  free: boolean;
-}
-
-/**
- * Can the chosen model read pictures, and if not, which models on the same key can read them for it. A free model
- * only ever gets free readers, so nobody pays for a picture they sent to a free model. Providers that aren't model
- * hubs (Anthropic, OpenAI, Gemini, Qwen) say nothing here: their chat models read pictures themselves.
- */
-export async function pictureSight(
-  endpoint: Endpoint,
-  fetchImpl: typeof fetch = fetch,
-  env: Env = (name) => Deno.env.get(name),
-  limit = PICTURE_READERS,
-): Promise<PictureSight> {
-  const provider = endpoint.provider;
-  const free = isFreeModelId(endpoint.model);
-  if (!isHubProvider(provider) || provider === 'bedrock') return { sees: undefined, readers: [], free };
-  let listed: Awaited<ReturnType<typeof hubListing>>;
-  try {
-    listed = await hubListing(provider, endpoint.apiKey, fetchImpl, env);
-  } catch {
-    return { sees: undefined, readers: [], free };
-  }
-  const entry = HUB_PROVIDERS[provider];
-  const sees = (m: { id: string; image?: boolean }) => m.image ?? entry.vision.test(m.id);
-  const me = listed.find((m) => m.id === endpoint.model);
-  const isFree = free || me?.free === true;
-  const others = listed.filter((m) => m.id !== endpoint.model && sees(m));
-  const ids = [
-    ...rankHub(others.filter((m) => m.free), FREE_KEEP),
-    ...(isFree ? [] : rankHub(others.filter((m) => !m.free), entry.keep)),
-  ].slice(0, limit);
-  return {
-    sees: me ? sees(me) : entry.vision.test(endpoint.model) || undefined,
-    readers: ids.map((model) => ({ ...endpoint, model })),
-    free: isFree,
-  };
 }
 
 /** How many other free models the chat tries when a free model's host is down. */

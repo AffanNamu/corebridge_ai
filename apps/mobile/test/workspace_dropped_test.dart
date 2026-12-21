@@ -65,6 +65,7 @@ class _Studio extends StudioClient {
     String? sessionId,
     bool resend = false,
     Map<String, dynamic>? confirm,
+    List<Map<String, String>> images = const [],
     CancelToken? cancelToken,
   }) async* {
     calls.add((continueRun: continueRun, sessionId: sessionId, hasState: state != null, message: message, resend: resend));

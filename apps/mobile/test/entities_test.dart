@@ -13,11 +13,11 @@ void main() {
       expect(keys.modelFor('aro'), 'aro-1.5');
     });
 
-    test('Qwen images use the detected vision model', () {
+    test('a picture never changes the model the user picked', () {
       const keys = UserApiKeys(qwenModel: 'qwen3-max', qwenVisionModel: 'qwen-vl-plus');
       expect(keys.modelFor('qwen'), 'qwen3-max');
-      expect(keys.modelFor('qwen', hasImages: true), 'qwen-vl-plus');
-      expect(const UserApiKeys().modelFor('qwen', hasImages: true), 'qwen-vl-max');
+      // The detected vision model stays saved: the server may read a picture with it.
+      expect(UserApiKeys.fromMap(keys.toMap()).qwenVisionModel, 'qwen-vl-plus');
     });
 
     test('round-trips GitHub connection', () {
@@ -94,7 +94,7 @@ void main() {
     expect(shown, core);
     final withOr = pickerModels(const {'openrouter'}, availableModels.first).where((m) => !m.isAro).map((m) => m.provider);
     expect(withOr, [...core, 'openrouter']);
-    expect(availableModels.where((m) => m.supportsVision && m.isAro).map((m) => m.aroModel), ['auto', 'aro-vision']);
+    expect(availableModels.where((m) => m.label.contains('coming soon')), isEmpty);
   });
 
   test('AgentSession reads the step awaiting approval from its state', () {

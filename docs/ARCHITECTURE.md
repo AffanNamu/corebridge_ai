@@ -15,7 +15,7 @@
    │    │     ├─ aro_authorize (plan/credits) ◄──  aro_credit_balances/ledger, aro_usage_daily,
    │    │     ├─ text models ─► vLLM: base + LoRA  model_evaluations, aro_admin_audit
    │    │     │   (aro-1.5, aro-code, aro-research, aro-translate)
-   │    │     ├─ aro-vision ─► vision server (Qwen3-VL)
+   │    │     ├─ aro-vision ─► vision server or hosted model (docs/VISION_GATEWAY.md)
    │    │     └─ backup model while the ARO server is offline
    │    └─ claude / openai / gemini / qwen ──► provider API with the user's key
    ├─ aro-agent   GitHub coding agent (SSE) — runs on ARO 1.5 (coding capability) or a BYOK model

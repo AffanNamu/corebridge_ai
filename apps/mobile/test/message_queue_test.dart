@@ -1,3 +1,4 @@
+import 'dart:convert';
 // Messages sent while ARO works wait in a numbered list and go one by one when it finishes (docs/MESSAGE_QUEUE.md),
 // and the chat shows a button to the right Studio (docs/STUDIO_HINTS.md).
 import 'dart:async';
@@ -46,6 +47,8 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
+// ignore: depend_on_referenced_packages
+import 'package:image_picker_platform_interface/image_picker_platform_interface.dart';
 
 mixin _Offline {
   @override
@@ -165,6 +168,7 @@ class _Agent extends AgentClient {
 
 class _Studio extends StudioClient {
   final _Script s;
+  final pictures = <int>[];
   _Studio(this.s) : super('x');
   @override
   Stream<AgentEvent> run({
@@ -177,9 +181,12 @@ class _Studio extends StudioClient {
     String? sessionId,
     bool resend = false,
     Map<String, dynamic>? confirm,
+    List<Map<String, String>> images = const [],
     CancelToken? cancelToken,
-  }) =>
-      s.play(message);
+  }) {
+    pictures.add(images.length);
+    return s.play(message);
+  }
 }
 
 class _Conversations with _Offline implements ConversationRepository {
@@ -208,7 +215,7 @@ class _Conversations with _Offline implements ConversationRepository {
     required String conversationId,
     required String provider,
     required String model,
-    required List<Map<String, String>> history,
+    required List<Map<String, dynamic>> history,
     required String userMessage,
     required List<ChatAttachment> attachments,
     required String apiKey,
@@ -228,6 +235,14 @@ class _Conversations with _Offline implements ConversationRepository {
     yield AiStreamEvent(type: AiStreamEventType.content, text: 'Answer ${asked.length}.');
     await gate.future;
   }
+}
+
+/// The phone's photo library: one small picture.
+class _Photos extends ImagePickerPlatform {
+  static final _png = base64Decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==');
+  @override
+  Future<XFile?> getImageFromSource({required ImageSource source, ImagePickerOptions options = const ImagePickerOptions()}) async =>
+      XFile.fromData(_png, mimeType: 'image/png', name: 'chair.png');
 }
 
 const _repo = GitHubRepo(provider: 'github', host: 'github.com', owner: 'acme', name: 'app', defaultBranch: 'main', isPrivate: true, canPush: true);
@@ -405,6 +420,35 @@ void main() {
     await _settle(t);
     expect(s.calls.length, 1);
     expect(find.byKey(const ValueKey('queue-send-next')), findsOneWidget);
+  });
+
+  testWidgets('Workspace: a picture goes with its message, also after waiting', (t) async {
+    ImagePickerPlatform.instance = _Photos();
+    final studio = _Studio(_Script([_finished, _finished, _finished]));
+    await _open(t, const WorkspaceScreen(), [studioClientProvider.overrideWithValue(studio)]);
+    Future<void> attach() async {
+      await t.tap(find.byKey(const ValueKey('workspace-attach')));
+      await _settle(t);
+      await t.tap(find.text('Photo Library'));
+      await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 100)));
+      await _settle(t);
+      expect(find.byTooltip('Remove picture'), findsOneWidget);
+    }
+
+    await attach();
+    await _type(t, 'Build this chair');
+    expect(find.text('1 picture'), findsOneWidget);
+    expect(find.byTooltip('Remove picture'), findsNothing, reason: 'the box is empty again');
+    await attach();
+    await _shot(t, 'workspace_picture');
+    await _type(t, 'And this table');
+    await _type(t, 'Then a lamp');
+    studio.s.gates[0].complete();
+    await _settle(t);
+    studio.s.gates[1].complete();
+    await _settle(t);
+    expect(studio.s.calls, ['Build this chair', 'And this table', 'Then a lamp']);
+    expect(studio.pictures, [1, 1, 0]);
   });
 
   testWidgets('Workspace: messages wait, also while an approval is open', (t) async {

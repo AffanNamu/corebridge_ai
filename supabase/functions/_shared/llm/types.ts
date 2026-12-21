@@ -64,6 +64,8 @@ export interface Endpoint {
   extraBody?: Record<string, unknown>;
   /** Extra request headers (e.g. OpenRouter's optional app attribution). Never a key: that is apiKey. */
   headers?: Record<string, string>;
+  /** Set for ARO's own vision models, whatever they are called. */
+  sees?: boolean;
   /** US$ per million tokens, to price a call the provider doesn't price itself (ARO's own cloud accounts). */
   priceUsdPerMTok?: { input: number; output: number };
 }

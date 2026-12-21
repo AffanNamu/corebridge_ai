@@ -33,7 +33,9 @@ The goals for 2.0, 3.0 and 4.0 are targets, not capabilities. Nothing here shoul
 | Web search: answers from live results with citations | — | Available (server-side search) |
 | Coding agent in GitHub repositories | — | Available (tool calling) |
 
-**Planned capabilities, not part of any released generation:** Vision (`aro-vision`, image understanding), Voice (`aro-voice`, speech) and Creative (`aro-creative`, media generation). The server refuses them for everyone until they're built and switched on, and the app labels Vision "coming soon".
+**Pictures:** Vision (`aro-vision`, preview) answers about pictures in Auto, and reads them for every model that can't see ([VISION_GATEWAY.md](VISION_GATEWAY.md)). Until ARO's own vision weights exist it runs on a hosted model.
+
+**Planned capabilities, not part of any released generation:** Voice (`aro-voice`, speech) and Creative (`aro-creative`, media generation). The server refuses them for everyone until they're built and switched on.
 
 **Why the ids stay `aro-code` and so on:** plans, purchases, usage records, served adapter names and the app all use them as keys. They are capability keys, not product names. Users see "ARO 1.5 · Code", "ARO 1.5 · Research" and "ARO 1.5 · Translate".
 

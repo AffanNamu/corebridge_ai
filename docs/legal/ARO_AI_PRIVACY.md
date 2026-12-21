@@ -24,10 +24,11 @@
 > | Bedrock doesn't store prompts or train on them | AWS's Amazon Bedrock data protection documentation |
 > | Felo passes requests to other hosts and makes no training or sharing promises | Felo's API terms and its `X-Felo-Channel` documentation (openapi.felo.ai) |
 > | Your own API keys: encrypted, hint only, deleted on remove or account deletion | `_shared/provider_keys.ts`, `aro_provider_keys`, `aro_account_tables()` |
+> | Pictures: read for a model that can't see; reports 30 days after last use, counts 180 days, pictures not stored | `_shared/vision/gateway.ts`, `aro_vision_analyses`, `aro_vision_events`, `docs/VISION_GATEWAY.md` |
 > | No ads, no analytics or tracking SDKs | `apps/mobile/pubspec.yaml`, `apps/web/package.json` |
 
 <!-- published:start -->
-Version: 2026-12-20
+Version: 2026-12-21
 
 This policy explains what personal data ARO AI collects, why, who we share it with, how long we keep it, and the choices
 and rights you have. ARO AI (the app, the website and the ARO models) is provided by **Nassara CoreTech Ventures** (ARO
@@ -47,6 +48,7 @@ yourself, at any time, in Settings.
 | ARO's own models, when we serve them through Felo | Felo, and a host Felo chooses to run the model | ARO, Felo and that host (section 3) |
 | Claude, ChatGPT, Gemini or Qwen | That company | ARO and that company |
 | A provider you connect with your own API key | That provider | ARO and that provider, under your own agreement with it |
+| A picture, with a model that can't see pictures | Another model on your own key for that provider if it has one that can see, otherwise ARO Vision (a model that RunPod runs for us). It gets the picture and your message with it, and your model gets its written description | The company that runs the model that looks at it, and ARO |
 | Web search | A search provider: only the search words | ARO and that search provider |
 
 ## 1. What we collect
@@ -62,6 +64,11 @@ tools, the access token you give and the repositories and files ARO works on for
 Bedrock, Felo or Groq), we keep the key encrypted on our servers. It is used only for your own requests to that provider,
 it is never shown back to you or anyone else in full (only a short hint of it), and it is deleted when you remove it or
 delete your account. That provider bills you directly.
+
+**Descriptions of your pictures.** When a model that can't see pictures needs one, another model looks at it (see the
+table above) and we keep its written description, which can include words shown in the picture, so that your next question
+needs no second look. The gateway that does this does not store the picture itself, and only your account can use the
+description.
 
 **Memory, if you turn it on.** Facts ARO remembers about you across chats. Memory is off unless you turn it on; you can
 see and delete everything it holds in Settings → Memory.
@@ -135,7 +142,7 @@ We share your data only with the service providers that run ARO AI for us, and o
 |---|---|
 | Google Firebase | Sign-in, and storing your chats and settings |
 | Supabase | Our database, file storage and servers (Library, projects, jobs, memory, credits) |
-| RunPod | The GPUs that run ARO's own models, ARO 3D and video rendering |
+| RunPod | The GPUs that run ARO's own models, ARO 3D and video rendering, and the hosted model that looks at pictures for ARO Vision |
 | Anthropic, OpenAI, Google (Gemini), Alibaba Cloud (Qwen) | Answer your request when you choose one of their models, or when ARO needs a backup model |
 | OpenRouter, and the hosts it chooses | Run some of ARO's own models for us (only hosts that don't collect your data), and answer your request when you connect your own OpenRouter key |
 | Amazon Web Services (Amazon Bedrock) | Runs some of ARO's own models for us (it does not store or train on requests), and answers your request when you connect your own Bedrock key |
@@ -168,6 +175,8 @@ China (for example DeepSeek), and process your requests there under their own po
 * **Usage records:** while your account exists. Totals without your identity (for example daily costs) are kept longer.
 * **Short-lived copies:** answers to one-off short questions may be kept for up to 6 hours to answer the same question
   faster; they are stored under a one-way code of the question, not under your name.
+* **Descriptions of your pictures:** 30 days after they were last used, or until you delete your account. Counts of how
+  pictures were handled (never what they show) are kept for 180 days.
 * **Training:** if you allowed training and then turn it off or delete your account, your chats are not used in any new
   training. An ARO model already trained cannot have single examples removed from it.
 

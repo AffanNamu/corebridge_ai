@@ -121,6 +121,9 @@ class ComposerAttachments extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// The message as it would go out now, with the attachments still in place.
+  OutgoingMessage preview(String typed) => composeOutgoing(typed, files, images);
+
   /// Takes the attachments out, folded into the message.
   OutgoingMessage take(String typed) {
     final out = composeOutgoing(typed, files, images);

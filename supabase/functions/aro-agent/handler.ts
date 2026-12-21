@@ -39,6 +39,8 @@ import { asksToCompact } from '../_shared/conversation_memory.ts';
 import { CONNECT_PROMPT_LINE, CONNECT_TOOL } from '../_shared/integrations/connect_check.ts';
 import { githubAppConfig } from '../_shared/integrations/github_app.ts';
 import { agentEndpoint, type AroResolution, canTryNext, resolveAro } from '../_shared/aro.ts';
+import { AgentPictures, parseUserImages, PICTURES_ONLY } from '../_shared/vision/agent.ts';
+import { preparePictures } from '../_shared/vision/gateway.ts';
 import type { WebDeps } from '../_shared/web.ts';
 import { aroContextTokens, gate, GateError, type GateResult, logUsage, type UsageEvent } from '../_shared/cost.ts';
 import { type Db, dbFromEnv } from '../_shared/db.ts';
@@ -58,7 +60,7 @@ import { CORS_HEADERS, errorResponse, jsonResponse, keepAlive, SSE_DONE, SSE_HEA
 import { serviceTermsNeeded } from '../_shared/terms.ts';
 import { resolveEndpoints } from '../_shared/llm/providers.ts';
 import {
-  type AgentMessage, type AssistantTurn, chatWithTools, dropImages, seesImages, type ToolCall, type ToolDefinition, type ToolResult, type UserImage,
+  type AgentMessage, type AssistantTurn, chatWithTools, dropImages, seesImages, type ToolCall, type ToolDefinition, type ToolResult,
   withoutImages,
 } from '../_shared/llm/tool_chat.ts';
 import { type Endpoint, isProviderId, PROVIDER_LIST_TEXT, ProviderError } from '../_shared/llm/types.ts';
@@ -158,9 +160,6 @@ const MAX_STEPS_PER_REQUEST = 25;
 const DEFAULT_TIME_BUDGET_MS = 110_000; // Edge Functions stop at 150 s.
 const MAX_MESSAGE_CHARS = 60_000;
 /** Pictures the user can attach to one message, and the largest one (base64 characters, about 3 MB). */
-const MAX_USER_IMAGES = 4;
-const MAX_USER_IMAGE_CHARS = 4_000_000;
-const USER_IMAGE_TYPES = new Set(['image/png', 'image/jpeg', 'image/webp', 'image/gif']);
 /** Tokens per run when no plan limit applies (bring-your-own-key without a database). */
 const DEFAULT_MAX_RUN_TOKENS = 400_000;
 /** The same tool call with the same arguments this many times in a row stops the run. */
@@ -325,9 +324,13 @@ export async function handleRequest(req: Request, deps: AgentDeps): Promise<Resp
 
   let message = typeof body.message === 'string' ? body.message.trim() : '';
   if (message.length > MAX_MESSAGE_CHARS) return errorResponse('Message is too long', 400);
-  if (!message && body.continue !== true) return errorResponse('Send a message or continue: true', 400);
-  let images = parseUserImages(body.images);
+  const images = parseUserImages(body.images);
   if (typeof images === 'string') return errorResponse(images, 400);
+  if (images.length && !message) message = PICTURES_ONLY;
+  if (!message && body.continue !== true) return errorResponse('Send a message or continue: true', 400);
+  const checked = await preparePictures(images);
+  if (typeof checked === 'string') return errorResponse(checked, 400);
+  let pictures = checked;
 
   const env = deps.env ?? ((name: string) => Deno.env.get(name));
   const db = deps.db === undefined ? dbFromEnv(env) : deps.db;
@@ -402,15 +405,6 @@ export async function handleRequest(req: Request, deps: AgentDeps): Promise<Resp
   } catch (err) {
     return err instanceof ProviderError ? errorResponse(err.message, err.status) : errorResponse('Bad request', 400);
   }
-  // Pictures need a model that can see them; ARO 1.5 reads text only.
-  if (images.length && !endpoints.some(seesImages)) {
-    if (db && aro) await refund(db, user.uid, aro.aroModel, aro.authorization.via).catch(() => {});
-    return errorResponse(
-      "This model reads text only, so it can't look at the attached pictures. Describe what the picture shows, or pick a model that can see images (for example Claude or GPT with your own key).",
-      400,
-    );
-  }
-
   // Hosts whose download links need the key (GitLab) hand the sandbox a short-lived copy from private storage.
   const storage = deps.storage === undefined ? storageFromEnv(env, deps.fetchImpl) : deps.storage;
   const stash = storageStash(storage, user.uid);
@@ -474,7 +468,7 @@ export async function handleRequest(req: Request, deps: AgentDeps): Promise<Resp
   // When a newer checkpoint was found, that message is already in it.
   if (recovered && body.resend === true) {
     message = '';
-    images = [];
+    pictures = [];
   }
   // Tool servers sent with the request by older app versions; newer ones keep them on the server (loaded below).
   const mcpServers = parseMcpServers(body.mcp);
@@ -660,7 +654,16 @@ export async function handleRequest(req: Request, deps: AgentDeps): Promise<Resp
           answer,
           userMessage: message || undefined,
           carryOn: body.carryOn === true && !!agentState.plan,
-          userImages: images.length ? images : undefined,
+          pictures: pictures.length
+            ? new AgentPictures(pictures, endpoints[0], {
+              db, user: user.uid, admin: limits.admin === true, env, fetchImpl: deps.fetchImpl, conversationId: agentState.sessionId, surface: 'code', traceId,
+              onStatus: (text) => send({ type: 'status', text }),
+              log: (c) => logUsage(db, {
+                traceId, userId: user.uid, surface: 'agent', provider: c.endpoint.provider, aroModel: c.endpoint.provider === 'aro' ? 'aro-vision' : undefined,
+                model: c.endpoint.model, servedBy: c.endpoint.servedBy, usage: c.usage, latencyMs: c.latencyMs, status: c.status,
+              }, env, deps.fetchImpl),
+            }, (text) => send({ type: 'status', text }))
+            : undefined,
           lessons,
           skills,
           record: db
@@ -740,8 +743,8 @@ interface RunOptions {
   userMessage?: string;
   /** userMessage only says to carry on with the current plan (background builds): the plan stays valid. */
   carryOn?: boolean;
-  /** Pictures attached to userMessage (only models that read images get them; never stored). */
-  userImages?: UserImage[];
+  /** Pictures attached to userMessage: for the model itself, or read for it by ARO Vision. Never stored. */
+  pictures?: AgentPictures;
   /** Saves the state (Postgres) after each step. */
   checkpoint?: (state: AgentState, status: 'running' | RunStatus) => Promise<unknown>;
   sleep?: (ms: number) => Promise<void>;
@@ -849,6 +852,7 @@ export async function runAgent(
     options.record?.(kind, lesson).catch((e) => console.error('aro-agent: episode log failed', e));
   let tokens = 0;
   const addUserMessage = async (text: string) => {
+    const asked = text;
     // A long spoken message is read once on its own first: what the user wants, as a list (docs/UNDERSTANDING_MESSAGES.md).
     let reading: Awaited<ReturnType<typeof understand>> = null;
     if (!options.carryOn && !state.ci && looksSpoken(text)) {
@@ -874,8 +878,7 @@ export async function runAgent(
       text = `${text}\n\n${compactedNote(out.folded)}`;
     }
     if (reading) text = `${text}\n\n${readingBlock(reading)}`;
-    const images = options.userImages;
-    state.transcript.push(images?.length ? { role: 'user', text, images } : { role: 'user', text });
+    state.transcript.push({ role: 'user', ...(options.pictures ? await options.pictures.forMessage(text, asked) : { text }) });
     if (state.plan && !options.carryOn) state.planStale = true;
   };
   let step = 0, repeats = 0, invalidStreak = 0, planRefusals = 0;
@@ -1044,6 +1047,7 @@ export async function runAgent(
           } catch (err) {
             const failed = (err as { endpoint?: Endpoint }).endpoint ?? endpoints[0];
             await options.log?.({ model: failed.model, servedBy: failed.servedBy, latencyMs: options.now() - started, status: 'error' });
+            if (await options.pictures?.refused(err, state.transcript)) continue; // read for it instead; the same model goes on
             const transient = err instanceof ProviderError && err.retryable;
             const backoff = 1000 * 2 ** (attempt - 1);
             if (!transient || attempt >= MAX_RETRIES || options.now() + backoff > options.deadline) throw err;
@@ -1427,23 +1431,6 @@ async function reviewStaged(
     `\n\n${CODE_REVIEW_CHECKLIST}` +
     (checkers.length ? `\n\n${reviewBlock(checkers)}` : '');
   return await runReview(endpoints, system, content, { fetchImpl: options.fetchImpl, maxTokens: caps.turnTokens ? Math.min(caps.turnTokens, 1_400) : 1_400 });
-}
-
-/** The pictures in a request (`images: [{ mimeType, data }]`, base64), or why they are refused. */
-export function parseUserImages(raw: unknown): UserImage[] | string {
-  if (raw === undefined || raw === null) return [];
-  if (!Array.isArray(raw)) return 'images must be a list';
-  if (raw.length > MAX_USER_IMAGES) return `Attach at most ${MAX_USER_IMAGES} pictures to one message.`;
-  const out: UserImage[] = [];
-  for (const item of raw) {
-    const mimeType = typeof item?.mimeType === 'string' ? item.mimeType.toLowerCase() : '';
-    const data = typeof item?.data === 'string' ? item.data.replace(/^data:[^;]+;base64,/, '') : '';
-    if (!USER_IMAGE_TYPES.has(mimeType)) return 'Pictures must be PNG, JPEG, WebP or GIF.';
-    if (!data || !/^[A-Za-z0-9+/=\s]+$/.test(data)) return 'A picture could not be read.';
-    if (data.length > MAX_USER_IMAGE_CHARS) return 'A picture is too large (about 3 MB at most).';
-    out.push({ mimeType, data });
-  }
-  return out;
 }
 
 /** Stable hash of the staged changes (tests are re-run whenever they change). */

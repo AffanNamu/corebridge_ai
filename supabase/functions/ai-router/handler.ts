@@ -96,8 +96,13 @@ import { CORS_HEADERS, jsonResponse, keepAlive, SSE_DONE, SSE_HEADERS, sseFrame 
 import { plural, siteOf, StepTracker } from '../_shared/steps.ts';
 import { clipsEnabled, proposeClips, wantsClips } from '../_shared/clips.ts';
 import { streamChat } from '../_shared/llm/chat_stream.ts';
-import { Capability, freeBackups, listModelsWithFree, pictureSight } from '../_shared/llm/list_models.ts';
-import { hasPictures, readPictures } from '../_shared/llm/picture_reader.ts';
+import { Capability, freeBackups, listModelsWithFree } from '../_shared/llm/list_models.ts';
+import { NATIVE_RULE, type PictureAnalysis, REPORT_RULE } from '../_shared/vision/analysis.ts';
+import {
+  askedPictures, asksAboutPicture, earlierBlock, hasPictures, partOf, type Picture, preparePictures, type Reading, VisionGateway,
+  withoutPictures, withPictures, withReading,
+} from '../_shared/vision/gateway.ts';
+import type { VisionCapability } from '../_shared/vision/capability.ts';
 import { providerDisplayName } from '../_shared/llm/openrouter.ts';
 import { resolveEndpoints } from '../_shared/llm/providers.ts';
 import { ARO_OFFLINE_MESSAGE, pauseService, withoutUnfundedRunpod } from '../_shared/gpu_status.ts';
@@ -451,11 +456,28 @@ export async function handleRequest(req: Request, deps: RouterDeps): Promise<Res
     }
   }
 
+  // Pictures (docs/VISION_GATEWAY.md): checked before anything is counted, then kept apart from the text until the
+  // answer starts, when they go to the model itself or ARO Vision reads them for it.
+  let asked = askedPictures(messages);
+  if (asked?.earlier && !asked.about && provider === 'aro') asked = null;
+  let pictures: Picture[] = [];
+  if (asked) {
+    const checked = await preparePictures(asked.parts);
+    if (typeof checked === 'string') {
+      if (!asked.earlier) return jsonResponse({ error: checked }, 400);
+      asked = null;
+    } else {
+      pictures = checked;
+      asked = { ...asked, parts: checked.map(partOf) };
+    }
+  }
+
   let endpoints: Endpoint[];
   let aro: AroResolution | undefined;
   try {
     if (provider === 'aro') {
-      aro = await resolveAro(db, user.uid, body.model, messages, env, limits.admin === true);
+      const textOnly = withoutPictures(messages);
+      aro = await resolveAro(db, user.uid, body.model, asked ? withPictures(textOnly, asked) : textOnly, env, limits.admin === true);
       endpoints = aro.endpoints;
       // No credit on the GPU account: answer at once instead of waiting for a worker that never starts.
       const funded = await withoutUnfundedRunpod(endpoints, env, deps.fetchImpl);
@@ -501,7 +523,7 @@ export async function handleRequest(req: Request, deps: RouterDeps): Promise<Res
   // Conversation memory: the part of a long chat already compacted is replaced by its notes, so ARO remembers the
   // start of the conversation with any model (docs/MEMORY_AND_COMPACTION.md).
   const convMemory = await applyMemory(finalMessages, db, user.uid, body.conversationId);
-  finalMessages = convMemory.messages;
+  finalMessages = withoutPictures(convMemory.messages);
   const thinking = body.thinkingEnabled === true;
 
   // Web mode: the user turned on "Web", or asked to search online / not to rely on training.
@@ -532,7 +554,10 @@ export async function handleRequest(req: Request, deps: RouterDeps): Promise<Res
     ? db.rpc<{ enabled: boolean; memories: string[] }>('aro_memory_context', { p_user: user.uid, p_terms: searchTerms(lastUserText), p_limit: 8 })
       .catch(() => null)
     : Promise.resolve(null);
-  const [kbDone, connsDone, memoryDone, openAsk] = await Promise.all([kbRead, connsRead, memoryRead, openRead]);
+  // What ARO Vision read in this chat's earlier pictures, so later questions still know them.
+  const seenRead: Promise<PictureAnalysis[]> = VisionGateway.earlier(db, user.uid, body.conversationId, asked?.about ? pictures.map((p) => p.hash) : []);
+  const [kbDone, connsDone, memoryDone, openAsk, seenBefore] = await Promise.all([kbRead, connsRead, memoryRead, openRead, seenRead]);
+  if (seenBefore.length) finalMessages = withSystemBlock(finalMessages, earlierBlock(seenBefore, asksAboutPicture(lastUserText)));
   kb = kbDone.r;
   const kbMs = kbDone.ms;
 
@@ -624,12 +649,13 @@ export async function handleRequest(req: Request, deps: RouterDeps): Promise<Res
   let aroInputBudget: number | undefined;
   let trimmed = 0;
   let summarized = 0;
+  const pictureRoom = asked ? Math.max(pictures.length * IMAGE_TOKENS, REPORT_TOKENS) : 0;
   if (aro) {
     maxTokens = Math.min(limits.max_output_tokens ?? DEFAULT_ARO_MAX_TOKENS, modeCap ?? Infinity);
     const webRoom = web ? WEB_CONTEXT_TOKENS : 0;
     // The model's window, or the plan's cap if smaller.
     const windowTokens = Math.min(aroContextTokens(env), limits.context_tokens ?? Infinity);
-    const inputBudget = windowTokens - maxTokens - CONTEXT_MARGIN_TOKENS - webRoom;
+    const inputBudget = windowTokens - maxTokens - CONTEXT_MARGIN_TOKENS - webRoom - pictureRoom;
     aroInputBudget = inputBudget;
     const condensed = await condenseConversation(finalMessages, inputBudget, { db, userId: user.uid, endpoint: endpoints[0], fetchImpl: deps.fetchImpl });
     finalMessages = condensed.messages;
@@ -670,7 +696,7 @@ export async function handleRequest(req: Request, deps: RouterDeps): Promise<Res
   // ARO Verified: the user asked for the answer to be fact-checked.
   const verify = body.verify === true;
   if (verify) metaExtra.verify = true;
-  const useCache = aro !== undefined && !discussion && !web && !verify && !toolServers.length && !missing.length && !mentionsDate(lastUserText) && !passages.length && !remembered.length && !command && !liveHelp &&
+  const useCache = aro !== undefined && !asked && !seenBefore.length && !discussion && !web && !verify && !toolServers.length && !missing.length && !mentionsDate(lastUserText) && !passages.length && !remembered.length && !command && !liveHelp &&
     body.cache !== false && cacheable(finalMessages, thinking);
   const key = useCache ? await cacheKey(`${aro!.aroModel}\n${aro!.systemPrompt}`, finalMessages) : '';
   const logBase = {
@@ -867,26 +893,71 @@ export async function handleRequest(req: Request, deps: RouterDeps): Promise<Res
           finalMessages = withSystemBlock(finalMessages, found.block);
         }
 
-        // A model that can't see pictures: another model on the same key (a free one for a free model) reads them first.
+        // Pictures: to the model itself when it sees, else ARO Vision (or another model on the user's key) reads them first.
         let pictureNote = '';
-        if (provider !== 'aro' && hasPictures(finalMessages)) {
-          const chosen = endpoints[0]!;
-          const sight = await pictureSight(chosen, deps.fetchImpl ?? fetch, env);
-          if (sight.sees === false || (sight.sees === undefined && sight.readers.length)) {
-            const who = providerDisplayName(chosen.provider);
-            if (!sight.readers.length) {
-              throw new ProviderError(
-                `"${chosen.model}" can't read pictures, and your ${who} key has no ${sight.free ? 'free ' : ''}model that can read them for it. ` +
-                  `Send the message without the picture, or choose another model (one that reads pictures) in Settings, AI Providers, ${who}.`,
-                400,
-                false,
-              );
+        const textMessages = finalMessages;
+        let gateway: VisionGateway | null = null;
+        let capability: VisionCapability | undefined;
+        const lookStarted = Date.now();
+        const readThem = async () => {
+          const looking = steps.start('vision', pictures.length === 1 ? 'Looking at the picture' : `Looking at ${pictures.length} pictures`);
+          let reading: Reading;
+          try {
+            reading = await gateway!.read(pictures, asked!.question);
+          } catch (err) {
+            steps.fail(looking, { title: "Couldn't read the picture" });
+            await gateway!.record({ route: 'failed', capability: capability!, pictures: pictures.length, ms: Date.now() - lookStarted });
+            throw new ProviderError(
+              `The ${pictures.length === 1 ? 'picture' : 'pictures'} couldn't be read just now, so your question wasn't answered. Try again in a moment. ` +
+                `(${err instanceof Error ? err.message.slice(0, 300) : 'no reason given'})`,
+              err instanceof ProviderError ? err.status : 502, false,
+            );
+          }
+          steps.done(looking, {
+            title: `${reading.by} looked at ${reading.read === 1 ? 'the picture' : `${reading.read} pictures`}`,
+            items: reading.reports.flatMap((r) => (r ? [{ title: r.summary.slice(0, 160) }] : [])),
+          });
+          if (aroInputBudget) aroInputBudget += pictureRoom;
+          finalMessages = withReading(withSystemBlock(textMessages, REPORT_RULE), asked!, reading);
+          if (aroInputBudget) finalMessages = fitToContext(finalMessages, aroInputBudget).messages;
+          metaExtra.vision = { route: 'read', reader: reading.by, pictures: pictures.length, read: reading.read, reused: reading.cached };
+          if (!aro) {
+            pictureNote = `\n\n_${endpoints[0]!.model} can't see pictures, so ${reading.by} looked at ` +
+              `${reading.read === 1 ? 'the picture' : `the ${reading.read} pictures`} for it._`;
+          }
+          await gateway!.record({ route: 'read', capability: capability!, pictures: pictures.length, reading, ms: Date.now() - lookStarted });
+          controller.enqueue(sseFrame({ status: 'Preparing the answer…' }));
+        };
+        if (asked) {
+          gateway = new VisionGateway(endpoints[0]!, {
+            db, user: user.uid, admin: limits.admin === true, env, fetchImpl: deps.fetchImpl, conversationId: body.conversationId, surface: 'chat', traceId,
+            onStatus: (status) => controller.enqueue(sseFrame({ status })),
+            log: (c) => logUsage(db, {
+              ...logBase, provider: c.endpoint.provider, aroModel: c.endpoint.provider === 'aro' ? 'aro-vision' : undefined,
+              model: c.endpoint.model, servedBy: c.endpoint.servedBy, usage: c.usage, latencyMs: c.latencyMs, status: c.status,
+            }, env, deps.fetchImpl),
+          });
+          let plan = await gateway.plan(pictures);
+          capability = plan.capability;
+          // Earlier pictures the message doesn't ask about are not read again: the notes on them are enough.
+          if (plan.route !== 'native' && !asked.about) asked = null;
+          else if (plan.route === 'unavailable') {
+            await gateway.record({ route: 'unavailable', capability, pictures: pictures.length, ms: Date.now() - lookStarted });
+            throw new ProviderError(plan.message, 400, false);
+          } else if (plan.route === 'read') {
+            try {
+              await readThem();
+            } catch (err) {
+              // Nobody could read it, and ARO doesn't know this model: it may see pictures after all.
+              if (capability.state !== 'unknown') throw err;
+              plan = { route: 'native', capability };
             }
-            controller.enqueue(sseFrame({ status: `${chosen.model} can't see pictures, so ${sight.readers[0]!.model} is reading it…` }));
-            const read = await readPictures(finalMessages, sight.readers, chosen.model, { fetchImpl: deps.fetchImpl });
-            finalMessages = read.messages;
-            pictureNote = `\n\n_${chosen.model} can't see pictures, so ${read.reader.model}${sight.free ? ', also free,' : ''} read ` +
-              `${read.read === 1 ? 'the picture' : `the ${read.read} pictures`} for it._`;
+          }
+          if (asked && plan.route === 'native') {
+            controller.enqueue(sseFrame({ status: 'Looking at the picture…' }));
+            if (aroInputBudget) aroInputBudget += pictureRoom;
+            finalMessages = withPictures(withSystemBlock(textMessages, NATIVE_RULE), asked);
+            metaExtra.vision = { route: 'native', pictures: pictures.length };
           }
         }
 
@@ -904,28 +975,49 @@ export async function handleRequest(req: Request, deps: RouterDeps): Promise<Res
           deadline: started + CONTINUE_DEADLINE_MS,
           onContinue: (round) => steps.record('continue', round === 1 ? 'Kept writing the long answer' : `Kept writing the long answer (part ${round + 1})`),
         };
-        let result: Awaited<ReturnType<typeof streamWithFallback>>;
+        let result: Awaited<ReturnType<typeof streamWithFallback>> | undefined;
         try {
           result = await streamWithFallback(endpoints, finalMessages, thinking, deps.fetchImpl, send, metaExtra, streamOptions);
-        } catch (err) {
-          // A free model whose host is down (OpenRouter's "DEGRADED function", a 503): another free model on the
-          // same key answers instead, and the answer says so. Paid models never switch.
-          const failed = (err as { endpoint?: Endpoint }).endpoint ?? endpoints[0];
-          const backups = !answered && provider !== 'aro' && err instanceof ProviderError && err.hostDown
-            ? await freeBackups(failed, hasPictures(finalMessages) ? 'vision' : 'chat', deps.fetchImpl ?? fetch, env)
-            : [];
-          if (!backups.length) throw err;
-          controller.enqueue(sseFrame({ status: `${failed.model} isn't answering right now. Trying ${backups[0].model}, also free…` }));
-          try {
-            result = await streamWithFallback(backups, finalMessages, thinking, deps.fetchImpl, send, metaExtra, streamOptions);
-          } catch (backupErr) {
-            console.warn(`ai-router: free backups failed too: ${(backupErr as Error).message}`);
-            throw err;
+          if (asked && hasPictures(finalMessages)) {
+            await gateway!.record({ route: 'native', capability: capability!, pictures: pictures.length, ms: Date.now() - lookStarted });
           }
-          controller.enqueue(sseFrame({ delta: `\n\n_${failed.model} isn't answering right now, so ${result.endpoint.model}, also free, answered instead._` }));
+        } catch (firstError) {
+          let err = firstError;
+          // The model refused the picture itself (never a key, limit or server problem): ARO Vision reads it, and the
+          // same model answers.
+          if (!answered && asked && hasPictures(finalMessages) && gateway!.refused(err)) {
+            const plan = await gateway!.plan(pictures);
+            capability = plan.capability;
+            if (plan.route === 'unavailable') throw new ProviderError(plan.message, 400, false);
+            if (aroInputBudget) aroInputBudget -= pictureRoom;
+            await readThem();
+            try {
+              result = await streamWithFallback(endpoints, finalMessages, thinking, deps.fetchImpl, send, metaExtra, streamOptions);
+              err = undefined;
+            } catch (again) {
+              err = again;
+            }
+          }
+          if (err !== undefined) {
+            // A free model whose host is down (OpenRouter's "DEGRADED function", a 503): another free model on the
+            // same key answers instead, and the answer says so. Paid models never switch.
+            const failed = (err as { endpoint?: Endpoint }).endpoint ?? endpoints[0];
+            const backups = !answered && provider !== 'aro' && err instanceof ProviderError && err.hostDown
+              ? await freeBackups(failed, hasPictures(finalMessages) ? 'vision' : 'chat', deps.fetchImpl ?? fetch, env)
+              : [];
+            if (!backups.length) throw err;
+            controller.enqueue(sseFrame({ status: `${failed.model} isn't answering right now. Trying ${backups[0].model}, also free…` }));
+            try {
+              result = await streamWithFallback(backups, finalMessages, thinking, deps.fetchImpl, send, metaExtra, streamOptions);
+            } catch (backupErr) {
+              console.warn(`ai-router: free backups failed too: ${(backupErr as Error).message}`);
+              throw err;
+            }
+            controller.enqueue(sseFrame({ delta: `\n\n_${failed.model} isn't answering right now, so ${result.endpoint.model}, also free, answered instead._` }));
+          }
         }
-        served = result.endpoint;
-        usage = result.usage;
+        served = result!.endpoint; // every failure above has thrown
+        usage = result!.usage;
         if (pictureNote) controller.enqueue(sseFrame({ delta: pictureNote }));
         if (sources.length) controller.enqueue(sseFrame({ delta: sourcesMarkdown(sources) }));
         await logUsage(db, { ...logBase, model: served.model, servedBy: served.servedBy, usage, latencyMs: Date.now() - started }, env, deps.fetchImpl);
@@ -1077,6 +1169,10 @@ export function reviewMarkdown(review: Review): string {
   const lines = review.issues.map((i) => `- ${i.severity === 'blocker' ? '**Must fix:**' : 'Note:'} ${i.file ? `\`${i.file}\` — ` : ''}${i.problem}`);
   return `\n\n---\n**Second check** — a review of the code above found:\n${lines.join('\n')}`;
 }
+
+/** Room kept in ARO's window for a picture, and for a report on pictures. */
+const IMAGE_TOKENS = 800;
+const REPORT_TOKENS = 5_500;
 
 const EMPTY_KB_MESSAGE = 'Your Knowledge Base is empty, so there is nothing to answer from yet. Add documents in ' +
   'Knowledge Base, or turn off "Only my documents" to get a general answer.';
