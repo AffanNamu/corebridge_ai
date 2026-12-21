@@ -88,6 +88,8 @@ export class ProviderError extends Error {
     readonly status: number,
     /** True when nothing was produced yet and another endpoint may be tried. */
     readonly retryable: boolean,
+    /** The model's host is down or busy and nothing was produced: another model may answer (ai-router backups). */
+    readonly hostDown = false,
   ) {
     super(message);
     this.name = 'ProviderError';

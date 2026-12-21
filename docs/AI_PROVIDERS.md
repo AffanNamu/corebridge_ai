@@ -78,6 +78,14 @@ How it works:
   for …. Choose a free model (marked Free) in Settings, AI Providers, <provider>, or add credit …", and a 429 on a
   free model says the free limit was reached. In the app that message has a **Choose a free model** button that opens
   that provider's model list with **Free only** on.
+- **Model host down:** when the company that runs a model is down or busy (OpenRouter's "Provider returned error …
+  DEGRADED function cannot be invoked", a 500/502/503/504/529, "overloaded", "temporarily unavailable"), every
+  provider's answer becomes one sentence: "\"<model>\" isn't answering on <provider> right now: <host>, which runs it
+  for <provider>, reported a problem (<their words>). Try again in a minute, or choose another model …". Raw JSON,
+  user ids and long function ids are never shown; a 401/403 says the key wasn't accepted and a 404 says the model
+  isn't offered to the key. If the chosen model is **free** on OpenRouter, Felo, Requesty, Vercel or another one-key
+  provider, chat tries up to two other free models on the same key and adds "_<model> isn't answering right now, so
+  <other>, also free, answered instead._" under the answer. A paid model never switches to another model.
 - **Choosing a model:** app: AI Providers → ⋯ → **Choose model** (the key's models, search, Free badges, Free only,
   Type a model id). Web: Settings → the key's **Model** list (Free and Paid groups). Free models allow a limited
   number of messages a day (each provider sets the limit; OpenRouter's is lower for accounts without credit).

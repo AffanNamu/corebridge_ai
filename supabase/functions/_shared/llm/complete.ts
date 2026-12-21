@@ -1,7 +1,7 @@
 // A plain, non-streaming completion (no tools) for background work: tries each
 // OpenAI-compatible endpoint in order until one answers, within a time limit.
 
-import { hubMaxTokens, hubProblem } from './openrouter.ts';
+import { hubMaxTokens, providerProblem } from './openrouter.ts';
 import type { Endpoint } from './types.ts';
 
 export interface Completion {
@@ -48,8 +48,9 @@ export async function completeText(endpoints: Endpoint[], system: string, user: 
       });
       const raw = await res.text();
       if (!res.ok) {
-        const plain = hubProblem(endpoint.provider, res.status, raw, endpoint.model);
-        throw new Error(plain ?? `The model server answered ${res.status}: ${raw.slice(0, 160)}`);
+        // ARO's own servers keep the short technical note; a user's provider gets a plain sentence.
+        if (endpoint.provider === 'aro') throw new Error(`The model server answered ${res.status}: ${raw.slice(0, 160)}`);
+        throw new Error(providerProblem(endpoint.provider, res.status, raw, endpoint.model).message);
       }
       const data = JSON.parse(raw);
       const text = stripThinking(String(data?.choices?.[0]?.message?.content ?? ''));

@@ -8,12 +8,15 @@ final _freeSuffix = RegExp(r'(:|-)free$', caseSensitive: false);
 
 bool isFreeModel(String id) => _freeSuffix.hasMatch(id) || freeModelIds.contains(id);
 
-/// The provider a "no credit" message is about ("... in Settings, AI Providers, Felo API, or ..."); OpenRouter when
-/// the message doesn't say.
+/// The provider a "no credit" or "isn't answering" message is about ("... in Settings, AI Providers, Felo API, or ..."
+/// or "... AI Providers, OpenRouter."); OpenRouter when the message doesn't say.
 String providerInNoCreditMessage(String message) {
-  final name = RegExp(r'AI Providers, (.+?), or ').firstMatch(message)?.group(1);
+  final name = RegExp(r'AI Providers, (.+?)(?:, or |\.$)').firstMatch(message.trim())?.group(1);
   for (final p in AiProviders.hub) {
     if (p.name == name) return p.id;
   }
   return 'openrouter';
 }
+
+/// The model a server message is about: it starts with the model id in quotes ("\"x/y:free\" isn't answering ...").
+String? modelInMessage(String message) => RegExp(r'^"([^"]+)"').firstMatch(message.trim())?.group(1);

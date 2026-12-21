@@ -5,7 +5,8 @@ import { shortError } from '../http.ts';
 import { chatModelsFrom, HUB_PROVIDERS, hubTarget, openRouterHeaders, rankHub } from './catalog.ts';
 import { onFreeTier } from './openrouter.ts';
 import { qwenBaseUrl } from './providers.ts';
-import { isHubProvider, ProviderError, ProviderId } from './types.ts';
+import { isFreeModelId } from './free_listing.ts';
+import { type Endpoint, isHubProvider, ProviderError, ProviderId } from './types.ts';
 
 export type Capability = 'chat' | 'vision';
 
@@ -65,6 +66,33 @@ export async function listModelsWithFree(
   }
 
   return { models: await otherModels(provider, key, capability, fetchImpl, env), free: [] };
+}
+
+/** How many other free models the chat tries when a free model's host is down. */
+export const FREE_BACKUPS = 2;
+
+/**
+ * Other free models on the same key, for when a free model's host is down (OpenRouter's "DEGRADED function",
+ * a 503 from the model's host). Only for one-key providers, and only when the failed model is itself free:
+ * a paid model never switches, so nobody pays for a model they didn't choose. Empty when the list can't be read.
+ */
+export async function freeBackups(
+  endpoint: Endpoint,
+  capability: Capability = 'chat',
+  fetchImpl: typeof fetch = fetch,
+  env: Env = (name) => Deno.env.get(name),
+  limit = FREE_BACKUPS,
+): Promise<Endpoint[]> {
+  const provider = endpoint.provider;
+  if (!isHubProvider(provider) || provider === 'bedrock') return [];
+  let free: string[];
+  try {
+    free = (await listModelsWithFree(provider, endpoint.apiKey, capability, fetchImpl, env)).free;
+  } catch {
+    return [];
+  }
+  if (!isFreeModelId(endpoint.model) && !free.includes(endpoint.model)) return [];
+  return free.filter((model) => model !== endpoint.model).slice(0, limit).map((model) => ({ ...endpoint, model }));
 }
 
 async function otherModels(provider: ProviderId, key: string, capability: Capability, fetchImpl: typeof fetch, env: Env): Promise<string[]> {

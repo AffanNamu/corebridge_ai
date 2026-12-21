@@ -2,7 +2,7 @@
 // ({type: 'content' | 'thinking', text}).
 
 import { readSseData, shortError } from '../http.ts';
-import { hubMaxTokens, hubProblemFromLabel } from './openrouter.ts';
+import { hubMaxTokens, problemFromLabel, providerDisplayName, readableError } from './openrouter.ts';
 import {
   callCost,
   ChatMessage,
@@ -82,12 +82,12 @@ async function post(
         true,
       );
     }
-    const plain = hubProblemFromLabel(label, response.status, text, (body as any)?.model);
-    throw new ProviderError(
-      plain ?? `${label} error (${response.status}): ${shortError(text)}`,
-      response.status,
-      isRetryableStatus(response.status),
-    );
+    if (label === 'ARO model server') {
+      throw new ProviderError(`${label} error (${response.status}): ${shortError(text)}`, response.status, isRetryableStatus(response.status));
+    }
+    // A user's provider: a plain sentence, never the raw answer; a host that is down may be replaced (ai-router).
+    const problem = problemFromLabel(label, response.status, text, (body as any)?.model);
+    throw new ProviderError(problem.message, response.status, problem.retryable, problem.hostDown);
   }
   return response;
 }
@@ -225,7 +225,13 @@ async function* streamOpenAI(
       // ARO's server fails a job inside the stream (e.g. an adapter that isn't loaded yet). Before any
       // output, that is safe to retry on the next endpoint (ARO 1.5), so the user still gets an answer.
       const retry = endpoint.provider === 'aro' && !produced;
-      throw new ProviderError(`${label} error: ${errorText(event.error)}`, retry ? 503 : 502, retry);
+      if (endpoint.provider === 'aro') throw new ProviderError(`${label} error: ${errorText(event.error)}`, retry ? 503 : 502, retry);
+      // A user's provider can also fail inside the stream (OpenRouter: the host failed after the call was accepted).
+      const code = Number((event.error as any)?.code);
+      const status = Number.isInteger(code) && code >= 400 && code < 600 ? code : 502;
+      const problem = problemFromLabel(label, status, JSON.stringify({ error: event.error }), endpoint.model);
+      if (produced) throw new ProviderError(`${providerDisplayName(endpoint.provider)} stopped in the middle of the answer: ${readableError(JSON.stringify({ error: event.error }))}`, status, false);
+      throw new ProviderError(problem.message, status, problem.retryable, problem.hostDown);
     }
     if (event.usage && typeof event.usage.prompt_tokens === 'number') {
       const output = event.usage.completion_tokens ?? 0;

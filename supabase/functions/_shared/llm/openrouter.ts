@@ -80,3 +80,96 @@ export function hubProblemFromLabel(label: string, status: number, body: string,
 export function openRouterProblem(status: number, body: string, model: string | undefined): string | null {
   return hubProblem('openrouter', status, body, model);
 }
+
+/** Names for messages (one-key providers use their catalogue name). */
+const OTHER_NAMES: Record<string, string> = { claude: 'Anthropic', openai: 'OpenAI', gemini: 'Google Gemini', qwen: 'Qwen' };
+
+export function providerDisplayName(provider: string): string {
+  return isHubProvider(provider) ? HUB_PROVIDERS[provider].name : OTHER_NAMES[provider] ?? provider;
+}
+
+/** Words providers use when the model's host is down, overloaded or withdrawn (not the request's fault). */
+const HOST_DOWN = /degraded|cannot be invoked|temporarily unavailable|service unavailable|currently unavailable|is unavailable|overloaded|no available (provider|endpoint|model)|at capacity|out of capacity|model is (loading|warming)|upstream (error|connect|timeout)|bad gateway|gateway time-?out|try again later/i;
+
+/** Statuses that mean the provider (or the host behind it) couldn't answer now. */
+const DOWN_STATUS = new Set([500, 502, 503, 504, 520, 521, 522, 523, 524, 529]);
+
+/**
+ * The provider's own words, readably: the error message, and for a router the host's detail ("Nvidia: DEGRADED
+ * function cannot be invoked"). Ids and account fields (user_id, request ids) are left out.
+ */
+export function readableError(body: string): string {
+  let data: any;
+  try {
+    data = JSON.parse(body);
+  } catch {
+    return shortError(body.replace(/\buser_[A-Za-z0-9]{10,}\b/g, ''), 200);
+  }
+  const err = data?.error ?? data;
+  const message = typeof err === 'string' ? err : typeof err?.message === 'string' ? err.message : typeof data?.message === 'string' ? data.message : typeof data?.detail === 'string' ? data.detail : '';
+  const meta = typeof err === 'object' ? err?.metadata : undefined;
+  let detail = '';
+  if (typeof meta?.raw === 'string') {
+    try {
+      const raw = JSON.parse(meta.raw);
+      const r = raw?.error ?? raw;
+      detail = typeof r === 'string' ? r : String(r?.detail ?? r?.message ?? raw?.detail ?? raw?.message ?? '');
+    } catch {
+      detail = meta.raw;
+    }
+  }
+  // Long ids in the host's detail mean nothing to the user.
+  detail = detail.replace(/\b(function )?id '?[0-9a-f-]{20,}'?:?\s*/gi, '').trim();
+  const host = typeof meta?.provider_name === 'string' ? meta.provider_name : '';
+  const parts = [message, detail && (host ? `${host}: ${detail}` : detail)].filter(Boolean);
+  return shortError(parts.join(' — ') || body.replace(/\buser_[A-Za-z0-9]{10,}\b/g, ''), 240);
+}
+
+/** True when the answer says the model's host is down or busy, so another model (or a minute's wait) may help. */
+export function isHostDown(status: number, body: string): boolean {
+  if (DOWN_STATUS.has(status)) return true;
+  if (status === 400 || status === 404 || status === 409 || status === 422) return HOST_DOWN.test(body);
+  return false;
+}
+
+export interface ProviderProblem {
+  message: string;
+  retryable: boolean;
+  hostDown: boolean;
+}
+
+/** A plain message for any provider's error answer (never the raw JSON), and whether another model may help. */
+export function providerProblem(provider: string, status: number, body: string, model: string | undefined): ProviderProblem {
+  const credit = hubProblem(provider, status, body, model);
+  if (credit) return { message: credit, retryable: false, hostDown: false };
+  const who = providerDisplayName(provider);
+  const name = model ? `"${model}"` : 'The model';
+  const detail = readableError(body);
+  if (isHostDown(status, body)) {
+    let host = '';
+    try {
+      const p = JSON.parse(body)?.error?.metadata?.provider_name;
+      if (typeof p === 'string' && p.toLowerCase() !== who.toLowerCase()) host = p;
+    } catch { /* not JSON */ }
+    // "Provider returned error — Nvidia: DEGRADED…" says the same thing twice once the host is named.
+    const shown = detail.replace(/^provider returned error(\s—\s)?/i, '').replace(host ? `${host}: ` : '\u0000', '').trim() || detail;
+    return {
+      message: `${name} isn't answering on ${who} right now: ${host ? `${host}, which runs it for ${who},` : who} reported a problem` +
+        `${shown ? ` (${shown})` : ''}. Try again in a minute, or choose another model in Settings, AI Providers, ${who}.`,
+      retryable: true,
+      hostDown: true,
+    };
+  }
+  if (status === 401 || status === 403) {
+    return { message: `${who} didn't accept your API key (${status}${detail ? `: ${detail}` : ''}). Check it in Settings, AI Providers, ${who}.`, retryable: false, hostDown: false };
+  }
+  if (status === 404) {
+    return { message: `${who} doesn't offer ${name === 'The model' ? 'this model' : name} to your key${detail ? ` (${detail})` : ''}. Choose another model in Settings, AI Providers, ${who}.`, retryable: false, hostDown: false };
+  }
+  return { message: `${who} couldn't answer (${status})${detail ? `: ${detail}` : ''}.`, retryable: status === 408 || status === 429, hostDown: false };
+}
+
+/** providerProblem for an error label such as "felo API" (the label chat_stream and tool_chat build). */
+export function problemFromLabel(label: string, status: number, body: string, model: string | undefined): ProviderProblem {
+  return providerProblem(label.endsWith(' API') ? label.slice(0, -4) : label, status, body, model);
+}

@@ -495,6 +495,21 @@ class _ChatMessageBubbleState extends State<ChatMessageBubble> {
                 label: const Text('Choose a free model'),
               ),
             ),
+          // The model's host is down: pick another model of that provider (free ones first if this one was free).
+          if (!isUser && widget.isError && content.contains("isn't answering on") && content.contains('choose another model'))
+            Padding(
+              padding: const EdgeInsets.only(left: 4, bottom: 6),
+              child: OutlinedButton.icon(
+                key: const Key('choose-another-model'),
+                onPressed: () {
+                  final model = modelInMessage(content);
+                  final free = model != null && isFreeModel(model) ? '&free=1' : '';
+                  GoRouter.of(context).push('/api-providers?pick=${providerInNoCreditMessage(content)}$free');
+                },
+                icon: const Icon(Icons.swap_horiz_rounded, size: 18),
+                label: const Text('Choose another model'),
+              ),
+            ),
           if (!isUser && !widget.message.isStreaming && !widget.isError && content.isNotEmpty)
             Padding(
               padding: const EdgeInsets.only(left: 4, bottom: 4),

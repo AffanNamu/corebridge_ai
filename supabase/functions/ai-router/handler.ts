@@ -91,7 +91,7 @@ import { CORS_HEADERS, jsonResponse, SSE_DONE, SSE_HEADERS, sseFrame } from '../
 import { plural, siteOf, StepTracker } from '../_shared/steps.ts';
 import { clipsEnabled, proposeClips, wantsClips } from '../_shared/clips.ts';
 import { streamChat } from '../_shared/llm/chat_stream.ts';
-import { Capability, listModelsWithFree } from '../_shared/llm/list_models.ts';
+import { Capability, freeBackups, listModelsWithFree } from '../_shared/llm/list_models.ts';
 import { resolveEndpoints } from '../_shared/llm/providers.ts';
 import { ARO_OFFLINE_MESSAGE, pauseService, withoutUnfundedRunpod } from '../_shared/gpu_status.ts';
 import { keyForRequest } from '../_shared/provider_keys.ts';
@@ -787,10 +787,11 @@ export async function handleRequest(req: Request, deps: RouterDeps): Promise<Res
         }
 
         let answer = '';
-        const result = await streamWithFallback(endpoints, finalMessages, thinking, deps.fetchImpl, (frame) => {
+        const send = (frame: Uint8Array) => {
           answered = true;
           controller.enqueue(frame);
-        }, metaExtra, {
+        };
+        const streamOptions: StreamOptions = {
           maxTokens,
           onText: (text) => { if (answer.length <= MAX_REVIEWED_ANSWER_CHARS) answer += text; },
           // Long answers continue automatically instead of stopping mid-sentence ("Short answers" mode stays short).
@@ -798,7 +799,27 @@ export async function handleRequest(req: Request, deps: RouterDeps): Promise<Res
           fit: aroInputBudget ? (m) => fitToContext(m, aroInputBudget!).messages : undefined,
           deadline: started + CONTINUE_DEADLINE_MS,
           onContinue: (round) => steps.record('continue', round === 1 ? 'Kept writing the long answer' : `Kept writing the long answer (part ${round + 1})`),
-        });
+        };
+        let result: Awaited<ReturnType<typeof streamWithFallback>>;
+        try {
+          result = await streamWithFallback(endpoints, finalMessages, thinking, deps.fetchImpl, send, metaExtra, streamOptions);
+        } catch (err) {
+          // A free model whose host is down (OpenRouter's "DEGRADED function", a 503): another free model on the
+          // same key answers instead, and the answer says so. Paid models never switch.
+          const failed = (err as { endpoint?: Endpoint }).endpoint ?? endpoints[0];
+          const backups = !answered && provider !== 'aro' && err instanceof ProviderError && err.hostDown
+            ? await freeBackups(failed, hasImages(finalMessages) ? 'vision' : 'chat', deps.fetchImpl ?? fetch, env)
+            : [];
+          if (!backups.length) throw err;
+          controller.enqueue(sseFrame({ status: `${failed.model} isn't answering right now. Trying ${backups[0].model}, also free…` }));
+          try {
+            result = await streamWithFallback(backups, finalMessages, thinking, deps.fetchImpl, send, metaExtra, streamOptions);
+          } catch (backupErr) {
+            console.warn(`ai-router: free backups failed too: ${(backupErr as Error).message}`);
+            throw err;
+          }
+          controller.enqueue(sseFrame({ delta: `\n\n_${failed.model} isn't answering right now, so ${result.endpoint.model}, also free, answered instead._` }));
+        }
         served = result.endpoint;
         usage = result.usage;
         if (sources.length) controller.enqueue(sseFrame({ delta: sourcesMarkdown(sources) }));
@@ -1253,4 +1274,9 @@ function providerErrorResponse(err: unknown): Response {
   if (err instanceof GateError) return errorResponse(err.message, 429, err.gate.retry_after_s);
   if (err instanceof ProviderError) return errorResponse(err.message, err.status >= 400 ? err.status : 502);
   return errorResponse(err instanceof Error ? err.message : 'Unknown error', 500);
+}
+
+/** True when any message carries a picture, so a backup model must be able to see. */
+export function hasImages(messages: ChatMessage[]): boolean {
+  return messages.some((m) => Array.isArray(m.content) && m.content.some((p) => p.type === 'image'));
 }

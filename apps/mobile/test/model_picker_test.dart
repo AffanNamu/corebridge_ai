@@ -62,6 +62,11 @@ const _feloModels = [
   'raven-1:free',
 ];
 
+const _hostDown = '"nvidia/nemotron-3.5-super:free" isn\'t answering on OpenRouter right now: Nvidia, which runs it for OpenRouter,'
+    ' reported a problem (DEGRADED function cannot be invoked). Try again in a minute, or choose another model in Settings,'
+    ' AI Providers, OpenRouter.';
+const _hostDownPaid = '"claude-sonnet-5" isn\'t answering on Felo API right now: Felo API reported a problem (Service temporarily'
+    ' unavailable). Try again in a minute, or choose another model in Settings, AI Providers, Felo API.';
 const _feloNoCredit = 'Your Felo API account doesn\'t have enough credit for "claude-sonnet-5".'
     ' Choose a free model (marked Free) in Settings, AI Providers, Felo API, or add credit at Billing in the Felo API console.';
 
@@ -198,6 +203,15 @@ void main() {
     await _noCreditButton(t, ThemeMode.dark, _feloNoCredit, 'no-credit-felo-dark', '/api-providers?pick=felo&free=1');
   });
 
+  testWidgets('chat: a free model whose host is down opens that provider\'s free models', (t) async {
+    await _noCreditButton(t, ThemeMode.dark, _hostDown, 'host-down-openrouter-dark', '/api-providers?pick=openrouter&free=1', button: 'choose-another-model');
+    expect(find.byKey(const Key('choose-free-model')), findsNothing);
+  });
+
+  testWidgets('chat: a paid model whose host is down opens all of that provider\'s models', (t) async {
+    await _noCreditButton(t, ThemeMode.light, _hostDownPaid, 'host-down-felo-light', '/api-providers?pick=felo', button: 'choose-another-model');
+  });
+
   for (final mode in [ThemeMode.dark, ThemeMode.light]) {
     final theme = mode == ThemeMode.dark ? 'dark' : 'light';
     testWidgets('Felo models: free ones marked by id, a zero-price one named by the server ($theme)', (t) async {
@@ -234,6 +248,9 @@ void main() {
     expect(providerInNoCreditMessage(_noCredit), 'openrouter');
     expect(providerInNoCreditMessage('Your Vercel AI Gateway account doesn\'t have enough credit for "x". Choose a free model (marked Free) in Settings, AI Providers, Vercel AI Gateway, or add credit to your Vercel AI Gateway account.'), 'vercel');
     expect(providerInNoCreditMessage('Choose a free model'), 'openrouter');
+    expect(providerInNoCreditMessage(_hostDownPaid), 'felo');
+    expect(modelInMessage(_hostDown), 'nvidia/nemotron-3.5-super:free');
+    expect(modelInMessage('No quotes here'), isNull);
   });
 
   testWidgets('other errors have no free-model button', (t) async {
@@ -251,7 +268,7 @@ void main() {
   });
 }
 
-Future<void> _noCreditButton(WidgetTester t, ThemeMode mode, String message, String shot, String wantRoute) async {
+Future<void> _noCreditButton(WidgetTester t, ThemeMode mode, String message, String shot, String wantRoute, {String button = 'choose-free-model'}) async {
   _phone(t);
   final key = GlobalKey();
   String? went;
@@ -294,9 +311,9 @@ Future<void> _noCreditButton(WidgetTester t, ThemeMode mode, String message, Str
     ),
   ));
   await t.pumpAndSettle();
-  expect(find.byKey(const Key('choose-free-model')), findsOneWidget);
+  expect(find.byKey(Key(button)), findsOneWidget);
   await _shot(t, key, shot);
-  await t.tap(find.byKey(const Key('choose-free-model')));
+  await t.tap(find.byKey(Key(button)));
   await t.pumpAndSettle();
   expect(went, wantRoute);
 }
