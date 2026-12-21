@@ -630,7 +630,7 @@ Each stage ships on its own, with tests. Stages that cost money are approved fir
 | 6 | **Office outputs**, **built (preview); not yet run live** | XLSX and PPTX skills with checks (open, recalculate, measure slides) | No |
 | 7 | **Browser foundation**, **parts 1 to 3 built** (browser on the user's computer, page actions, permission levels; the `browser.task` background job with checkpoints, waits and no double sends; the ARO Cloud Browser that starts only on request) | Browser host (on the user's computer first), sessions, agent actions, `browser.task`, checkpoints. Tested against ARO's own test site (forms, uploads, a fake challenge page), never real third-party submissions. | No for the bridge; cloud hosting needs approval and a price |
 | 8 | **Live Browser and handover**, **take-over built and live (preview); phone panel and desktop split not started** | Phone panel, desktop split, take-over and hand-back, control lock | Same |
-| 9 | **Profile and application skills**, **profile and four skills built and live (preview); email and finding opportunities built, not deployed** | Profile, job, funding and general forms, email through connectors | No |
+| 9 | **Profile and application skills**, **built and live (preview): profile, four skills, email, finding opportunities; Google/Microsoft app secrets to set** | Profile, job, funding and general forms, email through connectors | No |
 | 10 | **Online skill discovery** | Pipeline in section 10 | No |
 | 11 | **Desktop computer use**, **part 1 built (preview)** (docs/DESKTOP.md): ARO Bridge `add desktop` over NVIDIA's NOCA controllers, code-decided permissions in Workspace | Through the bridge | No |
 
@@ -1265,7 +1265,7 @@ Your profile and four application skills are built (preview) and live.
   - `aro-jobs` and `ai-router` are deployed; each answers 401 when signed out. `aro-studio` and `aro-agent` were not
     redeployed: the skills run only as Jobs, so their copies of the registry don't need the new entries yet.
 
-**Email through connectors (built 2026-12-21, not deployed yet):**
+**Email through connectors (built and deployed 2026-12-21):**
 
 - **Gmail and Outlook are official connectors** (`_shared/connect/official/email.ts`):
   - The user signs in (OAuth). Gmail asks for `gmail.compose` only; Outlook asks for
@@ -1290,10 +1290,11 @@ Your profile and four application skills are built (preview) and live.
   sending once, decline, refusal, lost answer, crash while sending, no account). Full suite: 834 passed. App: the
   email card in both themes and Gmail sign-in with and without ARO's app (302 in all). Web: type check, and a browser
   run of the email card.
-- **Still to do:** deploy `aro-jobs` and `aro-connect`; register ARO's Google and Microsoft apps and set the four
-  secrets above. Google may require a verification review before it lets many users grant `gmail.compose`.
+- **Live:** `aro-connect`, `aro-jobs` and `ai-router` are deployed; each answers 401 when signed out.
+- **Still to do:** register ARO's Google and Microsoft apps and set the four secrets above (until then, users connect
+  with their own app). Google may require a verification review before it lets many users grant `gmail.compose`.
 
-**Finding opportunities without a link (built 2026-12-21, not deployed yet):**
+**Finding opportunities without a link (built and deployed 2026-12-21):**
 
 - "Find me grants for women-led startups in Nigeria", "search for remote Flutter jobs", "what fellowships are open
   for…" with no link become a plan (`opportunityRequest` in `_shared/orchestrator.ts`). "How do I find a job?" stays
@@ -1309,9 +1310,10 @@ Your profile and four application skills are built (preview) and live.
   apply plan for the user to approve, with the profile consent card and the skill.
 - **Tests:** `tests/opportunities_test.ts` (3: the chat request, the checks, and a full job run). Full suite: 837
   passed. App: the list in both themes and Apply (304 in all). Web: type check and a browser run.
-- **Still to do:** deploy `ai-router` and `aro-jobs`.
+- **Live:** `ai-router` and `aro-jobs` are deployed.
 
-Stage 9 is now built. What is left for it is deploying and the Google and Microsoft app set-up above.
+Stage 9 is built and live. What is left is the Google and Microsoft app set-up above. `aro-studio` and `aro-agent`
+were not redeployed, so their copies of the connector list don't include Gmail and Outlook yet.
 
 ---
 
