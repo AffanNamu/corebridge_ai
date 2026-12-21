@@ -210,6 +210,20 @@ async function run(db: Db, admin: string, body: Record<string, unknown>): Promis
           p_reason: String(body.reason ?? 'admin').slice(0, 200),
         }),
       };
+    // Free access: people (by email) who use everything without credits or plan limits, for testing.
+    case 'freeAccessList':
+      return db.rpc('aro_admin_free_access_list', {});
+    case 'freeAccessSet': {
+      const email = String(body.email ?? '').trim().toLowerCase();
+      if (!email || email.length > 320) throw new BadRequest('Enter an email address.');
+      const out = await db.rpc<{ error?: string }>('aro_admin_free_access_set', {
+        p_admin: admin, p_email: email, p_on: body.on !== false,
+        p_note: typeof body.note === 'string' ? body.note.slice(0, 200) : null,
+        p_days: int(body.days, 'days', { nullable: true, min: 1, max: 3660 }),
+      });
+      if (out?.error) throw new BadRequest(out.error);
+      return out;
+    }
     case 'userOverview':
       return db.rpc('aro_user_overview', { p_user: userId(body.userId) });
     case 'usage':

@@ -30,6 +30,7 @@ import { CORS_HEADERS, errorResponse, jsonResponse } from '../_shared/http.ts';
 import { type StorageApi, storageFromEnv } from '../_shared/storage.ts';
 import { gate, gateMessage } from '../_shared/cost.ts';
 import { isAdmin } from '../_shared/entitlements.ts';
+import { hasFreeAccess } from '../_shared/free_access.ts';
 import { convertModel, MODEL_FORMATS, parseFormats, signFiles } from '../_shared/model_files.ts';
 import { cloudBlenderEnabled } from '../aro-studio/cloud_blender.ts';
 
@@ -245,7 +246,7 @@ export async function handleRequest(req: Request, deps: AssetsDeps): Promise<Res
         if (body.formats !== undefined && !formats.length) throw new BadRequest('Choose FBX, OBJ or STL.');
         if (formats.length) {
           // Each new conversion uses the sandbox, so it counts against the user's request limits.
-          const g = await gate(db, uid, false, isAdmin(uid, env));
+          const g = await gate(db, uid, false, await hasFreeAccess(db, user, env));
           if (!g.allowed) return errorResponse(gateMessage(g), 429);
         }
         const out = await convertModel(uid, id(), formats, {

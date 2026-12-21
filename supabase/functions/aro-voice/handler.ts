@@ -18,6 +18,7 @@ import { CORS_HEADERS, errorResponse, jsonResponse } from '../_shared/http.ts';
 import { type StorageApi, storageFromEnv } from '../_shared/storage.ts';
 import { gate, GateError } from '../_shared/cost.ts';
 import { isAdmin } from '../_shared/entitlements.ts';
+import { hasFreeAccess } from '../_shared/free_access.ts';
 import { isJobId, runSandbox, type SandboxDeps, SandboxError, type SandboxOutcome, sandboxResult } from '../_shared/sandbox.ts';
 import {
   DEFAULT_VOICES,
@@ -125,7 +126,7 @@ export async function handleRequest(req: Request, deps: VoiceDeps): Promise<Resp
         const hit = await cached(key);
         if (hit) return jsonResponse({ state: 'ready', url: hit, voice, language: LANGUAGE_NAMES[voiceLang(voice)], cached: true, ...extra });
         try {
-          await gate(db, uid, false, isAdmin(uid, env));
+          await gate(db, uid, false, await hasFreeAccess(db, user, env));
         } catch (err) {
           if (err instanceof GateError) return errorResponse(err.message, 429);
           throw err;

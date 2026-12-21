@@ -31,6 +31,7 @@
 // the transcript is fitted to the model's context; every model call is
 // logged with tokens, latency and estimated cost under the run's trace id.
 
+import { asksToCompact } from '../_shared/conversation_memory.ts';
 import { CONNECT_PROMPT_LINE, CONNECT_TOOL } from '../_shared/integrations/connect_check.ts';
 import { githubAppConfig } from '../_shared/integrations/github_app.ts';
 import { agentEndpoint, type AroResolution, canTryNext, resolveAro } from '../_shared/aro.ts';
@@ -38,6 +39,7 @@ import type { WebDeps } from '../_shared/web.ts';
 import { aroContextTokens, gate, GateError, type GateResult, logUsage, type UsageEvent } from '../_shared/cost.ts';
 import { type Db, dbFromEnv } from '../_shared/db.ts';
 import { isAdmin, refund } from '../_shared/entitlements.ts';
+import { hasFreeAccess } from '../_shared/free_access.ts';
 import type { VerifiedUser } from '../_shared/firebase-auth.ts';
 import { isConnectionId, listConnections, type OpenConnection, openConnection, sourceFor } from '../_shared/integrations/connections.ts';
 import { storageStash } from '../_shared/integrations/stash.ts';
@@ -72,6 +74,8 @@ import { matchSkills, type Skill, skillByName, skillsBlock } from '../_shared/sk
 import {
   type AgentState,
   type CiContext,
+  compactedNote,
+  compactSession,
   compactTranscript,
   MAX_TRANSCRIPT_CHARS,
   createState,
@@ -328,7 +332,7 @@ export async function handleRequest(req: Request, deps: AgentDeps): Promise<Resp
 
   let limits: GateResult;
   try {
-    limits = await gate(db, user.uid, body.provider === 'aro', isAdmin(user.uid, env));
+    limits = await gate(db, user.uid, body.provider === 'aro', await hasFreeAccess(db, user, env));
   } catch (err) {
     if (err instanceof GateError) {
       const response = errorResponse(err.message, 429);
@@ -806,6 +810,12 @@ export async function runAgent(
   const record = (kind: EpisodeKind, lesson: string) =>
     options.record?.(kind, lesson).catch((e) => console.error('aro-agent: episode log failed', e));
   const addUserMessage = (text: string) => {
+    if (asksToCompact(text)) {
+      const out = compactSession(state.transcript);
+      state.transcript = out.transcript;
+      if (out.folded) send({ type: 'status', text: `Compacted ${out.folded} earlier messages into this session's memory.` });
+      text = `${text}\n\n${compactedNote(out.folded)}`;
+    }
     const images = options.userImages;
     state.transcript.push(images?.length ? { role: 'user', text, images } : { role: 'user', text });
     if (state.plan && !options.carryOn) state.planStale = true;

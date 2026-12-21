@@ -79,12 +79,14 @@ import {
   webSearch,
 } from '../_shared/web.ts';
 import { isAdmin, overview, refund } from '../_shared/entitlements.ts';
+import { hasFreeAccess } from '../_shared/free_access.ts';
 import type { VerifiedUser } from '../_shared/firebase-auth.ts';
 import { CHAT_MODES, parseChatMode } from '../_shared/chat_modes.ts';
 import { discussionBlock, factCheckLines, parseDiscussion, parseSuggestions } from '../_shared/discuss.ts';
 import { listToolConnections, loadMcp, reportLine } from '../_shared/connect/mcp_store.ts';
 import type { Resolver } from '../_shared/connect/net.ts';
 import { asksToOpen, openRepoEvent, repoToOpen, type userRepos } from '../_shared/repo_open.ts';
+import { applyMemory, asksToCompact, compactConversation } from '../_shared/conversation_memory.ts';
 import { CHAT_READ_NOTE, connectHint, draftsOnlyNote, gatherReads, mailHint, mentionedServers, notConnected, readsBlock, STUDIO_LIMITS } from '../_shared/connect/read_tools.ts';
 import type { CatalogEntry } from '../_shared/connect/catalog.ts';
 import type { Connection } from '../_shared/integrations/connections.ts';
@@ -321,7 +323,7 @@ export async function handleRequest(req: Request, deps: RouterDeps): Promise<Res
   // Rate limits for every provider; the GPU budget only for ARO's own models.
   let limits: GateResult;
   try {
-    limits = await gate(db, user.uid, provider === 'aro', isAdmin(user.uid, env));
+    limits = await gate(db, user.uid, provider === 'aro', await hasFreeAccess(db, user, env));
   } catch (err) {
     return providerErrorResponse(err);
   }
@@ -494,6 +496,10 @@ export async function handleRequest(req: Request, deps: RouterDeps): Promise<Res
     : messages;
   // Voice and fast typing leave misheard words ("report" for "repo"): read them by context.
   finalMessages = withSystemBlock(finalMessages, SPOKEN_INPUT_RULE);
+  // Conversation memory: the part of a long chat already compacted is replaced by its notes, so ARO remembers the
+  // start of the conversation with any model (docs/MEMORY_AND_COMPACTION.md).
+  const convMemory = await applyMemory(finalMessages, db, user.uid, body.conversationId);
+  finalMessages = convMemory.messages;
   const thinking = body.thinkingEnabled === true;
 
   // Web mode: the user turned on "Web", or asked to search online / not to rely on training.
@@ -582,6 +588,19 @@ export async function handleRequest(req: Request, deps: RouterDeps): Promise<Res
   }
 
   const metaExtra0: Record<string, unknown> = {};
+  // "Compact this conversation" / "/compact": fold everything but the last few messages into the memory now.
+  let compactedNow = 0;
+  if (asksToCompact(lastUserText)) {
+    const before = convMemory.recent.slice(0, -1);
+    compactedNow = await compactConversation(before, convMemory.memory, {
+      db, user: user.uid, conversationId: body.conversationId, endpoint: endpoints[0], fetchImpl: deps.fetchImpl, force: true,
+    });
+    finalMessages = withSystemBlock(finalMessages, compactedNow
+      ? `The user asked to compact this conversation, and ${compactedNow} older messages were just folded into its memory ` +
+        'notes. Say so in one sentence, then list the main points the notes keep, briefly. Nothing was deleted from the chat.'
+      : 'The user asked to compact this conversation, but it is still short (or saving failed), so nothing was compacted. ' +
+        'Say so in one sentence.');
+  }
   // ARO Discuss (docs/ARO_DISCUSS.md): the user's own text, pinned in the system prompt on every turn, so summaries
   // and context fitting never drop it. On ARO's small window a long text becomes an outline plus matching passages.
   const discussion = parseDiscussion(body.discussion);
@@ -968,6 +987,16 @@ export async function handleRequest(req: Request, deps: RouterDeps): Promise<Res
           }
         }
         if (memoryEvents.saved?.length || memoryEvents.forgotten?.length) controller.enqueue(sseFrame({ memory: memoryEvents }));
+
+        // A long conversation: fold its oldest messages into this chat's memory, so the next answers remember them.
+        if (compactedNow) {
+          steps.record('memory', `Compacted ${plural(compactedNow, 'earlier message', 'earlier messages')} into this chat's memory`);
+        } else if (answer.trim()) {
+          const folded = await compactConversation([...convMemory.recent, { role: 'assistant', content: answer }], convMemory.memory, {
+            db, user: user.uid, conversationId: body.conversationId, endpoint: served, fetchImpl: deps.fetchImpl,
+          });
+          if (folded) steps.record('memory', `Compacted ${plural(folded, 'earlier message', 'earlier messages')} into this chat's memory`);
+        }
 
         if (useCache && !review?.issues.length && served.servedBy === 'aro' && answer.trim() && answer.length <= MAX_CACHED_ANSWER_CHARS) {
           await cachePut(db, key, aro!.aroModel, answer);

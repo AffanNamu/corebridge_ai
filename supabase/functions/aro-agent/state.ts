@@ -275,6 +275,87 @@ export function parseState(raw: unknown): AgentState | string {
   };
 }
 
+export const SESSION_LOG_HEADING = '[Session memory: earlier steps of this session, compacted to fit. The full detail is gone; re-read files or re-run tools if you need it.]';
+
+function brief(text: string, max: number): string {
+  const t = text.replace(/\s+/g, ' ').trim();
+  return t.length > max ? `${t.slice(0, max - 1)}…` : t;
+}
+
+function briefArgs(args: Record<string, unknown>): string {
+  const parts: string[] = [];
+  for (const key of ['path', 'paths', 'query', 'url', 'branch', 'message', 'title', 'command', 'name']) {
+    const v = args?.[key];
+    if (v === undefined || v === null || v === '') continue;
+    parts.push(`${key}: ${brief(typeof v === 'string' ? v : JSON.stringify(v), 80)}`);
+    if (parts.length === 2) break;
+  }
+  return parts.join(', ');
+}
+
+/** One line (or a few) per dropped message: what the user asked, what ARO said and did, and how each tool went. */
+export function sessionLogLines(messages: AgentMessage[]): string[] {
+  const lines: string[] = [];
+  for (const m of messages) {
+    if (m.role === 'user') lines.push(`- User: ${brief(m.text, 600)}`);
+    else if (m.role === 'assistant') {
+      if (m.text.trim()) lines.push(`- ARO: ${brief(m.text, 300)}`);
+      for (const c of m.toolCalls) lines.push(`- ARO ran ${c.name}(${briefArgs(c.args)})`);
+    } else {
+      for (const r of m.results) lines.push(`  ${r.isError ? '✗' : '✓'} ${r.name}: ${brief(r.content, 140)}`);
+    }
+  }
+  return lines;
+}
+
+/** Adds the log of dropped messages to the task text, keeping the newest lines (and all user lines first) within `max`. */
+export function withSessionLog(text: string, dropped: AgentMessage[], max: number): string {
+  const at = text.indexOf(`\n\n${SESSION_LOG_HEADING}`);
+  const task = at >= 0 ? text.slice(0, at) : text;
+  const earlierAll = at >= 0 ? text.slice(at + SESSION_LOG_HEADING.length + 2).split('\n').filter((l) => l.trim()) : [];
+  const wasCut = earlierAll.some((l) => l.startsWith('…'));
+  const earlier = earlierAll.filter((l) => !l.startsWith('…'));
+  const lines = [...earlier, ...sessionLogLines(dropped)];
+  const length = () => lines.reduce((n, l) => n + l.length + 1, 0);
+  let cut = false;
+  // Too long: drop the oldest step lines first, then the oldest user lines.
+  for (const keepUsers of [true, false]) {
+    for (let i = 0; i < lines.length && length() > max;) {
+      if (keepUsers && lines[i].startsWith('- User:')) { i++; continue; }
+      lines.splice(i, 1);
+      cut = true;
+    }
+  }
+  return `${task}\n\n${SESSION_LOG_HEADING}\n${cut || wasCut ? '… (the earliest steps were left out)\n' : ''}${lines.join('\n')}`;
+}
+
+/**
+ * The user asked to compact ("/compact"): every step between the task and the newest few goes into the session log
+ * now. Returns the new transcript and how many messages were folded (0: nothing to fold).
+ */
+export function compactSession(transcript: AgentMessage[], keep = KEEP_FULL): { transcript: AgentMessage[]; folded: number } {
+  if (transcript.length <= keep + 2 || transcript[0]?.role !== 'user') return { transcript, folded: 0 };
+  let from = transcript.length - keep;
+  // The kept part must not start with tool results (their call would be gone).
+  while (from < transcript.length && transcript[from].role === 'tool') from++;
+  const fold = transcript.slice(1, from);
+  if (fold.length < 2) return { transcript, folded: 0 };
+  const first = transcript[0];
+  return {
+    transcript: [{ ...first, text: withSessionLog(first.text, fold, 12_000) }, ...transcript.slice(from)],
+    folded: fold.length,
+  };
+}
+
+/** What the model is told after the user asked to compact. */
+export function compactedNote(folded: number): string {
+  return folded
+    ? `The user asked to compact this session. ${folded} earlier messages were just folded into the session memory at ` +
+      'the top (under "Session memory"). In one or two sentences say so, then list the main points you kept. Do not ' +
+      'run any tools for this.'
+    : 'The user asked to compact this session, but it is still short, so nothing was compacted. Say so in one sentence.';
+}
+
 const KEEP_FULL = 6;
 const OLD_RESULT_CHARS = 1_500;
 export const MAX_TRANSCRIPT_CHARS = 250_000;
@@ -302,13 +383,24 @@ export function compactTranscript(transcript: AgentMessage[], maxChars = MAX_TRA
   // (ToolResult.images) are not counted: they are sent as images, not text, and never stored.
   const textSize = (v: unknown) => JSON.stringify(v, (k, x) => k === 'images' ? undefined : x).length;
   let size = textSize(compacted);
+  const dropped: AgentMessage[] = [];
   while (size > limit && compacted.length > KEEP_FULL + 1) {
     const removed = compacted.splice(1, 1);
+    dropped.push(...removed);
     size -= textSize(removed);
     // Never leave tool results without the assistant call that produced them.
     while (compacted.length > 1 && compacted[1].role === 'tool') {
-      size -= textSize(compacted.splice(1, 1));
+      const orphan = compacted.splice(1, 1);
+      dropped.push(...orphan);
+      size -= textSize(orphan);
     }
+  }
+  // What was dropped is not forgotten: a short log of it goes into the task message (docs/MEMORY_AND_COMPACTION.md).
+  if (dropped.length && compacted[0]?.role === 'user') {
+    const first = compacted[0];
+    const before = textSize(first);
+    compacted[0] = { ...first, text: withSessionLog(first.text, dropped, Math.max(2_000, Math.floor(limit / 10))) };
+    size += textSize(compacted[0]) - before;
   }
 
   // Recent tool output alone is too big (e.g. several large files): shorten

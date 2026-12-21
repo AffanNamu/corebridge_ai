@@ -35,6 +35,7 @@ import { aroContextTokens, gate, GateError, type GateResult, logUsage, type Usag
 import { type Db, dbFromEnv } from '../_shared/db.ts';
 import { keyForRequest } from '../_shared/provider_keys.ts';
 import { isAdmin, refund } from '../_shared/entitlements.ts';
+import { hasFreeAccess } from '../_shared/free_access.ts';
 import type { VerifiedUser } from '../_shared/firebase-auth.ts';
 import { CORS_HEADERS, errorResponse, jsonResponse, keepAlive, SSE_DONE, SSE_HEADERS, sseFrame } from '../_shared/http.ts';
 import { serviceTermsNeeded } from '../_shared/terms.ts';
@@ -48,7 +49,8 @@ import { classLine, decide, mayAllowForChat } from '../_shared/connect/classes.t
 import { loadMcp } from '../_shared/connect/mcp_store.ts';
 import type { Resolver } from '../_shared/connect/net.ts';
 import { type StorageApi, storageFromEnv } from '../_shared/storage.ts';
-import { compactTranscript, isSessionId } from '../aro-agent/state.ts';
+import { compactedNote, compactSession, compactTranscript, isSessionId } from '../aro-agent/state.ts';
+import { asksToCompact } from '../_shared/conversation_memory.ts';
 import { openRepoEvent, openRepoResponse, repoToOpen, type userRepos } from '../_shared/repo_open.ts';
 import {
   CLOUD_ANIMATION_TOOL,
@@ -534,7 +536,16 @@ async function runStudioInner(
     await save('running');
   }
 
-  if (input.message) state.transcript.push({ role: 'user', text: input.message });
+  if (input.message) {
+    let text = input.message;
+    if (asksToCompact(text)) {
+      const out = compactSession(state.transcript);
+      state.transcript = out.transcript;
+      if (out.folded) send({ type: 'status', text: `Compacted ${out.folded} earlier messages into this chat's memory.` });
+      text = `${text}\n\n${compactedNote(out.folded)}`;
+    }
+    state.transcript.push({ role: 'user', text });
+  }
   const last = state.transcript[state.transcript.length - 1];
   if (!last || last.role === 'assistant') return 'completed';
 
@@ -673,7 +684,7 @@ export async function handleRequest(req: Request, deps: StudioDeps): Promise<Res
   }
   let limits: GateResult;
   try {
-    limits = await gate(db, user.uid, body.provider === 'aro', isAdmin(user.uid, env));
+    limits = await gate(db, user.uid, body.provider === 'aro', await hasFreeAccess(db, user, env));
   } catch (err) {
     if (err instanceof GateError) {
       const response = errorResponse(err.message, 429);

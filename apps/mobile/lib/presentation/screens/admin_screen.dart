@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/di/providers.dart';
 import '../../core/theme/app_theme.dart';
+import 'admin_free_access.dart';
 import 'admin_model_tests.dart';
 
 /// Admin dashboard: model availability, plans and limits, pricing, user
@@ -59,13 +60,13 @@ class _AdminScreenState extends ConsumerState<AdminScreen> {
   @override
   Widget build(BuildContext context) {
     return DefaultTabController(
-      length: 6,
+      length: 7,
       child: Scaffold(
         appBar: AppBar(
           title: const Text('Admin'),
           bottom: const TabBar(
             isScrollable: true,
-            tabs: [Tab(text: 'Models'), Tab(text: 'Plans'), Tab(text: 'Users'), Tab(text: 'Usage'), Tab(text: 'Evaluations'), Tab(text: 'Model tests')],
+            tabs: [Tab(text: 'Models'), Tab(text: 'Plans'), Tab(text: 'Users'), Tab(text: 'Free access'), Tab(text: 'Usage'), Tab(text: 'Evaluations'), Tab(text: 'Model tests')],
           ),
         ),
         body: _error != null
@@ -77,6 +78,7 @@ class _AdminScreenState extends ConsumerState<AdminScreen> {
                       _ModelsTab(config: _config!, run: _run),
                       _PlansTab(config: _config!, run: _run),
                       _UsersTab(config: _config!, call: _call),
+                      FreeAccessTab(call: _call),
                       _UsageTab(call: _call),
                       _EvaluationsTab(call: _call),
                       const ModelTestsTab(),

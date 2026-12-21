@@ -52,6 +52,7 @@
 import { aroEndpoints } from '../_shared/aro.ts';
 import { gate, GateError, logUsage } from '../_shared/cost.ts';
 import { isAdmin } from '../_shared/entitlements.ts';
+import { hasFreeAccess } from '../_shared/free_access.ts';
 import type { Db } from '../_shared/db.ts';
 import { dbFromEnv } from '../_shared/db.ts';
 import type { VerifiedUser } from '../_shared/firebase-auth.ts';
@@ -347,7 +348,7 @@ export async function handleRequest(req: Request, deps: JobsDeps): Promise<Respo
           const busy = await gpuProblem(planEngines);
           if (busy) return busy;
         }
-        const limits = await gate(db, uid, true, isAdmin(uid, env));
+        const limits = await gate(db, uid, true, await hasFreeAccess(db, user, env));
         if (!limits.allowed) {
           return errorResponse(limits.reason === 'budget_exceeded'
             ? "ARO's daily budget is used up. Try again tomorrow."
@@ -423,7 +424,7 @@ export async function handleRequest(req: Request, deps: JobsDeps): Promise<Respo
             return errorResponse(access.error, access.status);
           }
         }
-        const limits = await gate(db, uid, true, isAdmin(uid, env));
+        const limits = await gate(db, uid, true, await hasFreeAccess(db, user, env));
         if (!limits.allowed) return errorResponse('Too many requests right now. Try again in a minute.', 429);
         const title = typeof body.title === 'string' && body.title.trim() ? body.title.trim().slice(0, 200) : undefined;
         const out = await db.rpc<any>('aro_job_plan_create_once', {
@@ -497,7 +498,7 @@ export async function handleRequest(req: Request, deps: JobsDeps): Promise<Respo
           if (where) return errorResponse(where, 451);
           const terms = await termsNeeded(db, uid, ['video.clips', 'video.clip']);
           if (terms) return jsonResponse(terms, 428);
-          const limits = await gate(db, uid, true, isAdmin(uid, env));
+          const limits = await gate(db, uid, true, await hasFreeAccess(db, user, env));
           if (!limits.allowed) return errorResponse('Too many requests right now. Try again in a minute.', 429);
           const out = await db.rpc<any>('aro_job_plan_create_once', {
             p_user: uid,
@@ -517,7 +518,7 @@ export async function handleRequest(req: Request, deps: JobsDeps): Promise<Respo
         const input = body.input && typeof body.input === 'object' ? body.input : {};
         const problem = validateReleaseKit(input);
         if (problem) throw new BadRequest(problem);
-        const limits = await gate(db, uid, true, isAdmin(uid, env));
+        const limits = await gate(db, uid, true, await hasFreeAccess(db, user, env));
         if (!limits.allowed) return errorResponse('Too many requests right now. Try again in a minute.', 429);
         const kit = releaseKit(input);
         const project = await db.rpc<any>('aro_project_save', {
@@ -540,7 +541,7 @@ export async function handleRequest(req: Request, deps: JobsDeps): Promise<Respo
         return result(out?.plan ? { ...out, project: project.project } : out);
       }
       case 'refresh_derived': {
-        const limits = await gate(db, uid, true, isAdmin(uid, env));
+        const limits = await gate(db, uid, true, await hasFreeAccess(db, user, env));
         if (!limits.allowed) return errorResponse('Too many requests right now. Try again in a minute.', 429);
         const out = await db.rpc<any>('aro_job_refresh_derived', { p_user: uid, p_asset: uuid(body.asset_id, 'asset id') });
         if (out?.plan) kick(out.plan.jobs ?? []);
@@ -555,7 +556,7 @@ export async function handleRequest(req: Request, deps: JobsDeps): Promise<Respo
         if (!engine) throw new BadRequest('Video rendering is not available right now.');
         const problem = engine.validate(job.input);
         if (problem) throw new BadRequest(problem);
-        const limits = await gate(db, uid, true, isAdmin(uid, env));
+        const limits = await gate(db, uid, true, await hasFreeAccess(db, user, env));
         if (!limits.allowed) return errorResponse('Too many requests right now. Try again in a minute.', 429);
         const out = await db.rpc<any>('aro_job_plan_create_once', {
           p_user: uid,

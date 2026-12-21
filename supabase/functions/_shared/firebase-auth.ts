@@ -13,6 +13,8 @@ const jwks = createRemoteJWKSet(new URL(JWKS_URL));
 export interface VerifiedUser {
   uid: string;
   email?: string;
+  /** Google, Apple and verified email sign-ins: the user owns this email. */
+  emailVerified?: boolean;
 }
 
 /**
@@ -40,6 +42,7 @@ export async function verifyFirebaseToken(req: Request): Promise<VerifiedUser | 
     return {
       uid: payload.sub,
       email: typeof payload.email === 'string' ? payload.email : undefined,
+      emailVerified: payload.email_verified === true,
     };
   } catch {
     return null;
