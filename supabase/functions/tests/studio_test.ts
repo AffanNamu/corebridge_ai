@@ -403,3 +403,29 @@ Deno.test('Workspace prompt: reads dictated or mistyped words for what the user 
   assertStringIncludes(p, '"report" or "rapport" for "repo"');
   assertStringIncludes(p, '"at dish" for "this"');
 });
+
+Deno.test({ name: 'a run cut off before its state reached the app is recovered by session id; a re-sent message is not doubled', ...pg, fn: async () => {
+  const db = await testDb();
+  const sessionId = crypto.randomUUID();
+  const first = await call(db, { message: 'Plan a trip', sessionId }, scriptedModel([{ text: 'Here is a plan.' }]), { storage: null });
+  assertEquals(first.find((e) => e.type === 'state').state.sessionId, sessionId);
+
+  // The app never got that state (the connection dropped): Continue sends the message again with resend.
+  const follow = scriptedModel([{ text: 'Carrying on.' }]);
+  const resumed = await call(db, { continue: true, resend: true, sessionId, message: 'Plan a trip' }, follow, { storage: null });
+  assert(resumed.some((e) => e.type === 'status' && e.text.includes('Recovered your progress')));
+  const back = resumed.find((e) => e.type === 'state').state;
+  assertEquals(back.sessionId, sessionId);
+  const asked = back.transcript.filter((m: any) => m.role === 'user' && JSON.stringify(m).includes('Plan a trip'));
+  assertEquals(asked.length, 1);
+  assertStringIncludes(JSON.stringify(back.transcript), 'Here is a plan.');
+
+  // Nothing saved under this id yet: the re-sent message starts the task.
+  const fresh = crypto.randomUUID();
+  const start = scriptedModel([{ text: 'Starting.' }]);
+  const begun = await call(db, { continue: true, resend: true, sessionId: fresh, message: 'Write a poem' }, start, { storage: null });
+  assertEquals(begun.find((e) => e.type === 'state').state.sessionId, fresh);
+  assert(start.seen[0].messages.some((m: any) => m.role === 'user' && m.content === 'Write a poem'));
+  // Another user's checkpoint is never loaded.
+  assertEquals(await db.rpc('aro_agent_load', { p_user: 'someone-else', p_session: sessionId }), null);
+} });

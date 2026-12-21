@@ -282,6 +282,11 @@ class _RepoAgentScreenState extends ConsumerState<RepoAgentScreen> {
 
   /// The id of a task that has no saved state yet (see the run's sessionId).
   String? _firstRunId;
+  // The message a dropped run was cut off on, sent again by Continue when no state came back during that run
+  // (the server ignores it if it recovers a newer checkpoint, which already has it).
+  String? _resendMessage;
+  List<Map<String, String>> _resendImages = const [];
+  bool _resendOnContinue = false;
 
   Future<void> _run({
     String? message,
@@ -390,9 +395,18 @@ class _RepoAgentScreenState extends ConsumerState<RepoAgentScreen> {
     await moveToolServersOnce(ref.read(mcpServersRepositoryProvider), ref.read(toolServersClientProvider), uid);
     if (!mounted) return;
 
+    var carriedMessage = false;
+    var gotState = false;
     try {
       // A new task gets its id now, so a run cut off before its first saved state can be continued from the server.
       if (stateJson == null && (!continueRun || _firstRunId == null)) _firstRunId = const Uuid().v4();
+      final resend = _resendOnContinue && continueRun && message == null && confirm == null && answer == null;
+      if (message != null) {
+        _resendMessage = message;
+        _resendImages = outgoing?.imagePayload ?? const [];
+      }
+      _resendOnContinue = false;
+      carriedMessage = message != null || resend;
       final stream = ref.read(agentClientProvider).run(
             provider: option.provider,
             model: keys.modelFor(option.provider),
@@ -402,16 +416,17 @@ class _RepoAgentScreenState extends ConsumerState<RepoAgentScreen> {
             repoName: widget.repo.name,
             baseBranch: session.baseBranch,
             pushMode: session.pushMode,
-            message: message,
+            message: resend ? _resendMessage : message,
             continueRun: continueRun,
             confirm: confirm,
             answer: answer,
-            spec: message != null ? _specMode : null,
+            spec: message != null || resend ? _specMode : null,
             newProject: widget.newProject && stateJson == null,
             autoPackages: _autoPackages,
-            images: outgoing?.imagePayload ?? const [],
+            images: resend ? _resendImages : (outgoing?.imagePayload ?? const []),
             state: stateJson == null ? null : jsonDecode(stateJson) as Map<String, dynamic>,
             sessionId: stateJson == null ? _firstRunId : null,
+            resend: resend,
             cancelToken: cancelToken,
           );
 
@@ -542,6 +557,7 @@ class _RepoAgentScreenState extends ConsumerState<RepoAgentScreen> {
             case 'state':
               final state = event.data['state'] as Map<String, dynamic>?;
               if (state != null) {
+                gotState = true;
                 stateJson = jsonEncode(state);
                 workBranch = state['workBranch'] as String?;
                 commitCount = (state['commits'] as List?)?.length ?? commitCount;
@@ -566,6 +582,8 @@ class _RepoAgentScreenState extends ConsumerState<RepoAgentScreen> {
       // A dropped connection isn't a failure of the task: the server saved its progress, so offer Continue.
       final dropped = isDroppedConnection(e);
       status = dropped ? 'paused' : 'error';
+      // Nothing came back for the message this run carried: Continue sends it again.
+      _resendOnContinue = dropped && carriedMessage && !gotState;
       if (mounted) {
         setState(() => _timeline.add(dropped
             ? AgentTimelineItem(kind: 'status', text: droppedConnectionMessage, at: DateTime.now())

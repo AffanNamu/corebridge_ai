@@ -92,6 +92,7 @@ class _Agent extends AgentClient {
     bool continueRun = false,
     Map<String, dynamic>? state,
     String? sessionId,
+    bool resend = false,
     Map<String, dynamic>? confirm,
     Map<String, dynamic>? answer,
     bool? spec,

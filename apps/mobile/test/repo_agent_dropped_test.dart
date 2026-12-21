@@ -68,7 +68,7 @@ class _Sessions implements AgentSessionRepository {
 }
 
 class _Agent extends AgentClient {
-  final calls = <({bool continueRun, String? sessionId, bool hasState})>[];
+  final calls = <({bool continueRun, String? sessionId, bool hasState, String? message, bool resend})>[];
   _Agent() : super('x');
 
   @override
@@ -85,6 +85,7 @@ class _Agent extends AgentClient {
     bool continueRun = false,
     Map<String, dynamic>? state,
     String? sessionId,
+    bool resend = false,
     Map<String, dynamic>? confirm,
     Map<String, dynamic>? answer,
     bool? spec,
@@ -93,7 +94,7 @@ class _Agent extends AgentClient {
     List<Map<String, String>> images = const [],
     CancelToken? cancelToken,
   }) async* {
-    calls.add((continueRun: continueRun, sessionId: sessionId, hasState: state != null));
+    calls.add((continueRun: continueRun, sessionId: sessionId, hasState: state != null, message: message, resend: resend));
     if (calls.length == 1) {
       yield const AgentEvent('status', {'type': 'status', 'message': 'Reading the repository…'});
       throw const HttpException('Connection closed while receiving data, uri = https://example.supabase.co/functions/v1/aro-agent');
@@ -146,6 +147,10 @@ void main() {
     expect(agent.calls[1].continueRun, isTrue);
     expect(agent.calls[1].hasState, isFalse);
     expect(agent.calls[1].sessionId, first);
+    // No state came back before the drop, so the first message goes again; the server drops it if it saved a step.
+    expect(agent.calls[1].message, 'I want you to deeply understand this repo');
+    expect(agent.calls[1].resend, isTrue);
+    expect(agent.calls[0].resend, isFalse);
   });
 
   test('isDroppedConnection knows a dropped stream from other errors', () {

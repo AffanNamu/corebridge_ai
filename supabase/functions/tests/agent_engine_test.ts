@@ -186,6 +186,28 @@ Deno.test({ name: 'checkpoints are saved after every step, and a newer server ch
   assertEquals(await db.rpc('aro_agent_load', { p_user: 'someone-else', p_session: state.sessionId }), null);
 } });
 
+Deno.test({ name: 'Continue after a dropped connection re-sends the first message; it is used only when nothing was saved', ...pg, fn: async () => {
+  const db = await testDb();
+  const repo = fakeRepo({ 'a.txt': 'x\n' });
+  const model = scriptedModel([{ calls: [{ name: 'list_files', args: {} }] }, { text: 'Listed.' }]);
+  const out = await events(await handleRequest(request({ ...base, message: 'look' }), { verify, db, fetchImpl: githubFetch(repo, model.handler) }));
+  const { sessionId } = stateOf(out);
+
+  // A checkpoint exists: the re-sent message is not added a second time.
+  const follow = scriptedModel([{ text: 'Carrying on.' }]);
+  const resumed = await events(await handleRequest(request({ ...base, continue: true, resend: true, sessionId, message: 'look' }), { verify, db, fetchImpl: githubFetch(repo, follow.handler) }));
+  assert(resumed.some((e) => e.type === 'status' && e.text.includes('Recovered your progress')));
+  const users = follow.seen[0].messages.filter((m: any) => m.role === 'user' && m.content === 'look');
+  assertEquals(users.length, 1);
+
+  // Nothing was saved under this id (the drop came before the first step): the task starts from the message.
+  const fresh = crypto.randomUUID();
+  const start = scriptedModel([{ text: 'Starting.' }]);
+  const begun = await events(await handleRequest(request({ ...base, continue: true, resend: true, sessionId: fresh, message: 'look again' }), { verify, db, fetchImpl: githubFetch(repo, start.handler) }));
+  assertEquals(stateOf(begun).sessionId, fresh);
+  assertEquals(start.seen[0].messages.at(-1), { role: 'user', content: 'look again' });
+} });
+
 Deno.test('read-only tools retry transient GitHub errors; write tools do not', async () => {
   const repo = fakeRepo({ 'a.txt': 'hello\n' });
   let contentCalls = 0;

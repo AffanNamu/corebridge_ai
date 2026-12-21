@@ -136,6 +136,10 @@ class StudioClient {
     String? message,
     bool continueRun = false,
     Map<String, dynamic>? state,
+    /// The task's id, sent while the app has no state yet, so a run cut off early is found on the server.
+    String? sessionId,
+    /// The message is the one a dropped run was cut off on, sent again by Continue (see AgentClient.run).
+    bool resend = false,
     /// Answer to a `confirm` event: {'id': callId, 'approve': bool, 'always': bool}.
     Map<String, dynamic>? confirm,
     CancelToken? cancelToken,
@@ -162,6 +166,8 @@ class StudioClient {
         if (message != null && message.trim().isNotEmpty) 'message': message.trim(),
         if (continueRun) 'continue': true,
         if (state != null) 'state': state,
+        if (state == null && sessionId != null) 'sessionId': sessionId,
+        if (resend) 'resend': true,
         if (confirm != null) 'confirm': confirm,
       })));
       final response = await request.close();

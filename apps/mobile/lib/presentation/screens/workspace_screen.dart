@@ -6,8 +6,10 @@ import 'package:flutter/services.dart';
 import 'package:flutter_markdown/flutter_markdown.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:uuid/uuid.dart';
 
 import '../../core/di/providers.dart';
+import '../../core/network/agent_client.dart';
 import '../../core/network/studio_client.dart';
 import '../../core/providers/selected_model_provider.dart';
 import '../../core/theme/app_theme.dart';
@@ -459,6 +461,11 @@ class _WorkspaceScreenState extends ConsumerState<WorkspaceScreen> {
   String? _live;
   bool _running = false;
   CancelToken? _cancel;
+  // A new task's id until its first state comes back, so a run cut off early is found on the server.
+  String? _taskId;
+  // The message a dropped run was cut off on, sent again by Continue when no state came back during that run.
+  String? _resendMessage;
+  bool _resendOnContinue = false;
 
   @override
   void initState() {
@@ -511,15 +518,23 @@ class _WorkspaceScreenState extends ConsumerState<WorkspaceScreen> {
     final tools = <String, int>{};
     var status = 'completed';
     var stateJson = session.stateJson;
+    var gotState = false;
+    final resend = _resendOnContinue && continueRun && message == null && confirm == null;
+    if (message != null) _resendMessage = message;
+    _resendOnContinue = false;
+    final carriedMessage = message != null || resend;
+    if (stateJson == null && (!continueRun || _taskId == null)) _taskId = const Uuid().v4();
     try {
       final stream = ref.read(studioClientProvider).run(
             provider: option.provider,
             model: keys.modelFor(option.provider),
             apiKey: apiKey,
-            message: message,
+            message: resend ? _resendMessage : message,
             continueRun: continueRun,
             confirm: confirm,
             state: stateJson == null ? null : jsonDecode(stateJson) as Map<String, dynamic>,
+            sessionId: stateJson == null ? _taskId : null,
+            resend: resend,
             cancelToken: cancel,
           );
       await for (final e in stream) {
@@ -565,6 +580,7 @@ class _WorkspaceScreenState extends ConsumerState<WorkspaceScreen> {
             case 'error':
               _timeline.add(AgentTimelineItem(kind: 'error', text: e.text, ok: false, at: at));
             case 'state':
+              gotState = true;
               stateJson = jsonEncode(e.data['state']);
             case 'done':
               status = e.data['status'] as String? ?? 'completed';
@@ -573,8 +589,15 @@ class _WorkspaceScreenState extends ConsumerState<WorkspaceScreen> {
         _toEnd();
       }
     } catch (e) {
-      status = 'error';
-      if (mounted) setState(() => _timeline.add(AgentTimelineItem(kind: 'error', text: e.toString().replaceFirst(RegExp(r'^\w*Exception: '), ''), ok: false, at: DateTime.now())));
+      // A dropped connection isn't a failure of the task: the server saved its progress, so offer Continue.
+      final dropped = isDroppedConnection(e);
+      status = dropped ? 'paused' : 'error';
+      _resendOnContinue = dropped && carriedMessage && !gotState;
+      if (mounted) {
+        setState(() => _timeline.add(dropped
+            ? AgentTimelineItem(kind: 'text', text: droppedConnectionMessage, at: DateTime.now())
+            : AgentTimelineItem(kind: 'error', text: e.toString().replaceFirst(RegExp(r'^\w*Exception: '), ''), ok: false, at: DateTime.now())));
+      }
     } finally {
       session = session.copyWith(status: status, stateJson: stateJson, timeline: _timeline, updatedAt: DateTime.now());
       try {
@@ -633,6 +656,15 @@ class _WorkspaceScreenState extends ConsumerState<WorkspaceScreen> {
               Expanded(child: Text(_live!, style: TextStyle(color: AppColors.textMuted, fontSize: 12), maxLines: 2)),
               if (_running) TextButton(onPressed: () => _cancel?.cancel(), child: const Text('Stop')),
             ]),
+          ),
+        if (!_running && _session?.status == 'paused')
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+            child: OutlinedButton.icon(
+              onPressed: () => _run(continueRun: true),
+              icon: const Icon(Icons.play_arrow_rounded),
+              label: const Text('Continue'),
+            ),
           ),
         if (confirm != null && !_running)
           WorkspaceConfirmCard(

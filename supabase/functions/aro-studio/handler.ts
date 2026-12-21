@@ -48,7 +48,7 @@ import { classLine, decide, mayAllowForChat } from '../_shared/connect/classes.t
 import { loadMcp } from '../_shared/connect/mcp_store.ts';
 import type { Resolver } from '../_shared/connect/net.ts';
 import { type StorageApi, storageFromEnv } from '../_shared/storage.ts';
-import { compactTranscript } from '../aro-agent/state.ts';
+import { compactTranscript, isSessionId } from '../aro-agent/state.ts';
 import {
   CLOUD_ANIMATION_TOOL,
   CLOUD_BLENDER_RESULT_TOOL,
@@ -613,18 +613,15 @@ export async function handleRequest(req: Request, deps: StudioDeps): Promise<Res
     return errorResponse('Invalid JSON body', 400);
   }
   if (!isProviderId(body?.provider)) return errorResponse(`provider must be one of: ${PROVIDER_LIST_TEXT}`, 400);
-  const message = typeof body.message === 'string' ? body.message.trim() : '';
+  let message = typeof body.message === 'string' ? body.message.trim() : '';
   if (message.length > MAX_MESSAGE_CHARS) return errorResponse('Message is too long', 400);
   if (!message && body.continue !== true) return errorResponse('Send a message or continue: true', 400);
 
-  let state: WorkspaceState;
+  let sent: WorkspaceState | undefined;
   if (body.state) {
     const parsed = parseWorkspace(body.state);
     if (typeof parsed === 'string') return errorResponse(parsed, 400);
-    state = parsed;
-  } else {
-    if (!message) return errorResponse('Start a session with a message', 400);
-    state = createWorkspace(message);
+    sent = parsed;
   }
   const mcpServers = parseMcpServers(body.mcp);
   if (typeof mcpServers === 'string') return errorResponse(mcpServers, 400);
@@ -634,6 +631,34 @@ export async function handleRequest(req: Request, deps: StudioDeps): Promise<Res
 
   const env = deps.env ?? ((name: string) => Deno.env.get(name));
   const db = deps.db === undefined ? dbFromEnv(env) : deps.db;
+
+  // Checkpoint recovery: a run cut off before its state reached the app (the state is sent once, at the end) is
+  // picked up from the newest server checkpoint, found by the session id.
+  let recovered = false;
+  const sessionId = sent?.sessionId ?? (isSessionId(body.sessionId) ? body.sessionId : undefined);
+  if (db && sessionId) {
+    const saved = await db.rpc<{ checkpoint: number; repo: string; state: unknown } | null>('aro_agent_load', { p_user: user.uid, p_session: sessionId })
+      .catch(() => null);
+    if (saved && saved.repo === 'workspace' && saved.checkpoint > (sent?.checkpoint ?? -1)) {
+      const parsed = parseWorkspace(saved.state);
+      if (typeof parsed !== 'string') {
+        sent = parsed;
+        recovered = true;
+      }
+    }
+  }
+  // Continue after a dropped connection sends the cut-off message again (resend), in case nothing was saved.
+  // When a newer checkpoint was found, that message is already in it.
+  if (recovered && body.resend === true) message = '';
+  let state: WorkspaceState;
+  if (sent) {
+    state = sent;
+  } else {
+    if (!message) return errorResponse('Start a session with a message', 400);
+    state = createWorkspace(message);
+    if (isSessionId(body.sessionId)) state.sessionId = body.sessionId;
+  }
+
   if (deps.requireTerms && db) {
     const needed = await serviceTermsNeeded(db, user.uid);
     if (needed) return jsonResponse(needed, 403);
@@ -699,6 +724,7 @@ export async function handleRequest(req: Request, deps: StudioDeps): Promise<Res
       let status: StudioStatus | 'error' = 'completed';
       const progress = { modelTurns: 0, tokens: 0 };
       if (aroNotice) send({ type: 'status', text: aroNotice });
+      if (recovered) send({ type: 'status', text: 'Recovered your progress from the last saved checkpoint.' });
       const meter = new MeterSink();
       try {
         const mcp = await loadMcp({

@@ -300,10 +300,10 @@ export async function handleRequest(req: Request, deps: AgentDeps): Promise<Resp
   const name = body.repo?.name;
   if (!isValidOwner(owner) || !isValidRepoName(name)) return errorResponse('Invalid repository', 400);
 
-  const message = typeof body.message === 'string' ? body.message.trim() : '';
+  let message = typeof body.message === 'string' ? body.message.trim() : '';
   if (message.length > MAX_MESSAGE_CHARS) return errorResponse('Message is too long', 400);
   if (!message && body.continue !== true) return errorResponse('Send a message or continue: true', 400);
-  const images = parseUserImages(body.images);
+  let images = parseUserImages(body.images);
   if (typeof images === 'string') return errorResponse(images, 400);
 
   const env = deps.env ?? ((name: string) => Deno.env.get(name));
@@ -429,6 +429,12 @@ export async function handleRequest(req: Request, deps: AgentDeps): Promise<Resp
         recovered = true;
       }
     }
+  }
+  // Continue after a dropped connection sends the cut-off message again (resend), in case the server saved nothing.
+  // When a newer checkpoint was found, that message is already in it.
+  if (recovered && body.resend === true) {
+    message = '';
+    images = [];
   }
   // Tool servers sent with the request by older app versions; newer ones keep them on the server (loaded below).
   const mcpServers = parseMcpServers(body.mcp);

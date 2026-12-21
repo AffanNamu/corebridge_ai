@@ -30,6 +30,9 @@ class AgentClient {
     /// The run's id before the server has sent a state: a run cut off before its first state can be picked up
     /// again from the server's saved checkpoint with the same id.
     String? sessionId,
+    /// The message is the one a dropped run was cut off on, sent again by Continue: the server ignores it when it
+    /// recovers a newer checkpoint (which already has it).
+    bool resend = false,
 
     /// Answer to a `confirm` event: {'id': callId, 'approve': bool}.
     Map<String, dynamic>? confirm,
@@ -82,6 +85,7 @@ class AgentClient {
         if (continueRun) 'continue': true,
         if (state != null) 'state': state,
         if (state == null && sessionId != null) 'sessionId': sessionId,
+        if (resend) 'resend': true,
         if (confirm != null) 'confirm': confirm,
         if (answer != null) 'answer': answer,
         if (spec != null && message != null && message.trim().isNotEmpty) 'spec': spec,
