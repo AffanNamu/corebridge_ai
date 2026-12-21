@@ -4,7 +4,7 @@
 import { assert, assertEquals, assertFalse, assertStringIncludes } from 'jsr:@std/assert@1';
 import { strFromU8, unzipSync, zipSync } from 'npm:fflate@0.8.2';
 import { compile, type Grid, isError } from '../_shared/office/formula.ts';
-import { buildWorkbook, cleanSheetNames, dateSerial } from '../_shared/office/xlsx.ts';
+import { buildWorkbook, cleanSheetNames, dateSerial, numberIn } from '../_shared/office/xlsx.ts';
 import { buildDeck, fitSize, wrapLines } from '../_shared/office/pptx.ts';
 import { chartProblem } from '../_shared/office/chart.ts';
 import { checkPackage } from '../_shared/office/check.ts';
@@ -583,3 +583,38 @@ Deno.test('jsonInText: finds JSON in a fence or bare, and unwraps arguments', ()
   assertEquals(jsonInText('ok {"name":"t","arguments":{"b":2}} done'), { b: 2 });
   assertEquals(jsonInText('no json here'), undefined);
 });
+
+Deno.test('numberIn: money, signs, brackets and percents become numbers; words stay text', () => {
+  assertEquals(['1,200', '$1,200.50', '-€30', '€-30', '(45)', '12%', '₦ 5 000', '1200 USD', '.5'].map(numberIn), [1200, 1200.5, -30, -30, -45, 0.12, 5000, 1200, 0.5]);
+  assertEquals(['Jan', '2 staff', '', '1.2.3', '$', '12%%'].map(numberIn), [null, null, null, null, null, null]);
+});
+
+// Found in the live re-run: a Profit column sent with no format kept its numbers as text, so the chart was left out.
+Deno.test('buildWorkbook: a column with no format, and money written with a symbol, hold numbers', () => {
+  const built = buildWorkbook({ title: 'Bakery', sheets: [{
+    name: 'Budget', columns: [{ title: 'Month', format: 'text' }, { title: 'Income', format: 'money' }, { title: 'Profit' }],
+    rows: [['Jan', '$1,200', '400'], ['Feb', '1300', '(50)']],
+    charts: [{ type: 'column', title: 'Profit', category: 'Month', values: ['Income', 'Profit'] }],
+  }] });
+  assertEquals(built.chartProblems, []);
+  assertEquals(built.charts.length, 1);
+});
+
+// Found in the live re-run: the bakery brief asked for a total row and monthly profit, and the model typed the numbers in.
+Deno.test({ name: 'sheet.xlsx: a brief asking for totals with no formulas gets one turn to add them', ...pg, fn: async () => {
+  const typed = { ...budget, rows: [['Jan', '1200', '800', '400'], ['Feb', '1300', '900', '400'], ['Total', '2500', '1700', '800']] };
+  const { job, model } = await runEngine('sheet.xlsx', { brief: 'A bakery budget with a total row and monthly profit' }, [
+    { name: 'submit_workbook', args: { title: 'Bakery budget', sheets: [typed] } },
+    { name: 'submit_workbook', args: { title: 'Bakery budget', sheets: [budget] } },
+  ]);
+  assertEquals(job.state, 'completed');
+  assertEquals(model.seen.length, 2);
+  assertStringIncludes(model.seen[1].messages.at(-1).content, 'the workbook has no formulas');
+  assertEquals(job.output.checks.formulas, 3);
+
+  const plain = await runEngine('sheet.xlsx', { brief: 'A list of bakery suppliers and their phone numbers' }, [
+    { name: 'submit_workbook', args: { title: 'Suppliers', sheets: [{ name: 'Suppliers', columns: [{ title: 'Name', format: 'text' }], rows: [['Mill Co']] }] } },
+  ]);
+  assertEquals(plain.job.state, 'completed');
+  assertEquals(plain.model.seen.length, 1);
+} });

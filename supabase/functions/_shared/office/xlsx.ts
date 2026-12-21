@@ -170,6 +170,27 @@ interface Slot {
 
 const quoteSheet = (name: string) => (/^[A-Za-z_][A-Za-z0-9_.]*$/.test(name) ? name : `'${name.replace(/'/g, "''")}'`);
 
+/**
+ * The number a cell's text stands for, or null. A column with no format, or a number, money or percent column, takes
+ * "1,200", "$1,200.50", "-€30", "(45)" or "12%" (0.12) as numbers, so totals and charts work whichever way the model
+ * wrote them. A "text" column keeps its text (the caller doesn't ask), and so does anything else ("Jan", "2 staff").
+ */
+export function numberIn(text: string): number | null {
+  let t = text.trim().replace(/[\s,\u00a0]/g, '');
+  if (!t) return null;
+  let sign = 1;
+  if (/^\(.*\)$/.test(t)) { sign = -1; t = t.slice(1, -1); }
+  if (t.startsWith('-')) { sign = -sign; t = t.slice(1); }
+  t = t.replace(/^[$€£¥₦₹₩₱₺₽¢]|^(USD|EUR|GBP|NGN|INR|JPY|CNY)/i, '').replace(/(USD|EUR|GBP|NGN|INR|JPY|CNY)$/i, '');
+  if (t.startsWith('-')) { sign = -sign; t = t.slice(1); }
+  let percent = false;
+  if (t.endsWith('%')) { percent = true; t = t.slice(0, -1); }
+  if (!/^\d+(\.\d+)?$|^\.\d+$/.test(t)) return null;
+  const n = sign * Number(t);
+  if (!Number.isFinite(n)) return null;
+  return percent ? n / 100 : n;
+}
+
 export function buildWorkbook(spec: WorkbookSpec, now = new Date()): BuiltWorkbook {
   const specProblem = workbookSpecProblem(spec);
   if (specProblem) throw new Error(specProblem);
@@ -193,8 +214,9 @@ export function buildWorkbook(spec: WorkbookSpec, now = new Date()): BuiltWorkbo
         let value: CellValue = typeof v === 'string' ? v.slice(0, LIMITS.cellChars) : v;
         const fmt = s.columns[ci]?.format;
         if (typeof value === 'string' && fmt === 'date') value = dateSerial(value) ?? value;
-        else if (typeof value === 'string' && fmt && fmt !== 'text' && value.trim() !== '' && Number.isFinite(Number(value.replace(/,/g, '')))) {
-          value = Number(value.replace(/,/g, ''));
+        else if (typeof value === 'string' && fmt !== 'text') {
+          const n = numberIn(value);
+          if (n !== null) value = n;
         }
         g.set(key, { value });
       });

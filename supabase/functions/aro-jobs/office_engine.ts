@@ -293,6 +293,11 @@ const WORKBOOK_TOOL: ToolDefinition = {
   },
 };
 
+/** Briefs that ask for worked-out figures (totals, profit, averages...), in a few common languages. */
+export const WORKED_OUT = /\b(total|totals|sub-?total|sum|profit|loss|net|balance|average|margin|grand total|suma|somme|summe|gesamt|lucro|beneficio|bénéfice|ganancia|totale|jumla)\b/i;
+const NO_FORMULAS = 'The brief asks for worked-out figures (totals, profit, averages and the like), but the workbook has no formulas. ' +
+  'Write those cells as formulas (for example "=SUM(B2:B7)" for a total row, "=B2-C2" for profit) so they stay right when a number changes.';
+
 const WORKBOOK_SYSTEM = [
   'You are ARO, building an Excel workbook for the user. Call submit_workbook once with the whole workbook.',
   'Each sheet is a table: columns (a title and a format) and rows. Row 1 of the sheet is the column titles, so the first data row is row 2.',
@@ -406,18 +411,24 @@ export const sheetXlsx: JobEngine = {
       const shape = workbookSpecProblem(spec);
       if (shape) return { kind: 'retry', message: shape };
       const first = buildWorkbook(spec);
-      if (first.problems.length) {
+      const noFormulas = first.sheets.every((s) => s.formulas === 0) && WORKED_OUT.test(brief);
+      if (first.problems.length || noFormulas) {
         return {
-          kind: 'continue', step: 'fix', stepState: { spec, problems: first.problems, chartNotes, web }, state: 'running',
-          stage: `Fixing ${first.problems.length === 1 ? 'a formula' : `${first.problems.length} formulas`}`, progress: 0.6,
+          kind: 'continue', step: 'fix', stepState: { spec, problems: first.problems, noFormulas, chartNotes, web }, state: 'running',
+          stage: first.problems.length ? `Fixing ${first.problems.length === 1 ? 'a formula' : `${first.problems.length} formulas`}` : 'Adding formulas',
+          progress: 0.6,
         };
       }
     } else {
       spec = job.stepState.spec as WorkbookSpec;
       chartNotes = (job.stepState.chartNotes as ChartNote[] | undefined) ?? [];
       const problems = job.stepState.problems as FormulaProblem[];
+      const asks = [
+        problems.length ? `These formulas give an error; fix each one:\n${formulaList(problems)}` : '',
+        job.stepState.noFormulas ? NO_FORMULAS : '',
+      ].filter(Boolean).join('\n\n');
       const user = `Brief:\n${brief}\n\nThe workbook you wrote (JSON):\n${clip(JSON.stringify(spec), 60_000)}\n\n` +
-        `These formulas give an error. Submit the whole workbook again with each one fixed (keep everything else the same):\n${formulaList(problems)}`;
+        `Submit the whole workbook again (keep everything else the same).\n${asks}`;
       const { args } = await ask(ctx, WORKBOOK_SYSTEM, user, WORKBOOK_TOOL, 8_000).catch((): Asked => ({ args: null, why: '' }));
       const fixed = args ? normalizeWorkbook(args) : null;
       const fixedNotes = fixed ? pruneCharts(fixed) : [];
