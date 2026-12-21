@@ -52,6 +52,19 @@ How it works:
   (`resolveEndpoints`). Only these fixed addresses are used; a custom address is still refused (see
   `ARO_SKILLS_PLATFORM.md`, stage 3).
 - **The picker** shows a provider only once its key is saved.
+- **OpenRouter's free models** (ids ending `:free`, or a zero price on every part) are kept besides the 40 best paid
+  ones (up to 40 more). `GET /api/v1/key` says whether the account has never bought credit (`is_free_tier`); then
+  the free models come first, so the model picked for a new key is a free one. Models that read pictures are taken
+  from the listing's `architecture.input_modalities`, so free picture models count too.
+- **Output cap:** with no cap, OpenRouter reserves the model's whole output size (65,536 tokens for some), which a
+  small or empty balance can't cover. Requests through a user's OpenRouter key now ask for at most 8,192 tokens
+  (16,000 with thinking) unless the caller sets a cap.
+- **Plain errors:** OpenRouter's 402 ("requires more credits") becomes "Your OpenRouter account doesn't have enough
+  credit for …, choose a free model …", and a 429 on a free model says the free daily limit was reached. In the
+  app the 402 message has a **Choose a free model** button that opens the model list with **Free only** on.
+- **Choosing a model:** app: AI Providers → ⋯ → **Choose model** (the key's models, search, Free badges, Free only,
+  Type a model id). Web: Settings → the key's **Model** list (Free and Paid groups). Free models allow a limited
+  number of messages a day (OpenRouter's limit, lower for accounts without credit).
 
 **Tested only with fake providers so far.** No real OpenRouter, Bedrock or other key has been used yet. Known
 endpoint answers to a made-up key (2026-12-20): 401 from OpenRouter, Groq, Together, Fireworks, DeepSeek, Mistral,

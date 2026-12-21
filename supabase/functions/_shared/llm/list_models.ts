@@ -3,12 +3,16 @@
 
 import { shortError } from '../http.ts';
 import { chatModelsFrom, HUB_PROVIDERS, hubTarget, openRouterHeaders, rankHub } from './catalog.ts';
+import { onFreeTier } from './openrouter.ts';
 import { qwenBaseUrl } from './providers.ts';
 import { isHubProvider, ProviderError, ProviderId } from './types.ts';
 
 export type Capability = 'chat' | 'vision';
 
 type Env = (name: string) => string | undefined;
+
+/** OpenRouter's free models kept besides the paid ones. */
+export const FREE_KEEP = 40;
 
 export async function listModels(
   provider: ProviderId,
@@ -30,8 +34,16 @@ export async function listModels(
     // Some lists are public: ask an endpoint that needs the key first, so a wrong key is caught when it is saved.
     if (entry.checkUrl) await getJson(fetchImpl, entry.checkUrl, auth);
     const url = /^https:\/\//.test(entry.modelsPath) ? entry.modelsPath : `${target.baseUrl}${entry.modelsPath}`;
-    const models = rankHub(chatModelsFrom(await getJson(fetchImpl, url, auth)), entry.keep);
-    return capability === 'vision' ? models.filter((id) => entry.vision.test(id)) : models;
+    const listed = chatModelsFrom(await getJson(fetchImpl, url, auth));
+    const sees = (m: { id: string; image?: boolean }) => m.image ?? entry.vision.test(m.id);
+    const pool = capability === 'vision' ? listed.filter(sees) : listed;
+    if (provider !== 'openrouter') return rankHub(pool, entry.keep);
+    // OpenRouter: the free models are kept as well as the best paid ones. An account that has never bought credit
+    // can only use free models, so they come first there (the first one becomes the key's model).
+    const paid = rankHub(pool.filter((m) => !m.free), entry.keep);
+    const free = rankHub(pool.filter((m) => m.free), FREE_KEEP);
+    const freeTier = await onFreeTier(fetchImpl, target.baseUrl, auth);
+    return freeTier ? [...free, ...paid] : [...paid, ...free];
   }
 
   switch (provider) {

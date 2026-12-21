@@ -11,6 +11,7 @@ import { ThemePicker } from '@/lib/theme';
 import { type ProviderField, ProviderRow } from '@/components/ProviderKeys';
 import {
   BEDROCK_REGIONS,
+  chosenModels,
   type KeyProvider,
   listProviderKeys,
   moveProviderKeys,
@@ -75,6 +76,7 @@ const HUB_FIELDS: ProviderField[] = [
 export default function SettingsPage() {
   const [uid, setUid] = useState<string | null>(null);
   const [saved, setSaved] = useState<Partial<Record<KeyProvider, SavedProviderKey>>>({});
+  const [models, setModels] = useState<Partial<Record<KeyProvider, string>>>({});
   const [loaded, setLoaded] = useState(false);
   const [loadError, setLoadError] = useState('');
 
@@ -89,6 +91,7 @@ export default function SettingsPage() {
         await moveProviderKeys(user.uid).catch(() => []);
         const keys = await listProviderKeys();
         setSaved(Object.fromEntries(keys.map((k) => [k.provider, k])));
+        setModels(await chosenModels(user.uid).catch(() => ({})));
       } catch (e) {
         setLoadError(e instanceof Error ? e.message : "Couldn't load your keys.");
       } finally {
@@ -104,9 +107,17 @@ export default function SettingsPage() {
       key={field.key}
       field={field}
       saved={saved[field.key]}
+      model={models[field.key]}
       disabled={!uid || !loaded}
+      onModel={async (m) => {
+        const k = saved[field.key];
+        if (!uid || !k) return;
+        await setServerHint(uid, field.key, k.hint, m);
+        setModels((prev) => ({ ...prev, [field.key]: m }));
+      }}
       onSaved={async (k) => {
         setSaved((prev) => ({ ...prev, [field.key]: k }));
+        setModels((prev) => ({ ...prev, [field.key]: k.profile.models?.[0] ?? '' }));
         if (uid) await setServerHint(uid, field.key, k.hint, k.profile.models?.[0] ?? '').catch(() => {});
       }}
       onRemoved={async () => {

@@ -1,6 +1,7 @@
 // A plain, non-streaming completion (no tools) for background work: tries each
 // OpenAI-compatible endpoint in order until one answers, within a time limit.
 
+import { openRouterMaxTokens, openRouterProblem } from './openrouter.ts';
 import type { Endpoint } from './types.ts';
 
 export interface Completion {
@@ -39,13 +40,17 @@ export async function completeText(endpoints: Endpoint[], system: string, user: 
           model: endpoint.model,
           messages: [{ role: 'system', content: system }, { role: 'user', content: user }],
           ...(options.maxTokens ? { max_tokens: options.maxTokens } : {}),
+          ...(!options.maxTokens && endpoint.provider === 'openrouter' ? { max_tokens: openRouterMaxTokens(false) } : {}),
           ...(options.temperature !== undefined ? { temperature: options.temperature } : {}),
           ...(endpoint.extraBody ?? {}),
         }),
         signal: AbortSignal.timeout(left),
       });
       const raw = await res.text();
-      if (!res.ok) throw new Error(`The model server answered ${res.status}: ${raw.slice(0, 160)}`);
+      if (!res.ok) {
+        const plain = endpoint.provider === 'openrouter' ? openRouterProblem(res.status, raw, endpoint.model) : null;
+        throw new Error(plain ?? `The model server answered ${res.status}: ${raw.slice(0, 160)}`);
+      }
       const data = JSON.parse(raw);
       const text = stripThinking(String(data?.choices?.[0]?.message?.content ?? ''));
       if (!text) throw new Error('The model returned an empty answer.');

@@ -151,7 +151,13 @@ final routerProvider = Provider<GoRouter>((ref) {
           GoRoute(path: '/connected-tools', builder: (context, state) => const ConnectedToolsScreen()),
           GoRoute(path: '/memory', builder: (context, state) => const MemoryScreen()),
           GoRoute(path: '/profile', builder: (context, state) => const ProfileScreen()),
-          GoRoute(path: '/api-providers', builder: (context, state) => const ApiProvidersScreen()),
+          GoRoute(
+            path: '/api-providers',
+            builder: (context, state) => ApiProvidersScreen(
+              pickModelFor: state.uri.queryParameters['pick'],
+              freeOnly: state.uri.queryParameters['free'] == '1',
+            ),
+          ),
           GoRoute(path: '/usage-stats', builder: (context, state) => const UsageStatsScreen()),
           GoRoute(path: '/plan', builder: (context, state) => const PlanScreen()),
           // Server-side checks (ADMIN_UIDS) protect every admin action.

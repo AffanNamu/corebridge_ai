@@ -8,6 +8,7 @@
 // Amazon Bedrock needs a region. Its saved credential is "<region>|<key>" (bedrockCredential), so one text field
 // still carries everything a request needs; the app shows only the region and the key's last four characters.
 
+import { isFreeListing } from './openrouter.ts';
 import { HUB_PROVIDER_IDS, type HubProviderId } from './types.ts';
 
 type Env = (name: string) => string | undefined;
@@ -190,9 +191,13 @@ const FAMILIES = [
   /kimi|moonshot/i, /glm|z-ai|zhipu/i, /llama|meta/i, /mistral|mixtral|magistral|devstral|codestral/i,
 ];
 
-interface Listed {
+export interface Listed {
   id: string;
   created?: number;
+  /** Costs nothing (OpenRouter's free models). */
+  free?: boolean;
+  /** The listing says it reads pictures (OpenRouter: architecture.input_modalities). */
+  image?: boolean;
 }
 
 /** Model records from a /models answer: OpenAI's {data: [...]}, or a bare array (Together). Chat models only. */
@@ -213,7 +218,13 @@ export function chatModelsFrom(data: unknown): Listed[] {
     if (typeof m.model_kind === 'string' && m.model_kind !== 'chat') continue;
     const outs = m.architecture?.output_modalities;
     if (Array.isArray(outs) && (outs.length !== 1 || outs[0] !== 'text')) continue;
-    out.push({ id, created: typeof m.created === 'number' ? m.created : undefined });
+    const ins = m.architecture?.input_modalities;
+    out.push({
+      id,
+      created: typeof m.created === 'number' ? m.created : undefined,
+      ...(isFreeListing(m) ? { free: true } : {}),
+      ...(Array.isArray(ins) ? { image: ins.includes('image') } : {}),
+    });
   }
   return out;
 }

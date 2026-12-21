@@ -56,6 +56,23 @@ export async function setServerHint(uid: string, provider: KeyProvider, hint: st
   await setDoc(doc(firebase().db, 'users', uid), { apiKeys: fields, updatedAt: Date.now() }, { merge: true });
 }
 
+/** OpenRouter's free variants end in ":free": they cost nothing (an account without credit can use only these). */
+export function isFreeModel(id: string): boolean {
+  return id.endsWith(':free');
+}
+
+/** The model chosen for each provider, as the app keeps it (users/{uid}.apiKeys: models map, or <provider>Model). */
+export async function chosenModels(uid: string): Promise<Partial<Record<KeyProvider, string>>> {
+  const keys = ((await getDoc(doc(firebase().db, 'users', uid))).data()?.apiKeys ?? {}) as Record<string, unknown>;
+  const hub = (keys.models ?? {}) as Record<string, unknown>;
+  const out: Partial<Record<KeyProvider, string>> = {};
+  for (const p of KEY_PROVIDERS) {
+    const m = isHubProvider(p) ? hub[p] : keys[`${p}Model`];
+    if (typeof m === 'string' && m) out[p] = m;
+  }
+  return out;
+}
+
 /** One-time move of keys still kept in Firestore to the server, then clears them there. Returns the providers moved. */
 export async function moveProviderKeys(uid: string): Promise<KeyProvider[]> {
   const snap = await getDoc(doc(firebase().db, 'users', uid));

@@ -8,7 +8,7 @@
 
 import type { Db } from './db.ts';
 import { BEDROCK_REGIONS, bedrockCredential, HUB_PROVIDERS, isBedrockRegion } from './llm/catalog.ts';
-import { listModels } from './llm/list_models.ts';
+import { FREE_KEEP, listModels } from './llm/list_models.ts';
 import { HUB_PROVIDER_IDS, isHubProvider, ProviderError, type ProviderId } from './llm/types.ts';
 import { openAny, seal, secretKey } from './secret_box.ts';
 
@@ -82,9 +82,13 @@ export async function saveProviderKey(db: Db, user: string, provider: KeyProvide
 
   if (opts.check !== false) {
     try {
-      const keep = isHubProvider(provider) ? HUB_PROVIDERS[provider].keep : 20;
+      // OpenRouter's free models are kept besides its best paid ones (list_models.ts).
+      const keep = isHubProvider(provider) ? HUB_PROVIDERS[provider].keep + (provider === 'openrouter' ? FREE_KEEP : 0) : 20;
       profile.models = (await listModels(provider, key, 'chat', opts.fetchImpl, env)).slice(0, keep);
-      if (isHubProvider(provider)) {
+      if (provider === 'openrouter') {
+        // OpenRouter's list says which models read pictures (its free ones too), so ask it.
+        profile.visionModels = (await listModels(provider, key, 'vision', opts.fetchImpl, env).catch(() => [])).slice(0, 10);
+      } else if (isHubProvider(provider)) {
         const vision = HUB_PROVIDERS[provider].vision;
         profile.visionModels = profile.models.filter((id) => vision.test(id)).slice(0, 10);
       } else if (provider === 'qwen') {

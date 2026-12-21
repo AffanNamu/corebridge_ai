@@ -10,9 +10,16 @@ import '../../core/providers/selected_model_provider.dart';
 import '../../core/di/providers.dart';
 import '../../core/theme/app_theme.dart';
 import '../../domain/entities/user_api_keys.dart';
+import '../widgets/model_picker_sheet.dart';
 
 class ApiProvidersScreen extends ConsumerStatefulWidget {
-  const ApiProvidersScreen({super.key});
+  /// Opens the model list for this provider once the keys are loaded (from the "no credit" message in chat).
+  final String? pickModelFor;
+
+  /// With [pickModelFor]: start with only the free models shown.
+  final bool freeOnly;
+
+  const ApiProvidersScreen({super.key, this.pickModelFor, this.freeOnly = false});
 
   @override
   ConsumerState<ApiProvidersScreen> createState() => _ApiProvidersScreenState();
@@ -76,7 +83,28 @@ class _ApiProvidersScreenState extends ConsumerState<ApiProvidersScreen> {
         _keys = keys;
         _isLoading = false;
       });
+      final pick = widget.pickModelFor;
+      if (pick != null && keys.hasKeyFor(pick)) {
+        final meta = _providers.where((p) => p.key == pick);
+        if (meta.isNotEmpty) WidgetsBinding.instance.addPostFrameCallback((_) => _chooseModel(meta.first, freeOnly: widget.freeOnly));
+      }
     }
+  }
+
+  /// The models this key can use, to pick one (free ones marked); "Type a model id" opens the text field.
+  Future<void> _chooseModel(_ProviderMeta provider, {bool freeOnly = false}) async {
+    if (!mounted) return;
+    final pick = await ModelPickerSheet.show(
+      context,
+      providerName: provider.name,
+      current: _keys.modelFor(provider.key),
+      freeOnly: freeOnly,
+      load: () => ref.read(aiRouterClientProvider).listModels(provider: provider.key, apiKey: _keys.forProvider(provider.key) ?? ''),
+    );
+    if (pick == null || !mounted) return;
+    if (pick.typeOwn) return _showModelDialog(provider);
+    await _save(_applyModel(_keys, provider.key, pick.model!));
+    _snack('Using ${pick.model}.');
   }
 
   bool _hasKey(String provider) => _keys.hasKeyFor(provider);
@@ -190,7 +218,7 @@ class _ApiProvidersScreenState extends ConsumerState<ApiProvidersScreen> {
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text("Couldn't auto-detect a model for this key. Using the default — you can set one manually via \"Edit model\" if it doesn't work.")),
+          const SnackBar(content: Text("Couldn't auto-detect a model for this key. Using the default — you can pick one with \"Choose model\" if it doesn't work.")),
         );
       }
     } finally {
@@ -549,7 +577,7 @@ class _ApiProvidersScreenState extends ConsumerState<ApiProvidersScreen> {
             color: AppColors.surfaceRaised,
             onSelected: (value) {
               if (value == 'edit') _showKeyDialog(provider, isEdit: true);
-              if (value == 'model') _showModelDialog(provider);
+              if (value == 'model') _chooseModel(provider);
               if (value == 'redetect') _autoDetectModel(provider.key, _keys.forProvider(provider.key) ?? '');
               if (value == 'setDefault') _setDefault(provider.key);
               if (value == 'remove') _removeKey(provider);
@@ -557,7 +585,7 @@ class _ApiProvidersScreenState extends ConsumerState<ApiProvidersScreen> {
             itemBuilder: (context) => [
               if (!isDefault) const PopupMenuItem(value: 'setDefault', child: Text('Set as default')),
               const PopupMenuItem(value: 'edit', child: Text('Replace key')),
-              const PopupMenuItem(value: 'model', child: Text('Edit model')),
+              const PopupMenuItem(value: 'model', child: Text('Choose model')),
               const PopupMenuItem(value: 'redetect', child: Text('Re-detect model')),
               const PopupMenuItem(value: 'remove', child: Text('Remove key')),
             ],

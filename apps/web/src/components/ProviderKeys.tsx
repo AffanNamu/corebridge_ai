@@ -3,7 +3,7 @@
 // One AI provider in Settings: connect a key, or see the saved one (last four characters only), replace or remove it.
 
 import { useState } from 'react';
-import { type KeyProvider, removeProviderKey, saveProviderKey, type SavedProviderKey } from '@/lib/provider_keys';
+import { isFreeModel, type KeyProvider, removeProviderKey, saveProviderKey, type SavedProviderKey } from '@/lib/provider_keys';
 
 export interface ProviderField {
   key: KeyProvider;
@@ -16,12 +16,16 @@ export interface ProviderField {
   regions?: string[];
 }
 
-export function ProviderRow({ field, saved, disabled, onSaved, onRemoved }: {
+export function ProviderRow({ field, saved, model, disabled, onSaved, onRemoved, onModel }: {
   field: ProviderField;
   saved?: SavedProviderKey;
+  /** The model chosen for this key (else the first one the provider listed). */
+  model?: string;
   disabled: boolean;
   onSaved: (k: SavedProviderKey) => Promise<void>;
   onRemoved: () => Promise<void>;
+  /** Choosing another of the listed models. */
+  onModel?: (model: string) => Promise<void>;
 }) {
   const [editing, setEditing] = useState(false);
   const [value, setValue] = useState('');
@@ -30,6 +34,24 @@ export function ProviderRow({ field, saved, disabled, onSaved, onRemoved }: {
   const [note, setNote] = useState('');
   const [region, setRegion] = useState(field.regions?.[0] ?? '');
   const open = editing || !saved;
+  const listed = saved?.profile.models ?? [];
+  const current = model || listed[0] || '';
+  const free = listed.filter(isFreeModel);
+  const paid = listed.filter((m) => !isFreeModel(m));
+
+  const choose = async (m: string) => {
+    if (!onModel || m === current) return;
+    setBusy(true);
+    setError('');
+    try {
+      await onModel(m);
+      setNote(`Using ${m}.`);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Couldn't save the model.");
+    } finally {
+      setBusy(false);
+    }
+  };
 
   const save = async () => {
     if (!value.trim()) return;
@@ -78,8 +100,34 @@ export function ProviderRow({ field, saved, disabled, onSaved, onRemoved }: {
         <p className="mt-1 break-words text-xs text-text-secondary">
           Key •••• {saved.hint}
           {saved.profile.region ? ` · ${saved.profile.region}` : ''}
-          {saved.profile.models?.[0] ? ` · Model: ${saved.profile.models[0]}` : ''}
+          {current && !(onModel && listed.length > 1) ? ` · Model: ${current}` : ''}
         </p>
+      )}
+      {saved && onModel && listed.length > 1 && (
+        <label className="mt-3 flex flex-col gap-1 text-xs text-text-secondary">
+          <span>
+            Model{free.length > 0 ? ' · free ones cost nothing and allow a limited number of messages a day' : ''}
+          </span>
+          <select
+            aria-label={`${field.label} model`}
+            value={listed.includes(current) ? current : ''}
+            onChange={(e) => void choose(e.target.value)}
+            className="input"
+            disabled={disabled || busy}
+          >
+            {!listed.includes(current) && <option value="">{current || 'Choose a model'}</option>}
+            {free.length > 0 ? (
+              <>
+                <optgroup label="Free">
+                  {free.map((m) => <option key={m} value={m}>{m} (Free)</option>)}
+                </optgroup>
+                <optgroup label="Paid">
+                  {paid.map((m) => <option key={m} value={m}>{m}</option>)}
+                </optgroup>
+              </>
+            ) : listed.map((m) => <option key={m} value={m}>{m}</option>)}
+          </select>
+        </label>
       )}
       {open ? (
         <div className="mt-3 flex flex-col gap-2 sm:flex-row">
