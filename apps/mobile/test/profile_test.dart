@@ -12,7 +12,6 @@ import 'package:corebridge_mobile/domain/entities/aro_job.dart';
 import 'package:corebridge_mobile/domain/entities/aro_profile.dart';
 import 'package:corebridge_mobile/presentation/screens/profile_screen.dart';
 import 'package:corebridge_mobile/presentation/widgets/browser_task_card.dart';
-import 'package:corebridge_mobile/presentation/widgets/opportunity_list.dart';
 import 'package:corebridge_mobile/presentation/widgets/plan_card.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
