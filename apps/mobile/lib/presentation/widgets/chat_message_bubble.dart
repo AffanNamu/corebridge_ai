@@ -496,7 +496,7 @@ class _ChatMessageBubbleState extends State<ChatMessageBubble> {
               ),
             ),
           // The model's host is down: pick another model of that provider (free ones first if this one was free).
-          if (!isUser && widget.isError && content.contains("isn't answering on") && content.contains('choose another model'))
+          if (!isUser && widget.isError && (content.contains("isn't answering on") || content.contains("can't read pictures")) && content.contains('choose another model'))
             Padding(
               padding: const EdgeInsets.only(left: 4, bottom: 6),
               child: OutlinedButton.icon(

@@ -86,6 +86,14 @@ How it works:
   isn't offered to the key. If the chosen model is **free** on OpenRouter, Felo, Requesty, Vercel or another one-key
   provider, chat tries up to two other free models on the same key and adds "_<model> isn't answering right now, so
   <other>, also free, answered instead._" under the answer. A paid model never switches to another model.
+- **Pictures and models that can't see:** a picture never moves the chat to another model. If the chosen model can't
+  read pictures (the provider's list says so), another model on the same key reads each picture first: its text exactly,
+  what it shows, numbers and errors, never who a person is. The chosen model answers from that description, and the
+  answer ends with "_<model> can't see pictures, so <reader> read the picture for it._" A free model only gets free
+  readers; a paid model gets free readers first, then the key's paid ones. Up to 4 pictures per message are read; up
+  to 3 readers are tried. If the key has no model that can read pictures, the chat says so plainly. Before this, the
+  app sent picture messages to the key's best picture model, often a paid one, which gave a "no credit" error on a
+  free account. (Chat only for now; ARO Code and Workspace are unchanged.)
 - **Choosing a model:** app: AI Providers → ⋯ → **Choose model** (the key's models, search, Free badges, Free only,
   Type a model id). Web: Settings → the key's **Model** list (Free and Paid groups). Free models allow a limited
   number of messages a day (each provider sets the limit; OpenRouter's is lower for accounts without credit).

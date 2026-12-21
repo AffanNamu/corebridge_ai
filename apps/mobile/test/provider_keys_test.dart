@@ -324,7 +324,9 @@ void main() {
     expect(client.regions['openrouter'], isNull);
     expect(settings.keys.serverHint('openrouter'), 'or42');
     expect(settings.keys.modelFor('openrouter'), 'openrouter/auto');
-    expect(settings.keys.modelFor('openrouter', hasImages: true), 'anthropic/claude-opus-5.5');
+    // A picture keeps the user's own model; the server has another model read it when this one can't see.
+    expect(settings.keys.modelFor('openrouter', hasImages: true), 'openrouter/auto');
+    expect(settings.keys.models['openrouter.vision'], 'anthropic/claude-opus-5.5');
     expect(settings.keys.defaultProvider, 'openrouter', reason: 'the first key becomes the default');
     expect(container.read(connectedProvidersProvider), {'openrouter'});
     expect(pickerModels(container.read(connectedProvidersProvider), availableModels.first).where((m) => m.provider == 'openrouter').length, 1);

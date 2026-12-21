@@ -91,7 +91,9 @@ import { CORS_HEADERS, jsonResponse, SSE_DONE, SSE_HEADERS, sseFrame } from '../
 import { plural, siteOf, StepTracker } from '../_shared/steps.ts';
 import { clipsEnabled, proposeClips, wantsClips } from '../_shared/clips.ts';
 import { streamChat } from '../_shared/llm/chat_stream.ts';
-import { Capability, freeBackups, listModelsWithFree } from '../_shared/llm/list_models.ts';
+import { Capability, freeBackups, listModelsWithFree, pictureSight } from '../_shared/llm/list_models.ts';
+import { hasPictures, readPictures } from '../_shared/llm/picture_reader.ts';
+import { providerDisplayName } from '../_shared/llm/openrouter.ts';
 import { resolveEndpoints } from '../_shared/llm/providers.ts';
 import { ARO_OFFLINE_MESSAGE, pauseService, withoutUnfundedRunpod } from '../_shared/gpu_status.ts';
 import { keyForRequest } from '../_shared/provider_keys.ts';
@@ -786,6 +788,29 @@ export async function handleRequest(req: Request, deps: RouterDeps): Promise<Res
           finalMessages = withSystemBlock(finalMessages, found.block);
         }
 
+        // A model that can't see pictures: another model on the same key (a free one for a free model) reads them first.
+        let pictureNote = '';
+        if (provider !== 'aro' && hasPictures(finalMessages)) {
+          const chosen = endpoints[0]!;
+          const sight = await pictureSight(chosen, deps.fetchImpl ?? fetch, env);
+          if (sight.sees === false || (sight.sees === undefined && sight.readers.length)) {
+            const who = providerDisplayName(chosen.provider);
+            if (!sight.readers.length) {
+              throw new ProviderError(
+                `"${chosen.model}" can't read pictures, and your ${who} key has no ${sight.free ? 'free ' : ''}model that can read them for it. ` +
+                  `Send the message without the picture, or choose another model (one that reads pictures) in Settings, AI Providers, ${who}.`,
+                400,
+                false,
+              );
+            }
+            controller.enqueue(sseFrame({ status: `${chosen.model} can't see pictures, so ${sight.readers[0]!.model} is reading it…` }));
+            const read = await readPictures(finalMessages, sight.readers, chosen.model, { fetchImpl: deps.fetchImpl });
+            finalMessages = read.messages;
+            pictureNote = `\n\n_${chosen.model} can't see pictures, so ${read.reader.model}${sight.free ? ', also free,' : ''} read ` +
+              `${read.read === 1 ? 'the picture' : `the ${read.read} pictures`} for it._`;
+          }
+        }
+
         let answer = '';
         const send = (frame: Uint8Array) => {
           answered = true;
@@ -808,7 +833,7 @@ export async function handleRequest(req: Request, deps: RouterDeps): Promise<Res
           // same key answers instead, and the answer says so. Paid models never switch.
           const failed = (err as { endpoint?: Endpoint }).endpoint ?? endpoints[0];
           const backups = !answered && provider !== 'aro' && err instanceof ProviderError && err.hostDown
-            ? await freeBackups(failed, hasImages(finalMessages) ? 'vision' : 'chat', deps.fetchImpl ?? fetch, env)
+            ? await freeBackups(failed, hasPictures(finalMessages) ? 'vision' : 'chat', deps.fetchImpl ?? fetch, env)
             : [];
           if (!backups.length) throw err;
           controller.enqueue(sseFrame({ status: `${failed.model} isn't answering right now. Trying ${backups[0].model}, also free…` }));
@@ -822,6 +847,7 @@ export async function handleRequest(req: Request, deps: RouterDeps): Promise<Res
         }
         served = result.endpoint;
         usage = result.usage;
+        if (pictureNote) controller.enqueue(sseFrame({ delta: pictureNote }));
         if (sources.length) controller.enqueue(sseFrame({ delta: sourcesMarkdown(sources) }));
         await logUsage(db, { ...logBase, model: served.model, servedBy: served.servedBy, usage, latencyMs: Date.now() - started }, env, deps.fetchImpl);
 
@@ -1276,7 +1302,3 @@ function providerErrorResponse(err: unknown): Response {
   return errorResponse(err instanceof Error ? err.message : 'Unknown error', 500);
 }
 
-/** True when any message carries a picture, so a backup model must be able to see. */
-export function hasImages(messages: ChatMessage[]): boolean {
-  return messages.some((m) => Array.isArray(m.content) && m.content.some((p) => p.type === 'image'));
-}
