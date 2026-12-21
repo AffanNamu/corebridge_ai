@@ -9,6 +9,7 @@ import '../../domain/entities/aro_job.dart';
 import 'asset_widgets.dart';
 import 'browser_live_view.dart';
 import 'browser_task_card.dart';
+import 'opportunity_list.dart';
 import 'chat_result.dart';
 import 'image_plan.dart';
 import 'terms_sheet.dart';
@@ -26,7 +27,10 @@ class PlanCard extends ConsumerStatefulWidget {
 
   /// What the plan block says it is ('image'), so the placeholder shows before the plan loads.
   final String? kind;
-  const PlanCard({super.key, required this.planId, this.onAnswerInChat, this.inChat = false, this.kind});
+
+  /// Sends a message in chat (Apply on a found opportunity). Null hides those buttons.
+  final void Function(String message)? onSendMessage;
+  const PlanCard({super.key, required this.planId, this.onAnswerInChat, this.inChat = false, this.kind, this.onSendMessage});
 
   @override
   ConsumerState<PlanCard> createState() => _PlanCardState();
@@ -147,6 +151,7 @@ class _PlanCardState extends ConsumerState<PlanCard> {
         return jobs.getPlan(plan.id);
       }),
       onBrowserInput: (job, actions) => jobs.browserInput(job.id, actions),
+      onApply: widget.onSendMessage,
     );
   }
 }
@@ -192,6 +197,9 @@ class PlanCardView extends StatelessWidget {
   /// The user's own input while they control the page; returns a fresh picture.
   final Future<BrowserFrame> Function(AroJob job, List<Map<String, dynamic>> actions)? onBrowserInput;
 
+  /// Apply on a found opportunity: sends the apply request in chat (null hides the buttons).
+  final void Function(String message)? onApply;
+
   const PlanCardView({
     super.key,
     required this.plan,
@@ -205,6 +213,7 @@ class PlanCardView extends StatelessWidget {
     this.browserFrame,
     this.onBrowserControl,
     this.onBrowserInput,
+    this.onApply,
   });
 
   Widget _stateIcon(AroJob job) => switch (job.state) {
@@ -295,6 +304,8 @@ class PlanCardView extends StatelessWidget {
           for (final job in plan.jobs)
             if (BrowserWait.of(job) case final wait? when onReply != null && wait.kind != 'control' && wait.kind != 'paused')
               BrowserWaitView(key: ValueKey('wait-${wait.key}'), job: job, wait: wait, busy: busy, onReply: (r) => onReply!(job, r)),
+          for (final job in plan.jobs)
+            if (job.state == JobState.completed && Opportunity.listOf(job).isNotEmpty) OpportunityList(job: job, onApply: onApply),
           for (final job in plan.jobs)
             if (job.state == JobState.completed && job.assetId != null && resultBuilder != null) resultBuilder!(job),
           for (final note in plan.notes)

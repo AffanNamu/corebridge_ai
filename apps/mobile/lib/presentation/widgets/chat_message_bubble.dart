@@ -51,6 +51,9 @@ class ChatMessageBubble extends StatefulWidget {
   /// "Discuss this": talk through this message's text with ARO (docs/ARO_DISCUSS.md). Null hides it.
   final void Function(String text)? onDiscuss;
 
+  /// Sends a new chat message (Apply on an opportunity a plan found). Null hides those buttons.
+  final void Function(String text)? onSendMessage;
+
   const ChatMessageBubble({
     super.key,
     required this.message,
@@ -59,6 +62,7 @@ class ChatMessageBubble extends StatefulWidget {
     this.onRate,
     this.onAnswerInChat,
     this.onDiscuss,
+    this.onSendMessage,
   });
 
   @override
@@ -253,7 +257,7 @@ class _ChatMessageBubbleState extends State<ChatMessageBubble> {
       // A plan ARO proposed: shown as a live plan card, not as code.
       final planId = language == 'aro-plan' ? planIdFrom(code) : null;
       if (planId != null) {
-        widgets.add(PlanCard(planId: planId, onAnswerInChat: widget.onAnswerInChat, inChat: true, kind: planKindFrom(code)));
+        widgets.add(PlanCard(planId: planId, onAnswerInChat: widget.onAnswerInChat, inChat: true, kind: planKindFrom(code), onSendMessage: widget.onSendMessage));
         lastEnd = match.end;
         continue;
       }

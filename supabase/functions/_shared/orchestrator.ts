@@ -585,6 +585,41 @@ export function proposeBrowserTask(
   };
 }
 
+// ------------------------------------------------------------------ finding opportunities (stage 9)
+
+const OPP_NOUN = String.raw`(grants?|scholarships?|bursar(?:y|ies)|fellowships?|funding|stipends?|accelerators?|incubators?|jobs?|vacanc(?:y|ies)|positions|internships?|roles|openings|graduate schemes?)`;
+/** "Find me grants for…", "search for remote jobs…", "apply for scholarships in…" with no link. */
+const OPP_FIND = new RegExp(String.raw`\b(find|search(?: for)?|look(?:ing)? for|hunt for|show me|list|recommend|suggest|apply (?:for|to))\b[^.?!\n]{0,80}\b${OPP_NOUN}\b`, 'i');
+/** "What grants are open for…", "are there scholarships for…". */
+const OPP_ASK = new RegExp(String.raw`^\s*(what|which|are there|any)\b[^?\n]{0,40}\b${OPP_NOUN}\b[^?\n]{0,80}\b(available|open|accepting|can i apply|for me|right now)\b`, 'i');
+const OPP_FUNDING = /\b(grants?|scholarships?|bursar(y|ies)|fellowships?|funding|stipends?|accelerators?|incubators?)\b/i;
+
+/** A request to find opportunities to apply for (no link): the kind, or null. "How do I find a job?" is advice, not this. */
+export function opportunityRequest(text: string): { kind: 'job' | 'funding' } | null {
+  const t = text.trim();
+  if (t.length < 12 || t.length > 2_000 || URL_IN.test(t) || /^\s*(how|why)\b/i.test(t)) return null;
+  if (!OPP_FIND.test(t) && !OPP_ASK.test(t)) return null;
+  return { kind: OPP_FUNDING.test(t) ? 'funding' : 'job' };
+}
+
+export function proposeOpportunities(text: string): PlanProposal | null {
+  const req = opportunityRequest(text);
+  if (!req) return null;
+  const t = text.trim();
+  const what = req.kind === 'funding' ? 'funding' : 'jobs';
+  return {
+    title: `Find ${what}: ${topic(t)}`,
+    summary: `ARO searches the web for ${req.kind === 'funding' ? 'grants, scholarships and other calls' : 'openings'} that match, reads each listing's page and gives you a shortlist with deadlines and links.`,
+    notes: [
+      'The search uses only the words in your message, not your profile.',
+      "Every link is a page the search found: ARO never makes one up. A listing whose deadline has passed is marked closed, and one that asks for a fee or bank details to apply is flagged.",
+      'Applying is a separate step: tap Apply on one, and ARO shows you a plan to approve before it opens the form.',
+    ],
+    jobs: [{ engine: 'research.report', title: `Find ${what}`, input: { question: t, mode: 'opportunities', kind: req.kind } }],
+    intro: `I'll look for open ${what} in the background and give you a shortlist with links. Here's the plan:`,
+  };
+}
+
 export function proposePlan(
   text: string,
   opts: { animation3d?: boolean; voice?: boolean; showcase?: boolean; models?: LibraryModel[]; songs?: LibraryModel[] } = {},
@@ -609,6 +644,9 @@ export function proposePlan(
       intro: "That deserves a researched answer, so I'll check it in the background: the problem, competitors, risks and a verdict. Here's the plan:",
     };
   }
+  // "Find me grants for…" (no link): a shortlist first; applying to one is a browser task the user starts.
+  const opportunities = proposeOpportunities(t);
+  if (opportunities) return opportunities;
   if (HOW_TO.test(t)) return null;
 
   if (VIDEO.test(t) && SCRIPT_ONLY.test(t) && !/\b(and|then)\s+(make|render|generate|animate)\b/i.test(t)) {

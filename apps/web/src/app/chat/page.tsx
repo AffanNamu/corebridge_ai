@@ -289,7 +289,7 @@ function Chat() {
                   <div className={`min-w-0 flex-1 ${m.error ? 'text-error' : ''}`}>
                     <div className="mb-1 text-xs text-text-muted">ARO AI</div>
                     {!m.error && <WorkSteps steps={m.steps ?? []} working={!!m.streaming} waiting={!m.content} startedAt={m.createdAt} />}
-                    {m.content ? <Markdown text={m.error ? m.content : stripSuggestions(m.content)} onOpenAsset={setOpenAsset} onAnswerInChat={() => answerInChat(i)} /> : !m.streaming && <span className="text-text-muted">{status ?? 'Thinking…'}</span>}
+                    {m.content ? <Markdown text={m.error ? m.content : stripSuggestions(m.content)} onOpenAsset={setOpenAsset} onAnswerInChat={() => answerInChat(i)} onSend={(t) => send(t)} /> : !m.streaming && <span className="text-text-muted">{status ?? 'Thinking…'}</span>}
                     {m.content && !m.streaming && !m.error && (
                       <SuggestionCards answer={m.content} discussion={discussion}
                         onAccept={(s) => discussion && saveDiscussion(accept(discussion, s))} onReject={(s) => discussion && saveDiscussion(reject(discussion, s))} />

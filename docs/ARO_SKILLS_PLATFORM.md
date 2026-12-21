@@ -630,7 +630,7 @@ Each stage ships on its own, with tests. Stages that cost money are approved fir
 | 6 | **Office outputs**, **built (preview); not yet run live** | XLSX and PPTX skills with checks (open, recalculate, measure slides) | No |
 | 7 | **Browser foundation**, **parts 1 to 3 built** (browser on the user's computer, page actions, permission levels; the `browser.task` background job with checkpoints, waits and no double sends; the ARO Cloud Browser that starts only on request) | Browser host (on the user's computer first), sessions, agent actions, `browser.task`, checkpoints. Tested against ARO's own test site (forms, uploads, a fake challenge page), never real third-party submissions. | No for the bridge; cloud hosting needs approval and a price |
 | 8 | **Live Browser and handover**, **take-over built and live (preview); phone panel and desktop split not started** | Phone panel, desktop split, take-over and hand-back, control lock | Same |
-| 9 | **Profile and application skills**, **profile and four skills built and live (preview); email built, not deployed; search not started** | Profile, job, funding and general forms, email through connectors | No |
+| 9 | **Profile and application skills**, **profile and four skills built and live (preview); email and finding opportunities built, not deployed** | Profile, job, funding and general forms, email through connectors | No |
 | 10 | **Online skill discovery** | Pipeline in section 10 | No |
 | 11 | **Desktop computer use**, **part 1 built (preview)** (docs/DESKTOP.md): ARO Bridge `add desktop` over NVIDIA's NOCA controllers, code-decided permissions in Workspace | Through the bridge | No |
 
@@ -1293,9 +1293,25 @@ Your profile and four application skills are built (preview) and live.
 - **Still to do:** deploy `aro-jobs` and `aro-connect`; register ARO's Google and Microsoft apps and set the four
   secrets above. Google may require a verification review before it lets many users grant `gmail.compose`.
 
-**Not done yet in stage 9:**
+**Finding opportunities without a link (built 2026-12-21, not deployed yet):**
 
-- **Finding opportunities without a link** (search first, then apply).
+- "Find me grants for women-led startups in Nigeria", "search for remote Flutter jobs", "what fellowships are open
+  for…" with no link become a plan (`opportunityRequest` in `_shared/orchestrator.ts`). "How do I find a job?" stays
+  a chat answer, and a message with a link is still a browser task.
+- The job is `research.report` with `mode: 'opportunities'`. It uses the existing engine row, so no migration:
+  - The searches use only the words in the user's message, never the profile. It reads up to 6 pages.
+  - The model lists what the pages describe, through a tool. The code then checks every item: the link is the page
+    the model cited (never a link it wrote), a deadline must be a real date, a deadline before today marks the call
+    closed, and a page that asks for a fee or bank details to apply gets a warning. Open calls come first.
+  - The shortlist is saved to the Library as a document, and the job's output has the items for the app and web.
+- **App and web:** the plan card shows each item with its status, deadline, place and link. Apply (in chat, not on
+  closed calls) sends "Apply for this funding opportunity using my profile: "…" at <link>", which becomes the usual
+  apply plan for the user to approve, with the profile consent card and the skill.
+- **Tests:** `tests/opportunities_test.ts` (3: the chat request, the checks, and a full job run). Full suite: 837
+  passed. App: the list in both themes and Apply (304 in all). Web: type check and a browser run.
+- **Still to do:** deploy `ai-router` and `aro-jobs`.
+
+Stage 9 is now built. What is left for it is deploying and the Google and Microsoft app set-up above.
 
 ---
 

@@ -11,14 +11,17 @@ import { useTermsGate } from './TermsDialog';
 import { BrowserWaitCard } from './BrowserWaitCard';
 import { browserLiveOf, browserWaitOf } from '@/lib/browserTask';
 import { BrowserLiveView } from './BrowserLiveView';
+import { OpportunityList } from './OpportunityList';
 import type { ControlOp, UserAction } from './BrowserTakeover';
 import type { BrowserFrame } from '@/lib/browserTask';
 
 
 /** A plan ARO proposed (an ```aro-plan block): approve it, watch it run; finished results show here with Download.
  *  In chat (`inChat`), an image plan shows only the pictures: a placeholder while each is made, then the picture. */
-export function PlanCard({ planId, onOpenAsset, onAnswerInChat, inChat = false, kind }: {
+export function PlanCard({ planId, onOpenAsset, onAnswerInChat, inChat = false, kind, onSend }: {
   planId: string; onOpenAsset?: (assetId: string) => void; onAnswerInChat?: () => void; inChat?: boolean; kind?: string;
+  /** Sends a chat message (Apply on a found opportunity); without it there is no Apply button. */
+  onSend?: (text: string) => void;
 }) {
   const [plan, setPlan] = useState<Plan | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -133,6 +136,7 @@ export function PlanCard({ planId, onOpenAsset, onAnswerInChat, inChat = false, 
         })}
         {plan.notes.map((n) => <li key={n} className="flex gap-3 text-sm italic text-text-muted"><Lock size={14} aria-hidden className="mt-0.5 w-5 shrink-0" />{n}</li>)}
       </ul>
+      {plan.jobs.filter((j) => j.state === 'completed').map((j) => <OpportunityList key={`opps-${j.id}`} job={j} onApply={onSend} />)}
       {plan.jobs.filter((j) => j.state === 'completed' && j.asset_id).map((j) => <ChatResult key={j.id} assetId={j.asset_id!} onOpen={onOpenAsset} />)}
       {plan.state === 'proposed' && (
         <div className="mt-3 flex flex-wrap gap-2">

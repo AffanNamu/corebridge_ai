@@ -574,6 +574,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                                         ? (rating) => _rate(message, rating)
                                         : null,
                                     onDiscuss: (!isError && !message.isStreaming) ? (text) => _startDiscussion(text) : null,
+                                    onSendMessage: (text) => _send(text, const []),
                                   );
                                 },
                               ),

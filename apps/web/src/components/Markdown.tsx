@@ -25,7 +25,9 @@ export function planIdFrom(code: string): string | null {
 }
 
 /** Renders Markdown; ```aro-plan blocks become live plan cards. */
-export function Markdown({ text, onOpenAsset, onAnswerInChat }: { text: string; onOpenAsset?: (id: string) => void; onAnswerInChat?: () => void }) {
+export function Markdown({ text, onOpenAsset, onAnswerInChat, onSend }: {
+  text: string; onOpenAsset?: (id: string) => void; onAnswerInChat?: () => void; onSend?: (text: string) => void;
+}) {
   return (
     <div className="prose-aro">
       <ReactMarkdown
@@ -47,7 +49,7 @@ export function Markdown({ text, onOpenAsset, onAnswerInChat }: { text: string; 
             const lang = /language-([\w-]+)/.exec(className ?? '')?.[1];
             if (lang === 'aro-plan') {
               const id = planIdFrom(String(children));
-              if (id) return <PlanCard planId={id} onOpenAsset={onOpenAsset} onAnswerInChat={onAnswerInChat} inChat kind={planKindFrom(String(children)) ?? undefined} />;
+              if (id) return <PlanCard planId={id} onOpenAsset={onOpenAsset} onAnswerInChat={onAnswerInChat} onSend={onSend} inChat kind={planKindFrom(String(children)) ?? undefined} />;
             }
             return <code className={className} {...props}>{children}</code>;
           },

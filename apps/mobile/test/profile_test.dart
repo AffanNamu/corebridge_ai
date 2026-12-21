@@ -12,6 +12,8 @@ import 'package:corebridge_mobile/domain/entities/aro_job.dart';
 import 'package:corebridge_mobile/domain/entities/aro_profile.dart';
 import 'package:corebridge_mobile/presentation/screens/profile_screen.dart';
 import 'package:corebridge_mobile/presentation/widgets/browser_task_card.dart';
+import 'package:corebridge_mobile/presentation/widgets/opportunity_list.dart';
+import 'package:corebridge_mobile/presentation/widgets/plan_card.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
@@ -329,6 +331,62 @@ void main() {
       expect(replies.single, {'approve': true, 'key': 'k-email-1'});
       await t.tap(find.byKey(const ValueKey('email-skip')));
       expect(replies.last, {'approve': false, 'key': 'k-email-1'});
+    });
+  }
+
+  for (final mode in [ThemeMode.dark, ThemeMode.light]) {
+    testWidgets('found opportunities: status, deadline, a warning, and Apply asks in chat (${mode.name})', (t) async {
+      t.view.physicalSize = const Size(390 * 3, 1100 * 3);
+      t.view.devicePixelRatio = 3;
+      addTearDown(t.view.reset);
+      final sent = <String>[];
+      final plan = AroPlan.fromMap({
+        'id': 'p1', 'title': 'Find funding: grants for women-led tech startups', 'state': 'done',
+        'jobs': [
+          {
+            'id': 'j1', 'plan_id': 'p1', 'engine': 'research.report', 'title': 'Find funding', 'state': 'completed', 'progress': 1,
+            'output': {
+              'mode': 'opportunities', 'kind': 'funding', 'summary': '3 found, 2 not closed.',
+              'opportunities': [
+                {'title': 'Women in Tech Grant 2027', 'organisation': 'Tech Fund', 'url': 'https://fund.example/wit', 'deadline': '2027-03-31',
+                  'status': 'open', 'location': 'Nigeria', 'summary': 'Up to \$20,000 for women-led startups.', 'eligibility': 'Women-led startups under 3 years old.'},
+                {'title': 'Fast Cash Grant', 'url': 'https://scam.example/g', 'status': 'uncertain',
+                  'warning': 'This listing mentions paying a fee or giving bank details to apply. Real funders and employers rarely ask for that: check it is genuine first.'},
+                {'title': 'Old Grant', 'url': 'https://old.example/grant', 'deadline': '2026-01-15', 'status': 'closed'},
+              ],
+            },
+          },
+        ],
+      });
+      final key = GlobalKey();
+      await t.pumpWidget(RepaintBoundary(
+        key: key,
+        child: MaterialApp(
+          debugShowCheckedModeBanner: false,
+          theme: AppTheme.light(),
+          darkTheme: AppTheme.dark(),
+          themeMode: mode,
+          builder: (context, child) => AroThemeScope(child: child!),
+          home: Scaffold(
+            body: SafeArea(
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.all(12),
+                child: PlanCardView(plan: plan, onApprove: () {}, onCancel: () {}, onOpenResult: (_) {}, onApply: sent.add),
+              ),
+            ),
+          ),
+        ),
+      ));
+      await t.pump();
+      expect(find.text('Women in Tech Grant 2027'), findsOneWidget);
+      expect(find.text('Deadline 2027-03-31'), findsOneWidget);
+      expect(find.text('Closed'), findsOneWidget);
+      expect(find.textContaining('paying a fee'), findsOneWidget);
+      expect(find.byKey(const ValueKey('opportunity-apply-0')), findsOneWidget);
+      expect(find.byKey(const ValueKey('opportunity-apply-2')), findsNothing, reason: 'no Apply on a closed call');
+      await _shot(t, key, 'opportunities-${mode.name}');
+      await t.tap(find.byKey(const ValueKey('opportunity-apply-0')));
+      expect(sent.single, 'Apply for this funding opportunity using my profile: "Women in Tech Grant 2027" (Tech Fund) at https://fund.example/wit');
     });
   }
 }
