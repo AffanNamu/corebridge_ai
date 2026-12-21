@@ -67,6 +67,7 @@ import {
 import { createWorkspace, MAX_TRUSTED, parseWorkspace, type WorkspaceState } from './state.ts';
 import { runTool, type ToolMeterEvent } from '../_shared/registry/executor.ts';
 import { MeterSink } from '../_shared/metering.ts';
+import { FINAL_REPORT_RULE } from '../_shared/final_report.ts';
 import { FollowThrough, PROGRESS_NOTES_RULE, SilenceCounter, userSaidGoOn, userTexts, withNudge } from '../_shared/progress_notes.ts';
 import { SPOKEN_INPUT_RULE } from '../_shared/spoken.ts';
 import { carriesOn, type PauseReason } from '../aro-agent/big_jobs.ts';
@@ -195,7 +196,7 @@ export function systemPrompt(tools: McpTool[], bridgeNames: string[], cloud = fa
     'People rule: ARO never makes 3D models, figures or likenesses of people or characters (humans, humanoid characters, faces, ' +
       "busts, avatars, or anyone's likeness), real or invented. Politely decline those parts and offer objects instead: buildings, " +
       'vehicles, furniture, props, products, landscapes or animals.',
-    'Reply in the language the user writes in. End with a short summary of what you made and what the user can do next.',
+    `Reply in the language the user writes in. ${FINAL_REPORT_RULE}`,
   ].join('\n');
 }
 

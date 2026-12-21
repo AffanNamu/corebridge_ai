@@ -8,6 +8,7 @@ import '../../data/remote/github/github_api.dart';
 import '../../domain/entities/agent_session.dart';
 import '../../domain/entities/aro_connection.dart';
 import '../../domain/entities/github_repo.dart';
+import 'composer_attachments.dart';
 
 /// What the user picked in the repository sheet: a repository on GitHub, GitLab or Bitbucket, or none (work with tools only).
 class RepoChoice {
@@ -31,7 +32,13 @@ class OpenRepoRequest {
   final String task;
   final String? carried;
   final String? carriedFrom;
-  const OpenRepoRequest(this.repo, {this.task = '', this.carried, this.carriedFrom});
+
+  /// Just created in ARO for this task: the chat starts by planning the project.
+  final bool isNew;
+
+  /// Messages that were waiting in the chat this came from: they go on waiting there.
+  final List<OutgoingMessage> waiting;
+  const OpenRepoRequest(this.repo, {this.task = '', this.carried, this.carriedFrom, this.isNew = false, this.waiting = const []});
 }
 
 /// A repository as the server's `open_repo` event names it.
@@ -53,7 +60,7 @@ String carriedConversation(List<AgentTimelineItem> items, {int maxChars = 6000})
 /// Acts on an `open_repo` event: opens that repository's chat in place of this one, or first asks which one when
 /// the name fits more than one.
 Future<void> openRepoFromChat(BuildContext context, Map<String, dynamic> data,
-    {String? carried, String? carriedFrom, bool replace = true}) async {
+    {String? carried, String? carriedFrom, bool replace = true, List<OutgoingMessage> waiting = const []}) async {
   final task = (data['task'] as String? ?? '').trim();
   GitHubRepo? repo;
   final one = data['repo'];
@@ -89,7 +96,7 @@ Future<void> openRepoFromChat(BuildContext context, Map<String, dynamic> data,
     );
   }
   if (repo == null || !context.mounted) return;
-  final request = OpenRepoRequest(repo, task: task, carried: carried, carriedFrom: carriedFrom);
+  final request = OpenRepoRequest(repo, task: task, carried: carried, carriedFrom: carriedFrom, waiting: waiting);
   if (replace) {
     context.pushReplacement('/code/repo', extra: request);
   } else {

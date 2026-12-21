@@ -24,6 +24,8 @@ import '../widgets/chat_message_bubble.dart';
 import '../widgets/discuss_widgets.dart';
 import '../widgets/glass.dart';
 import 'connected_tools_screen.dart';
+import '../widgets/message_queue.dart';
+import '../widgets/studio_card.dart';
 
 class ChatScreen extends ConsumerStatefulWidget {
   const ChatScreen({super.key});
@@ -42,6 +44,13 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   String? _conversationId;
   Future<void>? _conversationCreation;
   CancelToken? _activeCancelToken;
+
+  /// Messages sent while ARO was still answering, in order (docs/MESSAGE_QUEUE.md).
+  final List<({String text, List<ChatAttachment> attachments})> _queue = [];
+
+  /// The Studio made for the newest message, shown under its answer, and those the user closed in this chat.
+  StudioHint? _studio;
+  final Set<String> _closedStudios = {};
 
   static const double _scrollButtonThreshold = 200;
 
@@ -167,6 +176,22 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     }
   }
 
+  /// Sends a message, or lets it wait its turn while ARO is still answering.
+  void _sendOrQueue(String text, List<ChatAttachment> attachments) {
+    if (text.trim().isEmpty && attachments.isEmpty) return;
+    if (_isSending) {
+      setState(() => _queue.add((text: text, attachments: attachments)));
+    } else {
+      _send(text, attachments);
+    }
+  }
+
+  void _sendNextWaiting() {
+    if (_isSending || _queue.isEmpty) return;
+    final next = _queue.removeAt(0);
+    unawaited(_send(next.text, next.attachments));
+  }
+
   /// [orchestrate] false: answer in chat even when the request could be a background plan.
   Future<void> _send(String text, List<ChatAttachment> attachments, {bool orchestrate = true}) async {
     if (text.trim().isEmpty && attachments.isEmpty) return;
@@ -187,6 +212,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
 
     setState(() {
       _isSending = true;
+      _studio = null;
       _messages.add(MessageEntity(
         id: userMessageId,
         conversationId: _conversationId ?? '',
@@ -298,6 +324,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
             _showRouterNotice(event);
             _offerConnect(event);
             _offerOpenRepo(event, placeholderId);
+            final hint = StudioHint.fromMap(event.studio);
+            if (hint != null && !_closedStudios.contains(hint.studio)) _studio = hint;
             continue;
           case AiStreamEventType.step:
             setState(() {
@@ -335,7 +363,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     } catch (e) {
       final index = _messages.indexWhere((m) => m.id == placeholderId);
       final errorText = _friendlyError(e);
-      if (index != -1) {
+      if (index != -1 && mounted) {
         setState(() {
           _messages[index] = _messages[index].copyWith(content: errorText, isStreaming: false, isThinkingStreaming: false);
           _errorMessageIds.add(placeholderId);
@@ -343,7 +371,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
       }
     } finally {
       final index = _messages.indexWhere((m) => m.id == placeholderId);
-      if (index != -1) {
+      if (index != -1 && mounted) {
         setState(() {
           _messages[index] = _messages[index].copyWith(
             isStreaming: false,
@@ -354,7 +382,12 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
         });
       }
       _activeCancelToken = null;
-      setState(() => _isSending = false);
+      if (mounted) {
+        setState(() => _isSending = false);
+        // Answered: the first waiting message is next. After Stop or an error they keep waiting.
+        if (!cancelToken.isCancelled && !_errorMessageIds.contains(placeholderId)) _sendNextWaiting();
+        if (_studio != null && !_showScrollToBottom) WidgetsBinding.instance.addPostFrameCallback((_) => _scrollToBottom());
+      }
     }
   }
 
@@ -374,6 +407,15 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     );
   }
 
+  /// This chat's last messages, for the ARO Code chat that opens from here.
+  String _carried() {
+    final recent = _messages.where((m) => m.content.trim().isNotEmpty && !_errorMessageIds.contains(m.id)).toList();
+    final lines = [
+      for (final m in recent.length > 8 ? recent.sublist(recent.length - 8) : recent) '${m.role == MessageRole.user ? 'User' : 'ARO'}: ${m.content.trim()}',
+    ].join('\n');
+    return lines.length > 6000 ? lines.substring(lines.length - 6000) : lines;
+  }
+
   /// The answer the open-repository button was offered for (meta can come more than once per answer).
   String? _openOfferedFor;
 
@@ -385,11 +427,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     _openOfferedFor = answerId;
     final repo = data['repo'];
     final label = repo is Map ? '${repo['owner']}/${repo['name']}' : 'the repository';
-    final recent = _messages.where((m) => m.content.trim().isNotEmpty).toList();
-    final lines = [
-      for (final m in recent.length > 8 ? recent.sublist(recent.length - 8) : recent) '${m.role == MessageRole.user ? 'User' : 'ARO'}: ${m.content.trim()}',
-    ].join('\n');
-    final carried = lines.length > 6000 ? lines.substring(lines.length - 6000) : lines;
+    final carried = _carried();
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text(repo is Map ? 'Open $label in ARO Code?' : 'More than one repository has that name.'),
@@ -533,6 +571,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   }
 
   void _rewrite(MessageEntity assistantMessage) {
+    if (_isSending) return;
     final index = _messages.indexWhere((m) => m.id == assistantMessage.id);
     if (index <= 0) return;
 
@@ -586,8 +625,19 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                             : ListView.builder(
                                 controller: _scrollController,
                                 padding: const EdgeInsets.all(16),
-                                itemCount: _messages.length,
+                                itemCount: _messages.length + (_studio != null && !_isSending ? 1 : 0),
                                 itemBuilder: (context, index) {
+                                  if (index == _messages.length) {
+                                    final hint = _studio!;
+                                    return StudioCard(
+                                      hint: hint,
+                                      onOpen: () => openStudioFromChat(context, ref, hint, carried: _carried()),
+                                      onDismiss: () => setState(() {
+                                        _closedStudios.add(hint.studio);
+                                        _studio = null;
+                                      }),
+                                    );
+                                  }
                                   final message = _messages[index];
                                   final isError = _errorMessageIds.contains(message.id);
 
@@ -604,7 +654,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                                         ? (rating) => _rate(message, rating)
                                         : null,
                                     onDiscuss: (!isError && !message.isStreaming) ? (text) => _startDiscussion(text) : null,
-                                    onSendMessage: (text) => _send(text, const []),
+                                    onSendMessage: (text) => _sendOrQueue(text, const []),
                                   );
                                 },
                               ),
@@ -626,8 +676,16 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                   onCorrect: _correctReading,
                   onEnd: _endDiscussion,
                 ),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 12),
+                child: MessageQueueView(
+                  messages: [for (final m in _queue) m.text.trim().isNotEmpty ? m.text.trim() : 'Picture'],
+                  onRemove: (i) => setState(() => _queue.removeAt(i)),
+                  onSendNext: _isSending ? null : _sendNextWaiting,
+                ),
+              ),
               ChatComposer(
-                onSend: _send,
+                onSend: _sendOrQueue,
                 isSending: _isSending,
                 onStop: _stopGenerating,
                 onDiscuss: () => _startDiscussion(),

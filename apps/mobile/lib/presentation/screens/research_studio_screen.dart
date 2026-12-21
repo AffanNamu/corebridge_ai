@@ -12,6 +12,7 @@ import '../widgets/aro_ui.dart';
 import '../widgets/asset_widgets.dart';
 import '../widgets/plan_card.dart';
 import '../widgets/shell_menu_button.dart';
+import '../../core/providers/studio_prefill_provider.dart';
 
 /// Reports and idea checks ARO wrote (titled "Research: …" and "Idea check: …"), newest first.
 final researchReportsProvider = FutureProvider.autoDispose<List<AroAsset>>((ref) async {
@@ -34,7 +35,8 @@ class ResearchStudioScreen extends ConsumerStatefulWidget {
 }
 
 class _ResearchStudioScreenState extends ConsumerState<ResearchStudioScreen> {
-  final _question = TextEditingController();
+  // What the user already asked for in the chat (docs/STUDIO_HINTS.md).
+  late final _question = TextEditingController(text: takeStudioPrefill(ref));
   final _idea = TextEditingController();
   String? _planId;
   String? _ideaPlanId;

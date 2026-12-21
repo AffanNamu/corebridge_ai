@@ -131,7 +131,7 @@ Each phase builds on the one before and ships independently, with tests.
 
 ## Coding agent: working like a professional agent (A and B)
 
-- **A — experience (done):** every step carries its full input and output (the app opens each step, with copy buttons; consecutive steps group into "Ran N steps"); `ask_user` multiple-choice questions with a recommended option (the run waits in `awaiting_input`); messages can be queued while ARO works; live timer, context meter and branch/PR chip; ARO says what it found and what it will do next before each step.
+- **A — experience (done):** every step carries its full input and output (the app opens each step, with copy buttons; consecutive steps group into "Ran N steps"); `ask_user` multiple-choice questions with a recommended option (the run waits in `awaiting_input`); messages sent while ARO works wait in a numbered list ([MESSAGE_QUEUE.md](MESSAGE_QUEUE.md)), and work ends with a report ([FINAL_REPORT.md](FINAL_REPORT.md)); live timer, context meter and branch/PR chip; ARO says what it found and what it will do next before each step.
 - **B — smarter work (done):**
   - `grep` and `find_files` over EVERY file: the Edge Function downloads the branch through GitHub's short-lived tarball link, unpacks it in memory (`_shared/repo_snapshot.ts`, ~60 MB of text max, binary and >512 KB files skipped) and layers the staged edits on top. No sandbox, no cost; one download per request, refreshed after a commit. Slow-regex patterns are refused.
   - `git_history`: recent commits for a path, or one commit's files and diff.

@@ -2,6 +2,7 @@
 // sends it back with every request, so the Edge Function stays stateless
 // and a long task can continue across several requests.
 
+import { type ManualStep, parseSteps } from '../_shared/final_report.ts';
 import type { AgentMessage, ToolResult } from '../_shared/llm/tool_chat.ts';
 import { type Plan, parsePlan } from './plan.ts';
 
@@ -57,6 +58,8 @@ export interface AgentState {
   nonStop?: boolean;
   /** The user asked for a whole app or a conversion of one (big_jobs.ts). */
   bigJob?: boolean;
+  /** What the user has to do by hand for the commits of this request to work (_shared/final_report.ts), until they are told. */
+  manual?: ManualStep[];
   /** Rounds that followed each other without a word from the user (big_jobs.ts MAX_AUTO_ROUNDS). */
   autoRounds?: number;
   /** The staged changes whose tests passed (hash), or a test job still running for them. */
@@ -278,6 +281,7 @@ export function parseState(raw: unknown): AgentState | string {
     stubRejections: Number.isInteger(s.stubRejections) && (s.stubRejections as number) >= 0 ? s.stubRejections : 0,
     ...(s.nonStop === true ? { nonStop: true } : {}),
     ...(s.bigJob === true ? { bigJob: true } : {}),
+    manual: parseSteps(s.manual),
     autoRounds: Number.isInteger(s.autoRounds) && (s.autoRounds as number) >= 0 ? s.autoRounds : 0,
     verified: s.verified && typeof s.verified.hash === 'string'
       ? { hash: s.verified.hash, passed: s.verified.passed === true, ...(typeof s.verified.jobId === 'string' ? { jobId: s.verified.jobId } : {}) }

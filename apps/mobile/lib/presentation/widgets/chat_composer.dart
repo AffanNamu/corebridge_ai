@@ -379,7 +379,7 @@ class _ChatComposerState extends ConsumerState<ChatComposer> {
     // Voice control stays visible for the whole recording, even once
     // partial speech results start filling the text field — otherwise
     // the mic (and its recording indicator) would vanish mid-sentence.
-    final showVoiceControl = !widget.isSending && (_isListening || !_hasText);
+    final showVoiceControl = _isListening || !_hasText;
 
     return SafeArea(
       top: false,
@@ -417,7 +417,9 @@ class _ChatComposerState extends ConsumerState<ChatComposer> {
                               ? 'Listening…'
                               : (_attachedContent != null || _attachedImages.isNotEmpty)
                                   ? 'Add a message (optional)…'
-                                  : 'Message ARO…',
+                                  : widget.isSending
+                                      ? 'Send more, ARO takes it next…'
+                                      : 'Message ARO…',
                           hintStyle: TextStyle(color: _isListening ? AppColors.accentText : AppColors.textMuted),
                           border: InputBorder.none,
                           enabledBorder: InputBorder.none,
@@ -433,7 +435,7 @@ class _ChatComposerState extends ConsumerState<ChatComposer> {
                       IconButton(
                         icon: Icon(Icons.add_circle_outline_rounded, color: AppColors.textSecondary),
                         tooltip: 'Add files',
-                        onPressed: widget.isSending ? null : _showAttachMenu,
+                        onPressed: _showAttachMenu,
                       ),
                       // The chips scroll sideways on narrow phones instead of overflowing.
                       const Expanded(
@@ -451,20 +453,27 @@ class _ChatComposerState extends ConsumerState<ChatComposer> {
                                 tooltip: 'Voice input',
                                 onPressed: _toggleVoiceInput,
                               ),
-                      Container(
-                        decoration: BoxDecoration(
-                          gradient: widget.isSending ? null : AppColors.brandGradient,
-                          color: widget.isSending ? AppColors.surfaceRaised : null,
-                          shape: BoxShape.circle,
+                      if (widget.isSending)
+                        Container(
+                          decoration: BoxDecoration(color: AppColors.surfaceRaised, shape: BoxShape.circle),
+                          margin: const EdgeInsets.only(right: 2),
+                          child: IconButton(
+                            icon: Icon(Icons.stop_rounded, color: AppColors.textPrimary),
+                            tooltip: 'Stop',
+                            onPressed: widget.onStop,
+                          ),
                         ),
-                        margin: const EdgeInsets.only(right: 2),
-                        child: IconButton(
-                          icon: widget.isSending
-                              ? Icon(Icons.stop_rounded, color: AppColors.textPrimary)
-                              : Icon(Icons.arrow_upward_rounded, color: AppColors.onAccent),
-                          onPressed: widget.isSending ? widget.onStop : (_hasText ? _submit : null),
+                      // While ARO answers, what the user writes can be sent too: it waits its turn (message_queue.dart).
+                      if (!widget.isSending || _hasText)
+                        Container(
+                          decoration: BoxDecoration(gradient: AppColors.brandGradient, shape: BoxShape.circle),
+                          margin: const EdgeInsets.only(right: 2),
+                          child: IconButton(
+                            icon: Icon(Icons.arrow_upward_rounded, color: AppColors.onAccent),
+                            tooltip: widget.isSending ? 'Send when ARO finishes' : 'Send',
+                            onPressed: _hasText ? _submit : null,
+                          ),
                         ),
-                      ),
                     ],
                   ),
                 ],

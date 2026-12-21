@@ -1,7 +1,8 @@
 'use client';
 
+import { takeStudioPrefill } from '@/lib/studio_hint';
 import Link from 'next/link';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { AssetDialog } from '@/components/AssetDialog';
 import { PlanCard } from '@/components/PlanCard';
 import { Shell } from '@/components/Shell';
@@ -15,6 +16,8 @@ const LANGUAGES = ['English', 'Hausa', 'Yoruba', 'Igbo', 'Swahili', 'Arabic', 'F
 
 export default function MusicStudioPage() {
   const [idea, setIdea] = useState('');
+  // What the user already asked for in the chat (docs/STUDIO_HINTS.md).
+  useEffect(() => { const t = takeStudioPrefill(); if (t) setIdea(t); }, []);
   const [style, setStyle] = useState<string | null>(null);
   const [languages, setLanguages] = useState<string[]>(['English']);
   const [busy, setBusy] = useState(false);

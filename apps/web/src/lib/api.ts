@@ -1,5 +1,6 @@
 'use client';
 
+import { parseStudioHint, type StudioHint } from '@/lib/studio_hint';
 import { firebase } from './firebase';
 import { parseStep, type WorkStep } from './steps';
 import type { OpenRepoEvent } from './open_repo';
@@ -70,7 +71,7 @@ export type ChatEvent =
   | { type: 'delta'; text: string }
   | { type: 'status'; text: string }
   | { type: 'step'; step: WorkStep }
-  | { type: 'meta'; model?: string; servedBy?: string; notice?: string; connect?: ConnectHint[]; openRepo?: OpenRepoEvent };
+  | { type: 'meta'; model?: string; servedBy?: string; notice?: string; connect?: ConnectHint[]; studio?: StudioHint; openRepo?: OpenRepoEvent };
 
 /** A popular tool server the message named that isn't connected (Chat offers a Connect button). */
 export interface ConnectHint { catalog: string; label: string; auth: string }
@@ -108,6 +109,8 @@ export async function* streamChat(params: {
       ...(params.verify ? { verify: true } : {}),
       ...(params.mode ? { mode: params.mode } : {}),
       ...(params.discussion ? { discussion: params.discussion } : {}),
+      // This page shows the button to the right Studio.
+      studioHints: true,
     }),
   });
   if (!res.ok || !res.body) {
@@ -141,6 +144,7 @@ export async function* streamChat(params: {
           type: 'meta', model: event.meta.model, servedBy: event.meta.servedBy, notice: event.meta.notice,
           ...(Array.isArray(event.meta.connect) ? { connect: event.meta.connect as ConnectHint[] } : {}),
           ...(event.meta.openRepo && typeof event.meta.openRepo === 'object' ? { openRepo: event.meta.openRepo as OpenRepoEvent } : {}),
+          ...(parseStudioHint(event.meta.studio) ? { studio: parseStudioHint(event.meta.studio) } : {}),
         };
       }
       else if (typeof event.delta === 'string') yield { type: 'delta', text: event.delta };

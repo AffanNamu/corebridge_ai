@@ -6,6 +6,8 @@ import { useAuth } from '@/lib/auth';
 import { type AgentEvent, changeRequestWord, connectionFor, DROPPED_CONNECTION_MESSAGE, eventText, isDroppedConnection, getAutoPackages, loadSession, platformOf, type Repo, runCode, saveSession, type Session, setAutoPackages, type Step } from '@/lib/code';
 import { ChatResult } from './ChatResult';
 import { AnswerActions } from './AnswerActions';
+import { MessageQueue } from './MessageQueue';
+import { takeStudioPrefill } from '@/lib/studio_hint';
 import { MicButton, type MicHandle } from './MicButton';
 import { warmAro } from '@/lib/api';
 import { Markdown } from './Markdown';
@@ -21,6 +23,8 @@ import { carriedConversation, eventRepos, type OpenRepoEvent, type OpenRequest, 
 import { AgentPlanCard, type Plan, planFrom } from './AgentPlanCard';
 import { composeOutgoing, DOCUMENT_ACCEPT, type ImageAttachment, isLongPaste, lineCount, MAX_IMAGES, MAX_MESSAGE_CHARS, PASTED, readAttachment, type TextAttachment } from '@/lib/attachments';
 
+/** A message waiting its turn while ARO works. */
+interface Waiting { message: string; typed?: string; summary?: string; images?: { mimeType: string; data: string }[] }
 interface Approval { id: string; summary: string; details: string[]; workspace: boolean }
 interface Question { id: string; question: string; options: { label: string; description?: string; recommended: boolean }[]; plan: boolean }
 
@@ -83,6 +87,9 @@ export function CodeChat({ sessionId, repo, onRepoChange, onSaved, opened, onOpe
   // A long job goes on by itself: the next round starts when the last one is saved. The timer runs over all of them.
   const [goOn, setGoOn] = useState(false);
   const startedAt = useRef<number | null>(null);
+  /** Messages sent while ARO was working, in order. The next one goes when the work is finished (`ready`). */
+  const [queue, setQueue] = useState<Waiting[]>([]);
+  const [ready, setReady] = useState(false);
   const stopAsked = useRef(false);
   const [approval, setApproval] = useState<Approval | null>(null);
   const [question, setQuestion] = useState<Question | null>(null);
@@ -92,6 +99,9 @@ export function CodeChat({ sessionId, repo, onRepoChange, onSaved, opened, onOpe
   const [images, setImages] = useState<ImageAttachment[]>([]);
   const picker = useRef<HTMLInputElement>(null);
   const abort = useRef<AbortController | null>(null);
+  /** The waiting messages as text, for the chat of another repository ARO opens. */
+  const waiting = useRef<string[]>([]);
+  waiting.current = queue.map((q) => q.message);
   // A new task's id until its first state comes back, so a run cut off early is found on the server.
   const taskId = useRef<string | null>(null);
   // The message a dropped run was cut off on, sent again by Continue when no state came back during that run.
@@ -133,6 +143,8 @@ export function CodeChat({ sessionId, repo, onRepoChange, onSaved, opened, onOpe
     typed?: string; summary?: string; images?: { mimeType: string; data: string }[];
     /** The next round of a long job, started by ARO itself. */
     auto?: boolean;
+    /** The message waited in the queue: if it can't be sent, it goes back there. */
+    waited?: boolean;
   }) => {
     if (!user || running) return;
     setError(null);
@@ -145,6 +157,7 @@ export function CodeChat({ sessionId, repo, onRepoChange, onSaved, opened, onOpe
     if (opts.note) push({ kind: 'user', text: opts.note, ok: true, at: now });
     setRunning(true);
     setGoOn(false);
+    setReady(false);
     if (!opts.auto || startedAt.current === null) startedAt.current = now;
     if (!opts.auto) stopAsked.current = false;
     setLive(opts.auto ? 'Carrying on…' : 'Starting…');
@@ -156,7 +169,8 @@ export function CodeChat({ sessionId, repo, onRepoChange, onSaved, opened, onOpe
         setRunning(false);
         setLive(null);
         setError(message);
-        if (opts.message) setDraft((d) => d || opts.typed || opts.message || '');
+        if (opts.message && opts.waited) setQueue((q) => [{ message: opts.message!, typed: opts.typed, summary: opts.summary, images: opts.images }, ...q]);
+        else if (opts.message) setDraft((d) => d || opts.typed || opts.message || '');
       };
       if (!gh) { takeBack(`Connect ${platformOf(activeRepo)} first: open the repository picker at the top.`); return; }
       if (gh.status === 'needs_reauth') { takeBack(`${platformOf(activeRepo)} refused your saved key. Connect it again from the repository picker.`); return; }
@@ -201,7 +215,7 @@ export function CodeChat({ sessionId, repo, onRepoChange, onSaved, opened, onOpe
         push({ kind: 'status', text: DROPPED_CONNECTION_MESSAGE, ok: true, at: Date.now() });
       } else { status = 'error'; push({ kind: 'error', text: e instanceof Error ? e.message : String(e), ok: false, at: Date.now() }); }
     } finally {
-      if (opts.message && !ctl.signal.aborted && status !== 'error' && timeline.length === itemsBefore) {
+      if (opts.message && !goesOn && !ctl.signal.aborted && status !== 'error' && timeline.length === itemsBefore) {
         // The run ended without a word (e.g. the model never started): say so instead of leaving a lone bubble.
         status = 'error';
         push({ kind: 'error', text: "ARO didn't answer this time, and nothing was changed. Send it again, or try later.", ok: false, at: Date.now() });
@@ -222,13 +236,15 @@ export function CodeChat({ sessionId, repo, onRepoChange, onSaved, opened, onOpe
       setSession(s);
       setRunning(false);
       setGoOn(next);
+      // Finished (not stopped, failed, or waiting for an approval or an answer): the first waiting message is next.
+      setReady(!next && !openEvent && status === 'idle' && !ctl.signal.aborted && !stopAsked.current);
       setLive(next ? 'Carrying on…' : null);
       if (!next) startedAt.current = null;
       abort.current = null;
       if (openEvent) {
         const repos = eventRepos(openEvent);
         const said = timeline.filter((t) => t.kind === 'user' || t.kind === 'text').map((t) => ({ who: t.kind === 'user' ? 'User' as const : 'ARO' as const, text: t.text }));
-        const req = { task: openEvent.task ?? '', carried: carriedConversation(said.slice(0, -1)), carriedFrom: activeRepo ? `${activeRepo.owner}/${activeRepo.name}` : 'Workspace' };
+        const req = { task: openEvent.task ?? '', carried: carriedConversation(said.slice(0, -1)), carriedFrom: activeRepo ? `${activeRepo.owner}/${activeRepo.name}` : 'Workspace', waiting: waiting.current };
         if (repos.length === 1 && repos[0]) onOpenRepo?.({ ...req, repo: repos[0] });
         else if (repos.length > 1) setChoices({ ...req, repo: repos[0]!, repos });
       }
@@ -335,6 +351,16 @@ export function CodeChat({ sessionId, repo, onRepoChange, onSaved, opened, onOpe
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [goOn, running, session]);
   const busy = running || goOn;
+  const sendNext = () => {
+    const [next, ...rest] = queue;
+    if (!next || busy) return;
+    setQueue(rest);
+    void run({ ...next, waited: true });
+  };
+  useEffect(() => {
+    if (ready && !busy && queue.length) sendNext();
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ready, busy, queue]);
   const stop = () => { stopAsked.current = true; setGoOn(false); abort.current?.abort(); if (!running) setLive(null); };
 
   // Opened from another chat: take the handed-off request once, then (with its repository active) start its task.
@@ -344,6 +370,7 @@ export function CodeChat({ sessionId, repo, onRepoChange, onSaved, opened, onOpe
     const req = takeHandOff(repo.owner, repo.name);
     if (!req) return;
     if (req.carried?.trim()) carried.current = { text: req.carried, ...(req.carriedFrom ? { from: req.carriedFrom } : {}) };
+    if (req.waiting?.length) setQueue(req.waiting.map((message) => ({ message })));
     setOpening(req);
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -358,6 +385,9 @@ export function CodeChat({ sessionId, repo, onRepoChange, onSaved, opened, onOpe
     else setSteps([lead]);
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [opening, user]);
+
+  // From the chat's button to ARO Code, without a repository: the request is in the box, ready to send.
+  useEffect(() => { if (!sessionId && !repo) { const t = takeStudioPrefill(); if (t) setDraft(t); } }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   const mic = useRef<MicHandle>(null);
   // Wake ARO's model when Code Studio opens and when the user starts typing, so the first step starts sooner.
@@ -375,7 +405,7 @@ export function CodeChat({ sessionId, repo, onRepoChange, onSaved, opened, onOpe
   };
 
   const send = () => {
-    if (busy || (!draft.trim() && !files.length && !images.length)) return;
+    if (!draft.trim() && !files.length && !images.length) return;
     mic.current?.stop();
     if (images.length && !activeRepo) { setError('Pictures work in a repository task for now. Pick a repository at the top, or describe the picture.'); return; }
     const out = composeOutgoing(draft, files, images);
@@ -383,7 +413,9 @@ export function CodeChat({ sessionId, repo, onRepoChange, onSaved, opened, onOpe
     setDraft('');
     setFiles([]);
     setImages([]);
-    run({ message: out.text, typed: out.typed, summary: out.summary, images: out.images });
+    const next = { message: out.text, typed: out.typed, summary: out.summary, images: out.images };
+    if (busy) setQueue((q) => [...q, next]);
+    else void run(next);
   };
 
   const attach = async (list: FileList | File[]) => {
@@ -505,6 +537,7 @@ export function CodeChat({ sessionId, repo, onRepoChange, onSaved, opened, onOpe
         </div>
       </div>
       <form className="p-3" onSubmit={(e) => { e.preventDefault(); send(); }}>
+        <MessageQueue messages={queue.map((q) => q.typed || q.summary || q.message)} onRemove={(i) => setQueue((q) => q.filter((_, j) => j !== i))} onSendNext={busy ? undefined : sendNext} />
         <div className="glass mx-auto max-w-3xl rounded-[26px] p-2">
           {(images.length > 0 || files.length > 0) && (
             <div className="flex flex-wrap gap-2 px-1 pb-2">
@@ -535,7 +568,7 @@ export function CodeChat({ sessionId, repo, onRepoChange, onSaved, opened, onOpe
           <button type="button" className="btn-ghost h-11 w-11 shrink-0 p-0" aria-label="Attach files or pictures" title="Attach files or pictures"
             onClick={() => picker.current?.click()}><Paperclip size={18} aria-hidden className="mx-auto" /></button>
           <textarea className="max-h-48 min-h-[44px] min-w-0 flex-1 resize-none bg-transparent px-2 py-2.5 text-[15px] leading-6 outline-none placeholder:text-text-muted" rows={1} value={draft}
-            placeholder={activeRepo?.isNew ? 'Describe what to build…' : activeRepo ? 'Describe the change…' : 'Describe what to make…'}
+            placeholder={busy ? 'Send more, ARO takes it next…' : activeRepo?.isNew ? 'Describe what to build…' : activeRepo ? 'Describe the change…' : 'Describe what to make…'}
             onPaste={(e) => {
               const pasted = Array.from(e.clipboardData.files);
               if (pasted.length) { e.preventDefault(); void attach(pasted); return; }
@@ -546,9 +579,8 @@ export function CodeChat({ sessionId, repo, onRepoChange, onSaved, opened, onOpe
             onChange={(e) => { if (!draft && e.target.value) warmAro(); setDraft(e.target.value); }}
             onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); } }} />
           <MicButton ref={mic} value={draft} onChange={setDraft} />
-          {busy
-            ? <button type="button" className="btn-ghost h-11 w-11 p-0" aria-label="Stop" onClick={stop}><Square size={16} aria-hidden className="mx-auto" /></button>
-            : <button className="btn-primary h-11 w-11 p-0" disabled={!draft.trim() && !files.length && !images.length} aria-label="Send"><SendHorizontal size={18} aria-hidden className="mx-auto" /></button>}
+          {busy && <button type="button" className="btn-ghost h-11 w-11 shrink-0 p-0" aria-label="Stop" title="Stop" onClick={stop}><Square size={16} aria-hidden className="mx-auto" /></button>}
+          <button className="btn-primary h-11 w-11 shrink-0 p-0" disabled={!draft.trim() && !files.length && !images.length} aria-label={busy ? 'Send when ARO finishes' : 'Send'}><SendHorizontal size={18} aria-hidden className="mx-auto" /></button>
           </div>
         </div>
       </form>

@@ -39,7 +39,7 @@ export function RepoPicker({ repo, onChange, disabled, open: openProp, onOpenCha
 
 const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
-function RepoDialog({ current, onClose, onPick }: { current: Repo | null; onClose: () => void; onPick: (r: Repo | null) => void }) {
+export function RepoDialog({ current, onClose, onPick }: { current: Repo | null; onClose: () => void; onPick: (r: Repo | null) => void }) {
   const { user } = useAuth();
   /** undefined while loading. GitHub first, then GitLab and Bitbucket accounts. */
   const [connections, setConnections] = useState<Connection[] | undefined>(undefined);

@@ -3,7 +3,7 @@
 import { collection, limit, onSnapshot, query, where } from 'firebase/firestore';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { Suspense, useEffect, useState } from 'react';
+import { Suspense, useEffect, useRef, useState } from 'react';
 import { CodeChat } from '@/components/CodeChat';
 import { ComputersCard } from '@/components/ComputersCard';
 import { StudioGlyph } from '@/components/Icons';
@@ -28,17 +28,22 @@ function CodeStudio() {
   const params = useSearchParams();
   const router = useRouter();
   const chat = params?.get('chat');
+  // A new chat gets its id when it is first saved. It stays the same chat on screen then: a long job goes on by
+  // itself and waiting messages stay (a new `key` would start it over from what was saved).
+  const open = useRef({ url: '', key: 0, savedId: '' });
   if (chat) {
     const [owner, name] = (params?.get('repo') ?? '').split('/');
     const repo: Repo | null = owner && name ? { owner, name, defaultBranch: params?.get('branch') || 'main', private: false, canPush: true } : null;
+    const url = `${chat}:${params?.get('repo') ?? ''}:${params?.get('open') ?? ''}`;
+    if (url !== open.current.url) open.current = { url, key: open.current.key + (chat === open.current.savedId ? 0 : 1), savedId: '' };
     return (
       <div className="h-[calc(100vh-57px)] lg:h-screen">
         <CodeChat
-          key={chat === 'new' ? `new:${params?.get('repo') ?? ''}` : chat}
+          key={open.current.key}
           sessionId={chat === 'new' ? null : chat}
           repo={repo}
           onRepoChange={(r) => router.push(chatHref(r))}
-          onSaved={(id) => router.replace(`/code-studio/?chat=${id}`)}
+          onSaved={(id) => { open.current.savedId = id; router.replace(`/code-studio/?chat=${id}`); }}
           opened={params?.get('open') === '1'}
           onOpenRepo={(req) => router.push(handOff(req))}
         />

@@ -24,6 +24,8 @@ import '../widgets/connect_card.dart';
 import '../widgets/live_work.dart';
 import '../widgets/model_picker_chip.dart';
 import '../widgets/repo_picker.dart';
+import '../widgets/composer_attachments.dart' show OutgoingMessage;
+import '../widgets/message_queue.dart';
 
 /// Ideas to start from, shown as chips.
 const workspaceIdeas = [
@@ -467,6 +469,9 @@ class _WorkspaceScreenState extends ConsumerState<WorkspaceScreen> {
 
   /// Stop was tapped: no next round, even between two of them.
   bool _stopAsked = false;
+
+  /// Messages sent while ARO was working, in order.
+  final List<String> _queue = [];
   // A new task's id until its first state comes back, so a run cut off early is found on the server.
   String? _taskId;
   // The message a dropped run was cut off on, sent again by Continue when no state came back during that run.
@@ -495,7 +500,27 @@ class _WorkspaceScreenState extends ConsumerState<WorkspaceScreen> {
         if (_scroll.hasClients) _scroll.animateTo(_scroll.position.maxScrollExtent, duration: const Duration(milliseconds: 200), curve: Curves.easeOut);
       });
 
-  Future<void> _run({String? message, bool continueRun = false, Map<String, dynamic>? confirm, bool auto = false}) async {
+  /// Sends what is in the box, or lets it wait its turn while ARO works or waits for an approval.
+  void _send() {
+    final text = _input.text.trim();
+    if (text.isEmpty) return;
+    if (_busy || _confirm != null) {
+      _input.clear();
+      setState(() => _queue.add(text));
+    } else {
+      _run(message: text);
+    }
+  }
+
+  /// ARO works, or the next round of a long job is about to start.
+  bool get _busy => _running || _live != null;
+
+  void _sendNextWaiting() {
+    if (_running || _confirm != null || _queue.isEmpty) return;
+    unawaited(_run(message: _queue.first, waited: true));
+  }
+
+  Future<void> _run({String? message, bool continueRun = false, Map<String, dynamic>? confirm, bool auto = false, bool waited = false}) async {
     if (_running) return;
     final uid = ref.read(firebaseServiceProvider).currentUserId;
     if (uid == null) return;
@@ -517,7 +542,11 @@ class _WorkspaceScreenState extends ConsumerState<WorkspaceScreen> {
     var session = _session ?? WorkspaceSession(id: '', ownerId: uid, title: (message ?? 'Workspace').split('\n').first, createdAt: now, updatedAt: now);
     if (message != null) {
       _timeline.add(AgentTimelineItem(kind: 'user', text: message, at: now));
-      _input.clear();
+      if (!waited) {
+        _input.clear();
+      } else if (_queue.isNotEmpty) {
+        _queue.removeAt(0);
+      }
     }
     if (_stopAsked) {
       setState(() => _live = null);
@@ -641,9 +670,13 @@ class _WorkspaceScreenState extends ConsumerState<WorkspaceScreen> {
         // "Open corebridge ai and fix the login": that repository's chat opens with this conversation.
         if (open != null) {
           final carried = carriedConversation(_timeline.where((t) => t.text != open['text']).toList());
-          unawaited(openRepoFromChat(context, open, carried: carried, carriedFrom: 'Workspace'));
+          unawaited(openRepoFromChat(context, open,
+              carried: carried, carriedFrom: 'Workspace', waiting: [for (final m in _queue) OutgoingMessage(text: m, typed: m)]));
         } else if (next) {
           unawaited(_run(continueRun: true, auto: true));
+        } else if (status == 'completed' && !_stopAsked && !cancel.isCancelled) {
+          // Finished: the first waiting message is next. After a stop, an error or an approval card they keep waiting.
+          _sendNextWaiting();
         }
       }
     }
@@ -722,6 +755,11 @@ class _WorkspaceScreenState extends ConsumerState<WorkspaceScreen> {
             // The model picker sits above the input: next to the repo picker it didn't fit a phone's top bar.
             const SingleChildScrollView(scrollDirection: Axis.horizontal, child: ModelPickerChip(showChatMode: false)),
             const SizedBox(height: 6),
+            MessageQueueView(
+              messages: _queue,
+              onRemove: (i) => setState(() => _queue.removeAt(i)),
+              onSendNext: _busy || confirm != null ? null : _sendNextWaiting,
+            ),
             Row(children: [
               Expanded(
                 child: TextField(
@@ -729,20 +767,20 @@ class _WorkspaceScreenState extends ConsumerState<WorkspaceScreen> {
                   controller: _input,
                   minLines: 1,
                   maxLines: 5,
-                  enabled: !_running && confirm == null,
-                  decoration: InputDecoration(hintText: confirm != null ? 'Answer the approval first' : 'Describe what to make…'),
+                  decoration: InputDecoration(
+                      hintText: _busy
+                          ? 'Send more, ARO takes it next…'
+                          : confirm != null
+                              ? 'Answer the approval first, or send what is next…'
+                              : 'Describe what to make…'),
                 ),
               ),
               const SizedBox(width: 8),
               IconButton.filled(
                 key: const ValueKey('workspace-send'),
                 icon: const Icon(Icons.arrow_upward_rounded),
-                onPressed: _running || confirm != null
-                    ? null
-                    : () {
-                        final text = _input.text.trim();
-                        if (text.isNotEmpty) _run(message: text);
-                      },
+                tooltip: _busy || confirm != null ? 'Send when ARO finishes' : 'Send',
+                onPressed: _send,
               ),
             ]),
             ]),

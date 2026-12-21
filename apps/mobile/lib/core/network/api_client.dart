@@ -64,6 +64,8 @@ class AiRouterClient {
         if (conversationId != null) 'conversationId': conversationId,
         if (!orchestrate) 'orchestrate': false,
         if (discussion != null) 'discussion': discussion,
+        // This app shows the button to the right Studio (older ones don't, so ARO doesn't mention one there).
+        'studioHints': true,
       }));
       request.add(bodyBytes);
 
@@ -107,6 +109,7 @@ class AiRouterClient {
                 remaining: usage is Map ? (usage['remaining'] as num?)?.toInt() : null,
                 connect: [for (final c in (meta['connect'] as List? ?? const [])) if (c is Map) Map<String, dynamic>.from(c)],
                 openRepo: meta['openRepo'] is Map ? Map<String, dynamic>.from(meta['openRepo'] as Map) : null,
+                studio: meta['studio'] is Map ? Map<String, dynamic>.from(meta['studio'] as Map) : null,
               );
               continue;
             }

@@ -25,6 +25,7 @@
 //   data: [DONE]
 
 import { SPOKEN_INPUT_RULE } from '../_shared/spoken.ts';
+import { studioBlock, studioHint } from '../_shared/studio_hint.ts';
 import { looksSpoken, readingBlock, understand } from '../_shared/understand.ts';
 import { warmAro } from '../_shared/warm.ts';
 import { voiceEnabled } from '../_shared/voice.ts';
@@ -836,6 +837,15 @@ export async function handleRequest(req: Request, deps: RouterDeps): Promise<Res
               "Don't claim you opened, read or changed anything in it."
             : `The user asked to open "${openAsk.name}", and more than one of their repositories has that name ` +
               `(${openAsk.repos.map((r) => `${r.owner}/${r.name}`).join(', ')}). The app shows a button for each; ask which one in one sentence.`);
+        }
+        // They want something a studio does (an app, a song, a video) or talk about it: a button takes them there.
+        // Only for apps that show the button (studioHints), and not when this message already offers a repository.
+        const hint = body.studioHints === true && !openAsk && !discussion && !strict && !help.length
+          ? studioHint(messages.filter((m) => m.role === 'user').map((m) => textOf(m.content)))
+          : null;
+        if (hint) {
+          metaExtra.studio = hint;
+          finalMessages = withSystemBlock(finalMessages, studioBlock(hint));
         }
         if (mailNote) {
           steps.record('connect', 'Your mailbox isn\'t connected');

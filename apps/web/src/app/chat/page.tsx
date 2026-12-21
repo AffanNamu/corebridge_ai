@@ -11,6 +11,8 @@ import { Markdown } from '@/components/Markdown';
 import { WorkSteps } from '@/components/WorkSteps';
 import { AnswerActions } from '@/components/AnswerActions';
 import { MicButton, type MicHandle } from '@/components/MicButton';
+import { MessageQueue } from '@/components/MessageQueue';
+import { RepoDialog } from '@/components/RepoPicker';
 import { Shell } from '@/components/Shell';
 import { CHAT_MODES, type ChatMode, type ConnectHint, streamChat, warmAro } from '@/lib/api';
 import { ToolsDialog } from '@/components/ToolServers';
@@ -19,13 +21,14 @@ import { DOCUMENT_ACCEPT, documentBlock, MAX_CHAT_DOCUMENT_CHARS, readAttachment
 import { DocumentChip, ReadingChip, UserBubble } from '@/components/DocumentCards';
 import { firebase } from '@/lib/firebase';
 import { carriedConversation, eventRepos, handOff, type OpenRepoEvent } from '@/lib/open_repo';
+import { setStudioPrefill, studioInfo, type StudioHint } from '@/lib/studio_hint';
 import { parseSteps, settleSteps, stepDuration, THINK_STEP_MIN_MS, upsertStep, type WorkStep } from '@/lib/steps';
 import { CorrectDialog, DiscussDialog, DiscussionBar, SuggestionCards, VersionsDialog } from '@/components/Discuss';
 import {
   accept, type Approach, approachInfo, type Discussion, fromMap, reject, restore, startDiscussion, stripSuggestions, toMap, toRequest,
   withApproach, withNote,
 } from '@/lib/discuss';
-import { FolderGit2, Globe, Link2, MessagesSquare, Paperclip, SendHorizontal, ShieldCheck, Sparkles, Zap } from 'lucide-react';
+import { ArrowRight, FolderGit2, Globe, Link2, MessagesSquare, Paperclip, SendHorizontal, ShieldCheck, Sparkles, Square, X, Zap } from 'lucide-react';
 
 // Same Firestore layout as the app: conversations/{id} and conversations/{id}/items/{id}.
 interface Conversation { id: string; title: string; updatedAt: number }
@@ -45,6 +48,14 @@ function Chat() {
   const [hints, setHints] = useState<ConnectHint[]>([]);
   // "Open corebridge ai and …": ARO offers to open that repository in ARO Code, carrying this conversation.
   const [openRepo, setOpenRepo] = useState<OpenRepoEvent | null>(null);
+  // The Studio made for the newest message, the ones the user closed, and the repository choice for ARO Code.
+  const [studio, setStudio] = useState<StudioHint | null>(null);
+  const closedStudios = useRef(new Set<string>());
+  const [choosingRepo, setChoosingRepo] = useState<StudioHint | null>(null);
+  /** Messages sent while ARO was still answering, in order. The next one goes when the answer is finished (`ready`). */
+  const [queue, setQueue] = useState<string[]>([]);
+  const [ready, setReady] = useState(false);
+  const abort = useRef<AbortController | null>(null);
   const [connecting, setConnecting] = useState<string | null>(null);
   const [web, setWeb] = useState(false);
   const [verify, setVerify] = useState(false);
@@ -104,6 +115,18 @@ function Chat() {
   // A message that failed to save belongs to the chat it was sent in, not the next one opened.
   // eslint-disable-next-line react-hooks/exhaustive-deps
   useEffect(() => { if (!sending) setPending(null); }, [conversationId]);
+  // Waiting messages and the Studio button belong to the chat they were written in (a new chat gets its id while sending).
+  const chatOpen = useRef(conversationId);
+  useEffect(() => {
+    if (chatOpen.current === conversationId) return;
+    const justSaved = chatOpen.current === null && sending;
+    chatOpen.current = conversationId;
+    if (justSaved) return;
+    setQueue([]);
+    setStudio(null);
+    closedStudios.current.clear();
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [conversationId]);
   // Wake ARO's model when the chat opens, so the first answer starts sooner (the user typing wakes it again).
   useEffect(() => { warmAro(); }, []);
 
@@ -114,12 +137,18 @@ function Chat() {
     setStatus(null);
     setHints([]);
     setOpenRepo(null);
+    setStudio(null);
+    setReady(false);
+    const ctl = new AbortController();
+    abort.current = ctl;
+    let done = false;
     const db = firebase().db;
     const now = Date.now();
     // On screen at once, with ARO's answer starting under it; saving happens behind.
     setPending({ id: `pending-${now}`, role: 'user', content: text, createdAt: now });
     setLive({ id: 'live', role: 'assistant', content: '', createdAt: now, streaming: true, steps: [] });
     let cid = conversationId;
+    let answer = '';
     try {
       if (!cid) {
         const ref = await addDoc(collection(db, 'conversations'), {
@@ -132,13 +161,12 @@ function Chat() {
       const history = messages.filter((m) => !m.error).slice(-30).map((m) => ({ role: m.role, content: m.content }));
       await addDoc(collection(db, 'conversations', cid, 'items'), { role: 'user', content: text, thinking: '', isStreaming: false, createdAt: now });
       setPending(null);
-      let answer = '';
       let model: string | undefined;
       let servedBy: string | undefined;
       let steps: WorkStep[] = [];
       // "Thought for 8s": from the last step (or the send) to the first word of the answer.
       let waitingSince = Date.now();
-      for await (const ev of streamChat({ messages: [...history, { role: 'user', content: text }], conversationId: cid, orchestrate: disc ? false : opts.orchestrate, webSearch: web, verify, mode: mode || undefined, discussion: disc ? toRequest(disc) : undefined })) {
+      try { for await (const ev of streamChat({ signal: ctl.signal, messages: [...history, { role: 'user', content: text }], conversationId: cid, orchestrate: disc ? false : opts.orchestrate, webSearch: web, verify, mode: mode || undefined, discussion: disc ? toRequest(disc) : undefined })) {
         if (ev.type === 'delta') {
           if (!answer) {
             const ms = Date.now() - waitingSince;
@@ -151,7 +179,10 @@ function Chat() {
           waitingSince = Date.now();
           setLive((l) => (l ? { ...l, steps } : l));
         } else if (ev.type === 'status') setStatus(ev.text);
-        else { model = ev.model; servedBy = ev.servedBy; if (ev.notice) setStatus(ev.notice); if (ev.connect?.length) setHints(ev.connect); if (ev.openRepo) setOpenRepo(ev.openRepo); }
+        else { model = ev.model; servedBy = ev.servedBy; if (ev.notice) setStatus(ev.notice); if (ev.connect?.length) setHints(ev.connect); if (ev.openRepo) setOpenRepo(ev.openRepo); if (ev.studio && !closedStudios.current.has(ev.studio.studio)) setStudio(ev.studio); }
+      } } catch (e) {
+        // Stopped by the user: what was written so far is kept as the answer.
+        if (!ctl.signal.aborted) throw e;
       }
       if (answer) {
         const saved = settleSteps(steps);
@@ -165,12 +196,37 @@ function Chat() {
       await updateDoc(doc(db, 'conversations', cid), { updatedAt: Date.now() });
       setLive(null);
       setStatus(null);
+      done = !ctl.signal.aborted;
     } catch (e) {
       setLive({ id: 'error', role: 'assistant', content: e instanceof Error ? e.message : String(e), createdAt: Date.now(), error: true });
     } finally {
       setSending(false);
+      setReady(done);
     }
   }, [user, sending, conversationId, messages, router, web, verify, mode, discussion, saveDiscussion]);
+
+  const sendNext = () => {
+    const [next, ...rest] = queue;
+    if (next === undefined || sending) return;
+    setQueue(rest);
+    void send(next);
+  };
+  // Answered: the first waiting message is next. After Stop or an error they keep waiting ("Send next now").
+  useEffect(() => {
+    if (ready && !sending && queue.length) sendNext();
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ready, sending, queue]);
+  /** Sends a message, or lets it wait its turn while ARO is still answering. */
+  const sendOrQueue = (text: string) => { if (sending) setQueue((q) => [...q, text]); else void send(text); };
+
+  /** This chat's last messages, for the ARO Code chat that opens from here. */
+  const carried = () => carriedConversation(messages.filter((m) => !m.error).slice(-8).map((m) => ({ who: m.role === 'user' ? 'User' as const : 'ARO' as const, text: m.content })));
+  /** Opens the Studio with the request in its box; ARO Code asks which repository first. */
+  const openStudio = (h: StudioHint) => {
+    if (h.studio === 'code') { setChoosingRepo(h); return; }
+    setStudioPrefill(h.task);
+    router.push(studioInfo(h).href);
+  };
 
   /** Starts discussing a text: it is pinned to this chat and ARO answers the chosen approach at once. */
   const startDiscuss = (text: string, a: Approach) => {
@@ -231,7 +287,7 @@ function Chat() {
 
   /** Sends what was typed plus the attached documents, each as a "document" block the app shows as a card. */
   const submit = () => {
-    if (sending || reading || (!draft.trim() && !docs.length)) return;
+    if (reading || (!draft.trim() && !docs.length)) return;
     const typed = draft.trim();
     const parts = [
       typed || (docs.length === 1 ? "I've attached a document." : docs.length ? `I've attached ${docs.length} documents.` : ''),
@@ -241,7 +297,7 @@ function Chat() {
     setDraft('');
     setDocs([]);
     setAttachError(null);
-    send(parts.join('\n\n'));
+    sendOrQueue(parts.join('\n\n'));
   };
 
   const answerInChat = (index: number) => {
@@ -293,7 +349,7 @@ function Chat() {
                   <div className={`min-w-0 flex-1 ${m.error ? 'text-error' : ''}`}>
                     <div className="mb-1 text-xs text-text-muted">ARO AI</div>
                     {!m.error && <WorkSteps steps={m.steps ?? []} working={!!m.streaming} waiting={!m.content} startedAt={m.createdAt} />}
-                    {m.content ? <Markdown text={m.error ? m.content : stripSuggestions(m.content)} onOpenAsset={setOpenAsset} onAnswerInChat={() => answerInChat(i)} onSend={(t) => send(t)} /> : !m.streaming && <span className="text-text-muted">{status ?? 'Thinking…'}</span>}
+                    {m.content ? <Markdown text={m.error ? m.content : stripSuggestions(m.content)} onOpenAsset={setOpenAsset} onAnswerInChat={() => answerInChat(i)} onSend={sendOrQueue} /> : !m.streaming && <span className="text-text-muted">{status ?? 'Thinking…'}</span>}
                     {m.content && !m.streaming && !m.error && (
                       <SuggestionCards answer={m.content} discussion={discussion}
                         onAccept={(s) => discussion && saveDiscussion(accept(discussion, s))} onReject={(s) => discussion && saveDiscussion(reject(discussion, s))} />
@@ -322,12 +378,31 @@ function Chat() {
                   <button key={`${r.provider ?? 'github'}:${r.owner}/${r.name}`} className="btn-primary inline-flex items-center gap-2 text-sm"
                     onClick={() => router.push(handOff({
                       repo: r, task: openRepo.task ?? '', carriedFrom: 'chat',
-                      carried: carriedConversation(messages.filter((m) => !m.error).slice(-8).map((m) => ({ who: m.role === 'user' ? 'User' as const : 'ARO' as const, text: m.content }))),
+                      carried: carried(),
                     }))}>
                     <FolderGit2 size={16} aria-hidden />Open {r.owner}/{r.name} in ARO Code
                   </button>
                 ))}
               </div>
+            )}
+            {studio && !sending && (
+              <div data-testid="studio-card" className="ml-8 flex items-start gap-3 rounded-card border border-accent/50 bg-surface p-4">
+                <div className="min-w-0 flex-1">
+                  <div className="font-semibold">{studioInfo(studio).name}</div>
+                  <p className="mb-3 text-sm text-text-secondary">{studioInfo(studio).line}</p>
+                  <button className="btn-primary inline-flex items-center gap-2 text-sm" onClick={() => openStudio(studio)}><ArrowRight size={16} aria-hidden />{studio.label}</button>
+                </div>
+                <button className="p-1 text-text-muted hover:text-text-primary" aria-label="Not now" title="Not now" onClick={() => { closedStudios.current.add(studio.studio); setStudio(null); }}><X size={16} aria-hidden /></button>
+              </div>
+            )}
+            {choosingRepo && (
+              <RepoDialog current={null} onClose={() => setChoosingRepo(null)} onPick={(r) => {
+                const task = choosingRepo.task ?? '';
+                setChoosingRepo(null);
+                if (r) { router.push(handOff({ repo: r, task, carriedFrom: 'chat', carried: carried() })); return; }
+                setStudioPrefill(task);
+                router.push('/code-studio/?chat=new');
+              }} />
             )}
             {connecting && <ToolsDialog startWith={connecting} onClose={() => setConnecting(null)} />}
             <div ref={bottom} />
@@ -338,6 +413,7 @@ function Chat() {
             <DiscussionBar discussion={discussion} busy={sending} onApproach={changeApproach} onOpen={() => setShowVersions(true)}
               onCorrect={() => setCorrecting(true)} onEnd={endDiscussion} />
           )}
+          <MessageQueue messages={queue} onRemove={(i) => setQueue((q) => q.filter((_, j) => j !== i))} onSendNext={sending ? undefined : sendNext} />
           {(docs.length > 0 || reading || attachError) && (
             <div className="mx-auto mb-2 flex max-w-3xl flex-wrap gap-2" data-testid="attached-documents">
               {docs.map((d, i) => <DocumentChip key={`${d.name}-${i}`} doc={d} onRemove={() => setDocs((xs) => xs.filter((_, j) => j !== i))} />)}
@@ -350,11 +426,12 @@ function Chat() {
               onChange={(e) => { if (e.target.files) void attach(e.target.files); e.target.value = ''; }} />
             <button type="button" className="btn-ghost h-11 w-11 shrink-0 p-0" aria-label="Attach a document" title="Attach a document (PDF, Word, Excel, PowerPoint, text and more)"
               onClick={() => picker.current?.click()}><Paperclip size={18} aria-hidden className="mx-auto" /></button>
-            <textarea className="max-h-48 min-h-[44px] flex-1 resize-none bg-transparent px-3 py-2 outline-none" placeholder="Message ARO AI…" rows={1} value={draft}
+            <textarea className="max-h-48 min-h-[44px] flex-1 resize-none bg-transparent px-3 py-2 outline-none" placeholder={sending ? 'Send more, ARO takes it next…' : 'Message ARO AI…'} rows={1} value={draft}
               onChange={(e) => { if (!draft && e.target.value) warmAro(); setDraft(e.target.value); }}
               onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); submit(); } }} />
             <MicButton ref={mic} value={draft} onChange={setDraft} />
-            <button className="btn-primary h-11 w-11 p-0" disabled={sending || !!reading || (!draft.trim() && !docs.length)} aria-label="Send"><SendHorizontal size={18} aria-hidden className="mx-auto" /></button>
+            {sending && <button type="button" className="btn-ghost h-11 w-11 shrink-0 p-0" onClick={() => abort.current?.abort()} aria-label="Stop" title="Stop"><Square size={16} aria-hidden className="mx-auto" /></button>}
+            <button className="btn-primary h-11 w-11 p-0" disabled={!!reading || (!draft.trim() && !docs.length)} aria-label={sending ? 'Send when ARO finishes' : 'Send'}><SendHorizontal size={18} aria-hidden className="mx-auto" /></button>
           </div>
           <div className="mx-auto mt-2 flex max-w-3xl gap-2 text-xs">
             <button type="button" onClick={() => setWeb(!web)} className={`rounded-full border px-3 py-1 ${web ? 'border-accent bg-accent/10 text-text-primary' : 'border-border text-text-muted'}`}><Globe size={14} aria-hidden className="mr-1 inline -mt-0.5" />Web</button>

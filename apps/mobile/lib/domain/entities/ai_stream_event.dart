@@ -54,6 +54,10 @@ class AiStreamEvent {
   /// the login"); the chat offers to open it in ARO Code (the server's `open_repo` event).
   final Map<String, dynamic>? openRepo;
 
+  /// For [AiStreamEventType.meta]: the Studio made for what the user is talking about ({studio, label, want, task});
+  /// the chat shows a button to it under the answer (docs/STUDIO_HINTS.md).
+  final Map<String, dynamic>? studio;
+
   const AiStreamEvent({
     required this.type,
     this.text = '',
@@ -66,5 +70,6 @@ class AiStreamEvent {
     this.step,
     this.connect = const [],
     this.openRepo,
+    this.studio,
   });
 }

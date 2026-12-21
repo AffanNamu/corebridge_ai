@@ -1,5 +1,6 @@
 'use client';
 
+import { takeStudioPrefill } from '@/lib/studio_hint';
 import Link from 'next/link';
 import { useCallback, useEffect, useState } from 'react';
 import { AssetDialog, AssetRow } from '@/components/AssetDialog';
@@ -12,6 +13,8 @@ import { StudioGlyph } from '@/components/Icons';
 
 export default function ResearchStudioPage() {
   const [question, setQuestion] = useState('');
+  // What the user already asked for in the chat (docs/STUDIO_HINTS.md).
+  useEffect(() => { const t = takeStudioPrefill(); if (t) setQuestion(t); }, []);
   const [planId, setPlanId] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [reports, setReports] = useState<Asset[]>([]);

@@ -32,6 +32,7 @@ import '../widgets/read_aloud.dart';
 import '../widgets/glass.dart';
 import '../widgets/voice_input_button.dart';
 import 'background_tasks_screen.dart';
+import '../widgets/message_queue.dart';
 
 /// Works inside one repository (GitHub, GitLab or Bitbucket) with the ARO coding agent: the user
 /// describes a task, ARO explores the code, edits it and pushes commits.
@@ -116,6 +117,7 @@ class _RepoAgentScreenState extends ConsumerState<RepoAgentScreen> {
     if (opening != null) {
       _carried = opening.carried;
       _carriedFrom = opening.carriedFrom;
+      _queue.addAll(opening.waiting);
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted) return;
         final from = opening.carriedFrom;
@@ -195,6 +197,8 @@ class _RepoAgentScreenState extends ConsumerState<RepoAgentScreen> {
       _workBranch = session.workBranch;
       _prUrl = session.pullRequestUrl;
       _expandedGroups.clear();
+      // Messages waiting for another task aren't sent to this one.
+      _queue.clear();
     });
     _scrollToEnd();
   }
@@ -307,6 +311,12 @@ class _RepoAgentScreenState extends ConsumerState<RepoAgentScreen> {
     }
   }
 
+  /// ARO stopped, failed or waits for an answer while messages wait: the user goes on with the first one.
+  void _sendNextWaiting() {
+    if (_running || _queue.isEmpty) return;
+    unawaited(_run(outgoing: _queue.removeAt(0), waited: true));
+  }
+
   /// The id of a task that has no saved state yet (see the run's sessionId).
   String? _firstRunId;
   // The message a dropped run was cut off on, sent again by Continue when no state came back during that run
@@ -323,6 +333,8 @@ class _RepoAgentScreenState extends ConsumerState<RepoAgentScreen> {
     Map<String, dynamic>? answer,
     // The next round of a long job, started by ARO itself: the timer goes on and nothing flashes in between.
     bool auto = false,
+    // The message waited in the queue: if it can't be sent, it goes back there.
+    bool waited = false,
   }) async {
     message ??= outgoing?.text;
     if (_running) return;
@@ -357,7 +369,11 @@ class _RepoAgentScreenState extends ConsumerState<RepoAgentScreen> {
         _running = false;
         _runStarted = null;
         _liveStatus = null;
-        if (_input.text.trim().isEmpty && outgoing != null) _input.text = outgoing.typed;
+        if (waited && outgoing != null) {
+          _queue.insert(0, outgoing);
+        } else if (_input.text.trim().isEmpty && outgoing != null) {
+          _input.text = outgoing.typed;
+        }
       });
       _showError(error);
     }
@@ -653,7 +669,7 @@ class _RepoAgentScreenState extends ConsumerState<RepoAgentScreen> {
             : AgentTimelineItem(kind: 'error', text: _friendly(e), ok: false, at: DateTime.now())));
       }
     } finally {
-      if (!cancelToken.isCancelled && message != null && status != 'error' && _timeline.length == itemsBefore) {
+      if (!cancelToken.isCancelled && message != null && !goesOn && status != 'error' && _timeline.length == itemsBefore) {
         // The run ended without a word (e.g. the model never started): say so instead of leaving a lone bubble.
         status = 'error';
         _timeline.add(AgentTimelineItem(
@@ -715,13 +731,13 @@ class _RepoAgentScreenState extends ConsumerState<RepoAgentScreen> {
         if (open != null) {
           // The user asked for another repository: its chat opens with this conversation.
           unawaited(openRepoFromChat(context, open,
-              carried: carriedConversation(_timeline.where((t) => t.kind != 'status').toList()), carriedFrom: widget.repo.fullName));
-        } else if (!cancelToken.isCancelled && _queue.isNotEmpty) {
-          // Messages queued while ARO was working go next, in order.
-          final queued = _queue.removeAt(0);
-          unawaited(_run(outgoing: queued));
+              carried: carriedConversation(_timeline.where((t) => t.kind != 'status').toList()), carriedFrom: widget.repo.fullName, waiting: List.of(_queue)));
         } else if (next) {
           unawaited(_run(continueRun: true, auto: true));
+        } else if (status == 'idle' && !_stopAsked) {
+          // The work is finished: the first waiting message is next. While ARO waits for an approval or an answer, or
+          // after a stop or an error, they keep waiting (sending one would drop the approval).
+          _sendNextWaiting();
         }
       }
     }
@@ -1040,24 +1056,11 @@ class _RepoAgentScreenState extends ConsumerState<RepoAgentScreen> {
         ),
         child: Column(
           children: [
-            if (_queue.isNotEmpty)
-              Align(
-                alignment: Alignment.centerLeft,
-                child: Wrap(
-                  spacing: 6,
-                  children: [
-                    for (final (i, m) in _queue.indexed)
-                      InputChip(
-                        label: ConstrainedBox(
-                          constraints: const BoxConstraints(maxWidth: 220),
-                          child: Text('Queued: ${m.typed.isNotEmpty ? m.typed : (m.summary ?? '')}',
-                              maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12)),
-                        ),
-                        onDeleted: () => setState(() => _queue.removeAt(i)),
-                      ),
-                  ],
-                ),
-              ),
+            MessageQueueView(
+              messages: [for (final m in _queue) m.typed.isNotEmpty ? m.typed : (m.summary ?? 'Attachment')],
+              onRemove: (i) => setState(() => _queue.removeAt(i)),
+              onSendNext: _running ? null : _sendNextWaiting,
+            ),
             ComposerAttachmentsView(attachments: _attachments),
             Row(
               crossAxisAlignment: CrossAxisAlignment.end,
@@ -1070,7 +1073,7 @@ class _RepoAgentScreenState extends ConsumerState<RepoAgentScreen> {
                   style: TextStyle(color: AppColors.textPrimary),
                   decoration: InputDecoration(
                     hintText: _running
-                        ? 'Queue a message…'
+                        ? 'Send more, ARO takes it next…'
                         : (_question ?? _session?.pendingQuestion) != null
                             ? 'Or type your own answer…'
                             : _session == null
@@ -1085,19 +1088,14 @@ class _RepoAgentScreenState extends ConsumerState<RepoAgentScreen> {
                 ),
                 ),
                 VoiceInputButton(key: _mic, controller: _input),
-                if (_running) ...[
-                  IconButton(
-                    icon: Icon(Icons.playlist_add_rounded, color: AppColors.accentText),
-                    tooltip: 'Queue message (sent when ARO finishes this step)',
-                    onPressed: () => _sendComposer(queue: true),
-                  ),
+                if (_running)
                   IconButton(
                     icon: Icon(Icons.stop_circle_rounded, color: AppColors.error, size: 30),
                     tooltip: 'Stop',
                     onPressed: _stop,
                   ),
-                ] else
-                  _SendButton(onPressed: () => _sendComposer(queue: false)),
+                // While ARO works, a message waits its turn (it is numbered above the box).
+                _SendButton(tooltip: _running ? 'Send when ARO finishes' : 'Send', onPressed: () => _sendComposer(queue: _running)),
               ],
             ),
             // Tools on their own full-width row, so the model, Thinking and Spec first are never cut off.
@@ -1890,13 +1888,14 @@ class _BarButton extends StatelessWidget {
 /// The send button: a green gradient circle.
 class _SendButton extends StatelessWidget {
   final VoidCallback onPressed;
-  const _SendButton({required this.onPressed});
+  final String tooltip;
+  const _SendButton({required this.onPressed, this.tooltip = 'Send'});
 
   @override
   Widget build(BuildContext context) => Padding(
         padding: const EdgeInsets.only(left: 4, bottom: 2),
         child: Tooltip(
-          message: 'Send',
+          message: tooltip,
           child: Material(
             shape: const CircleBorder(),
             clipBehavior: Clip.antiAlias,

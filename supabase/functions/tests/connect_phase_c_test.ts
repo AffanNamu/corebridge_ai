@@ -248,6 +248,26 @@ Deno.test('Chat: "open corebridge ai and fix the login" offers Open in ARO Code;
   await db.pg.close();
 });
 
+Deno.test('Chat: someone who wants an app gets a button to ARO Code; older apps and everyday questions do not', pg, async () => {
+  const db = await testDb();
+  const model = chatModel([]);
+  const fetchImpl = ((_input: any, init?: RequestInit) => Promise.resolve(model.handler(JSON.parse(String(init!.body))))) as typeof fetch;
+  const ask = (texts: string[], extra: Record<string, unknown> = {}) => chat(new Request('http://localhost/ai-router', {
+    method: 'POST', body: JSON.stringify({ provider: 'openai', model: 'gpt-x', apiKey: 'sk-test', messages: texts.map((content) => ({ role: 'user', content })), ...extra }),
+  }), { verify, db, env, fetchImpl, resolveDns, listRepos: () => Promise.resolve([]) }).then((r) => r.text());
+  const said = () => JSON.stringify(model.answers.at(-1)!.messages);
+
+  const text = await ask(['I want to build a delivery app for my town'], { studioHints: true, orchestrate: false });
+  assertStringIncludes(text, '"studio":{"studio":"code"');
+  assertStringIncludes(text, '"label":"Build it in ARO Code"');
+  assertStringIncludes(said(), 'Under your answer the app shows a button');
+
+  assertFalse((await ask(['I want to build a delivery app for my town'], { orchestrate: false })).includes('"studio":'));
+  assertFalse(said().includes('Under your answer the app shows a button'));
+  assertFalse((await ask(['What is the capital of Nigeria?'], { studioHints: true })).includes('"studio":'));
+  await db.pg.close();
+});
+
 // ------------------------------------------------------------------ Research
 
 Deno.test('Research: a question naming a connected server reads from it first (reading only); the report cites it', pg, async () => {

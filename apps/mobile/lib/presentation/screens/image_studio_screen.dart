@@ -13,6 +13,7 @@ import '../widgets/asset_widgets.dart';
 import '../widgets/plan_card.dart';
 import '../widgets/terms_sheet.dart';
 import '../widgets/shell_menu_button.dart';
+import '../../core/providers/studio_prefill_provider.dart';
 
 /// What ARO Image is built on and how its pictures are marked (docs/ARO_IMAGE.md).
 const aroImageDisclosure = 'ARO Image 1.0 is built on FLUX.2 [klein] 4B by Black Forest Labs, an open model under the '
@@ -55,7 +56,8 @@ class ImageStudioScreen extends ConsumerStatefulWidget {
 }
 
 class _ImageStudioScreenState extends ConsumerState<ImageStudioScreen> {
-  final _prompt = TextEditingController();
+  // What the user already asked for in the chat (docs/STUDIO_HINTS.md).
+  late final _prompt = TextEditingController(text: takeStudioPrefill(ref));
   String _shape = 'square';
   int _count = 1;
   final List<(Uint8List, String)> _photos = [];

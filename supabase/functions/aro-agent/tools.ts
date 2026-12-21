@@ -2,6 +2,7 @@
 // File edits are staged in AgentState.pending and land on GitHub as ONE
 // commit when the agent calls commit_and_push.
 
+import { manualSteps, mergeSteps, stepsNote } from '../_shared/final_report.ts';
 import { type FileChanges, GitHubError, type TreeEntry } from '../_shared/github.ts';
 import { ProviderError } from '../_shared/integrations/errors.ts';
 import { CI_BLOCKED_PATH, type Confirmation, reviewChangeRequest, reviewCommit, reviewMerge } from '../_shared/integrations/policy.ts';
@@ -1981,6 +1982,11 @@ export class ToolRunner {
       added += c.added, removed += c.removed;
     }
     const left = Object.keys(this.state.pending);
+    // What only the user can do for this to work (a key to set, a migration to run): told to the model now, and to the
+    // user at the end if the final report leaves one out.
+    const manual = this.state.ci ? [] : manualSteps(paths.map((p) => ({ path: p, before: theirs[p] ?? null, after: final[p] })));
+    this.state.manual = mergeSteps(this.state.manual, manual);
+    const forReport = this.state.ci ? '' : stepsNote(manual, { work: this.state.workBranch, base: this.state.baseBranch, hasPullRequest: !!this.state.pullRequest });
     return [
       `Pushed commit ${commit.sha.slice(0, 7)} to ${this.state.workBranch} (${paths.length} file(s), +${added} −${removed} lines): ${commit.url}`,
       ...(merged.length
@@ -1989,7 +1995,7 @@ export class ToolRunner {
         : []),
       ...(same.length ? [`Already on the branch (left out): ${same.join(', ')}.`] : []),
       ...(left.length ? [`Still staged, not in this commit: ${left.slice(0, 20).join(', ')}${left.length > 20 ? ' …' : ''}.`] : []),
-    ].join('\n');
+    ].join('\n') + forReport;
   }
 
   private async createPullRequest(title: string, body: string): Promise<string> {

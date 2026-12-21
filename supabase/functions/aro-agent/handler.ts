@@ -99,6 +99,7 @@ import {
   type PushMode,
 } from './state.ts';
 import { changesPackages, ciDecision, type InstallSaver, PACKAGE_CHECKED_TOOLS, PARALLEL_READS, type SandboxRun, SETUP_FAILED_EXIT, toolDefinitions, ToolRunner } from './tools.ts';
+import { FINAL_REPORT_RULE, stepsText, untoldSteps } from '../_shared/final_report.ts';
 import { PROGRESS_NOTES_RULE, FollowThrough, isAroNote, nonStopSays, SilenceCounter, userSaidGoOn, userTexts, withNudge } from '../_shared/progress_notes.ts';
 import { SPOKEN_INPUT_CODE_RULE, SPOKEN_INPUT_RULE } from '../_shared/spoken.ts';
 import { keyForRequest } from '../_shared/provider_keys.ts';
@@ -241,7 +242,7 @@ export function systemPrompt(
     `6b. Some actions need the user's approval (pushing to the base branch, deleting files, sensitive or large commits, opening or merging a ${cr}). ` +
     'The system asks them; if they decline, do not retry — adjust or ask. Merge (merge_pull_request) only when the user ' +
     `asks you to, after the checks pass; never merge on your own initiative.`,
-    '6. Finish with a short summary for the user: what you changed, which files, and anything they should check.',
+    `6. ${FINAL_REPORT_RULE}`,
     ...(state.ci
       ? [`GITHUB MODE: you were called by an @aro comment on ${state.ci.source === 'issue' ? 'issue' : 'pull request'} #${state.ci.number}. ` +
         'Nobody is watching live: your final summary becomes a reply comment there (Markdown, short). ' +
@@ -1072,6 +1073,12 @@ export async function runAgent(
           await save('running');
           phase = 'model';
         } else if (turn!.toolCalls.length === 0) {
+          // Steps only the user can do that the report doesn't mention (docs/FINAL_REPORT.md). A question isn't the end yet.
+          if (state.manual?.length && !(turn!.text ?? '').trim().endsWith('?')) {
+            const untold = untoldSteps(state.manual, turn!.text ?? '');
+            if (untold.length) send({ type: 'text', text: stepsText(untold) });
+            state.manual = undefined;
+          }
           await save('completed');
           phase = 'completed';
         } else {

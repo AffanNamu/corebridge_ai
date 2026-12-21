@@ -1,5 +1,6 @@
 'use client';
 
+import { takeStudioPrefill } from '@/lib/studio_hint';
 import { useCallback, useEffect, useState } from 'react';
 import { AssetDialog, AssetRow } from '@/components/AssetDialog';
 import { PlanCard } from '@/components/PlanCard';
@@ -24,6 +25,8 @@ const ARO_IMAGE_RULES = 'ARO checks every request and every picture. It does not
 
 export default function ImageStudioPage() {
   const [prompt, setPrompt] = useState('');
+  // What the user already asked for in the chat (docs/STUDIO_HINTS.md).
+  useEffect(() => { const t = takeStudioPrefill(); if (t) setPrompt(t); }, []);
   const [shape, setShape] = useState('square');
   const [count, setCount] = useState(1);
   const [photos, setPhotos] = useState<{ file: File; url: string }[]>([]);

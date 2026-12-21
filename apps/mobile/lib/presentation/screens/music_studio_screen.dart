@@ -9,6 +9,7 @@ import '../../core/theme/app_theme.dart';
 import '../widgets/aro_ui.dart';
 import '../widgets/plan_card.dart';
 import '../widgets/shell_menu_button.dart';
+import '../../core/providers/studio_prefill_provider.dart';
 
 /// Music Studio (preview): the Release Kit. From one idea, ARO writes the lyrics, then the release copy and a plan
 /// for the lyric video and clips from those lyrics, all in a new project. Producing the music comes later.
@@ -23,7 +24,8 @@ class MusicStudioScreen extends ConsumerStatefulWidget {
 }
 
 class _MusicStudioScreenState extends ConsumerState<MusicStudioScreen> {
-  final _idea = TextEditingController();
+  // What the user already asked for in the chat (docs/STUDIO_HINTS.md).
+  late final _idea = TextEditingController(text: takeStudioPrefill(ref));
   String? _style;
   final _languages = <String>['English'];
   bool _starting = false;

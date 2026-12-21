@@ -8,7 +8,11 @@ import { repoName } from '@/lib/code';
  */
 export interface OpenRepoEvent { repo?: Record<string, unknown>; choices?: Record<string, unknown>[]; task?: string; text?: string }
 
-export interface OpenRequest { repo: Repo; task: string; carried?: string; carriedFrom?: string }
+export interface OpenRequest {
+  repo: Repo; task: string; carried?: string; carriedFrom?: string;
+  /** Messages still waiting in the chat this came from: they go on waiting in the new one. */
+  waiting?: string[];
+}
 
 /** A repository from the server's event. */
 export function repoFromEvent(m: Record<string, unknown>): Repo {
