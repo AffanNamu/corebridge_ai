@@ -13,6 +13,7 @@ import '../../core/network/agent_client.dart';
 import '../../core/network/studio_client.dart';
 import '../../core/providers/selected_model_provider.dart';
 import '../../core/theme/app_theme.dart';
+import '../../core/utils/agent_story.dart';
 import '../../core/utils/cancel_token.dart';
 import '../../domain/entities/agent_session.dart';
 import '../../core/network/tool_servers_client.dart';
@@ -20,6 +21,7 @@ import '../../domain/entities/user_api_keys.dart';
 import '../../domain/entities/workspace_session.dart';
 import '../widgets/browser_sites_sheet.dart';
 import '../widgets/connect_card.dart';
+import '../widgets/live_work.dart';
 import '../widgets/model_picker_chip.dart';
 import '../widgets/repo_picker.dart';
 
@@ -461,6 +463,10 @@ class _WorkspaceScreenState extends ConsumerState<WorkspaceScreen> {
   String? _live;
   bool _running = false;
   CancelToken? _cancel;
+  DateTime? _started;
+
+  /// Stop was tapped: no next round, even between two of them.
+  bool _stopAsked = false;
   // A new task's id until its first state comes back, so a run cut off early is found on the server.
   String? _taskId;
   // The message a dropped run was cut off on, sent again by Continue when no state came back during that run.
@@ -489,14 +495,20 @@ class _WorkspaceScreenState extends ConsumerState<WorkspaceScreen> {
         if (_scroll.hasClients) _scroll.animateTo(_scroll.position.maxScrollExtent, duration: const Duration(milliseconds: 200), curve: Curves.easeOut);
       });
 
-  Future<void> _run({String? message, bool continueRun = false, Map<String, dynamic>? confirm}) async {
+  Future<void> _run({String? message, bool continueRun = false, Map<String, dynamic>? confirm, bool auto = false}) async {
     if (_running) return;
     final uid = ref.read(firebaseServiceProvider).currentUserId;
     if (uid == null) return;
+    // The next round of a long job keeps the timer; anything the user does starts a new one.
+    if (!auto) {
+      _stopAsked = false;
+      _started = DateTime.now();
+    }
     final keys = await ref.read(userSettingsRepositoryProvider).getApiKeys(uid);
     final option = ref.read(selectedModelProvider);
     final apiKey = UserApiKeys.requiresKey(option.provider) ? (keys.forProvider(option.provider) ?? '') : '';
     if (UserApiKeys.requiresKey(option.provider) && !keys.hasKeyFor(option.provider)) {
+      setState(() => _live = null);
       _snack('No API key for ${option.label}. Add one in API Providers, or pick ARO.');
       return;
     }
@@ -507,16 +519,21 @@ class _WorkspaceScreenState extends ConsumerState<WorkspaceScreen> {
       _timeline.add(AgentTimelineItem(kind: 'user', text: message, at: now));
       _input.clear();
     }
+    if (_stopAsked) {
+      setState(() => _live = null);
+      return;
+    }
     final cancel = CancelToken();
     setState(() {
       _running = true;
       _confirm = null;
-      _live = 'Starting…';
+      _live = auto ? 'Carrying on…' : 'Starting…';
       _cancel = cancel;
     });
     _toEnd();
     final tools = <String, int>{};
     var status = 'completed';
+    var goesOn = false;
     var stateJson = session.stateJson;
     var gotState = false;
     final resend = _resendOnContinue && continueRun && message == null && confirm == null;
@@ -587,6 +604,7 @@ class _WorkspaceScreenState extends ConsumerState<WorkspaceScreen> {
               stateJson = jsonEncode(e.data['state']);
             case 'done':
               status = e.data['status'] as String? ?? 'completed';
+              goesOn = e.data['auto'] == true;
           }
         });
         _toEnd();
@@ -602,6 +620,11 @@ class _WorkspaceScreenState extends ConsumerState<WorkspaceScreen> {
             : AgentTimelineItem(kind: 'error', text: e.toString().replaceFirst(RegExp(r'^\w*Exception: '), ''), ok: false, at: DateTime.now())));
       }
     } finally {
+      final next = goesOn && status == 'paused' && stateJson != null && !cancel.isCancelled && !_stopAsked;
+      final started = _started;
+      if (!next && started != null && status == 'completed' && DateTime.now().difference(started).inSeconds >= 5) {
+        _timeline.add(AgentTimelineItem(kind: 'worked', text: 'Worked for ${workedTime(DateTime.now().difference(started))}', at: DateTime.now()));
+      }
       session = session.copyWith(status: status, stateJson: stateJson, timeline: _timeline, updatedAt: DateTime.now());
       // A new workspace whose only message opened a repository isn't kept in history.
       final open = _openRepo;
@@ -613,12 +636,14 @@ class _WorkspaceScreenState extends ConsumerState<WorkspaceScreen> {
         setState(() {
           _session = session;
           _running = false;
-          _live = null;
+          _live = next ? 'Carrying on…' : null;
         });
         // "Open corebridge ai and fix the login": that repository's chat opens with this conversation.
         if (open != null) {
           final carried = carriedConversation(_timeline.where((t) => t.text != open['text']).toList());
           unawaited(openRepoFromChat(context, open, carried: carried, carriedFrom: 'Workspace'));
+        } else if (next) {
+          unawaited(_run(continueRun: true, auto: true));
         }
       }
     }
@@ -665,13 +690,17 @@ class _WorkspaceScreenState extends ConsumerState<WorkspaceScreen> {
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
             child: Row(children: [
-              if (_running) const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2)),
-              const SizedBox(width: 8),
-              Expanded(child: Text(_live!, style: TextStyle(color: AppColors.textMuted, fontSize: 12), maxLines: 2)),
-              if (_running) TextButton(onPressed: () => _cancel?.cancel(), child: const Text('Stop')),
+              Expanded(child: LiveWorkLine(text: _live!, startedAt: _started)),
+              TextButton(
+                onPressed: () {
+                  _stopAsked = true;
+                  _cancel?.cancel();
+                },
+                child: const Text('Stop'),
+              ),
             ]),
           ),
-        if (!_running && _session?.status == 'paused')
+        if (!_running && _live == null && _session?.status == 'paused')
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
             child: OutlinedButton.icon(
@@ -799,6 +828,8 @@ class WorkspaceTimelineTile extends StatelessWidget {
             child: Text(item.text),
           ),
         );
+      case 'worked':
+        return Padding(padding: const EdgeInsets.only(bottom: 10), child: Text(item.text, style: TextStyle(color: AppColors.textMuted, fontSize: 12.5)));
       case 'text':
         return Padding(padding: const EdgeInsets.only(bottom: 10), child: MarkdownBody(data: item.text, selectable: true));
       case 'image':

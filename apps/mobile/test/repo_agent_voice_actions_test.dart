@@ -226,7 +226,7 @@ void main() {
       // The connection check has not answered yet, and the message is already on screen.
       expect(slow.isCompleted, isFalse);
       expect(find.text(typed), findsOneWidget);
-      expect(find.text('Starting…'), findsOneWidget);
+      expect(find.textContaining('Starting…', findRichText: true), findsOneWidget);
       await shot('2-sent');
 
       slow.complete();

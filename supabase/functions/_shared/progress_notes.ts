@@ -114,6 +114,11 @@ export function userSaidGoOn(userTexts: string[]): boolean {
   return false;
 }
 
+/** One message's say about non-stop work: true (don't stop, don't ask), false (ask me first), or null (says nothing about it). */
+export function nonStopSays(text: string): boolean | null {
+  return NON_STOP.test(text) ? true : ASK_FIRST.test(text) ? false : null;
+}
+
 /** What the user typed in this session (not ARO's own notes), oldest first. */
 export function userTexts(transcript: { role: string; text?: string }[]): string[] {
   return transcript.filter((m) => m.role === 'user' && !!m.text && !isAroNote(m.text)).map((m) => m.text!);

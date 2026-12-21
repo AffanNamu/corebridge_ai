@@ -31,6 +31,7 @@ ai-router streams a `step` frame for each step (`supabase/functions/_shared/step
 | `search` | Searching the web, then Searched the web · 5 results | Web mode, or the user asked to search |
 | `read` | Reading 2 pages, then Read 2 pages | After a web search |
 | `think` | Thought for 8s | Added by the app: the wait before the answer's first word, when it is 3 seconds or more or the model showed its reasoning |
+| `think` | Working out what you mean, then Understood: … | A long spoken message; opens to list each request ([UNDERSTANDING_MESSAGES.md](UNDERSTANDING_MESSAGES.md)) |
 | `continue` | Kept writing the long answer | A long answer went past the length cap |
 | `verify` | Checked 3 claims · 3 supported · high confidence | Verify is on |
 | `review` | Double-checked the code · no problems found | Answers with 30 or more lines of code |
@@ -45,8 +46,19 @@ versions keep working.
 The coding agent (aro-agent) and the Workspace agent (aro-studio) already stream `tool` and `tool_result` events. Each
 tool step shows what it did and on what, with its own icon ("Read lib/main.dart", "Edited", "Ran flutter test",
 "Searched the web"), a spinner until its result comes back, and the full input and output on tap. Several steps in a
-row fold into one line ("5 steps · Edited lib/main.dart") that stays open while ARO works on them. The live line under
-the steps shows the elapsed time and what ARO is doing ("1m 2s · Thinking…").
+row fold into one line that says what they did ("Read 4 files, edited 2 files, ran 1 command") and stays open while ARO
+works on them.
+
+The live line under the steps shows the time since the user's message and what ARO is doing in plain words
+("1m 2s · Reading lib/main.dart", "Thinking about the next step: the cart screen"). A thought longer than 15 seconds reads
+"Still thinking…", and after 45 seconds "This one needs a longer thought…". The time keeps counting over the rounds of a
+long job, and at the end a line says "Worked for 12m 40s".
+
+Work done at the same time (`work_in_parallel`) shows one row per task with its own spinner, what it is doing and how
+long it took. The server sends `{"type":"task","id","title","state":"running|done|error","text","ms"}`, and the row is
+updated in place.
+
+Copy, read aloud and 👍/👎 sit under ARO's last message before the user's next one. The notes on the way there have none.
 
 ### Notes between the steps
 
@@ -67,5 +79,6 @@ finds something (what, where, what it means), after a change (what it fixed, wha
 fails or something blocks it. If the model runs two tool-call replies in a row without a note, the next tool results
 carry a reminder for the model. The user never sees the reminder.
 
-Code: `apps/mobile/lib/presentation/widgets/work_steps.dart`, `repo_agent_screen.dart`, `workspace_screen.dart`;
+Code: `supabase/functions/aro-agent/activity.ts` (the live line), `apps/mobile/lib/core/utils/agent_story.dart`,
+`apps/mobile/lib/presentation/widgets/live_work.dart`, `work_steps.dart`, `repo_agent_screen.dart`, `workspace_screen.dart`;
 `apps/web/src/components/WorkSteps.tsx`, `CodeChat.tsx`.

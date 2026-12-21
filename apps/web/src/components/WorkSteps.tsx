@@ -6,7 +6,7 @@ import {
   Puzzle, Search, Terminal, Trash2, XCircle, Zap,
 } from 'lucide-react';
 import { useEffect, useState } from 'react';
-import { siteOf, stepDuration, type WorkStep } from '@/lib/steps';
+import { liveText, siteOf, stepDuration, type WorkStep } from '@/lib/steps';
 
 const ICONS: Record<string, LucideIcon> = {
   search: Globe, read: FileText, docs: FolderOpen, memory: Bookmark, help: HelpCircle, compute: Calculator, verify: BadgeCheck,
@@ -22,7 +22,7 @@ export function Spinner({ size = 14 }: { size?: number }) {
 }
 
 /** Re-renders every second while `on`, for live timers. */
-function useTick(on: boolean) {
+export function useTick(on: boolean) {
   const [, setTick] = useState(0);
   useEffect(() => {
     if (!on) return;
@@ -107,7 +107,7 @@ export function WorkSteps({ steps, working, waiting, startedAt }: { steps: WorkS
           {showThinking && (
             <li className="flex gap-3 pb-1">
               <span className="mt-0.5 flex h-4 w-4 items-center justify-center"><Spinner /></span>
-              <span className="flex-1 italic text-text-muted">Thinking…</span>
+              <span className="flex-1 italic text-text-muted">{liveText('Thinking…', elapsed)}</span>
               <span className="text-xs tabular-nums text-text-muted">{stepDuration(elapsed)}</span>
             </li>
           )}

@@ -87,6 +87,8 @@ class AgentClient {
         'pushMode': pushMode,
         if (message != null && message.trim().isNotEmpty) 'message': message.trim(),
         if (continueRun) 'continue': true,
+        // This app starts the next round by itself when `done` says auto (docs/BIG_JOBS.md).
+        'autoContinue': true,
         if (state != null) 'state': state,
         if (state == null && sessionId != null) 'sessionId': sessionId,
         if (resend) 'resend': true,

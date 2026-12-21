@@ -25,6 +25,7 @@
 //   data: [DONE]
 
 import { SPOKEN_INPUT_RULE } from '../_shared/spoken.ts';
+import { looksSpoken, readingBlock, understand } from '../_shared/understand.ts';
 import { warmAro } from '../_shared/warm.ts';
 import { voiceEnabled } from '../_shared/voice.ts';
 import { aroEndpoints, type AroResolution, canTryNext, resolveAro } from '../_shared/aro.ts';
@@ -755,6 +756,27 @@ export async function handleRequest(req: Request, deps: RouterDeps): Promise<Res
           controller.enqueue(sseFrame({ delta: hit }));
           await logUsage(db, { ...logBase, model: served.model, servedBy: 'aro', latencyMs: Date.now() - started, status: 'cache_hit' }, env, deps.fetchImpl);
           return;
+        }
+
+        // A long spoken message is read once on its own first, so ARO answers what was meant, all of it
+        // (docs/UNDERSTANDING_MESSAGES.md). Not for ARO Discuss, where the text itself is the subject.
+        if (!discussion && looksSpoken(lastUserText)) {
+          controller.enqueue(sseFrame({ status: 'Working out what you mean…' }));
+          const reading = steps.start('think', 'Working out what you mean');
+          const context = messages.filter((m) => m.role === 'user' || m.role === 'assistant').slice(-5, -1)
+            .map((m) => `${m.role === 'user' ? 'User' : 'ARO'}: ${textOf(m.content).slice(0, 700)}`).join('\n');
+          const read = await understand(endpoints, lastUserText, {
+            fetchImpl: deps.fetchImpl, context: context || undefined, timeoutMs: 12_000,
+            onUsage: (t, endpoint, ms) => {
+              logUsage(db, { ...logBase, model: endpoint.model, servedBy: endpoint.servedBy, usage: t.usage, latencyMs: ms }, env, deps.fetchImpl).catch(() => {});
+            },
+          });
+          if (read) {
+            steps.done(reading, { title: `Understood: ${read.meaning}`, items: read.requests.map((title) => ({ title })) });
+            finalMessages = withSystemBlock(finalMessages, readingBlock(read));
+          } else {
+            steps.done(reading, { title: 'Read your message' });
+          }
         }
 
         // ARO Discuss, Verify: the user's own claims are checked against fresh sources before ARO answers, and the

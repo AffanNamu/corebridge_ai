@@ -32,7 +32,8 @@ export interface Plan {
   successCriteria?: string[];
 }
 
-export const MAX_PLAN_STEPS = 12;
+/** Enough for a whole app planned in phases (one step per group of screens). */
+export const MAX_PLAN_STEPS = 24;
 const LEVELS = ['low', 'medium', 'high'];
 const COMPLEXITIES = ['small', 'medium', 'large'];
 const strings = (max: number, len: number) => ({ type: 'array', maxItems: max, items: { type: 'string', minLength: 1, maxLength: len } });
@@ -130,9 +131,11 @@ export const CHANGING_TOOLS = new Set([
   'supabase_apply_sql', 'supabase_update_auth_settings', 'firebase_deploy_rules',
 ]);
 
-/** Whether this call changes the repository (run_in_sandbox stages what its command changed with keep_changes). */
+/** Whether this call changes the repository (run_in_sandbox stages what its command changed with keep_changes; helpers stage the files they were given). */
 export function changesRepo(call: { name: string; args: Record<string, unknown> }): boolean {
   return CHANGING_TOOLS.has(call.name) ||
+    (call.name === 'work_in_parallel' && Array.isArray(call.args.tasks) &&
+      (call.args.tasks as { files?: unknown[] }[]).some((t) => Array.isArray(t?.files) && t.files.length > 0)) ||
     (call.name === 'run_in_sandbox' && (call.args.keep_changes === true || (Array.isArray(call.args.keep_paths) && call.args.keep_paths.length > 0)));
 }
 
@@ -238,9 +241,14 @@ export function planFromArgs(args: Record<string, unknown>): Plan {
   return plan;
 }
 
-/** A large plan or a high-risk step waits for the user's approval before the first change (ECC's "wait for confirm"). */
-export function needsApproval(plan: Plan): boolean {
-  return plan.complexity === 'large' || plan.steps.some((s) => s.risk === 'high' && s.status !== 'done' && s.status !== 'skipped') ||
+/**
+ * A large plan or a high-risk step waits for the user's approval before the first change (ECC's "wait for confirm").
+ * Not when the user already said to go on without stopping, and not for size alone when they asked for a whole app:
+ * the work stays on ARO's own branch, and pull requests, merges and deletions still ask by themselves.
+ */
+export function needsApproval(plan: Plan, wants: { goOn?: boolean; bigJob?: boolean } = {}): boolean {
+  if (wants.goOn) return false;
+  return (plan.complexity === 'large' && !wants.bigJob) || plan.steps.some((s) => s.risk === 'high' && s.status !== 'done' && s.status !== 'skipped') ||
     (plan.risks ?? []).some((r) => r.level === 'high');
 }
 

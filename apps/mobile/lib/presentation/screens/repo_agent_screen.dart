@@ -14,6 +14,7 @@ import '../../core/di/providers.dart';
 import '../../core/network/agent_client.dart';
 import '../../core/providers/selected_model_provider.dart';
 import '../../core/theme/app_theme.dart';
+import '../../core/utils/agent_story.dart';
 import '../../core/utils/cancel_token.dart';
 import '../../domain/entities/agent_session.dart';
 import '../../domain/entities/aro_connection.dart';
@@ -22,6 +23,7 @@ import '../../core/network/tool_servers_client.dart';
 import '../../domain/entities/user_api_keys.dart';
 import '../widgets/composer_attachments.dart';
 import '../widgets/connect_card.dart';
+import '../widgets/live_work.dart';
 import '../widgets/model_picker_chip.dart';
 import '../widgets/repo_picker.dart';
 import '../widgets/environment_card.dart';
@@ -85,7 +87,8 @@ class _RepoAgentScreenState extends ConsumerState<RepoAgentScreen> {
   final List<OutgoingMessage> _queue = [];
   final _attachments = ComposerAttachments();
   DateTime? _runStarted;
-  Timer? _ticker;
+  /// Stop was tapped: no next round, even between two of them.
+  bool _stopAsked = false;
   double? _context;
   String? _workBranch;
   String? _prUrl;
@@ -136,7 +139,6 @@ class _RepoAgentScreenState extends ConsumerState<RepoAgentScreen> {
 
   @override
   void dispose() {
-    _ticker?.cancel();
     _cancelToken?.cancel();
     _input.dispose();
     _attachments.dispose();
@@ -281,11 +283,10 @@ class _RepoAgentScreenState extends ConsumerState<RepoAgentScreen> {
     await _run(continueRun: true, answer: {'id': q.id, 'choice': choice});
   }
 
-  String _elapsed() {
-    final started = _runStarted;
-    if (started == null) return '';
-    final secs = DateTime.now().difference(started).inSeconds;
-    return secs < 60 ? '${secs}s' : '${secs ~/ 60}m ${secs % 60}s';
+  /// Stops the run, also in the moment between two rounds.
+  void _stop() {
+    _stopAsked = true;
+    _cancelToken?.cancel();
   }
 
   /// Sends what is in the box (text, files and pictures), or queues it while ARO works.
@@ -320,11 +321,22 @@ class _RepoAgentScreenState extends ConsumerState<RepoAgentScreen> {
     bool continueRun = false,
     Map<String, dynamic>? confirm,
     Map<String, dynamic>? answer,
+    // The next round of a long job, started by ARO itself: the timer goes on and nothing flashes in between.
+    bool auto = false,
   }) async {
     message ??= outgoing?.text;
     if (_running) return;
     final uid = ref.read(firebaseServiceProvider).currentUserId;
     if (uid == null) return;
+    if (auto) {
+      setState(() {
+        _running = true;
+        _liveStatus = 'Carrying on…';
+      });
+    } else {
+      _stopAsked = false;
+      _runStarted = DateTime.now();
+    }
 
     // The user's message shows at once, before the checks below reach the network; it is taken back if one fails.
     AgentTimelineItem? shown;
@@ -343,6 +355,7 @@ class _RepoAgentScreenState extends ConsumerState<RepoAgentScreen> {
       setState(() {
         if (shown != null) _timeline.remove(shown);
         _running = false;
+        _runStarted = null;
         _liveStatus = null;
         if (_input.text.trim().isEmpty && outgoing != null) _input.text = outgoing.typed;
       });
@@ -399,19 +412,25 @@ class _RepoAgentScreenState extends ConsumerState<RepoAgentScreen> {
     final cancelToken = CancelToken();
     setState(() {
       _running = true;
-      _liveStatus = 'Starting…';
+      _liveStatus = auto ? 'Carrying on…' : 'Starting…';
       _cancelToken = cancelToken;
       _question = null;
-      _runStarted = DateTime.now();
+      _runStarted ??= DateTime.now();
     });
-    _ticker?.cancel();
-    _ticker = Timer.periodic(const Duration(seconds: 1), (_) {
-      if (mounted && _running) setState(() {});
-    });
+    if (_stopAsked) {
+      setState(() {
+        _running = false;
+        _liveStatus = null;
+        _cancelToken = null;
+        _runStarted = null;
+      });
+      return;
+    }
     _scrollToEnd();
 
     final toolIndex = <String, int>{};
     var status = 'idle';
+    var goesOn = false;
     String? stateJson = session.stateJson;
     String? workBranch = session.workBranch;
     var commitCount = session.commitCount;
@@ -476,6 +495,9 @@ class _RepoAgentScreenState extends ConsumerState<RepoAgentScreen> {
                 input: event.data['detail'] as String?,
                 at: at,
               ));
+            case 'task':
+              // One of the tasks ARO works on at the same time.
+              upsertTask(_timeline, taskItem(event.data, at));
             case 'tool_result':
               final index = toolIndex[event.data['id'] as String? ?? ''];
               if (index != null) {
@@ -607,6 +629,7 @@ class _RepoAgentScreenState extends ConsumerState<RepoAgentScreen> {
               }
             case 'done':
               final s = event.data['status'] as String?;
+              goesOn = event.data['auto'] == true;
               status = switch (s) {
                 'paused' => 'paused',
                 'awaiting_confirmation' => 'awaiting_confirmation',
@@ -648,6 +671,12 @@ class _RepoAgentScreenState extends ConsumerState<RepoAgentScreen> {
           at: DateTime.now(),
         ));
       }
+      // A long job goes on by itself with the next round, unless the user stopped it or has something to say first.
+      final next = goesOn && status == 'paused' && stateJson != null && !cancelToken.isCancelled && !_stopAsked;
+      final started = _runStarted;
+      if (!next && started != null && DateTime.now().difference(started).inSeconds >= 5 && status != 'error') {
+        _timeline.add(AgentTimelineItem(kind: 'worked', text: 'Worked for ${workedTime(DateTime.now().difference(started))}', at: DateTime.now()));
+      }
       session = session.copyWith(
         status: status,
         stateJson: stateJson,
@@ -673,14 +702,13 @@ class _RepoAgentScreenState extends ConsumerState<RepoAgentScreen> {
           return <String, dynamic>{};
         });
       }
-      _ticker?.cancel();
       if (mounted) {
         setState(() {
           _session = session;
           _running = false;
           _liveStatus = null;
           _cancelToken = null;
-          _runStarted = null;
+          if (!next) _runStarted = null;
         });
         final open = _openRepo;
         _openRepo = null;
@@ -690,8 +718,10 @@ class _RepoAgentScreenState extends ConsumerState<RepoAgentScreen> {
               carried: carriedConversation(_timeline.where((t) => t.kind != 'status').toList()), carriedFrom: widget.repo.fullName));
         } else if (!cancelToken.isCancelled && _queue.isNotEmpty) {
           // Messages queued while ARO was working go next, in order.
-          final next = _queue.removeAt(0);
-          unawaited(_run(outgoing: next));
+          final queued = _queue.removeAt(0);
+          unawaited(_run(outgoing: queued));
+        } else if (next) {
+          unawaited(_run(continueRun: true, auto: true));
         }
       }
     }
@@ -827,7 +857,7 @@ class _RepoAgentScreenState extends ConsumerState<RepoAgentScreen> {
                       itemCount: rows.length + (_liveStatus != null ? 1 : 0),
                       itemBuilder: (context, index) {
                         if (index == rows.length) {
-                          return _LiveStatus(text: _liveStatus!, elapsed: _elapsed());
+                          return LiveWorkLine(text: _liveStatus!, startedAt: _runStarted);
                         }
                         final row = rows[index];
                         if (row is _ToolRun) {
@@ -843,8 +873,9 @@ class _RepoAgentScreenState extends ConsumerState<RepoAgentScreen> {
                         final item = row as AgentTimelineItem;
                         return _TimelineTile(
                           item: item,
+                          running: _running,
                           // Copy, read aloud and 👍/👎 on ARO's answers, like the chat; not while that answer is still coming.
-                          showActions: item.kind == 'text' && !(_running && index == rows.length - 1),
+                          showActions: item.kind == 'text' && _isAnswer(rows, index),
                           onRate: (r) => _rate(item, r),
                         );
                       },
@@ -967,6 +998,16 @@ class _RepoAgentScreenState extends ConsumerState<RepoAgentScreen> {
     );
   }
 
+  /// ARO's last words before the user's next message are the answer; what it said on the way there is a note.
+  bool _isAnswer(List<Object> rows, int index) {
+    for (var i = index + 1; i < rows.length; i++) {
+      final kind = switch (rows[i]) { AgentTimelineItem(:final kind) => kind, _ => 'tool' };
+      if (kind == 'user') return true;
+      if (kind == 'text') return false;
+    }
+    return !_running;
+  }
+
   /// Timeline rows: consecutive tool steps are grouped into one expandable row.
   List<Object> _rows() {
     final rows = <Object>[];
@@ -1053,7 +1094,7 @@ class _RepoAgentScreenState extends ConsumerState<RepoAgentScreen> {
                   IconButton(
                     icon: Icon(Icons.stop_circle_rounded, color: AppColors.error, size: 30),
                     tooltip: 'Stop',
-                    onPressed: () => _cancelToken?.cancel(),
+                    onPressed: _stop,
                   ),
                 ] else
                   _SendButton(onPressed: () => _sendComposer(queue: false)),
@@ -1094,36 +1135,14 @@ class _RepoAgentScreenState extends ConsumerState<RepoAgentScreen> {
   }
 }
 
-class _LiveStatus extends StatelessWidget {
-  final String text;
-  final String elapsed;
-  const _LiveStatus({required this.text, this.elapsed = ''});
-
-  @override
-  Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 8),
-      child: Row(
-        children: [
-          SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2, color: AppColors.accentText)),
-          const SizedBox(width: 10),
-          Expanded(
-            child: Text(
-              elapsed.isEmpty ? text : '$elapsed · $text',
-              style: TextStyle(color: AppColors.textMuted, fontStyle: FontStyle.italic),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
 class _TimelineTile extends StatelessWidget {
   final AgentTimelineItem item;
   final bool showActions;
   final ValueChanged<int>? onRate;
-  const _TimelineTile({required this.item, this.showActions = false, this.onRate});
+
+  /// The task is running (rows of tasks at the same time show a spinner).
+  final bool running;
+  const _TimelineTile({required this.item, this.showActions = false, this.onRate, this.running = false});
 
   Widget _mini(IconData icon, String tip, VoidCallback onTap, {Color? color}) => Tooltip(
         message: tip,
@@ -1185,6 +1204,8 @@ class _TimelineTile extends StatelessWidget {
     'ask_user': ('Asked', Icons.help_outline_rounded),
     'inspect_environment': ('Checked the environment', Icons.construction_rounded),
     'provision_tool': ('Installed', Icons.download_for_offline_outlined),
+    'work_in_parallel': ('Several tasks at once', Icons.call_split_rounded),
+    'other_repo': ('Read', Icons.folder_copy_outlined),
   };
 
   Future<void> _open(String? url) async {
@@ -1195,6 +1216,17 @@ class _TimelineTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     switch (item.kind) {
+      case 'task':
+        return ParallelTaskRow(item: item, running: running);
+      case 'worked':
+        return Padding(
+          padding: const EdgeInsets.symmetric(vertical: 6),
+          child: Row(children: [
+            Icon(Icons.schedule_rounded, size: 14, color: AppColors.textMuted),
+            const SizedBox(width: 8),
+            Text(item.text, style: TextStyle(color: AppColors.textMuted, fontSize: 12.5)),
+          ]),
+        );
       case 'user':
         return Align(
           alignment: Alignment.centerRight,
@@ -1633,7 +1665,7 @@ class _ToolTile extends StatelessWidget {
   }
 }
 
-/// Several tool steps in a row, folded into one line ("3 steps · Edited lib/main.dart"); open while ARO works on them.
+/// Several tool steps in a row, folded into one line ("Read 4 files, edited 2 files"); open while ARO works on them.
 class _ToolGroup extends StatelessWidget {
   final _ToolRun run;
   final bool expanded;
@@ -1670,7 +1702,7 @@ class _ToolGroup extends StatelessWidget {
                   const SizedBox(width: 8),
                   Expanded(
                     child: Text(
-                      '${run.items.length} steps · $lastLabel ${run.items.last.text}${failed > 0 ? ' · $failed failed' : ''}',
+                      busy ? '${stepsSummary(run.items)} · $lastLabel ${run.items.last.text}' : '${stepsSummary(run.items)}${failed > 0 ? ' · $failed failed' : ''}',
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(color: failed > 0 ? AppColors.error : AppColors.textSecondary, fontSize: 13),

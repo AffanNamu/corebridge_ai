@@ -145,3 +145,29 @@ Deno.test({ name: 'arithmetic shows a "worked out" step', ...pg, fn: async () =>
   assertStringIncludes(compute!.title, 'Worked out 1 exact value');
   assertStringIncludes(compute!.items![0].title, '56088');
 } });
+
+Deno.test({ name: 'a long spoken message is read first: "Understood: …" with each request, given to the model that answers', ...pg, fn: async () => {
+  const spoken = 'Okay so you know my shop, the thing I told you, I mean people come and then they don\'t buy, and also I don\'t even know how to ' +
+    'write to them again, like an email or something, you understand me, and then another thing is the price, my friend say it is too high ' +
+    'but I don\'t know, so maybe you can tell me how to check that one also, and then again the email, it should be short please';
+  const prompts: string[] = [];
+  const fetchImpl = (async (_url: string, init?: RequestInit) => {
+    const body = JSON.parse(String(init?.body ?? '{}'));
+    prompts.push(JSON.stringify(body.messages));
+    if (prompts.length === 1) {
+      const content = '{"meaning":"They want more visitors to buy.","requests":["Write a short email to people who left","Explain how to check the price"]}';
+      return Response.json({ choices: [{ message: { content } }], usage: { prompt_tokens: 10, completion_tokens: 10 } });
+    }
+    return new Response(`data: ${JSON.stringify({ choices: [{ delta: { content: 'Here is the email.' } }] })}\n\ndata: [DONE]\n\n`);
+  }) as typeof fetch;
+  const out = await frames(await chat(new Request('https://x.example/functions/v1/ai-router', {
+    method: 'POST', headers: { authorization: 'Bearer good', 'content-type': 'application/json' },
+    body: JSON.stringify({ provider: 'openai', apiKey: 'k', model: 'gpt-x', stream: true, messages: [{ role: 'user', content: spoken }] }),
+  }), { verify: async () => ({ uid: 'u1', payload: {} }), db: await testDb(), fetchImpl, env: env({}) } as any));
+  const step = finalSteps(out).find((s) => s.kind === 'think');
+  assertEquals([step?.title, step?.state], ['Understood: They want more visitors to buy.', 'done']);
+  assertEquals(step?.items?.map((i) => i.title), ['Write a short email to people who left', 'Explain how to check the price']);
+  assertStringIncludes(prompts[1], 'Explain how to check the price');
+  assertStringIncludes(prompts[1], 'my friend say it is too high');
+  assert(out.some((f) => f.delta === 'Here is the email.'));
+} });

@@ -278,7 +278,7 @@ Deno.test('runs pause at the time budget and can continue', async () => {
     env: (n) => (n === 'AGENT_TIME_BUDGET_MS' ? '1000' : undefined),
     now: () => (clock += 600),
   }));
-  assertEquals(out.at(-1), { type: 'done', status: 'paused' });
+  assertEquals(out.at(-1), { type: 'done', status: 'paused', reason: 'time', auto: true });
   const state = out.find((e) => e.type === 'state').state;
 
   const out2 = await events(await handleRequest(request({ ...base, continue: true, state }), {

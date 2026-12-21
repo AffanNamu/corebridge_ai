@@ -5,7 +5,8 @@
 import { assert, assertEquals, assertStringIncludes } from 'jsr:@std/assert@1';
 import { allSkills, availableOn, catalogueLines, manifestForTool, skillEntry } from '../_shared/registry/index.ts';
 import { runTool, type ToolMeterEvent } from '../_shared/registry/executor.ts';
-import { DOCS_TOOL, READ_SKILL_TOOL, SANDBOX_TOOLS, TOOL_DEFINITIONS, ToolRunner } from '../aro-agent/tools.ts';
+import { PARALLEL_TOOL } from '../aro-agent/helpers.ts';
+import { DOCS_TOOL, OTHER_REPO_TOOL, READ_SKILL_TOOL, SANDBOX_TOOLS, TOOL_DEFINITIONS, ToolRunner } from '../aro-agent/tools.ts';
 import { ASK_TOOL, PLAN_TOOL } from '../aro-agent/plan.ts';
 import { createState } from '../aro-agent/state.ts';
 import { CALC_TOOLS } from '../_shared/calc.ts';
@@ -19,7 +20,7 @@ import { SKILLS } from '../_shared/skills/index.ts';
 import { GitHubSource } from '../_shared/integrations/source/github.ts';
 import { fakeRepo, githubFetch } from './agent_harness.ts';
 
-const CODE_TOOLS = [...TOOL_DEFINITIONS, ...SANDBOX_TOOLS, DOCS_TOOL, READ_SKILL_TOOL, PLAN_TOOL, ASK_TOOL, ...CALC_TOOLS, ...SUPABASE_TOOLS, ...FIREBASE_TOOLS, CONNECT_TOOL, FIND_TOOLS];
+const CODE_TOOLS = [...TOOL_DEFINITIONS, ...SANDBOX_TOOLS, DOCS_TOOL, READ_SKILL_TOOL, PLAN_TOOL, ASK_TOOL, ...CALC_TOOLS, ...SUPABASE_TOOLS, ...FIREBASE_TOOLS, CONNECT_TOOL, FIND_TOOLS, PARALLEL_TOOL, OTHER_REPO_TOOL];
 const STUDIO_TOOLS = [CLOUD_BLENDER_TOOL, CLOUD_ANIMATION_TOOL, CLOUD_BLENDER_RESULT_TOOL, CHECK_CALL_TOOL, CONNECT_TOOL, FIND_TOOLS];
 
 Deno.test('every tool ARO Code and Workspace define has a live entry for its surface', () => {

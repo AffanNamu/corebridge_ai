@@ -24,11 +24,13 @@ const TOOLS: Record<string, ToolRow> = {
   grep: ['Grep', 'Search file contents with a pattern.', 'code', 'read', 'service', CODE],
   find_files: ['Find files', 'Find files by name.', 'code', 'read', 'service', CODE],
   git_history: ['Git history', 'Read recent commits for files.', 'code', 'read', 'service', CODE],
+  other_repo: ['Read another repository', 'Read another repository the user named (read-only).', 'code', 'read', 'service', CODE],
   show_changes: ['Show changes', 'Show the changes made so far.', 'code', 'read', 'none', CODE],
   get_ci_status: ['CI status', 'Read the checks of the pull request.', 'code', 'read', 'service', CODE],
   // Repository: change.
   write_file: ['Write a file', 'Create or replace a file (kept until commit).', 'code', 'write', 'none', CODE],
   edit_file: ['Edit a file', 'Replace exact text in a file.', 'code', 'write', 'none', CODE],
+  work_in_parallel: ['Several tasks at once', 'Helpers do separate parts of the work at the same time.', 'code', 'write', 'none', CODE],
   apply_patch: ['Apply a patch', 'Apply a unified diff.', 'code', 'write', 'none', CODE],
   delete_file: ['Delete a file', 'Delete a file (kept until commit).', 'code', 'write', 'none', CODE],
   discard_changes: ['Discard changes', 'Drop changes not yet committed.', 'code', 'write', 'none', CODE],

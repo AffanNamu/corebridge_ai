@@ -187,11 +187,11 @@ void main() {
         await t.pump(const Duration(milliseconds: 100));
       }
       expect(find.text('Plan · 2/2 done'), findsOneWidget);
-      expect(find.textContaining('4 steps · '), findsOneWidget);
+      expect(find.textContaining('Ran 1 command, updated the plan'), findsOneWidget);
       expect(find.byTooltip('Send'), findsOneWidget);
 
       // Open the steps, then the sandbox step: its output says what was staged and what was left out.
-      await t.tap(find.textContaining('4 steps · '));
+      await t.tap(find.textContaining('Ran 1 command, updated the plan'));
       await t.pump(const Duration(milliseconds: 400));
       await t.tap(find.textContaining('keeping its file changes', findRichText: true).last);
       await t.pumpAndSettle();

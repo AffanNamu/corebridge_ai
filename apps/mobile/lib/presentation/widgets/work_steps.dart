@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/theme/app_theme.dart';
+import '../../core/utils/agent_story.dart';
 import '../../domain/entities/work_step.dart';
 
 /// The icon for a kind of work step.
@@ -95,7 +96,7 @@ class _WorkStepsState extends State<WorkSteps> {
       if (showThinking)
         _Line(
           leading: const _Spinner(),
-          title: 'Thinking…',
+          title: liveText('Thinking…', Duration(milliseconds: elapsed)),
           trailing: stepDuration(elapsed),
           last: true,
           italic: true,

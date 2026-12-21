@@ -17,6 +17,8 @@ export interface WorkspaceState {
   /** Tool servers the user allowed for the rest of this session ("Allow for this session"). */
   trusted: string[];
   checkpoint: number;
+  /** Rounds that followed each other without a word from the user (aro-agent/big_jobs.ts). */
+  autoRounds?: number;
   /** Set while a tool that changes something waits for the user's approval. */
   run?: PendingTools;
   /** Cloud Blender builds still running (collected with cloud_blender_result). */
@@ -71,6 +73,7 @@ export function parseWorkspace(raw: unknown): WorkspaceState | string {
     transcript: s.transcript,
     trusted: Array.isArray(s.trusted) ? s.trusted.filter((t) => typeof t === 'string').map((t) => t.slice(0, 60)).slice(0, MAX_TRUSTED) : [],
     checkpoint: Number.isInteger(s.checkpoint) && s.checkpoint >= 0 ? s.checkpoint : 0,
+    ...(Number.isInteger(s.autoRounds) && (s.autoRounds as number) > 0 ? { autoRounds: s.autoRounds } : {}),
     ...(run ? { run } : {}),
     ...(parseBrowserState(s.browser) ? { browser: parseBrowserState(s.browser) } : {}),
     ...(parseDesktopState(s.desktop) ? { desktop: parseDesktopState(s.desktop) } : {}),

@@ -271,7 +271,7 @@ Deno.test({ name: "agent runs stop at the plan's token allowance and every step 
     fetchImpl: agentFetch(() => toolTurn('list_files', { path: `dir${turn++}` }, { prompt_tokens: 900, completion_tokens: 200 })),
   }));
   assertEquals(turn, 2, '2 × 1,100 tokens: stops before a third call');
-  assertEquals(out.at(-1), { type: 'done', status: 'paused' });
+  assertEquals(out.at(-1), { type: 'done', status: 'paused', reason: 'tokens', auto: false });
   assertStringIncludes(out.find((e) => e.type === 'status' && e.text.includes('token allowance')).text, 'Continue');
   const usage = out.find((e) => e.type === 'usage');
   assertEquals([usage.steps, usage.tokens], [2, 2200]);
@@ -288,7 +288,7 @@ Deno.test({ name: 'agent loop breaker: the same call over and over is stopped', 
   }));
   assertEquals(turn, 3);
   assertEquals(out.filter((e) => e.type === 'tool').length, 2, 'the third identical call is not run');
-  assertEquals(out.at(-1), { type: 'done', status: 'paused' });
+  assertEquals(out.at(-1), { type: 'done', status: 'paused', reason: 'loop', auto: false });
   assert(out.some((e) => e.type === 'status' && e.text.includes('repeating the same step')));
 } });
 
@@ -301,6 +301,27 @@ Deno.test({ name: "agent max steps comes from the plan", ...pg, fn: async () => 
   }));
   assertEquals(turn, 2);
   assert(out.some((e) => e.type === 'status' && e.text.includes('step limit')));
+} });
+
+Deno.test({ name: 'a round out of steps goes on by itself, counted, and the count starts again with the next message', ...pg, fn: async () => {
+  const db = await testDb();
+  await db.rpc('aro_admin_upsert_plan', { p_admin: 'admin', p_plan: { id: 'free', agent_max_steps: 2 } });
+  let turn = 0;
+  const round = async (body: Record<string, unknown>) =>
+    await frames(await agent(post('aro-agent', { ...agentBody, autoContinue: true, ...body }), {
+      verify, db, fetchImpl: agentFetch(() => toolTurn('list_files', { path: `d${turn++}` })),
+    }));
+  const state = (out: any[]) => out.findLast((e) => e.type === 'state').state;
+  const first = await round({});
+  assertEquals(first.at(-1), { type: 'done', status: 'paused', reason: 'steps', auto: true });
+  assert(first.some((e: any) => e.type === 'status' && e.text === 'Carrying on…'));
+  assertEquals(state(first).autoRounds, 0);
+  const second = await round({ message: undefined, continue: true, state: state(first) });
+  assertEquals([second.at(-1).auto, state(second).autoRounds], [true, 1]);
+  const last = await round({ message: undefined, continue: true, state: { ...state(second), autoRounds: 39 } });
+  assertEquals([last.at(-1).auto, state(last).autoRounds], [false, 40], 'the limit: now the user has to say go on');
+  const again = await round({ message: 'go on', state: state(last) });
+  assertEquals([again.at(-1).auto, state(again).autoRounds], [true, 0]);
 } });
 
 Deno.test('a small context window shortens even recent large tool results', () => {

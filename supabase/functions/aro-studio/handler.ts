@@ -69,6 +69,8 @@ import { runTool, type ToolMeterEvent } from '../_shared/registry/executor.ts';
 import { MeterSink } from '../_shared/metering.ts';
 import { FollowThrough, PROGRESS_NOTES_RULE, SilenceCounter, userSaidGoOn, userTexts, withNudge } from '../_shared/progress_notes.ts';
 import { SPOKEN_INPUT_RULE } from '../_shared/spoken.ts';
+import { carriesOn, type PauseReason } from '../aro-agent/big_jobs.ts';
+import { looksSpoken, readingBlock, readingText, understand } from '../_shared/understand.ts';
 import { checkConnection, CONNECT_PROMPT_LINE, CONNECT_TOOL } from '../_shared/integrations/connect_check.ts';
 import { githubAppConfig } from '../_shared/integrations/github_app.ts';
 
@@ -287,7 +289,9 @@ export interface StudioRun {
   maxTokens: number;
   turnTokens?: number;
   transcriptChars?: number;
-  progress: { modelTurns: number; tokens: number };
+  progress: { modelTurns: number; tokens: number; pause?: { reason: PauseReason; auto: boolean } };
+  /** The app starts the next round by itself after a pause marked auto. */
+  autoContinue?: boolean;
   log?: (e: { model: string; servedBy: string; usage?: AssistantTurn['usage']; latencyMs: number; status?: 'error' }) => Promise<unknown>;
   saveImages?: (images: ToolImage[]) => Promise<string[]>;
   checkpoint?: (state: WorkspaceState, status: string) => Promise<unknown>;
@@ -542,36 +546,56 @@ async function runStudioInner(
     await save('running');
   }
 
+  // Rounds that follow each other without a word from the user are counted, so a run can never go on forever.
+  state.autoRounds = input.message || input.confirm ? 0 : (state.autoRounds ?? 0) + 1;
+  let tokens = 0;
   if (input.message) {
     let text = input.message;
+    let reading: Awaited<ReturnType<typeof understand>> = null;
+    if (looksSpoken(text)) {
+      send({ type: 'status', text: 'Working out what you mean…' });
+      reading = await understand(run.endpoints, text, {
+        fetchImpl: run.fetchImpl,
+        context: userTexts(state.transcript).slice(-3).map((t) => t.slice(0, 800)).join('\n---\n') || undefined,
+        onUsage: (t, endpoint, ms) => {
+          if (t.usage) tokens += t.usage.input + t.usage.output;
+          run.log?.({ model: endpoint.model, servedBy: endpoint.servedBy, usage: t.usage, latencyMs: ms })?.catch(() => {});
+        },
+      });
+      if (reading) send({ type: 'text', text: readingText(reading) });
+    }
     if (asksToCompact(text)) {
       const out = compactSession(state.transcript);
       state.transcript = out.transcript;
       if (out.folded) send({ type: 'status', text: `Compacted ${out.folded} earlier messages into this chat's memory.` });
       text = `${text}\n\n${compactedNote(out.folded)}`;
     }
+    if (reading) text = `${text}\n\n${readingBlock(reading)}`;
     state.transcript.push({ role: 'user', text });
   }
   const last = state.transcript[state.transcript.length - 1];
   if (!last || last.role === 'assistant') return 'completed';
 
   let step = 0;
-  let tokens = 0;
+  const pause = (reason: PauseReason, text: string): StudioStatus => {
+    const auto = carriesOn({ reason, rounds: state.autoRounds ?? 0, progressed: step > 0, ci: false, goOn: userSaidGoOn(userTexts(state.transcript)), bigJob: false });
+    run.progress.pause = { reason, auto };
+    send({ type: 'status', text: auto && run.autoContinue ? 'Carrying on…' : text });
+    return 'paused';
+  };
   let lastKey = '';
   let repeats = 0;
   while (true) {
     if (step >= run.maxSteps) {
-      send({ type: 'status', text: 'Paused after many steps. Say "continue" to go on.' });
-      return 'paused';
+      return pause('steps', 'Paused after many steps. Say "continue" to go on.');
     }
     if (tokens >= run.maxTokens) {
-      send({ type: 'status', text: 'Paused: this run used its share of tokens. Say "continue" to go on.' });
-      return 'paused';
+      return pause('tokens', 'Paused: this run used its share of tokens. Say "continue" to go on.');
     }
     if (run.now() > run.deadline - 15_000) {
-      send({ type: 'status', text: 'Paused to stay within the time limit. Say "continue" to go on.' });
-      return 'paused';
+      return pause('time', 'Paused to stay within the time limit. Say "continue" to go on.');
     }
+    send({ type: 'status', text: step === 0 ? 'Thinking…' : 'Thinking about the next step…' });
     const started = run.now();
     let turn: AssistantTurn & { endpoint: Endpoint };
     try {
@@ -747,7 +771,7 @@ export async function handleRequest(req: Request, deps: StudioDeps): Promise<Res
       // A model can think for a minute without a word: keep the connection busy so phone networks don't drop it.
       const stopPings = keepAlive(controller);
       let status: StudioStatus | 'error' = 'completed';
-      const progress = { modelTurns: 0, tokens: 0 };
+      const progress: StudioRun['progress'] = { modelTurns: 0, tokens: 0 };
       if (aroNotice) send({ type: 'status', text: aroNotice });
       if (recovered) send({ type: 'status', text: 'Recovered your progress from the last saved checkpoint.' });
       const meter = new MeterSink();
@@ -784,6 +808,7 @@ export async function handleRequest(req: Request, deps: StudioDeps): Promise<Res
             ? Math.max(20_000, (Math.min(aroContextTokens(env), limits.context_tokens ?? Infinity) - (turnTokens ?? 0) - PROMPT_TOKENS) * 3)
             : undefined,
           progress, log,
+          autoContinue: body.autoContinue === true,
           saveImages: storage ? (images) => saveImages(storage, user.uid, images, now()) : undefined,
           checkpoint: db
             ? (st, s) => db.rpc('aro_agent_checkpoint', {
@@ -806,11 +831,12 @@ export async function handleRequest(req: Request, deps: StudioDeps): Promise<Res
         send({ type: 'usage', traceId, steps: progress.modelTurns, tokens: progress.tokens, resources });
         state.transcript = compactTranscript(state.transcript);
         send({ type: 'state', state });
-        send({ type: 'done', status });
+        // Freed before the app hears "done": it may start the next round at once.
+        if (lease) await db!.rpc('aro_agent_lease_release', { p_lease: lease }).catch(() => {});
+        send({ type: 'done', status, ...(status === 'paused' && progress.pause ? progress.pause : {}) });
         stopPings();
         controller.enqueue(SSE_DONE);
         controller.close();
-        if (lease) await db!.rpc('aro_agent_lease_release', { p_lease: lease }).catch(() => {});
       }
     },
   });

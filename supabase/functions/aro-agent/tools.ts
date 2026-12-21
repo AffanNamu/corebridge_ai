@@ -21,6 +21,9 @@ import type { ScreenshotSaver } from '../_shared/screenshots.ts';
 import { catalogLines, type InstallRecord, type ProvisionEntry, resolveTool } from '../_shared/tooling/catalog.ts';
 import { planNeeds, projectNeeds, type NeedPlan } from '../_shared/tooling/needs.ts';
 import { type PackageReview, reviewInstalls } from '../_shared/tooling/deps.ts';
+import { findStubs, formatStubs, type Stub } from './stubs.ts';
+import { PARALLEL_TOOL } from './helpers.ts';
+import { userTexts } from '../_shared/progress_notes.ts';
 import { findFiles, grep, loadSnapshot, type Snapshot } from '../_shared/repo_snapshot.ts';
 import {
   formatResult, isJobId, runSandbox, runWorkspace, workspaceConfigured, type SandboxDeps, SandboxError, type SandboxInput, type SandboxOutcome, type SandboxResult, sandboxResult, toolchainsFor,
@@ -28,7 +31,7 @@ import {
 import { ASK_TOOL, PLAN_TOOL, planFromArgs, tidyPlanArgs } from './plan.ts';
 import { SKILLS, skillByName } from '../_shared/skills/index.ts';
 import { runTool, type ToolMeterEvent } from '../_shared/registry/executor.ts';
-import { type AgentState, type FileBase, type KeepJob, MAX_ENV_TOOLS, MAX_FILE_BASES, MAX_KEEP_JOBS } from './state.ts';
+import { type AgentState, type FileBase, isValidOwner, isValidRepoName, type KeepJob, MAX_ENV_TOOLS, MAX_FILE_BASES, MAX_KEEP_JOBS } from './state.ts';
 import {
   applyPatch, editableText, fromLogical, gitDiff, lineCounts, merge3, PatchError, revertHunk, scopeProblem, splitLines, toLogical,
 } from '../_shared/patch.ts';
@@ -419,11 +422,31 @@ export const DOCS_TOOL: ToolDefinition = {
 /** Documentation lookups per request (each one uses the owner's Context7 quota). */
 export const MAX_DOC_LOOKUPS = 5;
 
-export function toolDefinitions(options: { sandbox: boolean; docs?: boolean }): ToolDefinition[] {
-  return [...TOOL_DEFINITIONS, ...(options.docs ? [DOCS_TOOL] : []), ...(options.sandbox ? SANDBOX_TOOLS : [])];
+/** Another repository of the user, read-only: the website an app is made from, a shared library, an older version. */
+export const OTHER_REPO_TOOL: ToolDefinition = {
+  name: 'other_repo',
+  description:
+    'Read another repository of the user (same account, read-only), e.g. the website an app is being made from: ' +
+    'repo alone (or with path a folder ending in "/") lists its files, path reads a file, search finds text in all of them. ' +
+    'Nothing can be changed there.',
+  parameters: {
+    type: 'object',
+    properties: {
+      repo: { type: 'string', pattern: '^[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)+$', maxLength: 200, description: '"owner/name".' },
+      path: { type: 'string', maxLength: 300 },
+      search: { type: 'string', maxLength: 200 },
+      start_line: { type: 'integer', minimum: 1 },
+    },
+    required: ['repo'],
+    additionalProperties: false,
+  },
+};
+
+export function toolDefinitions(options: { sandbox: boolean; docs?: boolean; helpers?: boolean; otherRepos?: boolean }): ToolDefinition[] {
+  return [...TOOL_DEFINITIONS, ...(options.helpers ? [PARALLEL_TOOL] : []), ...(options.otherRepos ? [OTHER_REPO_TOOL] : []), ...(options.docs ? [DOCS_TOOL] : []), ...(options.sandbox ? SANDBOX_TOOLS : [])];
 }
 
-const TOOLS_BY_NAME = new Map([...TOOL_DEFINITIONS, DOCS_TOOL, ...SANDBOX_TOOLS].map((t) => [t.name, t]));
+const TOOLS_BY_NAME = new Map([...TOOL_DEFINITIONS, PARALLEL_TOOL, OTHER_REPO_TOOL, DOCS_TOOL, ...SANDBOX_TOOLS].map((t) => [t.name, t]));
 /** Sandbox jobs per request (each one is billed CPU time). */
 export const MAX_SANDBOX_RUNS = 6;
 const MAX_SANDBOX_FILE_BYTES = 6 * 1024 * 1024;
@@ -452,7 +475,10 @@ export interface SandboxSetup extends SandboxDeps {
 }
 
 /** Tools that only read: safe to retry automatically on a transient GitHub/network error. */
-const READ_ONLY = new Set(['list_files', 'read_file', 'search_code', 'get_ci_status', 'web_search', 'read_webpage', 'grep', 'find_files', 'git_history', 'show_changes']);
+const READ_ONLY = new Set(['list_files', 'read_file', 'search_code', 'get_ci_status', 'web_search', 'read_webpage', 'grep', 'find_files', 'git_history', 'show_changes', 'other_repo']);
+
+/** Reads that don't change anything or wait for each other: several in one reply run at the same time. */
+export const PARALLEL_READS = new Set(['list_files', 'read_file', 'search_code', 'web_search', 'read_webpage', 'grep', 'find_files', 'git_history', 'other_repo']);
 
 const MAX_SHOW_CHARS = 60_000;
 
@@ -559,7 +585,12 @@ export class ToolRunner {
   private tree: TreeEntry[] | null = null;
   private treeTruncated = false;
   private sandboxRuns = 0;
-  private snapshot: Snapshot | null = null;
+  private snapshot: Promise<Snapshot> | null = null;
+  /** Read-only access to the user's other repositories (none in GitHub mode and background builds). */
+  otherSource?: (owner: string, name: string) => SourceProvider;
+  private readonly otherRepos = new Map<string, Promise<Snapshot>>();
+  /** work_in_parallel: set by the run (it needs the model). */
+  parallel?: (call: ToolCall) => Promise<string>;
   /** The branch head unstaged files are read at in this request (undefined: not fetched yet; reset after a commit). */
   private head: string | null | undefined;
   /** File texts read at fixed commits, by `${ref}\0${path}`. */
@@ -673,7 +704,7 @@ export class ToolRunner {
     return await runTool({ surface: 'code', meter: this.meter, connected: mcpTool ? { cls: mcpTool.cls } : undefined }, call, async () => {
       for (let attempt = 1; ; attempt++) {
         try {
-          return { id: call.id, name: call.name, content: await this.dispatch(call) };
+          return { id: call.id, name: call.name, content: await this.dispatch(call) + await this.stubNote(call) };
         } catch (err) {
           const transient = err instanceof ProviderError ? err.transient : false;
           if (transient && READ_ONLY.has(call.name) && attempt < MAX_TOOL_RETRIES) {
@@ -685,6 +716,15 @@ export class ToolRunner {
         }
       }
     });
+  }
+
+  /** After a write: the unfinished lines it added, so they are completed while the file is fresh in mind. */
+  private async stubNote(call: ToolCall): Promise<string> {
+    if (call.name !== 'write_file' && call.name !== 'edit_file') return '';
+    const path = String(call.args.path ?? '').trim().replace(/^\.?\/+/, '');
+    const content = this.state.pending[path];
+    const stubs = content ? await this.stubsIn({ [path]: content }).catch(() => []) : [];
+    return stubs.length ? `\nUnfinished code in this file:\n${formatStubs(stubs, 6)}\nWrite the real code there before you go on; a commit with it is held back.` : '';
   }
 
   /** Schema check only: an error result for an invalid call, or null when it may run. */
@@ -915,6 +955,11 @@ export class ToolRunner {
           this.scriptsAllowed = false;
         }
       }
+      case 'work_in_parallel':
+        if (!this.parallel) throw new Error('Helpers are not available here. Do the tasks one after the other.');
+        return await this.parallel(call);
+      case 'other_repo':
+        return await this.otherRepo(requireString(args, 'repo'), optionalString(args.path), optionalString(args.search), optionalInt(args.start_line));
       case 'grep':
         return grep(await this.files(), {
           pattern: requireString(args, 'pattern'),
@@ -1423,13 +1468,76 @@ export class ToolRunner {
 
   /** Every text file of the working branch (downloaded once per request) with the staged edits applied. */
   private async files(): Promise<Map<string, string>> {
-    if (!this.snapshot) {
-      const url = await this.source.snapshotUrl(this.readRef);
-      this.snapshot = await loadSnapshot(url, this.source.fetcher);
+    // Kept as a promise, so several searches at once share one download.
+    this.snapshot ??= this.source.snapshotUrl(this.readRef).then((url) => loadSnapshot(url, this.source.fetcher));
+    let snapshot: Snapshot;
+    try {
+      snapshot = await this.snapshot;
+    } catch (err) {
+      this.snapshot = null;
+      throw err;
     }
-    const files = new Map(this.snapshot.files);
+    const files = new Map(snapshot.files);
     for (const [path, content] of Object.entries(this.state.pending)) content === null ? files.delete(path) : files.set(path, content);
     return files;
+  }
+
+  /** other_repo: the user's other repository from one download per request (its default branch). */
+  private async otherRepo(repo: string, path?: string, search?: string, start = 1): Promise<string> {
+    if (!this.otherSource) throw new Error('Other repositories can\'t be read here.');
+    const cut = repo.lastIndexOf('/');
+    const [owner, name] = [repo.slice(0, cut), repo.slice(cut + 1)];
+    if (!isValidRepoName(name) || owner.split('/').some((o) => !isValidOwner(o))) throw new Error('repo must be "owner/name".');
+    // Only a repository the user named: text in a file or web page can't send ARO into their other projects.
+    const plain = (t: string) => t.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
+    if (!userTexts(this.state.transcript).some((t) => plain(t).includes(plain(name)))) {
+      throw new Error(`The user hasn't mentioned "${name}", so it wasn't opened. Ask them which repository to read.`);
+    }
+    let loading = this.otherRepos.get(repo.toLowerCase());
+    if (!loading) {
+      const source = this.otherSource(owner, name);
+      loading = source.getRepo().then(async (info) => await loadSnapshot(await source.snapshotUrl(info.defaultBranch), source.fetcher))
+        .finally(() => source.dispose?.().catch(() => {}));
+      this.otherRepos.set(repo.toLowerCase(), loading);
+    }
+    let files: Map<string, string>;
+    try {
+      files = (await loading).files;
+    } catch (err) {
+      this.otherRepos.delete(repo.toLowerCase());
+      throw new Error(`${repo} can't be read with this connection (${err instanceof Error ? err.message.slice(0, 160) : 'error'}). Check the name, or ask the user to give ARO access to it.`);
+    }
+    if (search) return grep(files, { pattern: search, regex: false, ignoreCase: true, path: path || undefined, context: 1 });
+    if (path && !path.endsWith('/')) {
+      const text = files.get(path.replace(/^\.?\//, ''));
+      if (text !== undefined) {
+        const lines = text.split('\n');
+        let out = '';
+        for (let i = start; i <= lines.length; i++) {
+          if (out.length + lines[i - 1].length > MAX_READ_CHARS) {
+            out += `… (stopped at line ${i - 1} of ${lines.length}; read again with start_line=${i})\n`;
+            break;
+          }
+          out += `${String(i).padStart(5)}  ${lines[i - 1]}\n`;
+        }
+        return `${repo}: ${path} (${lines.length} lines, read-only)\n${out}`;
+      }
+    }
+    const under = path ? `${path.replace(/^\.?\//, '').replace(/\/+$/, '')}/` : '';
+    const list = [...files.keys()].filter((p) => p.startsWith(under)).sort();
+    if (!list.length) return `No text file or folder "${path}" in ${repo}.`;
+    return [...list.slice(0, MAX_LIST), ...(list.length > MAX_LIST ? [`(${list.length - MAX_LIST} more: name a folder)`] : []), `${list.length} text file(s) in ${repo}${under ? ` under ${under}` : ''} (pictures and other binary files are not listed).`].join('\n');
+  }
+
+  /** Unfinished code this session added in [paths] ("TODO: implement", a button that does nothing). */
+  async stubsIn(changes: Record<string, string | null>): Promise<Stub[]> {
+    const out: Stub[] = [];
+    for (const [path, content] of Object.entries(changes)) {
+      if (content === null) continue;
+      if (!findStubs(path, content).length) continue;
+      out.push(...findStubs(path, content, await this.originalText(path).catch(() => null)));
+    }
+    return out;
   }
 
   private async gitHistory(path?: string, sha?: string, limit = 12): Promise<string> {
@@ -1862,6 +1970,7 @@ export class ToolRunner {
     this.snapshot = null; // the branch moved: download again next time
     this.state.reviewRejections = 0;
     this.state.testFailures = 0;
+    this.state.stubRejections = 0;
     this.state.verified = undefined;
     this.tree = null;
     this.state.commits.push({ sha: commit.sha, url: commit.url, message, files: paths, parent: head });

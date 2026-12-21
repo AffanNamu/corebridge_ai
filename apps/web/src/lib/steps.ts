@@ -72,6 +72,64 @@ export const siteOf = (url: string): string => {
   }
 };
 
+/** "8s", "1m 12s", "1h 4m". */
+export function workedTime(ms: number): string {
+  const s = Math.floor(ms / 1000);
+  if (s < 60) return `${s}s`;
+  return s < 3600 ? `${Math.floor(s / 60)}m ${s % 60}s` : `${Math.floor(s / 3600)}h ${Math.floor((s % 3600) / 60)}m`;
+}
+
+const NEXT = 'Thinking about the next step: ';
+
+/** The live line's words: a long thought says so instead of showing the same word for a minute (app: agent_story.dart). */
+export function liveText(status: string, sinceMs: number): string {
+  if (!status.startsWith('Thinking') || sinceMs < 15_000) return status;
+  const about = status.startsWith(NEXT) ? `: ${status.slice(NEXT.length)}` : '…';
+  return `${sinceMs < 45_000 ? 'Still thinking' : 'This one needs a longer thought'}${about}`;
+}
+
+const GROUPS: [string, string, string, string][] = [
+  ['read', 'read', 'file', 'files'], ['search', 'searched', 'time', 'times'], ['write', 'wrote', 'file', 'files'], ['edit', 'edited', 'file', 'files'],
+  ['delete', 'deleted', 'file', 'files'], ['run', 'ran', 'command', 'commands'], ['web', 'looked online', 'time', 'times'],
+];
+const GROUP_OF: Record<string, string> = {
+  read_file: 'read', other_repo: 'read', grep: 'search', search_code: 'search', find_files: 'search', list_files: 'search', write_file: 'write',
+  edit_file: 'edit', apply_patch: 'edit', delete_file: 'delete', run_in_sandbox: 'run', run_python: 'run', web_search: 'web', read_webpage: 'web', lookup_docs: 'web',
+};
+const WORDS: Record<string, string> = {
+  set_plan: 'updated the plan', show_changes: 'checked the changes', commit_and_push: 'committed', create_pull_request: 'opened a pull request',
+  work_in_parallel: 'worked on several tasks at once', check_in_browser: 'checked it in a browser', git_history: 'looked at the history', get_ci_status: 'checked CI',
+};
+
+/** A group of tool steps in words: "Read 4 files, edited 2 files, ran 1 command". */
+export function stepsSummary(items: { text: string; detail?: string; ok?: boolean }[]): string {
+  const seen = new Map<string, Set<string>>();
+  const words = new Set<string>();
+  let other = 0;
+  items.forEach((t, i) => {
+    const kind = GROUP_OF[t.detail ?? ''];
+    if (!kind) {
+      const w = WORDS[t.detail ?? ''];
+      if (!w) other++; else if (t.ok !== false) words.add(w);
+      return;
+    }
+    const set = seen.get(kind) ?? new Set<string>();
+    set.add(['search', 'run', 'web'].includes(kind) ? String(i) : t.text.replace(/:\d+-\d*$/, ''));
+    seen.set(kind, set);
+  });
+  const parts = GROUPS.flatMap(([kind, verb, one, many]) => {
+    const n = seen.get(kind)?.size ?? 0;
+    if (!n) return [];
+    if (n === 1 && kind === 'search') return ['searched the code'];
+    if (n === 1 && kind === 'web') return [verb];
+    return [`${verb} ${n} ${n === 1 ? one : many}`];
+  });
+  parts.push(...words);
+  if (other) parts.push(`${other} other ${other === 1 ? 'step' : 'steps'}`);
+  const text = parts.join(', ') || `${items.length} steps`;
+  return text[0]!.toUpperCase() + text.slice(1);
+}
+
 /** What an ARO Code tool step did, as the app labels it ("Edited", "Ran", "Searched the web"). */
 export const TOOL_LABELS: Record<string, string> = {
   list_files: 'Listed files', read_file: 'Read', search_code: 'Searched', write_file: 'Wrote', edit_file: 'Edited',
@@ -81,7 +139,7 @@ export const TOOL_LABELS: Record<string, string> = {
   check_in_browser: 'Checked in a browser', read_webpage: 'Read', calculate: 'Calculated', date_math: 'Worked out dates',
   run_in_sandbox: 'Ran', run_python: 'Ran Python', sandbox_result: 'Collected output of', grep: 'Searched for',
   find_files: 'Found files', git_history: 'Checked history', read_skill: 'Read the method', ask_user: 'Asked',
-  inspect_environment: 'Checked the environment', provision_tool: 'Installed',
+  inspect_environment: 'Checked the environment', provision_tool: 'Installed', work_in_parallel: 'Several tasks at once', other_repo: 'Read',
   cloud_blender: 'Built in Cloud Blender', cloud_blender_animation: 'Started a 3D animation', cloud_blender_result: 'Collected the Blender result',
 };
 
@@ -90,6 +148,8 @@ export function toolIconKind(name: string | undefined): string {
   const n = (name ?? '').toLowerCase();
   if (n === 'web_search') return 'search';
   if (n === 'read_webpage') return 'read';
+  if (n === 'work_in_parallel') return 'plan';
+  if (n === 'other_repo') return 'docs';
   if (n === 'set_plan') return 'plan';
   if (n === 'calculate' || n === 'date_math') return 'compute';
   if (n === 'commit_and_push' || n === 'create_pull_request' || n === 'revert_commit') return 'git';

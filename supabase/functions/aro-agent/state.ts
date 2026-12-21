@@ -51,6 +51,14 @@ export interface AgentState {
   keepJobs?: KeepJob[];
   /** Commits held back because the tests failed, since the last successful commit. */
   testFailures?: number;
+  /** Commits held back because of unfinished code ("TODO: implement"), since the last successful commit. */
+  stubRejections?: number;
+  /** The user said to work without stopping or asking (until they say otherwise). */
+  nonStop?: boolean;
+  /** The user asked for a whole app or a conversion of one (big_jobs.ts). */
+  bigJob?: boolean;
+  /** Rounds that followed each other without a word from the user (big_jobs.ts MAX_AUTO_ROUNDS). */
+  autoRounds?: number;
   /** The staged changes whose tests passed (hash), or a test job still running for them. */
   verified?: { hash: string; jobId?: string; passed: boolean };
   /** Tools chosen with provision_tool (catalogue id and version, at most 4): installed in every sandbox job after. */
@@ -267,6 +275,10 @@ export function parseState(raw: unknown): AgentState | string {
     sandboxJobs: Array.isArray(s.sandboxJobs) ? s.sandboxJobs.filter((j) => typeof j === 'string').slice(-20) : [],
     keepJobs: parseKeepJobs(s.keepJobs),
     testFailures: Number.isInteger(s.testFailures) && (s.testFailures as number) >= 0 ? s.testFailures : 0,
+    stubRejections: Number.isInteger(s.stubRejections) && (s.stubRejections as number) >= 0 ? s.stubRejections : 0,
+    ...(s.nonStop === true ? { nonStop: true } : {}),
+    ...(s.bigJob === true ? { bigJob: true } : {}),
+    autoRounds: Number.isInteger(s.autoRounds) && (s.autoRounds as number) >= 0 ? s.autoRounds : 0,
     verified: s.verified && typeof s.verified.hash === 'string'
       ? { hash: s.verified.hash, passed: s.verified.passed === true, ...(typeof s.verified.jobId === 'string' ? { jobId: s.verified.jobId } : {}) }
       : undefined,

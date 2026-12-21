@@ -98,7 +98,7 @@ Deno.test('a good plan with small mistakes in its form is accepted; one without 
   assertEquals(plan.steps.map((s) => s.status), ['pending', 'in_progress', 'done']);
   assertEquals([plan.complexity, plan.steps[1].risk, plan.requirements, plan.risks?.length], ['large', 'high', ['Works offline'], 1]);
   assertEquals(validate(schema, tidyPlanArgs({ goal: 'x', steps: '["One", "Two"]' })), []);
-  for (const bad of [{}, { goal: 'x' }, { goal: 'x', steps: [] }, { goal: 'x', steps: [{ status: 'done' }] }, { goal: 'x', steps: Array(13).fill('s') }, { goal: 'x', steps: [{ title: 'a', status: 'banana' }] }]) {
+  for (const bad of [{}, { goal: 'x' }, { goal: 'x', steps: [] }, { goal: 'x', steps: [{ status: 'done' }] }, { goal: 'x', steps: Array(25).fill('s') }, { goal: 'x', steps: [{ title: 'a', status: 'banana' }] }]) {
     assert(validate(schema, tidyPlanArgs(bad)).length > 0, JSON.stringify(bad));
   }
 });

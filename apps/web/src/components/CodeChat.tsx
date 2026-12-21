@@ -1,6 +1,6 @@
 'use client';
 
-import { AlertCircle, CheckCircle2, CircleDashed, FileText, GitCommitHorizontal, GitPullRequest, ListChecks, MessageCircleQuestion, Paperclip, SendHorizontal, Sparkles, Square, X, XCircle } from 'lucide-react';
+import { AlertCircle, CheckCircle2, ChevronDown, ChevronRight, Clock, FileText, GitCommitHorizontal, GitPullRequest, ListChecks, MessageCircleQuestion, Paperclip, SendHorizontal, Sparkles, Square, X, XCircle } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useAuth } from '@/lib/auth';
 import { type AgentEvent, changeRequestWord, connectionFor, DROPPED_CONNECTION_MESSAGE, eventText, isDroppedConnection, getAutoPackages, loadSession, platformOf, type Repo, runCode, saveSession, type Session, setAutoPackages, type Step } from '@/lib/code';
@@ -9,8 +9,8 @@ import { AnswerActions } from './AnswerActions';
 import { MicButton, type MicHandle } from './MicButton';
 import { warmAro } from '@/lib/api';
 import { Markdown } from './Markdown';
-import { Spinner, stepIcon } from './WorkSteps';
-import { TOOL_LABELS, toolIconKind } from '@/lib/steps';
+import { Spinner, stepIcon, useTick } from './WorkSteps';
+import { liveText, stepsSummary, TOOL_LABELS, toolIconKind, workedTime } from '@/lib/steps';
 import { RepoPicker } from './RepoPicker';
 import { ConnectCard, connectStep } from './ConnectCard';
 import { EnvironmentStep, environmentStep } from './EnvironmentStep';
@@ -80,6 +80,10 @@ export function CodeChat({ sessionId, repo, onRepoChange, onSaved, opened, onOpe
   /** The connect form a Connect card opened: 'source' (GitHub, GitLab, Bitbucket) or 'services' (Supabase, Firebase). */
   const [form, setForm] = useState<'source' | 'services' | null>(null);
   const [live, setLive] = useState<string | null>(null);
+  // A long job goes on by itself: the next round starts when the last one is saved. The timer runs over all of them.
+  const [goOn, setGoOn] = useState(false);
+  const startedAt = useRef<number | null>(null);
+  const stopAsked = useRef(false);
   const [approval, setApproval] = useState<Approval | null>(null);
   const [question, setQuestion] = useState<Question | null>(null);
   const [plan, setPlan] = useState<Plan | null>(null);
@@ -127,6 +131,8 @@ export function CodeChat({ sessionId, repo, onRepoChange, onSaved, opened, onOpe
     lead?: Step;
     /** What the user typed (their bubble) and what was attached, when the message carries files or pictures. */
     typed?: string; summary?: string; images?: { mimeType: string; data: string }[];
+    /** The next round of a long job, started by ARO itself. */
+    auto?: boolean;
   }) => {
     if (!user || running) return;
     setError(null);
@@ -138,7 +144,10 @@ export function CodeChat({ sessionId, repo, onRepoChange, onSaved, opened, onOpe
     if (opts.message) push({ kind: 'user', text: opts.typed || opts.summary || opts.message, ...(opts.summary ? { detail: opts.summary } : {}), ok: true, at: now });
     if (opts.note) push({ kind: 'user', text: opts.note, ok: true, at: now });
     setRunning(true);
-    setLive('Starting…');
+    setGoOn(false);
+    if (!opts.auto || startedAt.current === null) startedAt.current = now;
+    if (!opts.auto) stopAsked.current = false;
+    setLive(opts.auto ? 'Carrying on…' : 'Starting…');
     let github: string | undefined;
     if (activeRepo) {
       const gh = await connectionFor(user.uid, activeRepo).catch(() => null);
@@ -164,6 +173,7 @@ export function CodeChat({ sessionId, repo, onRepoChange, onSaved, opened, onOpe
     let openEvent = null as OpenRepoEvent | null; // set in handle()
     const tools = new Map<string, number>();
     let status = 'idle';
+    let goesOn = false;
     let stateJson = s.stateJson;
     let gotState = false;
     const resend = resendOnContinue.current && !!opts.continueRun && !opts.message && !opts.confirm && !opts.answer && !!resendWith.current;
@@ -196,6 +206,9 @@ export function CodeChat({ sessionId, repo, onRepoChange, onSaved, opened, onOpe
         status = 'error';
         push({ kind: 'error', text: "ARO didn't answer this time, and nothing was changed. Send it again, or try later.", ok: false, at: Date.now() });
       }
+      const next = goesOn && status === 'paused' && !!stateJson && !ctl.signal.aborted && !stopAsked.current;
+      const took = Date.now() - (startedAt.current ?? Date.now());
+      if (!next && status !== 'error' && took >= 5000) push({ kind: 'worked', text: `Worked for ${workedTime(took)}`, ok: true, at: Date.now() });
       s = { ...s, status, stateJson, timeline, updatedAt: Date.now() };
       // A new chat that only asked to open another repository isn't kept: the work goes on in that one.
       const openOnly = !!openEvent && !gotState && !session?.id;
@@ -208,7 +221,9 @@ export function CodeChat({ sessionId, repo, onRepoChange, onSaved, opened, onOpe
       }
       setSession(s);
       setRunning(false);
-      setLive(null);
+      setGoOn(next);
+      setLive(next ? 'Carrying on…' : null);
+      if (!next) startedAt.current = null;
       abort.current = null;
       if (openEvent) {
         const repos = eventRepos(openEvent);
@@ -238,6 +253,15 @@ export function CodeChat({ sessionId, repo, onRepoChange, onSaved, opened, onOpe
           tools.set(String(e.id ?? ''), timeline.length);
           push({ kind: 'tool', text: String(e.input ?? toolName(e.name)), detail: String(e.name ?? ''), ok: true, at });
           break;
+        case 'task': {
+          // One of the tasks ARO works on at the same time: one row, updated in place.
+          const step: Step = { kind: 'task', text: String(e.title ?? 'Task'), detail: String(e.id ?? ''), input: typeof e.text === 'string' ? e.text : undefined, ok: e.state !== 'error', at,
+            ...(e.state === 'running' ? {} : { output: workedTime(Number(e.ms) || 0) }) };
+          const i = timeline.findLastIndex((t) => t.kind === 'task' && t.detail === step.detail);
+          if (i < 0) push(step);
+          else { timeline[i] = step; setSteps([...timeline]); }
+          break;
+        }
         case 'tool_result': {
           const i = tools.get(String(e.id ?? ''));
           if (i !== undefined && timeline[i]) {
@@ -298,12 +322,20 @@ export function CodeChat({ sessionId, repo, onRepoChange, onSaved, opened, onOpe
         }
         case 'done': {
           const d = String(e.status ?? '');
+          goesOn = e.auto === true;
           status = ['paused', 'awaiting_confirmation', 'awaiting_input'].includes(d) ? d : d === 'error' || d === 'failed' ? 'error' : 'idle';
           break;
         }
       }
     }
   }, [user, running, activeRepo, session, steps, onSaved, onOpenRepo]);
+
+  useEffect(() => {
+    if (goOn && !running && session) void run({ continueRun: true, auto: true });
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [goOn, running, session]);
+  const busy = running || goOn;
+  const stop = () => { stopAsked.current = true; setGoOn(false); abort.current?.abort(); if (!running) setLive(null); };
 
   // Opened from another chat: take the handed-off request once, then (with its repository active) start its task.
   useEffect(() => {
@@ -343,7 +375,7 @@ export function CodeChat({ sessionId, repo, onRepoChange, onSaved, opened, onOpe
   };
 
   const send = () => {
-    if (running || (!draft.trim() && !files.length && !images.length)) return;
+    if (busy || (!draft.trim() && !files.length && !images.length)) return;
     mic.current?.stop();
     if (images.length && !activeRepo) { setError('Pictures work in a repository task for now. Pick a repository at the top, or describe the picture.'); return; }
     const out = composeOutgoing(draft, files, images);
@@ -409,10 +441,12 @@ export function CodeChat({ sessionId, repo, onRepoChange, onSaved, opened, onOpe
               {activeRepo && !session && <div className="mx-auto mt-6 max-w-xl"><BackgroundBuilds repo={activeRepo} /></div>}
             </div>
           )}
-          {steps.map((t, i) => t.kind === 'connect'
-            ? <ConnectCard key={i} step={t} onOpenForm={(p) => setForm(p === 'supabase' || p === 'firebase' ? 'services' : 'source')} />
-            : <StepView key={i} step={t} running={running} actions={t.kind === 'text' && !(running && i === steps.length - 1)} onRate={(r) => rate(i, r)} />)}
-          {running && live && <p className="flex items-center gap-2 text-sm text-text-muted"><CircleDashed size={14} aria-hidden className="animate-spin" />{live}</p>}
+          {rowsOf(steps).map((row) => Array.isArray(row.items)
+            ? <ToolGroup key={row.at} items={row.items} running={busy} last={row.at + row.items.length === steps.length} />
+            : row.items.kind === 'connect'
+            ? <ConnectCard key={row.at} step={row.items} onOpenForm={(p) => setForm(p === 'supabase' || p === 'firebase' ? 'services' : 'source')} />
+            : <StepView key={row.at} step={row.items} running={busy} actions={row.items.kind === 'text' && isAnswer(steps, row.at, busy)} onRate={(r) => rate(row.at, r)} />)}
+          {busy && live && <LiveLine text={live} startedAt={startedAt.current} />}
           {approval && !running && (
             <div className="rounded-card border border-accent/50 bg-accent/10 p-4">
               <div className="font-semibold">ARO is waiting for your approval</div>
@@ -463,7 +497,7 @@ export function CodeChat({ sessionId, repo, onRepoChange, onSaved, opened, onOpe
               </div>
             </div>
           )}
-          {!running && !approval && !question && session && ['paused', 'awaiting_confirmation'].includes(session.status) && (
+          {!busy && !approval && !question && session && ['paused', 'awaiting_confirmation'].includes(session.status) && (
             <button className="btn-ghost" onClick={() => run({ continueRun: true })}>Continue where ARO stopped</button>
           )}
           {error && <p className="text-sm text-error">{error}</p>}
@@ -512,13 +546,65 @@ export function CodeChat({ sessionId, repo, onRepoChange, onSaved, opened, onOpe
             onChange={(e) => { if (!draft && e.target.value) warmAro(); setDraft(e.target.value); }}
             onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); } }} />
           <MicButton ref={mic} value={draft} onChange={setDraft} />
-          {running
-            ? <button type="button" className="btn-ghost h-11 w-11 p-0" aria-label="Stop" onClick={() => abort.current?.abort()}><Square size={16} aria-hidden className="mx-auto" /></button>
+          {busy
+            ? <button type="button" className="btn-ghost h-11 w-11 p-0" aria-label="Stop" onClick={stop}><Square size={16} aria-hidden className="mx-auto" /></button>
             : <button className="btn-primary h-11 w-11 p-0" disabled={!draft.trim() && !files.length && !images.length} aria-label="Send"><SendHorizontal size={18} aria-hidden className="mx-auto" /></button>}
           </div>
         </div>
       </form>
     </div>
+  );
+}
+
+/** ARO's last words before the user's next message are the answer; what it said on the way there is a note. */
+function isAnswer(steps: Step[], at: number, busy: boolean): boolean {
+  const next = steps.slice(at + 1).find((t) => t.kind === 'user' || t.kind === 'text');
+  return next ? next.kind === 'user' : !busy;
+}
+
+/** Tool steps in a row become one group; everything else is a row of its own. `at` is the step's place in the task. */
+function rowsOf(steps: Step[]): { at: number; items: Step | Step[] }[] {
+  const rows: { at: number; items: Step | Step[] }[] = [];
+  steps.forEach((t, at) => {
+    const last = rows[rows.length - 1];
+    if (t.kind === 'tool' && last && Array.isArray(last.items)) last.items.push(t);
+    else rows.push({ at, items: t.kind === 'tool' ? [t] : t });
+  });
+  return rows;
+}
+
+/** Several tool steps, folded into one line ("Read 4 files, edited 2 files"); open while ARO works on them. */
+function ToolGroup({ items, running, last }: { items: Step[]; running: boolean; last: boolean }) {
+  const [open, setOpen] = useState<boolean | null>(null);
+  if (items.length === 1) return <StepView step={items[0]!} running={running} />;
+  const shown = open ?? (running && last);
+  const failed = items.filter((t) => !t.ok).length;
+  const pending = running && items.some((t) => t.output === undefined);
+  return (
+    <div className="ml-8 rounded-xl border border-border text-sm">
+      <button type="button" className="flex w-full items-center gap-2 px-3 py-2 text-left text-text-secondary" aria-expanded={shown} onClick={() => setOpen(!shown)}>
+        {pending ? <Spinner /> : <CheckCircle2 size={14} aria-hidden className="shrink-0 text-text-muted" />}
+        <span className="min-w-0 flex-1 truncate">{stepsSummary(items)}{failed > 0 && <span className="text-error"> · {failed} failed</span>}</span>
+        {shown ? <ChevronDown size={14} aria-hidden /> : <ChevronRight size={14} aria-hidden />}
+      </button>
+      {shown && <div className="-ml-5 space-y-1.5 pb-2 pr-3">{items.map((t, i) => <StepView key={i} step={t} running={running} />)}</div>}
+    </div>
+  );
+}
+
+/** What ARO is doing now, with the time since the user's message ("1m 12s · Reading lib/main.dart"). */
+function LiveLine({ text, startedAt }: { text: string; startedAt: number | null }) {
+  useTick(true);
+  const since = useRef({ text, at: Date.now() });
+  if (since.current.text !== text) since.current = { text, at: Date.now() };
+  return (
+    <p role="status" className="flex items-center gap-2 text-sm text-text-secondary">
+      <Spinner />
+      <span className="min-w-0 truncate">
+        {startedAt !== null && <span className="font-semibold tabular-nums text-accent-text">{workedTime(Date.now() - startedAt)} · </span>}
+        {liveText(text, Date.now() - since.current.at)}
+      </span>
+    </p>
   );
 }
 
@@ -559,6 +645,21 @@ function StepView({ step: t, running, actions = false, onRate }: { step: Step; r
         </details>
       );
     }
+    case 'task': {
+      const pending = running && t.output === undefined;
+      return (
+        <div className="ml-8 flex items-start gap-2.5 rounded-xl border border-border bg-surface px-3 py-2 text-sm">
+          <span className="mt-0.5">{pending ? <Spinner /> : t.ok && t.output !== undefined ? <CheckCircle2 size={15} aria-hidden className="text-success" /> : <AlertCircle size={15} aria-hidden className="text-error" />}</span>
+          <span className="min-w-0 flex-1">
+            <span className="block font-semibold">{t.text}</span>
+            {t.input && <span className="block truncate text-xs text-text-muted">{t.input}</span>}
+          </span>
+          {t.output && <span className="shrink-0 text-xs text-text-muted">{t.output}</span>}
+        </div>
+      );
+    }
+    case 'worked':
+      return <p className="ml-8 flex items-center gap-2 text-xs text-text-muted"><Clock size={13} aria-hidden />{t.text}</p>;
     case 'commit':
     case 'pr':
       return (

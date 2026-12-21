@@ -16,6 +16,7 @@ export type StepKind =
   | 'review' // second check of code in the answer
   | 'continue' // a long answer continued past the length cap
   | 'plan' // made a plan of background jobs
+  | 'think' // worked out what a long spoken message means
   | 'tools' // read from the user's connected tools
   | 'connect'; // a service the user named isn't connected
 

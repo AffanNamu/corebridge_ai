@@ -220,4 +220,6 @@ Things that used to end a run, or mislead the user, for no good reason (`tests/k
   not run", not "Tests failed". The commit goes on with that note, unless it changes a package file: then it is held back.
 - **pnpm and yarn.** `corepack enable` crashed because its install folder did not exist; it is now created first.
 - **Pull requests.** With nothing committed, the call is refused straight away instead of asking for approval first.
+- **Long jobs.** A round that reaches its step or time limit starts the next one by itself, unfinished code is sent back
+  before a commit, and a reply doesn't end the run while plan steps are open: [BIG_JOBS.md](BIG_JOBS.md).
 - **Plans.** `set_plan` accepts small mistakes in form ("completed", a step as plain text, text that is too long).

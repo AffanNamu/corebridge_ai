@@ -344,6 +344,8 @@ export async function* runCode(opts: {
     provider: 'aro', model: 'aro-1.5', apiKey: '',
     ...(opts.message?.trim() ? { message: opts.message.trim() } : {}),
     ...(opts.continueRun ? { continue: true } : {}),
+    // This page starts the next round by itself when `done` says auto (docs/BIG_JOBS.md).
+    autoContinue: true,
     ...(opts.state ? { state: opts.state } : {}),
     ...(opts.confirm ? { confirm: opts.confirm } : {}),
     ...(opts.answer ? { answer: opts.answer } : {}),

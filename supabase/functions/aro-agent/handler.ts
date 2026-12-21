@@ -13,6 +13,7 @@
 //     continue?: boolean,                // resume a paused run
 //     carryOn?: boolean,                 // message only says "carry on with the plan" (background builds): plan stays valid
 //     autoPackages?: boolean,            // the user's setting: new packages with no warning signs install without asking
+//     autoContinue?: boolean,            // this app starts the next round by itself (see `done` below)
 //     state?: AgentState                 // returned by the previous response
 //   }
 //
@@ -21,9 +22,12 @@
 //   | confirm {id, tool, summary, details}  (approve with { continue: true, state, confirm: { id, approve } })
 //   | plan {plan: {goal, steps[{title, status}]}} | review {verdict, issues[{severity, file?, problem}]}
 //   | question {id, question, options[{label, description?}], recommended?}  (answer with { continue: true, state, answer: { id, choice } })
+//   | task {id, title, state: running|done|error, text?, ms?}  (a helper working at the same time as others)
 //   | context {used, limit}  (transcript size vs. what the model can hold, in characters)
 //   then `state` (save it and send it back next time), then `done` with status
 //   completed | paused | awaiting_confirmation | awaiting_input | failed | error.
+//   A paused run says why (`reason`: steps | time | tokens | loop) and `auto: true` when the app should start the next
+//   round by itself with { continue: true, state } instead of showing Continue (big_jobs.ts).
 //
 // Cost guardrails: per-plan rate limit and (for ARO) daily GPU budget before
 // the run; per-run caps on model calls (agent_max_steps) and tokens
@@ -60,6 +64,13 @@ import {
 import { type Endpoint, isProviderId, PROVIDER_LIST_TEXT, ProviderError } from '../_shared/llm/types.ts';
 import { CODE_REVIEW_CHECKLIST, formatIssues, type Review, REVIEW_RULES, runReview } from '../_shared/review.ts';
 import { type SandboxDeps, sandboxConfigured } from '../_shared/sandbox.ts';
+import { activity, thinking } from './activity.ts';
+import {
+  ASK_BACK_NOTE, BIG_JOB_RULES, carriesOn, NON_STOP_RULES, type PauseReason, PlanFinish, staysBig,
+} from './big_jobs.ts';
+import { helperTasks, MIN_HELPER_MS, runHelpers } from './helpers.ts';
+import { formatStubs, MAX_STUB_ROUNDS } from './stubs.ts';
+import { looksSpoken, readingBlock, readingText, understand } from '../_shared/understand.ts';
 import { APPROVE, approvalQuestion, changesRepo, planFromArgs, fallbackPlan, formatPlan, MAX_PLAN_REFUSALS, needsApproval, planScope } from './plan.ts';
 import { screenshotSaver, type ScreenshotSaver } from '../_shared/screenshots.ts';
 import { ScreenshotGuard } from './preview.ts';
@@ -87,8 +98,8 @@ import {
   parseCi,
   type PushMode,
 } from './state.ts';
-import { changesPackages, ciDecision, type InstallSaver, PACKAGE_CHECKED_TOOLS, type SandboxRun, SETUP_FAILED_EXIT, toolDefinitions, ToolRunner } from './tools.ts';
-import { PROGRESS_NOTES_RULE, FollowThrough, isAroNote, SilenceCounter, userSaidGoOn, userTexts, withNudge } from '../_shared/progress_notes.ts';
+import { changesPackages, ciDecision, type InstallSaver, PACKAGE_CHECKED_TOOLS, PARALLEL_READS, type SandboxRun, SETUP_FAILED_EXIT, toolDefinitions, ToolRunner } from './tools.ts';
+import { PROGRESS_NOTES_RULE, FollowThrough, isAroNote, nonStopSays, SilenceCounter, userSaidGoOn, userTexts, withNudge } from '../_shared/progress_notes.ts';
 import { SPOKEN_INPUT_CODE_RULE, SPOKEN_INPUT_RULE } from '../_shared/spoken.ts';
 import { keyForRequest } from '../_shared/provider_keys.ts';
 import { MeterSink } from '../_shared/metering.ts';
@@ -161,6 +172,8 @@ const DEFAULT_ARO_TURN_TOKENS = 4_096;
 export const MAX_REVIEW_ROUNDS = 2;
 const MAX_REVIEW_DIFF_CHARS = 40_000;
 const LESSONS_PER_RUN = 8;
+/** Read-only calls of one reply that run at the same time. */
+const MAX_PARALLEL_READS = 6;
 /** Commits held back for failing tests in a row before the agent may commit anyway (with the failures noted). */
 export const MAX_TEST_ROUNDS = 2;
 const TEST_TIMEOUT_SECONDS = 240;
@@ -255,6 +268,8 @@ export function systemPrompt(
       ? ['What this connection can and can\'t do (never say you did something it can\'t do; when an action that wasn\'t known in ' +
         'advance is refused, tell the user why and what would fix it):', ...limits.map((l) => `- ${l}`)]
       : []),
+    ...(state.bigJob ? [BIG_JOB_RULES] : []),
+    ...(state.nonStop && !state.ci ? [NON_STOP_RULES] : []),
     'If the request is unclear or a decision is genuinely the user\'s (scope, a trade-off, which behaviour they want), call ask_user ' +
     'with 2–4 options, your recommendation first — do not guess, and do not ask about things you can find out from the code.',
     ...(state.plan
@@ -399,6 +414,7 @@ export async function handleRequest(req: Request, deps: AgentDeps): Promise<Resp
   const storage = deps.storage === undefined ? storageFromEnv(env, deps.fetchImpl) : deps.storage;
   const stash = storageStash(storage, user.uid);
   let source: SourceProvider;
+  let openOther: ((owner: string, name: string) => SourceProvider) | undefined;
   if (deps.makeSource) {
     source = deps.makeSource(owner, name, stash);
   } else if (connectionId) {
@@ -414,12 +430,18 @@ export async function handleRequest(req: Request, deps: AgentDeps): Promise<Resp
     if (conn.status === 'needs_reauth') return errorResponse(`${providerInfo(conn.provider)?.label ?? conn.provider} refused the saved key. Connect again: Settings → Connections.`, 401);
     try {
       source = sourceFor(conn, owner, name, deps.fetchImpl ?? fetch, { stash });
+      const opened = conn;
+      openOther = (o, n) => sourceFor(opened, o, n, deps.fetchImpl ?? fetch, { stash });
     } catch (err) {
       return errorResponse(err instanceof Error ? err.message : 'Unsupported connection', 501);
     }
   } else {
     source = GitHubSource.fromToken(githubToken, owner, name, deps.fetchImpl ?? fetch);
+    openOther = (o, n) => GitHubSource.fromToken(githubToken, o, n, deps.fetchImpl ?? fetch);
   }
+  // other_repo: the user's other repositories with the same connection, live sessions only (never GitHub mode or builds).
+  let otherSource: ((owner: string, name: string) => SourceProvider) | undefined;
+  if (!deps.wrapSource && !deps.makeSource && !body.ci) otherSource = openOther;
   if (deps.wrapSource) source = deps.wrapSource(source);
   const platform = providerInfo(source.provider)?.label ?? source.provider;
   let capabilities: CapabilityReport | undefined;
@@ -588,7 +610,7 @@ export async function handleRequest(req: Request, deps: AgentDeps): Promise<Resp
       // A model can think for a minute without a word: keep the connection busy so phone networks don't drop it.
       const stopPings = keepAlive(controller);
       let status: RunStatus | 'error' = 'completed';
-      const progress = { modelTurns: 0, tokens: 0 };
+      const progress: RunProgress = { modelTurns: 0, tokens: 0 };
       if (recovered) send({ type: 'status', text: 'Recovered your progress from the last saved checkpoint.' });
       if (aroNotice) send({ type: 'status', text: aroNotice });
       if (startNotice) send({ type: 'status', text: startNotice });
@@ -628,6 +650,8 @@ export async function handleRequest(req: Request, deps: AgentDeps): Promise<Resp
           saveScreenshots: storage ? screenshotSaver(storage, user.uid) : undefined,
           saveInstalls: db ? installSaver(db, user.uid, () => agentState.sessionId) : undefined,
           autoPackages: body.autoPackages === true,
+          autoContinue: body.autoContinue === true,
+          otherSource,
           registryFetch: deps.registryFetch ?? deps.fetchImpl,
           fetchImpl: deps.fetchImpl, deadline: now() + budgetMs, now, progress, caps, log,
           web: { env, fetchImpl: deps.fetchImpl },
@@ -667,11 +691,12 @@ export async function handleRequest(req: Request, deps: AgentDeps): Promise<Resp
         dropImages(agentState.transcript); // pictures are never stored or sent back
         agentState.transcript = compactTranscript(agentState.transcript, caps.transcriptChars);
         send({ type: 'state', state: agentState });
-        send({ type: 'done', status });
+        // Freed before the app hears "done": it may start the next round at once.
+        if (lease) await db!.rpc('aro_agent_lease_release', { p_lease: lease }).catch(() => {});
+        send({ type: 'done', status, ...(status === 'paused' && progress.pause ? progress.pause : {}) });
         stopPings();
         controller.enqueue(SSE_DONE);
         controller.close();
-        if (lease) await db!.rpc('aro_agent_lease_release', { p_lease: lease }).catch(() => {});
         await source.dispose?.().catch(() => {});
       }
     },
@@ -690,13 +715,20 @@ export interface RunCaps {
   transcriptChars?: number;
 }
 
+interface RunProgress {
+  modelTurns: number;
+  tokens: number;
+  /** Why the run paused, and whether the app should go on by itself. */
+  pause?: { reason: PauseReason; auto: boolean };
+}
+
 interface RunOptions {
   fetchImpl?: typeof fetch;
   /** Receives one event per tool call that ran (stage 4 metering). */
   meter?: (event: ToolMeterEvent) => void;
   deadline: number;
   now: () => number;
-  progress?: { modelTurns: number; tokens: number };
+  progress?: RunProgress;
   caps?: RunCaps;
   web?: WebDeps;
   /** The user's reply to a pending confirmation. */
@@ -726,6 +758,10 @@ interface RunOptions {
   saveInstalls?: InstallSaver;
   /** The user's setting: new packages with no warning signs install without asking (off by default). */
   autoPackages?: boolean;
+  /** The app starts the next round by itself after a pause marked auto. */
+  autoContinue?: boolean;
+  /** other_repo: the user's other repositories, read-only (live sessions only). */
+  otherSource?: (owner: string, name: string) => SourceProvider;
   /** Registry lookups for package checks (tests pass a fake registry). */
   registryFetch?: typeof fetch;
   /** Lessons from earlier runs on this repository (episodic log), shown in the system prompt. */
@@ -793,10 +829,11 @@ export async function runAgent(
   runner.saveInstalls = options.saveInstalls;
   runner.autoPackages = options.autoPackages === true && !state.ci;
   runner.registryFetch = options.registryFetch;
+  if (!state.ci) runner.otherSource = options.otherSource;
   // Found tools stay offered: the ones already used in this session, and those find_tools returns.
   options.mcp?.activateUsed(state.transcript);
   const tools = () => [
-    ...toolsAllowed(toolDefinitions({ sandbox: runner.sandboxEnabled, docs: runner.docsEnabled }), options.capabilities),
+    ...toolsAllowed(toolDefinitions({ sandbox: runner.sandboxEnabled, docs: runner.docsEnabled, helpers: true, otherRepos: !!runner.otherSource }), options.capabilities),
     ...(options.mcp?.definitions() ?? []),
     ...(state.ci ? [] : options.services?.definitions() ?? []),
     ...(runner.accounts ? [CONNECT_TOOL] : []),
@@ -809,18 +846,38 @@ export async function runAgent(
   };
   const record = (kind: EpisodeKind, lesson: string) =>
     options.record?.(kind, lesson).catch((e) => console.error('aro-agent: episode log failed', e));
-  const addUserMessage = (text: string) => {
+  let tokens = 0;
+  const addUserMessage = async (text: string) => {
+    // A long spoken message is read once on its own first: what the user wants, as a list (docs/UNDERSTANDING_MESSAGES.md).
+    let reading: Awaited<ReturnType<typeof understand>> = null;
+    if (!options.carryOn && !state.ci && looksSpoken(text)) {
+      send({ type: 'status', text: 'Working out what you mean…' });
+      reading = await understand(endpoints, text, {
+        fetchImpl: options.fetchImpl,
+        context: userTexts(state.transcript).slice(-3).map((t) => t.slice(0, 800)).join('\n---\n') || undefined,
+        onUsage: (t, endpoint, ms) => {
+          if (t.usage) tokens += t.usage.input + t.usage.output;
+          options.log?.({ model: endpoint.model, servedBy: endpoint.servedBy, usage: t.usage, latencyMs: ms })?.catch(() => {});
+        },
+      });
+      if (reading) send({ type: 'text', text: readingText(reading) });
+    }
+    if (!options.carryOn) {
+      state.nonStop = nonStopSays(text) ?? state.nonStop;
+      state.bigJob = staysBig(state.bigJob === true, text, reading ? [reading.meaning, ...reading.requests] : []);
+    }
     if (asksToCompact(text)) {
       const out = compactSession(state.transcript);
       state.transcript = out.transcript;
       if (out.folded) send({ type: 'status', text: `Compacted ${out.folded} earlier messages into this session's memory.` });
       text = `${text}\n\n${compactedNote(out.folded)}`;
     }
+    if (reading) text = `${text}\n\n${readingBlock(reading)}`;
     const images = options.userImages;
     state.transcript.push(images?.length ? { role: 'user', text, images } : { role: 'user', text });
     if (state.plan && !options.carryOn) state.planStale = true;
   };
-  let tokens = 0, step = 0, repeats = 0, invalidStreak = 0, planRefusals = 0;
+  let step = 0, repeats = 0, invalidStreak = 0, planRefusals = 0;
   let shownExperts = '';
   let lastInvalid = '';
   let lastCall = '';
@@ -831,7 +888,57 @@ export async function runAgent(
   let nudge = false;
   let turn: (AssistantTurn & { endpoint: Endpoint }) | undefined;
   let phase: Phase = state.run ? 'resolve_confirmation' : 'model';
-  if (!state.run && options.userMessage) addUserMessage(options.userMessage);
+  // Rounds that follow each other without a word from the user are counted, so a run can never go on forever.
+  state.autoRounds = options.userMessage || options.decision || options.answer ? 0 : (state.autoRounds ?? 0) + 1;
+  const plans = new PlanFinish();
+  /** Tool calls that worked in this round: a round without any doesn't start another one by itself. */
+  let worked = 0;
+  let askedBack = false;
+  /** The next piece of work needs more time than this round has left. */
+  let roundOver = false;
+  const goesOn = () => state.nonStop === true || userSaidGoOn(userTexts(state.transcript));
+  const pause = (reason: PauseReason, text: string) => {
+    const auto = carriesOn({ reason, rounds: state.autoRounds ?? 0, progressed: worked > 0, ci: !!state.ci, goOn: goesOn(), bigJob: state.bigJob === true });
+    if (options.progress) options.progress.pause = { reason, auto };
+    send({ type: 'status', text: auto && options.autoContinue ? 'Carrying on…' : text });
+  };
+  /** One checked call, with its events. */
+  const perform = async (call: ToolCall): Promise<ToolResult> => {
+    const doing = activity(call);
+    if (doing) send({ type: 'status', text: doing });
+    send({ type: 'tool', id: call.id, name: call.name, input: summarizeArgs(call), detail: argsDetail(call) });
+    return await runner.run(call);
+  };
+  runner.parallel = async (call) => {
+    const tasks = helperTasks(call.args);
+    if (typeof tasks === 'string') throw new Error(tasks);
+    if (step > 1 && options.deadline - options.now() < MIN_HELPER_MS) {
+      roundOver = true;
+      throw new Error('Not started: too little time left in this round. Call work_in_parallel again with the same tasks; the next round starts now.');
+    }
+    const out = await runHelpers(tasks, {
+      callId: call.id, tools: tools(), send, now: options.now, deadline: options.deadline,
+      run: (c) => runner.run(c),
+      invalid: (c) => runner.check(c),
+      staged: (path) => state.pending[path],
+      background: [
+        `Repository: ${state.repo.owner}/${state.repo.name}.`,
+        ...(state.plan ? [`The whole job (for context, do only your part): ${state.plan.goal}`, ...(state.plan.patterns?.length ? [`Patterns to mirror: ${state.plan.patterns.join('; ')}`] : [])] : []),
+      ].join('\n'),
+      model: async (system, transcript, offered) => {
+        const started = options.now();
+        const t = await callWithFallback(endpoints, system, compactTranscript(transcript, caps.transcriptChars), offered, options.fetchImpl, caps.turnTokens);
+        const used = t.usage ?? { input: Math.ceil(JSON.stringify(transcript).length / 3), output: Math.ceil((t.text.length + JSON.stringify(t.toolCalls).length) / 3) };
+        tokens += used.input + used.output;
+        if (options.progress) options.progress.tokens = tokens;
+        await options.log?.({ model: t.endpoint.model, servedBy: t.endpoint.servedBy, usage: used, latencyMs: options.now() - started });
+        return t;
+      },
+    });
+    if (out.failed === tasks.length) throw new Error(out.content);
+    return out.content;
+  };
+  if (!state.run && options.userMessage) await addUserMessage(options.userMessage);
 
   for (let transitions = 0; transitions < caps.maxSteps * 3 + 3; transitions++) {
     switch (phase) {
@@ -894,19 +1001,19 @@ export async function runAgent(
         }));
         state.transcript.push({ role: 'tool', results: [...pending.done, result, ...deferredCalls] });
         state.run = undefined;
-        if (options.userMessage) addUserMessage(options.userMessage);
+        if (options.userMessage) await addUserMessage(options.userMessage);
         await save('running');
         phase = 'model';
         break;
       }
 
       case 'model': {
-        const stop = step >= caps.maxSteps ? 'Reached the step limit for one run — tap Continue to keep going.'
-          : options.now() > options.deadline ? 'Paused to stay within the time limit — tap Continue to keep going.'
-          : tokens >= caps.maxTokens ? 'Paused: this run used its token allowance — tap Continue to keep going.'
+        const stop: [PauseReason, string] | null = step >= caps.maxSteps ? ['steps', 'Reached the step limit for one run — tap Continue to keep going.']
+          : roundOver || options.now() > options.deadline ? ['time', 'Paused to stay within the time limit — tap Continue to keep going.']
+          : tokens >= caps.maxTokens ? ['tokens', 'Paused: this run used its token allowance — tap Continue to keep going.']
           : null;
         if (stop) {
-          send({ type: 'status', text: stop });
+          pause(...stop);
           await save('paused');
           phase = 'paused';
           break;
@@ -920,7 +1027,7 @@ export async function runAgent(
           send({ type: 'status', text: `Expert: ${experts.map((e) => e.title).join(', ')}` });
         }
         shownExperts = expertKey || shownExperts;
-        send({ type: 'status', text: step === 0 ? 'Thinking…' : 'Working…' });
+        send({ type: 'status', text: thinking(step, state.plan, state.planStale) });
         for (let attempt = 1; ; attempt++) {
           const started = options.now();
           try {
@@ -956,7 +1063,9 @@ export async function runAgent(
         // "Now let me run the tests." with no tool call ran nothing: send it back to do that step instead of ending.
         // "I can't take screenshots" when the user asked for them: sent back once with what is true for this repository.
         const keepGoing = await shots.check(request, turn!.text ?? '', turn!.toolCalls.length, runner.sandboxEnabled, () => runner.repoPaths()) ??
-          follow.check(turn!.text ?? '', turn!.toolCalls.length, userSaidGoOn(userTexts(state.transcript)));
+          follow.check(turn!.text ?? '', turn!.toolCalls.length, goesOn()) ??
+          // Steps of the plan still open: the work isn't finished, whatever the reply says (big_jobs.ts).
+          (state.planStale ? null : plans.check(state.plan, turn!.text ?? '', turn!.toolCalls.length, { goOn: goesOn(), bigJob: state.bigJob === true }));
         if (turn!.toolCalls.length === 0 && keepGoing && options.now() < options.deadline) {
           state.transcript.push({ role: 'user', text: keepGoing });
           send({ type: 'status', text: 'Continuing…' });
@@ -978,6 +1087,8 @@ export async function runAgent(
         lastCall = signature;
         const results: ToolResult[] = [];
         let allInvalid = true;
+        // Reads next to each other in one reply start together; the loop below only collects them.
+        const reading = new Map<number, Promise<ToolResult>>();
         for (const [i, call] of calls.entries()) {
           if (repeats >= MAX_REPEATED_CALLS) {
             results.push({ id: call.id, name: call.name, content: 'Stopped: this exact call was already made several times in a row.', isError: true });
@@ -986,6 +1097,7 @@ export async function runAgent(
           }
           const report = (result: ToolResult) => {
             results.push(result);
+            if (!result.isError) worked++;
             send({ type: 'tool_result', id: call.id, name: call.name, ok: !result.isError, summary: result.content.split('\n')[0].slice(0, 200), output: clip(result.content) });
           };
           // 1. Strict schema: an invalid call is never run.
@@ -997,7 +1109,25 @@ export async function runAgent(
             continue;
           }
           allInvalid = false;
+          if (PARALLEL_READS.has(call.name) && !reading.has(i)) {
+            const group: number[] = [];
+            for (let j = i; j < calls.length && group.length < MAX_PARALLEL_READS && PARALLEL_READS.has(calls[j].name) && !runner.check(calls[j]); j++) group.push(j);
+            if (group.length > 1) {
+              for (const j of group) reading.set(j, perform(calls[j]));
+              send({ type: 'status', text: `Reading ${group.length} things at the same time` });
+            }
+          }
+          if (reading.has(i)) {
+            report(await reading.get(i)!);
+            continue;
+          }
           // Questions to the user: the run waits for the answer (like an approval, but with choices).
+          if (call.name === 'ask_user' && state.nonStop && !state.ci && !askedBack) {
+            askedBack = true;
+            send({ type: 'status', text: 'Choosing myself, as you asked me not to stop…' });
+            results.push({ id: call.id, name: call.name, content: ASK_BACK_NOTE, isError: true });
+            continue;
+          }
           if (call.name === 'ask_user') {
             const opts = (call.args.options as { label: string; description?: string }[]).map((o) => ({ label: o.label.trim(), ...(o.description ? { description: o.description.trim() } : {}) }));
             const rec = Number.isInteger(call.args.recommended) && (call.args.recommended as number) < opts.length ? call.args.recommended as number : undefined;
@@ -1039,6 +1169,21 @@ export async function runAgent(
           let testNote = '';
           // The files this commit takes (all staged ones, or commit_and_push's paths): tests and review see exactly these.
           const selected = call.name === 'commit_and_push' ? runner.selection(call.args) : {};
+          // 3a. Unfinished code ("TODO: implement", a button that does nothing) goes back first, at most twice.
+          if (call.name === 'commit_and_push' && (state.stubRejections ?? 0) < MAX_STUB_ROUNDS) {
+            const stubs = await runner.stubsIn(selected).catch(() => []);
+            if (stubs.length) {
+              state.stubRejections = (state.stubRejections ?? 0) + 1;
+              send({ type: 'status', text: `Finishing ${stubs.length} unfinished part${stubs.length === 1 ? '' : 's'} before committing…` });
+              send({ type: 'tool', id: call.id, name: call.name, input: summarizeArgs(call), detail: argsDetail(call) });
+              report({
+                id: call.id, name: call.name, isError: true,
+                content: `Not committed: the change contains unfinished code:\n${formatStubs(stubs)}\n` +
+                  'Write the real code in these places, then call commit_and_push again. If one is not unfinished work, call it again and say why in the message.',
+              });
+              continue;
+            }
+          }
           if (call.name === 'commit_and_push' && runner.sandboxEnabled && options.verify !== false && Object.keys(selected).length) {
             const hash = await pendingHash(selected);
             const test = state.verified?.hash === hash && state.verified.passed ? null : await runner.detectTests().catch(() => null);
@@ -1166,8 +1311,7 @@ export async function runAgent(
             return 'awaiting_confirmation';
           }
           // 6. Run it.
-          send({ type: 'tool', id: call.id, name: call.name, input: summarizeArgs(call), detail: argsDetail(call) });
-          const result = await runner.run(call);
+          const result = await perform(call);
           // A plan that needs approval: save it, then wait for the user's answer (like ask_user).
           if (call.name === 'set_plan' && !result.isError && planAwaitsApproval(state)) {
             send({ type: 'tool_result', id: call.id, name: call.name, ok: true, summary: 'Plan saved: waiting for approval', output: '' });
@@ -1188,6 +1332,7 @@ export async function runAgent(
         nudge = false;
         invalidStreak = allInvalid ? invalidStreak + 1 : 0;
         if (repeats >= MAX_REPEATED_CALLS) {
+          if (options.progress) options.progress.pause = { reason: 'loop', auto: false };
           send({ type: 'status', text: 'Stopped: the agent was repeating the same step. Tell it what to do differently and continue.' });
           await record('loop', `Got stuck repeating ${calls.map((c) => `${c.name}(${summarizeArgs(c)})`).join(', ').slice(0, 300)}.`);
           await save('paused');
@@ -1216,7 +1361,7 @@ export async function runAgent(
 
 /** True when the current plan is large or risky and the user has not approved it (GitHub mode never waits). */
 export function planAwaitsApproval(state: AgentState): boolean {
-  return !state.ci && !!state.plan && !state.planStale && needsApproval(state.plan) && state.approvedScope !== planScope(state.plan);
+  return !state.ci && !!state.plan && !state.planStale && needsApproval(state.plan, { goOn: state.nonStop, bigJob: state.bigJob }) && state.approvedScope !== planScope(state.plan);
 }
 
 const APPROVAL_WORDS = /^\s*(approve|approved|yes|yeah|yep|y|ok|okay|go|go ahead|proceed|start|continue|looks good|lgtm|do it|sure)\b/i;
@@ -1373,6 +1518,10 @@ export function summarizeArgs(call: ToolCall): string {
       const files = [...new Set([...str(a.patch).matchAll(/^\+\+\+ (?:b\/)?(\S+)|^--- (?:a\/)?(\S+)/gm)].map((m) => m[1] ?? m[2]).filter((p) => p !== '/dev/null'))];
       return files.length ? `${files.slice(0, 3).join(', ')}${files.length > 3 ? ` +${files.length - 3} more` : ''}` : '';
     }
+    case 'work_in_parallel':
+      return Array.isArray(a.tasks) ? (a.tasks as { title?: unknown }[]).map((t) => str(t?.title)).filter(Boolean).join(' · ').slice(0, 200) : '';
+    case 'other_repo':
+      return [str(a.repo), str(a.path) || (str(a.search) ? `"${str(a.search)}"` : '')].filter(Boolean).join(': ').slice(0, 160);
     case 'show_changes':
       return str(a.path) || 'all files';
     case 'discard_changes':
