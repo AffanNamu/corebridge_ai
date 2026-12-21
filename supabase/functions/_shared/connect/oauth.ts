@@ -344,9 +344,12 @@ export async function registerClient(
 
 /** The address to open in the user's browser. */
 export function authorizeUrl(
-  as: AuthServer, client: OAuthClient, p: { redirectUri: string; state: string; challenge: string; resource: string; scope?: string },
+  as: AuthServer, client: OAuthClient,
+  p: { redirectUri: string; state: string; challenge: string; resource: string; scope?: string; extra?: Record<string, string> },
 ): string {
   const url = new URL(as.authorizationEndpoint);
+  // Extra parameters first, so they can never replace the ones below.
+  for (const [k, v] of Object.entries(p.extra ?? {})) if (/^[a-z_]{1,40}$/.test(k) && /^[\x21-\x7e]{1,100}$/.test(v)) url.searchParams.set(k, v);
   url.searchParams.set('response_type', 'code');
   url.searchParams.set('client_id', client.clientId);
   url.searchParams.set('redirect_uri', p.redirectUri);

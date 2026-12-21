@@ -166,7 +166,10 @@ export async function importApi(src: ApiSource, net: NetDeps, headers: Record<st
     const ops = await compileOfficial(p);
     return {
       way: 'official', title: p.title, version: '', description: p.description, servers: [p.base],
-      auth: p.auth === 'bearer' ? [{ id: 'bearer', type: 'bearer', description: p.keyHelp }] : [], ops, total: ops.length, warnings: [],
+      auth: p.auth === 'bearer'
+        ? [{ id: 'bearer', type: 'bearer', description: p.keyHelp }]
+        : p.auth === 'oauth2' && p.oauth ? [{ id: 'oauth2', type: 'oauth2', description: p.keyHelp, oauth: { ...p.oauth } }] : [],
+      ops, total: ops.length, warnings: [],
     };
   }
   if (src.kind === 'custom') {
@@ -344,6 +347,7 @@ export async function saveApi(
     // Official connectors always call the provider's own address, with a key.
     baseRaw = official.base;
     if (official.auth === 'bearer' && authInput && authInput.type !== 'bearer') throw invalid(`Enter your ${official.title} API key.`);
+    if (official.auth === 'oauth2' && authInput && authInput.type !== 'oauth2') throw invalid(`${official.title} connects by signing in.`);
   }
   // AWS: no key, a role in the user's account that trusts ARO with their External ID. Checked before saving.
   let aws: StoredAws | undefined;

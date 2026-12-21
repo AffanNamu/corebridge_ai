@@ -370,6 +370,7 @@ class FakeConnect extends ConnectClient {
 class OfficialFake extends FakeConnect {
   double? cap;
   bool awsReady = false;
+  bool gmailApp = true;
 
   static Map<String, dynamic> _op(String op, String cls) => {
         'op': op,
@@ -379,7 +380,20 @@ class OfficialFake extends FakeConnect {
         'definition': {..._def(op, op), 'call': 'official'},
       };
 
-  static Map<String, dynamic> _import(String provider) => {
+  static Map<String, dynamic> _import(String provider) => provider == 'gmail'
+      ? {
+          'way': 'official',
+          'title': 'Gmail',
+          'servers': ['https://gmail.googleapis.com'],
+          'auth': [
+            {'id': 'oauth2', 'type': 'oauth2', 'description': 'Sign in with Google.'}
+          ],
+          'total': 2,
+          'max_ops': 64,
+          'official': 'gmail',
+          'ops': [_op('get_profile', 'read'), _op('create_draft', 'write')],
+        }
+      : {
         'way': 'official',
         'title': provider == 'aws' ? 'AWS' : 'RunPod',
         'servers': [provider == 'aws' ? 'https://sts.amazonaws.com' : 'https://api.runpod.io'],
@@ -410,6 +424,16 @@ class OfficialFake extends FakeConnect {
               ]
             },
             {'id': 'aws', 'title': 'AWS', 'description': 'Your AWS account.', 'auth': 'aws_role', 'key_help': '', 'ops': <Map>[]},
+            {
+              'id': 'gmail',
+              'title': 'Gmail',
+              'description': 'Your Gmail account.',
+              'auth': 'oauth2',
+              'key_help': 'Sign in with the Google account you apply from.',
+              'sign_in_host': 'accounts.google.com',
+              'aro_app': gmailApp,
+              'ops': <Map>[]
+            },
           ]
         };
       case 'spend_get':
@@ -445,13 +469,19 @@ class OfficialFake extends FakeConnect {
             'kind': 'api',
             'provider': 'api',
             'login': payload['name'],
-            'host': provider == 'aws' ? 'sts.amazonaws.com' : 'api.runpod.io',
+            'host': provider == 'aws' ? 'sts.amazonaws.com' : provider == 'gmail' ? 'gmail.googleapis.com' : 'api.runpod.io',
             'auth': provider == 'aws' ? 'none' : 'header',
             'status': 'ok'
           };
           apis[id] = {'way': 'official', 'title': payload['name'], 'ops': (payload['ops'] as List).length, 'official': provider};
           ops[id] = <Map<String, dynamic>>[];
-          return {'connection': servers[id], 'ops': ops[id], 'stale': 0};
+          return {
+            'connection': servers[id],
+            'ops': ops[id],
+            'stale': 0,
+            if (provider == 'gmail')
+              'signIn': {'url': 'https://accounts.google.com/o/oauth2/v2/auth?state=g', 'expiresInSeconds': 900, 'signInHost': 'accounts.google.com'},
+          };
         }
     }
     return super.call(action, payload);
@@ -1117,5 +1147,54 @@ void main() {
     expect(aws['aws'], {'role_arn': 'arn:aws:iam::123456789012:role/aro-ai', 'region': 'eu-west-1'});
     expect(aws.containsKey('auth'), isFalse);
     expect(find.byKey(const ValueKey('official-aws')), findsNothing);
+  });
+
+  testWidgets("Gmail: sign in with ARO's own app; the browser opens at Google", (tester) async {
+    tester.view.physicalSize = const Size(900, 3000);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    opened.clear();
+    final connect = OfficialFake();
+    await tester.pumpWidget(_app(MemoryStore(), connect));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('sends only emails you approve'), findsOneWidget);
+
+    await tester.tap(find.byKey(const ValueKey('official-gmail')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('official-key')), findsNothing, reason: 'no keys: the user signs in');
+    expect(find.byKey(const ValueKey('official-client-id')), findsNothing, reason: "ARO's own app by default");
+    expect(find.byKey(const ValueKey('op-get_profile')), findsOneWidget);
+    expect(find.byKey(const ValueKey('op-create_draft')), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('official-connect')));
+    await tester.pumpAndSettle();
+    final add = connect.calls.lastWhere((c) => c.$1 == 'api_add').$2;
+    expect(add['source'], {'kind': 'official', 'provider': 'gmail'});
+    expect(add['auth'], {'type': 'oauth2'});
+    expect(opened.single.host, 'accounts.google.com');
+    expect(find.textContaining('Finish signing in on accounts.google.com'), findsOneWidget);
+  });
+
+  testWidgets("Gmail without ARO's app: the user's own client ID is asked for", (tester) async {
+    tester.view.physicalSize = const Size(900, 3000);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    opened.clear();
+    final connect = OfficialFake()..gmailApp = false;
+    await tester.pumpWidget(_app(MemoryStore(), connect));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('official-gmail')));
+    await tester.pumpAndSettle();
+    expect(find.textContaining("ARO's own Gmail sign-in isn't set up yet"), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('official-connect')));
+    await tester.pumpAndSettle();
+    expect(find.text("Enter your app's client ID."), findsOneWidget);
+    expect(connect.calls.where((c) => c.$1 == 'api_add'), isEmpty);
+    await tester.enterText(find.byKey(const ValueKey('official-client-id')), 'my-google-app');
+    await tester.enterText(find.byKey(const ValueKey('official-client-secret')), 'my-secret');
+    await tester.tap(find.byKey(const ValueKey('official-connect')));
+    await tester.pumpAndSettle();
+    final add = connect.calls.lastWhere((c) => c.$1 == 'api_add').$2;
+    expect(add['auth'], {'type': 'oauth2', 'client_id': 'my-google-app', 'client_secret': 'my-secret'});
+    expect(opened.single.host, 'accounts.google.com');
   });
 }

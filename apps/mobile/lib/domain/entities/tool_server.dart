@@ -369,18 +369,31 @@ class OfficialConnector {
   final String title;
   final String description;
 
-  /// 'bearer' (an API key) or 'aws_role' (an IAM role ARO assumes).
+  /// 'bearer' (an API key), 'aws_role' (an IAM role ARO assumes) or 'oauth2' (signing in: Gmail, Outlook).
   final String auth;
   final String keyHelp;
   final List<({String op, String summary, String cls, bool priced})> ops;
+
+  /// OAuth: where the user signs in, and whether ARO's own app is ready there (else the user brings their own).
+  final String signInHost;
+  final bool aroApp;
   const OfficialConnector(
-      {required this.id, required this.title, required this.description, required this.auth, this.keyHelp = '', this.ops = const []});
+      {required this.id,
+      required this.title,
+      required this.description,
+      required this.auth,
+      this.keyHelp = '',
+      this.ops = const [],
+      this.signInHost = '',
+      this.aroApp = false});
   factory OfficialConnector.fromMap(Map<String, dynamic> m) => OfficialConnector(
         id: m['id'] as String,
         title: m['title'] as String? ?? m['id'] as String,
         description: m['description'] as String? ?? '',
         auth: m['auth'] as String? ?? 'bearer',
         keyHelp: m['key_help'] as String? ?? '',
+        signInHost: m['sign_in_host'] as String? ?? '',
+        aroApp: m['aro_app'] == true,
         ops: [
           for (final o in m['ops'] as List? ?? const [])
             (
@@ -392,6 +405,7 @@ class OfficialConnector {
         ],
       );
   bool get byRole => auth == 'aws_role';
+  bool get bySignIn => auth == 'oauth2';
   int get pricedOps => ops.where((o) => o.priced).length;
 }
 

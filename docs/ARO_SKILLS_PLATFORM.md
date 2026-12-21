@@ -630,7 +630,7 @@ Each stage ships on its own, with tests. Stages that cost money are approved fir
 | 6 | **Office outputs**, **built (preview); not yet run live** | XLSX and PPTX skills with checks (open, recalculate, measure slides) | No |
 | 7 | **Browser foundation**, **parts 1 to 3 built** (browser on the user's computer, page actions, permission levels; the `browser.task` background job with checkpoints, waits and no double sends; the ARO Cloud Browser that starts only on request) | Browser host (on the user's computer first), sessions, agent actions, `browser.task`, checkpoints. Tested against ARO's own test site (forms, uploads, a fake challenge page), never real third-party submissions. | No for the bridge; cloud hosting needs approval and a price |
 | 8 | **Live Browser and handover**, **take-over built and live (preview); phone panel and desktop split not started** | Phone panel, desktop split, take-over and hand-back, control lock | Same |
-| 9 | **Profile and application skills**, **profile and four skills built and live (preview); email and search not started** | Profile, job, funding and general forms, email through connectors | No |
+| 9 | **Profile and application skills**, **profile and four skills built and live (preview); email built, not deployed; search not started** | Profile, job, funding and general forms, email through connectors | No |
 | 10 | **Online skill discovery** | Pipeline in section 10 | No |
 | 11 | **Desktop computer use**, **part 1 built (preview)** (docs/DESKTOP.md): ARO Bridge `add desktop` over NVIDIA's NOCA controllers, code-decided permissions in Workspace | Through the bridge | No |
 
@@ -1265,9 +1265,36 @@ Your profile and four application skills are built (preview) and live.
   - `aro-jobs` and `ai-router` are deployed; each answers 401 when signed out. `aro-studio` and `aro-agent` were not
     redeployed: the skills run only as Jobs, so their copies of the registry don't need the new entries yet.
 
+**Email through connectors (built 2026-12-21, not deployed yet):**
+
+- **Gmail and Outlook are official connectors** (`_shared/connect/official/email.ts`):
+  - The user signs in (OAuth). Gmail asks for `gmail.compose` only; Outlook asks for
+    `offline_access User.Read Mail.ReadWrite Mail.Send` through Microsoft Graph.
+  - ARO's own sign-in app comes from Supabase secrets (`ARO_GOOGLE_CLIENT_ID` and `ARO_GOOGLE_CLIENT_SECRET`,
+    `ARO_MICROSOFT_CLIENT_ID` and `ARO_MICROSOFT_CLIENT_SECRET`) and is never stored per user. Until they are set,
+    the user can bring an app of their own (client ID and secret), and the screen says so.
+  - The return address for both is `…/functions/v1/aro-connect/mcp/callback`.
+- **In chats nothing is sent.** The connectors offer two operations: read the account's address (`get_profile`) and
+  save a draft (`create_draft`, a write the user approves).
+- **Sending happens only inside an application task** (`browser.task` with a skill):
+  - When the user has a mail account connected, the model gets a `send_email` tool (to, cc, subject, text, Library
+    files the task was given).
+  - The code checks it (at most 10 recipients, 5 files, 3 MB, 3 emails per task; real addresses; one-line subject)
+    and shows the whole email on a "Send this email?" card. The model can't skip the card.
+  - On Send, a `mail` step sends it exactly once. It marks the email as sending with the job's attempt first; if the
+    job crashes and comes back, the email is reported as "unknown" and never resent.
+  - A refused send says why. A network error or a server error counts as "unknown"; the report and the Applications
+    list ask the user to check their Sent folder.
+  - A sent email marks the application submitted ("Sent by email to …"), and the report gets an "Emails" section.
+- **Tests:** `tests/email_test.ts` (8 tests: MIME, both connectors, sign-in with ARO's app and with the user's own,
+  sending once, decline, refusal, lost answer, crash while sending, no account). Full suite: 834 passed. App: the
+  email card in both themes and Gmail sign-in with and without ARO's app (302 in all). Web: type check, and a browser
+  run of the email card.
+- **Still to do:** deploy `aro-jobs` and `aro-connect`; register ARO's Google and Microsoft apps and set the four
+  secrets above. Google may require a verification review before it lets many users grant `gmail.compose`.
+
 **Not done yet in stage 9:**
 
-- **Email through connectors** (sending an application by email, Level 3).
 - **Finding opportunities without a link** (search first, then apply).
 
 ---

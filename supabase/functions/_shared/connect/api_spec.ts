@@ -60,6 +60,8 @@ export interface AuthOption {
     /** OpenAPI 3.2 oauth2MetadataUrl, or an OpenID Connect discovery address. */
     metadataUrl?: string;
     scopes: { name: string; description: string }[];
+    /** Extra sign-in parameters ARO's official connectors need (Google's access_type=offline). */
+    params?: Record<string, string>;
   };
   /** Present but not usable by ARO yet, and why. */
   unsupported?: string;

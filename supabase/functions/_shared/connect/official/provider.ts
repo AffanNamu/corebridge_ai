@@ -68,8 +68,10 @@ export interface OfficialProvider {
   base: string;
   /** The only hosts requests may go to. */
   hosts: (host: string) => boolean;
-  /** How the user signs in: a key ("bearer"), or an AWS role. */
-  auth: 'bearer' | 'aws_role';
+  /** How the user signs in: a key ("bearer"), an AWS role, or OAuth (Gmail, Outlook). */
+  auth: 'bearer' | 'aws_role' | 'oauth2';
+  /** OAuth: where to sign in, what to ask for, and extra sign-in parameters (e.g. Google's offline access). */
+  oauth?: { authorizationUrl: string; tokenUrl: string; scopes: { name: string; description: string }[]; params?: Record<string, string> };
   keyHelp: string;
   ops: OfficialOp[];
   /** The operations for one connection (e.g. its default region); the same ids, inputs and classes as `ops`. */

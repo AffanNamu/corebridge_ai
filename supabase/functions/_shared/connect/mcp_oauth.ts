@@ -24,6 +24,7 @@ import {
   randomToken, refreshTokens, registerClient, revokeToken, scopeList, sha256Hex, type Tokens,
 } from './oauth.ts';
 import type { AuthOption } from './api_spec.ts';
+import { ARO_APPS, aroAppClient } from './official/oauth_apps.ts';
 
 type Env = (name: string) => string | undefined;
 
@@ -101,6 +102,9 @@ interface ClientRow {
 
 /** ARO's stored client at a sign-in server, with its secret opened; null when there is none (or it expired). */
 async function storedClient(db: Db, env: Env, issuer: string): Promise<OAuthClient | null> {
+  // Google and Microsoft: ARO's own app, from the server's secrets (never stored).
+  const own = aroAppClient(env, issuer);
+  if (own) return own;
   const redirect = redirectUri(env);
   const row = await db.rpc<ClientRow | null>('aro_oauth_client_get', { p_issuer: issuer, p_redirect: redirect });
   if (!row) return null;
@@ -389,6 +393,10 @@ export async function startApiSignIn(
         client = await clientFor(db, env, as, net);
       } catch (err) {
         if (err instanceof OAuthError && err.kind === 'unsupported') {
+          const known = ARO_APPS[new URL(as.authorizationEndpoint).origin];
+          if (known) {
+            throw new OAuthError(`ARO's ${known.label} sign-in isn't set up yet. You can connect with an app of your own: register one with ${known.label}, then connect again with its client ID and secret, using ARO's return address ${redirectUri(env)}.`, 'unsupported');
+          }
           throw new OAuthError(`${new URL(as.authorizationEndpoint).host} needs an app registered with them. Register one, then connect the API again with its client ID (and secret), using ARO's return address ${redirectUri(env)}.`, 'unsupported');
         }
         throw err;
@@ -407,7 +415,7 @@ export async function startApiSignIn(
     const sealed = await seal(key, JSON.stringify(pending), stateContext(await sha256Hex(state)));
     const ok = await db.rpc<boolean>('aro_oauth_state_put', { p_user: user, p_provider: SIGN_IN_PROVIDER, p_state: state, p_detail: sealed });
     if (!ok) throw new ProviderError("Couldn't start the sign-in. Try again.", { provider: 'api', kind: 'unavailable', status: 503 });
-    const url = authorizeUrl(as, client, { redirectUri: pending.redirect, state, challenge, resource: '', scope });
+    const url = authorizeUrl(as, client, { redirectUri: pending.redirect, state, challenge, resource: '', scope, extra: auth.oauth.params });
     return { url, expiresInSeconds: 900, signInHost: new URL(as.authorizationEndpoint).host };
   } catch (err) {
     if (err instanceof OAuthError) {

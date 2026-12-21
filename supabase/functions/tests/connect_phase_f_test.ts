@@ -226,7 +226,7 @@ Deno.test('connect RunPod with a key; classes only get stricter; Workspace shows
   const db = await testDb();
   const rp = fakeRunPod();
   const listed = await connectCall(db, { action: 'official' });
-  assertEquals(listed.official.map((p: any) => p.id), ['runpod', 'aws']);
+  assertEquals(listed.official.map((p: any) => p.id), ['runpod', 'aws', 'gmail', 'outlook']);
   assert(listed.official[0].ops.find((o: any) => o.op === 'create_pod').priced);
 
   const source = { kind: 'official', provider: 'runpod' };

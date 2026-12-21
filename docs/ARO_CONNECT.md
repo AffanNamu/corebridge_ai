@@ -379,6 +379,7 @@ This shows what exists today, based on the vendors' own docs where we found them
 | **Cloudflare** | Remote MCP at `mcp.cloudflare.com/mcp` (curated entry), then an official adapter if needed | OAuth where the user picks permissions; API tokens for automation | Account API tokens limited to chosen zones and permissions | Domain registration, paid plans and Workers usage cost money | Curated MCP entries; no official adapter needed (phase F decision) |
 | **AWS** | AWS's managed MCP server (OAuth or SigV4), or our own adapter using an assumed role | OAuth for the MCP server; IAM role with External ID for ours | IAM policy the user writes (we provide a read-only starter policy) | Almost every create is billable; treat all creates as `financial` | Role-based adapter built (phase F) |
 | **Bitbucket Cloud** | Official adapter (built in phase F) | OAuth 2 consumer, or an API token with scopes. App passwords can't be created any more and are being switched off, so we won't support them. | Repository-scoped API tokens | None | Built (phase F) |
+| **Gmail and Outlook** | Official connectors (built in stage 9) | OAuth: ARO's own app, or the user's | Gmail: `gmail.compose` only. Outlook: Graph `Mail.ReadWrite Mail.Send` | Chats only read the address and save drafts. An application task sends one email at a time, after the user reads it all and taps Send | Built (stage 9) |
 | **An unknown service** | Whatever section 10 finds | Whatever it supports | Whatever it supports | Unknown, so writes are confirmed | Dynamic |
 
 ## 12. Phased plan
@@ -757,6 +758,10 @@ Built in December 2026. Migration `20261231000000_aro_connect_spend.sql`. All ei
   - `tests/connect_phase_f_aws_test.ts`: the SigV4 test vector, the XML reader, External IDs, and a full AWS flow against fake STS, EC2 and Cost Explorer;
   - `tests/bitbucket_test.ts`: the shared source contract and Bitbucket's own cases;
   - the app has a widget test for RunPod, AWS (before and after ARO's principal is set up) and the daily limit.
+
+- **Stage 9 added Gmail and Outlook** as official connectors that connect by signing in (`auth: 'oauth2'`). `official` now also
+  returns `sign_in_host` and `aro_app` for them, and `api_add` returns `signIn.url` to open. See ARO_SKILLS_PLATFORM.md,
+  "What stage 9 built so far", for how an application email is sent.
 
 Different from the plan above:
 

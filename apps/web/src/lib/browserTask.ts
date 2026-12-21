@@ -2,22 +2,43 @@ import type { Job } from './api';
 
 /** What a browser task (engine browser.task) waits for: an approval, the user doing it in the browser, an answer, or the computer. */
 export interface BrowserWait {
-  kind: 'approval' | 'user' | 'question' | 'computer' | 'control' | 'paused' | 'profile';
+  kind: 'approval' | 'user' | 'question' | 'computer' | 'control' | 'paused' | 'profile' | 'email';
   text: string;
   details: string[];
   /** kind 'profile': the profile part each line of details stands for. */
   parts: string[];
+  /** kind 'email': the whole email, exactly as ARO would send it. */
+  email?: BrowserEmail;
   key: string;
+}
+
+export interface BrowserEmail {
+  from: string;
+  to: string[];
+  cc: string[];
+  subject: string;
+  text: string;
+  files: string[];
+}
+
+function emailOf(v: unknown): BrowserEmail | undefined {
+  if (!v || typeof v !== 'object') return undefined;
+  const m = v as Record<string, unknown>;
+  const list = (x: unknown) => (Array.isArray(x) ? x.map(String) : []);
+  return {
+    from: typeof m.from === 'string' ? m.from : '', to: list(m.to), cc: list(m.cc),
+    subject: typeof m.subject === 'string' ? m.subject : '', text: typeof m.text === 'string' ? m.text : '', files: list(m.files),
+  };
 }
 
 export function browserWaitOf(job: Job): BrowserWait | null {
   if (job.engine !== 'browser.task' || job.state !== 'waiting_for_user_approval') return null;
   const w = job.output?.waiting as Record<string, unknown> | undefined;
   if (!w || typeof w.key !== 'string' || typeof w.text !== 'string') return null;
-  const kind = (['approval', 'user', 'question', 'computer', 'control', 'paused', 'profile'] as const).find((k) => k === w.kind) ?? 'user';
+  const kind = (['approval', 'user', 'question', 'computer', 'control', 'paused', 'profile', 'email'] as const).find((k) => k === w.kind) ?? 'user';
   return {
     kind, text: w.text, details: Array.isArray(w.details) ? w.details.map(String) : [],
-    parts: Array.isArray(w.parts) ? w.parts.map(String) : [], key: w.key,
+    parts: Array.isArray(w.parts) ? w.parts.map(String) : [], email: kind === 'email' ? emailOf(w.email) : undefined, key: w.key,
   };
 }
 

@@ -320,7 +320,7 @@ export async function handleRequest(req: Request, deps: ConnectDeps): Promise<Re
       }
 
       case 'official':
-        return jsonResponse({ official: officialList() });
+        return jsonResponse({ official: officialList(env) });
 
       case 'aws_setup': {
         const setup = await awsSetup(env, uid);

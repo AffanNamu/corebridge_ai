@@ -1,9 +1,9 @@
 'use client';
 
 import { useState } from 'react';
-import { Contact, Hand, HelpCircle, Monitor, ShieldCheck } from 'lucide-react';
+import { Contact, Hand, HelpCircle, MailCheck, Monitor, Paperclip, Send, ShieldCheck } from 'lucide-react';
 import type { Job } from '@/lib/api';
-import type { BrowserWait } from '@/lib/browserTask';
+import type { BrowserEmail, BrowserWait } from '@/lib/browserTask';
 
 /** The card under a waiting browser task. The server's code decides what needs the user; this shows it and sends the
  *  answer with the card's key (an old card can't answer a newer question). */
@@ -12,7 +12,7 @@ export function BrowserWaitCard({ job, wait, busy, onReply }: {
 }) {
   const [answer, setAnswer] = useState('');
   const [ticked, setTicked] = useState<string[]>(wait.parts);
-  const accent = wait.kind === 'approval' || wait.kind === 'profile';
+  const accent = wait.kind === 'approval' || wait.kind === 'profile' || wait.kind === 'email';
   const head = {
     approval: { Icon: ShieldCheck, title: 'ARO asks before it does this' },
     question: { Icon: HelpCircle, title: 'ARO needs a detail from you' },
@@ -21,6 +21,7 @@ export function BrowserWaitCard({ job, wait, busy, onReply }: {
     control: { Icon: Hand, title: 'You have control' },
     paused: { Icon: Hand, title: 'Paused' },
     profile: { Icon: Contact, title: 'Use your profile?' },
+    email: { Icon: MailCheck, title: 'Send this email?' },
   }[wait.kind];
   const url = typeof job.output?.url === 'string' ? job.output.url : '';
   return (
@@ -29,7 +30,7 @@ export function BrowserWaitCard({ job, wait, busy, onReply }: {
         <head.Icon size={16} aria-hidden className={accent ? 'text-accent-text' : 'text-warning'} />{head.title}
       </div>
       <p className="mt-1 text-text-secondary">{wait.text}</p>
-      {wait.kind === 'profile' && wait.parts.length === wait.details.length ? (
+      {wait.kind === 'email' && wait.email ? <EmailPreview email={wait.email} /> : wait.kind === 'profile' && wait.parts.length === wait.details.length ? (
         <>
           <ul className="mt-2 space-y-1">
             {wait.parts.map((part, i) => (
@@ -57,7 +58,13 @@ export function BrowserWaitCard({ job, wait, busy, onReply }: {
         <textarea className="input mt-2 w-full" rows={2} placeholder="Your answer" value={answer} onChange={(e) => setAnswer(e.target.value)} />
       )}
       <div className="mt-2 flex flex-wrap gap-2">
-        {wait.kind === 'profile' ? (
+        {wait.kind === 'email' ? (
+          <>
+            <button className="btn-primary inline-flex items-center gap-1.5" data-testid="email-send" disabled={busy || !wait.email}
+              onClick={() => onReply({ approve: true, key: wait.key })}><Send size={14} aria-hidden />Send</button>
+            <button className="btn-ghost" data-testid="email-skip" disabled={busy} onClick={() => onReply({ approve: false, key: wait.key })}>Don&apos;t send</button>
+          </>
+        ) : wait.kind === 'profile' ? (
           <>
             <button className="btn-primary" data-testid="profile-use" disabled={busy || ticked.length === 0}
               onClick={() => onReply({ approve: true, parts: wait.parts.filter((p) => ticked.includes(p)), key: wait.key })}>Use these details</button>
@@ -76,6 +83,39 @@ export function BrowserWaitCard({ job, wait, busy, onReply }: {
           </button>
         )}
       </div>
+    </div>
+  );
+}
+
+/** The whole email, exactly as it would be sent: who it's from and to, the subject, every word, and the attachments. */
+function EmailPreview({ email }: { email: BrowserEmail }) {
+  const rows: [string, string][] = [
+    ['From', email.from],
+    ['To', email.to.join(', ')],
+    ...(email.cc.length > 0 ? [['Cc', email.cc.join(', ')] as [string, string]] : []),
+    ['Subject', email.subject],
+  ];
+  return (
+    <div data-testid="email-preview" className="mt-2 rounded-md border border-border bg-canvas p-3">
+      <dl className="grid grid-cols-[4.5rem_1fr] gap-x-2 gap-y-1">
+        {rows.map(([k, v]) => (
+          <div key={k} className="contents">
+            <dt className="text-xs text-text-muted">{k}</dt>
+            <dd className="break-words text-text-primary">{v}</dd>
+          </div>
+        ))}
+      </dl>
+      <hr className="my-2 border-border" />
+      <div className="max-h-64 overflow-y-auto whitespace-pre-wrap break-words text-text-secondary">{email.text}</div>
+      {email.files.length > 0 && (
+        <div className="mt-2 flex flex-wrap gap-2">
+          {email.files.map((f) => (
+            <span key={f} className="inline-flex items-center gap-1 rounded-full border border-border px-2.5 py-1 text-xs text-text-primary">
+              <Paperclip size={12} aria-hidden className="text-text-muted" />{f}
+            </span>
+          ))}
+        </div>
+      )}
     </div>
   );
 }

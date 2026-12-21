@@ -271,7 +271,11 @@ export function ToolsDialog({ onClose, startWith }: { onClose: () => void; start
                     >
                       <span className="block font-semibold">{c.title}</span>
                       <span className="block text-text-muted">
-                        {[c.auth === 'aws_role' ? 'Through a role you create in AWS' : 'With your API key', c.ops.some((o) => o.priced) ? 'shows prices first' : ''].filter(Boolean).join('  ·  ')}
+                        {[
+                          c.auth === 'aws_role' ? 'Through a role you create in AWS' : c.auth === 'oauth2' ? `Sign in with ${c.signInHost || c.title}` : 'With your API key',
+                          c.ops.some((o) => o.priced) ? 'shows prices first' : '',
+                          c.auth === 'oauth2' ? 'sends only emails you approve' : '',
+                        ].filter(Boolean).join('  ·  ')}
                       </span>
                     </button>
                   ))}
@@ -369,6 +373,7 @@ export function ToolsDialog({ onClose, startWith }: { onClose: () => void; start
           <OfficialView
             connector={view.connector}
             existing={view.existing}
+            onSignIn={(start) => signIn(start)}
             onSaved={async (s) => { setNote(`${view.existing ? 'Saved' : 'Connected'} ${s.name}.`); await load(); setView({ kind: 'list' }); }}
           />
         )}
@@ -1338,10 +1343,19 @@ function CallEditor({ call: first, taken, onDone, onCancel }: { call: CustomCall
 
 /**
  * An official connector: RunPod with an API key, AWS through a role the user creates for ARO (External ID and policies to
- * copy). The operations and their classes come from ARO; the user can switch them off or make them stricter, never looser.
+ * copy), Gmail and Outlook by signing in (ARO's own app, or one the user registers). The operations and their classes come from ARO; the user can switch them off or make them stricter, never looser.
  */
-function OfficialView({ connector: c, existing, onSaved }: { connector: OfficialConnector; existing?: ToolServer; onSaved: (s: ToolServer) => Promise<void> }) {
+function OfficialView({ connector: c, existing, onSaved, onSignIn }: {
+  connector: OfficialConnector; existing?: ToolServer; onSaved: (s: ToolServer) => Promise<void>;
+  onSignIn: (start: () => Promise<{ url: string; signInHost: string }>) => Promise<void>;
+}) {
   const byRole = c.auth === 'aws_role';
+  const bySignIn = c.auth === 'oauth2';
+  const [ownApp, setOwnApp] = useState(false);
+  const [clientId, setClientId] = useState('');
+  const [clientSecret, setClientSecret] = useState('');
+  const useOwnApp = bySignIn && (ownApp || !c.aroApp);
+  const host = c.signInHost || c.title;
   const [ops, setOps] = useState<ToolOp[] | null>(null);
   const [aws, setAws] = useState<AwsSetup | null>(null);
   const [awsProblem, setAwsProblem] = useState<string | null>(null);
@@ -1370,19 +1384,38 @@ function OfficialView({ connector: c, existing, onSaved }: { connector: Official
 
   const save = async () => {
     if (!ops) return;
-    if (!byRole && !existing && !key.trim()) return setError(`Paste your ${c.title} API key.`);
+    if (useOwnApp && !existing && !clientId.trim()) return setError("Enter your app's client ID.");
+    if (!byRole && !bySignIn && !existing && !key.trim()) return setError(`Paste your ${c.title} API key.`);
     if (byRole && !existing && !roleArn.trim()) return setError("Paste the role's ARN.");
     if (!ops.some((o) => o.enabled)) return setError('Switch on at least one operation.');
     setBusy(true);
     setError(null);
+    const signInAuth: ApiAuthInput | undefined = bySignIn && (!existing || (useOwnApp && clientId.trim()))
+      ? {
+          type: 'oauth2',
+          ...(useOwnApp ? { client_id: clientId.trim() } : {}),
+          ...(useOwnApp && clientSecret.trim() ? { client_secret: clientSecret.trim() } : {}),
+        }
+      : undefined;
+    const run = () => addApi({
+      ...(existing ? { id: existing.id } : { name: c.title }),
+      source: { kind: 'official', provider: c.id },
+      ...(signInAuth ? { auth: signInAuth } : !byRole && !bySignIn && key.trim() ? { auth: { type: 'bearer', value: key.trim() } as ApiAuthInput } : {}),
+      ...(byRole && roleArn.trim() ? { aws: { role_arn: roleArn.trim(), region: region.trim() } } : {}),
+      ops,
+    });
     try {
-      const out = await addApi({
-        ...(existing ? { id: existing.id } : { name: c.title }),
-        source: { kind: 'official', provider: c.id },
-        ...(!byRole && key.trim() ? { auth: { type: 'bearer', value: key.trim() } as ApiAuthInput } : {}),
-        ...(byRole && roleArn.trim() ? { aws: { role_arn: roleArn.trim(), region: region.trim() } } : {}),
-        ops,
-      });
+      if (signInAuth) {
+        // The tab is opened before saving (browsers block tabs opened later); it lands on the sign-in page.
+        await onSignIn(async () => {
+          const out = await run();
+          setClientSecret('');
+          if (!out.signIn) throw new Error(`ARO saved ${c.title} but couldn't start the sign-in. Open it and sign in again.`);
+          return out.signIn;
+        });
+        return;
+      }
+      const out = await run();
       setKey('');
       await onSaved(out.server);
     } catch (e) {
@@ -1407,11 +1440,40 @@ function OfficialView({ connector: c, existing, onSaved }: { connector: Official
   return (
     <div className="space-y-3 text-sm">
       <p className="text-text-secondary">{c.description}</p>
-      <p className="text-xs text-text-muted">
-        ARO shows the price on the approval card before anything that costs money, never retries a paid call by itself, and keeps to your daily
-        spending limit.
-      </p>
-      {byRole ? (
+      {bySignIn ? (
+        <p className="text-xs text-text-muted">
+          In chats ARO can read your address and save drafts; nothing is sent. An application task can send an email only after you read the whole
+          email on its approval card and tap Send, once per email.
+        </p>
+      ) : (
+        <p className="text-xs text-text-muted">
+          ARO shows the price on the approval card before anything that costs money, never retries a paid call by itself, and keeps to your daily
+          spending limit.
+        </p>
+      )}
+      {bySignIn ? (
+        <>
+          {c.keyHelp && <p className="text-text-secondary">{c.keyHelp}</p>}
+          {!c.aroApp ? (
+            <p className="text-warning" data-no-aro-app>
+              ARO&apos;s own {c.title} sign-in isn&apos;t set up yet. You can connect with an app you register yourself with {host}: enter its client
+              ID and secret below.
+            </p>
+          ) : (
+            <label className="flex cursor-pointer items-center gap-2">
+              <input type="checkbox" className="h-4 w-4 accent-accent" data-own-app checked={ownApp} onChange={(e) => setOwnApp(e.target.checked)} />
+              <span>Use my own app <span className="text-xs text-text-muted">(for organisations that register their own)</span></span>
+            </label>
+          )}
+          {useOwnApp && (
+            <>
+              <input className="input w-full" aria-label="Client ID" placeholder={existing ? 'Client ID (leave empty to keep it)' : 'Client ID'} value={clientId} onChange={(e) => setClientId(e.target.value)} />
+              <input className="input w-full" type="password" aria-label="Client secret" placeholder="Client secret" value={clientSecret} onChange={(e) => setClientSecret(e.target.value)} />
+            </>
+          )}
+          <p className="text-xs text-text-muted">You sign in on {host} in a new tab. ARO keeps the sign-in encrypted on its server.</p>
+        </>
+      ) : byRole ? (
         aws ? (
           <>
             <p className="text-text-secondary">
@@ -1446,7 +1508,7 @@ function OfficialView({ connector: c, existing, onSaved }: { connector: Official
       {ops === null ? <p className="text-text-muted">Loading…</p> : <ToolList tools={ops} onChange={setOps} />}
       {error && <p className="text-error">{error}</p>}
       <button className="btn-primary w-full" data-official-connect disabled={busy || !ops || (byRole && !aws)} onClick={save}>
-        {busy ? 'Saving…' : existing ? 'Save' : `Connect ${c.title}`}
+        {busy ? 'Saving…' : existing ? 'Save' : bySignIn ? `Sign in with ${c.title}` : `Connect ${c.title}`}
       </button>
     </div>
   );

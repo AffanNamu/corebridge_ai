@@ -471,12 +471,14 @@ export async function connectorTemplates(): Promise<ConnectorTemplate[]> {
   }));
 }
 
-// ---- Official connectors (phase F): RunPod and AWS, with ARO's own operations, and the daily spending limit ----
+// ---- Official connectors (phase F, stage 9): RunPod, AWS, Gmail and Outlook, with ARO's own operations, and the daily spending limit ----
 
 export interface OfficialConnector {
   id: string; title: string; description: string;
-  /** 'bearer' (an API key) or 'aws_role' (an IAM role ARO assumes). */
+  /** 'bearer' (an API key), 'aws_role' (an IAM role ARO assumes) or 'oauth2' (the user signs in: Gmail, Outlook). */
   auth: string; keyHelp: string;
+  /** oauth2: where the user signs in, and whether ARO's own app is set up there (if not, the user brings one). */
+  signInHost: string; aroApp: boolean;
   ops: { op: string; summary: string; cls: string; priced: boolean }[];
 }
 
@@ -484,6 +486,7 @@ export async function officialConnectors(): Promise<OfficialConnector[]> {
   const { official } = await callFn<{ official: Raw[] }>('aro-connect', 'official');
   return (official ?? []).map((o) => ({
     id: str(o.id), title: str(o.title, str(o.id)), description: str(o.description), auth: str(o.auth, 'bearer'), keyHelp: str(o.key_help),
+    signInHost: str(o.sign_in_host), aroApp: o.aro_app === true,
     ops: ((o.ops ?? []) as Raw[]).map((x) => ({ op: str(x.op), summary: str(x.summary), cls: str(x.cls, 'read'), priced: x.priced === true })),
   }));
 }

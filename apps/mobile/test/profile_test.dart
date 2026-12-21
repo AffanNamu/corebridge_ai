@@ -280,4 +280,55 @@ void main() {
       expect(t.widget<FilledButton>(find.byKey(const ValueKey('profile-use'))).onPressed, isNull);
     });
   }
+
+  for (final mode in [ThemeMode.dark, ThemeMode.light]) {
+    testWidgets('the email card shows the whole email and sends only on Send (${mode.name})', (t) async {
+      t.view.physicalSize = const Size(390 * 3, 844 * 3);
+      t.view.devicePixelRatio = 3;
+      addTearDown(t.view.reset);
+      final replies = <Map<String, dynamic>>[];
+      final job = _job({
+        'kind': 'email', 'key': 'k-email-1',
+        'text': 'Send this email from amina@example.org? Read it first: ARO sends exactly this, once.',
+        'email': {
+          'from': 'amina@example.org',
+          'to': ['grants@fund.example'],
+          'cc': <String>[],
+          'subject': 'Application: Small Business Growth Grant',
+          'text': 'Dear Grants Team,\n\nPlease find attached my application for the Small Business Growth Grant. '
+              'I build payment tools for small shops in Lagos.\n\nKind regards,\nAmina Okafor',
+          'files': ['Amina Okafor CV.pdf'],
+        },
+      });
+      final wait = BrowserWait.of(job)!;
+      expect(wait.email!.to, ['grants@fund.example']);
+      final key = GlobalKey();
+      await t.pumpWidget(RepaintBoundary(
+        key: key,
+        child: MaterialApp(
+          debugShowCheckedModeBanner: false,
+          theme: AppTheme.light(),
+          darkTheme: AppTheme.dark(),
+          themeMode: mode,
+          builder: (context, child) => AroThemeScope(child: child!),
+          home: Scaffold(
+            body: SafeArea(child: Padding(padding: const EdgeInsets.all(12), child: BrowserWaitView(job: job, wait: wait, onReply: replies.add))),
+          ),
+        ),
+      ));
+      await t.pump();
+      expect(find.text('Send this email?'), findsOneWidget);
+      final preview = find.byKey(const ValueKey('email-preview'));
+      expect(preview, findsOneWidget);
+      expect(find.descendant(of: preview, matching: find.textContaining('grants@fund.example')), findsWidgets);
+      expect(find.descendant(of: preview, matching: find.textContaining('Small Business Growth Grant')), findsWidgets);
+      expect(find.descendant(of: preview, matching: find.textContaining('Amina Okafor CV.pdf')), findsOneWidget);
+      await _shot(t, key, 'email-card-${mode.name}');
+      expect(replies, isEmpty);
+      await t.tap(find.byKey(const ValueKey('email-send')));
+      expect(replies.single, {'approve': true, 'key': 'k-email-1'});
+      await t.tap(find.byKey(const ValueKey('email-skip')));
+      expect(replies.last, {'approve': false, 'key': 'k-email-1'});
+    });
+  }
 }

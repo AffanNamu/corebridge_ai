@@ -138,7 +138,7 @@ class _ConnectedToolsScreenState extends ConsumerState<ConnectedToolsScreen> wit
 
   Future<void> _addOfficial(OfficialConnector c) async {
     final out = await Navigator.of(context).push<CatalogConnect>(MaterialPageRoute(builder: (_) => OfficialConnectorScreen(connector: c)));
-    if (out == CatalogConnect.added && mounted) await _load();
+    if ((out == CatalogConnect.added || out == CatalogConnect.signingIn) && mounted) await _load();
   }
 
   @override
@@ -299,13 +299,21 @@ class _ConnectedToolsScreenState extends ConsumerState<ConnectedToolsScreen> wit
                   Card(
                     child: ListTile(
                       key: ValueKey('official-${c.id}'),
-                      leading: Icon(c.byRole ? Icons.cloud_rounded : Icons.memory_rounded, color: AppColors.accentText),
+                      leading: Icon(
+                          c.bySignIn
+                              ? Icons.mail_outline_rounded
+                              : c.byRole
+                                  ? Icons.cloud_rounded
+                                  : Icons.memory_rounded,
+                          color: AppColors.accentText),
                       title: Text('Connect ${c.title}'),
                       subtitle: Text(
-                          c.byRole
-                              ? 'Official connector, through a role you create in AWS'
-                              : 'Official connector, with your API key'
-                                  '${c.pricedOps > 0 ? ' · shows prices before anything that costs money' : ''}',
+                          c.bySignIn
+                              ? 'Official connector, sign in with ${c.signInHost.isEmpty ? c.title : c.signInHost} · sends only emails you approve'
+                              : c.byRole
+                                  ? 'Official connector, through a role you create in AWS'
+                                  : 'Official connector, with your API key'
+                                      '${c.pricedOps > 0 ? ' · shows prices before anything that costs money' : ''}',
                           style: TextStyle(color: AppColors.textMuted, fontSize: 12)),
                       trailing: Icon(Icons.chevron_right_rounded, color: AppColors.textMuted),
                       onTap: () => _addOfficial(c),

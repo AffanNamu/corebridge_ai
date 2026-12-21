@@ -34,10 +34,17 @@
 // their saved profile it would use and waits (kind 'profile'); only the parts they tick reach the model, as a snapshot
 // kept with the task, and their profile documents become Library files it may upload (each upload still asks). When a
 // skill task ends, it is recorded in the user's Applications list: "submitted" only when the site confirmed the send.
+//
+// Email (stage 9): when the user has connected Gmail or Outlook, a skill task may also send an application by email
+// (send_email). ARO shows the whole email (from, to, subject, text, attachments) and waits (kind 'email'); every email
+// asks. It is sent once: the step is marked "sending" with the job's attempt number before the request, and a step run
+// again after a crash reports "may have been sent" instead of sending again. The same email is never sent twice.
 
 import { BridgeCallExpired, BridgeRegistry, BridgeStillRunning } from '../_shared/bridge.ts';
 import { ARO_SITES, loadSiteRules, type SiteEntry, siteRuleFor } from '../_shared/browser/sites.ts';
 import { McpError } from '../_shared/mcp.ts';
+import { checkDraft, type EmailFile, filesProblem } from '../_shared/email/mime.ts';
+import { type MailAccount, MailError, mailAccounts, mailFrom, sendMail } from '../_shared/email/send.ts';
 import { controlOwner } from '../_shared/browser/control.ts';
 import { chatWithTools, type ToolDefinition } from '../_shared/llm/tool_chat.ts';
 import {
@@ -93,12 +100,38 @@ interface Pending {
 }
 
 interface Waiting {
-  kind: 'approval' | 'user' | 'question' | 'computer' | 'control' | 'paused' | 'profile';
+  kind: 'approval' | 'user' | 'question' | 'computer' | 'control' | 'paused' | 'profile' | 'email';
   text: string;
   details?: string[];
   /** kind 'profile': the profile part each line of details stands for. */
   parts?: ProfilePart[];
+  /** kind 'email': the whole email, as it will be sent. */
+  email?: { from: string; to: string[]; cc: string[]; subject: string; text: string; files: string[] };
   key: string;
+}
+
+/** An application email waiting for approval, or being sent. */
+interface MailPending {
+  key: string;
+  hash: string;
+  draft: { to: string[]; cc?: string[]; subject: string; text: string };
+  files: string[];
+  from: string;
+  /** ask: waiting for the user; ready: approved; sending: marked before the request, in job attempt `attempt`. */
+  phase: 'ask' | 'ready' | 'sending';
+  attempt?: number;
+}
+
+/** What happened to each email ARO proposed. */
+interface SentMail {
+  hash: string;
+  to: string[];
+  subject: string;
+  files: string[];
+  outcome: 'sent' | 'failed' | 'unknown' | 'declined';
+  id?: string;
+  note?: string;
+  at: string;
 }
 
 /** The user's profile for this task: what they agreed to share (a snapshot), or that they said no / have none. */
@@ -135,6 +168,10 @@ export interface TaskCheckpoint {
   profile?: ProfileUse;
   profileOffer?: Profile;
   app?: AppFacts;
+  /** The email account a skill task may send from (null: none connected; absent: not looked yet). */
+  mail?: MailAccount | null;
+  mailPending?: MailPending;
+  emails?: SentMail[];
 }
 
 const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
@@ -177,6 +214,22 @@ export const ACTION_TOOLS: ToolDefinition[] = [
     },
   },
 ];
+
+const MAX_EMAILS = 3;
+
+const SEND_EMAIL_TOOL: ToolDefinition = {
+  name: 'send_email',
+  description: "Send an application by email from the user's connected account, when the opportunity asks for applications by email. ARO shows the user the whole email and sends it only if they approve. Attach only the Library file names you were given.",
+  parameters: {
+    type: 'object', properties: {
+      to: { type: 'array', minItems: 1, maxItems: 5, items: { type: 'string', maxLength: 254 } },
+      cc: { type: 'array', maxItems: 5, items: { type: 'string', maxLength: 254 } },
+      subject: { type: 'string', minLength: 1, maxLength: 200 },
+      text: { type: 'string', minLength: 1, maxLength: 20000, description: 'Plain text, signed with the user\'s name.' },
+      attach: { type: 'array', maxItems: 5, items: { type: 'string', maxLength: 300 } },
+    }, required: ['to', 'subject', 'text'], additionalProperties: false,
+  },
+};
 
 const SYSTEM = [
   'You are ARO, working a website in the browser on the user\'s own computer to reach their goal. Each turn you see the page and the steps so far, and you choose ONE next action.',
@@ -265,7 +318,15 @@ function parseCheckpoint(raw: Record<string, any>, input: Record<string, any>): 
     ...(raw.profileOffer && typeof raw.profileOffer === 'object' && 'profile' in parseProfile(raw.profileOffer)
       ? { profileOffer: (parseProfile(raw.profileOffer) as { profile: Profile }).profile } : {}),
     ...(raw.app && typeof raw.app === 'object' ? { app: appFacts(raw.app) } : {}),
+    ...(raw.mail === null ? { mail: null } : parseAccount(raw.mail) ? { mail: parseAccount(raw.mail) } : {}),
+    ...(raw.mailPending && typeof raw.mailPending === 'object' && typeof raw.mailPending.hash === 'string' ? { mailPending: raw.mailPending } : {}),
+    ...(Array.isArray(raw.emails) ? { emails: raw.emails.filter((e: any) => typeof e?.hash === 'string').slice(-10) } : {}),
   };
+}
+
+function parseAccount(raw: any): MailAccount | undefined {
+  if (!raw || typeof raw !== 'object' || !UUID.test(String(raw.id)) || (raw.provider !== 'gmail' && raw.provider !== 'outlook')) return undefined;
+  return { id: raw.id, provider: raw.provider, name: str(raw.name, 100) || raw.provider, status: raw.status === 'needs_reauth' ? 'needs_reauth' : 'ok' };
 }
 
 function parseUse(raw: any): ProfileUse | undefined {
@@ -299,7 +360,13 @@ function statusOutput(s: TaskCheckpoint, task: TaskStateName): Record<string, un
     url: s.browser.url ?? null,
     title: s.browser.title ?? null,
     step: s.n,
-    ...(s.waiting ? { waiting: { kind: s.waiting.kind, text: s.waiting.text, details: s.waiting.details ?? [], key: s.waiting.key, ...(s.waiting.parts ? { parts: s.waiting.parts } : {}) } } : {}),
+    ...(s.waiting ? {
+      waiting: {
+        kind: s.waiting.kind, text: s.waiting.text, details: s.waiting.details ?? [], key: s.waiting.key,
+        ...(s.waiting.parts ? { parts: s.waiting.parts } : {}), ...(s.waiting.email ? { email: s.waiting.email } : {}),
+      },
+    } : {}),
+    ...(s.emails?.length ? { emails: s.emails.map((e) => ({ to: e.to, subject: e.subject, outcome: e.outcome })) } : {}),
     ...(s.profile ? { profile: s.profile.state === 'used' ? { state: 'used', parts: s.profile.parts } : { state: s.profile.state } } : {}),
     steps: s.log.slice(-12),
     submits: s.browser.submits,
@@ -324,7 +391,7 @@ function next(s: TaskCheckpoint, step: string, stage: string, opts: { yield?: bo
 function waitFor(s: TaskCheckpoint, w: Omit<Waiting, 'key'> & { key?: string }, step: string): StepResult {
   s.waiting = { ...w, key: w.key ?? crypto.randomUUID().slice(0, 12) };
   const { reply: _r, ...saved } = s;
-  const task: TaskStateName = w.kind === 'approval' || w.kind === 'profile' ? 'WAITING_FOR_APPROVAL' : w.kind === 'control' ? 'USER_CONTROLLING' : w.kind === 'paused' ? 'PAUSED' : 'WAITING_FOR_USER';
+  const task: TaskStateName = w.kind === 'approval' || w.kind === 'profile' || w.kind === 'email' ? 'WAITING_FOR_APPROVAL' : w.kind === 'control' ? 'USER_CONTROLLING' : w.kind === 'paused' ? 'PAUSED' : 'WAITING_FOR_USER';
   return { kind: 'wait', step, stepState: saved as unknown as Record<string, any>, stage: clip(`Waiting for you: ${w.text}`, 200), progress: progressOf(s), output: statusOutput(s, task) };
 }
 
@@ -340,6 +407,16 @@ function report(s: TaskCheckpoint, goal: string): string {
       lines.push(x.outcome === 'confirmed'
         ? `- Confirmed by the site${x.reference ? `, reference **${x.reference}**` : ''} (${x.url ?? ''})`
         : `- Pressed, but the site showed no confirmation: it may not have been sent. ARO did not send it again. (${x.url ?? ''})`);
+    }
+    lines.push('');
+  }
+  if (s.emails?.some((e) => e.outcome !== 'declined')) {
+    lines.push('## Emails', '');
+    for (const e of s.emails.filter((x) => x.outcome !== 'declined')) {
+      const what = `"${e.subject}" to ${e.to.join(', ')}${e.files.length ? ` with ${e.files.join(', ')}` : ''}`;
+      lines.push(e.outcome === 'sent'
+        ? `- Sent ${what}`
+        : e.outcome === 'unknown' ? `- ${what}: ARO can't tell whether it was sent. It did not send it again; check your Sent folder.` : `- Not sent: ${what}. ${e.note ?? ''}`.trim());
     }
     lines.push('');
   }
@@ -469,6 +546,10 @@ async function start(s: TaskCheckpoint, job: JobInput, ctx: JobContext, sites: S
   if (job.input.use_profile === true && !s.profile) {
     const asked = await offerProfile(s, job, ctx);
     if (asked) return asked;
+  }
+  if (isApplicationSkill(job.input.skill) && s.mail === undefined && ctx.db) {
+    const accounts = await mailAccounts(ctx.db, job.userId).catch(() => [] as MailAccount[]);
+    s.mail = accounts.find((a) => a.status === 'ok') ?? null;
   }
   s.n += 1;
   s.pending = { key: `${job.id}:${s.n}`, tool: 'browser_navigate', args: { url }, what: describe('browser_navigate', { url }), level: 'prepare', phase: 'ready' };
@@ -729,8 +810,13 @@ function prompt(s: TaskCheckpoint, job: JobInput): string {
   const profile = s.profile?.state === 'used'
     ? `\nThe user's profile (they agreed to use these details for this task; use them exactly as written, never change or add to them, and ask_user when something the form needs is not here):\n<profile>\n${s.profile.text}\n</profile>`
     : '';
+  const mail = s.mail && isApplicationSkill(job.input.skill)
+    ? `\nThe user connected their ${s.mail.provider === 'gmail' ? 'Gmail' : 'Outlook'} account. If the opportunity asks for applications by email, use send_email; ARO shows the user the whole email first.`
+    : '';
+  const emails = (s.emails ?? []).filter((e) => e.outcome !== 'declined').map((e) => `- "${e.subject}" to ${e.to.join(', ')}: ${e.outcome === 'sent' ? 'sent' : e.outcome === 'unknown' ? 'may have been sent' : 'not sent'}`).join('\n');
   return [
-    `${skill}Goal (from the user): ${str(job.input.goal, 3000)}${files}${profile}`,
+    `${skill}Goal (from the user): ${str(job.input.goal, 3000)}${files}${profile}${mail}`,
+    emails ? `\nEmails so far (never send one again):\n${emails}` : '',
     `\nSteps so far:\n${steps}`,
     sent ? `\nAlready sent (never press these again):\n${sent}` : '',
     s.notes.length ? `\nNotes from ARO:\n${s.notes.join('\n')}` : '',
@@ -751,7 +837,8 @@ async function think(s: TaskCheckpoint, job: JobInput, ctx: JobContext, sites: S
   const endpoint = ctx.endpoints[0];
   if (!endpoint) return { kind: 'retry', message: 'No model is available right now.' };
   const started = Date.now();
-  const turn = await chatWithTools(endpoint, SYSTEM, [{ role: 'user', text: prompt(s, job) }], ACTION_TOOLS, {
+  const tools = s.mail && isApplicationSkill(job.input.skill) ? [...ACTION_TOOLS, SEND_EMAIL_TOOL] : ACTION_TOOLS;
+  const turn = await chatWithTools(endpoint, SYSTEM, [{ role: 'user', text: prompt(s, job) }], tools, {
     fetchImpl: ctx.fetchImpl, maxTokens: 800,
     signal: AbortSignal.timeout(Math.max(5_000, Math.min(90_000, ctx.timeLeft() - 10_000))),
   });
@@ -767,6 +854,7 @@ async function think(s: TaskCheckpoint, job: JobInput, ctx: JobContext, sites: S
   if (call.name === 'ask_user') {
     return waitFor(s, { kind: 'question', text: str(call.args.question, 500) || 'ARO needs a detail from you.' }, 'resume');
   }
+  if (call.name === 'send_email' && tools.includes(SEND_EMAIL_TOOL)) return await proposeEmail(s, job, ctx, call.args);
   if (!ACTION_TOOLS.some((t) => t.name === call.name)) {
     s.notes.push(`[ARO: ${call.name} is not an action you can use here.]`);
     return next(s, 'think', 'Choosing the next step');
@@ -803,6 +891,7 @@ function resume(s: TaskCheckpoint): StepResult {
   s.waiting = undefined;
   const at = new Date().toISOString();
   if (w.kind === 'profile') return profileAnswer(s, w, r, at);
+  if (w.kind === 'email') return emailAnswer(s, r, at);
   if (r.handback === true) return handBack(s, w, r);
   switch (w.kind) {
     case 'approval': {
@@ -888,10 +977,128 @@ function handBack(s: TaskCheckpoint, w: Waiting, r: Record<string, unknown>): St
   return next(s, 'look', 'Reading the page', { task: 'RESUMING' });
 }
 
+// ------------------------------------------------------------------ email (stage 9)
+
+const mailTitle = (a: MailAccount) => (a.provider === 'gmail' ? 'Gmail' : 'Outlook');
+
+async function emailHash(d: { to: string[]; cc?: string[]; subject: string; text: string }): Promise<string> {
+  const norm = JSON.stringify([[...d.to].map((x) => x.toLowerCase()).sort(), [...(d.cc ?? [])].map((x) => x.toLowerCase()).sort(), d.subject, d.text]);
+  const bytes = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(norm)));
+  return Array.from(bytes.slice(0, 12), (b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+/** The model wants to send an email: checked, then shown to the user in full. Nothing is sent yet. */
+async function proposeEmail(s: TaskCheckpoint, job: JobInput, ctx: JobContext, args: Record<string, unknown>): Promise<StepResult> {
+  const refuse = (why: string) => {
+    s.notes.push(`[ARO: the email was not sent: ${why}]`);
+    return next(s, 'think', 'Choosing the next step');
+  };
+  if (!s.mail) return refuse('no email account is connected.');
+  const draft = checkDraft({ to: args.to, cc: args.cc, subject: args.subject, text: args.text });
+  if (typeof draft === 'string') return refuse(draft);
+  const lib = libraryFiles(job.input, s);
+  const files = (Array.isArray(args.attach) ? args.attach : []).map((x) => str(x, 300)).filter(Boolean);
+  const unknown = files.filter((f) => !lib.some((l) => l.name === f));
+  if (unknown.length) return refuse(`${unknown.map((f) => `"${f}"`).join(', ')} ${unknown.length === 1 ? 'is' : 'are'} not among the Library files you were given.`);
+  const hash = await emailHash(draft);
+  const before = (s.emails ?? []).find((e) => e.hash === hash && (e.outcome === 'sent' || e.outcome === 'unknown'));
+  if (before) return refuse(before.outcome === 'sent' ? 'this exact email was already sent. Never send it again.' : 'this email may already have been sent. Never send it again.');
+  if ((s.emails ?? []).filter((e) => e.outcome === 'sent' || e.outcome === 'unknown').length >= MAX_EMAILS) return refuse(`a task sends at most ${MAX_EMAILS} emails.`);
+  const from = (ctx.db ? await mailFrom(ctx.db, ctx.env ?? ((n) => Deno.env.get(n)), job.userId, s.mail, { fetchImpl: ctx.fetchImpl, resolve: ctx.resolveDns }) : null)
+    ?? `your ${mailTitle(s.mail)} account`;
+  s.n += 1;
+  s.mailPending = { key: `${job.id}:mail:${s.n}`, hash, draft, files, from, phase: 'ask' };
+  return waitFor(s, {
+    kind: 'email',
+    text: `Send this email from ${from}? Read it first: ARO sends exactly this, once.`,
+    details: [
+      `From: ${from}`, `To: ${draft.to.join(', ')}`, ...(draft.cc?.length ? [`Cc: ${draft.cc.join(', ')}`] : []), `Subject: ${draft.subject}`,
+      ...(files.length ? [`Attachments: ${files.join(', ')}`] : []),
+    ],
+    email: { from, to: draft.to, cc: draft.cc ?? [], subject: draft.subject, text: draft.text, files },
+  }, 'resume');
+}
+
+function emailAnswer(s: TaskCheckpoint, r: Record<string, unknown>, at: string): StepResult {
+  const p = s.mailPending;
+  if (!p || p.phase !== 'ask') return next(s, 'think', 'Choosing the next step', { task: 'RESUMING' });
+  const what = `Email "${clip(p.draft.subject, 80)}" to ${p.draft.to.join(', ')}`;
+  s.approvals = [...s.approvals, { key: p.key, what, approved: r.approve === true, at }].slice(-40);
+  if (r.approve !== true) {
+    s.emails = [...(s.emails ?? []), { hash: p.hash, to: p.draft.to, subject: p.draft.subject, files: p.files, outcome: 'declined' as const, at }].slice(-10);
+    addLog(s, { tool: 'send_email', what, result: 'declined' });
+    s.notes.push(`[ARO: the user said no to sending "${clip(p.draft.subject, 80)}". Don't send it; change it only if they asked, or finish.]`);
+    s.mailPending = undefined;
+    return next(s, 'think', 'Choosing the next step', { task: 'RESUMING' });
+  }
+  p.phase = 'ready';
+  return next(s, 'mail', 'Sending the email', { task: 'RESUMING' });
+}
+
+/** Sends the approved email, once (see the header). */
+async function mailStep(s: TaskCheckpoint, job: JobInput, ctx: JobContext): Promise<StepResult> {
+  const p = s.mailPending;
+  if (!p || p.phase === 'ask') return next(s, 'think', 'Choosing the next step');
+  const at = new Date().toISOString();
+  const what = `Email "${clip(p.draft.subject, 80)}" to ${p.draft.to.join(', ')}`;
+  const record = (outcome: SentMail['outcome'], extra: { id?: string; note?: string } = {}) => {
+    s.emails = [...(s.emails ?? []), { hash: p.hash, to: p.draft.to, subject: p.draft.subject, files: p.files, outcome, at, ...extra }].slice(-10);
+    s.mailPending = undefined;
+  };
+  if (p.phase === 'ready') {
+    // Marked first, with this attempt: a run after a crash sees another attempt and never sends again.
+    p.phase = 'sending';
+    p.attempt = job.attempt;
+    return next(s, 'mail', 'Sending the email');
+  }
+  if (p.attempt !== job.attempt) {
+    record('unknown', { note: 'The task stopped while sending.' });
+    addLog(s, { tool: 'send_email', what, result: 'unknown', note: 'may have been sent' });
+    s.notes.push(`[ARO: the task stopped while sending "${clip(p.draft.subject, 80)}"; it may have been sent. Never send it again. Finish and tell the user to check their Sent folder.]`);
+    return next(s, 'think', 'Choosing the next step');
+  }
+  if (!ctx.db || !s.mail) {
+    record('failed', { note: "ARO couldn't reach your email account." });
+    addLog(s, { tool: 'send_email', what, result: 'failed' });
+    s.notes.push('[ARO: the email could not be sent: the account is not available. Finish and say so.]');
+    return next(s, 'think', 'Choosing the next step');
+  }
+  const files: EmailFile[] = [];
+  const lib = libraryFiles(job.input, s);
+  try {
+    for (const name of p.files) {
+      const f = lib.find((l) => l.name === name);
+      const where = f ? await ctx.db.rpc<{ bucket?: string; path?: string; mime?: string } | null>('aro_asset_file', { p_user: job.userId, p_id: f.id }) : null;
+      if (!where?.bucket || !where.path || !ctx.storage) throw new MailError(`"${name}" is no longer in your Library. Nothing was sent.`, 'failed');
+      const got = await ctx.storage.download(where.bucket, where.path, 3_000_000);
+      files.push({ name, type: where.mime ?? got.contentType, bytes: got.body });
+    }
+    const big = filesProblem(files);
+    if (big) throw new MailError(`${big} Nothing was sent.`, 'failed');
+    const env = ctx.env ?? ((n: string) => Deno.env.get(n));
+    const sent = await sendMail(ctx.db, env, job.userId, s.mail, { ...p.draft, files }, { fetchImpl: ctx.fetchImpl, resolve: ctx.resolveDns });
+    record('sent', sent.id ? { id: sent.id } : {});
+    addLog(s, { tool: 'send_email', what, result: 'done' });
+    s.notes.push(`[ARO: the email "${clip(p.draft.subject, 80)}" was sent from ${p.from}. Don't send it again.]`);
+  } catch (err) {
+    const e = err instanceof MailError ? err : new MailError(`Something went wrong before sending: ${err instanceof Error ? err.message : String(err)}. Nothing was sent.`, 'failed');
+    record(e.outcome, { note: clip(e.message, 300) });
+    addLog(s, { tool: 'send_email', what, result: e.outcome === 'unknown' ? 'unknown' : 'failed', note: clip(e.message, 200) });
+    s.notes.push(e.outcome === 'unknown'
+      ? `[ARO: ${e.message} Never send it again. Finish and tell the user to check their Sent folder.]`
+      : `[ARO: the email was not sent: ${e.message}]`);
+  }
+  return next(s, 'think', 'Choosing the next step');
+}
+
 function verify(s: TaskCheckpoint, job: JobInput): StepResult {
   const unknown = s.browser.submits.filter((x) => x.outcome !== 'confirmed');
   if (unknown.length && !/may not have been sent|not sure|check the site/i.test(s.summary ?? '')) {
     s.summary = `${s.summary ?? ''} The site showed no confirmation for ${unknown.length === 1 ? 'one send' : `${unknown.length} sends`}: it may not have been sent. ARO did not send it again; check the site.`.trim();
+  }
+  const maybe = (s.emails ?? []).filter((e) => e.outcome === 'unknown');
+  if (maybe.length && !/sent folder/i.test(s.summary ?? '')) {
+    s.summary = `${s.summary ?? ''} ARO can't tell whether ${maybe.length === 1 ? 'one email was' : `${maybe.length} emails were`} sent; it did not send again. Check your Sent folder.`.trim();
   }
   const text = report(s, str(job.input.goal, 3000));
   s.waiting = undefined;
@@ -905,7 +1112,11 @@ function verify(s: TaskCheckpoint, job: JobInput): StepResult {
 /** The record kept in the user's Applications list. "submitted" only when the site confirmed the send. */
 export function applicationRow(s: TaskCheckpoint, job: JobInput, out: StepResult): Record<string, unknown> {
   const confirmed = s.browser.submits.find((x) => x.outcome === 'confirmed');
-  const status = confirmed ? 'submitted' : s.browser.submits.length ? 'unknown' : out.kind === 'fail' ? 'failed' : 'not_submitted';
+  // An email the provider accepted counts as sent; one whose answer was lost is "unknown".
+  const mailed = (s.emails ?? []).find((e) => e.outcome === 'sent');
+  const maybeMailed = (s.emails ?? []).some((e) => e.outcome === 'unknown');
+  const status = confirmed || mailed ? 'submitted'
+    : s.browser.submits.length || maybeMailed ? 'unknown' : out.kind === 'fail' ? 'failed' : 'not_submitted';
   const a = s.app ?? {};
   const fallback = APPLICATION_SKILLS.find((x) => x.id === job.input.skill)?.noun ?? 'Application';
   return {
@@ -918,7 +1129,7 @@ export function applicationRow(s: TaskCheckpoint, job: JobInput, out: StepResult
     status,
     ...(confirmed?.reference ? { reference: confirmed.reference } : {}),
     ...(a.deadline ? { deadline: a.deadline } : {}),
-    notes: clip(out.kind === 'fail' ? out.message : s.summary ?? '', 2000),
+    notes: clip(`${out.kind === 'fail' ? out.message : s.summary ?? ''}${mailed ? ` Sent by email to ${mailed.to.join(', ')}.` : ''}`.trim(), 2000),
   };
 }
 
@@ -940,6 +1151,7 @@ async function stepOf(s: TaskCheckpoint, job: JobInput, ctx: JobContext): Promis
     case 'look': return await look(s, job, ctx);
     case 'think': return await think(s, job, ctx, sites);
     case 'resume': return resume(s);
+    case 'mail': return await mailStep(s, job, ctx);
     default: return { kind: 'fail', message: `Unknown step ${job.step}.` };
   }
 }
