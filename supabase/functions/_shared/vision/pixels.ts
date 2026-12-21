@@ -18,6 +18,10 @@ export type Box = [number, number, number, number];
 /** Decoding is done on the server's CPU, which each request has little of: larger pictures are read whole, never cropped. */
 export const MAX_DECODE_PIXELS = 6_000_000;
 const CROP_TARGET = 1024;
+/** Below this many pixels on the short side, ARO Vision reads the words right but puts them too high or too low. */
+const SHORT_SIDE = 700;
+const LONG_SIDE = 2048;
+const MAX_ENLARGE = 4;
 const QUALITY = 88;
 
 export function canDecode(info: PictureInfo): boolean {
@@ -77,13 +81,22 @@ export function widen(box: Box): Box {
   return [nl, nt, nr, nb];
 }
 
+/** How many times to enlarge a picture so that positions in it are read right (1: it is large enough). */
+export function enlargeBy(width: number, height: number): number {
+  return Math.max(1, Math.min(MAX_ENLARGE, SHORT_SIDE / Math.min(width, height), LONG_SIDE / Math.max(width, height)));
+}
+
 /** Cuts a region out and enlarges it (at most 4 times), as a JPEG. */
 export function cropPicture(p: Pixels, box: Box): Uint8Array {
   const x0 = Math.min(p.width - 1, Math.floor(box[0] / 1000 * p.width));
   const y0 = Math.min(p.height - 1, Math.floor(box[1] / 1000 * p.height));
   const w = Math.max(1, Math.min(p.width - x0, Math.ceil((box[2] - box[0]) / 1000 * p.width)));
   const h = Math.max(1, Math.min(p.height - y0, Math.ceil((box[3] - box[1]) / 1000 * p.height)));
-  const scale = Math.max(0.05, Math.min(4, CROP_TARGET / Math.max(w, h)));
+  return scaled(p, x0, y0, w, h, Math.max(0.05, Math.min(MAX_ENLARGE, CROP_TARGET / Math.max(w, h)), enlargeBy(w, h)));
+}
+
+/** The part of the picture that starts at x0, y0, made larger or smaller, as a JPEG. */
+function scaled(p: Pixels, x0: number, y0: number, w: number, h: number, scale: number): Uint8Array {
   const ow = Math.max(1, Math.round(w * scale));
   const oh = Math.max(1, Math.round(h * scale));
   const out = new Uint8Array(ow * oh * 4);
@@ -108,8 +121,9 @@ export function cropPicture(p: Pixels, box: Box): Uint8Array {
   return new Uint8Array(jpeg.encode({ data: out, width: ow, height: oh }, QUALITY).data);
 }
 
-/** The whole picture as an upright JPEG. */
-export function encodePicture(p: Pixels): Uint8Array {
+/** The whole picture as an upright JPEG, `scale` times as large. */
+export function encodePicture(p: Pixels, scale = 1): Uint8Array {
+  if (scale !== 1) return scaled(p, 0, 0, p.width, p.height, scale);
   return new Uint8Array(jpeg.encode({ data: p.data, width: p.width, height: p.height }, QUALITY).data);
 }
 

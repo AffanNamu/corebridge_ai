@@ -23,7 +23,7 @@ import {
 import { type CapabilityDeps, keyReaders, learnTextOnly, resolveVision, takesPictures, type VisionCapability } from './capability.ts';
 import { pictureProblem } from './errors.ts';
 import { base64Of, bytesOf, inspectPicture, type PictureInfo } from './image_info.ts';
-import { type Box, boxInPicture, canDecode, cropPicture, decodePicture, encodePicture, type Pixels, widen } from './pixels.ts';
+import { type Box, boxInPicture, canDecode, cropPicture, decodePicture, encodePicture, enlargeBy, type Pixels, widen } from './pixels.ts';
 
 /** Pictures read per message; more than this are named but not read. */
 export const MAX_PICTURES_READ = 4;
@@ -277,15 +277,17 @@ export class VisionGateway {
     let pixels: Pixels | undefined;
     let shown = picture;
     let size = { width: picture.info.width, height: picture.info.height };
-    // A phone photo stored on its side is turned first: many models ignore the note that says which way is up.
-    if (picture.info.orientation > 1 && canDecode(picture.info)) {
+    // A phone photo stored on its side is turned first: many models ignore the note that says which way is up. A small
+    // picture is enlarged: the hosted model misplaces what it sees in one (docs/VISION_GATEWAY.md, live test).
+    const scale = enlargeBy(size.width, size.height);
+    if ((picture.info.orientation > 1 || scale > 1) && canDecode(picture.info)) {
       try {
         pixels = decodePicture(bytesOf(picture.data)!, picture.info);
-        const bytes = encodePicture(pixels);
+        const bytes = encodePicture(pixels, scale);
         size = { width: pixels.width, height: pixels.height };
         shown = { ...picture, data: base64Of(bytes), info: { type: 'image/jpeg', ...size, orientation: 1, bytes: bytes.length } };
       } catch (err) {
-        console.warn('vision gateway: could not turn the picture', err instanceof Error ? err.message : err);
+        console.warn('vision gateway: could not turn or enlarge the picture', err instanceof Error ? err.message : err);
       }
     }
     const says = question.trim() ? `The user's message with this picture: ${question.trim().slice(0, 2_000)}` : 'The user sent this picture without a question.';

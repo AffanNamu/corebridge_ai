@@ -211,8 +211,9 @@ Deno.test({ name: '8. several pictures are read apart, numbered, and compared', 
 
 Deno.test({ name: '8. one unreadable picture of two: the other is still used, and the model is told', ...opts, fn: async () => {
   const db = await database();
-  const m = models({ vision: (c) => (c.images === 1 && c.data.includes(B) ? Response.json({ error: { message: 'Could not process image' } }, { status: 400 }) : c.images === 2 ? 'SAME: x' : REPORT) });
-  const out = await chat(db, m, { provider: 'aro', model: 'aro-1.5', messages: [ask('Describe', A, B)] }, 't8b');
+  const bad = jpegBase64(1000, 700); // large enough to be sent as it is, so it can be told apart
+  const m = models({ vision: (c) => (c.images === 1 && c.data.includes(bad) ? Response.json({ error: { message: 'Could not process image' } }, { status: 400 }) : c.images === 2 ? 'SAME: x' : REPORT) });
+  const out = await chat(db, m, { provider: 'aro', model: 'aro-1.5', messages: [ask('Describe', A, bad)] }, 't8b');
   assertEquals(error(out), undefined, error(out));
   assertStringIncludes(m.answers()[0]!.text, 'it could not be read this time. Tell the user.');
 } });

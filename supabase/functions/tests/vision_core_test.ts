@@ -8,7 +8,7 @@ import { forgetLearned, keyReaders, LEARNED_MS, learnTextOnly, resolveVision, ta
 import { pictureProblem } from '../_shared/vision/errors.ts';
 import { askedPictures, withoutPictures, withPictures } from '../_shared/vision/gateway.ts';
 import { inspectPicture } from '../_shared/vision/image_info.ts';
-import { boxInPicture, cropPicture, decodePicture, encodePicture, type Pixels, turn, widen } from '../_shared/vision/pixels.ts';
+import { boxInPicture, cropPicture, decodePicture, encodePicture, enlargeBy, type Pixels, turn, widen } from '../_shared/vision/pixels.ts';
 import { picture } from './vision_pictures.ts';
 
 const env = (v: Record<string, string>) => (n: string) => v[n];
@@ -53,6 +53,27 @@ Deno.test('a crop shows the right part, and positions in it map back to the whol
   assertFalse(red(crop, 0.02, 0.02));
   const whole = boxInPicture([450, 450, 550, 550], area);
   assert(whole[0] >= 800 && whole[2] <= 900 && whole[1] >= 100 && whole[3] <= 200, JSON.stringify(whole));
+});
+
+Deno.test('a small picture is enlarged before it is read, a large one is left alone', () => {
+  assertEquals(enlargeBy(1200, 896), 1);
+  assertEquals(enlargeBy(4000, 300), 1); // already as wide as is useful
+  assertEquals(enlargeBy(100, 100), 4);
+  const p = picture(300, 176);
+  const bytes = encodePicture(p, enlargeBy(p.width, p.height));
+  const info = inspectPicture(bytes);
+  assert(typeof info !== 'string');
+  assertEquals([info.width, info.height], [1193, 700]);
+  const large = decodePicture(bytes, info);
+  assert(red(large, 0.85, 0.15));
+  assertFalse(red(large, 0.85, 0.3));
+  assertFalse(red(large, 0.75, 0.15));
+});
+
+Deno.test('a thin part is enlarged until its short side can be read', () => {
+  const info = inspectPicture(cropPicture(picture(1600, 1200), [0, 0, 1000, 250]));
+  assert(typeof info !== 'string');
+  assertEquals([info.width, info.height], [2048, 384]);
 });
 
 Deno.test('a report keeps read, seen, concluded and uncertain things apart', () => {
