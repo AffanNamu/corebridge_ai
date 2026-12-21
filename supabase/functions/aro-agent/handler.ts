@@ -1076,7 +1076,7 @@ export async function runAgent(
           // Steps only the user can do that the report doesn't mention (docs/FINAL_REPORT.md). A question isn't the end yet.
           if (state.manual?.length && !(turn!.text ?? '').trim().endsWith('?')) {
             const untold = untoldSteps(state.manual, turn!.text ?? '');
-            if (untold.length) send({ type: 'text', text: stepsText(untold) });
+            if (untold.length) send({ type: 'text', text: stepsText(untold), addsToReport: true });
             state.manual = undefined;
           }
           await save('completed');

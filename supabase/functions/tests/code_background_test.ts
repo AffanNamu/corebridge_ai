@@ -180,3 +180,23 @@ Deno.test({ name: 'a build that stops with plan steps left is told to carry on, 
   assertEquals(job.output.commits.length, 1);
   assertStringIncludes(job.output.report, '2 of 2 steps done.');
 } });
+
+Deno.test({ name: 'a build report keeps the summary and adds the step it left out', ...pg, fn: async () => {
+  const db = await testDb();
+  const model = scriptedModel([
+    { calls: [STEPS('in_progress', 'pending')] },
+    { calls: [{ name: 'write_file', args: { path: 'src/pay.ts', content: 'export const key = process.env.PAYSTACK_SECRET;\n' } }] },
+    { calls: [{ name: 'commit_and_push', args: { message: 'Add payments' } }] },
+    { calls: [STEPS('done', 'done')] },
+    { text: 'Customers can now pay on the page.' },
+  ]);
+  const fetchImpl = githubFetch(fakeRepo({ 'README.md': '# shop\n' }), model.handler);
+  const pending: Promise<unknown>[] = [];
+  const out = await call(db, 'u1', { action: 'job_submit', engine: 'code.project', input: { repo: { owner: 'acme', name: 'app' }, message: 'Add payments' }, github_token: TOKEN }, fetchImpl, pending);
+  await settle(pending);
+  const job = (await call(db, 'u1', { action: 'job_get', id: out.plan.jobs[0].id }, fetchImpl, pending)).job;
+  assertEquals(job.state, 'completed', JSON.stringify(job.output));
+  assertStringIncludes(job.output.report, 'Customers can now pay on the page.');
+  assertStringIncludes(job.output.report, 'What you still need to do');
+  assertStringIncludes(job.output.report, 'PAYSTACK_SECRET');
+} });

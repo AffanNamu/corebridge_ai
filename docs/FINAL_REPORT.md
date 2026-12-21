@@ -29,7 +29,7 @@ A model can forget a step, so ARO also finds them itself (ARO Code only, from th
    merged yet. ARO leaves out what it already did itself in the task (a migration it applied after approval).
 2. The list is kept in the task's state (`manual`), also through an approval or an automatic round.
 3. At the end, every step whose name the report doesn't mention is added after it under "What you still need to do". Then
-   the list is cleared.
+   the list is cleared. In a background build the added steps follow ARO's summary in the job report.
 
 Settings the platform provides itself (`NODE_ENV`, `PORT`, `SUPABASE_URL` inside a Supabase function…) are left out, and so are
 settings the changed files already used, tests and docs. Values are never read or shown, only names. Runs that answer in a
@@ -39,4 +39,5 @@ GitHub comment keep their short summary.
 A step ARO did itself but doesn't name in its report can be listed too. Migrations and functions are matched by name, so a
 report that only says "I updated the database" doesn't count as mentioning the migration.
 
-Tests: `supabase/functions/tests/final_report_test.ts`, `final_report_agent_test.ts`.
+Tests: `supabase/functions/tests/final_report_test.ts`, `final_report_agent_test.ts`,
+`code_background_test.ts`.

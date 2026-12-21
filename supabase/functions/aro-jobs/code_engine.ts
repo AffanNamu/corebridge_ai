@@ -221,7 +221,10 @@ async function readRound(res: Response, s: CodeState): Promise<string> {
     }
     switch (e.type) {
       case 'text':
-        if (typeof e.text === 'string' && e.text.trim()) s.summary = clip(e.text.trim(), 4000);
+        // Steps for the user that ARO's report left out come after it as a message of their own (docs/FINAL_REPORT.md).
+        if (typeof e.text === 'string' && e.text.trim()) {
+          s.summary = e.addsToReport === true && s.summary ? `${clip(s.summary, 3000)}\n\n${clip(e.text.trim(), 3000)}` : clip(e.text.trim(), 4000);
+        }
         break;
       case 'error':
         s.errors.push(clip(String(e.message ?? 'error'), 300));
