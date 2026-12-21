@@ -207,4 +207,39 @@ void main() {
       await t.pumpAndSettle();
     });
   }
+
+  testWidgets('packages that cannot be installed are not shown as failed tests', (t) async {
+    t.view.devicePixelRatio = 1;
+    t.view.physicalSize = const Size(390, 844);
+    addTearDown(t.view.reset);
+    addTearDown(() => AppColors.use(AroPalette.dark));
+    const crash = 'Internal Error: ENOENT: no such file or directory';
+    await t.pumpWidget(ProviderScope(
+      overrides: [
+        firebaseServiceProvider.overrideWithValue(_Firebase()),
+        userSettingsRepositoryProvider.overrideWithValue(_Settings()),
+        connectClientProvider.overrideWithValue(_Connect()),
+        gitHubApiProvider.overrideWithValue(_GitHub()),
+        mcpServersRepositoryProvider.overrideWithValue(_Mcp()),
+        agentSessionRepositoryProvider.overrideWithValue(_Sessions()),
+        agentClientProvider.overrideWithValue(_Agent(const [
+          {'type': 'verify', 'ok': null, 'setup': true, 'label': 'pnpm test', 'summary': crash},
+          {'type': 'verify', 'ok': false, 'setup': true, 'label': 'yarn test', 'summary': crash},
+          {'type': 'verify', 'ok': false, 'label': 'npm test', 'summary': '1 failing'},
+          {'type': 'done', 'status': 'completed'},
+        ], Completer<void>()..complete())),
+      ],
+      child: MaterialApp(theme: AppTheme.light(), builder: (context, child) => AroThemeScope(child: child!), home: const RepoAgentScreen(repo: repo)),
+    ));
+    await t.pump(const Duration(milliseconds: 300));
+    await t.enterText(find.byType(TextField).first, 'push it to github');
+    await t.pump();
+    await t.tap(find.byTooltip('Send'));
+    for (var i = 0; i < 20; i++) {
+      await t.pump(const Duration(milliseconds: 100));
+    }
+    expect(find.text('Tests did not run (pnpm test): installing packages failed'), findsOneWidget);
+    expect(find.text('Tests did not run (yarn test): installing packages failed — commit held back'), findsOneWidget);
+    expect(find.text('Tests failed (npm test) — commit held back'), findsOneWidget);
+  });
 }

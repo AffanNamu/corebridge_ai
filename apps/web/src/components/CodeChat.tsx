@@ -266,7 +266,8 @@ export function CodeChat({ sessionId, repo, onRepoChange, onSaved, opened, onOpe
           break;
         }
         case 'verify':
-          if (e.ok == null) setLive(`Running ${e.label ?? 'tests'}…`);
+          if (e.setup === true) push({ kind: 'review', text: `Tests did not run (${e.label ?? 'tests'}): installing packages failed${e.ok === false ? ', commit held back' : ''}`, ok: false, at });
+          else if (e.ok == null) setLive(`Running ${e.label ?? 'tests'}…`);
           else push({ kind: 'review', text: e.ok ? `Tests passed (${e.label ?? 'tests'})` : `Tests failed (${e.label ?? 'tests'}): commit held back`, ok: e.ok === true, at });
           break;
         case 'question': {

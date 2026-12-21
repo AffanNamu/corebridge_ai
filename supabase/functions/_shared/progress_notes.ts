@@ -14,7 +14,9 @@ export const PROGRESS_NOTES_RULE =
   '   - when a check fails or something blocks you: say so and what you will try instead ("The test still fails, so it is not only the null check. Let me check the token refresh.").\n' +
   '   Write a note whenever the last results changed what you know. Use the user\'s language. No filler ("Great!", "Sure!") and no repeating earlier notes.\n' +
   '   A note about what you will do next goes in the SAME reply as the tool call that does it. A reply with no tool call ends your turn, ' +
-  'so never end with "let me check…" or "next I will…": either make the call now, or give the user your final answer.';
+  'so never end with "let me check…" or "next I will…": either make the call now, or give the user your final answer.\n' +
+  '   Never stop to ask "Would you like me to proceed?" for work the user already asked for: do it. Steps that need approval ask ' +
+  'the user by themselves. Stop only when the work is done, or when you need a decision or something only the user can do.';
 
 /** After this many tool-call replies in a row without a note, the model is reminded. */
 export const SILENT_TURNS_BEFORE_NUDGE = 2;
@@ -89,19 +91,52 @@ export function followThroughNote(text: string): string {
     'Do that step now with a tool call. If the work is actually finished, give your final answer to the user instead.';
 }
 
+const PERMISSION = /\b(?:would you like (?:me )?to|(?:do )?you want me to|shall i|should i|may i|can i|is it ok(?:ay)? (?:if i|to))\b[^?]*\b(?:proceed|continue|go ahead|go on|start|begin|carry on|move on|keep going|do (?:this|that|it|these|so))\b[^?]*\?$/i;
+
+/** True when [text] ends by asking only for a go-ahead ("Would you like me to proceed?"), not for a choice. */
+export function asksToProceed(text: string): boolean {
+  const last = text.trim().split(/(?<=[.!?…:])\s+|\n+/).slice(-1)[0] ?? '';
+  return PERMISSION.test(last) && !/\bor\b/i.test(last);
+}
+
+const NON_STOP = /\bnon[- ]?stop\b|\b(?:don'?t|do not|never) (?:stop|ask)\b|\bstop asking\b|\bwithout (?:stopping|asking)\b|\buntil (?:you(?:'re| are)? |it(?:'s| is) )?(?:done|finish(?:ed)?|complete)\b|\bkeep (?:going|working)\b/i;
+const ASK_FIRST = /\bask me (?:first|before)\b|\bwait for (?:me|my)\b|\bstop (?:after|before|and (?:ask|wait))\b/i;
+const GO_AHEAD = /^\s*(?:yes|yeah|yep|ok|okay|sure|go|proceed|continue|do it|start|approved?)\b/i;
+
+/** The user already said to go on: the newest message is a yes, or they asked for non-stop work and didn't take it back. */
+export function userSaidGoOn(userTexts: string[]): boolean {
+  const newest = userTexts[userTexts.length - 1]?.trim() ?? '';
+  if (GO_AHEAD.test(newest) && !newest.endsWith('?') && !ASK_FIRST.test(newest)) return true;
+  for (let i = userTexts.length - 1; i >= 0; i--) {
+    if (NON_STOP.test(userTexts[i])) return true;
+    if (ASK_FIRST.test(userTexts[i])) return false;
+  }
+  return false;
+}
+
+/** What the user typed in this session (not ARO's own notes), oldest first. */
+export function userTexts(transcript: { role: string; text?: string }[]): string[] {
+  return transcript.filter((m) => m.role === 'user' && !!m.text && !isAroNote(m.text)).map((m) => m.text!);
+}
+
+const GO_ON_NOTE = `${FOLLOW_THROUGH_PREFIX} the user already told you to go ahead, so don't ask again.] ` +
+  'Do the work now with tool calls, and stop only when it is done or when you need something only the user can do.';
+
 /** Counts replies that announced work without doing it; resets when a tool is called. */
 export class FollowThrough {
   private count = 0;
 
   /** Call once per model reply. Returns the note to send back, or null when the run may end (or keep going as usual). */
-  check(text: string, toolCalls: number): string | null {
+  check(text: string, toolCalls: number, goOn = false): string | null {
     if (toolCalls > 0) {
       this.count = 0;
       return null;
     }
-    if (this.count >= MAX_FOLLOW_THROUGH || !promisesMoreWork(text)) return null;
+    if (this.count >= MAX_FOLLOW_THROUGH) return null;
+    const asks = goOn && asksToProceed(text);
+    if (!asks && !promisesMoreWork(text)) return null;
     this.count++;
-    return followThroughNote(text);
+    return asks ? GO_ON_NOTE : followThroughNote(text);
   }
 }
 

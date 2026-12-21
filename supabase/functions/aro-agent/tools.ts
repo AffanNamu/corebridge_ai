@@ -7,7 +7,7 @@ import { ProviderError } from '../_shared/integrations/errors.ts';
 import { CI_BLOCKED_PATH, type Confirmation, reviewChangeRequest, reviewCommit, reviewMerge } from '../_shared/integrations/policy.ts';
 import { changeRequestWord } from '../_shared/integrations/registry.ts';
 import type { SourceProvider } from '../_shared/integrations/source/provider.ts';
-import type { ToolCall, ToolDefinition, ToolResult } from '../_shared/llm/tool_chat.ts';
+import { INVALID_JSON_NOTE, type ToolCall, type ToolDefinition, type ToolResult } from '../_shared/llm/tool_chat.ts';
 import { CALC_TOOLS, runCalcTool } from '../_shared/calc.ts';
 import { type JsonSchema, validate } from '../_shared/schema.ts';
 import { readPage, type WebDeps, webSearch } from '../_shared/web.ts';
@@ -25,7 +25,7 @@ import { findFiles, grep, loadSnapshot, type Snapshot } from '../_shared/repo_sn
 import {
   formatResult, isJobId, runSandbox, runWorkspace, workspaceConfigured, type SandboxDeps, SandboxError, type SandboxInput, type SandboxOutcome, type SandboxResult, sandboxResult, toolchainsFor,
 } from '../_shared/sandbox.ts';
-import { ASK_TOOL, PLAN_TOOL, planFromArgs } from './plan.ts';
+import { ASK_TOOL, PLAN_TOOL, planFromArgs, tidyPlanArgs } from './plan.ts';
 import { SKILLS, skillByName } from '../_shared/skills/index.ts';
 import { runTool, type ToolMeterEvent } from '../_shared/registry/executor.ts';
 import { type AgentState, type FileBase, type KeepJob, MAX_ENV_TOOLS, MAX_FILE_BASES, MAX_KEEP_JOBS } from './state.ts';
@@ -428,6 +428,17 @@ const TOOLS_BY_NAME = new Map([...TOOL_DEFINITIONS, DOCS_TOOL, ...SANDBOX_TOOLS]
 export const MAX_SANDBOX_RUNS = 6;
 const MAX_SANDBOX_FILE_BYTES = 6 * 1024 * 1024;
 
+/** Turns on pnpm/yarn. The folder must exist first: corepack crashes ("realpathSync … ENOENT") when it doesn't. */
+const COREPACK = 'mkdir -p "$HOME/.local/bin" && corepack enable --install-directory "$HOME/.local/bin"';
+
+/** The exit code of a test run whose setup (installing packages) failed, so the tests never started. */
+export const SETUP_FAILED_EXIT = 97;
+const withSetup = (setup: string, test: string) => `{ ${setup}; } || exit ${SETUP_FAILED_EXIT}; ${test}`;
+
+/** Files that decide what gets installed: a failed install may come from a change to one of them. */
+export const changesPackages = (paths: string[]) =>
+  paths.some((p) => /(^|\/)(package\.json|package-lock\.json|pnpm-lock\.yaml|pnpm-workspace\.yaml|yarn\.lock|\.npmrc|\.yarnrc(\.yml)?|requirements[^/]*\.txt|pyproject\.toml|setup\.(py|cfg))$/.test(p));
+
 export interface TestPlan {
   command: string;
   toolchains: ('node' | 'go')[];
@@ -693,8 +704,9 @@ export class ToolRunner {
       (this.mcp?.searchable && call.name === FIND_TOOLS.name ? FIND_TOOLS : undefined);
     if (!def) return { id: call.id, name: call.name, content: `Unknown tool "${call.name}".`, isError: true, invalid: true };
     if ('_invalid_json' in call.args) {
-      return { id: call.id, name: call.name, content: 'The arguments were not valid JSON. Send a JSON object that matches the tool schema.', isError: true, invalid: true };
+      return { id: call.id, name: call.name, content: INVALID_JSON_NOTE, isError: true, invalid: true };
     }
+    if (call.name === PLAN_TOOL.name) call.args = tidyPlanArgs(call.args);
     const problems = validate(def.parameters as JsonSchema, call.args);
     if (problems.length) {
       return {
@@ -795,6 +807,8 @@ export class ToolRunner {
       };
     }
     if (call.name === 'create_pull_request') {
+      // Nothing committed: the call is refused with the reason, so the user isn't asked to approve something that can't happen.
+      if (!this.state.commits.length) return null;
       return reviewChangeRequest({
         provider: this.source.provider, head: this.state.workBranch, base: this.state.baseBranch, title: String(call.args.title ?? ''),
       });
@@ -1282,11 +1296,10 @@ export class ToolRunner {
         const pkg = JSON.parse((await this.currentText('package.json')) ?? '{}');
         const test = typeof pkg.scripts?.test === 'string' ? pkg.scripts.test : '';
         if (test && !/no test specified/i.test(test)) {
-          const corepack = 'corepack enable --install-directory "$HOME/.local/bin"';
-          if (files.has('pnpm-lock.yaml')) return { command: `${corepack} && pnpm install --frozen-lockfile && pnpm test`, toolchains: ['node'], label: 'pnpm test' };
-          if (files.has('yarn.lock')) return { command: `${corepack} && yarn install && yarn test`, toolchains: ['node'], label: 'yarn test' };
+          if (files.has('pnpm-lock.yaml')) return { command: withSetup(`${COREPACK} && pnpm install --frozen-lockfile`, 'pnpm test'), toolchains: ['node'], label: 'pnpm test' };
+          if (files.has('yarn.lock')) return { command: withSetup(`${COREPACK} && yarn install`, 'yarn test'), toolchains: ['node'], label: 'yarn test' };
           const install = files.has('package-lock.json') ? 'npm ci --no-audit --no-fund' : 'npm install --no-audit --no-fund';
-          return { command: `${install} && npm test`, toolchains: ['node'], label: 'npm test' };
+          return { command: withSetup(install, 'npm test'), toolchains: ['node'], label: 'npm test' };
         }
       } catch { /* not valid JSON: no npm tests */ }
     }
@@ -1297,8 +1310,7 @@ export class ToolRunner {
       const steps = ['python3 -m venv .venv', '. .venv/bin/activate', 'pip install -q pytest'];
       if (files.has('requirements.txt')) steps.push('pip install -q -r requirements.txt');
       if (files.has('pyproject.toml') || files.has('setup.py')) steps.push('(pip install -q -e . || true)');
-      steps.push('python -m pytest -q -x');
-      return { command: steps.join(' && '), toolchains: [], label: 'pytest' };
+      return { command: withSetup(steps.join(' && '), 'python -m pytest -q -x'), toolchains: [], label: 'pytest' };
     }
     if (files.has('go.mod')) return { command: 'go test ./...', toolchains: ['go'], label: 'go test' };
     return null;
@@ -1346,11 +1358,10 @@ export class ToolRunner {
       } catch { /* treat as no scripts */ }
       const deps = { ...pkg.dependencies, ...pkg.devDependencies };
       const scripts = pkg.scripts ?? {};
-      const corepack = 'corepack enable --install-directory "$HOME/.local/bin"';
       const [install, run] = files.has('pnpm-lock.yaml')
-        ? [`${corepack} && pnpm install --frozen-lockfile`, 'pnpm run']
+        ? [`${COREPACK} && pnpm install --frozen-lockfile`, 'pnpm run']
         : files.has('yarn.lock')
-        ? [`${corepack} && yarn install`, 'yarn run']
+        ? [`${COREPACK} && yarn install`, 'yarn run']
         : [files.has('package-lock.json') ? 'npm ci --no-audit --no-fund' : 'npm install --no-audit --no-fund', 'npm run'];
       const setup = typeof scripts.build === 'string' ? `${install} && ${run} build` : install;
       if (deps.next) {

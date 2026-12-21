@@ -87,8 +87,8 @@ import {
   parseCi,
   type PushMode,
 } from './state.ts';
-import { ciDecision, type InstallSaver, PACKAGE_CHECKED_TOOLS, type SandboxRun, toolDefinitions, ToolRunner } from './tools.ts';
-import { PROGRESS_NOTES_RULE, FollowThrough, isAroNote, SilenceCounter, withNudge } from '../_shared/progress_notes.ts';
+import { changesPackages, ciDecision, type InstallSaver, PACKAGE_CHECKED_TOOLS, type SandboxRun, SETUP_FAILED_EXIT, toolDefinitions, ToolRunner } from './tools.ts';
+import { PROGRESS_NOTES_RULE, FollowThrough, isAroNote, SilenceCounter, userSaidGoOn, userTexts, withNudge } from '../_shared/progress_notes.ts';
 import { SPOKEN_INPUT_CODE_RULE, SPOKEN_INPUT_RULE } from '../_shared/spoken.ts';
 import { keyForRequest } from '../_shared/provider_keys.ts';
 import { MeterSink } from '../_shared/metering.ts';
@@ -956,7 +956,7 @@ export async function runAgent(
         // "Now let me run the tests." with no tool call ran nothing: send it back to do that step instead of ending.
         // "I can't take screenshots" when the user asked for them: sent back once with what is true for this repository.
         const keepGoing = await shots.check(request, turn!.text ?? '', turn!.toolCalls.length, runner.sandboxEnabled, () => runner.repoPaths()) ??
-          follow.check(turn!.text ?? '', turn!.toolCalls.length);
+          follow.check(turn!.text ?? '', turn!.toolCalls.length, userSaidGoOn(userTexts(state.transcript)));
         if (turn!.toolCalls.length === 0 && keepGoing && options.now() < options.deadline) {
           state.transcript.push({ role: 'user', text: keepGoing });
           send({ type: 'status', text: 'Continuing…' });
@@ -1072,21 +1072,29 @@ export async function runAgent(
               if (run?.outcome.state === 'done') {
                 const r = run.outcome.result;
                 const passed = r.exit_code === 0 && !r.timed_out;
-                send({ type: 'verify', ok: passed, label: test.label, summary: r.output.slice(-800) });
-                if (!passed) {
+                // Installing packages failed, so no test ran: that is not "tests failed". It holds the commit back only
+                // when the commit changes what is installed; otherwise the commit goes on and says the tests didn't run.
+                const noSetup = r.exit_code === SETUP_FAILED_EXIT;
+                if (noSetup && !changesPackages(Object.keys(selected))) {
+                  send({ type: 'verify', ok: null, setup: true, label: test.label, summary: r.output.slice(-800) });
+                  testNote = `Tests (${test.label}) did not run: installing the packages failed in the sandbox. Tell the user.`;
+                } else if (!passed) {
+                  send({ type: 'verify', ok: false, ...(noSetup ? { setup: true } : {}), label: test.label, summary: r.output.slice(-800) });
                   state.testFailures = (state.testFailures ?? 0) + 1;
                   state.verified = undefined;
                   await record('tests', `Tests (${test.label}) failed on a commit attempt: ${r.output.trim().split('\n').slice(-6).join(' | ').slice(0, 400)}`);
                   send({ type: 'tool', id: call.id, name: call.name, input: summarizeArgs(call), detail: argsDetail(call) });
                   report({
                     id: call.id, name: call.name, isError: true,
-                    content: `Not committed: the repository's tests failed on your staged changes.\n${run.text}\n` +
+                    content: `Not committed: ${noSetup ? 'installing the packages failed with your staged changes, so the tests never ran' : "the repository's tests failed on your staged changes"}.\n${run.text}\n` +
                       'Fix the failures (run_in_sandbox to re-check), then call commit_and_push again.',
                   });
                   continue;
+                } else {
+                  send({ type: 'verify', ok: true, label: test.label, summary: r.output.slice(-800) });
+                  state.verified = { hash, passed: true };
+                  testNote = `Tests (${test.label}) passed on these changes.`;
                 }
-                state.verified = { hash, passed: true };
-                testNote = `Tests (${test.label}) passed on these changes.`;
               }
             }
           }

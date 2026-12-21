@@ -560,7 +560,15 @@ class _RepoAgentScreenState extends ConsumerState<RepoAgentScreen> {
             case 'verify':
               final ok = event.data['ok'];
               final label = event.data['label'] as String? ?? 'tests';
-              if (ok != null) {
+              if (event.data['setup'] == true) {
+                _timeline.add(AgentTimelineItem(
+                  kind: 'review',
+                  text: 'Tests did not run ($label): installing packages failed${ok == false ? ' — commit held back' : ''}',
+                  detail: (event.data['summary'] as String? ?? '').trim(),
+                  ok: false,
+                  at: at,
+                ));
+              } else if (ok != null) {
                 _timeline.add(AgentTimelineItem(
                   kind: 'review',
                   text: ok == true ? 'Tests passed ($label)' : 'Tests failed ($label) — commit held back',

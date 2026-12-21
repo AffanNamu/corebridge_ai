@@ -53,6 +53,35 @@ const npmTests = (input: any) =>
     ? { exit_code: 0, output: '1 passing' }
     : { exit_code: 1, output: 'AssertionError: expected 5, got -1\n1 failing' };
 
+const NO_INSTALL = () => ({ exit_code: 97, output: 'Internal Error: ENOENT\n    at Object.realpathSync (node:fs:2801:29)' });
+
+Deno.test('a crash while installing packages is not "tests failed": the commit goes on and says the tests did not run', async () => {
+  const repo = npmRepo();
+  const model = scriptedModel([
+    { calls: [PLAN, { name: 'write_file', args: { path: 'src/math.js', content: 'exports.add = (a, b) => a + b;\n' } }] },
+    { calls: [{ name: 'commit_and_push', args: { message: 'Fix add' } }] },
+    { text: 'Committed. The tests did not run.' },
+  ]);
+  const out = await events(await handleRequest(request({ ...base, message: 'fix add' }), { verify, env: env(), fetchImpl: fetchWith(repo, model, fakeSandbox(NO_INSTALL)) }));
+  const [v] = out.filter((e) => e.type === 'verify');
+  assertEquals([v.ok, v.setup], [null, true]);
+  assertEquals(toolResults(out, 'commit_and_push').map((c) => c.ok), [true]);
+  assertStringIncludes(JSON.stringify(model.seen[2].messages.at(-1)), 'did not run: installing the packages failed');
+});
+
+Deno.test('installing packages fails on a commit that changes package.json: held back, with the real reason', async () => {
+  const repo = npmRepo();
+  const model = scriptedModel([
+    { calls: [PLAN, { name: 'edit_file', args: { path: 'package.json', old_text: '"app"', new_text: '"app2"' } }] },
+    { calls: [{ name: 'commit_and_push', args: { message: 'Rename' } }] },
+    { text: 'It could not be committed.' },
+  ]);
+  const out = await events(await handleRequest(request({ ...base, message: 'rename it' }), { verify, env: env(), fetchImpl: fetchWith(repo, model, fakeSandbox(NO_INSTALL)) }));
+  const [v] = out.filter((e) => e.type === 'verify');
+  assertEquals([v.ok, v.setup], [false, true]);
+  assertStringIncludes(toolResults(out, 'commit_and_push')[0].summary, 'so the tests never ran');
+});
+
 Deno.test('toolchains are installed only when the command needs them', () => {
   assertEquals(toolchainsFor('npm ci && npm test'), ['node']);
   assertEquals(toolchainsFor('cd api && go test ./...'), ['go']);
@@ -114,7 +143,7 @@ Deno.test({ name: 'failing tests hold the commit back; once fixed, the commit go
   assertEquals(commits.map((c) => c.ok), [false, true]);
   assertStringIncludes(commits[0].summary, "Not committed: the repository's tests failed");
   assertStringIncludes(model.seen[2].messages.at(-1).content, 'AssertionError: expected 5, got -1');
-  assertEquals(sandbox.jobs().map((j) => j.command), ['npm ci --no-audit --no-fund && npm test', 'npm ci --no-audit --no-fund && npm test']);
+  assertEquals(sandbox.jobs().map((j) => j.command), Array(2).fill('{ npm ci --no-audit --no-fund; } || exit 97; npm test'));
   assertStringIncludes(model.reviewsSeen[0].messages.at(-1).content, 'Test run: Tests (npm test) passed on these changes.');
   assertStringIncludes(model.seen[4].messages.at(-1).content, 'Tests (npm test) passed on these changes.');
   assertEquals(repo.commits[repo.branches[stateOf(out).workBranch]].tree['src/math.js'], 'exports.add = (a, b) => a + b;\n');

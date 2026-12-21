@@ -386,10 +386,16 @@ async function openAITurn(
   };
 }
 
+/** What the model is told when a call's arguments could not be read (parseArgs gave `_invalid_json`). */
+export const INVALID_JSON_NOTE =
+  'The arguments were not valid JSON, so nothing was run. Send the call again as one complete JSON object that matches the tool schema: ' +
+  'inside text, escape quotes, backslashes and new lines. If it was cut off because it is long, send less at once ' +
+  '(for a file: a shorter first version, then add to it).';
+
 export function parseArgs(value: unknown): Record<string, unknown> {
   if (isObject(value)) return value;
   if (typeof value !== 'string' || !value.trim()) return {};
-  for (const candidate of [value, repairJson(value)]) {
+  for (const candidate of jsonCandidates(value)) {
     try {
       const parsed = JSON.parse(candidate);
       if (isObject(parsed)) return parsed;
@@ -403,39 +409,71 @@ export function parseArgs(value: unknown): Record<string, unknown> {
   return { _invalid_json: value };
 }
 
+/** What to try to parse, in order: as written, repaired, and last with smart quotes as plain ones (they can be real text). */
+function jsonCandidates(text: string): string[] {
+  return [text, repairJson(text), repairJson(text.replace(/[\u201c\u201d]/g, '"'))];
+}
+
 /**
- * Fixes the JSON mistakes small models make in tool arguments: code fences,
- * text around the object, trailing commas, smart quotes. Never changes valid JSON.
+ * Fixes the JSON mistakes models make in tool arguments: code fences, text around the object, trailing commas, and,
+ * inside strings, backslashes JSON doesn't know (`Don\'t`, `\$name`, `\d`: kept as written, since they belong to the
+ * code being sent) and raw new lines or tabs. Text inside strings is otherwise never touched.
  */
 export function repairJson(text: string): string {
   let t = text.trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '');
   const start = t.indexOf('{');
   const end = t.lastIndexOf('}');
   if (start >= 0 && end > start) t = t.slice(start, end + 1);
-  return t
-    .replace(/[\u201c\u201d]/g, '"')
-    .replace(/,\s*([}\]])/g, '$1');
+  let out = '';
+  let inString = false;
+  for (let i = 0; i < t.length; i++) {
+    const c = t[i];
+    if (!inString) {
+      if (c === '"') inString = true;
+      if (c === ',' && /^\s*[}\]]/.test(t.slice(i + 1, i + 200))) continue;
+      out += c;
+    } else if (c === '\\') {
+      const next = t[i + 1] ?? '';
+      if (/["\\/bfnrt]/.test(next) || (next === 'u' && /^[0-9a-f]{4}$/i.test(t.slice(i + 2, i + 6)))) {
+        out += c + next;
+        i++;
+      } else out += '\\\\';
+    } else if (c === '"') {
+      inString = false;
+      out += c;
+    } else if (c < ' ') {
+      out += c === '\n' ? '\\n' : c === '\t' ? '\\t' : c === '\r' ? '\\r' : `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`;
+    } else out += c;
+  }
+  return out;
 }
 
-const TEXT_TOOL_CALL = /<tool_call>\s*([\s\S]*?)\s*<\/tool_call>/g;
+// The closing tag is often missing at the very end of a reply.
+const TEXT_TOOL_CALL = /<tool_call>\s*([\s\S]*?)\s*(?:<\/tool_call>|$)/g;
 
 /**
  * Tool calls a model wrote into its text instead of the tool-call field
  * (Qwen/Hermes "<tool_call>{json}</tool_call>" when the server's parser missed
  * them). Only names in `known` count; returns the calls and the text without them.
+ * A call to a known tool whose JSON can't be read (often cut off) is returned with
+ * `_invalid_json`: it is not run, and the model is told to send it again.
  */
 export function extractTextToolCalls(text: string, known: Set<string>): { calls: ToolCall[]; text: string } {
   const calls: ToolCall[] = [];
   const rest = text.replace(TEXT_TOOL_CALL, (whole, body: string) => {
-    try {
-      const obj = JSON.parse(repairJson(body));
-      const name = typeof obj?.name === 'string' ? obj.name : '';
-      if (!known.has(name)) return whole;
-      calls.push({ id: `text_call_${calls.length}`, name, args: parseArgs(obj.arguments ?? obj.parameters ?? {}) });
-      return '';
-    } catch {
-      return whole;
+    for (const candidate of jsonCandidates(body)) {
+      try {
+        const obj = JSON.parse(candidate);
+        const name = typeof obj?.name === 'string' ? obj.name : '';
+        if (!known.has(name)) return whole;
+        calls.push({ id: `text_call_${calls.length}`, name, args: parseArgs(obj.arguments ?? obj.parameters ?? {}) });
+        return '';
+      } catch { /* try the next candidate */ }
     }
+    const name = /^[^{]*\{\s*"name"\s*:\s*"([^"]+)"/.exec(body)?.[1] ?? '';
+    if (!known.has(name)) return whole;
+    calls.push({ id: `text_call_${calls.length}`, name, args: { _invalid_json: body.slice(0, 300) } });
+    return '';
   });
   return { calls, text: calls.length ? rest.trim() : text };
 }

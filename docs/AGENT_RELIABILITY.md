@@ -205,3 +205,19 @@ with what is true for that repository, worked out from its files:
 
 Tests: `supabase/functions/tests/screenshot_guard_test.ts`.
 
+
+## Runs that keep going
+
+Things that used to end a run, or mislead the user, for no good reason (`tests/keep_working_test.ts`, `tests/sandbox_test.ts`):
+
+- **Tool calls written as text.** Some models put `<tool_call>{…}</tool_call>` in their reply. ARO reads them even when the
+  JSON has code escapes such as `Don\'t` or `\$name`, raw new lines, or no closing tag. A call to a known tool that still
+  can't be read (usually cut off) is not run and not shown; the model is asked to send it again.
+- **Asking for a go-ahead twice.** When the newest message is a yes, or the user asked for non-stop work, a reply that only
+  asks "Would you like me to proceed?" is sent back to do the work (at most twice in a row). A real choice ("A or B?")
+  still goes to the user, "ask me first" switches this off, and approval cards are unchanged.
+- **Packages that can't be installed.** Setup and tests have separate exit codes (97: setup failed). The app says "Tests did
+  not run", not "Tests failed". The commit goes on with that note, unless it changes a package file: then it is held back.
+- **pnpm and yarn.** `corepack enable` crashed because its install folder did not exist; it is now created first.
+- **Pull requests.** With nothing committed, the call is refused straight away instead of asking for approval first.
+- **Plans.** `set_plan` accepts small mistakes in form ("completed", a step as plain text, text that is too long).

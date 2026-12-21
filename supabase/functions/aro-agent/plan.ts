@@ -143,6 +143,67 @@ const cleanList = (v: unknown, max: number, len: number) =>
   Array.isArray(v) ? v.filter((x) => typeof x === 'string' && x.trim()).slice(0, max).map((x) => (x as string).trim().slice(0, len)) : [];
 const pick = <T extends string>(v: unknown, allowed: string[]) => (typeof v === 'string' && allowed.includes(v) ? v as T : undefined);
 
+const STATUS_WORDS: Record<string, StepStatus> = {
+  todo: 'pending', not_started: 'pending', planned: 'pending', open: 'pending', active: 'in_progress', doing: 'in_progress', started: 'in_progress',
+  current: 'in_progress', complete: 'done', completed: 'done', finished: 'done', skip: 'skipped', cancelled: 'skipped',
+};
+
+/**
+ * set_plan's arguments with harmless mistakes put right, so a good plan isn't refused over its form: a list sent as
+ * text, a step sent as a plain title, "completed" for done, a missing status, text or lists that are too long, extra
+ * fields. What can't be fixed safely (no goal, no steps, too many steps) is left for the schema check to refuse.
+ */
+export function tidyPlanArgs(args: Record<string, unknown>): Record<string, unknown> {
+  const parsed = (v: unknown): unknown => {
+    if (typeof v !== 'string' || !/^\s*\[/.test(v)) return v;
+    try {
+      return JSON.parse(v);
+    } catch {
+      return v;
+    }
+  };
+  const text = (v: unknown, len: number) => {
+    const t = (Array.isArray(v) ? v.filter((x) => typeof x === 'string').join('; ') : typeof v === 'string' ? v : '').trim();
+    return t ? t.slice(0, len) : undefined;
+  };
+  const word = (v: unknown) => (typeof v === 'string' ? v.trim().toLowerCase().replace(/[\s-]+/g, '_') : '');
+  const list = (v: unknown, max: number, len: number) => {
+    const l = parsed(v);
+    const out = cleanList(typeof l === 'string' ? [l] : l, max, len);
+    return out.length ? out : undefined;
+  };
+  const steps = parsed(args.steps);
+  const risks = parsed(args.risks);
+  const out: Record<string, unknown> = {
+    goal: text(args.goal, 300) ?? args.goal,
+    complexity: pick(word(args.complexity), COMPLEXITIES),
+    requirements: list(args.requirements, 8, 200),
+    patterns: list(args.patterns, 5, 200),
+    steps: Array.isArray(steps)
+      ? steps.map((raw) => {
+        const s = typeof raw === 'string' ? { title: raw } : raw;
+        if (typeof s !== 'object' || s === null) return raw;
+        const status = word(s.status);
+        const step: Record<string, unknown> = {
+          title: text(s.title, 200) ?? s.title,
+          status: ['pending', 'in_progress', 'done', 'skipped'].includes(status) ? status : STATUS_WORDS[status] ?? (status ? s.status : 'pending'),
+          files: list(s.files, 6, 200), check: text(s.check, 200), risk: pick(word(s.risk), LEVELS),
+        };
+        return defined(step);
+      })
+      : args.steps,
+    testing: text(args.testing, 400),
+    risks: Array.isArray(risks)
+      ? risks.filter((r) => r && text(r.risk, 200) && text(r.mitigation, 200)).slice(0, 5)
+        .map((r) => defined({ risk: text(r.risk, 200), level: pick(word(r.level), LEVELS), mitigation: text(r.mitigation, 200) }))
+      : undefined,
+    success_criteria: list(args.success_criteria ?? args.successCriteria, 8, 200),
+  };
+  return defined(out);
+}
+
+const defined = (o: Record<string, unknown>) => Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined));
+
 /** A plan from set_plan's arguments (or a saved plan): unknown or empty fields are dropped. */
 export function planFromArgs(args: Record<string, unknown>): Plan {
   const steps = (args.steps as Record<string, unknown>[]).slice(0, MAX_PLAN_STEPS).map((s) => {

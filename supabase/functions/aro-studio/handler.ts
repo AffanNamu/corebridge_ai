@@ -41,6 +41,7 @@ import { CORS_HEADERS, errorResponse, jsonResponse, keepAlive, SSE_DONE, SSE_HEA
 import { serviceTermsNeeded } from '../_shared/terms.ts';
 import { resolveEndpoints } from '../_shared/llm/providers.ts';
 import {
+  INVALID_JSON_NOTE,
   type AgentMessage, type AssistantTurn, chatWithTools, dropImages, seesImages, type ToolCall, type ToolDefinition, type ToolResult, withoutImages,
 } from '../_shared/llm/tool_chat.ts';
 import { type Endpoint, isProviderId, PROVIDER_LIST_TEXT, ProviderError } from '../_shared/llm/types.ts';
@@ -66,7 +67,7 @@ import {
 import { createWorkspace, MAX_TRUSTED, parseWorkspace, type WorkspaceState } from './state.ts';
 import { runTool, type ToolMeterEvent } from '../_shared/registry/executor.ts';
 import { MeterSink } from '../_shared/metering.ts';
-import { FollowThrough, PROGRESS_NOTES_RULE, SilenceCounter, withNudge } from '../_shared/progress_notes.ts';
+import { FollowThrough, PROGRESS_NOTES_RULE, SilenceCounter, userSaidGoOn, userTexts, withNudge } from '../_shared/progress_notes.ts';
 import { SPOKEN_INPUT_RULE } from '../_shared/spoken.ts';
 import { checkConnection, CONNECT_PROMPT_LINE, CONNECT_TOOL } from '../_shared/integrations/connect_check.ts';
 import { githubAppConfig } from '../_shared/integrations/github_app.ts';
@@ -471,6 +472,11 @@ async function runStudioInner(
   /** Runs a turn's calls in order; stops at the first one that needs approval. */
   const runCalls = async (calls: ToolCall[], done: ToolResult[]): Promise<'ok' | 'awaiting_confirmation'> => {
     for (const [i, call] of calls.entries()) {
+      if ('_invalid_json' in call.args) {
+        done.push({ id: call.id, name: call.name, content: INVALID_JSON_NOTE, isError: true, invalid: true });
+        send({ type: 'status', text: 'A step was incomplete, trying it again…' });
+        continue;
+      }
       const tool = find(call.name);
       const bv = browserVerdict(call, tool);
       if (bv) {
@@ -587,7 +593,7 @@ async function runStudioInner(
     state.transcript.push({ role: 'assistant', text: turn.text, toolCalls: turn.toolCalls, raw: turn.raw, rawKind: turn.rawKind });
     if (!turn.toolCalls.length) {
       // "Let me check the file." with no tool call ran nothing: send it back to do that step instead of ending.
-      const keepGoing = follow.check(turn.text, 0);
+      const keepGoing = follow.check(turn.text, 0, userSaidGoOn(userTexts(state.transcript)));
       if (keepGoing) {
         state.transcript.push({ role: 'user', text: keepGoing });
         send({ type: 'status', text: 'Continuing…' });
