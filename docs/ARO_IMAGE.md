@@ -3,10 +3,10 @@
 ARO Image makes pictures from a description and edits the user's own photos. It is built on
 **FLUX.2 [klein] 4B** by Black Forest Labs, an open model under the **Apache-2.0** licence.
 
-**Status: built, endpoint created, not switched on.** The worker, the engine, chat routing and the app and web screens
-are done and tested, and the GPU endpoint `aro-image` exists (see "Switching it on").
-Until `ARO_IMAGE_ENDPOINT_ID` is set, chat never starts images and Image Studio jobs fail with
-"ARO Image isn't set up on this server yet" before anything is charged.
+**Status: switched on (December 2026).** The GPU endpoint `aro-image` exists, `ARO_IMAGE_ENDPOINT_ID` is set, and new
+pictures and photo edits were tested on it (see "Live test of photo edits"). On a server without that secret, chat
+never starts images and Image Studio jobs fail with "ARO Image isn't set up on this server yet" before anything is
+charged.
 
 ## Licence: only the 4B model
 
@@ -49,7 +49,23 @@ boxes), but it does not replace the 4B model yet:
 - **Image Studio** (app and web): a description, up to 4 photos to edit, a shape and how many images (1 to 4).
 - **Results** show in the chat and the Studio with Download, and are saved to the Library as `image` assets.
 
-Shapes: square 1024 x 1024, portrait 864 x 1152, landscape 1152 x 864, wide 1344 x 768 (16:9) and tall 768 x 1344 (9:16).
+### Editing your own photo
+
+- **How it starts.** Attach a photo in chat (with ARO chosen as the model) and say what to change: "enhance this image,
+  make it look beautiful", "make it look like the 1990s", "remove the background". Questions about a photo ("what is
+  this?", "how can I make it look better?") are answered, not edited. Code: `isImageRequest`
+  (`_shared/orchestrator.ts`) and `_shared/photo_edits.ts`.
+- **Follow-ups.** "Now make it black and white" edits the last picture ARO made in the chat, or else the last photo the
+  user sent. ARO reads the earlier job as the user, so another person's picture can never be used. While that picture
+  is still being made ARO says so; if the photo is no longer in the chat it asks for it again.
+- **Shape.** An edit keeps the photo's own shape, at about 1 megapixel (`sizeOfPhoto`), unless the user asks for another
+  shape ("make it square"). Image Studio has a "Same as photo" choice, picked by itself when photos are attached.
+  Sideways phone photos are turned upright first.
+- **People.** The request check adds that each face, expression, skin tone and body stay as in the photo. "Beautiful"
+  means better light, colour and detail, never a different face. An era look means a good photo from that time; dust,
+  scratches and light leaks are only added when asked for.
+
+Shapes for new pictures: square 1024 x 1024, portrait 864 x 1152, landscape 1152 x 864, wide 1344 x 768 (16:9) and tall 768 x 1344 (9:16).
 Chat picks the shape from the words ("YouTube thumbnail" is wide, "Instagram story" is tall, "poster" is portrait).
 
 ## Safety: every request and every picture is checked
@@ -68,7 +84,8 @@ Each check fails closed: if ARO cannot get a clear answer, nothing is shown.
    problem: the file is deleted and the credits come back.
 
 Editing photos of people is allowed for backgrounds, lighting, colours, style, removing objects and restoring old
-photos. Changing a real person's body, clothing, actions or identity is refused.
+photos, and for an ordinary change of clothes or hair on an adult that shows no more of their body. Changing a real
+person's body, actions or identity in a misleading or degrading way is refused.
 
 ## Marks on every picture
 
@@ -122,8 +139,7 @@ double quotes; colours as hex codes with a name; photos named by number for edit
 Status (December 2026): steps 1 to 3 are done. The endpoint is `aro-image` (`zfatfwxr4hymi5`). The first test image
 (1024x1024, sent straight to the endpoint with `"inline": true`) waited 44 s for a cold worker, loaded the model in
 45 s and drew the picture in 3.7 s on an RTX A5000; its labels and watermark read back correctly (0.97 on the PNG,
-0.87 after JPEG quality 88). Steps 4 and 5 are left: until `ARO_IMAGE_ENDPOINT_ID` is set, chat does not offer
-images and an Image Studio request fails with its credits returned.
+0.87 after JPEG quality 88). Steps 4 and 5 are done too.
 
 1. Commit and push (done with this change), then run `python3 infra/runpod/backup/image_env.py <commit>` to get the
    endpoint's image, start command and env.
@@ -135,11 +151,33 @@ images and an Image Studio request fails with its credits returned.
    different RunPod key). Secrets go only into Supabase secrets.
 5. Apply the migration, deploy `aro-jobs` and `ai-router`, and make one test image.
 
+## Live test of photo edits (21 December 2026)
+
+Sent straight to the live endpoint with the instructions the live request check wrote. The person is AI-made and does
+not exist ([synthetic-identity-faces](https://huggingface.co/datasets/willalexm/synthetic-identity-faces), CC BY 4.0).
+
+| Request | Photo | Result |
+|---|---|---|
+| "enhance this image, make it look beautiful" | man in front of a bright window, face almost black | Good. Face clear and natural; glasses, mole, grey beard, jacket and window kept. |
+| "make it to look like in 1990s" (first wording) | same man | Face kept, but overdone: green haze, dust and scratches. The wording for era looks was changed. |
+| "make it to look like in 1990s" (new wording) | same man | Good. Bright, clear face and warm film colours; face, glasses, mole and beard kept. The blue jacket turned slightly purple and a little grain and dust remain. |
+| 1990s look (prompt written by hand, not by the check) | car, 3:4 | Shape and scene kept (880 x 1184), strong film look with light leaks. Very small lettering on the car changed slightly. |
+
+Times on an NVIDIA L4: about 17 s for the worker to start, 28 s to load the model once, then 10 to 13 s per picture.
+The whole test, with the GPU's start and idle time, cost about $0.07.
+Not tested live: the whole path from a chat message in the app to the finished picture, group photos, and edits from
+more than one photo.
+
+Limits: results are about 1 megapixel, so a big phone photo comes back smaller; there is no real upscaling; very small
+text in a photo can change; a face can change slightly. Chat starts an edit from English wording only (other languages
+work in Image Studio, where the request check reads any language).
+
 ## Tests
 
 - Worker: `python3 -B -m unittest discover infra/image_worker/tests` (15 tests, including the watermark).
-- Backend: `deno test -A tests/image_test.ts` (14 tests: the engine against a fake RunPod and fake checker, refusals,
-  money rules, the stuck queue, chat routing).
+- Backend: `deno test -A tests/image_test.ts` (the engine against a fake RunPod and fake checker, refusals,
+  money rules, the stuck queue, photo shapes, chat routing and follow-ups) and `tests/photo_edits_test.ts` (which
+  sentences start an edit).
 - App: `flutter test test/image_studio_test.dart`.
 
 ## Not built yet

@@ -18,6 +18,8 @@ import type { JobContext, JobEngine, StepResult } from './engines.ts';
 import { dataUrl, type PhotoAiDeps, photoAiFromEnv } from './model3d_photo.ts';
 import { sha256Hex, sniffImage, workerError } from './model3d_engine.ts';
 import { endpointHealth, liveWorkers, runpodBalance, SERVICE_IMAGE, stuckMessage } from '../_shared/gpu_status.ts';
+import { inspectPicture } from '../_shared/vision/image_info.ts';
+import { canDecode, decodePicture, encodePicture } from '../_shared/vision/pixels.ts';
 import { outputProblem, quickRefusal, refusalFor, reviewOutput, reviewRequest } from '../_shared/image_safety.ts';
 
 export const IMAGE_ENGINE_NAME = 'ARO Image 1.0';
@@ -54,6 +56,29 @@ export function shapeFromText(text: string): string | undefined {
   if (/\b(landscape|4:3)\b/.test(t)) return 'landscape';
   if (/\b(square|1:1|profile picture|avatar|instagram post|logo|icon)\b/.test(t)) return 'square';
   return undefined;
+}
+
+/** A new shape asked for in an edit ("make it 16:9", "crop it for my Instagram story"). Words that only name the photo don't count. */
+export function editShapeFromText(text: string): string | undefined {
+  const t = text.toLowerCase();
+  const use = (names: string) => new RegExp(String.raw`\b(for|as|into|to)\s+(an?|my|our|the)?\s*([\w-]+\s+){0,2}?(${names})\b`).test(t);
+  if (/\b(9:16|vertical)\b/.test(t) || use('story|stories|reel|tiktok|phone wallpaper|mobile wallpaper')) return 'tall';
+  if (/\b(16:9|widescreen)\b/.test(t) || use('banner|cover photo|thumbnail|desktop wallpaper|header')) return 'wide';
+  if (/\b(1:1|square)\b/.test(t) || use('profile picture|avatar|instagram post')) return 'square';
+  if (/\b3:4\b/.test(t) || use('poster|flyer|book cover')) return 'portrait';
+  if (/\b4:3\b/.test(t)) return 'landscape';
+  return undefined;
+}
+
+const PIXELS = 1024 * 1024;
+const [SHORTEST, LONGEST] = [256, 1536];
+
+/** The size for an edit: the photo's own shape at about one megapixel, in steps of 16 as the model needs. */
+export function sizeOfPhoto(width: number, height: number): { width: number; height: number } | undefined {
+  if (!(width > 0 && height > 0)) return undefined;
+  const ratio = Math.max(PIXELS / LONGEST ** 2, Math.min(LONGEST ** 2 / PIXELS, width / height));
+  const side = (v: number) => Math.max(SHORTEST, Math.min(LONGEST, Math.round(v / 16) * 16));
+  return { width: side(Math.sqrt(PIXELS * ratio)), height: side(Math.sqrt(PIXELS / ratio)) };
 }
 
 export type ImageDeps = {
@@ -133,7 +158,7 @@ export const imageGenerate: JobEngine = {
     const prompt = typeof input.prompt === 'string' ? input.prompt.trim() : '';
     if (!prompt) return 'Describe the image you want.';
     if (prompt.length > MAX_PROMPT) return `The description is longer than ${MAX_PROMPT} characters.`;
-    if (input.shape !== undefined && !(typeof input.shape === 'string' && input.shape in SHAPES)) return `The shape must be one of: ${Object.keys(SHAPES).join(', ')}.`;
+    if (input.shape !== undefined && !(typeof input.shape === 'string' && (input.shape in SHAPES || input.shape === 'photo'))) return `The shape must be one of: ${Object.keys(SHAPES).join(', ')}.`;
     if (input.seed !== undefined && !(Number.isInteger(input.seed) && input.seed >= 0 && input.seed < 2 ** 31 - 8)) return 'The seed must be a whole number.';
     if (input.reference_paths !== undefined) {
       const refs = input.reference_paths;
@@ -156,6 +181,7 @@ export const imageGenerate: JobEngine = {
       case 'check': {
         const quick = quickRefusal(prompt);
         if (quick) return { kind: 'fail', message: quick.message, output: { refused: quick.category } };
+        let own: { width: number; height: number } | undefined;
         const photos: { path: string; sha256: string; bytes: number; content_type: string; url: string }[] = [];
         for (const path of refs) {
           let body: Uint8Array;
@@ -166,7 +192,26 @@ export const imageGenerate: JobEngine = {
           }
           const type = sniffImage(body);
           if (!type) return { kind: 'fail', message: 'Photos to edit must be PNG, JPEG or WebP images.' };
-          photos.push({ path, sha256: await sha256Hex(body), bytes: body.length, content_type: type, url: dataUrl(body, type) });
+          // A phone photo stored on its side is turned upright first: the image model ignores the note that says so.
+          const info = inspectPicture(body);
+          let use = { path, body, type };
+          let size = typeof info === 'string' ? undefined : { width: info.width, height: info.height };
+          if (typeof info !== 'string') {
+            if (info.orientation > 1 && canDecode(info)) {
+              try {
+                const pixels = decodePicture(body, info);
+                const upright = encodePicture(pixels);
+                const to = `${job.userId}/images/${job.id}/photo-${photos.length + 1}.jpg`;
+                await ctx.storage.upload(BUCKET, to, upright, 'image/jpeg');
+                use = { path: to, body: upright, type: 'image/jpeg' };
+                size = { width: pixels.width, height: pixels.height };
+              } catch (err) {
+                console.warn('image: a photo could not be turned upright', err instanceof Error ? err.message : err);
+              }
+            }
+          }
+          if (size) own ??= sizeOfPhoto(size.width, size.height);
+          photos.push({ path: use.path, sha256: await sha256Hex(use.body), bytes: use.body.length, content_type: use.type, url: dataUrl(use.body, use.type) });
         }
         let review;
         let cost = 0;
@@ -183,6 +228,8 @@ export const imageGenerate: JobEngine = {
         return toSend({
           prompt_en: review.prompt_en, title: review.title, seed, check_cost: cost,
           photos: photos.map(({ url: _u, ...p }) => p), runs: 0, busy: 0,
+          // Without a chosen shape, an edit keeps the (first) photo's own.
+          ...(own && !(job.input.shape in SHAPES) ? { size: own } : {}),
         }, job.attempt, 'Starting the image engine');
       }
 
@@ -190,7 +237,7 @@ export const imageGenerate: JobEngine = {
         if (s.send_attempt !== job.attempt) {
           return { kind: 'fail', message: 'ARO lost track of the image engine while starting it, so it was not started twice. Your credits were returned; try again.' };
         }
-        const size = sizeFor(job.input);
+        const size = s.size ?? sizeFor(job.input);
         let upload: string;
         const reference_urls: string[] = [];
         try {
@@ -341,7 +388,7 @@ async function save(
     }
   }
 
-  const size = sizeFor(job.input);
+  const size = s.size ?? sizeFor(job.input);
   const gpuMs = Number(out.gen_ms) || undefined;
   if (gpuMs) ctx.onUsage?.({ model: 'aro-image-1.0', servedBy: 'runpod', latencyMs: gpuMs });
   const tag = await tagFor(job.id);
@@ -351,7 +398,7 @@ async function save(
   const meta = {
     engine: IMAGE_ENGINE_NAME, model: IMAGE_MODEL, model_revision: typeof out.revision === 'string' ? out.revision : null,
     width: Number(info.width) || size.width, height: Number(info.height) || size.height,
-    shape: typeof job.input.shape === 'string' && job.input.shape in SHAPES ? job.input.shape : 'square',
+    shape: typeof job.input.shape === 'string' && job.input.shape in SHAPES ? job.input.shape : s.size ? 'photo' : 'square',
     seed: Number(info.seed ?? s.seed), steps: 4, prompt_en: s.prompt_en, edit, reference_paths: (s.photos ?? []).map((p: any) => p.path),
     watermark: { kind: 'aro-dct-v1', tag }, ai_generated: true, gpu: typeof out.gpu === 'string' ? out.gpu : null, gpu_ms: gpuMs ?? null,
     runs: Number(s.runs ?? 1), check_cost_usd: Math.round((Number(s.check_cost ?? 0) + outputCost) * 10000) / 10000,

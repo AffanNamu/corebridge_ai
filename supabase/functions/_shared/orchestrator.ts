@@ -40,8 +40,9 @@ import { lengthFromText } from '../aro-jobs/model3d_engine.ts';
 import { aspectFromBrief, secondsFromBrief } from '../aro-jobs/video_engine.ts';
 import { AD_DEFAULTS, adFacts, adSubject, isAdRequest } from './video/ad.ts';
 import { animationSettings, estimateMinutes } from './animation.ts';
-import { IMAGE_CREDITS, MAX_REFERENCES, SHAPES, shapeFromText } from '../aro-jobs/image_engine.ts';
+import { editShapeFromText, IMAGE_CREDITS, MAX_REFERENCES, SHAPES, shapeFromText } from '../aro-jobs/image_engine.ts';
 import { quickRefusal } from './image_safety.ts';
+import { asksPhotoEdit, type EarlierPicture, editsEarlier, namesOwnPhoto, refersToPicture } from './photo_edits.ts';
 import { CAR_BRANDS, estimateShowcaseMinutes, MUSIC_VIDEO, OWN_MODEL, OWN_SONG, SHOWCASE_LIBRARY, showcaseSettings, VEHICLE_FILM } from './showcase.ts';
 
 /** The chat block the app shows as a plan card. */
@@ -165,8 +166,6 @@ const IMAGE = new RegExp(
   ].join('|'),
   'i',
 );
-/** With a photo attached: "remove the background", "make it look like a painting", "put a hat on my dog". */
-const IMAGE_EDIT = /\b(edit|change|turn|make|put|add|remove|replace|restyle|transform|retouch|enhance|redraw|repaint|swap|colou?ri[sz]e|restore|blur|erase)\b[^.?!\n]{0,60}\b(this|it|the (photo|picture|image|pic|background|sky|colou?rs?)|my (photo|picture|image|pic)|background|into a (painting|drawing|cartoon|sketch|watercolou?r|poster)|look like)\b/i;
 /** Things that are not pictures, even when "image" is said ("a report with images", "a website with a logo"). */
 const NOT_IMAGE = /\b(report|document|essay|article|website|web ?page|landing page|app|presentation|slides?|code|html|css|svg|spreadsheet|excel|chart|graph|data table|table of (contents|data|results)|caption|alt text|prompt for|describe (this|the) (image|photo|picture))\b/i;
 const COUNT_WORDS: Record<string, number> = { two: 2, three: 3, four: 4, five: 5, six: 6, several: 3, 'a few': 3, multiple: 3 };
@@ -182,36 +181,54 @@ export function imageCount(text: string): { count: number; capped: boolean } {
   return { count: Math.max(1, Math.min(MAX_IMAGES_PER_REQUEST, n)), capped: n > MAX_IMAGES_PER_REQUEST };
 }
 
+/** Not about a picture at all: a question, a video, a 3D model, a document. */
+function otherWork(text: string): boolean {
+  const t = text.replace(/\bfilm (look|style|grain|effect|filter|vibe|photos?|camera)\b/gi, '$1'); // a look, not a movie
+  return t.length < 2 || t.length > 4_000 || HOW_TO.test(t) || VIDEO.test(t) || MODEL3D.test(t) || FILM_WORDS.test(t) || NOT_IMAGE.test(t);
+}
+
 /** Is this a request for ARO Image? (An edit needs a photo attached.) */
 export function isImageRequest(text: string, photoCount: number): boolean {
   const t = text.trim();
-  if (t.length < 4 || t.length > 4_000 || HOW_TO.test(t) || VIDEO.test(t) || MODEL3D.test(t) || FILM_WORDS.test(t) || NOT_IMAGE.test(t)) return false;
-  return IMAGE.test(t) || (photoCount > 0 && IMAGE_EDIT.test(t));
+  if (otherWork(t)) return false;
+  return photoCount > 0 ? IMAGE.test(t) || asksPhotoEdit(t) : IMAGE.test(t) && t.length >= 4;
+}
+
+/**
+ * A message without a photo: the earlier pictures it asks to change (newest first), 'missing' when it names a photo
+ * this chat doesn't have, or null when it is about something else (a new picture included).
+ */
+export function followUpEdit(text: string, earlier: EarlierPicture[]): EarlierPicture[] | 'missing' | null {
+  const t = text.trim();
+  if (otherWork(t) || !asksPhotoEdit(t) || (IMAGE.test(t) && !refersToPicture(t))) return null;
+  const meant = earlier.filter((p) => editsEarlier(t, p));
+  return meant.length ? meant : namesOwnPhoto(t) ? 'missing' : null;
 }
 
 /**
  * A request for pictures: a plan to approve (images cost credits). One job per image. Attached photos (up to 4) are
  * edited or combined; ai-router stores them and sets reference_paths. Clear refusals are answered at once, free.
  */
-export function proposeImage(text: string, photoCount: number): PlanProposal | OrchestratorReply | null {
+export function proposeImage(text: string, photoCount: number, followUp = false): PlanProposal | OrchestratorReply | null {
   const t = text.trim();
-  if (!isImageRequest(t, photoCount)) return null;
+  if (!followUp && !isImageRequest(t, photoCount)) return null;
   const refused = quickRefusal(t);
   if (refused) return { reply: refused.message };
   const edit = photoCount > 0;
   const { count, capped } = imageCount(t);
-  const shape = shapeFromText(t) ?? 'square';
+  // An edit keeps the photo's own shape (the engine measures it) unless another one is asked for.
+  const shape = edit ? editShapeFromText(t) : shapeFromText(t) ?? 'square';
   const prompt = t.slice(0, 2000);
   const what = edit ? 'Edit' : 'Image';
   const jobs: ProposedJob[] = Array.from({ length: count }, (_, i) => ({
     engine: 'image.generate',
     title: count > 1 ? `${what} ${i + 1} of ${count}` : edit ? 'Edit the photo' : 'Make the image',
-    input: { prompt, shape },
+    input: { prompt, ...(shape ? { shape } : {}) },
   }));
   const credits = count * IMAGE_CREDITS;
   return {
     title: `${edit ? 'Photo edit' : count > 1 ? `${count} images` : 'Image'}: ${topic(t)}`,
-    summary: `ARO Image 1.0 (built on FLUX.2 [klein] 4B, an open model) ${edit ? 'edits your photo' : 'makes the picture'} in ${SHAPES[shape].label.toLowerCase()}, ` +
+    summary: `ARO Image 1.0 (built on FLUX.2 [klein] 4B, an open model) ${edit ? 'edits your photo' : 'makes the picture'} in ${shape ? SHAPES[shape].label.toLowerCase() : 'its own shape'}, ` +
       'checks it is safe and saves it to your Library with an invisible ARO watermark and an "AI-generated" label. About 10 seconds an image; ' +
       'the first one after a quiet spell can take a few minutes.',
     notes: [

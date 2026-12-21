@@ -26,6 +26,13 @@ void main() {
     expect(imageShapes.map((s) => s.$1), ['square', 'portrait', 'landscape', 'wide', 'tall']);
   });
 
+  test('an edit keeps the shape of the photo until another one is picked', () {
+    expect(imageShapeFor(null, edit: false), 'square');
+    expect(imageShapeFor(null, edit: true), 'photo');
+    expect(imageShapeFor('wide', edit: true), 'wide');
+    expect(imageShapeFor('photo', edit: false), 'square');
+  });
+
   testWidgets('Image Studio: price follows the count, rules are shown, and a description is asked for first', (tester) async {
     tester.view.physicalSize = const Size(900, 3000);
     tester.view.devicePixelRatio = 1;

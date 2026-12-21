@@ -50,7 +50,8 @@ import { extractMemories, hasMemoryCue, kindOf, memoryBlock, MEMORY_OFF_NOTE, pa
 import { condenseConversation } from '../_shared/summary.ts';
 import { helpBlock, matchHelp, type Overview } from '../_shared/aro_help.ts';
 import { verificationMarkdown, verifyAnswer, worthVerifying } from '../_shared/verify.ts';
-import { browserTaskRequest, type LibraryModel, matchLibraryFiles, namedFiles, planBlock, propose3d, proposeBrowserTask, proposeImage, proposePlan, stripPlanBlocks } from '../_shared/orchestrator.ts';
+import { browserTaskRequest, type LibraryModel, matchLibraryFiles, namedFiles, planBlock, propose3d, followUpEdit, proposeBrowserTask, proposeImage, proposePlan, stripPlanBlocks } from '../_shared/orchestrator.ts';
+import { type EarlierPicture, earlierPictures, namesOwnPhoto, whichPicture } from '../_shared/photo_edits.ts';
 import { BridgeRegistry } from '../_shared/bridge.ts';
 import { imageEnabled, MAX_REFERENCES } from '../aro-jobs/image_engine.ts';
 import { cloudFromEnv } from '../_shared/cloud_computer.ts';
@@ -179,6 +180,23 @@ function orchestratorStream(text: string, meta: Record<string, unknown>, plan?: 
     },
   });
   return new Response(stream, { headers: SSE_HEADERS });
+}
+
+/**
+ * The first earlier picture that can still be used: a finished picture of ARO's (its file) or a photo sent before (its
+ * data). 'making' while ARO's newest one isn't finished; null when there is none. Plans are read as the user, so
+ * another person's plan id finds nothing.
+ */
+async function pictureToEdit(db: Db, uid: string, meant: EarlierPicture[], text: string): Promise<{ path: string } | { data: string } | 'making' | null> {
+  for (const p of meant.slice(0, 4)) {
+    if (p.kind === 'photo') return { data: p.data };
+    const plan = await db.rpc<any>('aro_job_plan_get', { p_user: uid, p_plan: p.planId }).catch(() => null);
+    const jobs = (Array.isArray(plan?.jobs) ? plan.jobs : []).filter((j: any) => j.engine === 'image.generate');
+    const done = jobs.filter((j: any) => j.state === 'completed' && typeof j.output?.storage_path === 'string' && j.output.storage_path.startsWith(`${uid}/`));
+    if (done.length) return { path: done[whichPicture(text, done.length)].output.storage_path };
+    if (jobs.some((j: any) => !['completed', 'failed', 'cancelled', 'waiting_for_user_approval'].includes(j.state))) return 'making';
+  }
+  return null;
 }
 
 function decodeBase64(data: string): Uint8Array | null {
@@ -421,14 +439,26 @@ export async function handleRequest(req: Request, deps: RouterDeps): Promise<Res
     // ARO Image: "draw…", "make a logo…", or a photo with "remove the background" starts a plan at once (the price is in
     // the reply); chat shows only a placeholder and then the picture.
     const photos = last && Array.isArray(last.content) ? last.content.filter((p) => p.type === 'image') : [];
-    const picture = last && imageEnabled(env) ? proposeImage(textOf(last.content), photos.length) : null;
+    const canDraw = !!last && imageEnabled(env);
+    // "Now make it look like the 1990s": no photo in this message, so the picture meant is one from earlier.
+    const meant = canDraw && !photos.length ? followUpEdit(textOf(last.content), earlierPictures(parsed)) : null;
+    const source = Array.isArray(meant) ? await pictureToEdit(db, user.uid, meant, textOf(last!.content)) : null;
+    const picture = canDraw && meant !== 'missing' && source !== 'making'
+      ? proposeImage(textOf(last.content), photos.length || (source ? 1 : 0), !!source) : null;
+    if (canDraw && !photos.length && (meant === 'missing' || source === 'making' || (Array.isArray(meant) && !source && namesOwnPhoto(textOf(last.content))))) {
+      return orchestratorStream(source === 'making'
+        ? 'That picture is still being made. Ask again when it shows.'
+        : "I don't have that photo in this chat any more. Attach it and tell me again what to change.", { traceId: crypto.randomUUID(), routed: 'aro-image' });
+    }
     if (picture) {
       const meta = { traceId: crypto.randomUUID(), routed: 'aro-image' };
       if ('reply' in picture) return orchestratorStream(picture.reply, meta);
       const storage = deps.storage !== undefined ? deps.storage : storageFromEnv(env, deps.fetchImpl);
       if (!storage) return orchestratorStream("ARO Image isn't set up on this server yet.", meta);
-      const referencePaths: string[] = [];
-      for (const photo of photos.slice(0, MAX_REFERENCES)) {
+      const from = source === 'making' ? null : source;
+      const referencePaths: string[] = from && 'path' in from ? [from.path] : [];
+      const toStore = from && 'data' in from ? [{ type: 'image' as const, data: from.data }] : photos;
+      for (const photo of toStore.slice(0, MAX_REFERENCES)) {
         const bytes = photo.type === 'image' ? decodeBase64(photo.data) : null;
         const type = bytes ? sniffImage(bytes) : null;
         if (!bytes || !type) return orchestratorStream('I could not read that photo. Send it as a PNG, JPEG or WebP image.', meta);

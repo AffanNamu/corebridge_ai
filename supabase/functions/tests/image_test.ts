@@ -10,6 +10,9 @@ import { runJob, type RunnerDeps } from '../aro-jobs/runner.ts';
 import { handleRequest as chatRouter } from '../ai-router/handler.ts';
 import type { StorageApi } from '../_shared/storage.ts';
 import { type TestDb, testDb } from './pg.ts';
+import { picture } from './vision_pictures.ts';
+import { decodePicture, encodePicture } from '../_shared/vision/pixels.ts';
+import { inspectPicture } from '../_shared/vision/image_info.ts';
 
 const pg = { sanitizeResources: false, sanitizeOps: false };
 
@@ -261,6 +264,35 @@ Deno.test({ name: 'image.generate: edits read the user\'s own photos; someone el
   }
 } });
 
+/** A JPEG with a note that says it is stored on its side (EXIF orientation 6). */
+function onItsSide(jpeg: Uint8Array): Uint8Array {
+  const exif = [0xff, 0xe1, 0, 34, 0x45, 0x78, 0x69, 0x66, 0, 0, 0x4d, 0x4d, 0, 42, 0, 0, 0, 8, 0, 1, 1, 0x12, 0, 3, 0, 0, 0, 1, 0, 6, 0, 0, 0, 0, 0, 0];
+  return new Uint8Array([...jpeg.slice(0, 2), ...exif, ...jpeg.slice(2)]);
+}
+
+Deno.test({ name: 'image.generate: an edit keeps the shape of the photo, and a photo on its side is turned upright first', ...pg, fn: async () => {
+  const db = await setup();
+  const f: Fake = { log: [], runs: [['DONE'], ['DONE'], ['DONE']] };
+  const w = world(f);
+  w.stored.set('u1/a.jpg', encodePicture(picture(600, 800)));
+  const side = onItsSide(encodePicture(picture(800, 600)));
+  const info = inspectPicture(side);
+  assert(typeof info !== 'string' && info.orientation === 6, 'the test photo is on its side');
+  w.stored.set('u1/b.jpg', side);
+  await submit(db, { prompt: 'enhance this', reference_paths: ['u1/a.jpg'] });
+  await submit(db, { prompt: 'enhance this', shape: 'photo', reference_paths: ['u1/b.jpg'] });
+  await submit(db, { prompt: 'enhance this', shape: 'wide', reference_paths: ['u1/a.jpg'] });
+  for (let i = 0; i < 12; i++) await runJob(deps(db, f, w));
+  assertEquals(w.bodies.map((b) => `${b.input.width}x${b.input.height}`).sort(), ['1344x768', '880x1184', '880x1184']);
+  const turned = w.bodies.flatMap((b) => b.input.reference_urls).find((u: string) => u.includes('/photo-1.jpg'));
+  assert(turned, 'the upright copy is what the image model gets');
+  const upright = w.stored.get(turned.replace('https://store.example/dl/', ''))!;
+  const up = inspectPicture(upright);
+  assert(typeof up !== 'string');
+  assertEquals([up.width, up.height, up.orientation], [600, 800, 1]);
+  assertEquals(decodePicture(upright, up).height, 800);
+} });
+
 Deno.test({ name: 'image.generate: no GPU worker can start → cancelled at RunPod, credits back, clear message', ...pg, fn: async () => {
   const db = await setup();
   const f: Fake = { log: [], runs: [['IN_QUEUE']], noWorkers: true };
@@ -410,4 +442,46 @@ Deno.test({ name: 'chat: "draw…" starts an image plan tagged as an image; a ph
   const refused = await send('draw a naked woman', false, on);
   assertStringIncludes(refused.answer, 'Nothing was charged');
   assert(!refused.frames.some((f) => f.plan));
+} });
+
+Deno.test({ name: 'chat: "now make it 1990s" edits the last result, else the photo sent before; someone else\'s plan is never used', ...pg, fn: async () => {
+  const db = await setup(1000);
+  await db.rpc('aro_add_credits', { p_user: 'u2', p_amount: 100, p_reason: 'test' });
+  const log: string[] = [];
+  const { storage } = world({ log });
+  const send = async (messages: unknown[], uid = 'u1') => {
+    const r = await chatRouter(new Request('http://localhost/ai-router', {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ provider: 'aro', model: 'auto', conversationId: 'c1', messages }),
+    }), {
+      verify: () => Promise.resolve({ uid }), db, storage, fetchImpl: (() => Promise.reject(new Error('no model call'))) as typeof fetch,
+      env: (k: string) => (k === 'ARO_IMAGE_ENDPOINT_ID' ? 'epimg123' : undefined),
+    });
+    const frames = (await r.text()).split('\n\n').map((l) => l.replace(/^data: /, '')).filter((l) => l.startsWith('{')).map((l) => JSON.parse(l));
+    const planId = frames.find((x) => x.plan)?.plan.id as string | undefined;
+    const input = planId ? (await db.sql<any>(`select input from aro_jobs where plan_id = '${planId}'`))[0].input : null;
+    return { answer: frames.filter((x) => x.delta).map((x) => x.delta).join(''), input, planId };
+  };
+  const ask = { role: 'user', content: [{ type: 'text', text: 'enhance this photo' }, { type: 'image', mimeType: 'image/jpeg', data: b64(PHOTO) }] };
+  const first = await send([ask]);
+  assert(first.planId);
+  assertEquals(first.input.shape, undefined, 'the engine measures the photo');
+  const chat = [ask, { role: 'assistant', content: first.answer }, { role: 'user', content: 'now make it look like the 1990s' }];
+
+  const early = await send(chat);
+  assertEquals(early.planId, undefined);
+  assertStringIncludes(early.answer, 'still being made');
+
+  await db.sql(`update aro_jobs set state = 'failed' where plan_id = '${first.planId}'`);
+  const again = await send(chat);
+  assert(again.input.reference_paths[0].startsWith('u1/images/inputs/'), 'the edit failed, so the photo itself is used');
+
+  await db.sql(`update aro_jobs set state = 'completed', output = '{"storage_path":"u1/images/j1/image.png"}' where plan_id = '${first.planId}'`);
+  assertEquals((await send(chat)).input.reference_paths, ['u1/images/j1/image.png'], 'the result is changed further');
+
+  const other = await send([chat[1], chat[2]], 'u2');
+  assert(!other.planId, 'another person\'s plan id finds nothing');
+
+  const none = await send([{ role: 'user', content: 'enhance this photo' }]);
+  assertEquals(none.planId, undefined);
+  assertStringIncludes(none.answer, 'Attach it');
 } });

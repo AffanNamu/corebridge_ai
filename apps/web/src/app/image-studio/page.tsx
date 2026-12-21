@@ -17,6 +17,8 @@ const MAX_PHOTOS = 4;
 
 /** The picture shapes (same ids and sizes as the engine, aro-jobs/image_engine.ts). */
 const SHAPES: [string, string][] = [['square', 'Square'], ['portrait', 'Portrait'], ['landscape', 'Landscape'], ['wide', 'Wide 16:9'], ['tall', 'Tall 9:16']];
+/** For edits: the photo's own shape. */
+const PHOTO_SHAPE: [string, string] = ['photo', 'Same as photo'];
 
 const ARO_IMAGE_DISCLOSURE = 'ARO Image 1.0 is built on FLUX.2 [klein] 4B by Black Forest Labs, an open model under the Apache-2.0 licence. '
   + 'Every picture carries an invisible ARO watermark and an "AI-generated" label in the file.';
@@ -27,7 +29,8 @@ export default function ImageStudioPage() {
   const [prompt, setPrompt] = useState('');
   // What the user already asked for in the chat (docs/STUDIO_HINTS.md).
   useEffect(() => { const t = takeStudioPrefill(); if (t) setPrompt(t); }, []);
-  const [shape, setShape] = useState('square');
+  /** The shape the user chose; until then a new picture is square and an edit keeps the photo's shape. */
+  const [picked, setPicked] = useState<string | null>(null);
   const [count, setCount] = useState(1);
   const [photos, setPhotos] = useState<{ file: File; url: string }[]>([]);
   const [price, setPrice] = useState<number | null>(null);
@@ -37,6 +40,7 @@ export default function ImageStudioPage() {
   const [thumbs, setThumbs] = useState<Record<string, string>>({});
   const [open, setOpen] = useState<string | null>(null);
   const edit = photos.length > 0;
+  const shape = picked && (edit || picked !== 'photo') ? picked : edit ? 'photo' : 'square';
 
   const load = useCallback(() => callFn<{ assets: Asset[] }>('aro-assets', 'asset_list', { kind: 'image', limit: 60 }).then((r) => {
     setImages(r.assets);
@@ -114,7 +118,7 @@ export default function ImageStudioPage() {
             <input className="mt-2 block text-sm" type="file" multiple accept="image/png,image/jpeg,image/webp" onChange={(e) => { pick(e.target.files); e.target.value = ''; }} />
             <h3 className="mt-4 font-semibold">Shape</h3>
             <div className="mt-2 flex flex-wrap gap-2">
-              {SHAPES.map(([id, name]) => <button key={id} className={id === shape ? 'btn-primary' : 'btn-ghost'} onClick={() => setShape(id)}>{name}</button>)}
+              {(edit ? [PHOTO_SHAPE, ...SHAPES] : SHAPES).map(([id, name]) => <button key={id} className={id === shape ? 'btn-primary' : 'btn-ghost'} onClick={() => setPicked(id)}>{name}</button>)}
             </div>
             <h3 className="mt-4 font-semibold">How many</h3>
             <div className="mt-2 flex gap-2">

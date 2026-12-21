@@ -32,6 +32,13 @@ const imageShapes = <(String, String, IconData)>[
   ('tall', 'Tall 9:16', Icons.stay_current_portrait_rounded),
 ];
 
+/// For edits: the photo's own shape.
+const photoShape = ('photo', 'Same as photo', Icons.photo_rounded);
+
+/// The shape to ask for: the one [picked], else square for a new picture and the photo's own for an edit.
+String imageShapeFor(String? picked, {required bool edit}) =>
+    picked != null && (edit || picked != photoShape.$1) ? picked : (edit ? photoShape.$1 : 'square');
+
 const maxImagePhotos = 4;
 
 /// The user's images, newest first.
@@ -58,7 +65,8 @@ class ImageStudioScreen extends ConsumerStatefulWidget {
 class _ImageStudioScreenState extends ConsumerState<ImageStudioScreen> {
   // What the user already asked for in the chat (docs/STUDIO_HINTS.md).
   late final _prompt = TextEditingController(text: takeStudioPrefill(ref));
-  String _shape = 'square';
+  String? _picked;
+  String get _shape => imageShapeFor(_picked, edit: _photos.isNotEmpty);
   int _count = 1;
   final List<(Uint8List, String)> _photos = [];
   final List<String> _planIds = [];
@@ -177,13 +185,13 @@ class _ImageStudioScreenState extends ConsumerState<ImageStudioScreen> {
                 Text('Shape', style: TextStyle(color: AppColors.textPrimary, fontSize: 15, fontWeight: FontWeight.w600)),
                 const SizedBox(height: 8),
                 Wrap(spacing: 8, runSpacing: 8, children: [
-                  for (final (id, name, icon) in imageShapes)
+                  for (final (id, name, icon) in [if (edit) photoShape, ...imageShapes])
                     ChoiceChip(
                       key: ValueKey('shape-$id'),
                       avatar: Icon(icon, size: 18),
                       label: Text(name),
                       selected: _shape == id,
-                      onSelected: (_) => setState(() => _shape = id),
+                      onSelected: (_) => setState(() => _picked = id),
                     ),
                 ]),
                 const SizedBox(height: 16),
