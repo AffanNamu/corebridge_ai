@@ -87,7 +87,7 @@ import type { Resolver } from '../_shared/connect/net.ts';
 import { CHAT_READ_NOTE, connectHint, gatherReads, mentionedServers, notConnected, readsBlock, STUDIO_LIMITS } from '../_shared/connect/read_tools.ts';
 import type { CatalogEntry } from '../_shared/connect/catalog.ts';
 import type { Connection } from '../_shared/integrations/connections.ts';
-import { CORS_HEADERS, jsonResponse, SSE_DONE, SSE_HEADERS, sseFrame } from '../_shared/http.ts';
+import { CORS_HEADERS, jsonResponse, keepAlive, SSE_DONE, SSE_HEADERS, sseFrame } from '../_shared/http.ts';
 import { plural, siteOf, StepTracker } from '../_shared/steps.ts';
 import { clipsEnabled, proposeClips, wantsClips } from '../_shared/clips.ts';
 import { streamChat } from '../_shared/llm/chat_stream.ts';
@@ -691,6 +691,8 @@ export async function handleRequest(req: Request, deps: RouterDeps): Promise<Res
     async start(controller) {
       let answered = false;
       const started = Date.now();
+      // Reading a picture, searching the web or a slow first token can take a while: keep the connection busy.
+      const stopPings = keepAlive(controller);
       let served: Endpoint | undefined;
       let usage: Usage | undefined;
       const steps = new StepTracker((f) => controller.enqueue(f));
@@ -957,6 +959,7 @@ export async function handleRequest(req: Request, deps: RouterDeps): Promise<Res
           );
         }
       } finally {
+        stopPings();
         controller.enqueue(SSE_DONE);
         controller.close();
       }

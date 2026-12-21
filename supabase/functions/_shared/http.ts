@@ -13,6 +13,24 @@ export const SSE_HEADERS: Record<string, string> = {
   connection: 'keep-alive',
 };
 
+/** An SSE comment line: every client here reads only `data:` lines, so it is ignored, but it keeps the connection busy. */
+export const SSE_PING = new TextEncoder().encode(': keepalive\n\n');
+
+/**
+ * Sends an SSE comment every `everyMs` while a long step (a model thinking for a minute, a slow tool) writes nothing,
+ * so phone networks and proxies don't drop an idle stream. Returns the function that stops it; call it before closing.
+ */
+export function keepAlive(controller: ReadableStreamDefaultController<Uint8Array>, everyMs = 15_000): () => void {
+  const timer = setInterval(() => {
+    try {
+      controller.enqueue(SSE_PING);
+    } catch {
+      clearInterval(timer); // the stream is already closed or cancelled
+    }
+  }, everyMs);
+  return () => clearInterval(timer);
+}
+
 export function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
     status,

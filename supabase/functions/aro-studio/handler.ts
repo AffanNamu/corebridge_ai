@@ -36,7 +36,7 @@ import { type Db, dbFromEnv } from '../_shared/db.ts';
 import { keyForRequest } from '../_shared/provider_keys.ts';
 import { isAdmin, refund } from '../_shared/entitlements.ts';
 import type { VerifiedUser } from '../_shared/firebase-auth.ts';
-import { CORS_HEADERS, errorResponse, jsonResponse, SSE_DONE, SSE_HEADERS, sseFrame } from '../_shared/http.ts';
+import { CORS_HEADERS, errorResponse, jsonResponse, keepAlive, SSE_DONE, SSE_HEADERS, sseFrame } from '../_shared/http.ts';
 import { serviceTermsNeeded } from '../_shared/terms.ts';
 import { resolveEndpoints } from '../_shared/llm/providers.ts';
 import {
@@ -694,6 +694,8 @@ export async function handleRequest(req: Request, deps: StudioDeps): Promise<Res
   const stream = new ReadableStream<Uint8Array>({
     async start(controller) {
       const send = (payload: Record<string, unknown>) => controller.enqueue(sseFrame(payload));
+      // A model can think for a minute without a word: keep the connection busy so phone networks don't drop it.
+      const stopPings = keepAlive(controller);
       let status: StudioStatus | 'error' = 'completed';
       const progress = { modelTurns: 0, tokens: 0 };
       if (aroNotice) send({ type: 'status', text: aroNotice });
@@ -754,6 +756,7 @@ export async function handleRequest(req: Request, deps: StudioDeps): Promise<Res
         state.transcript = compactTranscript(state.transcript);
         send({ type: 'state', state });
         send({ type: 'done', status });
+        stopPings();
         controller.enqueue(SSE_DONE);
         controller.close();
         if (lease) await db!.rpc('aro_agent_lease_release', { p_lease: lease }).catch(() => {});

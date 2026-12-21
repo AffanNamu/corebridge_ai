@@ -8,7 +8,10 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import 'package:uuid/uuid.dart';
+
 import '../../core/di/providers.dart';
+import '../../core/network/agent_client.dart';
 import '../../core/providers/selected_model_provider.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/utils/cancel_token.dart';
@@ -277,6 +280,9 @@ class _RepoAgentScreenState extends ConsumerState<RepoAgentScreen> {
     }
   }
 
+  /// The id of a task that has no saved state yet (see the run's sessionId).
+  String? _firstRunId;
+
   Future<void> _run({
     String? message,
     OutgoingMessage? outgoing,
@@ -385,6 +391,8 @@ class _RepoAgentScreenState extends ConsumerState<RepoAgentScreen> {
     if (!mounted) return;
 
     try {
+      // A new task gets its id now, so a run cut off before its first saved state can be continued from the server.
+      if (stateJson == null && (!continueRun || _firstRunId == null)) _firstRunId = const Uuid().v4();
       final stream = ref.read(agentClientProvider).run(
             provider: option.provider,
             model: keys.modelFor(option.provider),
@@ -403,6 +411,7 @@ class _RepoAgentScreenState extends ConsumerState<RepoAgentScreen> {
             autoPackages: _autoPackages,
             images: outgoing?.imagePayload ?? const [],
             state: stateJson == null ? null : jsonDecode(stateJson) as Map<String, dynamic>,
+            sessionId: stateJson == null ? _firstRunId : null,
             cancelToken: cancelToken,
           );
 
@@ -554,9 +563,13 @@ class _RepoAgentScreenState extends ConsumerState<RepoAgentScreen> {
         _scrollToEnd();
       }
     } catch (e) {
-      status = 'error';
+      // A dropped connection isn't a failure of the task: the server saved its progress, so offer Continue.
+      final dropped = isDroppedConnection(e);
+      status = dropped ? 'paused' : 'error';
       if (mounted) {
-        setState(() => _timeline.add(AgentTimelineItem(kind: 'error', text: _friendly(e), ok: false, at: DateTime.now())));
+        setState(() => _timeline.add(dropped
+            ? AgentTimelineItem(kind: 'status', text: droppedConnectionMessage, at: DateTime.now())
+            : AgentTimelineItem(kind: 'error', text: _friendly(e), ok: false, at: DateTime.now())));
       }
     } finally {
       if (!cancelToken.isCancelled && message != null && status != 'error' && _timeline.length == itemsBefore) {

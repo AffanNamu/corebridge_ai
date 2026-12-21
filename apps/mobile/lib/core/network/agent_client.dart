@@ -27,6 +27,10 @@ class AgentClient {
     bool continueRun = false,
     Map<String, dynamic>? state,
 
+    /// The run's id before the server has sent a state: a run cut off before its first state can be picked up
+    /// again from the server's saved checkpoint with the same id.
+    String? sessionId,
+
     /// Answer to a `confirm` event: {'id': callId, 'approve': bool}.
     Map<String, dynamic>? confirm,
 
@@ -77,6 +81,7 @@ class AgentClient {
         if (message != null && message.trim().isNotEmpty) 'message': message.trim(),
         if (continueRun) 'continue': true,
         if (state != null) 'state': state,
+        if (state == null && sessionId != null) 'sessionId': sessionId,
         if (confirm != null) 'confirm': confirm,
         if (answer != null) 'answer': answer,
         if (spec != null && message != null && message.trim().isNotEmpty) 'spec': spec,
@@ -122,3 +127,16 @@ class AgentClient {
     }
   }
 }
+
+/// True when the stream to ARO's server was cut off part-way (the phone locked or slept, the network changed, or an
+/// idle connection was closed), as opposed to an error ARO reported.
+bool isDroppedConnection(Object error) {
+  if (error is SocketException) return true;
+  final text = error.toString();
+  return text.contains('Connection closed') || text.contains('Connection reset') || text.contains('Connection terminated') ||
+      text.contains('Broken pipe') || text.contains('Software caused connection abort');
+}
+
+/// What a dropped stream means for an ARO Code task, in plain words.
+const droppedConnectionMessage = 'The connection to ARO dropped while it was working (the phone may have locked, or the '
+    'network changed). What ARO did up to its last saved step is kept. Tap Continue to pick up from there.';
