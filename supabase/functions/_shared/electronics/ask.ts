@@ -5,25 +5,28 @@
 export type DesignKind = 'logic' | 'circuit';
 
 /** Words of chip design, whatever is around them. */
-const CHIP = /\b(?:(?:system)?verilog|vhdl|hdl|rtl|fpgas?|asics?|test ?bench(?:es)?|netlists?|flip[- ]?flops?|finite state machine|logic gates?|(?:logic |physical )?synthesis (?:of|for) (?:the |a )?(?:chip|design|rtl|module)|gdsii?|tape-?out|yosys|verilator|icarus verilog|openroad|klayout|risc-?v (?:core|cpu|processor)|place[- ]and[- ]route|static timing|(?:semiconductor|chip|processor|vlsi) design|cmos (?:inverter|gate|process|circuit))\b/i;
+const CHIP = /\b(?:(?:system)?verilog|vhdl|hdl|rtl|fpgas?|asics?|test ?bench(?:es)?|netlists?|flip[- ]?flops?|finite state machine|logic gates?|(?:logic |physical )?synthesis (?:of|for) (?:the |a )?(?:chip|design|rtl|module)|gdsii?|tape-?out|yosys|verilator|icarus verilog|openroad|klayout|risc-?v (?:core|cpu|processor)|place[- ]and[- ]route|static timing|(?:semiconductor|chip|processor|vlsi|npu|cpu|gpu) (?:design|architecture)|(?:ai|neural(?: network)?|tensor|matrix|(?:machine|deep) learning|inference|edge ai|hardware) (?:accelerators?|chips?|processors?|processing units?)|npus?|tpus?|systolic arrays?|(?:mac|multiply-accumulate) (?:units?|arrays?|engines?)|microchips?|integrated circuits?|(?:my|our|your) own (?:ai )?(?:chip|processor|cpu|gpu|microprocessor)|(?:design|build|make|creat|develop)(?:e|ing)? (?:me |us )?(?:an? |the |my |our )?(?:[\w-]+ ){0,3}(?:chip|processor|cpu|gpu|microprocessor|microcontroller)|cmos (?:inverter|gate|process|circuit))\b/i;
 /** Words of circuits. */
 const CIRCUIT = /\b(?:(?:ng|lt|p|h)?spice|kicad|pcbs?|schematics?|bread ?boards?|op-?amps?|operational amplifiers?|mosfets?|bjts?|transistors?|resistors?|capacitors?|inductors?|zener|schottky|rectifiers?|voltage (?:regulators?|dividers?)|(?:buck|boost|flyback|sepic|dc-?dc|switching) (?:converters?|regulators?)|ldo|h-?bridge|555 timer|(?:low|high|band)[- ]?pass (?:filter)?|rc filter|(?:sine|square|relaxation|wien|astable|crystal|colpitts) ?\w* oscillators?|multivibrator|decoupling|(?:led|motor|gate|relay) drivers?|power suppl(?:y|ies)|snubber|bode plot|usb-?c (?:power|pd)|electronic circuits?|circuit (?:design|diagram|board|simulation)|the circuit|a circuit)\b/i;
 /** The same words in another sense. */
 const NOT_ELECTRONICS = /\b(?:racing|race|grand prix|f1|circuit training|workout|potato|poker|tortilla|chocolate) (?:circuit|chips?)\b|\bcircuit (?:training|workout|breaker lockdown|court|judge)\b|\b(?:spice|spices) (?:mix|rack|girls?)\b/i;
 
+/** Chips to eat or to play with, and processors that are kitchen machines or services. */
+const NOT_CHIPS = /\b(?:potato|plantain|banana|cassava|yam|corn|tortilla|chocolate|choc|kale|fish and|fried|baked|crispy|poker|casino|wood|paint|bone|memory card) chips?\b|\bchips? (?:shop|packet|bag|dip|cookies?|butty|stand|recipe)\b|\b(?:food|word|payments?|card|text|order|transaction|meat|crop|loan|data) processors?\b|\btpu (?:filament|case|sole|cover|phone)\b/gi;
+
 /** Is the message about electronics or chips? */
 export function aboutElectronics(text: string): DesignKind | null {
-  const t = text.slice(0, 6000);
+  const t = text.slice(0, 6000).replace(NOT_CHIPS, ' ');
   if (CHIP.test(t)) return 'logic';
   // "spice" alone is food; the simulator has a name, or stands next to a circuit word.
   if (CIRCUIT.test(t) && !NOT_ELECTRONICS.test(t) && !(/\bspice\b/i.test(t) && !CIRCUIT.test(t.replace(/\bspice\b/gi, ' ')))) return 'circuit';
   return null;
 }
 
-const DO = /\b(?:design|make|create|build|simulate|write|develop|generate|draw|model|test|verify|check|synthesi[sz]e|calculate|size|i need|i want|give me)\b/i;
+const DO = /\b(?:design|make|create|build|simulate|write|develop|generate|draw|model|test|verify|check|synthesi[sz]e|i need|i want|give me)\b/i;
 const ASKING = /^\s*(?:how|why|what|when|where|which|who|is|are|does|do|should|explain|tell me|compare)\b/i;
 /** Something ARO can write as Verilog and simulate. */
-const LOGIC_THING = /\b(?:counters?|timers?|pwm|uart|spi|i2c|fifos?|alus?|adders?|multipliers?|dividers?|encoders?|decoders?|multiplexers?|mux|shift registers?|registers?|state machines?|fsm|debounc\w+|clock dividers?|traffic lights?|arbiters?|memory controller|crc|lfsr|filters?|cpu|processor|core|modules?|controllers?|vending machine|elevator|seven[- ]segment|testbench|test bench|logic|circuit|design|chip)\b/i;
+const LOGIC_THING = /\b(?:counters?|timers?|pwm|uart|spi|i2c|fifos?|alus?|adders?|multipliers?|dividers?|encoders?|decoders?|multiplexers?|mux|shift registers?|registers?|state machines?|fsm|debounc\w+|clock dividers?|traffic lights?|arbiters?|memory controller|crc|lfsr|filters?|cpu|processors?|microprocessor|microcontroller|core|npus?|tpus?|accelerators?|systolic arrays?|processing units?|mac units?|modules?|controllers?|vending machine|elevator|seven[- ]segment|testbench|test bench|logic|circuit|design|chip)\b/i;
 /** Something ARO can write for ngspice and simulate. */
 const CIRCUIT_THING = /\b(?:filters?|amplifiers?|pre-?amps?|regulators?|converters?|rectifiers?|oscillators?|dividers?|power suppl(?:y|ies)|h-?bridge|drivers?|multivibrators?|timers?|comparators?|buffers?|integrators?|differentiators?|current (?:sources?|mirrors?|limiters?|sense)|protection|chargers?|inverters?|circuits?|schematics?|netlists?|mixers?|detectors?|sensors? (?:interface|circuit)|attenuators?|snubbers?|soft[- ]?start|level shifters?|pcbs?|boards?)\b/i;
 /** Work on something real in front of the user, or on a repository: other parts of ARO do that. */

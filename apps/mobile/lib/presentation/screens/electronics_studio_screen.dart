@@ -1,0 +1,177 @@
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../../core/di/providers.dart';
+import '../../core/l10n/ui.dart';
+import '../../core/providers/studio_prefill_provider.dart';
+import '../../core/studios/electronics.dart';
+import '../../core/studios/studio_catalog.dart';
+import '../../core/theme/app_theme.dart';
+import '../../domain/entities/aro_asset.dart';
+import '../widgets/aro_ui.dart';
+import '../widgets/asset_widgets.dart';
+import '../widgets/chat_result.dart' show electronicsSummary;
+import '../widgets/plan_card.dart';
+import '../widgets/shell_menu_button.dart';
+
+/// The circuits and chips ARO designed, newest first.
+final electronicsDesignsProvider = FutureProvider.autoDispose<List<AroAsset>>((ref) async {
+  if (ref.watch(firebaseServiceProvider).currentUserId == null) return const [];
+  final texts = await ref.watch(assetsClientProvider).listAssets(kind: AssetKind.text, limit: 100);
+  return [for (final a in texts) if (electronicsSummary(a) != null) a];
+});
+
+/// Whether the design engine is switched on.
+final electronicsReadyProvider = FutureProvider.autoDispose<bool>((ref) async {
+  final engines = await ref.watch(jobsClientProvider).engines();
+  return engines.any((e) => e['id'] == 'electronics.design');
+});
+
+/// Electronics Studio (docs/ELECTRONICS_AND_CHIPS.md): a brief becomes a circuit or a chip that real tools have tested.
+class ElectronicsStudioScreen extends ConsumerStatefulWidget {
+  const ElectronicsStudioScreen({super.key});
+
+  @override
+  ConsumerState<ElectronicsStudioScreen> createState() => _ElectronicsStudioScreenState();
+}
+
+class _ElectronicsStudioScreenState extends ConsumerState<ElectronicsStudioScreen> {
+  // What the user already asked for in the chat (docs/STUDIO_HINTS.md).
+  late final _brief = TextEditingController(text: takeStudioPrefill(ref));
+  DesignKind _kind = DesignKind.circuit;
+  String? _planId;
+  bool _starting = false;
+
+  @override
+  void dispose() {
+    _brief.dispose();
+    super.dispose();
+  }
+
+  void _say(String text) => ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
+
+  Future<void> _start() async {
+    final brief = _brief.text.trim();
+    if (brief.length < 10) return _say('Say in a sentence or two what it should do.');
+    FocusScope.of(context).unfocus();
+    setState(() => _starting = true);
+    try {
+      final plan = await ref.read(jobsClientProvider).submit(engine: 'electronics.design', input: {'brief': brief, 'kind': _kind.name}, title: _kind.title);
+      if (mounted) setState(() => _planId = plan.id);
+    } catch (e) {
+      if (mounted) _say(e.toString().replaceFirst(RegExp(r'^\w+Exception: '), ''));
+    } finally {
+      if (mounted) setState(() => _starting = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final studio = studioById('electronics')!;
+    final designs = ref.watch(electronicsDesignsProvider);
+    final off = ref.watch(electronicsReadyProvider).valueOrNull == false;
+    final wide = MediaQuery.sizeOf(context).width >= 900;
+    final form = _form(studio, off), tested = _tested();
+    return Scaffold(
+      appBar: AppBar(
+        leading: shellMenuButton(context),
+        backgroundColor: Colors.transparent,
+        title: Row(mainAxisSize: MainAxisSize.min, children: [StudioIcon(studio: studio, size: 24), const SizedBox(width: 10), const Flexible(child: Text('Electronics Studio', overflow: TextOverflow.ellipsis))]),
+      ),
+      body: RefreshIndicator(
+        onRefresh: () async => ref.invalidate(electronicsDesignsProvider),
+        child: ListView(
+          padding: const EdgeInsets.fromLTRB(20, 4, 20, 32),
+          children: [
+            Text(studio.tagline, style: Theme.of(context).textTheme.bodyMedium),
+            const SizedBox(height: 16),
+            if (wide)
+              Row(crossAxisAlignment: CrossAxisAlignment.start, children: [Expanded(flex: 8, child: form), const SizedBox(width: 16), Expanded(flex: 5, child: tested)])
+            else ...[
+              form,
+              const SizedBox(height: 12),
+              tested,
+            ],
+            const SizedBox(height: 20),
+            Text('Your designs', style: Theme.of(context).textTheme.titleLarge),
+            const SizedBox(height: 8),
+            designs.when(
+              loading: () => const Padding(padding: EdgeInsets.all(24), child: Center(child: CircularProgressIndicator())),
+              error: (_, __) => Text("Couldn't load your designs. Pull down to try again.", style: TextStyle(color: AppColors.textMuted)),
+              data: (list) => list.isEmpty
+                  ? Text('No designs yet. Start one above.', style: TextStyle(color: AppColors.textMuted))
+                  : Column(children: [
+                      for (final a in list)
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: 10),
+                          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                            AssetTile(asset: a, onTap: () => showAssetSheet(context, ref, a, onChanged: () => ref.invalidate(electronicsDesignsProvider))),
+                            Padding(padding: const EdgeInsetsDirectional.only(start: 14, top: 4), child: Text(electronicsSummary(a)!, style: TextStyle(color: AppColors.textMuted, fontSize: 12.5))),
+                          ]),
+                        ),
+                    ]),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _form(Studio studio, bool off) => GlassCard(
+        tint: studio.colors,
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Wrap(spacing: 8, runSpacing: 4, children: [
+            for (final k in DesignKind.values) ChoiceChip(label: Text(k.label), selected: _kind == k, onSelected: (_) => setState(() => _kind = k)),
+          ]),
+          const SizedBox(height: 10),
+          TextField(controller: _brief, minLines: 4, maxLines: 9, maxLength: 4000, decoration: InputDecoration(hintText: _kind.hint, hintMaxLines: 4)),
+          Wrap(spacing: 4, crossAxisAlignment: WrapCrossAlignment.center, children: [
+            Text('Examples:', style: TextStyle(color: AppColors.textMuted, fontSize: 13)),
+            for (final (name, brief) in _kind.examples)
+              TextButton(
+                style: TextButton.styleFrom(padding: const EdgeInsets.symmetric(horizontal: 8), minimumSize: const Size(0, 40), tapTargetSize: MaterialTapTargetSize.shrinkWrap),
+                onPressed: () => setState(() => _brief.text = brief),
+                child: Text(name),
+              ),
+          ]),
+          const SizedBox(height: 6),
+          Text(
+            off ? 'Not switched on yet. ARO already answers electronics questions in the chat.' : 'Runs in the background. A larger design takes longer.',
+            style: TextStyle(color: AppColors.textMuted, fontSize: 13),
+          ),
+          const SizedBox(height: 10),
+          Align(
+            alignment: AlignmentDirectional.centerEnd,
+            child: FilledButton.icon(
+              onPressed: _starting || off ? null : _start,
+              icon: _starting ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)) : const Icon(Icons.play_arrow_rounded),
+              label: const Text('Design and test'),
+            ),
+          ),
+          if (_planId != null) PlanCard(key: ValueKey(_planId), planId: _planId!),
+        ]),
+      );
+
+  Widget _tested() => GlassCard(
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text('What is tested', style: TextStyle(color: AppColors.textPrimary, fontSize: 16, fontWeight: FontWeight.w700)),
+          const SizedBox(height: 10),
+          for (final (what, how) in _kind.checks)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 10),
+              child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Icon(Icons.check_rounded, size: 18, color: AppColors.accentText),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Text(what, style: TextStyle(color: AppColors.textPrimary, fontSize: 14, fontWeight: FontWeight.w600)),
+                    Text(how, style: TextStyle(color: AppColors.textSecondary, fontSize: 13, height: 1.35)),
+                  ]),
+                ),
+              ]),
+            ),
+          Divider(color: AppColors.border),
+          const SizedBox(height: 4),
+          Text('Tested in software, never built. Have an engineer review it before you make it.', style: TextStyle(color: AppColors.textMuted, fontSize: 13, height: 1.35)),
+        ]),
+      );
+}

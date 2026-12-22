@@ -71,6 +71,7 @@ import { runTool, type ToolMeterEvent } from '../_shared/registry/executor.ts';
 import { MeterSink } from '../_shared/metering.ts';
 import { FINAL_REPORT_RULE } from '../_shared/final_report.ts';
 import { FollowThrough, PROGRESS_NOTES_RULE, SilenceCounter, userSaidGoOn, userTexts, withNudge } from '../_shared/progress_notes.ts';
+import { ONE_ASSISTANT_RULE, SIDE_QUESTION_RULE } from '../_shared/one_assistant.ts';
 import { SPOKEN_INPUT_RULE } from '../_shared/spoken.ts';
 import { carriesOn, type PauseReason } from '../aro-agent/big_jobs.ts';
 import { looksSpoken, readingBlock, readingText, understand } from '../_shared/understand.ts';
@@ -171,6 +172,7 @@ export function systemPrompt(tools: McpTool[], bridgeNames: string[], cloud = fa
     'How to work:',
     `0. ${PROGRESS_NOTES_RULE}`,
     `0a. ${SPOKEN_INPUT_RULE}`,
+    `0c. ${ONE_ASSISTANT_RULE} ${SIDE_QUESTION_RULE}`,
     `0b. ${LANGUAGE_RULE}`,
     '1. Look before you change: use read-only tools first (for example get_scene_info) to see what is there.',
     '2. Work in small steps. After each change, check the result (in Blender, a viewport screenshot or the scene info) and fix problems.',

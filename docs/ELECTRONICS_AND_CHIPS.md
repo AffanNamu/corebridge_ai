@@ -1,0 +1,119 @@
+# Electronics and chips
+
+ARO designs circuits and digital chip blocks, and real engineering tools decide whether they are right. The model writes; the
+tools judge. This page is the audit, the plan and the honest limits (specification "General Intelligence, Domain Routing &
+Specialized Engineering", section 11). General behaviour across subjects: [GENERAL_INTELLIGENCE.md](GENERAL_INTELLIGENCE.md).
+
+**State: built and tested, not switched on.** Nothing below reaches users until the three steps under "Deployment" are done.
+
+## What is claimed, and what shows it
+
+A design is called "tested" or "proven" only from the output of a tool that ran on exactly that design. The verdict is worked out
+in code (`_shared/electronics/design.ts`, `judge`) from the tools' numbers. The model never gives it.
+
+### Digital designs (SystemVerilog)
+
+| Step | Question it answers | Tool |
+|---|---|---|
+| Code check | Are there faults such as lost bits, latches or missing drivers? | Verilator |
+| Simulation | Does it give the expected results, with unknown values made visible? | Icarus Verilog |
+| Second simulation | Does another simulator by other people agree, and which lines do the tests reach? | Verilator |
+| Synthesis | Can it be turned into gates, and how many? | Yosys with slang |
+| Tests on the gates | Do the gates do the same as the code? | Icarus Verilog |
+| Proof | Are the rules true for **every** input and **every** state? | SymbiYosys (ABC PDR and Yices) |
+| Planted faults | Would the tests and rules notice a wrong gate? Up to 16 faults are put in, one at a time | Yosys |
+| Place and route | How fast is it on a real chip type, with the real distances? | nextpnr, Lattice ECP5 LFE5U-85F, speed grade 6 |
+| Built and measured | Always "Not done" | none |
+
+Large designs are made block by block (at most 12). Each block has a contract, its own tests and its own rules, and must pass
+before the next is built on it. At the end every block is checked again inside the finished design.
+
+What makes a proof worth something here:
+- A proof made under assumptions that can't happen counts for nothing: a separate run must show twelve possible clock cycles.
+- Different clock edges are counted from the netlist, because a proof that treats two clocks as one can be false.
+- "Proven for the first 20 cycles" is reported as that, never as "proven".
+- What the proof takes for granted is printed in the report.
+- Between rounds the model can't remove or weaken a requirement, a check or a rule (`loosened`).
+
+### Circuits
+
+| Step | Question it answers |
+|---|---|
+| Measurements | Is every requirement met, with its figure? |
+| Load on the parts | What voltage, current and power does each part see, against its limit? More than 100% fails; more than 80% is reported |
+| Temperatures | Is it still met at the coldest and the hottest? |
+| 100 builds | How many meet everything with the real tolerances of the parts? |
+
+Tool: ngspice. Resistor and capacitor values must be ones that shops sell (E24, for resistors also E96).
+
+### Measured on examples
+
+These two designs were written by hand to test the tools. They are **not** evidence of how well ARO's model designs.
+
+| Design | Result |
+|---|---|
+| 4 × 4 int8 matrix multiplier (systolic array, the core operation of a neural network) | 24 of 24 checks, rules proven, 16 of 16 planted faults noticed, 11,857 gates, 110.4 MHz (100 needed) |
+| 1 kHz low-pass filter | every requirement met, 100 of 100 builds good |
+
+`infra/sandbox/tests/test_electronics.py` also gives the checker 12 wrong or special designs and checks that each is caught: a
+result one cycle early that only the proof sees, wrong arithmetic, a missing reset, a latch, two clocks taken for one,
+contradicting assumptions, overloaded parts, a diode that fails when hot.
+
+## The plan (section 11 of the specification)
+
+1. **Existing architecture that is reused.** Chat and routing (`ai-router`), plans and jobs with cost, progress, retry and cancel
+   (`aro-jobs`, `aro_engines`), the locked-down sandbox (`infra/sandbox`), the registry (`_shared/registry`), experts
+   (`_shared/experts.ts`), the Library (`aro_assets`), report writers (`_shared/visual/report.ts`), ARO Vision for photos of boards.
+2. **What was missing.** No simulator, no synthesis or proof tool. Hardware questions were routed like general ones. A model
+   could have said "I simulated it". Word and PDF exports printed tables as raw text.
+3. **Added.** `_shared/electronics/` (recognising, design rules, verdict, report, checker), the engine `electronics.design`, the
+   tools in the sandbox image (`infra/sandbox/image/fetch_eda.py`, one pinned release with a checked SHA-256), a `hardware`
+   expert for ARO Code, the result sheet in chat and Library.
+4. **Changed.** `ai-router` adds engineering instructions for messages about electronics only; `routeAroModel` sends hardware code
+   to the coding capability and worked-out engineering to the reasoning one; `export-artifact` writes real tables.
+5. **Backward compatibility.** No table is changed. One engine row and two functions (`aro_asset_posters`, `aro_asset_delete`) are
+   extended and give the same as before for everything else. Older apps show the report as text without its picture.
+6. **Tests.** `tests/electronics_test.ts` (recorded output of the real tools), `infra/sandbox/tests/test_electronics.py` (the real
+   tools, also run inside the built image), `tests/general_intelligence_test.ts`, `tests/markdown_report_test.ts`,
+   `apps/mobile/test/report_text_test.dart`.
+7. **Deployment and rollback.** Below.
+
+## Limits
+
+- The FPGA speed is for the ECP5 only. For a chip of one's own (ASIC) there is no timing, layout, DRC, LVS or GDSII yet.
+- No VHDL, no board layout, no Gerber files, no KiCad or LTspice files yet. ARO says so when asked.
+- A design must fit an ECP5-85F: about 83,000 logic cells, 156 multipliers, 3.7 Mbit of memory. A chip that runs a whole AI model is
+  larger; ARO then designs its core (an int8 matrix unit) and says what the rest needs.
+- Part models are typical figures written into the netlist, not the maker's models. The report says that the data sheet decides.
+- Power use, heat of a chip, electromagnetic noise and radiation are not checked.
+- Nothing is ever sent to a factory, and no report says "ready for manufacture".
+- How often ARO's own model reaches a passing design has **not been measured**. That needs live runs (see "Next").
+
+## Safety and privacy
+
+- Designs run as the sandbox's unprivileged user, like all other code there. The tools need no network: the image is tested with
+  the network off. Verilog that reads or writes files or calls the system
+  (`$system`, `$fopen`, `$readmemh`, ...) and ngspice lines outside a short list are refused before that.
+- A design is private to its owner and stored in their Library; deleting it deletes its picture.
+- The report names the version of every tool. The sources (code, tests, rules, netlist) are in the report itself.
+
+## Deployment and rollback
+
+In this order:
+1. Pin the new image digest on the sandbox endpoint. Other work in the sandbox is unchanged.
+2. Deploy `aro-jobs`, `ai-router`, `aro-agent`, `aro-studio` and `export-artifact`.
+3. Apply `20270122000000_aro_electronics.sql`. Its engine row is the switch.
+
+Off again at once: `update public.aro_engines set status = 'off' where id = 'electronics.design';` The chat then answers
+electronics questions itself and says that it can't simulate. The image goes back by pinning the digest used before.
+
+Cost: only sandbox time (CPU) and the model. The two examples took under a minute of tools each; a design with several blocks and
+corrections runs the tools once per round. The engine is free for users (0 credits) while it is a preview.
+
+## Next
+
+1. Live runs of ARO's own model on a fixed set of designs, from a counter to a matrix unit, with the pass rate written down here.
+2. Electronics Studio, second step: blocks, waveforms and curves that can be opened and zoomed. The first step is built in the app and on the website (`electronics_studio_screen.dart`, `electronics-studio/page.tsx`): the brief, what is tested, the running plan and the finished designs. It says so when the engine is not switched on.
+3. Boards: KiCad schematic and layout with its electrical and design rule checks. The board shown as an example by the owner
+   (24 V input, two 45 W supplies, USB hub) needs this step.
+4. Chips of one's own: OpenROAD/LibreLane with an open process kit, up to GDSII, with DRC, LVS and timing.

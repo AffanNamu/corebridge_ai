@@ -106,6 +106,7 @@ import {
 import { changesPackages, ciDecision, type InstallSaver, PACKAGE_CHECKED_TOOLS, PARALLEL_READS, type SandboxRun, SETUP_FAILED_EXIT, toolDefinitions, ToolRunner } from './tools.ts';
 import { FINAL_REPORT_RULE, stepsText, untoldSteps } from '../_shared/final_report.ts';
 import { PROGRESS_NOTES_RULE, FollowThrough, isAroNote, nonStopSays, SilenceCounter, userSaidGoOn, userTexts, withNudge } from '../_shared/progress_notes.ts';
+import { ONE_ASSISTANT_RULE, SIDE_QUESTION_RULE } from '../_shared/one_assistant.ts';
 import { SPOKEN_INPUT_CODE_RULE, SPOKEN_INPUT_RULE } from '../_shared/spoken.ts';
 import { keyForRequest } from '../_shared/provider_keys.ts';
 import { MeterSink } from '../_shared/metering.ts';
@@ -199,6 +200,7 @@ export function systemPrompt(
     'How to work:',
     `0. ${PROGRESS_NOTES_RULE}`,
     `0a. ${SPOKEN_INPUT_RULE} ${SPOKEN_INPUT_CODE_RULE}`,
+    `0c. ${ONE_ASSISTANT_RULE} ${SIDE_QUESTION_RULE}`,
     `0b. ${LANGUAGE_RULE} Code, comments, commits and files follow the project's own language, not the chat's.`,
     '1. Understand the request. Explore before changing anything: grep (every file, exact, with line numbers) and ' +
     'find_files to locate code, read_file to read it, git_history to see recent changes. Use search_code only as a fallback.',

@@ -41,6 +41,9 @@ export const PLAN_SYSTEM = [
   'Work out the widths so that nothing overflows unless it is meant to: n products of a-bit by b-bit signed numbers need a + b + log2(n) bits.',
   'Interfaces: one clock called clk and an active-low synchronous reset called rst_n, unless the user asks for something else. Ports are plain packed vectors with names of their own: no interfaces, structs or unpacked arrays, no packages. ' +
   'Headers are SystemVerilog with "parameter int" and "logic".',
+  'Size: the design is placed on a Lattice ECP5 FPGA with about 83,000 logic cells, 156 multipliers (18 by 18 bits) and 3.7 Mbit of memory, and must fit there. When the wish is larger than that ' +
+  '(a chip that runs a whole AI model, a computer processor), build the part everything else depends on, complete and useful by itself, with parameters to make it larger: for AI, an int8 matrix unit with its control and buffers, ' +
+  'as wide as fits. Say in the summary what it does and does not do, and in the assumptions what a whole chip would still need (memory, bus, software) and how the design grows.',
   HONEST,
 ].join('\n');
 

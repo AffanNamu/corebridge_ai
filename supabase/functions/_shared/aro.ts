@@ -6,6 +6,7 @@
 // capability would run on its own server (ARO_VISION_BASE_URL). A capability
 // whose adapter isn't published yet answers through ARO 1.5's general weights.
 
+import { aboutElectronics } from './electronics/ask.ts';
 import type { Db } from './db.ts';
 import { type Authorization, authorize, denialMessage, refund } from './entitlements.ts';
 import { HUB_PROVIDERS, isBedrockRegion, openRouterHeaders } from './llm/catalog.ts';
@@ -75,6 +76,10 @@ const RULES: { model: AroModelId; patterns: RegExp[] }[] = [
   },
 ];
 
+const PROGRAMMING = /```|\b(python|javascript|typescript|dart|flutter|kotlin|java|swift|rust|golang|c\+\+|c#|php|react|node\.?js|html|css|sql|repo(sitory)?|apps?|websites?)\b/i;
+const HARDWARE_CODE = /\b((system)?verilog|vhdl|rtl|hdl|test ?bench(es)?|synthesi[sz]able)\b/i;
+const WORKED_OUT = /\b(derive|calculate|work out|analy[sz]e|analysis|transfer function|stability|phase margin|loop gain|noise|setup (and|or) hold|metastab\w*|timing|trade-?offs?|compare|optimi[sz]e|thermal|efficiency|loss(es)?|impedance|architecture|micro-?architecture|pipelin\w*|design (an?|the|my|me|us|your)|design my own|prove|proof)\b/i;
+
 export interface Route {
   model: AroModelId;
   reason: string;
@@ -85,7 +90,13 @@ export function routeAroModel(messages: ChatMessage[], hasImages: boolean): Rout
   if (hasImages) return { model: 'aro-vision', reason: 'image attached' };
   const lastUser = [...messages].reverse().find((m) => m.role === 'user');
   const text = lastUser ? textOf(lastUser.content) : '';
+  // Hardware code is code; electronics that has to be worked out needs the reasoning capability ("transfer function" is no
+  // function in a program). A simple electronics question stays with the general one.
+  const hardware = RULES[0].patterns.some((p) => p.test(text)) || PROGRAMMING.test(text) ? null : aboutElectronics(text);
+  if (hardware && HARDWARE_CODE.test(text)) return { model: 'aro-code', reason: 'topic' };
+  if (hardware && WORKED_OUT.test(text)) return { model: 'aro-research', reason: 'topic' };
   for (const rule of RULES) {
+    if (hardware && rule.model === 'aro-code') continue;
     if (rule.patterns.some((p) => p.test(text))) return { model: rule.model, reason: 'topic' };
   }
   return { model: 'aro-1.5', reason: 'general' };

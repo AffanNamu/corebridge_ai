@@ -186,6 +186,24 @@ const studios = <Studio>[
     route: '/code',
   ),
   Studio(
+    id: 'electronics',
+    name: 'Electronics Studio',
+    shortName: 'Electronics',
+    tagline: 'Design circuits and chips, tested with real tools.',
+    icon: Icons.memory_rounded,
+    tone: 3,
+    status: StudioStatus.preview,
+    capabilities: [
+      'Circuits simulated with part tolerances, heat and the load on every part',
+      'Digital chips simulated twice, turned into gates, with rules proven for every input',
+      'Speed on a real FPGA type',
+      'A report with every check, exported as PDF or Word',
+    ],
+    engineNote: 'Tested in software, never built: have an engineer review a design before you make it. No board layouts, VHDL or '
+        'factory files yet.',
+    route: '/electronics-studio',
+  ),
+  Studio(
     id: 'voice',
     name: 'Voice Studio',
     shortName: 'Voice',

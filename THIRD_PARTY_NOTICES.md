@@ -208,3 +208,22 @@ at a pinned revision, checked by sha256.
 **OpenCV** (`opencv-python-headless` 4.14.0.94, https://opencv.org), Apache-2.0, Copyright (C) OpenCV team and contributors.
 
 The MIT licence text is the same as the one reproduced above for obra/superpowers, with the copyright lines given here.
+
+## Electronics and chips (docs/ELECTRONICS_AND_CHIPS.md)
+
+These programs run only in ARO's server-side sandbox image, unmodified and as separate programs. Nothing below ships in the app or
+website. They come from **OSS CAD Suite** (https://github.com/YosysHQ/oss-cad-suite-build), release 2026-12-22, checked by SHA-256
+(`infra/sandbox/image/fetch_eda.py`); the licence texts stay in the image under `/opt/aro-eda/license`.
+
+- **Yosys** and **SymbiYosys** (ISC, © Claire Xenia Wolf and contributors), **yosys-slang** (ISC) with **slang** (MIT, © Michael Popoloski)
+- **ABC** (University of California, Berkeley; a permissive licence of its own)
+- **nextpnr** and **Project Trellis** (ISC)
+- **Icarus Verilog** (GPL-2.0-or-later, © Stephen Williams and contributors)
+- **Verilator** (LGPL-3.0-only or Artistic-2.0, © Wilson Snyder and contributors)
+- **Yices 2** (GPL-3.0, © SRI International)
+- **Graphviz** (Eclipse Public License)
+
+**ngspice** (https://ngspice.sourceforge.io), mostly BSD-3-Clause with parts under other free licences, from Debian.
+**Noto Sans Mono** (SIL Open Font License 1.1), from Debian.
+
+If the sandbox image is ever distributed, the source of the GPL and LGPL programs must be offered with it.

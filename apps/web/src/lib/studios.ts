@@ -59,6 +59,12 @@ export const STUDIOS: Studio[] = [
     note: 'Powered by ARO 1.5 · Code. Tasks run from the ARO AI app; the web shows your tasks and their results.',
   },
   {
+    id: 'electronics', name: 'Electronics Studio', short: 'Electronics', tagline: 'Design circuits and chips, tested with real tools.', tone: 3,
+    status: 'preview', href: '/electronics-studio/',
+    capabilities: ['Circuits simulated with part tolerances, heat and the load on every part', 'Digital chips simulated twice, turned into gates, with rules proven for every input', 'Speed on a real FPGA type', 'A report with every check, exported as PDF or Word'],
+    note: 'Tested in software, never built: have an engineer review a design before you make it. No board layouts, VHDL or factory files yet.',
+  },
+  {
     id: 'voice', name: 'Voice Studio', short: 'Voice', tagline: 'Generate voices and transcribe audio.', tone: 2,
     status: 'coming_soon', capabilities: ['Narration from text', 'Transcripts from recordings', 'Your own voice, only with consent'],
     note: 'Planned engines: Kokoro (speech) and Whisper (transcription); low cost per minute, still paid per use.',

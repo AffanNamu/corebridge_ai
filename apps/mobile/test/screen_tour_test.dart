@@ -60,6 +60,7 @@ import 'package:corebridge_mobile/presentation/screens/plan_screen.dart';
 import 'package:corebridge_mobile/presentation/screens/projects_screen.dart';
 import 'package:corebridge_mobile/presentation/screens/prompt_library_screen.dart';
 import 'package:corebridge_mobile/presentation/screens/repo_agent_screen.dart';
+import 'package:corebridge_mobile/presentation/screens/electronics_studio_screen.dart';
 import 'package:corebridge_mobile/presentation/screens/research_studio_screen.dart';
 import 'package:corebridge_mobile/presentation/screens/settings_screen.dart';
 import 'package:corebridge_mobile/presentation/screens/shorts_screen.dart';
@@ -199,6 +200,7 @@ final _screens = <String, Widget Function()>{
   'shorts': () => const ShortsScreen(),
   'music-studio': () => const MusicStudioScreen(),
   'research-studio': () => const ResearchStudioScreen(),
+  'electronics-studio': () => const ElectronicsStudioScreen(),
   '3d-studio': () => const ThreeDStudioScreen(),
   'image-studio': () => const ImageStudioScreen(),
   'vision': () => const VisionScreen(),
@@ -227,7 +229,7 @@ final _only = Platform.environment['ARO_TOUR_ONLY'];
 
 /// Screens opened from the menu: on a phone each needs its own menu button (there is nothing to go back to).
 const _menuDestinations = {
-  'chat', 'code', 'studios', 'library', 'video-studio', 'music-studio', 'research-studio', '3d-studio', 'image-studio', 'vision', 'practice',
+  'chat', 'code', 'studios', 'library', 'video-studio', 'music-studio', 'research-studio', 'electronics-studio', '3d-studio', 'image-studio', 'vision', 'practice',
   'projects', 'artifacts', 'files', 'knowledge-base', 'prompt-library', 'history', 'aro-github', 'connected-tools',
 };
 

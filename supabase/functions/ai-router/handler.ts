@@ -24,6 +24,7 @@
 //   data: {"error": "..."}
 //   data: [DONE]
 
+import { ONE_ASSISTANT_RULE } from '../_shared/one_assistant.ts';
 import { SPOKEN_INPUT_RULE } from '../_shared/spoken.ts';
 import { studioBlock, studioHint } from '../_shared/studio_hint.ts';
 import { aboutElectronics, electronicsBlock } from '../_shared/electronics/ask.ts';
@@ -637,6 +638,8 @@ export async function handleRequest(req: Request, deps: RouterDeps): Promise<Res
     : messages;
   // Voice and fast typing leave misheard words ("report" for "repo"): read them by context.
   finalMessages = withSystemBlock(finalMessages, SPOKEN_INPUT_RULE);
+  // Not when the user wants answers from their own documents only.
+  if (body.knowledge !== 'strict') finalMessages = withSystemBlock(finalMessages, ONE_ASSISTANT_RULE);
   finalMessages = withSystemBlock(finalMessages, LANGUAGE_RULE);
   if (chosen) finalMessages = withSystemBlock(finalMessages, chosenLanguageBlock(chosen));
   else if (foreign) finalMessages = withSystemBlock(finalMessages, answerIn(foreign));

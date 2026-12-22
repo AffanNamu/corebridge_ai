@@ -44,10 +44,10 @@ void main() {
   });
 
   group('studios', () {
-    test('ARO Vision, Live Practice and seven Studios; only the ones that work today say so', () {
-      expect(studios.map((s) => s.id).toSet().length, 9);
+    test('ARO Vision, Live Practice and eight Studios; only the ones that work today say so', () {
+      expect(studios.map((s) => s.id).toSet().length, 10);
       final live = studios.where((s) => s.isLive).map((s) => s.id).toSet();
-      expect(live, {'vision', 'practice', 'code', 'research', 'video', 'music', '3d', 'image'});
+      expect(live, {'vision', 'practice', 'code', 'research', 'video', 'music', '3d', 'image', 'electronics'});
       expect(studioById('video')!.status, StudioStatus.preview);
       expect(studioById('code')!.route, '/code');
       expect(studioById('nope'), isNull);
