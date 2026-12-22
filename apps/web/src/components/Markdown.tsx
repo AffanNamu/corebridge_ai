@@ -2,6 +2,7 @@
 
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
+import { directionOf } from '@/lib/textDirection';
 import { PlanCard } from './PlanCard';
 
 /** What an ```aro-plan block says it is ('image'), or null. */
@@ -29,7 +30,7 @@ export function Markdown({ text, onOpenAsset, onAnswerInChat, onSend }: {
   text: string; onOpenAsset?: (id: string) => void; onAnswerInChat?: () => void; onSend?: (text: string) => void;
 }) {
   return (
-    <div className="prose-aro">
+    <div className="prose-aro" dir={directionOf(text)}>
       <ReactMarkdown
         remarkPlugins={[remarkGfm]}
         components={{

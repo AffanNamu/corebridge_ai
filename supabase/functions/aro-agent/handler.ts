@@ -73,6 +73,7 @@ import {
 import { helperTasks, MIN_HELPER_MS, runHelpers } from './helpers.ts';
 import { formatStubs, MAX_STUB_ROUNDS } from './stubs.ts';
 import { looksSpoken, readingBlock, readingText, understand } from '../_shared/understand.ts';
+import { type ForeignReading, foreignBlock, LANGUAGE_RULE, looksForeign, readForeign } from '../_shared/message_language.ts';
 import { APPROVE, approvalQuestion, changesRepo, planFromArgs, fallbackPlan, formatPlan, MAX_PLAN_REFUSALS, needsApproval, planScope } from './plan.ts';
 import { screenshotSaver, type ScreenshotSaver } from '../_shared/screenshots.ts';
 import { ScreenshotGuard } from './preview.ts';
@@ -196,6 +197,7 @@ export function systemPrompt(
     'How to work:',
     `0. ${PROGRESS_NOTES_RULE}`,
     `0a. ${SPOKEN_INPUT_RULE} ${SPOKEN_INPUT_CODE_RULE}`,
+    `0b. ${LANGUAGE_RULE} Code, comments, commits and files follow the project's own language, not the chat's.`,
     '1. Understand the request. Explore before changing anything: grep (every file, exact, with line numbers) and ' +
     'find_files to locate code, read_file to read it, git_history to see recent changes. Use search_code only as a fallback.',
     '1a. Fixing a bug or failure: diagnose first. Name the 2–3 most likely causes, check the evidence for each (grep, read_file, ' +
@@ -855,28 +857,38 @@ export async function runAgent(
     const asked = text;
     // A long spoken message is read once on its own first: what the user wants, as a list (docs/UNDERSTANDING_MESSAGES.md).
     let reading: Awaited<ReturnType<typeof understand>> = null;
-    if (!options.carryOn && !state.ci && looksSpoken(text)) {
+    const count = (t: AssistantTurn, endpoint: Endpoint, ms: number) => {
+      if (t.usage) tokens += t.usage.input + t.usage.output;
+      options.log?.({ model: endpoint.model, servedBy: endpoint.servedBy, usage: t.usage, latencyMs: ms })?.catch(() => {});
+    };
+    // Another language: read into English once, for the checks below that look at the words (docs/LANGUAGES.md).
+    let foreign: ForeignReading | null = null;
+    if (!options.carryOn && !state.ci && looksForeign(text)) {
+      send({ type: 'status', text: 'Reading your message…' });
+      foreign = await readForeign(endpoints, text, { fetchImpl: options.fetchImpl, onUsage: count });
+    }
+    const said = foreign?.english ?? text;
+    if (foreign && options.skills) options.skills = skillsForRun(state, said);
+    if (!options.carryOn && !state.ci && (looksSpoken(text) || looksSpoken(said))) {
       send({ type: 'status', text: 'Working out what you mean…' });
       reading = await understand(endpoints, text, {
         fetchImpl: options.fetchImpl,
         context: userTexts(state.transcript).slice(-3).map((t) => t.slice(0, 800)).join('\n---\n') || undefined,
-        onUsage: (t, endpoint, ms) => {
-          if (t.usage) tokens += t.usage.input + t.usage.output;
-          options.log?.({ model: endpoint.model, servedBy: endpoint.servedBy, usage: t.usage, latencyMs: ms })?.catch(() => {});
-        },
+        onUsage: count,
       });
       if (reading) send({ type: 'text', text: readingText(reading) });
     }
     if (!options.carryOn) {
-      state.nonStop = nonStopSays(text) ?? state.nonStop;
-      state.bigJob = staysBig(state.bigJob === true, text, reading ? [reading.meaning, ...reading.requests] : []);
+      state.nonStop = nonStopSays(said) ?? state.nonStop;
+      state.bigJob = staysBig(state.bigJob === true, said, reading ? [reading.meaning, ...reading.requests] : []);
     }
-    if (asksToCompact(text)) {
+    if (asksToCompact(said)) {
       const out = compactSession(state.transcript);
       state.transcript = out.transcript;
       if (out.folded) send({ type: 'status', text: `Compacted ${out.folded} earlier messages into this session's memory.` });
       text = `${text}\n\n${compactedNote(out.folded)}`;
     }
+    if (foreign) text = `${text}\n\n${foreignBlock(foreign)}`;
     if (reading) text = `${text}\n\n${readingBlock(reading)}`;
     state.transcript.push({ role: 'user', ...(options.pictures ? await options.pictures.forMessage(text, asked) : { text }) });
     if (state.plan && !options.carryOn) state.planStale = true;

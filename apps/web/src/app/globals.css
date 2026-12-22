@@ -149,10 +149,12 @@ progress {
 .prose-aro h2 { @apply mb-2 mt-4 text-xl font-semibold; }
 .prose-aro h3 { @apply mb-2 mt-3 text-lg font-semibold; }
 .prose-aro p { @apply my-2 leading-relaxed; }
-.prose-aro ul { @apply my-2 list-disc pl-6; }
-.prose-aro ol { @apply my-2 list-decimal pl-6; }
+.prose-aro ul { @apply my-2 list-disc ps-6; }
+.prose-aro ol { @apply my-2 list-decimal ps-6; }
 .prose-aro a { @apply text-accent-text underline; }
 .prose-aro code { @apply rounded bg-raised px-1 py-0.5 text-sm; }
+/* Code and plan cards read left to right, also inside an Arabic answer. */
+.prose-aro pre, .prose-aro code { direction: ltr; text-align: left; unicode-bidi: isolate; }
 .prose-aro pre { @apply my-3 overflow-x-auto rounded-xl border border-border bg-canvas-alt p-3; }
 .prose-aro pre code { @apply bg-transparent p-0; }
 .prose-aro hr { @apply my-4 border-border; }

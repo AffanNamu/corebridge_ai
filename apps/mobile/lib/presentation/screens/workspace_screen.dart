@@ -26,6 +26,7 @@ import '../widgets/model_picker_chip.dart';
 import '../widgets/repo_picker.dart';
 import '../widgets/composer_attachments.dart';
 import '../widgets/message_queue.dart';
+import '../../core/utils/text_direction.dart';
 
 /// The longest message the server takes here (aro-studio MAX_MESSAGE_CHARS), attached files included.
 const int maxWorkspaceMessageChars = 20000;
@@ -907,7 +908,7 @@ class WorkspaceTimelineTile extends StatelessWidget {
       case 'worked':
         return Padding(padding: const EdgeInsets.only(bottom: 10), child: Text(item.text, style: TextStyle(color: AppColors.textMuted, fontSize: 12.5)));
       case 'text':
-        return Padding(padding: const EdgeInsets.only(bottom: 10), child: MarkdownBody(data: item.text, selectable: true));
+        return Padding(padding: const EdgeInsets.only(bottom: 10), child: Directionality(textDirection: directionOf(item.text), child: MarkdownBody(data: item.text, selectable: true)));
       case 'image':
         return Padding(
           padding: const EdgeInsets.only(bottom: 10),

@@ -33,6 +33,7 @@ import '../widgets/glass.dart';
 import '../widgets/voice_input_button.dart';
 import 'background_tasks_screen.dart';
 import '../widgets/message_queue.dart';
+import '../../core/utils/text_direction.dart';
 
 /// Works inside one repository (GitHub, GitLab or Bitbucket) with the ARO coding agent: the user
 /// describes a task, ARO explores the code, edits it and pushes commits.
@@ -1269,13 +1270,13 @@ class _TimelineTile extends StatelessWidget {
                     child: Icon(Icons.auto_awesome_rounded, size: 18, color: AppColors.accentText),
                   ),
                   Expanded(
-                    child: MarkdownBody(
+                    child: Directionality(textDirection: directionOf(item.text), child: MarkdownBody(
                       data: item.text,
                       selectable: true,
                       styleSheet: MarkdownStyleSheet.fromTheme(Theme.of(context)).copyWith(
                         p: TextStyle(color: AppColors.textPrimary, fontSize: 15, height: 1.4),
                       ),
-                    ),
+                    )),
                   ),
                 ],
               ),

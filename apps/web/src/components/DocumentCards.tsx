@@ -66,7 +66,7 @@ export function UserBubble({ content, pictures = [] }: { content: string; pictur
           </span>
         </div>
       ))}
-      {text && <div className="max-w-[85%] whitespace-pre-wrap rounded-2xl bg-button px-4 py-3 text-on-accent">{text}</div>}
+      {text && <div dir="auto" className="max-w-[85%] whitespace-pre-wrap rounded-2xl bg-button px-4 py-3 text-on-accent">{text}</div>}
     </div>
   );
 }

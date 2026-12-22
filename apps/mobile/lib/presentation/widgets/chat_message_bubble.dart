@@ -12,6 +12,7 @@ import 'discuss_widgets.dart';
 import 'plan_card.dart';
 import 'read_aloud.dart';
 import 'work_steps.dart';
+import '../../core/utils/text_direction.dart';
 
 /// What an ```aro-plan block says it is ('image'), or null.
 String? planKindFrom(String code) {
@@ -323,7 +324,7 @@ class _ChatMessageBubbleState extends State<ChatMessageBubble> {
   Widget _buildMarkdownText(String text, bool isUser) {
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 2),
-      child: MarkdownBody(
+      child: Directionality(textDirection: directionOf(text), child: MarkdownBody(
         data: text,
         selectable: true,
         // Web-search sources and other links open in the browser (http/https only).
@@ -339,7 +340,7 @@ class _ChatMessageBubbleState extends State<ChatMessageBubble> {
           strong: TextStyle(color: isUser ? AppColors.onAccent : AppColors.textPrimary, fontWeight: FontWeight.w700),
           code: TextStyle(backgroundColor: isUser ? Colors.black26 : AppColors.surfaceRaised, color: isUser ? AppColors.onAccent : AppColors.textPrimary, fontFamily: 'monospace', fontSize: 13),
         ),
-      ),
+      )),
     );
   }
 

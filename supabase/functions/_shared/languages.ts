@@ -120,7 +120,7 @@ export function languageGrounding(codes: LanguageCode[]): string {
 
 // ----------------------------------------------- sentence translation limit
 
-const LANGUAGE_NAMES: Record<LanguageCode, string> = { ha: 'Hausa', yo: 'Yoruba', ig: 'Igbo', ff: 'Fulfulde', pcm: 'Nigerian Pidgin' };
+export const LANGUAGE_NAMES: Record<LanguageCode, string> = { ha: 'Hausa', yo: 'Yoruba', ig: 'Igbo', ff: 'Fulfulde', pcm: 'Nigerian Pidgin' };
 const TARGET = /\b(?:translate|translation|say|write|put|turn|convert)\b[\s\S]{0,200}?\b(?:into|in|to)\s+(hausa|yoruba|igbo|ibo|fulfulde|fula|fulani|pulaar)\b/i;
 const TARGET_CODE: Record<string, LanguageCode> = { hausa: 'ha', yoruba: 'yo', igbo: 'ig', ibo: 'ig', fulfulde: 'ff', fula: 'ff', fulani: 'ff', pulaar: 'ff' };
 

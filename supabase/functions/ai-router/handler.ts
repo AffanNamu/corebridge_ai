@@ -27,6 +27,9 @@
 import { SPOKEN_INPUT_RULE } from '../_shared/spoken.ts';
 import { studioBlock, studioHint } from '../_shared/studio_hint.ts';
 import { looksSpoken, readingBlock, understand } from '../_shared/understand.ts';
+import {
+  answerIn, codeOf, type ForeignReading, inOwnWords, LANGUAGE_RULE, type LanguageCallOptions, localize, localizePlan, looksForeign, readForeign,
+} from '../_shared/message_language.ts';
 import { warmAro } from '../_shared/warm.ts';
 import { voiceEnabled } from '../_shared/voice.ts';
 import { aroEndpoints, type AroResolution, canTryNext, resolveAro } from '../_shared/aro.ts';
@@ -50,7 +53,7 @@ import { extractMemories, hasMemoryCue, kindOf, memoryBlock, MEMORY_OFF_NOTE, pa
 import { condenseConversation } from '../_shared/summary.ts';
 import { helpBlock, matchHelp, type Overview } from '../_shared/aro_help.ts';
 import { verificationMarkdown, verifyAnswer, worthVerifying } from '../_shared/verify.ts';
-import { browserTaskRequest, type LibraryModel, matchLibraryFiles, namedFiles, planBlock, propose3d, followUpEdit, proposeBrowserTask, proposeImage, proposePlan, stripPlanBlocks } from '../_shared/orchestrator.ts';
+import { browserTaskRequest, type LibraryModel, matchLibraryFiles, namedFiles, planBlock, type PlanProposal, propose3d, followUpEdit, proposeBrowserTask, proposeImage, proposePlan, splitDocuments, stripPlanBlocks } from '../_shared/orchestrator.ts';
 import { type EarlierPicture, earlierPictures, namesOwnPhoto, whichPicture } from '../_shared/photo_edits.ts';
 import { BridgeRegistry } from '../_shared/bridge.ts';
 import { imageEnabled, MAX_REFERENCES } from '../aro-jobs/image_engine.ts';
@@ -353,30 +356,79 @@ export async function handleRequest(req: Request, deps: RouterDeps): Promise<Res
     return providerErrorResponse(err);
   }
 
+  // ARO in every language (docs/LANGUAGES.md): a message that isn't English is read into English once. ARO's tools look
+  // at the English (`said`); the model that answers always gets the user's own words.
+  const newest = [...messages].reverse().find((m) => m.role === 'user');
+  const newestText = newest ? textOf(newest.content) : '';
+  // Files attached to the message are material, not the user's words.
+  const newestRequest = splitDocuments(newestText).request;
+  let foreign = null as ForeignReading | null;
+  let said = newestText;
+  let languageEndpoints: Endpoint[] = [];
+  const languageCall = (from: Endpoint[]): LanguageCallOptions => ({
+    fetchImpl: deps.fetchImpl,
+    onUsage: (t, endpoint, ms) => {
+      logUsage(db, {
+        traceId: crypto.randomUUID(), userId: user.uid, surface: 'chat', provider: endpoint.provider, aroModel: provider === 'aro' ? 'aro-1.5' : undefined,
+        model: endpoint.model, servedBy: endpoint.servedBy, usage: t.usage, latencyMs: ms,
+      }, env, deps.fetchImpl).catch(() => {});
+    },
+    ...(from.some((e) => e.provider !== 'aro') ? { timeoutMs: 8_000 } : {}),
+  });
+  const readLanguage = async (from: Endpoint[]) => {
+    languageEndpoints = from;
+    foreign = await readForeign(from, newestRequest, languageCall(from));
+    if (foreign) said = foreign.english;
+  };
+  if (provider === 'aro' && db && looksForeign(newestRequest)) {
+    try {
+      const funded = await withoutUnfundedRunpod(aroEndpoints('text', 'aro-1.5', env), env, deps.fetchImpl);
+      if (funded.endpoints.length) await readLanguage(funded.endpoints);
+    } catch (err) {
+      console.warn('ai-router: the message could not be read into English', err instanceof Error ? err.message : err);
+    }
+  }
+  /** ARO writes this user's language with mistakes (small model): its fixed texts stay in correct English. */
+  const limitedTongue = () => {
+    const code = foreign ? codeOf(foreign.language) : null;
+    return !!code && languageEndpoints[0]?.servedBy === 'aro' && limitedLanguages(env).has(code);
+  };
+  /** One of ARO's own replies, in the user's language. */
+  const speak = async (text: string): Promise<string> =>
+    foreign && !limitedTongue() ? (await localize(languageEndpoints, [text], foreign.language, languageCall(languageEndpoints)))[0]! : text;
+  /** A plan with the user's own words in it, and its texts in their language. */
+  const planFor = async <P extends PlanProposal>(plan: P): Promise<P> => {
+    if (!foreign) return plan;
+    const own = inOwnWords(plan, newestRequest, foreign);
+    return limitedTongue() ? own : await localizePlan(languageEndpoints, own, foreign.language, languageCall(languageEndpoints));
+  };
+  const reply = async (text: string, meta: Record<string, unknown>) => orchestratorStream(await speak(text), meta);
+
   // ARO 3D: "turn this photo into a 3D model" becomes a plan to approve. This runs before model routing,
   // which would otherwise send a photo to the Vision capability.
   if (provider === 'aro' && db && body.orchestrate !== false) {
     const last = [...messages].reverse().find((m) => m.role === 'user');
     const photo = last && Array.isArray(last.content) ? last.content.find((p) => p.type === 'image') : undefined;
-    const proposal = last ? propose3d(textOf(last.content), !!photo) : null;
-    if (proposal) {
+    const found3d = last ? propose3d(said, !!photo) : null;
+    if (found3d) {
       const meta = { traceId: crypto.randomUUID(), routed: 'aro-3d' };
-      if ('reply' in proposal) return orchestratorStream(proposal.reply, meta);
+      if ('reply' in found3d) return reply(found3d.reply, meta);
       const where = territoryProblem('3d.from_image', requestCountry(req, body.country));
-      if (where) return orchestratorStream(where, meta);
+      if (where) return reply(where, meta);
       const storage = deps.storage !== undefined ? deps.storage : storageFromEnv(env, deps.fetchImpl);
       const bytes = photo && photo.type === 'image' ? decodeBase64(photo.data) : null;
       const type = bytes ? sniffImage(bytes) : null;
-      if (!storage) return orchestratorStream("ARO 3D isn't set up on this server yet.", meta);
-      if (!bytes || !type) return orchestratorStream('I could not read that photo. Send it as a PNG, JPEG or WebP image.', meta);
-      if (bytes.length > MAX_PHOTO_BYTES) return orchestratorStream('That photo is larger than 6 MB. Send a smaller copy (a phone photo at normal quality is fine).', meta);
+      if (!storage) return reply("ARO 3D isn't set up on this server yet.", meta);
+      if (!bytes || !type) return reply('I could not read that photo. Send it as a PNG, JPEG or WebP image.', meta);
+      if (bytes.length > MAX_PHOTO_BYTES) return reply('That photo is larger than 6 MB. Send a smaller copy (a phone photo at normal quality is fine).', meta);
       const path = `${user.uid}/3d/photos/${crypto.randomUUID()}.${type.split('/')[1].replace('jpeg', 'jpg')}`;
       try {
         await storage.upload('aro-assets', path, bytes, type);
       } catch (err) {
         console.error('ai-router: storing the 3D photo failed', err instanceof Error ? err.message : err);
-        return orchestratorStream('I could not store the photo just now. Try again in a moment.', meta);
+        return reply('I could not store the photo just now. Try again in a moment.', meta);
       }
+      const proposal = await planFor(found3d);
       const jobs = proposal.jobs.map((j) => ({ ...j, input: { ...j.input, image_storage_path: path } }));
       const created = await db.rpc<{ plan?: { id: string }; error?: string }>('aro_job_plan_create', {
         p_user: user.uid,
@@ -386,20 +438,21 @@ export async function handleRequest(req: Request, deps: RouterDeps): Promise<Res
         },
         p_approve: false,
       }).catch((e) => (console.warn('plan creation failed', e), null));
-      if (!created?.plan) return orchestratorStream(created?.error ?? 'I could not prepare the 3D plan just now. Try again in a moment.', meta);
+      if (!created?.plan) return reply(created?.error ?? 'I could not prepare the 3D plan just now. Try again in a moment.', meta);
       return orchestratorStream(proposal.intro, { ...meta, plan: created.plan.id }, created.plan);
     }
 
     // ARO Clips: "make 3 shorts from my podcast" becomes a plan for the newest video the user uploaded, to approve.
-    const asked = last ? textOf(last.content) : '';
+    const asked = last ? said : '';
     if (clipsEnabled(env) && wantsClips(asked)) {
       const meta = { traceId: crypto.randomUUID(), routed: 'aro-clips' };
       const where = territoryProblem('video.clips', requestCountry(req, body.country));
-      if (where) return orchestratorStream(where, meta);
+      if (where) return reply(where, meta);
       const videos = await db.rpc<Record<string, any>[]>('aro_asset_list', { p_user: user.uid, p_filter: { kind: 'video', limit: 30 } })
         .catch((e) => (console.warn('ai-router: the videos could not be listed', e instanceof Error ? e.message : e), []));
-      const clips = proposeClips(asked, Array.isArray(videos) ? videos : [], crypto.randomUUID());
-      if ('reply' in clips) return orchestratorStream(clips.reply, meta);
+      const foundClips = proposeClips(asked, Array.isArray(videos) ? videos : [], crypto.randomUUID());
+      if ('reply' in foundClips) return reply(foundClips.reply, meta);
+      const clips = await planFor(foundClips);
       const created = await db.rpc<{ plan?: { id: string }; error?: string }>('aro_job_plan_create', {
         p_user: user.uid,
         p_plan: {
@@ -408,21 +461,22 @@ export async function handleRequest(req: Request, deps: RouterDeps): Promise<Res
         },
         p_approve: false,
       }).catch((e) => (console.warn('plan creation failed', e), null));
-      if (!created?.plan) return orchestratorStream(created?.error ?? 'I could not prepare the clips plan just now. Try again in a moment.', meta);
+      if (!created?.plan) return reply(created?.error ?? 'I could not prepare the clips plan just now. Try again in a moment.', meta);
       return orchestratorStream(clips.intro, { ...meta, plan: created.plan.id }, created.plan);
     }
 
     // A browser task ("fill in the application at https://… for me"): a plan to approve, run in the browser on the
     // user's own computer (aro-jobs/browser_engine.ts), or in ARO's cloud browser when none is connected. The user's
     // computers are looked up only for such a request.
-    const browserAsk = last ? browserTaskRequest(textOf(last.content)) : null;
+    const browserAsk = last ? browserTaskRequest(said) : null;
     if (browserAsk) {
       const reg = await BridgeRegistry.load(db, user.uid).catch(() => null);
       const hasBrowser = !!reg?.tools.some((t) => t.remoteName === 'browser_navigate');
-      const task = proposeBrowserTask(browserAsk, hasBrowser, !hasBrowser && !!cloudFromEnv(env), await libraryFilesNamed(db, user.uid, namedFiles(browserAsk.goal)));
-      if (task) {
+      const foundTask = proposeBrowserTask(browserAsk, hasBrowser, !hasBrowser && !!cloudFromEnv(env), await libraryFilesNamed(db, user.uid, namedFiles(browserAsk.goal)));
+      if (foundTask) {
         const meta = { traceId: crypto.randomUUID(), routed: 'aro-browser' };
-        if ('reply' in task) return orchestratorStream(task.reply, meta);
+        if ('reply' in foundTask) return reply(foundTask.reply, meta);
+        const task = await planFor(foundTask);
         const created = await db.rpc<{ plan?: { id: string }; error?: string }>('aro_job_plan_create', {
           p_user: user.uid,
           p_plan: {
@@ -431,7 +485,7 @@ export async function handleRequest(req: Request, deps: RouterDeps): Promise<Res
           },
           p_approve: false,
         }).catch((e) => (console.warn('plan creation failed', e), null));
-        if (!created?.plan) return orchestratorStream(created?.error ?? 'I could not prepare the browser plan just now. Try again in a moment.', meta);
+        if (!created?.plan) return reply(created?.error ?? 'I could not prepare the browser plan just now. Try again in a moment.', meta);
         return orchestratorStream(task.intro, { ...meta, plan: created.plan.id }, created.plan);
       }
     }
@@ -441,37 +495,38 @@ export async function handleRequest(req: Request, deps: RouterDeps): Promise<Res
     const photos = last && Array.isArray(last.content) ? last.content.filter((p) => p.type === 'image') : [];
     const canDraw = !!last && imageEnabled(env);
     // "Now make it look like the 1990s": no photo in this message, so the picture meant is one from earlier.
-    const meant = canDraw && !photos.length ? followUpEdit(textOf(last.content), earlierPictures(parsed)) : null;
-    const source = Array.isArray(meant) ? await pictureToEdit(db, user.uid, meant, textOf(last!.content)) : null;
-    const picture = canDraw && meant !== 'missing' && source !== 'making'
-      ? proposeImage(textOf(last.content), photos.length || (source ? 1 : 0), !!source) : null;
-    if (canDraw && !photos.length && (meant === 'missing' || source === 'making' || (Array.isArray(meant) && !source && namesOwnPhoto(textOf(last.content))))) {
-      return orchestratorStream(source === 'making'
+    const meant = canDraw && !photos.length ? followUpEdit(said, earlierPictures(parsed)) : null;
+    const source = Array.isArray(meant) ? await pictureToEdit(db, user.uid, meant, said) : null;
+    const foundPicture = canDraw && meant !== 'missing' && source !== 'making'
+      ? proposeImage(said, photos.length || (source ? 1 : 0), !!source) : null;
+    if (canDraw && !photos.length && (meant === 'missing' || source === 'making' || (Array.isArray(meant) && !source && namesOwnPhoto(said)))) {
+      return reply(source === 'making'
         ? 'That picture is still being made. Ask again when it shows.'
         : "I don't have that photo in this chat any more. Attach it and tell me again what to change.", { traceId: crypto.randomUUID(), routed: 'aro-image' });
     }
-    if (picture) {
+    if (foundPicture) {
       const meta = { traceId: crypto.randomUUID(), routed: 'aro-image' };
-      if ('reply' in picture) return orchestratorStream(picture.reply, meta);
+      if ('reply' in foundPicture) return reply(foundPicture.reply, meta);
       const storage = deps.storage !== undefined ? deps.storage : storageFromEnv(env, deps.fetchImpl);
-      if (!storage) return orchestratorStream("ARO Image isn't set up on this server yet.", meta);
+      if (!storage) return reply("ARO Image isn't set up on this server yet.", meta);
       const from = source === 'making' ? null : source;
       const referencePaths: string[] = from && 'path' in from ? [from.path] : [];
       const toStore = from && 'data' in from ? [{ type: 'image' as const, data: from.data }] : photos;
       for (const photo of toStore.slice(0, MAX_REFERENCES)) {
         const bytes = photo.type === 'image' ? decodeBase64(photo.data) : null;
         const type = bytes ? sniffImage(bytes) : null;
-        if (!bytes || !type) return orchestratorStream('I could not read that photo. Send it as a PNG, JPEG or WebP image.', meta);
-        if (bytes.length > MAX_PHOTO_BYTES) return orchestratorStream('That photo is larger than 6 MB. Send a smaller copy (a phone photo at normal quality is fine).', meta);
+        if (!bytes || !type) return reply('I could not read that photo. Send it as a PNG, JPEG or WebP image.', meta);
+        if (bytes.length > MAX_PHOTO_BYTES) return reply('That photo is larger than 6 MB. Send a smaller copy (a phone photo at normal quality is fine).', meta);
         const path = `${user.uid}/images/inputs/${crypto.randomUUID()}.${type.split('/')[1].replace('jpeg', 'jpg')}`;
         try {
           await storage.upload('aro-assets', path, bytes, type);
         } catch (err) {
           console.error('ai-router: storing the photo to edit failed', err instanceof Error ? err.message : err);
-          return orchestratorStream('I could not store the photo just now. Try again in a moment.', meta);
+          return reply('I could not store the photo just now. Try again in a moment.', meta);
         }
         referencePaths.push(path);
       }
+      const picture = await planFor(foundPicture);
       const jobs = picture.jobs.map((j) => (referencePaths.length ? { ...j, input: { ...j.input, reference_paths: referencePaths } } : j));
       const created = await db.rpc<{ plan?: { id: string }; error?: string }>('aro_job_plan_create', {
         p_user: user.uid,
@@ -481,7 +536,7 @@ export async function handleRequest(req: Request, deps: RouterDeps): Promise<Res
         },
         p_approve: picture.autoStart === true,
       }).catch((e) => (console.warn('plan creation failed', e), null));
-      if (!created?.plan) return orchestratorStream(created?.error ?? 'I could not start the image just now. Try again in a moment.', meta);
+      if (!created?.plan) return reply(created?.error ?? 'I could not start the image just now. Try again in a moment.', meta);
       return orchestratorStream(picture.intro, { ...meta, plan: created.plan.id }, created.plan, 'image');
     }
   }
@@ -489,6 +544,7 @@ export async function handleRequest(req: Request, deps: RouterDeps): Promise<Res
   // Pictures (docs/VISION_GATEWAY.md): checked before anything is counted, then kept apart from the text until the
   // answer starts, when they go to the model itself or ARO Vision reads them for it.
   let asked = askedPictures(messages);
+  if (asked?.earlier && foreign && asksAboutPicture(said)) asked = { ...asked, about: true };
   if (asked?.earlier && !asked.about && provider === 'aro') asked = null;
   let pictures: Picture[] = [];
   if (asked) {
@@ -507,7 +563,7 @@ export async function handleRequest(req: Request, deps: RouterDeps): Promise<Res
   try {
     if (provider === 'aro') {
       const textOnly = withoutPictures(messages);
-      aro = await resolveAro(db, user.uid, body.model, asked ? withPictures(textOnly, asked) : textOnly, env, limits.admin === true);
+      aro = await resolveAro(db, user.uid, body.model, asked ? withPictures(textOnly, asked) : foreign ? [...textOnly, { role: 'user', content: said }] : textOnly, env, limits.admin === true);
       endpoints = aro.endpoints;
       // No credit on the GPU account: answer at once instead of waiting for a worker that never starts.
       const funded = await withoutUnfundedRunpod(endpoints, env, deps.fetchImpl);
@@ -530,16 +586,23 @@ export async function handleRequest(req: Request, deps: RouterDeps): Promise<Res
     return providerErrorResponse(err);
   }
 
+  // Another provider's model answers: that model reads the message too (ARO's own ran before its tools, above).
+  if (provider !== 'aro') {
+    await readLanguage(endpoints);
+    if (asked?.earlier && foreign && asksAboutPicture(said)) asked = { ...asked, about: true };
+  }
+
   // Nigerian languages: verified facts + no-invention rules, so ARO doesn't make up
   // words or classifications (see _shared/languages.ts). Translation always gets the rules.
-  const languages = aro ? languagesIn(messages) : [];
+  const spokenCode = foreign ? codeOf(foreign.language) : null;
+  const languages = aro ? [...new Set([...languagesIn(messages), ...languagesIn([{ role: 'user', content: said }]), ...(spokenCode ? [spokenCode] : [])])] : [];
   let grounding = aro
     ? (languages.length ? languageGrounding(languages) : aro.aroModel === 'aro-translate' ? LANGUAGE_RULES : '')
     : '';
-  const lastUserForLang = [...messages].reverse().find((m) => m.role === 'user');
-  const into = aro && lastUserForLang ? sentenceTranslationInto(textOf(lastUserForLang.content)) : null;
-  if (into && limitedLanguages(env).has(into)) {
-    // ARO 1.5 invents text when writing whole sentences in these languages: decline honestly.
+  const into = aro ? sentenceTranslationInto(said) : null;
+  if (into && endpoints[0]?.servedBy === 'aro' && limitedLanguages(env).has(into)) {
+    // ARO 1.5 invents text when writing whole sentences in these languages: decline honestly. A larger cloud model may
+    // try (LANGUAGE_RULES still tell it to warn and not to make words up).
     grounding = `${grounding ? `${grounding}\n\n` : ''}${sentenceTranslationDirective(into)}`;
   }
   let finalMessages: ChatMessage[] = aro
@@ -550,6 +613,8 @@ export async function handleRequest(req: Request, deps: RouterDeps): Promise<Res
     : messages;
   // Voice and fast typing leave misheard words ("report" for "repo"): read them by context.
   finalMessages = withSystemBlock(finalMessages, SPOKEN_INPUT_RULE);
+  finalMessages = withSystemBlock(finalMessages, LANGUAGE_RULE);
+  if (foreign) finalMessages = withSystemBlock(finalMessages, answerIn(foreign, limitedTongue()));
   // Conversation memory: the part of a long chat already compacted is replaced by its notes, so ARO remembers the
   // start of the conversation with any model (docs/MEMORY_AND_COMPACTION.md).
   const convMemory = await applyMemory(finalMessages, db, user.uid, body.conversationId);
@@ -559,7 +624,7 @@ export async function handleRequest(req: Request, deps: RouterDeps): Promise<Res
   // Web mode: the user turned on "Web", or asked to search online / not to rely on training.
   const lastUser = [...messages].reverse().find((m) => m.role === 'user');
   const lastUserText = lastUser ? textOf(lastUser.content) : '';
-  const web = body.webSearch === true || (body.webSearch !== false && wantsWeb(lastUserText));
+  const web = body.webSearch === true || (body.webSearch !== false && (wantsWeb(lastUserText) || wantsWeb(said)));
 
   // Knowledge Base: passages from the user's own documents that clear the confidence threshold.
   // "strict" = only my documents (no answer without them); "off" skips retrieval.
@@ -577,8 +642,8 @@ export async function handleRequest(req: Request, deps: RouterDeps): Promise<Res
     ? listToolConnections(db, user.uid).catch(() => [] as Connection[])
     : Promise.resolve(null);
   // "Open corebridge ai and fix the login": code work happens in ARO Code, so chat offers to open the repository there.
-  const openRead = db && asksToOpen(lastUserText)
-    ? repoToOpen(db, env, user.uid, lastUserText, null, deps.fetchImpl, deps.listRepos).catch(() => null)
+  const openRead = db && asksToOpen(said)
+    ? repoToOpen(db, env, user.uid, said, null, deps.fetchImpl, deps.listRepos).catch(() => null)
     : Promise.resolve(null);
   const memoryRead = db
     ? db.rpc<{ enabled: boolean; memories: string[] }>('aro_memory_context', { p_user: user.uid, p_terms: searchTerms(lastUserText), p_limit: 8 })
@@ -587,7 +652,7 @@ export async function handleRequest(req: Request, deps: RouterDeps): Promise<Res
   // What ARO Vision read in this chat's earlier pictures, so later questions still know them.
   const seenRead: Promise<PictureAnalysis[]> = VisionGateway.earlier(db, user.uid, body.conversationId, asked?.about ? pictures.map((p) => p.hash) : []);
   const [kbDone, connsDone, memoryDone, openAsk, seenBefore] = await Promise.all([kbRead, connsRead, memoryRead, openRead, seenRead]);
-  if (seenBefore.length) finalMessages = withSystemBlock(finalMessages, earlierBlock(seenBefore, asksAboutPicture(lastUserText)));
+  if (seenBefore.length) finalMessages = withSystemBlock(finalMessages, earlierBlock(seenBefore, asksAboutPicture(said)));
   kb = kbDone.r;
   const kbMs = kbDone.ms;
 
@@ -598,16 +663,16 @@ export async function handleRequest(req: Request, deps: RouterDeps): Promise<Res
   let mailNote = '';
   if (connsDone) {
     const conns = connsDone;
-    toolServers = mentionedServers(lastUserText, conns, STUDIO_LIMITS.chat.servers);
-    missing = notConnected(lastUserText, conns);
-    mailNote = mailHint(lastUserText, conns);
+    toolServers = mentionedServers(said, conns, STUDIO_LIMITS.chat.servers);
+    missing = notConnected(said, conns);
+    mailNote = mailHint(said, conns);
   }
   const passages = kb.passages;
   const strict = knowledgeMode === 'strict';
   if (passages.length) finalMessages = withSystemBlock(finalMessages, knowledgeBlock(passages, strict));
 
   // Long-term memory (only when the user turned it on): explicit remember/forget, then what's relevant now.
-  const command = parseMemoryCommand(lastUserText);
+  const command = parseMemoryCommand(said);
   let memory: { enabled: boolean; memories: string[] } = { enabled: false, memories: [] };
   memory = memoryDone ?? memory;
   const memoryEvents: { saved?: string[]; forgotten?: string[] } = {};
@@ -634,7 +699,7 @@ export async function handleRequest(req: Request, deps: RouterDeps): Promise<Res
 
   // Built-in product knowledge: questions about ARO or the app get verified help articles,
   // plus the user's live plan data for plan questions (ARO only: other providers aren't ARO).
-  const help = aro ? matchHelp(lastUserText) : [];
+  const help = aro ? matchHelp(said) : [];
   let liveHelp = false;
   if (help.length) {
     const overviewData = db && help.some((a) => a.id === 'plans')
@@ -647,7 +712,7 @@ export async function handleRequest(req: Request, deps: RouterDeps): Promise<Res
   const metaExtra0: Record<string, unknown> = {};
   // "Compact this conversation" / "/compact": fold everything but the last few messages into the memory now.
   let compactedNow = 0;
-  if (asksToCompact(lastUserText)) {
+  if (asksToCompact(said)) {
     const before = convMemory.recent.slice(0, -1);
     compactedNow = await compactConversation(before, convMemory.memory, {
       db, user: user.uid, conversationId: body.conversationId, endpoint: endpoints[0], fetchImpl: deps.fetchImpl, force: true,
@@ -707,6 +772,7 @@ export async function handleRequest(req: Request, deps: RouterDeps): Promise<Res
       ...(trimmed ? { trimmed } : {}),
       ...(summarized ? { summarized } : {}),
       ...(languages.length ? { languages } : {}),
+      ...(foreign ? { language: foreign.language } : {}),
       usage: {
         plan: aro.authorization.plan,
         via: aro.authorization.via,
@@ -726,7 +792,7 @@ export async function handleRequest(req: Request, deps: RouterDeps): Promise<Res
   // ARO Verified: the user asked for the answer to be fact-checked.
   const verify = body.verify === true;
   if (verify) metaExtra.verify = true;
-  const useCache = aro !== undefined && !asked && !seenBefore.length && !discussion && !web && !verify && !toolServers.length && !missing.length && !mentionsDate(lastUserText) && !passages.length && !remembered.length && !command && !liveHelp &&
+  const useCache = aro !== undefined && !asked && !seenBefore.length && !discussion && !web && !verify && !toolServers.length && !missing.length && !mentionsDate(said) && !passages.length && !remembered.length && !command && !liveHelp &&
     body.cache !== false && cacheable(finalMessages, thinking);
   const key = useCache ? await cacheKey(`${aro!.aroModel}\n${aro!.systemPrompt}`, finalMessages) : '';
   const logBase = {
@@ -739,13 +805,14 @@ export async function handleRequest(req: Request, deps: RouterDeps): Promise<Res
   const showcase = !!orchestrate && showcaseEnabled(env);
   // The user's own model and song are looked up only when the request names them (a showcase film or music video).
   const [models, songs] = await Promise.all([
-    showcase && OWN_MODEL.test(lastUserText) ? libraryAssets(db!, user.uid, 'model3d') : Promise.resolve([]),
-    showcase && (MUSIC_VIDEO.test(lastUserText) || OWN_SONG.test(lastUserText)) ? libraryAssets(db!, user.uid, 'audio') : Promise.resolve([]),
+    showcase && OWN_MODEL.test(said) ? libraryAssets(db!, user.uid, 'model3d') : Promise.resolve([]),
+    showcase && (MUSIC_VIDEO.test(said) || OWN_SONG.test(said)) ? libraryAssets(db!, user.uid, 'audio') : Promise.resolve([]),
   ]);
-  const proposal = orchestrate
-    ? proposePlan(lastUserText, { animation3d: cloudBlenderEnabled(env), voice: voiceEnabled(env), showcase, models, songs })
+  const foundPlan = orchestrate
+    ? proposePlan(foreign ? [said, ...(lastUserText.match(/```document\n[\s\S]*?\n```/g) ?? [])].join('\n\n') : lastUserText, { animation3d: cloudBlenderEnabled(env), voice: voiceEnabled(env), showcase, models, songs })
     : null;
-  if (proposal) {
+  if (foundPlan) {
+    const proposal = await planFor(foundPlan);
     const created = await db!.rpc<{ plan?: { id: string }; error?: string }>('aro_job_plan_create', {
       p_user: user.uid,
       p_plan: {
@@ -817,7 +884,7 @@ export async function handleRequest(req: Request, deps: RouterDeps): Promise<Res
 
         // A long spoken message is read once on its own first, so ARO answers what was meant, all of it
         // (docs/UNDERSTANDING_MESSAGES.md). Not for ARO Discuss, where the text itself is the subject.
-        if (!discussion && looksSpoken(lastUserText)) {
+        if (!discussion && (looksSpoken(lastUserText) || looksSpoken(said))) {
           controller.enqueue(sseFrame({ status: 'Working out what you mean…' }));
           const reading = steps.start('think', 'Working out what you mean');
           const context = messages.filter((m) => m.role === 'user' || m.role === 'assistant').slice(-5, -1)
@@ -868,7 +935,7 @@ export async function handleRequest(req: Request, deps: RouterDeps): Promise<Res
         }
 
         // Deterministic offloading: arithmetic and dates are computed by exact tools, not by the model.
-        const computed = await computeForChat(finalMessages, endpoints, deps.fetchImpl);
+        const computed = await computeForChat(finalMessages, endpoints, deps.fetchImpl, undefined, foreign ? said : undefined);
         if (computed.block) {
           if (computed.results.length) {
             controller.enqueue(sseFrame({ status: `Computed ${computed.results.length} exact value(s)` }));
@@ -897,7 +964,7 @@ export async function handleRequest(req: Request, deps: RouterDeps): Promise<Res
         // They want something a studio does (an app, a song, a video) or talk about it: a button takes them there.
         // Only for apps that show the button (studioHints), and not when this message already offers a repository.
         const hint = body.studioHints === true && !openAsk && !discussion && !strict && !help.length
-          ? studioHint(messages.filter((m) => m.role === 'user').map((m) => textOf(m.content)))
+          ? studioHint([...messages.filter((m) => m.role === 'user').map((m) => textOf(m.content)).slice(0, -1), said])
           : null;
         if (hint) {
           metaExtra.studio = hint;

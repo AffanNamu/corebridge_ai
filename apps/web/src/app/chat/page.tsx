@@ -460,7 +460,7 @@ function Chat() {
               onChange={(e) => { if (e.target.files) void attach(e.target.files); e.target.value = ''; }} />
             <button type="button" className="btn-ghost h-11 w-11 shrink-0 p-0" aria-label="Attach pictures or documents" title="Attach pictures or documents (PDF, Word, Excel, PowerPoint, text and more)"
               onClick={() => picker.current?.click()}><Paperclip size={18} aria-hidden className="mx-auto" /></button>
-            <textarea className="max-h-48 min-h-[44px] flex-1 resize-none bg-transparent px-3 py-2 outline-none" placeholder={sending ? 'Send more, ARO takes it next…' : 'Message ARO AI…'} rows={1} value={draft}
+            <textarea dir="auto" className="max-h-48 min-h-[44px] flex-1 resize-none bg-transparent px-3 py-2 outline-none" placeholder={sending ? 'Send more, ARO takes it next…' : 'Message ARO AI…'} rows={1} value={draft}
               onChange={(e) => { if (!draft && e.target.value) warmAro(); setDraft(e.target.value); }}
               onPaste={(e) => { const files = Array.from(e.clipboardData.files); if (files.length) { e.preventDefault(); void attach(files); } }}
               onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); submit(); } }} />

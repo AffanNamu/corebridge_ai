@@ -560,7 +560,7 @@ export function CodeChat({ sessionId, repo, onRepoChange, onSaved, opened, onOpe
             onChange={(e) => { if (e.target.files) void attach(e.target.files); e.target.value = ''; }} />
           <button type="button" className="btn-ghost h-11 w-11 shrink-0 p-0" aria-label="Attach files or pictures" title="Attach files or pictures"
             onClick={() => picker.current?.click()}><Paperclip size={18} aria-hidden className="mx-auto" /></button>
-          <textarea className="max-h-48 min-h-[44px] min-w-0 flex-1 resize-none bg-transparent px-2 py-2.5 text-[15px] leading-6 outline-none placeholder:text-text-muted" rows={1} value={draft}
+          <textarea dir="auto" className="max-h-48 min-h-[44px] min-w-0 flex-1 resize-none bg-transparent px-2 py-2.5 text-[15px] leading-6 outline-none placeholder:text-text-muted" rows={1} value={draft}
             placeholder={busy ? 'Send more, ARO takes it next…' : activeRepo?.isNew ? 'Describe what to build…' : activeRepo ? 'Describe the change…' : 'Describe what to make…'}
             onPaste={(e) => {
               const pasted = Array.from(e.clipboardData.files);
@@ -638,7 +638,7 @@ function StepView({ step: t, running, actions = false, onRate }: { step: Step; r
     case 'user':
       return (
         <div className="flex justify-end">
-          <div className="max-w-[85%] whitespace-pre-wrap rounded-2xl bg-button px-4 py-3 text-on-accent">
+          <div dir="auto" className="max-w-[85%] whitespace-pre-wrap rounded-2xl bg-button px-4 py-3 text-on-accent">
             {t.text}
             {t.detail && t.detail !== t.text && <span className="mt-1.5 flex items-center justify-end gap-1 text-xs opacity-85"><Paperclip size={12} aria-hidden />{t.detail}</span>}
           </div>

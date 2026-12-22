@@ -83,9 +83,11 @@ export async function computeForChat(
   endpoints: Endpoint[],
   fetchImpl?: typeof fetch,
   now: () => Date = () => new Date(),
+  /** The newest message in English, when it was written in another language. */
+  said?: string,
 ): Promise<ComputeResult> {
   const lastUser = [...messages].reverse().find((m) => m.role === 'user');
-  const text = lastUser ? textOf(lastUser.content) : '';
+  const text = said ?? (lastUser ? textOf(lastUser.content) : '');
   const arithmetic = wantsArithmetic(text);
   const dateLogic = wantsDateLogic(text);
   const dates = mentionsDate(text);
