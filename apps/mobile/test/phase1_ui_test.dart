@@ -44,10 +44,10 @@ void main() {
   });
 
   group('studios', () {
-    test('ARO Vision and seven Studios; only the ones that work today say so', () {
-      expect(studios.map((s) => s.id).toSet().length, 8);
+    test('ARO Vision, Live Practice and seven Studios; only the ones that work today say so', () {
+      expect(studios.map((s) => s.id).toSet().length, 9);
       final live = studios.where((s) => s.isLive).map((s) => s.id).toSet();
-      expect(live, {'vision', 'code', 'research', 'video', 'music', '3d', 'image'});
+      expect(live, {'vision', 'practice', 'code', 'research', 'video', 'music', '3d', 'image'});
       expect(studioById('video')!.status, StudioStatus.preview);
       expect(studioById('code')!.route, '/code');
       expect(studioById('nope'), isNull);
@@ -60,9 +60,11 @@ void main() {
       for (final s in studios.take(4)) {
         expect(find.text(s.name), findsOneWidget);
       }
-      expect(find.text('Available'), findsWidgets);
+      expect(find.text('Preview'), findsWidgets);
       await tester.tap(find.text('Video Studio'));
       expect(opened?.id, 'video');
+      await tester.scrollUntilVisible(find.text(studioById('code')!.name), 200, scrollable: find.byType(Scrollable).first);
+      expect(find.text('Available'), findsWidgets);
       await tester.scrollUntilVisible(find.text('Coming soon'), 200, scrollable: find.byType(Scrollable).first);
     });
 

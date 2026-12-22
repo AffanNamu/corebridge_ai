@@ -17,6 +17,12 @@ export interface Studio {
 
 export const STUDIOS: Studio[] = [
   {
+    id: 'practice', name: 'Live Practice', short: 'Practice', tagline: 'Practise interviews and meetings on a live video call.', tone: 3,
+    status: 'preview', href: '/practice/',
+    capabilities: ['Talk by voice with an AI character: job interview, investors, thesis defence, negotiation and more', 'Bring a chat, notes or documents, so you never repeat your preparation', 'Questions follow your answers; interrupt, pause or ask to hear it again', 'Feedback on what you said, and practice again on the hard questions'],
+    note: 'The person on the screen is made by AI. Your browser turns speech into text; no sound or camera picture is sent or recorded.',
+  },
+  {
     id: 'vision', name: 'ARO Vision', short: 'Vision', tagline: 'Get help with real things, by photo or live camera.', tone: 1,
     status: 'preview', href: '/vision/',
     capabilities: ['Show a circuit, a machine or an instrument: ARO points at the parts on your photo', 'One safe test at a time; your readings are compared with the specification', 'Remembers photos, readings and steps, so you can go on another day', 'Reports as PDF, Word or text'],

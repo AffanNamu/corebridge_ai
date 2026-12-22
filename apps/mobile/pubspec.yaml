@@ -65,6 +65,8 @@ flutter:
     - assets/images/
     - assets/icons/
     - assets/brand/
+    # The people of Live Practice, made by AI (scripts/avatars)
+    - assets/avatars/
     # Video Studio editor (copy of LYRICS Studio; see assets/video_studio/SOURCE.md)
     - assets/video_studio/
     - assets/video_studio/js/

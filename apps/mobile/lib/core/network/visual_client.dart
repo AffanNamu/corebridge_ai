@@ -2,12 +2,10 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
-import 'package:firebase_auth/firebase_auth.dart';
-
 import '../../domain/entities/visual_project.dart';
 import '../utils/cancel_token.dart';
 import '../utils/photo_privacy.dart';
-import 'jobs_client.dart';
+import 'aro_post.dart';
 
 /// A photo on its way to ARO Vision.
 class VisualPicture {
@@ -48,28 +46,8 @@ class VisualClient {
   final String supabaseFunctionsBaseUrl;
   VisualClient(this.supabaseFunctionsBaseUrl);
 
-  Future<HttpClientResponse> _post(HttpClient client, Map<String, dynamic> body) async {
-    if (supabaseFunctionsBaseUrl.trim().isEmpty) {
-      throw StateError('App was built without SUPABASE_FUNCTIONS_URL. Rebuild with the correct --dart-define.');
-    }
-    final user = FirebaseAuth.instance.currentUser;
-    if (user == null) throw StateError('Sign in first.');
-    final request = await client.postUrl(Uri.parse('$supabaseFunctionsBaseUrl/aro-visual'));
-    request.headers.contentType = ContentType('application', 'json', charset: 'utf-8');
-    request.headers.set('Authorization', 'Bearer ${await user.getIdToken()}');
-    request.add(utf8.encode(jsonEncode(body)));
-    final response = await request.close();
-    if (response.statusCode == 200) return response;
-    Map<String, dynamic> error;
-    try {
-      error = jsonDecode(await response.transform(utf8.decoder).join()) as Map<String, dynamic>;
-    } catch (_) {
-      error = {};
-    }
-    if (error['code'] == 'terms_required') throw TermsRequiredException.fromMap(error);
-    if (response.statusCode == 404 && error['error'] == null) throw const HttpException('ARO Vision is not switched on yet. Try again later.');
-    throw HttpException(error['error'] as String? ?? 'ARO could not answer (${response.statusCode}).');
-  }
+  Future<HttpClientResponse> _post(HttpClient client, Map<String, dynamic> body) =>
+      postToAro(client, supabaseFunctionsBaseUrl, 'aro-visual', body, notThere: 'ARO Vision is not switched on yet. Try again later.');
 
   Future<Map<String, dynamic>> call(String action, [Map<String, dynamic> payload = const {}]) async {
     final client = HttpClient();

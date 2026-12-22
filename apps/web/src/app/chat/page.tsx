@@ -22,6 +22,7 @@ import { DOCUMENT_ACCEPT, documentBlock, IMAGE_ACCEPT, type ImageAttachment, MAX
 import { DocumentChip, PictureChip, ReadingChip, UserBubble } from '@/components/DocumentCards';
 import { firebase } from '@/lib/firebase';
 import { carriedConversation, eventRepos, handOff, type OpenRepoEvent } from '@/lib/open_repo';
+import { setPreparation } from '@/lib/practice';
 import { setStudioPrefill, studioInfo, type StudioHint } from '@/lib/studio_hint';
 import { parseSteps, settleSteps, stepDuration, THINK_STEP_MIN_MS, upsertStep, type WorkStep } from '@/lib/steps';
 import { CorrectDialog, DiscussDialog, DiscussionBar, SuggestionCards, VersionsDialog } from '@/components/Discuss';
@@ -29,7 +30,9 @@ import {
   accept, type Approach, approachInfo, type Discussion, fromMap, reject, restore, startDiscussion, stripSuggestions, toMap, toRequest,
   withApproach, withNote,
 } from '@/lib/discuss';
-import { ArrowRight, AudioLines, FolderGit2, Globe, Link2, MessagesSquare, Paperclip, SendHorizontal, ShieldCheck, Sparkles, Square, X, Zap } from 'lucide-react';
+import {
+  ArrowRight, AudioLines, FolderGit2, Globe, Link2, MessagesSquare, Paperclip, Presentation, SendHorizontal, ShieldCheck, Sparkles, Square, X, Zap,
+} from 'lucide-react';
 
 // Same Firestore layout as the app: conversations/{id} and conversations/{id}/items/{id}.
 interface Conversation { id: string; title: string; updatedAt: number }
@@ -245,9 +248,15 @@ function Chat() {
 
   /** This chat's last messages, for the ARO Code chat that opens from here. */
   const carried = () => carriedConversation(messages.filter((m) => !m.error).slice(-8).map((m) => ({ who: m.role === 'user' ? 'User' as const : 'ARO' as const, text: m.content })));
+  /** Practises the conversation this chat prepared: the chat goes along, so nothing has to be said again. */
+  const practiseLive = (scenario?: string) => {
+    setPreparation({ ...(conversationId ? { chatId: conversationId } : {}), ...(scenario ? { scenario } : {}), messages: messages.filter((m) => !m.error && m.content.trim()).slice(-60).map((m) => ({ role: m.role === 'user' ? 'user' as const : 'aro' as const, text: stripSuggestions(m.content).slice(0, 6_000) })) });
+    router.push('/practice/');
+  };
   /** Opens the Studio with the request in its box; ARO Code asks which repository first. */
   const openStudio = (h: StudioHint) => {
     if (h.studio === 'code') { setChoosingRepo(h); return; }
+    if (h.studio === 'practice') { practiseLive(h.scenario); return; }
     setStudioPrefill(h.task);
     router.push(h.visual ? `/vision/?id=${h.visual}` : studioInfo(h).href);
   };
@@ -475,6 +484,8 @@ function Chat() {
             <button type="button" onClick={() => setWeb(!web)} className={`rounded-full border px-3 py-1 ${web ? 'border-accent bg-accent/10 text-text-primary' : 'border-border text-text-muted'}`}><Globe size={14} aria-hidden className="mr-1 inline -mt-0.5" />Web</button>
             <button type="button" onClick={() => setDiscussFrom('')} title="Paste or import your own text and talk it through with ARO"
               className="rounded-full border border-border px-3 py-1 text-text-muted hover:text-text-primary"><MessagesSquare size={14} aria-hidden className="mr-1 inline -mt-0.5" />Discuss a text</button>
+            {messages.length >= 2 && !sending && <button type="button" onClick={() => practiseLive()} title="Practise the conversation you prepared here, live by voice"
+              className="rounded-full border border-border px-3 py-1 text-text-muted hover:text-text-primary"><Presentation size={14} aria-hidden className="mr-1 inline -mt-0.5" />Practise live</button>}
             <button type="button" onClick={() => setVerify(!verify)} className={`rounded-full border px-3 py-1 ${verify ? 'border-accent bg-accent/10 text-text-primary' : 'border-border text-text-muted'}`}><ShieldCheck size={14} aria-hidden className="mr-1 inline -mt-0.5" />Verify</button>
             <select
               aria-label="How ARO answers"

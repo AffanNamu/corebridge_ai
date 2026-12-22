@@ -23,13 +23,13 @@
 // Photos are looked at by the Vision Gateway (any model), so nothing here depends on one provider. What may be
 // remembered is decided in _shared/visual/turn.ts and by the database, never by a model.
 
-import { aroEndpoints, canTryNext, resolveAro } from '../_shared/aro.ts';
+import { canTryNext } from '../_shared/aro.ts';
+import { aroThinkers } from '../_shared/aro_thinkers.ts';
 import { gate, GateError, type GateResult, logUsage } from '../_shared/cost.ts';
 import { type Db, dbFromEnv } from '../_shared/db.ts';
-import { type Authorization, authorize, refund } from '../_shared/entitlements.ts';
+import { refund } from '../_shared/entitlements.ts';
 import type { VerifiedUser } from '../_shared/firebase-auth.ts';
 import { hasFreeAccess } from '../_shared/free_access.ts';
-import { withoutUnfundedRunpod } from '../_shared/gpu_status.ts';
 import { CORS_HEADERS, errorResponse, jsonResponse, keepAlive, SSE_DONE, SSE_HEADERS, sseFrame } from '../_shared/http.ts';
 import { streamChat } from '../_shared/llm/chat_stream.ts';
 import { seesImages } from '../_shared/llm/tool_chat.ts';
@@ -39,7 +39,7 @@ import { keyForRequest } from '../_shared/provider_keys.ts';
 import { type StorageApi, storageFromEnv } from '../_shared/storage.ts';
 import { serviceTermsNeeded } from '../_shared/terms.ts';
 import { parseUserImages } from '../_shared/vision/agent.ts';
-import { DEFAULT_DAILY, partOf, type Picture, preparePictures, VisionGateway } from '../_shared/vision/gateway.ts';
+import { partOf, type Picture, preparePictures, VisionGateway } from '../_shared/vision/gateway.ts';
 import { base64Of, bytesOf, inspectPicture } from '../_shared/vision/image_info.ts';
 import { type Box, canDecode, cropPicture, decodePicture, widen } from '../_shared/vision/pixels.ts';
 import { unitOf } from '../_shared/visual/measure.ts';
@@ -607,43 +607,6 @@ async function live(body: any, deps: TurnDeps): Promise<Response> {
     else if (!ended) for await (const t of words) send({ type: 'say', text: t });
     send({ type: 'done' });
   });
-}
-
-/**
- * ARO's own models for this turn. The stronger one (ARO Vision's model, which also reasons in text) only when the work
- * needs it, inside the user's ARO Vision allowance; a message whose photo it has just read isn't counted twice.
- */
-async function aroThinkers(
-  db: Db, uid: string, admin: boolean, env: TurnDeps['env'], fetchImpl: typeof fetch | undefined, strong: boolean, counted: boolean, message: string,
-  paid: { model: string; via?: string }[],
-): Promise<Endpoint[]> {
-  const out: Endpoint[] = [];
-  if (strong) {
-    try {
-      let ok = counted || admin;
-      let served = 'aro-vision';
-      if (!ok) {
-        const cap = Number(env('ARO_VISION_DAILY') ?? '') || DEFAULT_DAILY;
-        const look = await authorize(db, uid, 'aro-vision', false);
-        served = look.model?.served_name ?? served;
-        if (look.allowed && look.via !== 'credits' && !(look.limit == null && (look.used ?? 0) >= cap)) {
-          const auth: Authorization = await authorize(db, uid, 'aro-vision');
-          ok = auth.allowed;
-          if (ok) paid.push({ model: 'aro-vision', via: auth.via });
-        }
-      }
-      if (ok) out.push(...(await withoutUnfundedRunpod(aroEndpoints('vision', served, env), env, fetchImpl)).endpoints);
-    } catch { /* ARO 1.5 answers */ }
-  }
-  // Also behind the stronger one, so a server that is down doesn't stop the work.
-  try {
-    const aro = await resolveAro(db, uid, 'aro-1.5', [{ role: 'user', content: message || 'Look at the photo.' }], env, admin);
-    paid.push({ model: aro.aroModel, via: aro.authorization.via });
-    out.push(...aro.endpoints);
-  } catch (err) {
-    if (!out.length) throw err;
-  }
-  return out;
 }
 
 function stream(run: (send: (payload: Record<string, unknown>) => void) => Promise<void>): Response {

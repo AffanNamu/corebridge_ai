@@ -59,7 +59,7 @@ class Studio {
       };
 }
 
-/// ARO Vision, then the seven Studios from the master plan in the mockups' order.
+/// ARO Vision and Live Practice, then the seven Studios from the master plan in the mockups' order.
 const studios = <Studio>[
   Studio(
     id: 'vision',
@@ -78,6 +78,23 @@ const studios = <Studio>[
     engineNote: 'ARO never measures from a photo: readings come from you or from the display of your meter. For mains voltage '
         'and other dangers it sends you to a qualified person.',
     route: '/vision',
+  ),
+  Studio(
+    id: 'practice',
+    name: 'Live Practice',
+    shortName: 'Practice',
+    tagline: 'Rehearse an interview, a pitch or a meeting, live by voice.',
+    icon: Icons.co_present_rounded,
+    tone: 0,
+    status: StudioStatus.preview,
+    capabilities: [
+      'Talk with an AI character on the screen who listens, reacts and asks further',
+      'Bring your preparation from a chat, your CV, slides or notes',
+      'Three levels and nine manners, from supportive to strict; surprise questions if you like',
+      'Afterwards: what was strong, what to improve, and the hard questions again',
+    ],
+    engineNote: 'The character is made by AI and never a real person. Nothing is recorded: the phone turns speech into text. ARO judges what you said, not your accent, face or voice.',
+    route: '/practice',
   ),
   Studio(
     id: 'video',

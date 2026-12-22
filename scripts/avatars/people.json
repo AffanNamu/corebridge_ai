@@ -1,0 +1,13 @@
+{
+  "source": "https://huggingface.co/datasets/willalexm/synthetic-identity-faces",
+  "revision": "ee3af7a4c93987f58db492149715ed6236c10729",
+  "licence": "CC BY 4.0",
+  "people": [
+    { "id": "lena", "name": "Lena", "voice": "female", "look": "Dark suit, blue tie", "portrait": "b_id0606_v16.png", "laugh": "b_id0606_v06.png" },
+    { "id": "daniel", "name": "Daniel", "voice": "male", "look": "Grey cardigan, short beard", "portrait": "b_id1050_v16.png", "laugh": "b_id1050_v06.png" },
+    { "id": "grace", "name": "Grace", "voice": "female", "look": "Grey suit, long grey hair", "portrait": "id0708_v16.png", "laugh": "id0708_v06.png" },
+    { "id": "victor", "name": "Victor", "voice": "male", "look": "Dark cardigan, moustache", "portrait": "b_id0710_v16.png", "laugh": "b_id0710_v06.png" },
+    { "id": "clara", "name": "Clara", "voice": "female", "look": "Grey cardigan, dark hair", "portrait": "id0028_v16.png", "laugh": "id0028_v06.png" },
+    { "id": "ruth", "name": "Ruth", "voice": "female", "look": "Grey suit, glasses", "portrait": "b_id1242_v16.png", "laugh": "b_id1242_v06.png" }
+  ]
+}

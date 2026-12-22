@@ -187,7 +187,7 @@ class LiveTalk extends ChangeNotifier {
               // In a project the answer is checked first, then said.
               if (work) continue;
               unsaid += e.text;
-              for (var cut = _sentence(unsaid); cut > 0; cut = _sentence(unsaid)) {
+              for (var cut = sentenceEnd(unsaid); cut > 0; cut = sentenceEnd(unsaid)) {
                 say(unsaid.substring(0, cut));
                 unsaid = unsaid.substring(cut);
               }
@@ -226,7 +226,7 @@ class LiveTalk extends ChangeNotifier {
   static final _end = RegExp(r'[.!?؟।](?=\s)|[。！？]|\n');
 
   /// Where the first whole sentence ends, or 0. "3.3" is not an end.
-  static int _sentence(String s) => _end.firstMatch(s)?.end ?? 0;
+  static int sentenceEnd(String s) => _end.firstMatch(s)?.end ?? 0;
 
   /// Everything off, for instance when the app goes to the background.
   Future<void> rest() async {

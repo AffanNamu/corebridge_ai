@@ -24,12 +24,16 @@ class ChatComposer extends ConsumerStatefulWidget {
   /// "Discuss a text" in the + menu (docs/ARO_DISCUSS.md). Null hides it.
   final VoidCallback? onDiscuss;
 
+  /// "Practise it live" in the + menu (docs/LIVE_CONVERSATIONS.md). Null hides it.
+  final VoidCallback? onPractise;
+
   const ChatComposer({
     super.key,
     required this.onSend,
     required this.isSending,
     this.onStop,
     this.onDiscuss,
+    this.onPractise,
   });
 
   @override
@@ -287,6 +291,17 @@ class _ChatComposerState extends ConsumerState<ChatComposer> {
                 _pickDocuments();
               },
             ),
+            if (widget.onPractise != null)
+              ListTile(
+                key: const ValueKey('attach-practise'),
+                leading: Icon(Icons.co_present_outlined, color: AppColors.accentText),
+                title: const Text('Practise it live'),
+                subtitle: const Text('Have the conversation you prepared here, by voice'),
+                onTap: () {
+                  Navigator.pop(sheetContext);
+                  widget.onPractise!();
+                },
+              ),
             if (widget.onDiscuss != null)
               ListTile(
                 leading: Icon(Icons.forum_outlined, color: AppColors.accentText),

@@ -11,7 +11,8 @@ import '../../../core/utils/scene_watch.dart';
 class CameraEye extends ChangeNotifier with WidgetsBindingObserver {
   /// Looks by itself at most this often.
   final SceneWatch Function() newWatch;
-  CameraEye({this.newWatch = SceneWatch.new}) {
+  final CameraLensDirection side;
+  CameraEye({this.newWatch = SceneWatch.new, this.side = CameraLensDirection.back}) {
     WidgetsBinding.instance.addObserver(this);
   }
 
@@ -68,7 +69,7 @@ class CameraEye extends ChangeNotifier with WidgetsBindingObserver {
       await off();
       if (_all.isEmpty) _all = await availableCameras();
       if (_all.isEmpty) throw CameraException('none', 'none');
-      _which ??= _all.firstWhere((d) => d.lensDirection == CameraLensDirection.back, orElse: () => _all.first);
+      _which ??= _all.firstWhere((d) => d.lensDirection == side, orElse: () => _all.first);
       c = CameraController(_which!, ResolutionPreset.high, enableAudio: false);
       await c.initialize();
       // Otherwise a dark room would set off the flash at every look.

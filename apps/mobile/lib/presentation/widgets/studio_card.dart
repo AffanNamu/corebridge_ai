@@ -18,7 +18,10 @@ class StudioHint {
 
   /// A visual project to continue (ARO Vision).
   final String? visual;
-  const StudioHint({required this.studio, required this.label, this.task = '', this.visual});
+
+  /// The kind of conversation to rehearse (Live Practice).
+  final String? scenario;
+  const StudioHint({required this.studio, required this.label, this.task = '', this.visual, this.scenario});
 
   /// Null when it isn't one this app knows, or that Studio isn't live here.
   static StudioHint? fromMap(Object? raw) {
@@ -32,6 +35,7 @@ class StudioHint {
       label: label,
       task: raw['task'] is String ? raw['task'] as String : '',
       visual: id == 'vision' && visual is String && RegExp(r'^[0-9a-fA-F-]{36}$').hasMatch(visual) ? visual : null,
+      scenario: id == 'practice' && raw['scenario'] is String ? raw['scenario'] as String : null,
     );
   }
 

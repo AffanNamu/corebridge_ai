@@ -988,7 +988,7 @@ export async function handleRequest(req: Request, deps: RouterDeps): Promise<Res
           finalMessages = withSystemBlock(finalMessages, recallBlock(visual));
         }
         const found = mayHint && !visual
-          ? studioHint([...messages.filter((m) => m.role === 'user').map((m) => textOf(m.content)).slice(0, -1), said])
+          ? studioHint([...messages.filter((m) => m.role === 'user').map((m) => textOf(m.content)).slice(0, -1), said], body.practice === true)
           : null;
         // An app from before ARO Vision has no button for it, so nothing is said about one.
         const hint = found?.studio === 'vision' && body.visualProjects !== true ? null : found;

@@ -1,0 +1,80 @@
+#!/usr/bin/env python3
+"""Downloads what build.py needs into a folder: the portraits named in people.json (rows of the openly licensed dataset
+named there, checked against the hashes below) and Google's face models (MediaPipe, Apache-2.0).
+
+  python3 fetch.py people.json <folder>          needs: pip install pyarrow
+"""
+import hashlib
+import io
+import json
+import os
+import sys
+import urllib.request
+from concurrent.futures import ThreadPoolExecutor
+
+import pyarrow.parquet as pq
+
+MODELS = {
+    'face_landmarker.task': 'https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/latest/face_landmarker.task',
+    'seg.tflite': 'https://storage.googleapis.com/mediapipe-models/image_segmenter/selfie_multiclass_256x256/float32/latest/selfie_multiclass_256x256.tflite',
+    'face.obj': 'https://raw.githubusercontent.com/google-ai-edge/mediapipe/master/mediapipe/modules/face_geometry/data/canonical_face_model.obj',
+}
+FILES = ['validation-0000%d-of-00002' % i for i in range(2)] + ['test-0000%d-of-00003' % i for i in range(3)]
+SHA256 = json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'sha256.json')))
+
+
+class Remote(io.RawIOBase):
+    """A file on the web, read in pieces."""
+
+    def __init__(self, url):
+        self.url, self.at = url, 0
+        with urllib.request.urlopen(urllib.request.Request(url, headers={'Range': 'bytes=0-0'}), timeout=60) as r:
+            self.size = int(r.headers['Content-Range'].split('/')[1])
+
+    readable = seekable = lambda self: True
+
+    def tell(self):
+        return self.at
+
+    def seek(self, to, whence=0):
+        self.at = to + (0, self.at, self.size)[whence]
+        return self.at
+
+    def read(self, n=-1):
+        n = self.size - self.at if n < 0 else n
+        if not n:
+            return b''
+        with urllib.request.urlopen(urllib.request.Request(self.url, headers={'Range': f'bytes={self.at}-{min(self.size, self.at + n) - 1}'}), timeout=300) as r:
+            out = r.read()
+        self.at += len(out)
+        return out
+
+
+def main():
+    people = json.load(open(sys.argv[1]))
+    folder = sys.argv[2]
+    os.makedirs(folder, exist_ok=True)
+    want = {p[k] for p in people['people'] for k in ('portrait', 'laugh')}
+    have = lambda f: os.path.exists(os.path.join(folder, f)) and hashlib.sha256(open(os.path.join(folder, f), 'rb').read()).hexdigest() == SHA256[f]
+
+    def part(name):
+        f = pq.ParquetFile(Remote(f"{people['source']}/resolve/{people['revision']}/data/{name}.parquet"))
+        for g in range(f.num_row_groups):
+            ids = f.read_row_group(g, columns=['identity', 'var']).to_pylist()
+            hits = [i for i, r in enumerate(ids) if f"{r['identity']}_{r['var']}.png" in want and not have(f"{r['identity']}_{r['var']}.png")]
+            if hits:
+                images = f.read_row_group(g, columns=['image'])['image'].to_pylist()
+                for i in hits:
+                    open(os.path.join(folder, f"{ids[i]['identity']}_{ids[i]['var']}.png"), 'wb').write(images[i]['bytes'])
+
+    with ThreadPoolExecutor(3) as pool:
+        list(pool.map(part, FILES))
+    for f, url in MODELS.items():
+        if not have(f):
+            urllib.request.urlretrieve(url, os.path.join(folder, f))
+    for f in sorted(want | set(MODELS)):
+        print('ok ' if have(f) else 'NOT THE EXPECTED FILE ', f)
+
+
+if __name__ == '__main__':
+    main()

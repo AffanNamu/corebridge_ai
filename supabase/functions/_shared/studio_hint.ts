@@ -2,7 +2,7 @@
 // know there is an ARO Code: when they ask the chat for an app, or talk about programming, the answer comes with a
 // button that takes them (and the conversation) there. The other studios work the same way.
 
-export type StudioId = 'code' | 'video' | 'music' | 'image' | '3d' | 'research' | 'vision';
+export type StudioId = 'code' | 'video' | 'music' | 'image' | '3d' | 'research' | 'vision' | 'practice';
 
 export interface StudioHint {
   studio: StudioId;
@@ -14,6 +14,8 @@ export interface StudioHint {
   task?: string;
   /** A visual project to continue (docs/VISUAL_INTELLIGENCE.md). */
   visual?: string;
+  /** What to practise (docs/LIVE_CONVERSATIONS.md); the button takes this conversation along as the preparation. */
+  scenario?: string;
 }
 
 const STUDIOS: Record<StudioId, { name: string; make: string; does: string }> = {
@@ -24,6 +26,7 @@ const STUDIOS: Record<StudioId, { name: string; make: string; does: string }> = 
   '3d': { name: '3D Studio', make: 'Make it in 3D Studio', does: 'ARO turns photos of an object into a 3D model there (objects only, never people)' },
   research: { name: 'Research Studio', make: 'Research it in Research Studio', does: 'ARO searches many sources there and writes a report with references' },
   vision: { name: 'ARO Vision', make: 'Work on it in ARO Vision', does: 'the user shows the real thing by photo or live camera, ARO points at parts on the photo, gives one safe test at a time, and remembers readings and steps, so the work can continue another day' },
+  practice: { name: 'Live practice', make: 'Practise it live', does: 'the user practises the real conversation by voice on a video call with an AI character who has read this preparation, and gets feedback afterwards' },
 };
 
 /** What people ask to have made, by studio. The first one after "make/build/write…" decides. */
@@ -96,10 +99,32 @@ export function studioFor(text: string): { studio: StudioId; want: 'make' | 'tal
   return null;
 }
 
+/** Getting ready for a conversation, and which one. */
+const GETTING_READY = /\b(?:prepar\w*|practi[cs]\w*|rehears\w*|mock|simulat\w*|role[- ]?play|get(?:ting)? ready|ready for|coming up|upcoming|tomorrow|next (?:week|month)|on (?:mon|tues|wednes|thurs|fri|satur|sun)day|nervous|invited|likely questions?|(?:questions?|what) (?:will|would|might|could|can|do) (?:they|he|she|i) (?:ask|get|be asked|say)|how (?:do|should|can|would) i (?:answer|respond|introduce|explain|negotiate|defend|present|pitch)|tell me about yourself)\b/i;
+const CONVERSATIONS: [string, RegExp][] = [
+  ['admission', /\b(?:admissions?|university|college|scholarship|school) interviews?\b/i],
+  ['defence', /\b(?:(?:thesis|project|dissertation|proposal|research|final[- ]year|phd|masters?|msc|bsc) (?:\w+ )?(?:defen[cs]e|viva)|defend (?:my|the|our) (?:\w+ ){0,2}(?:thesis|project|dissertation|work|proposal|research)|viva(?: voce)?|mock defen[cs]e)\b/i],
+  ['investor_meeting', /\b(?:investors?|venture capital\w*|angel investors?)\b/i],
+  ['funding', /\b(?:funding|grant|loan) (?:panel|interview|meeting|presentation)s?\b/i],
+  ['job_interview', /\binterviews?\b/i],
+  ['negotiation', /\bnegotiat\w*\b/i],
+  ['sales', /\b(?:sales (?:call|meeting|pitch|conversation)|sell (?:it |my \w+ )?to (?:a |my )?customers?)\b/i],
+  ['presentation', /\b(?:presentations?|pitch)\b/i],
+  ['speaking', /\b(?:public speaking|my speech|a speech)\b/i],
+  ['language', /\b(?:speaking (?:practi[cs]e|english|french|spanish|german|arabic)|practi[cs]e (?:my |speaking )*(?:english|french|spanish|german|arabic|hausa|yoruba|igbo|swahili|chinese|portuguese|italian))\b/i],
+];
+
+/** The conversation the user is getting ready for, or null. */
+export function practiceFor(text: string): string | null {
+  const t = text.trim().slice(0, 4000);
+  if (!GETTING_READY.test(t)) return null;
+  return CONVERSATIONS.find(([, r]) => r.test(t))?.[0] ?? null;
+}
+
 const FOLLOW_UP = /^\s*(?:yes|yeah|yep|ok(?:ay)?|sure|please|go|continue|proceed|do it|start|and|also|make it|add|but|what about)\b/i;
 
 /** The button for the newest message. A short follow-up ("yes, do it") counts as being about the message before it. */
-export function studioHint(userTexts: string[]): StudioHint | null {
+export function studioHint(userTexts: string[], practice = false): StudioHint | null {
   const last = userTexts[userTexts.length - 1] ?? '';
   let task = last;
   let found = studioFor(last);
@@ -107,6 +132,9 @@ export function studioHint(userTexts: string[]): StudioHint | null {
     task = userTexts[userTexts.length - 2] ?? '';
     found = studioFor(task);
   }
+  // Something to be made goes first ("build an interview app"); "my thesis defence" is more than research.
+  const scenario = practice && found?.want !== 'make' ? practiceFor(last) : null;
+  if (scenario) return { studio: 'practice', want: 'talk', label: STUDIOS.practice.make, scenario };
   if (!found) return null;
   const s = STUDIOS[found.studio];
   return {
@@ -120,7 +148,9 @@ export function studioBlock(hint: StudioHint): string {
   const s = STUDIOS[hint.studio];
   return `Under your answer the app shows a button "${hint.label}". It takes the user and this conversation to ${s.name}: ${s.does}. ` +
     'Many users don\'t know it exists. Answer their message properly first. ' +
-    (hint.want === 'make'
+    (hint.studio === 'practice'
+      ? `End with one or two sentences saying that they can tap the button to practise it live: ARO brings this preparation along, so they don't have to repeat anything. `
+      : hint.want === 'make'
       ? `Then say in one or two sentences what ${s.name} will do for this request and that they can tap the button to start. ` +
         (hint.studio === 'code' ? 'Don\'t write the whole project here in the chat: short examples and a plan are fine. ' : '')
       : `If it helps with what they are doing, end with one short sentence saying they can tap the button to do it in ${s.name}. `) +

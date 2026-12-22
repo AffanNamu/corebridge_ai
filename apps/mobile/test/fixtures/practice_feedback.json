@@ -1,0 +1,100 @@
+{
+ "id": "11111111-1111-4111-8111-111111111111",
+ "title": "Job interview: site engineer",
+ "status": "finished",
+ "setup": {
+  "scenario": "job_interview",
+  "mode": "prepared",
+  "difficulty": "intermediate",
+  "style": "professional",
+  "language": "en",
+  "partner": "lena",
+  "details": {
+   "position": "Site engineer"
+  },
+  "minutes": 15
+ },
+ "brief": {},
+ "feedback": {
+  "summary": "You gave clear facts about your road project and stayed calm. Your answer about the hardest day was too short to show how you solve problems.",
+  "answers": [
+   {
+    "n": 1,
+    "question": "Can you tell me about yourself and your work?",
+    "rating": "good",
+    "quote": "I worked three years on the Kaduna road",
+    "why": "You named the project, the time and your part."
+   },
+   {
+    "n": 3,
+    "question": "What was the hardest day on that road?",
+    "rating": "weak",
+    "quote": "it rained a lot",
+    "why": "It says what happened, but not what you did.",
+    "better": "Say the problem, your decision, and the result: for example how you kept the team working."
+   }
+  ],
+  "scores": [
+   {
+    "name": "clear",
+    "level": "strong",
+    "why": "Short sentences that are easy to follow."
+   },
+   {
+    "name": "uses concrete examples",
+    "level": "fair",
+    "why": "One answer had numbers, one had none."
+   }
+  ],
+  "improve": [
+   "End each answer with the result",
+   "Prepare one story about a hard day on site"
+  ],
+  "study": [
+   "How road contracts work"
+  ],
+  "next": "Practise two problem questions in the challenging manner.",
+  "speaking": {
+   "answers": 2,
+   "words": 15,
+   "words_per_answer": 8,
+   "words_per_minute": 118,
+   "asked_to_repeat": 0
+  }
+ },
+ "keep_transcript": true,
+ "parent_id": null,
+ "chat_id": null,
+ "seconds": 610,
+ "answers": 2,
+ "created_at": "2026-12-22T09:00:00Z",
+ "last_activity": "2026-12-22T09:10:00Z",
+ "turns": [
+  {
+   "n": 0,
+   "role": "partner",
+   "text": "Good morning, I am Lena, and I lead this company. Thank you for coming in. Can you tell me about yourself and your work?",
+   "data": {}
+  },
+  {
+   "n": 1,
+   "role": "user",
+   "text": "I worked three years on the Kaduna road as a surveyor.",
+   "data": {}
+  },
+  {
+   "n": 2,
+   "role": "partner",
+   "text": "Three years is a good start.",
+   "data": {
+    "cut": true
+   }
+  },
+  {
+   "n": 3,
+   "role": "user",
+   "text": "Sorry, it rained a lot.",
+   "data": {}
+  }
+ ]
+}

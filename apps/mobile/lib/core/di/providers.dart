@@ -32,6 +32,7 @@ import '../network/account_client.dart';
 import '../network/studio_client.dart';
 import '../../data/repositories_impl/workspace_session_repository.dart';
 import '../network/jobs_client.dart';
+import '../network/practice_client.dart';
 import '../network/visual_client.dart';
 import '../network/voice_client.dart';
 import '../network/knowledge_client.dart';
@@ -108,6 +109,9 @@ final voiceEnabledProvider = FutureProvider<bool>((ref) async {
 });
 /// ARO Vision: visual projects that remember photos, readings and steps (aro-visual).
 final visualClientProvider = Provider<VisualClient>((ref) => VisualClient(ref.watch(supabaseFunctionsUrlProvider)));
+
+/// Live Practice: rehearsing a real conversation by voice (aro-practice).
+final practiceClientProvider = Provider<PracticeClient>((ref) => PracticeClient(ref.watch(supabaseFunctionsUrlProvider)));
 final assetsClientProvider = Provider<AssetsClient>((ref) {
   return AssetsClient(ref.watch(supabaseFunctionsUrlProvider));
 });

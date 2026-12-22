@@ -1,0 +1,38 @@
+[
+ {
+  "id": "lena",
+  "name": "Lena",
+  "voice": "female",
+  "look": "Dark suit, blue tie"
+ },
+ {
+  "id": "daniel",
+  "name": "Daniel",
+  "voice": "male",
+  "look": "Grey cardigan, short beard"
+ },
+ {
+  "id": "grace",
+  "name": "Grace",
+  "voice": "female",
+  "look": "Grey suit, long grey hair"
+ },
+ {
+  "id": "victor",
+  "name": "Victor",
+  "voice": "male",
+  "look": "Dark cardigan, moustache"
+ },
+ {
+  "id": "clara",
+  "name": "Clara",
+  "voice": "female",
+  "look": "Grey cardigan, dark hair"
+ },
+ {
+  "id": "ruth",
+  "name": "Ruth",
+  "voice": "female",
+  "look": "Grey suit, glasses"
+ }
+]

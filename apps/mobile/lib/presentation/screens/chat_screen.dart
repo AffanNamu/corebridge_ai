@@ -14,6 +14,7 @@ import '../../domain/entities/ai_stream_event.dart';
 import '../../domain/entities/chat_attachment.dart';
 import '../../domain/entities/discussion.dart';
 import '../../domain/entities/message_entity.dart';
+import '../../domain/entities/practice.dart';
 import '../../domain/entities/work_step.dart';
 import '../widgets/chat_home.dart';
 import '../widgets/repo_picker.dart' show openRepoFromChat;
@@ -24,6 +25,7 @@ import '../widgets/chat_message_bubble.dart';
 import '../widgets/discuss_widgets.dart';
 import '../widgets/glass.dart';
 import 'connected_tools_screen.dart';
+import 'practice_screen.dart';
 import '../widgets/message_queue.dart';
 import '../widgets/studio_card.dart';
 
@@ -416,6 +418,17 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     return lines.length > 6000 ? lines.substring(lines.length - 6000) : lines;
   }
 
+  /// Rehearses the conversation this chat prepared: the chat goes along, so nothing has to be said again.
+  void _practiseLive([String? scenario]) {
+    final said = _messages.where((m) => m.content.trim().isNotEmpty && !_errorMessageIds.contains(m.id)).toList();
+    final id = _conversationId;
+    ref.read(practiceFromChatProvider.notifier).state = PracticeFromChat(
+      chatId: id == null || id.startsWith('local-') ? null : id, scenario: scenario,
+      messages: [for (final m in said.length > 60 ? said.sublist(said.length - 60) : said) (user: m.role == MessageRole.user, text: m.content.trim().length > 6000 ? m.content.trim().substring(0, 6000) : m.content.trim())],
+    );
+    context.push('/practice');
+  }
+
   /// The answer the open-repository button was offered for (meta can come more than once per answer).
   String? _openOfferedFor;
 
@@ -631,7 +644,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                                     final hint = _studio!;
                                     return StudioCard(
                                       hint: hint,
-                                      onOpen: () => openStudioFromChat(context, ref, hint, carried: _carried()),
+                                      onOpen: () => hint.studio == 'practice' ? _practiseLive(hint.scenario) : openStudioFromChat(context, ref, hint, carried: _carried()),
                                       onDismiss: () => setState(() {
                                         _closedStudios.add(hint.studio);
                                         _studio = null;
@@ -689,6 +702,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                 isSending: _isSending,
                 onStop: _stopGenerating,
                 onDiscuss: () => _startDiscussion(),
+                onPractise: _messages.length >= 2 && !_isSending ? _practiseLive : null,
               ),
             ],
           ),

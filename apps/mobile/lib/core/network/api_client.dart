@@ -68,6 +68,8 @@ class AiRouterClient {
         'studioHints': true,
         // And the one that continues a visual project (docs/VISUAL_INTELLIGENCE.md).
         'visualProjects': true,
+        // And the one that rehearses a conversation (docs/LIVE_CONVERSATIONS.md).
+        'practice': true,
       }));
       request.add(bodyBytes);
 

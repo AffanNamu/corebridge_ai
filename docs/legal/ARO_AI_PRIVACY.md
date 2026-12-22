@@ -27,6 +27,7 @@
 > | Your own API keys: encrypted, hint only, deleted on remove or account deletion | `_shared/provider_keys.ts`, `aro_provider_keys`, `aro_account_tables()` |
 > | Pictures: read for a model that can't see; reports 30 days after last use, counts 180 days, pictures not stored | `_shared/vision/gateway.ts`, `aro_vision_analyses`, `aro_vision_events`, `docs/VISION_GATEWAY.md` |
 > | ARO Live: the device turns speech into text; still pictures only; plain talk is not stored | `core/services/live_talk.dart`, `lib/live.ts`, action `live` in `aro-visual/handler.ts` (stores nothing unless it becomes a project) |
+> | Live Practice: text only, no sound or camera picture; words deleted after the feedback if the user wants | `aro-practice/handler.ts`, `aro_practice_*` tables, `docs/LIVE_CONVERSATIONS.md` |
 > | ARO Vision projects: photos, marks, readings and steps kept until deleted; place and time taken out of photos; live camera sends single pictures only | `aro-visual`, `aro_visual_*` tables, `withoutCameraData`, `widgets/visual/live_camera.dart`, `components/visual/LiveCamera.tsx`, `docs/VISUAL_INTELLIGENCE.md` |
 > | No ads, no analytics or tracking SDKs | `apps/mobile/pubspec.yaml`, `apps/web/package.json` |
 
@@ -55,6 +56,7 @@ yourself, at any time, in Settings.
 | A picture, with a model that can't see pictures | Another model on your own key for that provider if it has one that can see, otherwise ARO Vision (a model that RunPod runs for us). It gets the picture and your message with it, and your model gets its written description | The company that runs the model that looks at it, and ARO |
 | A photo or live camera picture in ARO Vision | ARO Vision (a model that RunPod runs for us) looks at it; ARO's own models write the answer | ARO and RunPod |
 | Talking with ARO Live | Your phone or browser turns your speech into text, and ARO's own models answer. If the video is on, a still picture goes with your words, to a model that can see | ARO, the companies that run its models (section 3), and the maker of your phone's or browser's speech service |
+| Practising a conversation in Live Practice | Your phone or browser turns your speech into text, and ARO's own models answer as the character. The words, your preparation and your set-up go there; sound and your camera picture do not | ARO, the companies that run its models (section 3), and the maker of your phone's or browser's speech service |
 | Web search | A search provider: only the search words | ARO and that search provider |
 
 ## 1. What we collect
@@ -89,6 +91,13 @@ own privacy policy. ARO gets the text, never the sound. With the video on, ARO g
 one with each thing you say, and one when the picture clearly changes. Talk and pictures are not kept, unless the talk
 becomes work on a real thing: then it goes on in an ARO Vision project, the screen shows it, and you can delete it there.
 
+**Live Practice.** When you practise a conversation, we keep your set-up, what ARO took from the preparation you gave it,
+the words that were said and the feedback, so that you can read them and practise again. If you turn off *Keep the words of
+the conversation*, the words are deleted as soon as the feedback is written. Your phone's or browser's speech service works
+as described for ARO Live. ARO never gets the sound, nothing is recorded, and your camera picture, if you turn it on, stays
+on your device. We judge what you said, never your accent, face, feelings or personality. The person on the screen is made by
+AI and does not exist.
+
 **Memory, if you turn it on.** Facts ARO remembers about you across chats. Memory is off unless you turn it on; you can
 see and delete everything it holds in Settings → Memory.
 
@@ -101,7 +110,8 @@ use this for your limits and credits, to see costs and to fix problems. We do no
 are not offered in some places (see the ARO 3D terms), and we keep it with your agreement to terms.
 
 We do **not** use advertising or analytics trackers, and we do not ask for your location, contacts, microphone or camera
-except when you choose to speak a message, share a photo or file, talk with ARO Live, or turn on the live camera.
+except when you choose to speak a message, share a photo or file, talk with ARO Live or in Live Practice, or turn on the
+camera.
 
 ## 2. Why we use it
 
@@ -200,6 +210,7 @@ China (for example DeepSeek), and process your requests there under their own po
   faster; they are stored under a one-way code of the question, not under your name.
 * **ARO Vision projects:** until you delete the photo, the entry or the project, or your account. Descriptions of a
   project's photos go with it.
+* **Live Practice:** until you delete the conversation or your account. The words go earlier if you chose not to keep them.
 * **Descriptions of your pictures:** 30 days after they were last used, or until you delete your account. Counts of how
   pictures were handled (never what they show) are kept for 180 days.
 * **Training:** if you allowed training and then turn it off or delete your account, your chats are not used in any new

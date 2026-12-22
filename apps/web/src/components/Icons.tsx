@@ -1,6 +1,6 @@
 import {
   Ban, BarChart3, BookOpen, Box, CheckCircle2, Circle, Clapperboard, Code2, FileText, Folder, History, Image as ImageIcon,
-  Images, LayoutGrid, Loader2, type LucideIcon, MessageSquare, Mic, Monitor, Moon, Music, Package, ScanEye, Settings, Sun, XCircle,
+  Images, LayoutGrid, Loader2, type LucideIcon, MessageSquare, Mic, Monitor, Moon, Music, Package, Presentation, ScanEye, Settings, Sun, XCircle,
 } from 'lucide-react';
 import { ACTIVE } from '@/lib/api';
 
@@ -9,7 +9,7 @@ import { ACTIVE } from '@/lib/api';
  * The Studio set matches the app's Material icons.
  */
 export const STUDIO_ICONS: Record<string, LucideIcon> = {
-  video: Clapperboard, music: Music, '3d': Box, image: ImageIcon, code: Code2, voice: Mic, research: BookOpen, vision: ScanEye,
+  video: Clapperboard, music: Music, '3d': Box, image: ImageIcon, code: Code2, voice: Mic, research: BookOpen, vision: ScanEye, practice: Presentation,
 };
 
 export const KIND_ICONS: Record<string, LucideIcon> = {

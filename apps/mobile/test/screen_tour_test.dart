@@ -1,6 +1,7 @@
 // Opens every screen of the app on a phone (390×844) in light and dark with offline fakes, and fails on any crash or
 // overflow. With ARO_SHOTS set it also saves a screenshot of each screen and writes tour.txt with what each screen threw.
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'dart:ui' as ui;
 
@@ -18,6 +19,7 @@ import 'package:corebridge_mobile/core/network/jobs_client.dart';
 import 'package:corebridge_mobile/core/network/knowledge_client.dart';
 import 'package:corebridge_mobile/core/network/studio_client.dart';
 import 'package:corebridge_mobile/core/network/tool_servers_client.dart';
+import 'package:corebridge_mobile/core/network/practice_client.dart';
 import 'package:corebridge_mobile/core/network/visual_client.dart';
 import 'package:corebridge_mobile/core/network/voice_client.dart';
 import 'package:corebridge_mobile/core/theme/app_theme.dart';
@@ -64,6 +66,9 @@ import 'package:corebridge_mobile/presentation/screens/three_d_studio_screen.dar
 import 'package:corebridge_mobile/presentation/screens/usage_stats_screen.dart';
 import 'package:corebridge_mobile/presentation/screens/video_studio_screen.dart';
 import 'package:corebridge_mobile/presentation/screens/vision_screen.dart';
+import 'package:corebridge_mobile/presentation/screens/practice_meeting_screen.dart';
+import 'package:corebridge_mobile/presentation/screens/practice_screen.dart';
+import 'package:corebridge_mobile/domain/entities/practice.dart';
 import 'package:corebridge_mobile/presentation/screens/workspace_screen.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
@@ -119,6 +124,7 @@ class _Jobs with _Offline implements JobsClient {}
 class _Voice with _Offline implements VoiceClient {}
 class _Assets with _Offline implements AssetsClient {}
 class _Visual with _Offline implements VisualClient {}
+class _Practice with _Offline implements PracticeClient {}
 class _Connect with _Offline implements ConnectClient {}
 class _Tools with _Offline implements ToolServersClient {}
 class _GitHub with _Offline implements GitHubApi {}
@@ -150,6 +156,7 @@ final _overrides = [
   voiceEnabledProvider.overrideWith((ref) async => false),
   assetsClientProvider.overrideWithValue(_Assets()),
   visualClientProvider.overrideWithValue(_Visual()),
+  practiceClientProvider.overrideWithValue(_Practice()),
   connectClientProvider.overrideWithValue(_Connect()),
   toolServersClientProvider.overrideWithValue(_Tools()),
   gitHubApiProvider.overrideWithValue(_GitHub()),
@@ -167,6 +174,8 @@ final _overrides = [
 ];
 
 const _repo = GitHubRepo(owner: 'acme', name: 'shop-app', defaultBranch: 'main', isPrivate: false, canPush: true);
+
+PracticeSession _practice(String name) => PracticeSession.fromMap(jsonDecode(File('test/fixtures/practice_$name.json').readAsStringSync()) as Map<String, dynamic>);
 
 final _screens = <String, Widget Function()>{
   'welcome': () => const OnboardingScreen(),
@@ -189,6 +198,9 @@ final _screens = <String, Widget Function()>{
   'vision': () => const VisionScreen(),
   'vision-new': () => const VisualWorkspaceScreen(),
   'live': () => const LiveScreen(),
+  'practice': () => const PracticeScreen(),
+  'practice-meeting': () => PracticeMeetingScreen(session: _practice('session')),
+  'practice-feedback': () => PracticeSessionScreen(session: _practice('feedback')),
   'projects': () => const ProjectsScreen(),
   'artifacts': () => const ArtifactsScreen(),
   'files': () => const FilesScreen(),
@@ -209,7 +221,7 @@ final _only = Platform.environment['ARO_TOUR_ONLY'];
 
 /// Screens opened from the menu: on a phone each needs its own menu button (there is nothing to go back to).
 const _menuDestinations = {
-  'chat', 'code', 'studios', 'library', 'video-studio', 'music-studio', 'research-studio', '3d-studio', 'image-studio', 'vision',
+  'chat', 'code', 'studios', 'library', 'video-studio', 'music-studio', 'research-studio', '3d-studio', 'image-studio', 'vision', 'practice',
   'projects', 'artifacts', 'files', 'knowledge-base', 'prompt-library', 'history', 'aro-github', 'connected-tools',
 };
 

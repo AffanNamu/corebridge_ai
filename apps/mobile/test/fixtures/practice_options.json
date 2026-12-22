@@ -1,0 +1,297 @@
+{
+ "scenarios": [
+  {
+   "id": "job_interview",
+   "name": "Job interview",
+   "about": "Answer an interviewer who listens and asks further.",
+   "asks": [
+    {
+     "key": "position",
+     "label": "Job",
+     "hint": "For example: civil engineer"
+    },
+    {
+     "key": "organisation",
+     "label": "Company or field",
+     "hint": "For example: a construction company"
+    }
+   ],
+   "minutes": 15,
+   "partner": "an experienced hiring manager",
+   "user": "the candidate"
+  },
+  {
+   "id": "investor_meeting",
+   "name": "Investor meeting",
+   "about": "Present your business and defend the numbers.",
+   "asks": [
+    {
+     "key": "business",
+     "label": "Your business",
+     "hint": "What it does, in one sentence"
+    },
+    {
+     "key": "amount",
+     "label": "What you ask for",
+     "hint": "For example: 200,000 dollars"
+    }
+   ],
+   "minutes": 15,
+   "partner": "an investor who has seen many businesses",
+   "user": "the founder"
+  },
+  {
+   "id": "funding",
+   "name": "Funding or grant",
+   "about": "Explain your project to a funding panel.",
+   "asks": [
+    {
+     "key": "project",
+     "label": "Your project",
+     "hint": "What it does and for whom"
+    },
+    {
+     "key": "funder",
+     "label": "Kind of funder",
+     "hint": "For example: a foundation"
+    }
+   ],
+   "minutes": 12,
+   "partner": "a member of a funding panel",
+   "user": "the applicant"
+  },
+  {
+   "id": "negotiation",
+   "name": "Negotiation",
+   "about": "Reach a deal with someone who has their own interests.",
+   "asks": [
+    {
+     "key": "subject",
+     "label": "What it is about",
+     "hint": "For example: the price of a monthly delivery"
+    },
+    {
+     "key": "goal",
+     "label": "What you want",
+     "hint": "Your goal, and your limit if you like"
+    }
+   ],
+   "minutes": 12,
+   "partner": "the other side in the negotiation, with your own interests and limits",
+   "user": "the negotiator"
+  },
+  {
+   "id": "meeting",
+   "name": "Work meeting",
+   "about": "Report, explain and decide in a professional meeting.",
+   "asks": [
+    {
+     "key": "subject",
+     "label": "What the meeting is about",
+     "hint": "For example: the new website is late"
+    }
+   ],
+   "minutes": 10,
+   "partner": "a senior colleague who leads the meeting",
+   "user": "a participant who reports on their work"
+  },
+  {
+   "id": "admission",
+   "name": "University admission",
+   "about": "Speak with an admissions interviewer.",
+   "asks": [
+    {
+     "key": "course",
+     "label": "Course",
+     "hint": "For example: computer science"
+    },
+    {
+     "key": "university",
+     "label": "University or country",
+     "hint": "If you know it"
+    }
+   ],
+   "minutes": 12,
+   "partner": "a university admissions interviewer",
+   "user": "the applicant"
+  },
+  {
+   "id": "defence",
+   "name": "Project or thesis defence",
+   "about": "Explain and defend your work to an examiner.",
+   "asks": [
+    {
+     "key": "title",
+     "label": "Title of the work",
+     "hint": "Your project or thesis"
+    },
+    {
+     "key": "field",
+     "label": "Field and level",
+     "hint": "For example: BSc surveying"
+    }
+   ],
+   "minutes": 15,
+   "partner": "an academic examiner who has read the work",
+   "user": "the student"
+  },
+  {
+   "id": "presentation",
+   "name": "Presentation",
+   "about": "Give your talk, then answer questions about it.",
+   "asks": [
+    {
+     "key": "subject",
+     "label": "Subject",
+     "hint": "What you present"
+    },
+    {
+     "key": "audience",
+     "label": "Audience",
+     "hint": "For example: managers of my company"
+    }
+   ],
+   "minutes": 12,
+   "partner": "an attentive person in the audience who asks questions afterwards",
+   "user": "the speaker"
+  },
+  {
+   "id": "sales",
+   "name": "Sales conversation",
+   "about": "Sell to a customer with doubts.",
+   "asks": [
+    {
+     "key": "product",
+     "label": "What you sell",
+     "hint": "Product or service"
+    },
+    {
+     "key": "customer",
+     "label": "Who the customer is",
+     "hint": "For example: a shop owner"
+    }
+   ],
+   "minutes": 10,
+   "partner": "a possible customer who is interested but has doubts",
+   "user": "the seller"
+  },
+  {
+   "id": "customer",
+   "name": "Customer service",
+   "about": "Help an unhappy customer.",
+   "asks": [
+    {
+     "key": "business",
+     "label": "Business",
+     "hint": "For example: a mobile phone shop"
+    },
+    {
+     "key": "problem",
+     "label": "The customer's problem",
+     "hint": "Leave empty for a surprise"
+    }
+   ],
+   "minutes": 8,
+   "partner": "a customer with a problem",
+   "user": "the person who helps customers"
+  },
+  {
+   "id": "speaking",
+   "name": "Public speaking",
+   "about": "Practise speaking about any subject.",
+   "asks": [
+    {
+     "key": "subject",
+     "label": "Subject",
+     "hint": "Leave empty and the coach suggests one"
+    }
+   ],
+   "minutes": 8,
+   "partner": "a speaking coach",
+   "user": "the speaker"
+  },
+  {
+   "id": "language",
+   "name": "Language practice",
+   "about": "Everyday conversation in a language you learn.",
+   "asks": [
+    {
+     "key": "situation",
+     "label": "Situation",
+     "hint": "For example: at the market, at the doctor"
+    },
+    {
+     "key": "level",
+     "label": "Your level",
+     "hint": "For example: beginner"
+    }
+   ],
+   "minutes": 10,
+   "partner": "a friendly conversation partner",
+   "user": "a language learner"
+  },
+  {
+   "id": "custom",
+   "name": "Something else",
+   "about": "Describe any conversation you want to practise.",
+   "asks": [
+    {
+     "key": "situation",
+     "label": "The conversation",
+     "hint": "Who you talk to, and about what"
+    }
+   ],
+   "minutes": 10,
+   "partner": "the other person in the conversation the user describes",
+   "user": "themselves"
+  }
+ ],
+ "difficulties": [
+  {
+   "id": "beginner",
+   "name": "Beginner"
+  },
+  {
+   "id": "intermediate",
+   "name": "Intermediate"
+  },
+  {
+   "id": "advanced",
+   "name": "Advanced"
+  }
+ ],
+ "styles": [
+  {
+   "id": "professional",
+   "name": "Professional"
+  },
+  {
+   "id": "friendly",
+   "name": "Friendly"
+  },
+  {
+   "id": "supportive",
+   "name": "Supportive"
+  },
+  {
+   "id": "strict",
+   "name": "Strict"
+  },
+  {
+   "id": "challenging",
+   "name": "Challenging"
+  },
+  {
+   "id": "formal",
+   "name": "Formal"
+  },
+  {
+   "id": "conversational",
+   "name": "Conversational"
+  },
+  {
+   "id": "technical",
+   "name": "Technical"
+  }
+ ]
+}

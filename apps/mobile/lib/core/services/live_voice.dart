@@ -1,6 +1,6 @@
 import 'dart:async';
 import 'dart:io';
-import 'dart:ui' show PlatformDispatcher;
+import 'dart:ui' show PlatformDispatcher, VoidCallback;
 
 import 'package:flutter_tts/flutter_tts.dart';
 
@@ -61,5 +61,89 @@ class LiveVoice {
   Future<void> stop() async {
     if (_saying?.isCompleted == false) _saying!.complete();
     if (_ready) await _tts.stop();
+  }
+}
+
+/// Whether a voice is a woman's or a man's. The iPhone says so; the names of Google's Android voices don't, so they are
+/// listed here (facts from the open list of the Readium project, github.com/readium/speech).
+const _women = 'ar-xa:arc ar-xa:arz de-de:dea de-de:nfh en-au:aua en-au:auc en-gb:gba en-gb:gbc en-gb:gbg en-in:ena en-in:enc en-us:iob en-us:iog en-us:sfg en-us:tpc en-us:tpf es-es:eea es-es:eec es-es:eee es-us:esc es-us:sfb fr-ca:caa fr-ca:cac fr-fr:fra fr-fr:frc fr-fr:vlf hi-in:hia hi-in:hic id-id:idc id-id:idd it-it:itb it-it:kda ja-jp:htm ja-jp:jab ko-kr:ism ko-kr:kob nl-be:bec nl-nl:lfc nl-nl:tfb nl-nl:yfr pt-br:afs pt-br:pte pt-pt:jfb pt-pt:sfs ru-ru:dfc ru-ru:ruc ru-ru:rue tr-tr:cfs tr-tr:efu tr-tr:mfm';
+const _men = 'ar-xa:ard ar-xa:are de-de:deb de-de:deg en-au:aub en-au:aud en-gb:gbb en-gb:gbd en-gb:rjs en-in:end en-in:ene en-us:iol en-us:iom en-us:tpd es-es:eed es-es:eef es-us:esd es-us:esf fr-ca:cab fr-ca:cad fr-fr:frb fr-fr:frd hi-in:hid hi-in:hie id-id:dfz id-id:ide it-it:itc it-it:itd ja-jp:jac ja-jp:jad ko-kr:koc ko-kr:kod nl-be:bed nl-nl:bmh nl-nl:dma pt-br:ptd pt-pt:jmn pt-pt:pmj ru-ru:rud ru-ru:ruf tr-tr:ama tr-tr:tmc';
+bool? voiceIsFemale(Map<String, String> voice) {
+  if (voice['gender'] case final g? when g == 'female' || g == 'male') return g == 'female';
+  final m = RegExp(r'^([a-z]{2,3}-[a-z]{2,3})-x-([a-z]{3})').firstMatch((voice['name'] ?? '').toLowerCase());
+  if (m == null) return null;
+  final code = '${m[1]}:${m[2]}';
+  return _women.split(' ').contains(code) ? true : _men.split(' ').contains(code) ? false : null;
+}
+
+/// The best voice for a language: the right kind, on the phone (a voice from the internet starts late), of good quality.
+Map<String, String>? pickVoice(List<Map<String, String>> all, String lang, {required bool female, String region = ''}) {
+  final want = lang.split('-').first.toLowerCase();
+  int score(Map<String, String> v) {
+    final kind = voiceIsFemale(v), id = v['identifier'] ?? '';
+    // The iPhone's old joke and robot voices.
+    final odd = id.contains('eloquence') || id.contains('speech.synthesis.voice');
+    return (kind == female ? 100 : kind == null ? 40 : 0) +
+        (v['network_required'] == '1' ? 0 : 30) +
+        (odd ? 0 : 50) +
+        (region.isNotEmpty && (v['locale'] ?? '').toLowerCase().endsWith('-${region.toLowerCase()}') ? 8 : 0) +
+        switch (v['quality']) { 'premium' || 'very high' => 6, 'enhanced' || 'high' => 5, _ => 0 };
+  }
+
+  final same = all.where((v) => (v['locale'] ?? '').toLowerCase().split(RegExp('[-_]')).first == want && !(v['features'] ?? '').contains('notInstalled')).toList();
+  if (same.isEmpty) return null;
+  return same.reduce((a, b) => score(b) > score(a) ? b : a);
+}
+
+/// The voice of somebody in Live Practice: one fixed voice for the whole conversation, and it says which word it is at, so
+/// the lips can follow.
+class PartnerVoice extends LiveVoice {
+  bool? _can;
+  VoidCallback? _onStart;
+  void Function(int char)? _onWord;
+
+  Future<bool> _choose(String lang, bool female, double rate) async {
+    await _prepare();
+    _tts.setStartHandler(() => _onStart?.call());
+    _tts.setProgressHandler((_, start, __, ___) => _onWord?.call(start));
+    final all = [for (final v in (await _tts.getVoices as List? ?? const [])) {for (final e in (v as Map).entries) '${e.key}': '${e.value}'}];
+    final voice = pickVoice(all, lang, female: female, region: PlatformDispatcher.instance.locale.countryCode ?? '');
+    if (voice == null) {
+      if (!await _speaks(lang)) return false;
+    } else {
+      await _tts.setVoice({for (final k in const ['name', 'locale', 'identifier']) if (voice[k] case final v?) k: v});
+    }
+    // No voice of the right kind: at least a lower or a higher one.
+    final kind = voice == null ? null : voiceIsFemale(voice);
+    await _tts.setPitch(kind == female ? 1 : female ? 1.12 : 0.78);
+    await _tts.setSpeechRate(0.5 * rate); // 0.5 is the usual speed on both systems
+    return true;
+  }
+
+  /// Says [text] and returns when it has been said or stopped. False when the phone has no voice for [lang].
+  Future<bool> speak(String text, {required String lang, required bool female, double rate = 1, VoidCallback? onStart, void Function(int char)? onWord}) async {
+    try {
+      if (!(_can ??= await _choose(lang, female, rate))) return false;
+      _onStart = onStart;
+      _onWord = onWord;
+      final saying = _saying = Completer<void>();
+      await _tts.speak(text);
+      // An engine that never answers must not hold up the talk.
+      await saying.future.timeout(Duration(seconds: 6 + text.length ~/ 5), onTimeout: () => _tts.stop());
+      return true;
+    } catch (_) {
+      return false;
+    } finally {
+      _onStart = null;
+      _onWord = null;
+    }
+  }
+
+  /// Other parts of the app speak with their usual voice again.
+  Future<void> release() async {
+    await stop();
+    if (!_ready) return;
+    await _tts.setPitch(1);
+    await _tts.setSpeechRate(0.5);
   }
 }

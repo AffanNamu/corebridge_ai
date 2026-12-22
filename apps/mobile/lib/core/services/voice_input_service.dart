@@ -18,7 +18,33 @@ class VoiceInputService {
   bool _restarting = false;
   void Function(String recognizedText, bool isFinal)? _onResult;
 
+  /// The language to listen for ("fr"); empty for the phone's own.
+  String language = '';
+  String? _locale;
+
   bool get isListening => _speech.isListening;
+
+  /// The phone's own name for [language], or null for its usual language.
+  Future<String?> _localeFor(String language) async {
+    final want = language.toLowerCase().split('-').first;
+    if (want.isEmpty) return null;
+    String part(String id, int n) => id.toLowerCase().split(RegExp('[-_]')).elementAtOrNull(n) ?? '';
+    try {
+      final own = (await _speech.systemLocale())?.localeId ?? '';
+      if (part(own, 0) == want) return null;
+      final same = [for (final l in await _speech.locales()) if (part(l.localeId, 0) == want) l.localeId];
+      return same.where((l) => part(l, 1) == part(own, 1)).firstOrNull ?? same.firstOrNull;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Whether the phone said it can write down speech in [language]. Some phones don't list everything they can do.
+  Future<bool> understands(String language) async {
+    if (!await _ensureInitialized()) return true;
+    final own = (await _speech.systemLocale())?.localeId.toLowerCase().split(RegExp('[-_]')).first;
+    return own == language || await _localeFor(language) != null;
+  }
 
   Future<bool> _ensureInitialized() async {
     if (_isInitialized) return true;
@@ -59,6 +85,7 @@ class VoiceInputService {
           if (text != null) _onResult?.call(text, false);
         },
         listenOptions: stt.SpeechListenOptions(
+          localeId: _locale,
           partialResults: true,
           listenMode: stt.ListenMode.dictation,
           cancelOnError: false,
@@ -81,6 +108,7 @@ class VoiceInputService {
     final ready = await _ensureInitialized();
     if (!ready) return false;
 
+    _locale = await _localeFor(language);
     _buffer.reset();
     _manualStop = false;
     _onResult = onResult;

@@ -21,7 +21,7 @@ export class Ears {
 
   static get supported(): boolean { return typeof window !== 'undefined' && !!((window as any).SpeechRecognition ?? (window as any).webkitSpeechRecognition); }
 
-  start(onText: (all: string) => void, onRefused: () => void): void {
+  start(onText: (all: string) => void, onRefused: () => void, lang = ''): void {
     this.stop();
     this.words.reset();
     this.wanted = true;
@@ -29,7 +29,7 @@ export class Ears {
       const r = new ((window as any).SpeechRecognition ?? (window as any).webkitSpeechRecognition)();
       r.continuous = true;
       r.interimResults = true;
-      r.lang = navigator.language || 'en-US';
+      r.lang = hearIn(lang);
       r.onresult = (ev: any) => {
         if (!this.wanted || this.rec !== r) return;
         let heard = '';
@@ -53,6 +53,15 @@ export class Ears {
   }
 }
 
+/** The language to listen in: the browser's own kind of it when it is the same language. */
+function hearIn(lang: string): string {
+  const own = navigator.language || 'en-US';
+  return !lang || own.toLowerCase().startsWith(lang.toLowerCase()) ? own : { en: 'en-US', ar: 'ar-SA', zh: 'zh-CN', pt: 'pt-BR' }[lang] ?? lang;
+}
+
+/** How something is said, and what happens at the first sound and at every word (not every voice tells its words). */
+export interface Voicing { voice?: 'female' | 'male'; rate?: number; onStart?: () => void; onWord?: (char: number) => void }
+
 /** The device's own voice: it starts at once. */
 export class Mouth {
   private done: (() => void) | null = null;
@@ -60,15 +69,20 @@ export class Mouth {
   static get supported(): boolean { return typeof window !== 'undefined' && 'speechSynthesis' in window; }
 
   /** Says it and returns when it has been said or stopped; false when there is no voice for the language. */
-  async say(text: string, lang: string): Promise<boolean> {
+  async say(text: string, lang: string, how: Voicing = {}): Promise<boolean> {
     const words = text.replace(/[*_#`]/g, '').trim();
     if (!words) return true;
     if (!Mouth.supported) return false;
-    const voice = await pickVoice(lang);
+    const voice = await pickVoice(lang, how.voice);
     if (voice === false) return false;
     return new Promise((resolve) => {
       const u = new SpeechSynthesisUtterance(words);
       if (voice) { u.voice = voice; u.lang = voice.lang; } else if (lang) u.lang = lang;
+      if (how.rate) u.rate = how.rate;
+      // No voice of the right kind: at least a lower or a higher one.
+      if (how.voice && kindOf(voice?.name ?? '') !== how.voice) u.pitch = how.voice === 'male' ? 0.75 : 1.15;
+      if (how.onStart) u.onstart = how.onStart;
+      if (how.onWord) u.onboundary = (e) => { if (e.name !== 'sentence') how.onWord!(e.charIndex); };
       // An engine that never answers must not hold up the talk.
       const late = setTimeout(() => { speechSynthesis.cancel(); end(); }, 6_000 + words.length * 200);
       const end = () => { clearTimeout(late); this.done = null; resolve(true); };
@@ -85,8 +99,12 @@ export class Mouth {
   }
 }
 
+const WOMEN = /female|samantha|victoria|karen|moira|tessa|fiona|allison|ava|susan|zira|hazel|heera|aria|jenny|michelle|sonia|libby|natasha|clara|emma|google us english|am[eé]lie|audrey|hortense|denise|helena|laura|elvira|m[oó]nica|paulina|anna|katja|hedda|alice|elsa|luciana|joana|francisca|milena|irina|svetlana|kyoko|nanami|yuna|tingting|ting-ting|xiaoxiao|zuri|ezinne|salma|hoda|laila|zariyah|swara|lekha/i;
+const MEN = /\bmale|daniel|alex\b|fred|david|mark\b|george|james|ryan|guy\b|davis|christopher|william|thomas|paul\b|henri|claude|jorge|diego|pablo|[aá]lvaro|stefan|conrad|luca|cosimo|felipe|yuri|pavel|dmitry|maged|naayf|hamed|shakir|abeo|chilemba|rafiki|madhur|keita|yunxi/i;
+const kindOf = (name: string): 'female' | 'male' | null => (WOMEN.test(name) ? 'female' : MEN.test(name) ? 'male' : null);
+
 /** null: let the browser choose. false: it has voices, but none for this language. */
-async function pickVoice(lang: string): Promise<SpeechSynthesisVoice | null | false> {
+async function pickVoice(lang: string, kind?: 'female' | 'male'): Promise<SpeechSynthesisVoice | null | false> {
   let voices = speechSynthesis.getVoices();
   if (!voices.length) {
     // Chrome loads them on first use.
@@ -98,6 +116,11 @@ async function pickVoice(lang: string): Promise<SpeechSynthesisVoice | null | fa
   const want = (lang || own).split('-')[0]!.toLowerCase();
   const same = voices.filter((v) => v.lang.toLowerCase().split(/[-_]/)[0] === want);
   if (!same.length) return false;
+  if (kind) {
+    const of = same.filter((v) => kindOf(v.name) === kind);
+    const best = of.find((v) => /natural|neural|enhanced|premium/i.test(v.name)) ?? of.find((v) => v.lang.replace('_', '-') === own) ?? of[0];
+    if (best) return best;
+  }
   return same.find((v) => v.lang.replace('_', '-') === own) ?? same.find((v) => v.default) ?? same[0]!;
 }
 
