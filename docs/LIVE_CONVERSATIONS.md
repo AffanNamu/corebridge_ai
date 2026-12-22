@@ -4,9 +4,9 @@ A person practises an interview, a pitch, a defence or any other conversation **
 video-call screen who listens, reacts and asks further. Afterwards they see which answers were strong, which were not, and
 can have the difficult questions again.
 
-**Status.** The server, the website and the app are built and tested with stand-ins for the language model, the microphone
-and the voice. Not done yet: the database change and the deploy, a measured live run with the real model, and a test on real
-phones (section 9). Until then no phase counts as finished.
+**Status.** Built, and the server is live since 2026-12-22. The app and the website are tested with stand-ins for the language
+model, the microphone and the voice; the real instructions are tested with the real hosted model (sections 7 and 8). Not done
+yet: a whole conversation by a signed-in person on a real phone (section 9). Until then no phase counts as finished.
 
 ## 1. What was there before (audit)
 
@@ -103,14 +103,17 @@ Measured by the app and the website for each answer, from the last word heard to
 |---|---|---|
 | Noticing that the answer is over | 1.5 s (3 s in mid-sentence) | set |
 | Everything on the device and the way there and back | 0.03–0.07 s | measured in a browser with a model that answers at once |
-| The language model's first sentence | **not measured yet** | needs a live run; the server stores `first_ms` and `total_ms` with each turn |
+| The language model's whole answer (30 words) | 1.3–1.6 s | measured on 2026-12-22 with three real answers from the hosted model, not in pieces; the first sentence comes sooner |
+| Sign-in, limits and the database for each answer | **not measured yet** | the server stores `first_ms` and `total_ms` with each turn |
+
+So the character should start about 3 s after the last word. The feedback after a short talk took 7 s.
 
 The first sentence is spoken as soon as it is complete, while the rest is still being written.
 
 ## 8. Cost
 
-Voice, listening, picture and lips run on the device and cost ARO nothing. The language model does cost money. **Calculated,
-not yet measured,** for 15 minutes with 20 answers at the hosted model's list price ($0.95 and $4 for a million tokens):
+Voice, listening, picture and lips run on the device and cost ARO nothing. The language model does cost money. **Measured**
+at the start of a talk: $0.0005 to $0.0009 for an answer, $0.0028 for a feedback on three answers. **Calculated** for 15 minutes with 20 answers at the hosted model's list price ($0.95 and $4 for a million tokens):
 about 56,000 tokens in and 2,500 out, or **about 6 cents**, including the feedback. The questions go in again with each
 answer, so a session twice as long costs more than twice as much, up to the limit of 40 turns.
 
@@ -121,7 +124,7 @@ limit; 260 tokens for an answer; 200 kept sessions for each person; the call pau
 
 | Phase | State |
 |---|---|
-| 1 A real voice conversation with an avatar | Built and tested with stand-ins. Open: deploy, live run, real phones |
+| 1 A real voice conversation with an avatar | Built and deployed. Open: a whole conversation on real phones |
 | 2 From a chat, notes or documents | The same |
 | 3 All scenarios, levels, manners, evaluation | The same |
 | 4 Projects and memory | Sessions remember the earlier ones and can belong to a project. Open: choosing the project on the screen, and the chat recalling past practice |

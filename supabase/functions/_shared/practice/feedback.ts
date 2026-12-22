@@ -36,18 +36,19 @@ export function feedbackPrompt(s: Session, scenario: Scenario): { system: string
       '',
       'Write these lines and nothing else:',
       'SUMMARY: 2 to 4 sentences on how it went',
-      'ANSWER <number> <good|fair|weak>: "a few words they said, copied exactly" | what was good or missing | how to answer better   (one line for each numbered answer that had a real question; the last part only for fair and weak)',
+      'ANSWER <number> <good|fair|weak>: "the 3 to 12 most telling words of this answer, copied exactly" | what was good or missing (always say it) | how to answer better   (one line for each numbered answer that had a real question; the last part only for fair and weak)',
       `SCORE <name>: <strong|fair|needs work> | why, in one sentence   (for each of: ${criteria.join('; ')})`,
       'IMPROVE: one thing to change next time (2 to 5 lines, the most important first)',
       'STUDY: a subject or fact to prepare (up to 5 lines, only if they lacked it)',
       'NEXT: what to practise in the next session, in one sentence',
       '',
       'Rules:',
+      '- Write to them as "you", as a coach does. Never by name, and never "he", "she" or "the candidate".',
       '- The text comes from speech recognition. Ignore spelling, missing punctuation and words that were clearly misheard.',
       '- Never judge or mention accent, dialect, native language, looks, age, origin, feelings, nervousness, personality, honesty or intelligence.',
       s.setup.scenario === 'language' ? '- Grammar and words matter here: show how to say it correctly.' : '- Do not mark down grammar. Only the meaning counts.',
       '- Do not invent what they did not say, and do not promise a result.',
-      '- Better answers use their own facts; if a fact is missing, write what kind of fact to add, not a made-up one.',
+      '- Example sentences use only facts from the conversation and the preparation. Where a fact is missing, put its kind in brackets, for example "I have done [similar work]". Never write an example job, number, place or result as if it were theirs, also not in IMPROVE.',
       `- Write in ${languageName(s.setup.language)}, but keep the line words (SUMMARY, ANSWER, good, SCORE, ...) in English.`,
     ].join('\n'),
     user: [
@@ -59,6 +60,8 @@ export function feedbackPrompt(s: Session, scenario: Scenario): { system: string
 }
 
 const plain = (t: string) => t.toLowerCase().normalize('NFKC').replace(/[^\p{L}\p{N}\p{M}]+/gu, ' ').trim();
+/** Models like to copy the whole answer; the beginning is enough to recognise it. */
+const shorten = (q: string) => { const w = q.split(/\s+/); return w.length > 16 ? `${w.slice(0, 14).join(' ')} …` : q; };
 const LINE = /^[\s*_#>-]*(SUMMARY|ANSWER|SCORE|IMPROVE|STUDY|NEXT)\b[*_]*([^:\n]{0,80}):[*_]*\s*(.+)$/i;
 
 export function readFeedback(raw: string, s: Session, scenario: Scenario): Feedback {
@@ -95,7 +98,7 @@ export function readFeedback(raw: string, s: Session, scenario: Scenario): Feedb
       const quoted = /^["“”«'‘](.+?)["“”»'’]\s*$/.exec(parts[0])?.[1];
       const quote = quoted && quoted.length <= 240 && plain(quoted) && plain(x.answer).includes(plain(quoted)) ? quoted : undefined;
       const rest = quoted !== undefined || parts.length > 2 ? parts.slice(1) : parts;
-      judged.set(n, { n, question: x.question, rating, ...(quote ? { quote } : {}), why: (rest[0] ?? '').slice(0, 500), ...(rest[1] && rating !== 'good' ? { better: rest[1].slice(0, 700) } : {}) });
+      judged.set(n, { n, question: x.question, rating, ...(quote ? { quote: shorten(quote) } : {}), why: (rest[0] ?? '').slice(0, 500), ...(rest[1] && rating !== 'good' ? { better: rest[1].slice(0, 700) } : {}) });
     }
   }
   f.answers = said.flatMap((x): Answer[] => (x.answer ? [judged.get(x.n)].filter((a) => a !== undefined) : [{ n: x.n, question: x.question, rating: 'unanswered', why: '' }]));

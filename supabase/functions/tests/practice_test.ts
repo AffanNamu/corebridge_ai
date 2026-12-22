@@ -4,7 +4,7 @@
 import { assert, assertEquals, assertFalse, assertStringIncludes } from 'jsr:@std/assert@1';
 import { handleRequest } from '../aro-practice/handler.ts';
 import { readSseData } from '../_shared/http.ts';
-import { exchanges, hardQuestions, readFeedback } from '../_shared/practice/feedback.ts';
+import { exchanges, feedbackPrompt, hardQuestions, readFeedback } from '../_shared/practice/feedback.ts';
 import { END, heardOf, partnerPrompt, SpokenStream } from '../_shared/practice/partner.ts';
 import { materialOf, preparePrompt, readPreparation } from '../_shared/practice/prepare.ts';
 import { PARTNERS, SCENARIOS, scenarioOf } from '../_shared/practice/scenarios.ts';
@@ -311,3 +311,36 @@ Deno.test({ name: 'the practice tables are closed to the apps, and an account th
   await me.turn({ id: s.id, kind: 'start' });
   assert((await db.rpc<string[]>('aro_account_tables', {})).includes('aro_practice_sessions'));
 } });
+
+Deno.test('feedback speaks to the user, asks for short quotes and never lends them facts', () => {
+  const s = { setup: setupOf({ scenario: 'job_interview' }), brief: briefOf({}), turns: [], seconds: 0, status: 'active' } as unknown as Session;
+  const { system } = feedbackPrompt(s, scenarioOf('job_interview')!);
+  for (const rule of ['Write to them as "you"', '3 to 12 most telling words', 'only facts from the conversation']) assert(system.includes(rule), rule);
+});
+
+Deno.test('feedback as the hosted model really wrote it (December 2026)', () => {
+  const turn = (role: 'user' | 'partner', text: string, n: number) => ({ role, text, n, data: {}, turn_id: String(n) }) as unknown as Turn;
+  const s = { setup: setupOf({ scenario: 'job_interview' }), brief: briefOf({}), seconds: 90, status: 'active', turns: [
+    turn('partner', 'What exactly was your part in the levelling?', 1),
+    turn('user', 'I lead a team of six we set the levels every morning before the machine come and I check them again in the evening so the contractor finish two weeks early', 2),
+    turn('partner', 'Have you worked on a bridge before?', 3), turn('user', 'no not really', 4),
+  ] } as unknown as Session;
+  const f = readFeedback(`SUMMARY: You came across as experienced and direct, with a strong concrete win in Answer 1.
+
+ANSWER 1 good: "I lead a team of six we set the levels every morning before the machine come and I check them again in the evening so the contractor finish two weeks early"
+
+ANSWER 2 weak: "no not really" | shuts down the topic completely, missing a chance to show transferable skills | pivot to related experience, e.g. "I haven't worked on a bridge, but I have done [relevant similar work]"
+
+SCORE clear: strong | you stated facts directly without filler
+SCORE handles follow-up questions: needs work | Q2 shows no strategy for gaps
+
+IMPROVE: When you lack direct experience, always pivot.
+
+NEXT: Practise answering "Have you done X?" with one real skill.`, s, scenarioOf('job_interview')!);
+  assertEquals(f.answers.map((a) => [a.rating, a.quote, a.why.slice(0, 10), !!a.better]), [
+    ['good', 'I lead a team of six we set the levels every morning before the …', '', false], ['weak', 'no not really', 'shuts down', true],
+  ]);
+  assertEquals(f.scores.map((x) => x.level), ['strong', 'needs work']);
+  assertEquals([f.improve.length, f.next.startsWith('Practise answering "Have')], [1, true]);
+  assertEquals(hardQuestions(f), ['Have you worked on a bridge before?']);
+});
