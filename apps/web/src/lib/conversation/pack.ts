@@ -86,6 +86,13 @@ export function pointsAt(pack: AvatarPack, pose: Pose, out = new Float32Array(pa
 }
 
 export interface Pass { layer: number; alpha: number }
+/** How light it is inside the mouth: between lips that nearly touch no teeth are seen, only a dark line. */
+export function lightIn(pack: AvatarPack, pose: Pose): number {
+  const seen = mouths(pack, pose), gap = pack.layers.reduce((n, l) => n + (seen.get(l.name) ?? 0) * (l.open ?? 0), 0);
+  const t = Math.min(1, Math.max(0, (gap - 1) / 13));
+  return 0.42 + 0.58 * t * t * (3 - 2 * t);
+}
+
 /** Which pieces are drawn, and how strongly: first the insides of the mouth, then (after the skin) the pieces over it. */
 export function passes(pack: AvatarPack, pose: Pose): { holes: Pass[]; over: Pass[] } {
   const holes: Pass[] = [], over: Pass[] = [];

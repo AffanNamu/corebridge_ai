@@ -138,6 +138,17 @@ class AvatarPack {
     return out;
   }
 
+  /// How light it is inside the mouth: between lips that nearly touch no teeth are seen, only a dark line.
+  double lightIn(AvatarPose pose) {
+    final seen = mouths(pose);
+    var gap = 0.0;
+    for (final l in layers) {
+      gap += (seen[l.name] ?? 0) * (l.open ?? 0);
+    }
+    final t = ((gap - 1) / 13).clamp(0.0, 1.0);
+    return 0.42 + 0.58 * t * t * (3 - 2 * t);
+  }
+
   /// Which pieces are drawn, and how strongly: first the insides of the mouth, then (after the skin) the pieces over it.
   ({List<(AvatarLayer, double)> holes, List<(AvatarLayer, double)> over}) passes(AvatarPose pose) {
     final holes = <(AvatarLayer, double)>[], over = <(AvatarLayer, double)>[], all = <(AvatarLayer, double)>[], seen = mouths(pose);

@@ -1,4 +1,4 @@
-import { type AvatarPack, frame, passes, pointsAt, type Pose } from './pack.ts';
+import { type AvatarPack, frame, lightIn, passes, pointsAt, type Pose } from './pack.ts';
 
 /** What shows a speaking person. A 3D figure can replace the portrait without changing the conversation. */
 export interface AvatarRenderer {
@@ -8,7 +8,7 @@ export interface AvatarRenderer {
 
 const VERTEX = `attribute vec2 p; attribute vec2 t; attribute float a; uniform vec2 scale; uniform vec2 shift; uniform vec2 pic; varying vec2 uv; varying float seen;
 void main() { uv = t / pic; seen = a; gl_Position = vec4(p * scale + shift, 0.0, 1.0); }`;
-const FRAGMENT = `precision mediump float; varying vec2 uv; varying float seen; uniform sampler2D img; uniform float alpha; void main() { gl_FragColor = vec4(texture2D(img, uv).rgb, seen * alpha); }`;
+const FRAGMENT = `precision mediump float; varying vec2 uv; varying float seen; uniform sampler2D img; uniform float alpha; uniform float light; void main() { gl_FragColor = vec4(texture2D(img, uv).rgb * mix(vec3(1.0, 0.72, 0.66) * light, vec3(1.0), smoothstep(0.42, 1.0, light)), seen * alpha); }`;
 
 /** One piece of the drawing: which points, where they are in the picture file, how strongly they cover. */
 interface Part { v: number[] | null; at: Float32Array; p: WebGLBuffer; t: WebGLBuffer; a: WebGLBuffer; i: WebGLBuffer; count: number }
@@ -17,7 +17,7 @@ export class PortraitRenderer implements AvatarRenderer {
   private gl: WebGLRenderingContext;
   private points: Float32Array;
   private program: WebGLProgram;
-  private where: { p: number; t: number; a: number; scale: WebGLUniformLocation | null; shift: WebGLUniformLocation | null; alpha: WebGLUniformLocation | null };
+  private where: { p: number; t: number; a: number; scale: WebGLUniformLocation | null; shift: WebGLUniformLocation | null; alpha: WebGLUniformLocation | null; light: WebGLUniformLocation | null };
   private skin: Part;
   private over: Part[];
   private holes: (Part | null)[];
@@ -38,7 +38,7 @@ export class PortraitRenderer implements AvatarRenderer {
     gl.linkProgram(program);
     gl.useProgram(program);
     const u = (name: string) => gl.getUniformLocation(program, name);
-    this.where = { p: gl.getAttribLocation(program, 'p'), t: gl.getAttribLocation(program, 't'), a: gl.getAttribLocation(program, 'a'), scale: u('scale'), shift: u('shift'), alpha: u('alpha') };
+    this.where = { p: gl.getAttribLocation(program, 'p'), t: gl.getAttribLocation(program, 't'), a: gl.getAttribLocation(program, 'a'), scale: u('scale'), shift: u('shift'), alpha: u('alpha'), light: u('light') };
     for (const k of ['p', 't', 'a'] as const) gl.enableVertexAttribArray(this.where[k]);
 
     const buffer = (data: Float32Array | Uint16Array, target: number, use: number) => {
@@ -90,7 +90,9 @@ export class PortraitRenderer implements AvatarRenderer {
     gl.uniform2f(this.where.shift, -1 - (2 * x) / w, 1 + (2 * y) / h);
     pointsAt(pack, pose, this.points);
     const { holes, over } = passes(pack, pose);
+    gl.uniform1f(this.where.light, lightIn(pack, pose));
     for (const { layer, alpha } of holes) this.show(this.holes[layer]!, alpha);
+    gl.uniform1f(this.where.light, 1);
     this.show(this.skin, 1);
     for (const { layer, alpha } of over) this.show(this.over[layer]!, alpha);
   }

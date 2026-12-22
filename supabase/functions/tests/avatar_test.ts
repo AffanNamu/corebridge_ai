@@ -1,7 +1,7 @@
 // The avatars of Live Conversations: every pack is whole, the mouth follows the words in many languages, and the figure is
 // never still. The website's code is tested here (it has no tests of its own); the app tests the same words from shapes.json.
 import { assert, assertEquals } from 'jsr:@std/assert@1';
-import { frame, mouths, passes, type Pose, pointsAt, whole } from '../../../apps/web/src/lib/conversation/pack.ts';
+import { frame, lightIn, mouths, passes, type Pose, pointsAt, whole } from '../../../apps/web/src/lib/conversation/pack.ts';
 import { AvatarLife } from '../../../apps/web/src/lib/conversation/life.ts';
 import { MouthCurve } from '../../../apps/web/src/lib/conversation/mouth.ts';
 import { KINDS } from '../../../apps/web/src/lib/conversation/mouth-data.ts';
@@ -103,6 +103,8 @@ Deno.test('the pieces over the face: the resting mouth keeps its share, and half
   // Between the pictures of the grid four are seen, together exactly as much as the mouth speaks; beyond it the last ones.
   const four = mouths(p, { talk: 1, jaw: (jaw[3]! + jaw[4]!) / 2, shape: (shape[0]! + shape[1]!) / 2 });
   assertEquals([...four.values()], [0.25, 0.25, 0.25, 0.25]);
+  // Teeth are seen in an open mouth, not in the line between lips that nearly touch.
+  assertEquals([lightIn(p, { talk: 1, jaw: jaw[5], shape: 0 }), lightIn(p, { talk: 1, jaw: jaw[1], shape: 0 })], [1, 0.42]);
   assertEquals([...mouths(p, { talk: 1, jaw: 99, shape: -99 })], [[`m${jaw.length - 1}0`, 1]]);
   assertEquals(passes(p, { shut: 0.3 }).over.length, 0);
   assertEquals(passes(p, { shut: 1 }).over[0]!.alpha, 1);

@@ -54,7 +54,7 @@ export class MouthCurve {
     const [sounds, a, aPlus, b, bPlus, c, cPlus, last, lastPlus] = tables() as [Float32Array, Float32Array, Float32Array, Float32Array, Float32Array, Float32Array, Float32Array, Float32Array, Float32Array];
 
     // Which sounds a picture belongs to, and how loud they are.
-    let x = new Float32Array(n * NARROW);
+    let x: Float32Array = new Float32Array(n * NARROW);
     const silent = new Float32Array(n).fill(1);
     let at = BEFORE;
     for (const s of beats) {

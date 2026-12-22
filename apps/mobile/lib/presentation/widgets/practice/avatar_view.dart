@@ -27,7 +27,7 @@ class PortraitFigure implements AvatarFigure {
 
   void _draw(Canvas canvas, Float32List at, Float32List texture, Uint16List triangles, [Int32List? colors]) {
     final vertices = ui.Vertices.raw(ui.VertexMode.triangles, at, textureCoordinates: texture, indices: triangles, colors: colors);
-    // A colour only makes the picture see-through.
+    // A colour makes the picture see-through or darker.
     canvas.drawVertices(vertices, colors == null ? BlendMode.srcOver : BlendMode.modulate, _paint);
     vertices.dispose();
   }
@@ -50,9 +50,10 @@ class PortraitFigure implements AvatarFigure {
       ..clipRect(Offset.zero & size)
       ..scale(size.width / f.width, size.height / f.height)
       ..translate(-f.left, -f.top);
+    final light = pack.lightIn(pose);
     for (final (l, alpha) in passes.holes) {
       final at = _at(pack.holePoints);
-      _draw(canvas, at, l.hole!, pack.holeTriangles, Int32List(at.length ~/ 2)..fillRange(0, at.length ~/ 2, _see(alpha * 255)));
+      _draw(canvas, at, l.hole!, pack.holeTriangles, Int32List(at.length ~/ 2)..fillRange(0, at.length ~/ 2, _see(alpha * 255, light)));
     }
     _draw(canvas, _points, pack.rest, pack.triangles);
     for (final (l, alpha) in passes.over) {
@@ -65,8 +66,12 @@ class PortraitFigure implements AvatarFigure {
     canvas.restore();
   }
 
-  /// White that covers this much (0–255).
-  static int _see(double cover) => (cover.round() << 24 | 0xFFFFFF).toSigned(32);
+  /// White that covers this much (0–255); with less [light] the picture gets darker and warmer, like a gap between lips.
+  static int _see(double cover, [double light = 1]) {
+    final t = ((light - 0.42) / 0.58).clamp(0.0, 1.0), full = t * t * (3 - 2 * t);
+    int part(double warm) => ((warm * light * (1 - full) + full) * 255).round();
+    return (cover.round() << 24 | part(1) << 16 | part(0.72) << 8 | part(0.66)).toSigned(32);
+  }
 
   @override
   void dispose() => pack.dispose();
