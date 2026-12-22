@@ -1,0 +1,120 @@
+// Design visualization (docs/DESIGN_VISUALIZATION.md): the checks of an explanation, its layout, the checked lessons, and films
+// that are made from the recorded results of the real chip tools.
+
+import { assert, assertEquals, assertStringIncludes } from 'jsr:@std/assert@1';
+import { corrected, failed } from '../_shared/electronics/corrections.ts';
+import { type EdaResult, type LogicDesign, readBlock, readPlan } from '../_shared/electronics/design.ts';
+import { filmOfDesign } from '../_shared/explain/from_design.ts';
+import { LESSONS } from '../_shared/explain/library.ts';
+import { filmPage, filmVideo } from '../_shared/explain/page.ts';
+import { PLAYER } from '../_shared/explain/player_text.ts';
+import { compile, type Film, type FilmSpec, LENGTH, problems, sceneMarks } from '../_shared/explain/scene.ts';
+import { CHIP_BRIEF, CHIP_TURNS, type Kept, PLAN } from './electronics_world.ts';
+
+const RECORDED = JSON.parse(Deno.readTextFileSync(new URL('./fixtures/electronics.json', import.meta.url))) as { chip: Kept[]; filter: Kept[] };
+const result = (k: Kept) => JSON.parse(k['aro-result.json']) as EdaResult;
+const cpu = LESSONS.find((l) => l.id === 'cpu8')!.film;
+
+/** Every wire starts and ends on its own part's side, runs straight, and goes through no other part. */
+function tidy(f: Film) {
+  const parts = f.parts.filter((p) => !p.plate);
+  for (const [i, a] of parts.entries()) for (const b of parts.slice(i + 1)) assert(a.x + a.w <= b.x || b.x + b.w <= a.x || a.y + a.d <= b.y || b.y + b.d <= a.y, `${a.id} and ${b.id} overlap`);
+  for (const l of f.links) {
+    const on = (id: string, [x, y]: [number, number]) => { const p = parts.find((q) => q.id === id)!; const e = 0.01; return x >= p.x - e && x <= p.x + p.w + e && y >= p.y - e && y <= p.y + p.d + e && (Math.abs(x - p.x) < e || Math.abs(x - p.x - p.w) < e || Math.abs(y - p.y) < e || Math.abs(y - p.y - p.d) < e); };
+    assert(on(l.from, l.path[0]) && on(l.to, l.path.at(-1)!), `${l.id} doesn't touch its parts`);
+    for (let i = 1; i < l.path.length; i++) {
+      const [a, b] = [l.path[i - 1], l.path[i]];
+      assert(a[0] === b[0] || a[1] === b[1], `${l.id} runs askew`);
+      for (const p of parts) assert(!(Math.max(a[0], b[0]) > p.x + 0.01 && Math.min(a[0], b[0]) < p.x + p.w - 0.01 && Math.max(a[1], b[1]) > p.y + 0.01 && Math.min(a[1], b[1]) < p.y + p.d - 0.01), `${l.id} runs through ${p.id}`);
+    }
+  }
+}
+
+Deno.test('the player in the functions is the checked-in one', () => {
+  assertEquals(PLAYER, Deno.readTextFileSync(new URL('../_shared/explain/player.js', import.meta.url)), 'run scripts/build_explain_player.ts');
+});
+
+Deno.test('every checked lesson can be drawn, in about fifteen seconds, and claims to be no more than a concept', () => {
+  for (const l of LESSONS) {
+    assertEquals(problems(l.film), [], l.id);
+    const f = compile(l.film), seconds = f.scenes.reduce((n, s) => n + s.seconds, 0);
+    tidy(f);
+    assertEquals([f.links.length, new Set(f.scenes.map((s) => s.basis))], [l.film.links.length, new Set(['concept'])], l.id);
+    assert(seconds >= LENGTH.least - 0.5 && seconds <= LENGTH.most + 0.5, `${l.id}: ${seconds} s`);
+  }
+  // The sum in the processor film.
+  const all = JSON.stringify(cpu.scenes);
+  assert(23 + 42 === 65 && all.includes('"23 + 42"') && all.includes('R1 = 65') && all.includes('Z=0 C=0'));
+});
+
+Deno.test('a layout without given places: sources left, nothing on top of anything, circles allowed', () => {
+  const ids = ['usb', 'buck', 'mcu', 'sensor', 'radio', 'flash', 'led'];
+  const spec: FilmSpec = {
+    title: 'Sensor board', parts: ids.map((id) => ({ id, label: id })),
+    links: [['usb', 'buck'], ['buck', 'mcu'], ['buck', 'sensor'], ['sensor', 'mcu'], ['mcu', 'radio'], ['mcu', 'flash'], ['flash', 'mcu'], ['mcu', 'led']].map(([from, to], i) => ({ id: `l${i}`, from, to })),
+    scenes: [{ title: 'Power', say: 'Power comes in.', show: ['usb', 'buck'] }, { title: 'Brain', say: 'The chip reads the sensor.', show: ['mcu', 'sensor'] }, { title: 'Out', say: 'It sends the value.', show: ['radio', 'flash', 'led'] }],
+  };
+  assertEquals(problems(spec), []);
+  const f = compile(spec), x = (id: string) => f.parts.find((p) => p.id === id)!.x;
+  tidy(f);
+  assertEquals(f.links.length, 8);
+  assert(x('usb') < x('buck') && x('buck') < x('mcu') && x('mcu') < x('radio'));
+});
+
+Deno.test('an explanation that can\'t be drawn, says too much or claims a measurement is refused', () => {
+  const bad = structuredClone(cpu);
+  bad.scenes[0].say = 'word '.repeat(30);
+  bad.scenes[1].flows = [{ step: 1, link: 'nowhere' }];
+  bad.scenes[2].basis = 'verified';
+  bad.scenes[3].set = [{ step: 9, part: 'ghost', text: 'x' }];
+  bad.parts[0].label = 'A label that is far too long for any box';
+  const said = problems(bad).join('\n');
+  for (const x of ['more than 22 words', '"nowhere", which does not exist', 'only ARO\'s tools can add measured results', '"ghost", which does not exist', 'steps are whole numbers', 'longer than 22 characters']) assertStringIncludes(said, x);
+});
+
+Deno.test('a film of a tested chip shows its own blocks, wires and simulated numbers, and the mistakes with their evidence', () => {
+  const plan = (readPlan(PLAN, CHIP_BRIEF) as { plan: NonNullable<Parameters<typeof failed>[4]> }).plan;
+  const block = (turn: number, n: number) => (readBlock(CHIP_TURNS[turn][1], plan, plan.blocks[n]) as { design: LogicDesign }).design;
+  const r = result(RECORDED.chip[3]), was = corrected([failed(1, 1, block(1, 0), result(RECORDED.chip[0]), plan, [])], 'mac_pe', block(2, 0), result(RECORDED.chip[1]), [], {});
+  const spec = filmOfDesign(plan.title, r, true, '24 of 24 checks passed', was)!;
+  assertEquals(problems(spec, true), []);
+  const f = compile(spec);
+  tidy(f);
+  assertEquals([spec.parts.length, spec.links.length, f.scenes.map((s) => s.basis)], [16, 24, ['design', 'verified', 'verified', 'verified', 'verified']]);
+  // Each number on the screen was in the recorded run.
+  const recorded = new Set(r.structure!.run!.cycles.flatMap((c) => Object.values(c.values).flatMap((v) => Object.values(v))));
+  const shown = [...f.scenes[1].flows!.map((x) => x.value!), ...f.scenes[1].set!.map((x) => x.text)];
+  assert(shown.length > 10 && shown.every((v) => recorded.has(v)), shown.join(' '));
+  const words = JSON.stringify(f.scenes);
+  for (const x of ['4 of 7 failed', '7 of 7 passed', '24 of 24', '110.4 MHz', 'It was not built or measured.']) assertStringIncludes(words, x);
+  // Not finished: it says so, and no green mark on the total.
+  const open = filmOfDesign(plan.title, r, false, '20 of 24 checks passed')!.scenes.at(-1)!;
+  assertEquals([open.title, open.result![0].ok], ['Not finished yet', false]);
+  // A circuit has curves and no blocks.
+  const circuit = filmOfDesign('Filter', result(RECORDED.filter[1]), true, '2 of 2 requirements met')!;
+  assertEquals([problems(circuit, true), circuit.scenes.map((s) => !!s.plot)], [[], [true, true, false]]);
+  assertEquals(compile(circuit).parts, []);
+});
+
+Deno.test('a page can\'t be broken out of, asks for nothing from the network, and the video has the length of its scenes', () => {
+  const evil = structuredClone(cpu);
+  evil.title = '</script><img src=x>';
+  const f = compile(evil), page = filmPage(f);
+  assertEquals([page.includes('</script><img'), page.match(/<script/g)!.length], [false, 2]);
+  assertStringIncludes(page, "default-src 'none'");
+  assert(!/https?:\/\//.test(page), 'no address');
+  assertStringIncludes(filmVideo(f, { width: 1920, height: 1080 }), `data-duration="${f.scenes.reduce((n, s) => n + s.seconds, 0).toFixed(3)}"`);
+  assertStringIncludes(filmVideo(f, { width: 1080, height: 1920 }, 1), `data-duration="${f.scenes[1].seconds.toFixed(3)}"`);
+});
+
+Deno.test('a changed scene is rendered again, with the one after it that starts from its last picture; the others stay', async () => {
+  const before = await sceneMarks(compile(cpu)), next = structuredClone(cpu);
+  next.scenes = next.scenes.map((s, i) => ({ ...s, seconds: compile(cpu).scenes[i].seconds }));
+  const same = await sceneMarks(compile(next));
+  assertEquals(same, before);
+  const turned = (x: unknown): unknown => (Array.isArray(x) ? x.map(turned) : x && typeof x === 'object' ? Object.fromEntries(Object.entries(x).reverse().map(([k, v]) => [k, turned(v)])) : x);
+  assertEquals(await sceneMarks(turned(compile(cpu)) as Film), before, 'the order of the fields does not matter');
+  next.scenes[2].say = 'The ALU adds the two numbers.';
+  const after = await sceneMarks(compile(next));
+  assertEquals(after.map((x, i) => x === before[i]), [true, true, false, false, true]);
+});
