@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 
 import 'avatar_pack.dart';
+import 'mouth.dart';
 import 'speech.dart';
 
 enum Doing { idle, listening, thinking, speaking }
@@ -18,6 +19,9 @@ final _graveWords = RegExp(r'\b(unfortunately|sorry|however|concern|concerned|pr
 
 /// Moves a value towards its goal, quickly or slowly, whatever the number of pictures a second.
 double _towards(double from, double to, double ms, double slow) => from + (to - from) * (1 - math.exp(-ms / slow));
+
+/// The mouth goes after its goal so softly that a corrected place in the sentence is never seen; it looks as much ahead.
+const _late = 18.0;
 double _bell(double x) => x <= 0 || x >= 1 ? 0 : math.pow(math.sin(math.pi * x), 2).toDouble();
 double _one(double x) => x.clamp(-1, 1).toDouble();
 final _question = RegExp(r'[?？؟]\s*$'), _next = RegExp(r'[^\s.,;:!?]+');
@@ -34,7 +38,8 @@ class AvatarLife {
   SpeechTrack? _track;
   double? _speed;
   double _last = 0;
-  final _mouth = {for (final m in avatarMouths) m: 0.0};
+  MouthPlace _mouth = closedMouth;
+  double _talk = 0;
   double _smile, _brow = 0, _frown = 0, _energy = 0, _tilt = 0, _lean = 0, _roll = 0;
   int _warm = 0;
   double _eyeX = 0, _eyeY = 0, _asideX = 0, _asideY = 0;
@@ -96,10 +101,9 @@ class AvatarLife {
     final talking = doing == Doing.speaking, thinking = doing == Doing.thinking, listening = doing == Doing.listening;
 
     // The mouth.
-    final want = track?.mouths(now) ?? const {};
-    for (final m in avatarMouths) {
-      _mouth[m] = _towards(_mouth[m]!, want[m] ?? 0, ms, m == 'mm' || m == 'ff' ? 16 : 26);
-    }
+    final says = track != null && !track.still(now), want = says ? track.mouth(now + _late) : closedMouth, slow = says ? _late : 70.0;
+    _mouth = (jaw: _towards(_mouth.jaw, want.jaw, ms, slow), shape: _towards(_mouth.shape, want.shape, ms, slow), third: _towards(_mouth.third, want.third, ms, slow));
+    _talk = _towards(_talk, says ? 1 : 0, ms, says ? 35 : 90);
 
     // The face.
     final question = track != null && _question.hasMatch(track.text) && track.part(now) > 0.45;
@@ -149,7 +153,8 @@ class AvatarLife {
     _eyeY = _towards(_eyeY, _asideY - _headY * 0.3, ms, 26);
     final down = _one(_headY + nod * (calm ? 0.3 : 0.75) + beat * 0.28 * move), side = _one(_headX);
     return {
-      ..._mouth, 'smile': _smile * (1 - _mouth['mm']! * 0.3 - _mouth['oo']! * 0.4), 'shut': shut, 'brow': _brow, 'frown': _frown,
+      'jaw': _mouth.jaw, 'shape': _mouth.shape, 'third': _mouth.third, 'talk': _talk,
+      'smile': _smile * (1 - _talk * (0.15 + 0.25 * (_mouth.shape / 1.75).clamp(0, 1))), 'shut': shut, 'brow': _brow, 'frown': _frown,
       'left': math.max(0, side), 'right': math.max(0, -side), 'down': math.max(0, down), 'up': math.max(0, -down),
       'gazeX': _eyeX, 'gazeY': _eyeY,
       'roll': _one((_roll + math.sin(t * 0.43 + 4) * 0.12) * move),

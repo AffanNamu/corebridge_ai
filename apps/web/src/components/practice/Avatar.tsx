@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { type AvatarRenderer, PortraitRenderer } from '@/lib/conversation/avatar';
 import type { AvatarLife } from '@/lib/conversation/life';
-import type { AvatarPack } from '@/lib/conversation/pack';
+import { whole } from '@/lib/conversation/pack';
 
 /** The sides melt into the room behind; on a narrow screen there are none. */
 const SOFT = { maskImage: 'linear-gradient(to right, transparent, #000 min(9%, calc(100cqw - 100%)), #000 calc(100% - min(9%, calc(100cqw - 100%))), transparent)' };
@@ -24,7 +24,7 @@ export function Avatar({ id, name, life, className = '' }: { id: string; name: s
       try {
         const picture = new Image();
         picture.src = `/avatars/${id}.jpg`;
-        const [pack] = await Promise.all([fetch(`/avatars/${id}.json`).then((r) => r.json() as Promise<AvatarPack>), picture.decode()]);
+        const [pack] = await Promise.all([fetch(`/avatars/${id}.json`).then((r) => r.json()).then(whole), picture.decode()]);
         if (gone) return;
         size();
         watch.observe(c);

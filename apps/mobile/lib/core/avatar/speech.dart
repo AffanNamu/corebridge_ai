@@ -1,22 +1,22 @@
 import 'dart:math' as math;
 
-/// The mouth of spoken words, from the letters. The phone's voice says which word it is at; between the words the speed is
+import 'mouth.dart';
+
+/// The sounds of spoken words, from the letters. The phone's voice says which word it is at; between the words the speed is
 /// estimated and corrected. English is spelled so differently from how it sounds that it has rules of its own; other
 /// languages are read letter by letter. The website does the same (apps/web/src/lib/conversation/speech.ts), and both are
 /// tested with the same sentences (scripts/avatars/shapes.json).
 
-/// Every sound: a mouth (avatar_pack.dart), how strongly it is made, and how long it lasts (1 is about 80 ms).
-const _sounds = <String, List<(String, double, double)>>{
+/// Every sound (mouthKinds in mouth_data.dart), and how long it lasts (1 is about 80 ms).
+const _sounds = <String, List<(String, double)>>{
   // Vowels: cat, day, bed, see, sit, my, hot, go, cup, you, now, boy, a(bout), bird
-  'a': [('aa', 0.85, 1.3)], 'A': [('eh', 0.85, 1), ('ee', 0.6, 0.8)], 'e': [('eh', 0.75, 1.2)], 'E': [('ee', 0.8, 1.6)], 'i': [('ih', 0.85, 1.1)], 'I': [('aa', 0.9, 1.1), ('ee', 0.55, 0.8)],
-  'o': [('oh', 0.8, 1.3)], 'O': [('oh', 0.9, 1), ('oo', 0.75, 0.8)], 'u': [('ih', 1, 1.1)], 'U': [('oo', 0.9, 1.6)], 'W': [('aa', 0.9, 1), ('oo', 0.75, 0.8)], 'Y': [('oh', 0.85, 1), ('ee', 0.55, 0.8)],
-  '@': [('ih', 0.55, 0.7)], 'R': [('oo', 0.45, 1.3)],
+  'a': [('æ', 1.3)], 'A': [('A', 1.8)], 'e': [('ɛ', 1.2)], 'E': [('i', 1.6)], 'i': [('ɪ', 1.1)], 'I': [('I', 1.9)], 'o': [('ɔ', 1.3)], 'O': [('O', 1.8)], 'u': [('ʌ', 1.1)], 'U': [('u', 1.6)], 'W': [('W', 1.8)], 'Y': [('Y', 1.8)], '@': [('ə', 0.7)], 'R': [('ɜ', 1.3)],
   // Consonants: lips together, lip at the teeth, s, sh, tongue at the teeth, th, back of the mouth, w, r
-  'M': [('mm', 1, 0.95)], 'F': [('ff', 1, 0.95)], 'S': [('ss', 0.75, 0.95)], 'H': [('oo', 0.6, 1)], 'T': [('ih', 0.45, 0.7)], 'D': [('ih', 0.65, 0.8)], 'K': [('ih', 0.5, 0.7)], 'w': [('oo', 0.9, 0.75)], 'r': [('oo', 0.45, 0.75)],
+  'M': [('m', 0.95)], 'F': [('f', 0.95)], 'S': [('s', 0.95)], 'H': [('ʃ', 1)], 'T': [('t', 0.7)], 'D': [('ð', 0.8)], 'K': [('k', 0.7)], 'w': [('w', 0.75)], 'r': [('ɹ', 0.75)],
   // Silences: after a comma, after a sentence
-  ',': [('rest', 1, 2.4)], '.': [('rest', 1, 4)],
+  ',': [(' ', 2.4)], '.': [(' ', 4)],
   // Any other writing (Chinese, Hindi, Amharic ...): the mouth opens and closes with the syllables.
-  '0': [('aa', 0.7, 2.4)], '1': [('ee', 0.6, 2.4)], '2': [('oh', 0.75, 2.4)], '3': [('ih', 0.8, 2.4)],
+  '0': [('t', 0.7), ('ɑ', 1.7)], '1': [('s', 0.7), ('i', 1.7)], '2': [('k', 0.7), ('O', 1.7)], '3': [('t', 0.7), ('ɛ', 1.7)],
 };
 
 // English: the first pattern that fits at a letter gives the sounds.
@@ -69,18 +69,18 @@ final _letter = RegExp(r'\p{L}|\p{N}', unicode: true);
 final _short = RegExp('[,;:，、،؛]'), _stop = RegExp('[.!?…。！？؟।]');
 final _english = RegExp(r'^en\b'), _plainWord = RegExp("[a-z]+(['’][a-z]+)?");
 
-/// [at] counts characters (as string positions); [mouth] is 'rest' in a pause.
-typedef Beat = ({int at, String mouth, double size, double long});
+/// [at] counts characters (as string positions); [size] is the loudness of a vowel (1 is usual), and a space is a pause.
+typedef Beat = ({int at, String sound, double size, double long});
 
-/// The mouths over a text.
+/// The sounds of a text.
 List<Beat> beatsOf(String text, [String lang = '']) {
   final beats = <Beat>[];
   var before = '';
   void add(int at, String sound, [double light = 1]) {
     if (sound == before) return;
     before = sound;
-    for (final (mouth, size, long) in _sounds[sound]!) {
-      beats.add((at: at, mouth: mouth, size: (size * light * 100).round() / 100, long: long));
+    for (final (kind, long) in _sounds[sound]!) {
+      beats.add((at: at, sound: kind, size: light, long: long));
     }
   }
 
@@ -144,10 +144,8 @@ List<Beat> beatsOf(String text, [String lang = '']) {
   return beats;
 }
 
-double _soft(double x) => x <= 0 ? 0 : x >= 1 ? 1 : x * x * (3 - 2 * x);
-
-/// Sounds a second of a usual voice, and half the time the mouth takes from one to the next.
-const _usual = 12.5, _half = 0.38;
+/// Sounds a second of a usual voice, and how long the mouth still moves after the last one.
+const _usual = 12.5, _after = 3.5;
 
 /// Where the voice is in one sentence, and the mouth that belongs to it. Times are in milliseconds.
 class SpeechTrack {
@@ -159,6 +157,7 @@ class SpeechTrack {
   double length = 0;
   double speed;
   double _from, _at = 0;
+  late final _curve = MouthCurve(beats);
 
   /// The times are those of the real sound, not estimated.
   final bool exact;
@@ -173,7 +172,8 @@ class SpeechTrack {
     }
   }
 
-  double position(double now) => (_at + (now - _from) / 1000 * speed).clamp(exact ? -2 : 0, length).toDouble();
+  double _place(double now) => _at + (now - _from) / 1000 * speed;
+  double position(double now) => _place(now).clamp(exact ? -2 : 0, length).toDouble();
 
   /// 0 at the beginning, 1 at the end.
   double part(double now) => length == 0 ? 1 : position(now) / length;
@@ -195,18 +195,12 @@ class SpeechTrack {
 
   bool done(double now) => position(now) >= length;
 
-  /// How much of every mouth is seen. What is missing to 1 is the resting mouth.
-  Map<String, double> mouths(double now) {
-    // The lips are a little ahead of the sound, as in people.
-    final p = position(now + 45), out = <String, double>{};
-    if (p >= length) return out;
-    for (var k = 0; k < beats.length; k++) {
-      final b = beats[k], from = _starts[k];
-      if (from - _half > p) break;
-      if (b.mouth == 'rest' || from + b.long + _half <= p) continue;
-      final w = _soft((p - from + _half) / (2 * _half)) * (1 - _soft((p - from - b.long + _half) / (2 * _half))) * b.size;
-      if (w > 0) out[b.mouth] = (out[b.mouth] ?? 0) + w;
-    }
-    return out;
+  /// The mouth of this moment. The sounds make it, not the letters: it is on its way to the next one, as in people.
+  MouthPlace mouth(double now) {
+    final p = _place(now);
+    return beats.isNotEmpty && p < length + _after ? _curve.at(math.max(-2, p)) : closedMouth;
   }
+
+  /// The mouth has nothing more to do.
+  bool still(double now) => _place(now) >= length + _after;
 }

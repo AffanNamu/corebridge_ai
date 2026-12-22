@@ -209,6 +209,9 @@ Map<String, String>? pickVoice(List<Map<String, String>> all, String lang, {requ
   return same.reduce((a, b) => score(b) > score(a) ? b : a);
 }
 
+/// How fast the people of Live Practice talk (1 is the model's own speed, which sounds read aloud), and for a beginner.
+const usualPace = 1.12, calmPace = 1.0;
+
 /// The voice of somebody in Live Practice. The person on the screen decides whether it is a woman's or a man's; the accent is
 /// the user's choice, also when they change it during the conversation. It says which word it is at, so the lips can follow.
 class PartnerVoice extends LiveVoice {
@@ -232,7 +235,7 @@ class PartnerVoice extends LiveVoice {
   }
 
   /// These words come next: the own voice makes them while others are still being said.
-  void prepare(String text, {required String lang, required String person, double rate = 1}) {
+  void prepare(String text, {required String lang, required String person, double rate = usualPace}) {
     if (own?.speaks(lang, text) == true) own!.prepare(text, person: person, accent: _accent(lang), rate: rate);
   }
 
@@ -260,13 +263,15 @@ class PartnerVoice extends LiveVoice {
     // No voice of the right kind: at least a lower or a higher one.
     final kind = voice == null ? null : voiceIsFemale(voice);
     await _tts.setPitch(kind == female ? 1 : female ? 1.12 : 0.78);
-    await _tts.setSpeechRate(0.5 * rate); // 0.5 is the usual speed on both systems
+    // 0.5 is the usual speed on both systems. The phones' voices are quicker by themselves than ARO's, and an iPhone makes more
+    // of every step above 0.5: they get a third of what is added.
+    await _tts.setSpeechRate(rate > 1 ? 0.5 + (rate - 1) / 6 : 0.5 * rate);
     return true;
   }
 
   /// Says [text] and returns when it has been said or stopped. False when the phone has no voice for [lang].
   /// With one of ARO's own voices ([person] of Live Practice) [onLips] comes in place of [onStart], and [onAt] keeps the lips in time.
-  Future<bool> speak(String text, {required String lang, required bool female, String person = '', double rate = 1, VoidCallback? onStart, void Function(int char)? onWord, void Function(String text, List<Beat> beats, double ms)? onLips, void Function(double ms)? onAt}) async {
+  Future<bool> speak(String text, {required String lang, required bool female, String person = '', double rate = usualPace, VoidCallback? onStart, void Function(int char)? onWord, void Function(String text, List<Beat> beats, double ms)? onLips, void Function(double ms)? onAt}) async {
     try {
       if (person.isNotEmpty && own?.speaks(lang, text) == true) {
         await _prepare();

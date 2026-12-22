@@ -18,15 +18,18 @@ import numpy as np
 import onnx
 import onnxruntime as ort
 
-from build import Finder
+from build import JAW, SHAPE, THIRD, Finder
 
 SIDE = 512
-# What is done to the face in every picture. jaw, pout, grin and brow are in thousandths of the model's face size. A jaw
-# above 70 looks torn; the numbers here were chosen by eye on six faces.
+# How a talking mouth moves (learned from speech, scripts/voice/mouth_train.py): the jaw, the lips from wide to round, and a
+# smaller third movement. The mouth of every moment lies between the pictures of a grid of the first two.
+MOUTH = json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'mouth.json')))
+# What is done to the face in every picture; brow is in thousandths of the model's face size.
 PICTURES = {
-    'rest': {}, 'aa': dict(jaw=62), 'ih': dict(jaw=26), 'eh': dict(jaw=40, grin=8), 'ee': dict(jaw=12, grin=12), 'oh': dict(jaw=45, pout=9), 'oo': dict(jaw=18, pout=16),
-    'ss': dict(lip=0.2), 'mm': dict(jaw=-18, grin=6), 'ff': dict(jaw=-12, lip=0.16),
+    'rest': {},
     'smile': dict(smile=0.55), 'shut': dict(eye=0.0), 'brow': dict(brow=11), 'frown': dict(brow=-13),
+    **{f'm{j}{s}': dict(mouth=(a, b, 0)) for j, a in enumerate(JAW) for s, b in enumerate(SHAPE)},
+    'third': dict(mouth=(1.4, 0, THIRD)), 'third_': dict(mouth=(1.4, 0, -THIRD)),
     'right': dict(yaw=10), 'left': dict(yaw=-10), 'up': dict(pitch=-8), 'down': dict(pitch=8),
 }
 
@@ -39,19 +42,11 @@ def moved(*parts):
     return d
 
 
-def jaw(a):
-    a /= 1000
-    return moved((19, 1, a), (19, 2, a * 0.1), (17, 1, -a * 0.1))
-
-
-def pout(a):
-    a /= 1000
-    return moved((14, 1, a), (3, 1, -a * 0.5), (7, 1, -a * 0.5), (17, 2, -a * 0.5))
-
-
-def grin(a):
-    a /= 1000
-    return moved((20, 2, -a), (20, 1, -a), (14, 1, -a))
+def talk(at, scale):
+    """The mouth at this place of the grid. The movement was learned on a face of another size."""
+    d = np.zeros((21, 3))
+    d[MOUTH['points']] = (np.array(at) * MOUTH['unit'] @ np.array(MOUTH['axes'])).reshape(-1, 3) * MOUTH['scale'] / scale
+    return d
 
 
 def smile(s):
@@ -94,7 +89,7 @@ class Portrait:
     def __init__(self, folder):
         load = lambda f: ort.InferenceSession(f, providers=['CPUExecutionProvider'])
         at = lambda f: os.path.join(folder, f + '.onnx')
-        self.look, self.motion, self.stitch, self.eyes, self.lips = [load(at(f)) for f in ('appearance_feature_extractor', 'motion_extractor', 'stitching', 'stitching_eye', 'stitching_lip')]
+        self.look, self.motion, self.stitch, self.eyes = [load(at(f)) for f in ('appearance_feature_extractor', 'motion_extractor', 'stitching', 'stitching_eye')]
         self.warp = load(usual_operators(at('warping_spade-fix')))
 
     def open(self, crop, points):
@@ -112,7 +107,6 @@ class Portrait:
         self.shift[2] = 0
         self.source = self.place()
         far = lambda i, j: np.linalg.norm(points[i] - points[j])
-        self.lip = far(13, 14) / far(78, 308)
         self.eye = [far(159, 145) / far(33, 133), far(386, 374) / far(263, 362)]
 
     def place(self, delta=0, pitch=0, yaw=0):
@@ -124,10 +118,8 @@ class Portrait:
         return net.run(None, {net.get_inputs()[0].name: np.concatenate([np.ravel(p) for p in parts])[None].astype(np.float32)})[0].reshape(-1)
 
     def make(self, **what):
-        delta = jaw(what.get('jaw', 0)) + pout(what.get('pout', 0)) + grin(what.get('grin', 0)) + smile(what.get('smile', 0)) + (brow(what['brow']) if 'brow' in what else 0)
+        delta = talk(what.get('mouth', (0, 0, 0)), self.scale) + smile(what.get('smile', 0)) + (brow(what['brow']) if 'brow' in what else 0)
         x = self.place(delta, what.get('pitch', 0), what.get('yaw', 0))
-        if 'lip' in what:
-            x = x + self.ask(self.lips, self.source, [self.lip, what['lip']])[:63].reshape(21, 3)
         if 'eye' in what:
             x = x + self.ask(self.eyes, self.source, self.eye, [what['eye']])[:63].reshape(21, 3)
         s = self.ask(self.stitch, self.source, x)

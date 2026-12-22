@@ -375,7 +375,7 @@ class PracticeTalk extends ChangeNotifier {
 
   static final _marks = RegExp(r'[*_#`]');
   static String _plain(String s) => s.replaceAll(_marks, '').replaceAll(RegExp(r'\s+'), ' ').trim();
-  double get _rate => session.setup.difficulty == 'beginner' ? 0.9 : 1;
+  double get _rate => session.setup.difficulty == 'beginner' ? calmPace : usualPace;
 
   /// Says one sentence with the lips moving.
   Future<void> _voice(String sentence, int mine) async {

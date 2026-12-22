@@ -182,6 +182,10 @@ corresponding source must be offered with it.
 lengths from onnx-community/Kokoro-82M-v1.0-ONNX-timestamped (Apache-2.0) at a pinned revision, checked by sha256. The voices in
 `assets/voice/voices.bin` are 18 of Kokoro's, with every fourth row kept in half precision; ARO mixes them.
 
+**Ditto** (https://github.com/antgroup/ditto-talkinghead), Apache-2.0, © Ant Group. Used only to teach ARO's own small mouth model
+(`scripts/voice/mouth_examples.py`): `mouth_data.dart` and `mouth-data.ts` hold what that model learned. No file of Ditto is in the app or on
+the website, and its face finders, which are not for commercial use, were not used.
+
 **misaki** (https://github.com/hexgrad/misaki), Apache-2.0, © hexgrad: its British and American dictionaries, packed smaller in
 `assets/voice/sounds_*.gz`. The text reader and the accents are ARO's own code. eSpeak NG is not used.
 

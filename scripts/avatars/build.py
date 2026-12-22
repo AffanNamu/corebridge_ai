@@ -24,6 +24,7 @@ from scipy.spatial import Delaunay
 SIZE = 768            # the portrait
 WIDE = 1536           # the picture file: the portrait on the left, the pieces beside and below it
 UNIT = 0.1            # movements are stored as whole tenths of a pixel
+JAW, SHAPE, THIRD = (-0.75, 0.1, 0.75, 1.4, 2.1, 3, 4.25), (-1.75, 0, 1.75), 3   # the grid of mouths (expressions.py)
 
 OVAL = [10, 338, 297, 332, 284, 251, 389, 356, 454, 323, 361, 288, 397, 365, 379, 378, 400, 377, 152, 148, 176, 149, 150, 136, 172, 58, 132, 93, 234, 127, 162, 21, 54, 103, 67, 109]
 LIP_TOP = [78, 191, 80, 81, 82, 13, 312, 311, 310, 415, 308]
@@ -238,10 +239,12 @@ def build(finder, rest, made):
     lids = np.maximum(*[near(*c, 0.21 * face_w, 0.21 * face_w, 0.115 * face_h, 0.085 * face_h, 0.4) for c in eyes.values()])
     front = near(ex, ey - 0.12 * face_h, 0.52 * face_w, 0.52 * face_w, 0.27 * face_h, 0.17 * face_h, 0.35)
     moves, layers = {}, {}
-    MOUTH = ('aa', 'ih', 'eh', 'ee', 'oh', 'oo', 'ss', 'mm', 'ff')
+    MOUTH = [f'm{j}{k}' for j in range(len(JAW)) for k in range(len(SHAPE))]
+    reach = np.minimum(1, mouth * 1.6)[:, None]
     for name in MOUTH:
-        m = shifts(made['pictures'][name], name in ('mm', 'ff'))
-        moves[name], layers[name] = m * np.minimum(1, mouth * 1.6)[:, None], mouth
+        q = finder.points(made['pictures'][name])
+        moves[name], layers[name] = shifts(made['pictures'][name], abs(q[14, 1] - q[13, 1]) < 1.6) * reach, mouth
+    moves['third'] = (shifts(made['pictures']['third'], False) - shifts(made['pictures']['third_'], False)) * reach / (2 * THIRD)
     for name, where in (('smile', whole), ('shut', lids), ('brow', front), ('frown', front)):
         m = shifts(made['pictures'][name], True)
         moves[name], layers[name] = m * np.minimum(1, where * 1.6)[:, None], where
@@ -335,7 +338,7 @@ def build(finder, rest, made):
             mapy[lo[1]:hi[1], lo[0]:hi[0]][area] = (A[1, 0] * xx + A[1, 1] * yy + A[1, 2])[area]
         return cv2.remap(fine_, mapx, mapy, cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT, borderValue=0)
 
-    atlas = np.zeros((SIZE * 2, WIDE, 3), np.uint8)
+    atlas = np.zeros((SIZE * 4, WIDE, 3), np.uint8)
     atlas[:SIZE, :SIZE] = im
     pen = dict(x=SIZE, y=0, row=0, left=SIZE)
     pack_layers = []
@@ -366,8 +369,7 @@ def build(finder, rest, made):
         if name in MOUTH:
             gap = np.array([to[LIP_LOW[j]][1] - to[LIP_TOP[j]][1] for j in range(11)]).max()
             entry['open'] = round(float(gap), 1)
-            if gap > 3 and name not in ('mm', 'ff'):
-                entry['hole'] = uv(to[tops + lows])
+            entry['from'] = [round(float(v), 4) for v in (pen['x'] - x0 * scale, pen['y'] - y0 * scale, scale)]
         pack_layers.append(entry)
         pen['x'] += w_ + 2
         pen['row'] = max(pen['row'], h)
@@ -379,14 +381,20 @@ def build(finder, rest, made):
         return [i for a_, b_, c_ in list_ for i in ([a_, b_, c_] if cross(uv[b_] - uv[a_], uv[c_] - uv[a_]) > 0 else [a_, c_, b_])]
 
     whole_ = lambda list_: [int(round(v / UNIT)) for p in list_ for v in p]
+    # All mouths cover the same points: they are written once.
+    first = next(e for e in pack_layers if e['name'] in MOUTH)
+    cover = lambda e: dict(v=e['v'], a=[int(round(v * 255)) for v in e['a']], t=turned(e['t'], e['uv']))
+    assert all(e['v'] == first['v'] for e in pack_layers if e['name'] in MOUTH)
     pack = dict(
-        version=2, size=[SIZE, SIZE], picture=[WIDE, atlas.shape[0]], unit=UNIT,
+        version=3, size=[SIZE, SIZE], picture=[WIDE, atlas.shape[0]], unit=UNIT,
         # Where the face is, for cropping to a tall or a wide screen.
         face=[round(float(v)) for v in (oval[:, 0].min(), oval[:, 1].min(), oval[:, 0].max(), oval[:, 1].max())],
         points=whole_(R), triangles=turned(balls, R) + turned(skin, R),
         hole=dict(v=tops + lows, t=[i for t in hole for i in ([tops + lows].copy()[0].index(j) for j in t)]),
-        layers=[dict(name=e['name'], v=e['v'], uv=whole_(e['uv']), a=[int(round(v * 255)) for v in e['a']], t=turned(e['t'], e['uv']),
-                     **({'open': e['open']} if 'open' in e else {}), **({'hole': whole_(e['hole'])} if 'hole' in e else {})) for e in pack_layers],
+        # The mouths are a grid: how far the jaw is down, and the lips from wide to round.
+        mouth=dict(jaw=JAW, shape=SHAPE, **cover(first)),
+        # Where a mouth's points are in the picture file follows from its movement: from = left, top, scale.
+        layers=[dict(name=e['name'], open=e['open'], **{'from': e['from']}) if e['name'] in MOUTH else dict(name=e['name'], uv=whole_(e['uv']), **cover(e)) for e in pack_layers],
         moves={},
     )
     for name, m in moves.items():

@@ -5,12 +5,13 @@ import 'dart:ui';
 
 import 'package:flutter/services.dart';
 
-/// The mouths: open, half open, "e", "i", "o", "u", teeth together, lips together, lip at the teeth.
-const avatarMouths = ['aa', 'ih', 'eh', 'ee', 'oh', 'oo', 'ss', 'mm', 'ff'];
-
-/// How far the figure makes each movement: the mouths, smile, shut (the eyes), brow, frown, right, left, up, down, gazeX,
+/// How far the figure makes each movement: jaw, shape, third (the place of the mouth, mouth.dart), talk (how much of it is
+/// seen over the resting mouth), smile, shut (the eyes), brow, frown, right, left, up, down, gazeX,
 /// gazeY, roll, sway, breath.
 typedef AvatarPose = Map<String, double>;
+
+/// From here on (in pixels of the portrait) something of the inside of a mouth is seen.
+const _open = 1.5;
 
 class _Move {
   final Uint16List at;
@@ -48,9 +49,12 @@ class AvatarPack {
   /// The opening between the lips; drawn before the skin.
   final Uint16List holePoints, holeTriangles;
   final List<AvatarLayer> layers;
+
+  /// The mouths are pictures of a grid: m00, m01 ... (the jaw's place, the shape's).
+  final List<double> jaw, shape;
   final Map<String, _Move> _moves;
   final Image? picture;
-  AvatarPack._(this.size, this.face, this.rest, this.triangles, this.holePoints, this.holeTriangles, this.layers, this._moves, this.picture);
+  AvatarPack._(this.size, this.face, this.rest, this.triangles, this.holePoints, this.holeTriangles, this.layers, this.jaw, this.shape, this._moves, this.picture);
 
   Iterable<String> get moves => _moves.keys;
 
@@ -58,15 +62,34 @@ class AvatarPack {
     final unit = (m['unit'] as num).toDouble();
     Float32List scaled(Object? list) => Float32List.fromList([for (final v in list as List) (v as num) * unit]);
     Uint16List whole(Object? list) => Uint16List.fromList((list as List).cast<int>());
+    final mouth = m['mouth'] as Map<String, dynamic>;
     final size = (m['size'] as List).cast<num>(), face = (m['face'] as List).cast<num>();
+    final rest = scaled(m['points']), hole = whole((m['hole'] as Map)['v']), all = whole(mouth['v']);
+    final moves = {for (final e in (m['moves'] as Map<String, dynamic>).entries) e.key: _Move(whole((e.value as Map)['i']), scaled((e.value as Map)['d']))};
+    final cover = Uint8List.fromList((mouth['a'] as List).cast<int>()), triangles = whole(mouth['t']);
+    // Of a mouth the file only says where its picture is (left, top, scale): the places of its points follow from the movement.
+    AvatarLayer aMouth(String name, double open, List<double> from) {
+      final at = Float32List.fromList(rest), move = moves[name]!;
+      for (var k = 0; k < move.at.length; k++) {
+        at[move.at[k] * 2] += move.by[k * 2];
+        at[move.at[k] * 2 + 1] += move.by[k * 2 + 1];
+      }
+      Float32List uv(Uint16List points) => Float32List.fromList([for (final i in points) ...[at[i * 2] * from[2] + from[0], at[i * 2 + 1] * from[2] + from[1]]]);
+      return AvatarLayer(name, all, uv(all), cover, triangles, open, open > _open ? uv(hole) : null);
+    }
+
     return AvatarPack._(
       Size(size[0].toDouble(), size[1].toDouble()), Rect.fromLTRB(face[0].toDouble(), face[1].toDouble(), face[2].toDouble(), face[3].toDouble()),
-      scaled(m['points']), whole(m['triangles']), whole((m['hole'] as Map)['v']), whole((m['hole'] as Map)['t']),
+      rest, whole(m['triangles']), hole, whole((m['hole'] as Map)['t']),
       [
         for (final l in (m['layers'] as List).cast<Map<String, dynamic>>())
-          AvatarLayer(l['name'] as String, whole(l['v']), scaled(l['uv']), Uint8List.fromList((l['a'] as List).cast<int>()), whole(l['t']), (l['open'] as num?)?.toDouble(), l['hole'] == null ? null : scaled(l['hole'])),
+          if (l['from'] case final List from)
+            aMouth(l['name'] as String, (l['open'] as num).toDouble(), [for (final v in from) (v as num).toDouble()])
+          else
+            AvatarLayer(l['name'] as String, whole(l['v']), scaled(l['uv']), Uint8List.fromList((l['a'] as List).cast<int>()), whole(l['t']), null, null),
       ],
-      {for (final e in (m['moves'] as Map<String, dynamic>).entries) e.key: _Move(whole((e.value as Map)['i']), scaled((e.value as Map)['d']))},
+      [for (final v in mouth['jaw'] as List) (v as num).toDouble()], [for (final v in mouth['shape'] as List) (v as num).toDouble()],
+      moves,
       picture,
     );
   }
@@ -78,12 +101,33 @@ class AvatarPack {
     return AvatarPack.fromJson(jsonDecode(text) as Map<String, dynamic>, (await codec.getNextFrame()).image);
   }
 
+  /// Between which two of these numbers it lies, and how near to the second.
+  static (int, double) _between(List<double> list, double x) {
+    var k = 0;
+    while (k < list.length - 2 && x > list[k + 1]) {
+      k++;
+    }
+    return (k, ((x - list[k]) / (list[k + 1] - list[k])).clamp(0.0, 1.0));
+  }
+
+  /// How much is seen of the four mouths around this place.
+  Map<String, double> mouths(AvatarPose pose) {
+    final talk = pose['talk'] ?? 0;
+    if (talk < 0.004) return const {};
+    final (j, down) = _between(jaw, pose['jaw'] ?? 0);
+    final (s, round) = _between(shape, pose['shape'] ?? 0);
+    return {
+      for (final (name, w) in [('m$j$s', (1 - down) * (1 - round)), ('m$j${s + 1}', (1 - down) * round), ('m${j + 1}$s', down * (1 - round)), ('m${j + 1}${s + 1}', down * round)])
+        if (w * talk > 0.002) name: w * talk,
+    };
+  }
+
   /// The mesh in a pose.
   Float32List pointsAt(AvatarPose pose, [Float32List? into]) {
-    final out = into ?? Float32List(rest.length);
+    final out = into ?? Float32List(rest.length), mouth = mouths(pose);
     out.setAll(0, rest);
     for (final MapEntry(:key, value: move) in _moves.entries) {
-      final amount = pose[key] ?? 0;
+      final amount = mouth[key] ?? (pose[key] ?? 0) * (key == 'third' ? pose['talk'] ?? 0 : 1);
       if (amount == 0) continue;
       for (var k = 0; k < move.at.length; k++) {
         final at = move.at[k] * 2;
@@ -96,14 +140,14 @@ class AvatarPack {
 
   /// Which pieces are drawn, and how strongly: first the insides of the mouth, then (after the skin) the pieces over it.
   ({List<(AvatarLayer, double)> holes, List<(AvatarLayer, double)> over}) passes(AvatarPose pose) {
-    final holes = <(AvatarLayer, double)>[], over = <(AvatarLayer, double)>[], mouths = <(AvatarLayer, double)>[];
+    final holes = <(AvatarLayer, double)>[], over = <(AvatarLayer, double)>[], all = <(AvatarLayer, double)>[], seen = mouths(pose);
     var inside = 0.0, sum = 0.0;
     for (final l in layers) {
-      final amount = math.max(0.0, pose[l.name] ?? 0);
+      final amount = l.open == null ? math.max(0.0, pose[l.name] ?? 0) : seen[l.name] ?? 0;
       if (l.open case final open?) {
-        mouths.add((l, amount));
+        all.add((l, amount));
         sum += amount;
-        if (l.hole == null || amount * open < 0.05) continue;
+        if (l.hole == null || amount <= 0) continue;
         final much = amount * open * amount * open;
         inside += much;
         holes.add((l, much / inside));
@@ -115,8 +159,8 @@ class AvatarPack {
     }
     // What is left belongs to the resting mouth. Each piece takes its share of what is there already.
     var total = math.max(0.0, 1 - sum);
-    for (final (l, w) in mouths) {
-      if (w <= 0.01) continue;
+    for (final (l, w) in all) {
+      if (w <= 0) continue;
       total += w;
       over.add((l, w / total));
     }

@@ -1,4 +1,5 @@
-import { type Mouth, MOUTHS, type Pose } from './pack.ts';
+import { CLOSED, type MouthPlace } from './mouth.ts';
+import type { Pose } from './pack.ts';
 import { Track } from './speech.ts';
 
 // What keeps the avatar alive: the mouth follows the voice, and between the words it breathes, blinks, looks and nods like
@@ -19,6 +20,8 @@ const GRAVE = /\b(unfortunately|sorry|however|concern|concerned|problem|difficul
 
 /** Moves a value towards its goal, quickly or slowly, whatever the number of pictures a second. */
 const towards = (from: number, to: number, ms: number, slow: number) => from + (to - from) * (1 - Math.exp(-ms / slow));
+/** The mouth goes after its goal so softly that a corrected place in the sentence is never seen; it looks as much ahead. */
+const LATE = 18;
 const bell = (x: number) => (x <= 0 || x >= 1 ? 0 : Math.sin(Math.PI * x) ** 2);
 
 export class AvatarLife {
@@ -27,7 +30,7 @@ export class AvatarLife {
   private track: Track | null = null;
   private speed: number | undefined;
   private last = 0;
-  private mouth = Object.fromEntries(MOUTHS.map((m) => [m, 0])) as Record<Mouth, number>;
+  private mouth: MouthPlace = CLOSED; private talk = 0;
   private smile = 0; private brow = 0; private frown = 0; private energy = 0; private warm = 0; private tilt = 0;
   private eyes: [number, number] = [0, 0];
   private aside: [number, number] = [0, 0];
@@ -77,8 +80,9 @@ export class AvatarLife {
     const t = now / 1000, talking = doing === 'speaking', thinking = doing === 'thinking', listening = doing === 'listening';
 
     // The mouth.
-    const want = track?.mouths(now) ?? {}, m = this.mouth;
-    for (const k of MOUTHS) m[k] = towards(m[k], want[k] ?? 0, ms, k === 'mm' || k === 'ff' ? 16 : 26);
+    const says = !!track && !track.still(now), want = says ? track.mouth(now + LATE) : CLOSED, slow = says ? LATE : 70, was = this.mouth;
+    const m = (this.mouth = { jaw: towards(was.jaw, want.jaw, ms, slow), shape: towards(was.shape, want.shape, ms, slow), third: towards(was.third, want.third, ms, slow) });
+    this.talk = towards(this.talk, says ? 1 : 0, ms, says ? 35 : 90);
 
     // The face.
     const question = !!track && /[?？؟]\s*$/.test(track.text) && track.part(now) > 0.45;
@@ -129,7 +133,7 @@ export class AvatarLife {
     const down = Math.min(1, Math.max(-1, y + nod * (this.calm ? 0.3 : 0.75) + beat * 0.28 * move));
     const side = Math.min(1, Math.max(-1, x));
     return {
-      ...m, smile: this.smile * (1 - m.mm * 0.3 - m.oo * 0.4), shut, brow: this.brow, frown: this.frown,
+      ...m, talk: this.talk, smile: this.smile * (1 - this.talk * (0.15 + 0.25 * Math.min(1, Math.max(0, m.shape / 1.75)))), shut, brow: this.brow, frown: this.frown,
       left: Math.max(0, side), right: Math.max(0, -side), down: Math.max(0, down), up: Math.max(0, -down),
       gazeX: this.eyes[0], gazeY: this.eyes[1],
       roll: Math.min(1, Math.max(-1, this.roll(ms) * move + Math.sin(t * 0.43 + 4) * 0.12 * move)),

@@ -315,7 +315,7 @@ export class PracticeTalk {
       if (mine !== this.turn || this.closed) return;
       this.now.at = 0;
       spoke = this.view.silent ? false : await this.mouth.say(text, this.session.setup.language, {
-        voice: this.o.voice, rate: this.session.setup.difficulty === 'beginner' ? 0.92 : 1,
+        voice: this.o.voice, rate: this.session.setup.difficulty === 'beginner' ? 1 : 1.1,
         onStart: () => { begun = true; start(); }, onWord: (char) => { if (this.held || mine !== this.turn) return; this.now.at = char; this.life?.word(char, performance.now()); },
       });
     } while (this.held); // it was quiet for a moment: the same sentence again

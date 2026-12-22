@@ -118,13 +118,13 @@ void main() {
     final wave = Float32List.fromList([for (var k = 0; k < 24000; k++) k < 9600 ? 0.5 : 0.02]);
     final lips = lipsOf(sounds, [0.05, 0.025, 0.2, 0.025, 0.1, 0.3], 0.3, wave);
     expect(lips.start, closeTo(0.3 - soundLead, 1e-9));
-    expect([for (final b in lips.beats) b.mouth], ['mm', 'aa', 'mm', 'ih', 'rest']);
-    expect(lips.beats[2].long, greaterThan(0.7));
-    expect(lips.beats.fold(0.0, (a, b) => a + b.long) / 12.5, closeTo(0.7, 1e-6), reason: 'borrowed, not added');
+    expect([for (final b in lips.beats) b.sound], ['m', 'a', 'p', 'ə', ' ']);
+    expect(lips.beats.fold(0.0, (a, b) => a + b.long) / 12.5, closeTo(0.7, 1e-6), reason: 'nothing is lost');
     expect(lips.beats[1].size, greaterThan(lips.beats[3].size));
     final track = SpeechTrack.heard('map', lips.beats, -100, 1000);
-    expect(track.mouths(1000), isEmpty, reason: 'the sound begins in 100 ms');
-    expect(track.mouths(1100 + 180)['aa'], greaterThan(0.7));
+    expect(track.mouth(1100 + 170).jaw, greaterThan(1.2));
+    final p = track.mouth(1100 + 287);
+    expect(p.jaw - 0.45 * p.shape, lessThan(0.4), reason: 'closed for p, though it lasts only 25 ms');
     // The phone says it is further: a small step at a time, a large one at once.
     track.at(200, 1280);
     expect(track.position(1280) / 12.5, closeTo(0.185, 0.001));

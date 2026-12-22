@@ -11,6 +11,8 @@ import json
 import os
 import shutil
 import sys
+import time
+import urllib.error
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 
@@ -27,13 +29,24 @@ FILES = ['validation-0000%d-of-00002' % i for i in range(2)] + ['test-0000%d-of-
 SHA256 = json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'sha256.json')))
 
 
+def ask(url, **headers):
+    """Waits when the site says that there were too many questions."""
+    for wait in (5, 15, 30, 60, 120, 0):
+        try:
+            with urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=300) as r:
+                return r.read(), r.headers
+        except urllib.error.HTTPError as e:
+            if e.code not in (429, 500, 502, 503) or not wait:
+                raise
+            time.sleep(wait)
+
+
 class Remote(io.RawIOBase):
     """A file on the web, read in pieces."""
 
     def __init__(self, url):
         self.url, self.at = url, 0
-        with urllib.request.urlopen(urllib.request.Request(url, headers={'Range': 'bytes=0-0'}), timeout=60) as r:
-            self.size = int(r.headers['Content-Range'].split('/')[1])
+        self.size = int(ask(url, Range='bytes=0-0')[1]['Content-Range'].split('/')[1])
 
     readable = seekable = lambda self: True
 
@@ -48,8 +61,7 @@ class Remote(io.RawIOBase):
         n = self.size - self.at if n < 0 else n
         if not n:
             return b''
-        with urllib.request.urlopen(urllib.request.Request(self.url, headers={'Range': f'bytes={self.at}-{min(self.size, self.at + n) - 1}'}), timeout=300) as r:
-            out = r.read()
+        out = ask(self.url, Range=f'bytes={self.at}-{min(self.size, self.at + n) - 1}')[0]
         self.at += len(out)
         return out
 
@@ -75,11 +87,11 @@ def main():
                 for i in hits:
                     open(os.path.join(folder, f"{ids[i]['identity']}_{ids[i]['var']}.png"), 'wb').write(images[i]['bytes'])
 
-    with ThreadPoolExecutor(3) as pool:
-        list(pool.map(part, FILES))
     for f, url in MODELS.items():
         if not have(f):
-            urllib.request.urlretrieve(url, os.path.join(folder, f))
+            open(os.path.join(folder, f), 'wb').write(ask(url)[0])
+    with ThreadPoolExecutor(2) as pool:
+        list(pool.map(part, FILES))
     for f in sorted(want | set(MODELS)):
         print('ok ' if have(f) else 'NOT THE EXPECTED FILE ', f)
 

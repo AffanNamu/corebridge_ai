@@ -68,18 +68,28 @@ website read the list from the server, so they need no new version.
 
 ## 4. The avatar
 
-A pack is one picture file (about 200 kB) and one mesh file (about 700 kB, a quarter of that when sent compressed). The
-picture holds the portrait and pieces of 13 more pictures of the same face: nine mouths, a smile, closed eyes, raised and
-lowered brows. The mesh has some 2,000 points and, for each of 22 movements (the mouths, smile, brows, eyes, turning, nodding, breath ...), how
+A pack is one picture file (about 400 kB) and one mesh file (about 500 kB, a quarter of that when sent compressed). The
+picture holds the portrait and pieces of 25 more pictures of the same face: 21 mouths, a smile, closed eyes, raised and
+lowered brows. The mesh has some 2,000 points and, for each movement (the mouths, smile, brows, eyes, turning, nodding, breath ...), how
 far every point moves. The device's own graphics chip moves the portrait to the right place and fades the right pieces in:
 real lips, teeth and eyelids instead of a stretched photograph. **No video is generated and no server draws anything**, so
 the picture costs nothing per minute.
 
 - **How the pictures were made:** once, on a normal computer, with LivePortrait (`scripts/avatars/README.md`). Only for these
   seven AI-made people: Lena, Daniel, Grace, Victor, Clara, Ruth and Auwal.
-- **Lips:** nine mouths. English is read by its sounds ("enough" ends with the lip at the teeth), other languages letter by
-  letter. The voice's own word events and an adapted speed give the time; the lips are 45 ms ahead of the sound, as in people.
-  With ARO's own voices nothing is guessed: the lips follow each sound of the voice (section 4a).
+- **Mouth:** the first version showed one picture for every sound, up to 12 a second. The owner saw what was wrong with that:
+  the lips shook. People don't make a mouth for every sound; the jaw goes up and down softly with the syllables and the lips
+  are already on their way to the next sound. So the movement is now **learned**: a small model (28,000 numbers, 75 kB, in the
+  app and on the website) turns the sounds and their lengths into three movements, 25 times a second: how far the jaw is
+  down, the lips from wide to round, and a smaller third one. The 21 mouths are a grid of the first two (7 x 3); the four
+  around the present place are mixed, and between two moments the movement goes on in a soft curve. At m, b and p the lips are
+  made to close, softly.
+- **How it was learned** (`scripts/voice/mouth_examples.py`, `mouth_train.py`): ARO's own voices said sentences with four
+  accents, and Ditto (Apache-2.0, Ant Group), a large model that has seen many people talk, moved a face to them. These three
+  movements hold 98 % of what its lips did. On sentences it never heard, the small model moves the jaw as the large one does
+  (correlation 0.90; lips from wide to round 0.78, the third 0.75). It moves calmer than its teacher, who speaks to a public. No picture or recording of a real person was used by ARO.
+- **Which sounds:** English is read by its sounds ("enough" ends with f), other languages letter by letter. The voice's own word
+  events and an adapted speed give the time. With ARO's own voices nothing is guessed (section 4a).
 - **Life:** eyes jump and the head follows; the eyes stay on the user while the head turns; blinks come every few seconds and
   with big looks; the head beats with long words; friendly words bring a smile, "unfortunately" a serious face; brows rise with a
   question; nodding, sometimes twice, while listening; breathing. With *reduce motion* switched on, the movements are much smaller.
@@ -110,8 +120,10 @@ sentence → sounds with the accent (sounds.dart) → Kokoro-82M on the phone (a
   rules were corrected (`_full` in `sounds.dart`), which changed 119 of 337 common words that were looked through.
 - **People:** each of the seven has a voice of their own, mixed from Kokoro's voices, a little different for each accent.
 - **Lips:** the model tells how long it made every sound, and the player tells which moment is being heard, Bluetooth delay
-  included. A sound is heard 55 ms before the time the model gives (measured with `scripts/voice/timing.py`). At m, b, p, f and v
-  the lips get at least 72 ms to close; a loud vowel opens the mouth more than a quiet one.
+  included. A sound is heard 55 ms before the time the model gives (measured with `scripts/voice/timing.py`). The length and the
+  loudness of every sound go to the mouth model of section 4: a loud vowel opens the mouth more than a quiet one.
+- **Pace:** the people talk 12 % faster than the model does by itself, which sounded read aloud (about 200 words a minute within
+  a sentence); for a beginner they keep the model's own pace. The browser's voice gets 10 %, the phone's own voice a little.
 - **Speed:** the next sentences are made while one is spoken. A phone that needs longer to make a sentence than to speak it
   three times keeps the phone's own voice, as do Android 6 and languages other than English and Pidgin.
 - **Checked on a computer:** a speech recogniser wrote down 24 sentences for each accent, spoken by six people. Wrong words:
