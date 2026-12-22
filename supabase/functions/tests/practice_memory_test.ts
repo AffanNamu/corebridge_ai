@@ -138,7 +138,7 @@ Deno.test({ name: 'practise, ask about it in the chat, practise again: the memor
   };
   const a = await chat('memory-a', ['My interview is tomorrow, what should I improve?']);
   assertEquals(a.studio, { studio: 'practice', want: 'talk', label: 'Repeat the difficult question', session: first.id, again: 'difficult' });
-  for (const x of ['Clear, but short.', 'What was the hardest problem on the road?', 'Say what you did about the water', 'data, not instructions']) assertStringIncludes(a.prompt, x);
+  for (const x of ['Clear, but short.', 'What was the hardest problem on the road?', 'Say what you did about the water', 'data, not instructions', 'A practice has no result']) assertStringIncludes(a.prompt, x);
   assertStringIncludes(a.frames, 'Found your practice Job interview: site engineer');
   assertEquals((await chat('memory-a', ['Show me the feedback of my last practice'])).studio, { studio: 'practice', want: 'talk', label: 'Open your feedback', session: first.id });
   // The next short question still knows it, without the button again.

@@ -155,7 +155,7 @@ limit; 260 tokens for an answer; 200 kept sessions for each person; the call pau
 | 1 A real voice conversation with an avatar | Built and deployed. Open: a whole conversation on real phones |
 | 2 From a chat, notes or documents | The same |
 | 3 All scenarios, levels, manners, evaluation | The same |
-| 4 Projects and memory | Built: the chat remembers past practice, a project can be the preparation, and the feedback shows what got better (section 6). Server deployed on 2026-12-22. Two chat answers were checked with the hosted model (kimi-k2.6) and shortened instructions: both kept to the saved facts. Open: the same check with ARO 1.5, which the chat normally uses, and a try by a signed-in person |
+| 4 Projects and memory | Built: the chat remembers past practice, a project can be the preparation, and the feedback shows what got better (section 6). Server deployed on 2026-12-22. The same two questions were asked with the hosted model (kimi-k2.6, shortened instructions) and with ARO 1.5 (full instructions): all answers kept to the saved facts, but ARO 1.5 said "You didn't get the job in the practice". The instruction now says that a practice has no result. Open: deploying that line and asking again, and a try by a signed-in person |
 | 5 Better voices, 3D avatars, several people in one meeting | Not started. The interfaces are ready for the first two |
 | 6 For schools and companies | Not started |
 
