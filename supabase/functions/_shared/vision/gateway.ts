@@ -50,7 +50,7 @@ export interface GatewayDeps extends CapabilityDeps {
   admin?: boolean;
   /** Reports are kept with the chat they belong to, so later questions can use them. */
   conversationId?: unknown;
-  surface: 'chat' | 'code' | 'studio';
+  surface: 'chat' | 'code' | 'studio' | 'visual';
   traceId?: string;
   onStatus?: (text: string) => void;
   /** Receives every vision model call (for the usage and cost log). */

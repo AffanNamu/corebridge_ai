@@ -26,6 +26,8 @@
 
 import { SPOKEN_INPUT_RULE } from '../_shared/spoken.ts';
 import { studioBlock, studioHint } from '../_shared/studio_hint.ts';
+import type { VisualProject } from '../_shared/visual/records.ts';
+import { mayRecall, recallBlock, recallHint, recallVisual } from '../_shared/visual/recall.ts';
 import { looksSpoken, readingBlock, understand } from '../_shared/understand.ts';
 import {
   answerIn, codeOf, type ForeignReading, inOwnWords, LANGUAGE_RULE, type LanguageCallOptions, localize, localizePlan, looksForeign, readForeign, WEAK_NOTE,
@@ -662,7 +664,11 @@ export async function handleRequest(req: Request, deps: RouterDeps): Promise<Res
     : Promise.resolve(null);
   // What ARO Vision read in this chat's earlier pictures, so later questions still know them.
   const seenRead: Promise<PictureAnalysis[]> = VisionGateway.earlier(db, user.uid, body.conversationId, asked?.about ? pictures.map((p) => p.hash) : []);
-  const [kbDone, connsDone, memoryDone, openAsk, seenBefore] = await Promise.all([kbRead, connsRead, memoryRead, openRead, seenRead]);
+  // "Let's continue the sensor board": the visual project it is about, only for apps that can open it.
+  const visualRead = db && body.studioHints === true && body.visualProjects === true && !pictures.length && mayRecall(said)
+    ? db.rpc<VisualProject[]>('aro_visual_list', { p_user: user.uid, p_archived: false }).catch(() => [] as VisualProject[])
+    : Promise.resolve([] as VisualProject[]);
+  const [kbDone, connsDone, memoryDone, openAsk, seenBefore, visuals] = await Promise.all([kbRead, connsRead, memoryRead, openRead, seenRead, visualRead]);
   if (seenBefore.length) finalMessages = withSystemBlock(finalMessages, earlierBlock(seenBefore, asksAboutPicture(said)));
   kb = kbDone.r;
   const kbMs = kbDone.ms;
@@ -974,9 +980,18 @@ export async function handleRequest(req: Request, deps: RouterDeps): Promise<Res
         }
         // They want something a studio does (an app, a song, a video) or talk about it: a button takes them there.
         // Only for apps that show the button (studioHints), and not when this message already offers a repository.
-        const hint = body.studioHints === true && !openAsk && !discussion && !strict && !help.length
+        const mayHint = body.studioHints === true && !openAsk && !discussion && !strict && !help.length;
+        const visual = mayHint ? recallVisual(said, visuals ?? [], messages.filter((m) => m.role === 'user').length <= 1) : null;
+        if (visual) {
+          metaExtra.studio = recallHint(visual);
+          steps.record('memory', `Found your project ${visual.name}`);
+          finalMessages = withSystemBlock(finalMessages, recallBlock(visual));
+        }
+        const found = mayHint && !visual
           ? studioHint([...messages.filter((m) => m.role === 'user').map((m) => textOf(m.content)).slice(0, -1), said])
           : null;
+        // An app from before ARO Vision has no button for it, so nothing is said about one.
+        const hint = found?.studio === 'vision' && body.visualProjects !== true ? null : found;
         if (hint) {
           metaExtra.studio = hint;
           finalMessages = withSystemBlock(finalMessages, studioBlock(hint));

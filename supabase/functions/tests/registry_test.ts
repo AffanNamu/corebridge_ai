@@ -36,8 +36,18 @@ Deno.test('every tool ARO Code and Workspace define has a live entry for its sur
   }
   // Nothing in the table that no agent defines (a stale entry would advertise a tool that doesn't exist).
   const defined = new Set([...CODE_TOOLS, ...STUDIO_TOOLS].map((t) => t.name));
-  for (const e of allSkills().filter((x) => x.kind === 'capability' && !x.surfaces.includes('jobs'))) {
+  for (const e of allSkills().filter((x) => x.kind === 'capability' && !x.surfaces.includes('jobs') && !x.surfaces.includes('visual'))) {
     assert(defined.has(e.name), `registry entry ${e.name} has no tool behind it`);
+  }
+});
+
+Deno.test('the 15 visual skills are in the registry with what they need, and only ARO Vision may use them', () => {
+  const visual = allSkills().filter((e) => e.surfaces.includes('visual'));
+  assertEquals(visual.length, 15);
+  for (const e of visual) {
+    assertEquals([e.surfaces, e.status], [['visual'], 'preview'], e.name);
+    assert(e.inputs?.length && e.needs && e.access?.length && e.safety && e.verify, e.name);
+    for (const d of e.dependsOn ?? []) assert(skillEntry(d), `${e.name} needs ${d}`);
   }
 });
 

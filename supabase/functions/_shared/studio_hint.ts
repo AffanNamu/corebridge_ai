@@ -2,7 +2,7 @@
 // know there is an ARO Code: when they ask the chat for an app, or talk about programming, the answer comes with a
 // button that takes them (and the conversation) there. The other studios work the same way.
 
-export type StudioId = 'code' | 'video' | 'music' | 'image' | '3d' | 'research';
+export type StudioId = 'code' | 'video' | 'music' | 'image' | '3d' | 'research' | 'vision';
 
 export interface StudioHint {
   studio: StudioId;
@@ -12,6 +12,8 @@ export interface StudioHint {
   want: 'make' | 'talk';
   /** The user's own words, for the studio's box or as ARO Code's first message. */
   task?: string;
+  /** A visual project to continue (docs/VISUAL_INTELLIGENCE.md). */
+  visual?: string;
 }
 
 const STUDIOS: Record<StudioId, { name: string; make: string; does: string }> = {
@@ -21,6 +23,7 @@ const STUDIOS: Record<StudioId, { name: string; make: string; does: string }> = 
   image: { name: 'Image Studio', make: 'Make it in Image Studio', does: 'ARO makes pictures there from a description, in the shape and style the user picks' },
   '3d': { name: '3D Studio', make: 'Make it in 3D Studio', does: 'ARO turns photos of an object into a 3D model there (objects only, never people)' },
   research: { name: 'Research Studio', make: 'Research it in Research Studio', does: 'ARO searches many sources there and writes a report with references' },
+  vision: { name: 'ARO Vision', make: 'Work on it in ARO Vision', does: 'the user shows the real thing by photo or live camera, ARO points at parts on the photo, gives one safe test at a time, and remembers readings and steps, so the work can continue another day' },
 };
 
 /** What people ask to have made, by studio. The first one after "make/build/write…" decides. */
@@ -46,6 +49,11 @@ const TALK: [StudioId, RegExp][] = [
   ['3d', /\b(?:3d (?:print(?:ing|er)?|modell?ing)|blender)\b/i],
   ['research', /\b(?:my (?:thesis|dissertation|research|final[- ]year project)|literature review|citations?|bibliography)\b/i],
 ];
+
+/** Real things people repair, measure or look at... */
+const REAL_THING = /\b(?:circuit(?: board)?s?|pcbs?|motherboards?|bread ?boards?|arduino|esp32|raspberry pi|multi ?meters?|solder(?:ing)?|resistors?|capacitors?|transistors?|voltage regulators?|power suppl(?:y|ies)|relays?|fuses?|batter(?:y|ies)|chargers?|inverters?|generators?|solar panels?|motors?|engines?|pumps?|gear ?box(?:es)?|bearings?|compressors?|(?:my|the|this|a) (?:phone|laptop|tv|television|radio|fan|fridge|freezer|washing machine|microwave|oven|speaker|amplifier|car|motorcycle|bike|bicycle|printer|drone|machine|device|appliance|board)|microscope|oscilloscope|centrifuge|lab equipment)\b/i;
+/** ...and what brings them to ARO Vision: it is broken, or they want it looked at or measured. */
+const HANDS_ON = /\b(?:(?:not|isn'?t|won'?t|doesn'?t|don'?t|stopped|no longer) (?:power(?:ing)?|turn(?:ing)?|switch(?:ing)?|work(?:ing)?|start(?:ing)?|boot(?:ing)?|charg(?:e|ing)|heat(?:ing)?|cool(?:ing)?|spin(?:ning)?|run(?:ning)?|light(?:ing)?)|is (?:dead|broken|burnt|faulty|overheating|leaking|smoking)|burnt|faulty|short circuit|troubleshoot(?:ing)?|repair(?:ing)?|fix|making (?:a )?(?:\w+ )?noise|overheat(?:s|ing)?|measure[sd]?|test point|\d+(?:\.\d+)? ?(?:v|volts?|ohms?|amps?)|which (?:component|part|wire)|identify)\b/i;
 
 /** The words after a "make" verb that may still name what is to be made. */
 const REACH = 70;
@@ -79,6 +87,8 @@ export function studioFor(text: string): { studio: StudioId; want: 'make' | 'tal
   if (t.length < 4) return null;
   const head = t.length > 6000 ? t.slice(0, 6000) : t;
   const make = thingToMake(head);
+  // A broken thing in the user's hands, not software about it.
+  if (!make && REAL_THING.test(head) && HANDS_ON.test(head) && !CODE_STRONG.test(head)) return { studio: 'vision', want: 'make' };
   const codeWords = new Set((head.match(CODE_WEAK) ?? []).map((w) => w.toLowerCase())).size;
   if (make && !(make === 'code' && (ABOUT_LIFE.test(head) || NOT_SOFTWARE.test(head)) && !CODE_STRONG.test(head))) return { studio: make, want: 'make' };
   if (CODE_STRONG.test(head) || (codeWords >= 2 && !ABOUT_LIFE.test(head))) return { studio: 'code', want: 'talk' };

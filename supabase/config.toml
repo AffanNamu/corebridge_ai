@@ -28,5 +28,8 @@ verify_jwt = false
 [functions.aro-studio]
 verify_jwt = false
 
+[functions.aro-visual]
+verify_jwt = false
+
 [functions.aro-preview]
 verify_jwt = false

@@ -5,6 +5,7 @@
 import type { OpClass } from '../connect/classes.ts';
 import { SKILLS } from '../skills/index.ts';
 import { APPLICATION_SKILLS } from '../profile/skills.ts';
+import { VISUAL_SKILLS } from '../visual/skills.ts';
 import type { SkillCategory, SkillEnvironment, SkillManifest, SkillStatus, SkillSurface } from './manifest.ts';
 
 const VERSION = '1.0.0';
@@ -111,6 +112,12 @@ export function builtinEntries(): SkillManifest[] {
     ...APPLICATION_SKILLS.map((s): SkillManifest => ({
       name: s.id, title: s.title, description: s.description, kind: 'method', category: 'business', permission: 'write', environment: 'browser',
       surfaces: ['jobs'], status: 'preview', source: 'builtin', version: VERSION, tools: ['browser.task'],
+    })),
+    // ARO Vision: working with photos of real things (docs/VISUAL_INTELLIGENCE.md). Preview until a live run.
+    ...VISUAL_SKILLS.map((s): SkillManifest => ({
+      name: s.id, title: s.title, description: s.description, kind: s.steps ? 'method' : 'capability', category: s.id === 'technical-report-generation' ? 'documents' : 'science',
+      permission: s.permissions.includes('project memory') ? 'write' : 'read', environment: 'none', surfaces: ['visual'], status: 'preview', source: 'builtin', version: VERSION,
+      tools: s.tools, inputs: s.inputs, needs: s.needs, dependsOn: s.dependsOn, access: s.permissions, safety: s.safety, verify: s.verify,
     })),
   ];
 }

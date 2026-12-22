@@ -33,6 +33,16 @@ const cases: [string, string | null, string?][] = [
   ['help me with my thesis', 'research', 'talk'],
   ['turn my long video into shorts', 'video', 'make'],
   ['can you do research about malaria', 'research', 'make'],
+  // Real things in the user's hands.
+  ['my circuit board does not power on', 'vision', 'make'],
+  ['the generator is making a strange noise', 'vision', 'make'],
+  ['I measured 3.2V on the voltage regulator, is it ok', 'vision', 'make'],
+  ['help me repair my radio', 'vision', 'make'],
+  ['my arduino code has a bug and the app crashes', 'code'],
+  ['fix the website of my generator shop', 'code', 'make'],
+  ['how much is a car battery in Lagos', null],
+  ['my phone is new', null],
+  ['the engine of growth is trade', null],
   // About none of them.
   ['make me a list of websites for jobs', null],
   ['do you have an app', null],

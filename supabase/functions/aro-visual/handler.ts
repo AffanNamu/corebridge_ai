@@ -1,0 +1,530 @@
+// aro-visual: help with real things through photos and a project that is remembered (docs/VISUAL_INTELLIGENCE.md).
+//
+// POST JSON { action, ... }, Firebase sign-in:
+//   list          { archived? }                          → { projects }
+//   create        { name?, project_id?, category?, equipment?, problem? }  → { visual }
+//   get           { id }                                 → { visual, resume, cautions }   (photos with links for the newest 24)
+//   update        { id, name?, category?, equipment?, problem?, status? }  → { visual }
+//   turn          { id? | project_id?, turn_id, message?, images?: [{ mimeType, data }], taken?: camera|live|upload,
+//                   focus?: { image_id, box }, compare_with?: [image ids], provider?, model?, apiKey? }  → SSE:
+//                     status | project { id, name } | say (more words) | result { visual, notes, cautions, suggest_solved } | error
+//   photo_urls    { ids }                                → { urls }        (≤ 50)
+//   photo_delete  { id }                                 → { deleted }     (with its marks and its Library file)
+//   record_correct { visual_id, id, text?, status?, body? } | record_delete { id }    → { visual }
+//   mark_save     { id? | image_id, kind?, label?, box?, status? } | mark_delete { id }  → { visual }
+//   report        { id, format: pdf|docx|md }            → { url, asset_id, title }  (also saved in the Library)
+//   export        { id }                                 → { visual }      (everything ARO remembers, as JSON)
+//   delete        { id, photos? }                        → { deleted }     (photos: also from the Library)
+//   skills        {}                                     → { skills }
+//
+// Photos are looked at by the Vision Gateway (any model), so nothing here depends on one provider. What may be
+// remembered is decided in _shared/visual/turn.ts and by the database, never by a model.
+
+import { aroEndpoints, canTryNext, resolveAro } from '../_shared/aro.ts';
+import { gate, GateError, type GateResult, logUsage } from '../_shared/cost.ts';
+import { type Db, dbFromEnv } from '../_shared/db.ts';
+import { type Authorization, authorize, refund } from '../_shared/entitlements.ts';
+import type { VerifiedUser } from '../_shared/firebase-auth.ts';
+import { hasFreeAccess } from '../_shared/free_access.ts';
+import { withoutUnfundedRunpod } from '../_shared/gpu_status.ts';
+import { CORS_HEADERS, errorResponse, jsonResponse, keepAlive, SSE_DONE, SSE_HEADERS, sseFrame } from '../_shared/http.ts';
+import { streamChat } from '../_shared/llm/chat_stream.ts';
+import { resolveEndpoints } from '../_shared/llm/providers.ts';
+import { type Endpoint, isProviderId, PROVIDER_LIST_TEXT, ProviderError, type StreamEvent } from '../_shared/llm/types.ts';
+import { keyForRequest } from '../_shared/provider_keys.ts';
+import { type StorageApi, storageFromEnv } from '../_shared/storage.ts';
+import { serviceTermsNeeded } from '../_shared/terms.ts';
+import { parseUserImages } from '../_shared/vision/agent.ts';
+import { DEFAULT_DAILY, type Picture, preparePictures, VisionGateway } from '../_shared/vision/gateway.ts';
+import { base64Of, bytesOf, inspectPicture } from '../_shared/vision/image_info.ts';
+import { type Box, canDecode, cropPicture, decodePicture, widen } from '../_shared/vision/pixels.ts';
+import { unitOf } from '../_shared/visual/measure.ts';
+import { photoQuality, partsOf, reportInPicture, validBox } from '../_shared/visual/marks.ts';
+import { asksToContinue, resumeText, stateOf, summaryOf, type VisualImage, type VisualProject, type VisualProjectFull } from '../_shared/visual/records.ts';
+import { cautions, usedOnPatients } from '../_shared/visual/safety.ts';
+import { pickSkills, VISUAL_SKILLS } from '../_shared/visual/skills.ts';
+import { checkReply, corrected, hazardOf, needsStrongModel, SayStream, type TurnInput, type TurnPhoto, turnPrompt } from '../_shared/visual/turn.ts';
+
+export interface VisualDeps {
+  verify: (req: Request) => Promise<VerifiedUser | null>;
+  env?: (name: string) => string | undefined;
+  fetchImpl?: typeof fetch;
+  db?: Db | null;
+  storage?: StorageApi | null;
+  now?: () => number;
+  requireTerms?: boolean;
+}
+
+const BUCKET = 'aro-assets';
+const URL_SECONDS = 3_600;
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const isId = (v: unknown): v is string => typeof v === 'string' && UUID.test(v);
+const MAX_MESSAGE = 8_000;
+const ANSWER_TOKENS = 1_400;
+const ANSWER_TIMEOUT_MS = 70_000;
+const EXT: Record<string, string> = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp', 'image/gif': 'gif' };
+
+class Refused extends Error {
+  constructor(message: string, readonly status = 400) {
+    super(message);
+  }
+}
+
+/** A database answer, or its own message to the user. */
+async function call<T extends Record<string, unknown>>(db: Db, fn: string, args: Record<string, unknown>): Promise<T> {
+  const out = await db.rpc<T & { error?: string }>(fn, args);
+  if (out?.error) throw new Refused(out.error, /not found/i.test(out.error) ? 404 : 400);
+  return out;
+}
+
+export async function loadVisual(db: Db, user: string, id: unknown, turns = 60): Promise<VisualProjectFull> {
+  if (!isId(id)) throw new Refused('Which visual project? Its id is missing.');
+  const v = await db.rpc<VisualProjectFull | null>('aro_visual_get', { p_user: user, p_id: id, p_turns: turns });
+  if (!v) throw new Refused('This visual project was not found.', 404);
+  return v;
+}
+
+/** Works out where the work stands from the records, and keeps it with the project. */
+async function settle(db: Db, user: string, id: string): Promise<VisualProjectFull> {
+  const v = await loadVisual(db, user, id);
+  v.state = stateOf(v, v.records);
+  v.summary = summaryOf(v);
+  await db.rpc('aro_visual_state_set', { p_user: user, p_id: id, p_state: v.state, p_summary: v.summary });
+  return v;
+}
+
+async function photoLinks(db: Db, storage: StorageApi | null, user: string, images: Pick<VisualImage, 'id' | 'asset_id'>[]): Promise<Record<string, string>> {
+  if (!storage) return {};
+  const got = await Promise.all(images.map(async (i) => {
+    try {
+      const f = await db.rpc<{ bucket: string; path: string } | null>('aro_asset_file', { p_user: user, p_id: i.asset_id });
+      return f ? [i.id, await storage.signedDownloadUrl(f.bucket, f.path, URL_SECONDS)] as const : null;
+    } catch {
+      return null;
+    }
+  }));
+  return Object.fromEntries(got.filter((g) => g !== null));
+}
+
+/** What the apps get: no hashes, and the reports only in short. */
+async function forApp(db: Db, storage: StorageApi | null, user: string, v: VisualProjectFull) {
+  const urls = await photoLinks(db, storage, user, v.images.slice(-24));
+  return {
+    ...v,
+    images: v.images.map(({ hash: _h, report, ...i }) => ({
+      ...i, ...(urls[i.id] ? { url: urls[i.id] } : {}),
+      report: report ? { kind: report.kind, summary: report.summary, text: report.text.map((t) => t.text).slice(0, 60), unsure: report.unsure.slice(0, 10) } : null,
+    })),
+    resume: resumeText(v),
+    cautions: cautions(v.hazard, usedOnPatients(`${v.equipment} ${v.problem}`) || v.category === 'medical_equipment'),
+  };
+}
+
+async function deleteAsset(db: Db, storage: StorageApi | null, user: string, id: string): Promise<void> {
+  const out = await db.rpc<{ files?: { bucket: string; path: string }[] }>('aro_asset_delete', { p_user: user, p_id: id });
+  for (const f of out?.files ?? []) await storage?.remove(f.bucket, [f.path]);
+}
+
+export async function handleRequest(req: Request, deps: VisualDeps): Promise<Response> {
+  if (req.method === 'OPTIONS') return new Response(null, { headers: CORS_HEADERS });
+  if (req.method !== 'POST') return errorResponse('Method not allowed', 405);
+  const user = await deps.verify(req);
+  if (!user) return errorResponse('Unauthorized', 401);
+  let body: any;
+  try {
+    body = await req.json();
+  } catch {
+    return errorResponse('Invalid JSON body', 400);
+  }
+  const env = deps.env ?? ((name: string) => Deno.env.get(name));
+  const db = deps.db === undefined ? dbFromEnv(env) : deps.db;
+  if (!db) return errorResponse("Visual projects aren't set up on this server yet.", 503);
+  const storage = deps.storage === undefined ? storageFromEnv(env, deps.fetchImpl) : deps.storage;
+  const uid = user.uid;
+  const text = (v: unknown, max: number) => (typeof v === 'string' ? v.trim().slice(0, max) : undefined);
+
+  try {
+    switch (body?.action) {
+      case 'list':
+        return jsonResponse({ projects: await db.rpc<VisualProject[]>('aro_visual_list', { p_user: uid, p_archived: body.archived === true }) });
+      case 'create':
+      case 'update': {
+        if (body.action === 'update' && !isId(body.id)) throw new Refused('Which visual project? Its id is missing.');
+        const p: Record<string, unknown> = {};
+        for (const [k, max] of [['name', 120], ['category', 40], ['equipment', 300], ['problem', 1000], ['status', 20]] as const) {
+          const t = text(body[k], max);
+          if (t !== undefined) p[k] = t;
+        }
+        if (isId(body.project_id)) p.project_id = body.project_id;
+        const saved = await call<{ visual: VisualProject }>(db, 'aro_visual_save', { p_user: uid, p_id: body.action === 'update' ? body.id : null, p });
+        return jsonResponse({ visual: await forApp(db, storage, uid, await settle(db, uid, saved.visual.id)) });
+      }
+      case 'get':
+        return jsonResponse({ visual: await forApp(db, storage, uid, await loadVisual(db, uid, body.id)) });
+      case 'photo_urls': {
+        const ids = (Array.isArray(body.ids) ? body.ids : []).filter(isId).slice(0, 50);
+        const v = await loadVisual(db, uid, body.id, 0);
+        return jsonResponse({ urls: await photoLinks(db, storage, uid, v.images.filter((i) => ids.includes(i.id))), expires_in: URL_SECONDS });
+      }
+      case 'photo_delete': {
+        if (!isId(body.id)) throw new Refused('Which photo?');
+        const out = await call<{ asset_id: string; visual_id: string }>(db, 'aro_visual_image_delete', { p_user: uid, p_image: body.id });
+        await deleteAsset(db, storage, uid, out.asset_id);
+        return jsonResponse({ deleted: true, visual: await forApp(db, storage, uid, await settle(db, uid, out.visual_id)) });
+      }
+      case 'record_correct': {
+        if (!isId(body.id)) throw new Refused('Which record?');
+        const value = body.body && typeof body.body === 'object' && !Array.isArray(body.body) ? body.body as Record<string, unknown> : {};
+        const kept: Record<string, unknown> = {};
+        for (const k of ['value', 'min', 'max', 'tolerance']) if (typeof value[k] === 'number' && Number.isFinite(value[k])) kept[k] = value[k];
+        for (const k of ['unit', 'place', 'name', 'instrument']) if (typeof value[k] === 'string') kept[k] = (value[k] as string).trim().slice(0, 80);
+        if (typeof kept.unit === 'string') {
+          const unit = unitOf(kept.unit);
+          if (!unit) throw new Refused(`ARO doesn't know the unit "${kept.unit}". Use one like V, mA, Ω or °C.`);
+          kept.unit = unit;
+        }
+        const v = await loadVisual(db, uid, body.visual_id, 0);
+        const old = v.records.find((r) => r.id === body.id);
+        if (!old) throw new Refused("This was not found in the project's memory.", 404);
+        // A new number is judged again; the old comparison belonged to the old one.
+        const fixed = Object.keys(kept).length ? corrected(v, old, kept) : { body: {} };
+        const out = await call<{ visual_id: string }>(db, 'aro_visual_record_correct', {
+          p_user: uid, p_record: body.id, p: { text: text(body.text, 1500) || fixed.text, status: text(body.status, 20), body: fixed.body },
+        });
+        return jsonResponse({ visual: await forApp(db, storage, uid, await settle(db, uid, out.visual_id)) });
+      }
+      case 'record_delete': {
+        if (!isId(body.id)) throw new Refused('Which record?');
+        const visual = await db.rpc<string | null>('aro_visual_record_delete', { p_user: uid, p_record: body.id });
+        if (!visual) throw new Refused("This was not found in the project's memory.", 404);
+        return jsonResponse({ deleted: true, visual: await forApp(db, storage, uid, await settle(db, uid, visual)) });
+      }
+      case 'mark_save': {
+        if (body.box !== undefined && !validBox(body.box)) throw new Refused('That place in the photo isn\'t valid.');
+        if (!isId(body.id) && !isId(body.image_id)) throw new Refused('Which mark?');
+        const out = await call(db, 'aro_visual_annotation_save', {
+          p_user: uid, p_id: isId(body.id) ? body.id : null,
+          p: { ...(isId(body.image_id) ? { image_id: body.image_id } : {}), ...(body.box ? { box: body.box } : {}), kind: text(body.kind, 12), label: text(body.label, 120), explanation: text(body.explanation, 600), status: text(body.status, 12) },
+        });
+        return jsonResponse({ mark: out });
+      }
+      case 'mark_delete':
+        if (!isId(body.id)) throw new Refused('Which mark?');
+        return jsonResponse({ deleted: await db.rpc('aro_visual_annotation_delete', { p_user: uid, p_id: body.id }) });
+      case 'delete': {
+        if (!isId(body.id)) throw new Refused('Which visual project?');
+        const out = await call<{ assets: string[] }>(db, 'aro_visual_delete', { p_user: uid, p_id: body.id });
+        if (body.photos === true) for (const a of out.assets) await deleteAsset(db, storage, uid, a);
+        return jsonResponse({ deleted: true, photos_deleted: body.photos === true ? out.assets.length : 0 });
+      }
+      case 'export': {
+        const v = await loadVisual(db, uid, body.id, 400);
+        return jsonResponse({ visual: { ...v, images: v.images.map(({ hash: _h, ...i }) => i) } });
+      }
+      case 'report': {
+        if (!['pdf', 'docx', 'md'].includes(body.format)) throw new Refused('Choose PDF, Word or text.');
+        if (!storage) throw new Refused("Files aren't set up on this server yet.", 503);
+        const v = await loadVisual(db, uid, body.id, 0);
+        const { makeReport } = await import('../_shared/visual/report.ts');
+        const report = await makeReport(v, body.format, async (i: VisualImage) => {
+          const f = await db.rpc<{ bucket: string; path: string } | null>('aro_asset_file', { p_user: uid, p_id: i.asset_id });
+          return f ? (await storage.download(f.bucket, f.path, 12_000_000)).body : null;
+        }, new Date(deps.now?.() ?? Date.now()));
+        const path = `${uid}/visual/${v.id}/report-${crypto.randomUUID()}.${body.format}`;
+        await storage.upload(BUCKET, path, report.bytes, report.mime);
+        const saved = await call<{ asset: { id: string } }>(db, 'aro_asset_save', {
+          p_user: uid,
+          p: {
+            project_id: v.project_id, kind: body.format === 'md' ? 'text' : 'document', title: report.title, source: 'studio', source_ref: `visual-report:${v.id}:${body.format}`,
+            version: { storage_bucket: BUCKET, storage_path: path, mime: report.mime, bytes: report.bytes.length, meta: { visual_id: v.id, refs: report.refs, ext: body.format }, ...(body.format === 'md' ? { text: report.markdown } : {}) },
+            links: v.images.slice(-20).map((i) => ({ to_asset: i.asset_id, relation: 'uses' })),
+          },
+        });
+        return jsonResponse({ url: await storage.signedDownloadUrl(BUCKET, path, URL_SECONDS), asset_id: saved.asset.id, title: report.title, notes: report.notes });
+      }
+      case 'skills':
+        return jsonResponse({ skills: VISUAL_SKILLS.map(({ triggers: _t, steps: _s, ...s }) => s) });
+      case 'turn':
+        return await turn(body, { ...deps, env, db, storage, user });
+      default:
+        return errorResponse('Unknown action.', 400);
+    }
+  } catch (err) {
+    if (err instanceof Refused) return errorResponse(err.message, err.status);
+    if (err instanceof ProviderError) return errorResponse(err.message, err.status);
+    console.error('aro-visual failed:', err instanceof Error ? err.message : err);
+    return errorResponse('Something went wrong. Try again.', 500);
+  }
+}
+
+interface TurnDeps extends VisualDeps {
+  env: (name: string) => string | undefined;
+  db: Db;
+  storage: StorageApi | null;
+  user: VerifiedUser;
+}
+
+async function turn(body: any, deps: TurnDeps): Promise<Response> {
+  const { env, db, storage, user } = deps;
+  const uid = user.uid;
+  const provider = body.provider ?? 'aro';
+  if (!isProviderId(provider)) throw new Refused(`provider must be one of: ${PROVIDER_LIST_TEXT}`);
+  const message = typeof body.message === 'string' ? body.message.trim() : '';
+  if (message.length > MAX_MESSAGE) throw new Refused('That message is too long. Shorten it, or send it in parts.');
+  const images = parseUserImages(body.images);
+  if (typeof images === 'string') throw new Refused(images);
+  const compare = (Array.isArray(body.compare_with) ? body.compare_with : []).filter(isId).slice(0, 2) as string[];
+  const focus = body.focus && isId(body.focus.image_id) && validBox(body.focus.box) ? body.focus as { image_id: string; box: Box } : null;
+  if (!message && !images.length && !focus) throw new Refused('Send a photo or write what you need.');
+  const prepared = await preparePictures(images);
+  if (typeof prepared === 'string') throw new Refused(prepared);
+  if (images.length && !storage) throw new Refused("Photos can't be saved on this server yet.", 503);
+  const taken = ['camera', 'live', 'upload'].includes(body.taken) ? body.taken : 'upload';
+  const turnId = isId(body.turn_id) ? body.turn_id : crypto.randomUUID();
+
+  if (deps.requireTerms) {
+    const needed = await serviceTermsNeeded(db, uid);
+    if (needed) return jsonResponse(needed, 403);
+  }
+  let project: VisualProjectFull;
+  if (isId(body.id)) project = await loadVisual(db, uid, body.id);
+  else {
+    const made = await call<{ visual: VisualProject }>(db, 'aro_visual_save', { p_user: uid, p_id: null, p: isId(body.project_id) ? { project_id: body.project_id } : {} });
+    project = await loadVisual(db, uid, made.visual.id);
+  }
+
+  // "Let's continue" is answered from the memory: exact, at once, and free.
+  if (!prepared.length && !focus && !compare.length && project.records.length && asksToContinue(message)) {
+    const say = resumeText(project);
+    await call(db, 'aro_visual_apply', { p_user: uid, p_id: project.id, p: { turn_id: turnId, user: { text: message }, aro: { text: say, data: { from: 'memory' } } } });
+    const visual = await forApp(db, storage, uid, await settle(db, uid, project.id));
+    return stream((send) => {
+      send({ type: 'project', id: project.id, name: visual.name });
+      send({ type: 'say', text: say });
+      send({ type: 'result', visual, notes: [], cautions: visual.cautions, suggest_solved: false, from: 'memory' });
+      return Promise.resolve();
+    });
+  }
+
+  let limits: GateResult;
+  try {
+    limits = await gate(db, uid, provider === 'aro', await hasFreeAccess(db, user, env));
+  } catch (err) {
+    if (err instanceof GateError) return errorResponse(err.message, 429);
+    throw err;
+  }
+
+  return stream(async (send) => {
+    const traceId = crypto.randomUUID();
+    const admin = limits.admin === true;
+    send({ type: 'project', id: project.id, name: project.name });
+
+    // Who thinks. The user's own model when they chose one; else ARO, the stronger one only for work that needs it.
+    const own: Endpoint[] = provider === 'aro' ? [] : resolveEndpoints(provider, body.model, await keyForRequest(db, uid, provider, body.apiKey, env), 'chat', env);
+    const reader: Endpoint = own[0] ?? { provider: 'aro', kind: 'openai', baseUrl: '', apiKey: '', model: 'aro-1.5', servedBy: 'aro' };
+    let visionUsed = false;
+    const gateway = new VisionGateway(reader, {
+      db, user: uid, admin, env, fetchImpl: deps.fetchImpl, surface: 'visual', traceId, conversationId: project.id, onStatus: (t) => send({ type: 'status', text: t }),
+      log: (c) => {
+        if (c.endpoint.provider === 'aro') visionUsed = true;
+        return logUsage(db, {
+          traceId, userId: uid, surface: 'chat', provider: c.endpoint.provider, aroModel: c.endpoint.provider === 'aro' ? 'aro-vision' : undefined,
+          model: c.endpoint.model, servedBy: c.endpoint.servedBy, usage: c.usage, latencyMs: c.latencyMs, status: c.status,
+        }, env, deps.fetchImpl);
+      },
+    });
+
+    const loadPhoto = async (id: string): Promise<{ image: VisualImage; picture: Picture }> => {
+      const image = project.images.find((i) => i.id === id);
+      const f = image && storage ? await db.rpc<{ bucket: string; path: string } | null>('aro_asset_file', { p_user: uid, p_id: image.asset_id }) : null;
+      if (!image || !f) throw new Refused('That photo is no longer in this project.', 404);
+      const { body: bytes } = await storage!.download(f.bucket, f.path, 12_000_000);
+      const info = inspectPicture(bytes);
+      if (typeof info === 'string') throw new Refused(info);
+      return { image, picture: { info, data: base64Of(bytes), hash: image.hash } };
+    };
+
+    // 1. Look at the photos, keep them, and check the photos themselves.
+    const photos: TurnPhoto[] = [];
+    let comparison = '';
+    if (prepared.length || compare.length) {
+      const before = await Promise.all(compare.map(loadPhoto));
+      const all = [...before.map((b) => b.picture), ...prepared].slice(0, 4);
+      const started = deps.now?.() ?? Date.now();
+      const question = message || 'What is this, and what matters on it for working on it?';
+      const context = project.equipment || project.problem ? `${question}\n(Working on: ${[project.equipment, project.problem].filter(Boolean).join('. ').slice(0, 300)})` : question;
+      let failed = '';
+      const reading = await gateway.read(all, context).catch((err) => { failed = err instanceof Error ? err.message : ''; return null; });
+      comparison = reading?.comparison ?? '';
+      await gateway.record({ route: reading ? 'read' : 'failed', capability: await gateway.sight(), pictures: all.length, reading: reading ?? undefined, ms: (deps.now?.() ?? Date.now()) - started });
+      for (const [k, b] of before.entries()) photos.push({ id: b.image.id, n: b.image.n, report: reading?.reports[k] ?? b.image.report, problems: [] });
+      for (const [k, p] of prepared.entries()) {
+        const at = before.length + k;
+        const report = at < all.length ? reading?.reports[at] ?? null : null;
+        let problems: string[] = [];
+        let size = { width: p.info.width, height: p.info.height };
+        if (p.info.orientation >= 5) size = { width: size.height, height: size.width };
+        if (canDecode(p.info)) {
+          try {
+            problems = photoQuality(decodePicture(bytesOf(p.data)!, p.info)).problems;
+          } catch { /* the reader said what it could see */ }
+        }
+        const known = project.images.find((i) => i.hash === p.hash);
+        let assetId = known?.asset_id;
+        if (!assetId) {
+          const path = `${uid}/visual/${project.id}/${p.hash.slice(0, 40)}.${EXT[p.info.type]}`;
+          const bytes = bytesOf(p.data)!;
+          await storage!.upload(BUCKET, path, bytes, p.info.type);
+          const saved = await call<{ asset: { id: string } }>(db, 'aro_asset_save', {
+            p_user: uid,
+            p: {
+              project_id: project.project_id, kind: 'image', title: (report?.summary.split(/[.\n]/)[0] || 'Photo').slice(0, 120), source: 'studio', source_ref: `visual:${project.id}:${p.hash.slice(0, 32)}`,
+              version: { storage_bucket: BUCKET, storage_path: path, mime: p.info.type, bytes: bytes.length, sha256: p.hash, meta: { visual_id: project.id, taken, ...size } },
+            },
+          });
+          assetId = saved.asset.id;
+        }
+        const image = await call<{ id: string; n: number }>(db, 'aro_visual_image_add', {
+          p_user: uid, p_id: project.id,
+          p: { asset_id: assetId, hash: p.hash, ...size, taken, caption: report?.summary.slice(0, 400) ?? '', ...(report ? { report } : {}) },
+        });
+        photos.push({ id: image.id, n: image.n, report, problems });
+      }
+      if (!reading) {
+        // The photos are safe in the project: nothing has to be taken again.
+        throw new ProviderError(`${prepared.length ? 'Your photo is saved in the project, but' : 'The photo'} ${prepared.length ? 'it ' : ''}couldn't be read just now. ${failed.slice(0, 300) || 'Try again in a moment.'}`, 502, true);
+      }
+      if (all.length < before.length + prepared.length) send({ type: 'status', text: 'Only four photos are looked at in one message.' });
+    }
+    if (focus) {
+      // A closer look at the part the user pointed to: only that piece is sent.
+      send({ type: 'status', text: 'Looking closer at that part…' });
+      const { image, picture } = await loadPhoto(focus.image_id);
+      if (!canDecode(picture.info)) throw new ProviderError('ARO can\'t zoom into this kind of file. Send a closer photo instead.', 400, false);
+      const area = widen(focus.box);
+      const cut = cropPicture(decodePicture(bytesOf(picture.data)!, picture.info), area);
+      const [piece] = await preparePictures([{ data: base64Of(cut) }]) as Picture[];
+      const reading = await gateway.read([piece], message || 'What is this part, and is anything wrong with it?');
+      const report = reportInPicture(reading.reports[0]!, area);
+      const at = photos.findIndex((p) => p.id === image.id);
+      if (at >= 0) photos.splice(at, 1);
+      photos.unshift({ id: image.id, n: image.n, report: { ...report, summary: `A closer look at one part: ${report.summary}` }, problems: [] });
+    }
+
+    // 2. Think.
+    const parts = partsOf(photos.map((p) => ({ id: p.id, n: p.n, report: p.report })));
+    const input: TurnInput = {
+      project, message, photos, parts, comparison,
+      skills: pickSkills(`${message} ${project.turns.length ? '' : project.problem}`, project.category, photos.length > 0, compare.length > 0),
+    };
+    const hazard = hazardOf(input);
+    const prompt = turnPrompt(input, hazard);
+    send({ type: 'status', text: 'Thinking it through…' });
+    const paid: { model: string; via?: string }[] = [];
+    const endpoints = own.length ? own : await aroThinkers(db, uid, admin, env, deps.fetchImpl, needsStrongModel(input, hazard), visionUsed, message, paid);
+    const words = new SayStream();
+    let raw = '';
+    let error: unknown;
+    for (const [i, e] of endpoints.entries()) {
+      const started = Date.now();
+      let usage: Extract<StreamEvent, { type: 'usage' }> | undefined;
+      const log = (status: 'ok' | 'error') => logUsage(db, {
+        traceId, userId: uid, surface: 'chat', provider: e.provider, aroModel: e.provider !== 'aro' ? undefined : e.servedBy === 'runpod' ? 'aro-vision' : 'aro-1.5',
+        model: e.model, servedBy: e.servedBy, usage, latencyMs: Date.now() - started, status,
+      }, env, deps.fetchImpl);
+      try {
+        for await (const ev of streamChat(e, [{ role: 'system', content: prompt.system }, { role: 'user', content: prompt.user }], {
+          fetchImpl: deps.fetchImpl, maxTokens: ANSWER_TOKENS, signal: AbortSignal.timeout(ANSWER_TIMEOUT_MS),
+        })) {
+          if (ev.type === 'usage') usage = ev;
+          if (ev.type !== 'content') continue;
+          raw += ev.text;
+          const more = words.add(ev.text);
+          if (more) send({ type: 'say', text: more });
+        }
+        if (!raw.trim()) throw new ProviderError(`${e.model} returned nothing.`, 502, true);
+        await log('ok');
+        error = undefined;
+        break;
+      } catch (err) {
+        await log('error');
+        error = err;
+        if (raw.trim() || i === endpoints.length - 1 || !canTryNext(err)) break;
+      }
+    }
+    if (error && !raw.trim()) {
+      for (const p of paid) await refund(db, uid, p.model, p.via).catch(() => {});
+      throw error;
+    }
+
+    // 3. Check, remember, and say where we are.
+    const result = checkReply(raw, input);
+    await call(db, 'aro_visual_apply', {
+      p_user: uid, p_id: project.id,
+      p: {
+        turn_id: turnId, user: { text: message, image_ids: photos.filter((p) => !compare.includes(p.id)).map((p) => p.id) },
+        aro: { text: result.say, data: { notes: result.notes, skills: input.skills.map((s) => s.id) } },
+        ...result.payload,
+      },
+    });
+    const visual = await forApp(db, storage, uid, await settle(db, uid, project.id));
+    send({ type: 'result', visual, say: result.say, notes: result.notes, cautions: result.cautions, suggest_solved: result.suggestSolved, ...(error ? { cut: true } : {}) });
+  });
+}
+
+/**
+ * ARO's own models for this turn. The stronger one (ARO Vision's model, which also reasons in text) only when the work
+ * needs it, inside the user's ARO Vision allowance; a message whose photo it has just read isn't counted twice.
+ */
+async function aroThinkers(
+  db: Db, uid: string, admin: boolean, env: TurnDeps['env'], fetchImpl: typeof fetch | undefined, strong: boolean, counted: boolean, message: string,
+  paid: { model: string; via?: string }[],
+): Promise<Endpoint[]> {
+  const out: Endpoint[] = [];
+  if (strong) {
+    try {
+      let ok = counted || admin;
+      let served = 'aro-vision';
+      if (!ok) {
+        const cap = Number(env('ARO_VISION_DAILY') ?? '') || DEFAULT_DAILY;
+        const look = await authorize(db, uid, 'aro-vision', false);
+        served = look.model?.served_name ?? served;
+        if (look.allowed && look.via !== 'credits' && !(look.limit == null && (look.used ?? 0) >= cap)) {
+          const auth: Authorization = await authorize(db, uid, 'aro-vision');
+          ok = auth.allowed;
+          if (ok) paid.push({ model: 'aro-vision', via: auth.via });
+        }
+      }
+      if (ok) out.push(...(await withoutUnfundedRunpod(aroEndpoints('vision', served, env), env, fetchImpl)).endpoints);
+    } catch { /* ARO 1.5 answers */ }
+  }
+  // Also behind the stronger one, so a server that is down doesn't stop the work.
+  try {
+    const aro = await resolveAro(db, uid, 'aro-1.5', [{ role: 'user', content: message || 'Look at the photo.' }], env, admin);
+    paid.push({ model: aro.aroModel, via: aro.authorization.via });
+    out.push(...aro.endpoints);
+  } catch (err) {
+    if (!out.length) throw err;
+  }
+  return out;
+}
+
+function stream(run: (send: (payload: Record<string, unknown>) => void) => Promise<void>): Response {
+  return new Response(new ReadableStream<Uint8Array>({
+    async start(controller) {
+      const stop = keepAlive(controller);
+      const send = (payload: Record<string, unknown>) => controller.enqueue(sseFrame(payload));
+      try {
+        await run(send);
+      } catch (err) {
+        const mine = err instanceof ProviderError || err instanceof Refused;
+        if (!mine) console.error('aro-visual turn failed:', err instanceof Error ? err.message : err);
+        send({ type: 'error', message: mine ? (err as Error).message : 'Something went wrong. Your photos are kept; try again.' });
+      } finally {
+        stop();
+        controller.enqueue(SSE_DONE);
+        controller.close();
+      }
+    },
+  }), { headers: SSE_HEADERS });
+}

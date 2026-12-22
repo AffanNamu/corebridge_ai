@@ -13,9 +13,9 @@ export type SkillCategory =
 /** Where an entry runs. */
 export type SkillEnvironment = 'none' | 'sandbox' | 'browser' | 'bridge' | 'gpu' | 'service';
 
-/** The places that may use an entry: chat, ARO Code, Workspace (aro-studio), background jobs. */
-export type SkillSurface = 'chat' | 'code' | 'studio' | 'jobs';
-export const SURFACES: SkillSurface[] = ['chat', 'code', 'studio', 'jobs'];
+/** The places that may use an entry: chat, ARO Code, Workspace (aro-studio), background jobs, ARO Vision (aro-visual). */
+export type SkillSurface = 'chat' | 'code' | 'studio' | 'jobs' | 'visual';
+export const SURFACES: SkillSurface[] = ['chat', 'code', 'studio', 'jobs', 'visual'];
 
 /**
  * live: its tests and one real run have passed, so it may be shown as available.
@@ -43,4 +43,15 @@ export interface SkillManifest {
   /** Tools a method skill may call (empty for capabilities: they are the tool). */
   tools?: string[];
   license?: string;
+  /** What it works from, e.g. "photo", "measurement". */
+  inputs?: string[];
+  /** What does the work: ARO's own code, a model that sees, or a text model. */
+  needs?: string;
+  /** Other entries it builds on. */
+  dependsOn?: string[];
+  /** What it may use on the user's device or account. */
+  access?: string[];
+  safety?: string;
+  /** How its result is checked. */
+  verify?: string;
 }
