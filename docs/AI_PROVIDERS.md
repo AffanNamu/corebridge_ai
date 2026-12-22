@@ -28,6 +28,7 @@ still apply).
 | xAI (Grok) | `api.x.ai/v1` | `/models` | |
 | Moonshot AI (Kimi) | `api.moonshot.ai/v1` | `/models` | |
 | Felo API | `openapi.felo.ai/api/v1` | `/models` | Also lists image, video, speech and decision models; only `model_kind: chat` is kept |
+| Relace | `models.relace.ai/v1` | `/models` | Low-priced open models (DeepSeek, GLM, Kimi) with a 1M-token context. Its list says which models read pictures (`input_modalities`). Free accounts: 15 requests a minute |
 | Requesty | `router.requesty.ai/v1` | `/models` | A wrong key gets 403 |
 | Vercel AI Gateway | `ai-gateway.vercel.sh/v1` | `/models` | |
 | DeepInfra | `api.deepinfra.com/v1/openai` | `/models` | Open models |
@@ -100,17 +101,17 @@ How it works:
 
 **Tested only with fake providers so far.** No real OpenRouter, Bedrock or other key has been used yet. Known
 endpoint answers to a made-up key (2026-12-20): 401 from OpenRouter, Groq, Together, Fireworks, DeepSeek, Mistral,
-Cerebras, Moonshot, Bedrock, Felo, Vercel, DeepInfra, Nebius, Hyperbolic and Z.ai; 403 from Requesty and Novita
+Cerebras, Moonshot, Bedrock, Felo, Vercel, DeepInfra, Nebius, Hyperbolic, Z.ai and Relace (2026-12-22); 403 from Requesty and Novita
 (`/v3/user`); 400 from xAI.
 
 Not added yet, because a key can't be checked without spending money: NVIDIA (`integrate.api.nvidia.com`), SambaNova
 and SiliconFlow answer `/models` without a key and have no free key check. MiniMax and Cohere's compatibility API were
 not confirmed to list models.
 
-## 2. ARO's own cloud accounts: OpenRouter, Felo and Amazon Bedrock
+## 2. ARO's own cloud accounts: OpenRouter, Felo, Relace and Amazon Bedrock
 
-ARO's own models (ARO 1.5, ARO Code and the others) can be answered through ARO's own accounts at **OpenRouter**, **Felo**
-and **Amazon Bedrock**, as well as ARO's own GPU server. Each account is turned on by a Supabase secret holding its key.
+ARO's own models (ARO 1.5, ARO Code and the others) can be answered through ARO's own accounts at **OpenRouter**, **Felo**,
+**Relace** and **Amazon Bedrock**, as well as ARO's own GPU server. Each account is turned on by a Supabase secret holding its key.
 Users still see "ARO 1.5"; plans, token allowances, rate limits and the daily budget work as for any ARO call. This is
 separate from section 1: there a user brings their own key and pays the provider; here ARO pays.
 
@@ -118,7 +119,8 @@ separate from section 1: there a user brings their own key and pays the provider
 
 1. Migrations `20270111000000_aro_more_providers.sql` (applied 2026-12-20) and
    `20270112000000_aro_cloud_providers.sql` (applied 2026-12-20). The second makes the cost log record the price of
-   ARO calls served by Felo and Bedrock.
+   ARO calls served by Felo and Bedrock. `20270120000000_aro_relace.sql` does the same for Relace: **apply it before setting
+   the Relace secret**, or those calls are logged as $0 and the daily budget doesn't see them.
 2. Make each key **with a spending limit** where the provider offers one (for example the daily budget × 30).
 3. Supabase → Edge Functions → Secrets, one secret per account you want to use:
 
@@ -126,9 +128,10 @@ separate from section 1: there a user brings their own key and pays the provider
 |---|---|---|---|
 | OpenRouter | `ARO_OPENROUTER_API_KEY` | openrouter.ai → Keys | `qwen/qwen3.8-flash` (reads pictures) |
 | Felo | `ARO_FELO_API_KEY` | openapi.felo.ai → Console → API keys | `qwen3.8-flash` (reads pictures) |
+| Relace | `ARO_RELACE_API_KEY` | app.relace.ai | `deepseek-ai/DeepSeek-V4.1-Flash` (text only) |
 | Amazon Bedrock | `ARO_BEDROCK_API_KEY` | AWS console → Amazon Bedrock → API keys | `openai.gpt-oss-120b` (text only) |
 
-4. Optional secrets. `<P>` is `OPENROUTER`, `FELO` or `BEDROCK`:
+4. Optional secrets. `<P>` is `OPENROUTER`, `FELO`, `RELACE` or `BEDROCK`:
 
 | Secret | Default | Effect |
 |---|---|---|
@@ -137,7 +140,7 @@ separate from section 1: there a user brings their own key and pays the provider
 | `ARO_<P>_MODELS` | none | JSON, a model per ARO model, e.g. `{"aro-code":"<model id>"}` |
 | `ARO_<P>_USD_PER_MTOK_IN`, `ARO_<P>_USD_PER_MTOK_OUT` | the default model's price | USD per million tokens, for the cost log when the provider doesn't report a price. Set them whenever you change `ARO_<P>_MODEL`. |
 | `ARO_BEDROCK_REGION` | `us-east-1` | The AWS region of the Bedrock key. An invalid region turns Bedrock off. |
-| `ARO_PROVIDER_ORDER` | `openrouter,felo,bedrock,own` | Which to try first. `own` is ARO's own GPU server. Unknown names are skipped; missing ones are tried last. If one fails, ARO tries the next. |
+| `ARO_PROVIDER_ORDER` | `openrouter,felo,relace,bedrock,own` | Which to try first. `own` is ARO's own GPU server. Unknown names are skipped; missing ones are tried last. If one fails, ARO tries the next. |
 | `ARO_SITE_URL` | none | An `https://` site address sent to OpenRouter as `HTTP-Referer` |
 | `ARO_OPENROUTER_ZDR` | off | `true`: OpenRouter's Zero Data Retention endpoints only |
 
@@ -151,11 +154,30 @@ use them to train models. Felo passes each request to a host that serves the mod
 Alibaba) and its API terms make no promises about training or sharing, so the privacy policy names Felo as such. A user's
 own keys are not changed by any of this: that provider's own settings apply.
 
-**Cost.** OpenRouter puts the price of each answer in `usage.cost` and the cost log records it. For Felo and Bedrock the
-cost is tokens × the price above (`ARO_<P>_USD_PER_MTOK_IN/_OUT`), recorded with `served_by = 'felo'` or `'bedrock'`, so
+**Cost.** OpenRouter puts the price of each answer in `usage.cost` and the cost log records it. For Felo, Relace and Bedrock the
+cost is tokens × the price above (`ARO_<P>_USD_PER_MTOK_IN/_OUT`), recorded with `served_by = 'felo'`, `'relace'` or `'bedrock'`, so
 the daily budget and its alerts see the spend. Prices on 2026-12-20, per million tokens in / out: `qwen/qwen3.8-flash` on
 OpenRouter $0.15 / $0.47, `qwen3.8-flash` on Felo $0.15 / $0.47, `openai.gpt-oss-120b` on Bedrock $0.15 / $0.60 (Felo's
 listing of Bedrock's price). Check the current prices before relying on them.
+
+**Relace.** Prices from docs.relace.ai on 2026-12-14, US$ per million tokens in / out:
+
+| Model id | In | Out |
+|---|---|---|
+| `deepseek-ai/DeepSeek-V4.1-Flash` (default) | 0.075 | 0.30 |
+| `deepseek-ai/DeepSeek-V4-Flash-0731` | 0.14 | 0.28 |
+| `deepseek-ai/DeepSeek-V4-Pro` | 0.50 | 2.00 |
+| `z-ai/glm-5.3` | 0.75 | 2.40 |
+| `moonshotai/kimi-k3.1-pro` | 1.50 | 7.50 |
+
+- To try Relace first: `ARO_PROVIDER_ORDER` = `relace,openrouter,felo,bedrock,own`.
+- **Before customers use it, ask Relace for permission in writing.** Its Terms of Use forbid "sharing or reselling API access
+  without explicit permission". Serving ARO's answers through it may or may not count as that; only Relace can say.
+- Its Zero Data Retention Policy (effective 2026-09-21) says prompts and answers are not stored and not used for training. Token
+  counts and times are kept for billing.
+- A free account gets 15 requests a minute, too few for many users at once. ARO then tries the next account.
+- Thinking tokens count towards the output limit, and no documented setting turns thinking off on this API. Not yet tested with
+  a real key: how often that shortens an answer, and how good the answers are in African languages.
 
 Code: `aroCloud`, `aroProviderOrder` and `aroEndpoints` in `supabase/functions/_shared/aro.ts`; `callCost` in
 `_shared/llm/types.ts`. Tests: `supabase/functions/tests/more_providers_test.ts`.

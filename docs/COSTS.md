@@ -171,9 +171,10 @@ How the cost is estimated:
 - **ARO's own OpenRouter (`served_by = 'openrouter'`, provider `aro`):** the exact price OpenRouter reports in the answer
   (`usage.cost`, in US dollars). If an answer has no price, tokens × `fallback_usd_per_mtok_in/out`. Needs migration
   `20270111000000`. See `docs/AI_PROVIDERS.md`.
-- **ARO's own Felo and Amazon Bedrock (`served_by = 'felo'` / `'bedrock'`, provider `aro`):** tokens × the price in
-  `ARO_FELO_USD_PER_MTOK_IN/_OUT` or `ARO_BEDROCK_USD_PER_MTOK_IN/_OUT` (the default model's price when not set). If no price
-  is known, tokens × `fallback_usd_per_mtok_in/out`. Needs migration `20270112000000`; before it, these calls log $0.
+- **ARO's own Felo, Relace and Amazon Bedrock (`served_by = 'felo'` / `'relace'` / `'bedrock'`, provider `aro`):** tokens × the price in
+  `ARO_FELO_…`, `ARO_RELACE_…` or `ARO_BEDROCK_USD_PER_MTOK_IN/_OUT` (the default model's price when not set). If no price
+  is known, tokens × `fallback_usd_per_mtok_in/out`. Needs migration `20270112000000`
+  (Relace: `20270120000000`); before it, these calls log $0.
 - **Bring-your-own-key** (including a user's own OpenRouter, Bedrock or other key): $0 to us, since the user's key pays;
   tokens are still recorded.
 

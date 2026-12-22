@@ -7,7 +7,7 @@ import { firebase } from './firebase';
 
 /** One key, many models (supabase/functions/_shared/llm/catalog.ts): OpenRouter, Amazon Bedrock and others. */
 export const HUB_PROVIDERS = [
-  'openrouter', 'felo', 'bedrock', 'requesty', 'vercel', 'huggingface', 'together', 'fireworks', 'deepinfra', 'novita',
+  'openrouter', 'felo', 'relace', 'bedrock', 'requesty', 'vercel', 'huggingface', 'together', 'fireworks', 'deepinfra', 'novita',
   'nebius', 'hyperbolic', 'groq', 'cerebras', 'deepseek', 'mistral', 'xai', 'moonshot', 'zai',
 ] as const;
 export const KEY_PROVIDERS = ['claude', 'openai', 'gemini', 'qwen', ...HUB_PROVIDERS] as const;

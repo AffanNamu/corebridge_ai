@@ -198,23 +198,26 @@ export async function resolveAro(
  * ARO's own cloud accounts can serve ARO's models too (Supabase secrets; docs/AI_PROVIDERS.md):
  *   OpenRouter  ARO_OPENROUTER_API_KEY
  *   Felo        ARO_FELO_API_KEY
+ *   Relace      ARO_RELACE_API_KEY
  *   Bedrock     ARO_BEDROCK_API_KEY (+ ARO_BEDROCK_REGION, default us-east-1)
  * Each takes ARO_<P>_MODEL, ARO_<P>_VISION_MODEL, ARO_<P>_MODELS (JSON, one model per ARO model) and
  * ARO_<P>_USD_PER_MTOK_IN / _OUT (price per million tokens, for the cost log when the provider doesn't report one).
  * ARO_PROVIDER_ORDER says which goes first, e.g. "felo,bedrock,own,openrouter" ("own" = ARO's GPU server); the
- * default is "openrouter,felo,bedrock,own". The backup model (ARO_FALLBACK_*) is always last. The user's plan,
+ * default is "openrouter,felo,relace,bedrock,own". The backup model (ARO_FALLBACK_*) is always last. The user's plan,
  * token allowance and the daily budget apply as for any ARO call (aro_log_usage, served_by = the provider).
  */
 export const ARO_REPETITION_PENALTY = 1.1;
 
-export type AroCloudId = 'openrouter' | 'felo' | 'bedrock';
-export const ARO_CLOUD_IDS: readonly AroCloudId[] = ['openrouter', 'felo', 'bedrock'];
+export type AroCloudId = 'openrouter' | 'felo' | 'relace' | 'bedrock';
+export const ARO_CLOUD_IDS: readonly AroCloudId[] = ['openrouter', 'felo', 'relace', 'bedrock'];
 
 /** Default model per cloud, and its price (US$ per million tokens) for the cost log. */
 export const ARO_CLOUD_DEFAULTS: Record<AroCloudId, { model: string; price: { input: number; output: number } }> = {
   // Reads pictures too. OpenRouter reports the exact cost of every call, so its price is only a fallback.
   openrouter: { model: 'qwen/qwen3.8-flash', price: { input: 0.15, output: 0.47 } },
   felo: { model: 'qwen3.8-flash', price: { input: 0.15, output: 0.47 } },
+  // Text only: set ARO_RELACE_VISION_MODEL for pictures. Price on 2026-12-14 (docs.relace.ai).
+  relace: { model: 'deepseek-ai/DeepSeek-V4.1-Flash', price: { input: 0.075, output: 0.3 } },
   // Text only: set ARO_BEDROCK_VISION_MODEL for pictures.
   bedrock: { model: 'openai.gpt-oss-120b', price: { input: 0.15, output: 0.6 } },
 };
@@ -282,7 +285,7 @@ export function aroOpenRouter(kind: string, servedName: string, env: Env): Endpo
   return aroCloud('openrouter', kind, servedName, env);
 }
 
-/** "openrouter,felo,bedrock,own" by default; unknown names are skipped, missing ones are added at the end. */
+/** "openrouter,felo,relace,bedrock,own" by default; unknown names are skipped, missing ones are added at the end. */
 export function aroProviderOrder(env: Env): Array<AroCloudId | 'own'> {
   const all: Array<AroCloudId | 'own'> = [...ARO_CLOUD_IDS, 'own'];
   const asked = (env('ARO_PROVIDER_ORDER') ?? '').toLowerCase().split(',').map((s) => s.trim())

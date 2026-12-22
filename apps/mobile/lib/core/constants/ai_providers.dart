@@ -25,6 +25,8 @@ class AiProviders {
         'https://openrouter.ai/keys', 'many'),
     HubProvider('felo', 'Felo API', 'One key for 100+ chat models (Claude, GPT, Gemini, DeepSeek, GLM and open models), billed per call.',
         'https://openapi.felo.ai/console/api-keys', 'many'),
+    HubProvider('relace', 'Relace', 'Low-priced open models with a very long memory: DeepSeek, GLM and Kimi. Prompts are not kept.',
+        'https://app.relace.ai', 'many'),
     HubProvider('bedrock', 'Amazon Bedrock', 'An Amazon Bedrock API key and its AWS region.',
         'https://console.aws.amazon.com/bedrock/home#/api-keys', 'many', needsRegion: true),
     HubProvider('requesty', 'Requesty', 'A model router: one key for many providers.',

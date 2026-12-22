@@ -72,6 +72,15 @@ function providers(right = KEY) {
         { id: 'kokoro-82m', model_kind: 'audio_speech' }, { id: 'claude-fable-5.2:batch', model_kind: 'chat' },
       ] });
     }
+    // Relace's record shape (docs.relace.ai, List Models).
+    if (url === 'https://models.relace.ai/v1/models') {
+      const text = [{ type: 'text', max_length: { value: 1048576, unit: 'token' } }];
+      return Response.json({ object: 'list', data: [
+        { id: 'z-ai/glm-5.3', object: 'model', created: 1789006000, input_modalities: [{ type: 'text' }], output_modalities: text },
+        { id: 'deepseek-ai/DeepSeek-V4.1-Flash', object: 'model', created: 1789006620, input_modalities: [{ type: 'text' }], output_modalities: text },
+        { id: 'moonshotai/kimi-k3.1-pro', object: 'model', created: 1789006500, input_modalities: [{ type: 'text' }, { type: 'image' }], output_modalities: text },
+      ] });
+    }
     if (url === 'https://api.novita.ai/v3/user') return Response.json({ user_id: 'someone' });
     if (url === 'https://router.huggingface.co/v1/models') return Response.json({ data: [{ id: 'deepseek-ai/DeepSeek-V4.1-Flash' }, { id: 'Qwen/Qwen4-35B-A3B' }] });
     if (url === 'https://api.together.xyz/v1/models') {
@@ -93,7 +102,7 @@ function providers(right = KEY) {
 }
 
 Deno.test('catalogue: every provider is a known id, has a key page and an https base URL', () => {
-  assertEquals(HUB_PROVIDER_IDS.length, 19);
+  assertEquals(HUB_PROVIDER_IDS.length, 20);
   for (const id of HUB_PROVIDER_IDS) {
     assert(isProviderId(id), id);
     assert(KEY_PROVIDERS.includes(id), id);
@@ -243,12 +252,12 @@ Deno.test({ name: 'other providers: xAI 400 means a wrong key; catalogue action;
   assertEquals(groq.key.profile.models, ['some-model-large'], 'speech models left out');
 
   const catalogue = await (await keys(call({ action: 'provider_catalog' }), deps)).json();
-  assertEquals(catalogue.providers.length, 19);
+  assertEquals(catalogue.providers.length, 20);
   assertEquals(catalogue.providers[0].name, 'OpenRouter');
   assertEquals((await keys(call({ action: 'provider_save', provider: 'perplexity', key: KEY }), deps)).status, 400);
   const bad = await router(chat({ provider: 'nope', messages: [] }), deps);
   assertEquals(bad.status, 400);
-  assertStringIncludes((await bad.json()).error, 'openrouter, felo, bedrock');
+  assertStringIncludes((await bad.json()).error, 'openrouter, felo, relace, bedrock');
 }});
 
 Deno.test('ARO on its own OpenRouter: first by default, after ARO\'s server as a backup, per-model choice, pictures', () => {
@@ -312,7 +321,7 @@ Deno.test('ARO on its own Felo and Amazon Bedrock accounts: order, region, model
   const all = { ...own, ARO_OPENROUTER_API_KEY: 'or', ARO_FELO_API_KEY: ' Bearer felo-key ', ARO_BEDROCK_API_KEY: 'br-key' };
   // Default: the three clouds in this order, then ARO's own server.
   assertEquals(aroEndpoints('text', 'aro-1.5', env(all)).map((e) => e.servedBy), ['openrouter', 'felo', 'bedrock', 'aro']);
-  assertEquals(aroProviderOrder(env({})), ['openrouter', 'felo', 'bedrock', 'own']);
+  assertEquals(aroProviderOrder(env({})), ['openrouter', 'felo', 'relace', 'bedrock', 'own']);
   // The owner chooses: Felo first, then Bedrock, ARO's server, OpenRouter last; unknown names are skipped.
   const chosen = env({ ...all, ARO_PROVIDER_ORDER: 'felo, bedrock, own, nope', ARO_FALLBACK_BASE_URL: 'https://f.example/v1', ARO_FALLBACK_MODEL: 'f' });
   assertEquals(aroEndpoints('text', 'aro-1.5', chosen).map((e) => e.servedBy), ['felo', 'bedrock', 'aro', 'openrouter', 'fallback']);
@@ -373,3 +382,45 @@ Deno.test({ name: 'ARO on Felo or Bedrock counts towards the daily budget', ...o
   assertEquals(Number(bedrock!.spent_today_usd), 2.25);
 }});
 
+Deno.test({ name: 'Relace: your own key is checked, saved and used; its list says which models read pictures', ...opts, fn: async () => {
+  const db = await testDb();
+  const { fetchImpl, seen } = providers();
+  const deps = { verify: as('u1'), db, env: env(), fetchImpl };
+  const wrong = await keys(call({ action: 'provider_save', provider: 'relace', key: 'rlc-wrong-0123456789abcdef' }), deps);
+  assertEquals(wrong.status, 400);
+  assertStringIncludes((await wrong.json()).error, "Relace didn't accept this key");
+  const saved = await (await keys(call({ action: 'provider_save', provider: 'relace', key: KEY }), deps)).json();
+  assertEquals(saved.key.profile.models, ['deepseek-ai/DeepSeek-V4.1-Flash', 'moonshotai/kimi-k3.1-pro', 'z-ai/glm-5.3']);
+  assertEquals(saved.key.profile.visionModels, ['moonshotai/kimi-k3.1-pro'], 'from input_modalities');
+  seen.length = 0;
+  const answer = await router(chat({ provider: 'relace', model: 'z-ai/glm-5.3', messages: [{ role: 'user', content: 'hi' }] }), deps);
+  assertStringIncludes(await answer.text(), 'hello from the hub');
+  const sent = seen.find((x) => x.url.endsWith('/chat/completions'))!;
+  assertEquals([sent.url, sent.auth, sent.body.model], ['https://models.relace.ai/v1/chat/completions', `Bearer ${KEY}`, 'z-ai/glm-5.3']);
+  const rows = await db.sql<{ cost_usd: string }>("select cost_usd from aro_usage_events where provider = 'relace'");
+  assertEquals(rows.map((r) => Number(r.cost_usd)), [0], 'your key pays, not ARO');
+}});
+
+Deno.test({ name: 'ARO on its own Relace account: order, model, price, pictures, daily budget', ...opts, fn: async () => {
+  const on = { ARO_MODEL_BASE_URL: 'https://api.runpod.ai/v2/aro/openai/v1', ARO_MODEL_API_KEY: 'rk', ARO_RELACE_API_KEY: ' Bearer rlc-key ' };
+  assertEquals(aroEndpoints('text', 'aro-1.5', env(on)).map((e) => e.servedBy), ['relace', 'aro']);
+  assertEquals(aroEndpoints('text', 'aro-1.5', env({ ...on, ARO_OPENROUTER_API_KEY: 'or', ARO_PROVIDER_ORDER: 'relace,own' })).map((e) => e.servedBy), ['relace', 'aro', 'openrouter']);
+  const relace = aroCloud('relace', 'text', 'aro-1.5', env(on))!;
+  assertEquals([relace.provider, relace.baseUrl, relace.apiKey, relace.model], ['aro', 'https://models.relace.ai/v1', 'rlc-key', 'deepseek-ai/DeepSeek-V4.1-Flash']);
+  assertEquals(relace.priceUsdPerMTok, { input: 0.075, output: 0.3 });
+  // The default model only reads text, so Relace sits out for pictures unless a model is set.
+  assertEquals(aroCloud('relace', 'vision', 'aro-vision', env(on)), null);
+  assertEquals(aroCloud('relace', 'vision', 'aro-vision', env({ ...on, ARO_RELACE_VISION_MODEL: 'moonshotai/kimi-k3.1-pro' }))!.model, 'moonshotai/kimi-k3.1-pro');
+
+  const { fetchImpl, seen } = providers('rlc-key');
+  for await (const _ of streamChat(relace, [{ role: 'user', content: 'hi' }], { thinking: false, fetchImpl })) { /* read to the end */ }
+  assertEquals([seen[0]!.url, seen[0]!.body.chat_template_kwargs, seen[0]!.body.provider], ['https://models.relace.ai/v1/chat/completions', undefined, undefined]);
+
+  const db = await testDb();
+  const log = (provider: 'aro' | 'relace') => logUsage(db, {
+    traceId: crypto.randomUUID(), userId: 'u1', surface: 'chat', provider, aroModel: provider === 'aro' ? 'aro-1.5' : undefined, latencyMs: 900,
+    model: 'deepseek-ai/DeepSeek-V4.1-Flash', servedBy: 'relace', usage: { input: 1_000_000, output: 1_000_000, costUsd: 0.375 },
+  }, env());
+  assertEquals((await log('aro'))!.cost_usd, 0.375);
+  assertEquals((await log('relace'))!.cost_usd, 0, "a user's own key");
+}});

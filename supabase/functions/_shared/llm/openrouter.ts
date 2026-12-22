@@ -46,6 +46,7 @@ export function openRouterMaxTokens(thinking: boolean): number {
 const TOP_UP: Record<string, string> = {
   openrouter: 'openrouter.ai/settings/credits',
   felo: 'Billing in the Felo API console',
+  relace: 'app.relace.ai (Billing)',
 };
 
 const NO_CREDIT = /insufficient[_ ]?(credit|balance|fund|quota)s?|not enough (credit|balance|funds)|can only afford/i;

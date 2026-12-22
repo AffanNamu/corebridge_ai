@@ -20,8 +20,9 @@
 > | Providers | `_shared/llm/providers.ts`, `_shared/llm/catalog.ts`, `_shared/web.ts`, `file-process` (Cloudinary), `_shared/docs_lookup.ts` (Context7) |
 > | Open models run by ARO on rented GPUs (RunPod); makers receive no requests | `training/serverless/aro-models.endpoint.json` (vLLM), `infra/` workers. vLLM's own usage stats (hardware and model type, no prompts) are on unless `VLLM_NO_USAGE_STATS=1` |
 > | ARO's own OpenRouter calls ask for hosts that don't collect data | `_shared/aro.ts` `aroOpenRouter` (`provider.data_collection: "deny"`), `docs/AI_PROVIDERS.md` |
-> | ARO may serve its own models through its own Felo and Amazon Bedrock accounts | `_shared/aro.ts` `aroCloud` (`ARO_FELO_API_KEY`, `ARO_BEDROCK_API_KEY`), `docs/AI_PROVIDERS.md` section 2 |
+> | ARO may serve its own models through its own Felo, Relace and Amazon Bedrock accounts | `_shared/aro.ts` `aroCloud` (`ARO_FELO_API_KEY`, `ARO_RELACE_API_KEY`, `ARO_BEDROCK_API_KEY`), `docs/AI_PROVIDERS.md` section 2 |
 > | Bedrock doesn't store prompts or train on them | AWS's Amazon Bedrock data protection documentation |
+> | Relace doesn't store prompts or answers or train on them | Relace's Zero Data Retention Policy, effective 2026-09-21 (relace.ai/legal/zero-data-retention-policy) |
 > | Felo passes requests to other hosts and makes no training or sharing promises | Felo's API terms and its `X-Felo-Channel` documentation (openapi.felo.ai) |
 > | Your own API keys: encrypted, hint only, deleted on remove or account deletion | `_shared/provider_keys.ts`, `aro_provider_keys`, `aro_account_tables()` |
 > | Pictures: read for a model that can't see; reports 30 days after last use, counts 180 days, pictures not stored | `_shared/vision/gateway.ts`, `aro_vision_analyses`, `aro_vision_events`, `docs/VISION_GATEWAY.md` |
@@ -46,6 +47,7 @@ yourself, at any time, in Settings.
 | ARO's own models (ARO 1.5, ARO Code, ARO Research, ARO Translate, and ARO's image, 3D, voice and video tools) | ARO's servers, which run open models on computers we rent | ARO, and the companies that run those computers for us (section 3). If they are unavailable, a backup model from section 4 may answer |
 | ARO's own models, when we serve them through OpenRouter | OpenRouter, and a host it chooses that does not collect your data | ARO, OpenRouter and that host (section 3) |
 | ARO's own models, when we serve them through Amazon Bedrock | Amazon Web Services (Amazon Bedrock) | ARO and AWS, which does not store your request or train on it (section 3) |
+| ARO's own models, when we serve them through Relace | Relace | ARO and Relace, which does not store your request or train on it (section 3) |
 | ARO's own models, when we serve them through Felo | Felo, and a host Felo chooses to run the model | ARO, Felo and that host (section 3) |
 | Claude, ChatGPT, Gemini or Qwen | That company | ARO and that company |
 | A provider you connect with your own API key | That provider | ARO and that provider, under your own agreement with it |
@@ -63,7 +65,7 @@ items (documents, images, music, videos, 3D models, code), and the settings you 
 tools, the access token you give and the repositories and files ARO works on for you.
 
 **Your own API keys, if you add them.** If you connect a provider with your own key (for example OpenRouter, Amazon
-Bedrock, Felo or Groq), we keep the key encrypted on our servers. It is used only for your own requests to that provider,
+Bedrock, Felo, Relace or Groq), we keep the key encrypted on our servers. It is used only for your own requests to that provider,
 it is never shown back to you or anyone else in full (only a short hint of it), and it is deleted when you remove it or
 delete your account. That provider bills you directly.
 
@@ -126,6 +128,9 @@ with your own key. This is what that means for your data:
 * **When ARO serves its own models through Amazon Bedrock**, your request goes to Amazon Web Services under its terms for
   business customers. AWS says Amazon Bedrock **does not store your requests or answers and does not use them to train
   models**, and the model makers do not receive them.
+* **When ARO serves its own models through Relace**, your request goes to Relace (Squack, Inc.) and any hosting company it uses.
+  Relace says it **does not store your requests or answers and does not use them to train models**, and that it uses only hosts
+  set up the same way. It keeps counts and times of requests for billing and security.
 * **When ARO serves its own models through Felo**, your request goes to Felo, which passes it to a company that runs the
   model (for example Amazon Bedrock, Together AI or Alibaba Cloud). Felo's terms make **no promise about training or
   sharing**, so that company's own terms decide what is kept. We use Felo only as one of several ways to answer and never
@@ -155,6 +160,7 @@ We share your data only with the service providers that run ARO AI for us, and o
 | Anthropic, OpenAI, Google (Gemini), Alibaba Cloud (Qwen) | Answer your request when you choose one of their models, or when ARO needs a backup model |
 | OpenRouter, and the hosts it chooses | Run some of ARO's own models for us (only hosts that don't collect your data), and answer your request when you connect your own OpenRouter key |
 | Amazon Web Services (Amazon Bedrock) | Runs some of ARO's own models for us (it does not store or train on requests), and answers your request when you connect your own Bedrock key |
+| Relace | Runs some of ARO's own models for us (it does not store or train on requests), and answers your request when you connect your own Relace key |
 | Felo, and the hosts it chooses | Runs some of ARO's own models for us, and answers your request when you connect your own Felo key |
 | Requesty, Vercel (AI Gateway), Hugging Face, Together AI, Fireworks AI, DeepInfra, Novita AI, Nebius, Hyperbolic, Groq, Cerebras, DeepSeek, Mistral AI, xAI, Moonshot AI, Z.ai | Answer your request only when you connect your own key for that provider and choose one of its models |
 | Tavily, Serper, Brave Search, DuckDuckGo | Web search, when you ask ARO to search the web (only the search words are sent) |

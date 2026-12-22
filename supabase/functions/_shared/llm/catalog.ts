@@ -105,6 +105,12 @@ export const HUB_PROVIDERS: Record<HubProviderId, HubProvider> = {
     blurb: 'One key for 100+ chat models (Claude, GPT, Gemini, DeepSeek, GLM and open models), billed per call.',
     baseUrl: () => 'https://openapi.felo.ai/api/v1', modelsPath: '/models', vision: COMMON_VISION, keep: 40,
   },
+  // Added 2026-12-22 (docs.relace.ai). A made-up key gets 401. Its list says which models read pictures (input_modalities).
+  relace: {
+    id: 'relace', name: 'Relace', group: 'many', keysUrl: 'https://app.relace.ai',
+    blurb: 'Low-priced open models with a very long memory: DeepSeek, GLM and Kimi. Prompts are not kept.',
+    baseUrl: () => 'https://models.relace.ai/v1', modelsPath: '/models', vision: COMMON_VISION, keep: 30,
+  },
   requesty: {
     id: 'requesty', name: 'Requesty', group: 'many', keysUrl: 'https://app.requesty.ai',
     blurb: 'A model router: one key for many providers.',
@@ -218,12 +224,14 @@ export function chatModelsFrom(data: unknown): Listed[] {
     if (typeof m.model_kind === 'string' && m.model_kind !== 'chat') continue;
     const outs = m.architecture?.output_modalities;
     if (Array.isArray(outs) && (outs.length !== 1 || outs[0] !== 'text')) continue;
-    const ins = m.architecture?.input_modalities;
+    // OpenRouter: ["text", "image"]. Relace: [{type: "text", …}, {type: "image"}].
+    const listed = m.architecture?.input_modalities ?? m.input_modalities;
+    const ins = Array.isArray(listed) ? listed.map((i: any) => (typeof i === 'string' ? i : i?.type)) : null;
     out.push({
       id,
       created: typeof m.created === 'number' ? m.created : undefined,
       ...(isFreeListing(m) ? { free: true } : {}),
-      ...(Array.isArray(ins) ? { image: ins.includes('image') } : {}),
+      ...(ins ? { image: ins.includes('image') } : {}),
     });
   }
   return out;

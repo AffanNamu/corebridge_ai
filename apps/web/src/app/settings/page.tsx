@@ -51,6 +51,7 @@ const HUB_FIELDS: ProviderField[] = [
   { key: 'openrouter', label: 'OpenRouter', placeholder: 'sk-or-v1-...', helpUrl: 'https://openrouter.ai/keys',
     blurb: 'One key for hundreds of models: Claude, GPT, Gemini, Grok, DeepSeek, Qwen, Llama and more.' },
   { key: 'felo', label: 'Felo API', placeholder: 'API key', helpUrl: 'https://openapi.felo.ai/console/api-keys', blurb: 'One key for 100+ chat models (Claude, GPT, Gemini, DeepSeek, GLM and open models), billed per call.' },
+  { key: 'relace', label: 'Relace', placeholder: 'rlc-...', helpUrl: 'https://app.relace.ai', blurb: 'Low-priced open models with a very long memory: DeepSeek, GLM and Kimi. Prompts are not kept.' },
   { key: 'bedrock', label: 'Amazon Bedrock', placeholder: 'Amazon Bedrock API key', helpUrl: 'https://console.aws.amazon.com/bedrock/home#/api-keys',
     blurb: 'An Amazon Bedrock API key and its AWS region.', regions: BEDROCK_REGIONS },
   { key: 'requesty', label: 'Requesty', placeholder: 'API key', helpUrl: 'https://app.requesty.ai', blurb: 'A model router: one key for many providers.' },

@@ -2,15 +2,15 @@
 
 /**
  * Providers that speak the OpenAI API and serve many models with one key (_shared/llm/catalog.ts):
- * aggregators (OpenRouter, Felo, Requesty, Vercel AI Gateway, Hugging Face), clouds (Amazon Bedrock) and fast or open-model hosts.
+ * aggregators (OpenRouter, Felo, Relace, Requesty, Vercel AI Gateway, Hugging Face), clouds (Amazon Bedrock) and fast or open-model hosts.
  */
 export type HubProviderId =
   | 'openrouter' | 'bedrock' | 'groq' | 'together' | 'fireworks' | 'deepseek' | 'mistral' | 'xai'
   | 'cerebras' | 'moonshot' | 'huggingface' | 'felo' | 'requesty' | 'vercel' | 'deepinfra' | 'novita' | 'nebius'
-  | 'hyperbolic' | 'zai';
+  | 'hyperbolic' | 'zai' | 'relace';
 
 export const HUB_PROVIDER_IDS: readonly HubProviderId[] = [
-  'openrouter', 'felo', 'bedrock', 'requesty', 'vercel', 'huggingface', 'together', 'fireworks', 'deepinfra', 'novita',
+  'openrouter', 'felo', 'relace', 'bedrock', 'requesty', 'vercel', 'huggingface', 'together', 'fireworks', 'deepinfra', 'novita',
   'nebius', 'hyperbolic', 'groq', 'cerebras', 'deepseek', 'mistral', 'xai', 'moonshot', 'zai',
 ];
 
