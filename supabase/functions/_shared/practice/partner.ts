@@ -26,6 +26,7 @@ export function mayEnd(kind: Kind, message: string, minutesGone: number, planned
 const list = (title: string, items: string[]) => (items.length ? `${title}\n${items.map((i) => `- ${i}`).join('\n')}` : '');
 
 export function languageName(code: string): string {
+  if (code === 'pcm') return 'Nigerian Pidgin'; // Deno's own list only says "pcm"
   try {
     return new Intl.DisplayNames(['en'], { type: 'language' }).of(code) ?? code;
   } catch {

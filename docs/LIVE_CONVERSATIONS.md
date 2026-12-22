@@ -180,7 +180,7 @@ Measured by the app and the website for each answer, from the last word heard to
 |---|---|---|
 | Noticing that the answer is over | 1.2 s (0.9 s after a finished sentence, 2.4 s in mid-sentence) | set |
 | Everything on the device and the way there and back | 0.03–0.07 s | measured in a browser with a model that answers at once |
-| The language model's whole answer (30 words) | 1.3–1.6 s | measured on 2026-12-22 with three real answers from the hosted model, not in pieces; the first sentence comes sooner |
+| The language model's whole answer (30 words) | 1.3–1.6 s | measured on 2026-12-22 with three real answers from the hosted model, not in pieces; the first sentence comes sooner. Again after the deployment that day: 1.6 s in English, 1.8 s in Pidgin (20 words) |
 | Sign-in, limits and the database for each answer | **not measured yet** | the server stores `first_ms` and `total_ms` with each turn |
 
 So the character should start about 2.7 s after the last word. The feedback after a short talk took 7 s.

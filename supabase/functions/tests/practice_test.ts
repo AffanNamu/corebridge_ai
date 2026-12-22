@@ -5,7 +5,7 @@ import { assert, assertEquals, assertFalse, assertStringIncludes } from 'jsr:@st
 import { handleRequest } from '../aro-practice/handler.ts';
 import { readSseData } from '../_shared/http.ts';
 import { exchanges, feedbackPrompt, hardQuestions, readFeedback } from '../_shared/practice/feedback.ts';
-import { END, heardOf, mayEnd, partnerPrompt, SpokenStream } from '../_shared/practice/partner.ts';
+import { END, heardOf, languageName, mayEnd, partnerPrompt, SpokenStream } from '../_shared/practice/partner.ts';
 import { materialOf, preparePrompt, readPreparation } from '../_shared/practice/prepare.ts';
 import { PARTNERS, SCENARIOS, scenarioOf } from '../_shared/practice/scenarios.ts';
 import { askedIn, briefOf, EMPTY_BRIEF, type Session, setupOf, speakingOf, type Turn } from '../_shared/practice/session.ts';
@@ -353,4 +353,8 @@ NEXT: Practise answering "Have you done X?" with one real skill.`, s, scenarioOf
   assertEquals(f.scores.map((x) => x.level), ['strong', 'needs work']);
   assertEquals([f.improve.length, f.next.startsWith('Practise answering "Have')], [1, true]);
   assertEquals(hardQuestions(f), ['Have you worked on a bridge before?']);
+});
+
+Deno.test('the character is told the name of the language, Pidgin included', () => {
+  assertEquals(['en', 'ha', 'pcm'].map(languageName), ['English', 'Hausa', 'Nigerian Pidgin']);
 });
