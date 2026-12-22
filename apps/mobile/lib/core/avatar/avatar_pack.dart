@@ -48,13 +48,16 @@ class AvatarPack {
 
   /// The opening between the lips; drawn before the skin.
   final Uint16List holePoints, holeTriangles;
+
+  /// The colour of the line between nearly closed lips at each of [holePoints] (red, green, blue): a deeper shade of the lips.
+  final Uint8List holeLine;
   final List<AvatarLayer> layers;
 
   /// The mouths are pictures of a grid: m00, m01 ... (the jaw's place, the shape's).
   final List<double> jaw, shape;
   final Map<String, _Move> _moves;
   final Image? picture;
-  AvatarPack._(this.size, this.face, this.rest, this.triangles, this.holePoints, this.holeTriangles, this.layers, this.jaw, this.shape, this._moves, this.picture);
+  AvatarPack._(this.size, this.face, this.rest, this.triangles, this.holePoints, this.holeTriangles, this.holeLine, this.layers, this.jaw, this.shape, this._moves, this.picture);
 
   Iterable<String> get moves => _moves.keys;
 
@@ -80,7 +83,7 @@ class AvatarPack {
 
     return AvatarPack._(
       Size(size[0].toDouble(), size[1].toDouble()), Rect.fromLTRB(face[0].toDouble(), face[1].toDouble(), face[2].toDouble(), face[3].toDouble()),
-      rest, whole(m['triangles']), hole, whole((m['hole'] as Map)['t']),
+      rest, whole(m['triangles']), hole, whole((m['hole'] as Map)['t']), Uint8List.fromList(((m['hole'] as Map)['c'] as List).cast<int>()),
       [
         for (final l in (m['layers'] as List).cast<Map<String, dynamic>>())
           if (l['from'] case final List from)
@@ -138,7 +141,7 @@ class AvatarPack {
     return out;
   }
 
-  /// How light it is inside the mouth: between lips that nearly touch no teeth are seen, only a dark line.
+  /// How much of the inside of the mouth is seen: between lips that nearly touch no teeth, but a line in a deeper shade of the lips.
   double lightIn(AvatarPose pose) {
     final seen = mouths(pose);
     var gap = 0.0;
@@ -146,7 +149,7 @@ class AvatarPack {
       gap += (seen[l.name] ?? 0) * (l.open ?? 0);
     }
     final t = ((gap - 2.5) / 4).clamp(0.0, 1.0);
-    return 0.42 + 0.58 * t * t * (3 - 2 * t);
+    return 0.15 + 0.85 * t * t * (3 - 2 * t);
   }
 
   /// Which pieces are drawn, and how strongly: first the insides of the mouth, then (after the skin) the pieces over it.

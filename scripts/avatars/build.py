@@ -405,6 +405,19 @@ def build(finder, rest, made):
     return atlas, pack
 
 
+def lip_shade(portrait, points, hole):
+    """The colour of the line between nearly closed lips, at each point of the hole: a deeper, plum shade of the lips right there."""
+    lips, half = [], len(hole['v']) // 2
+    for k, i in enumerate(hole['v']):
+        x, y = points[i * 2] * UNIT, points[i * 2 + 1] * UNIT
+        x = np.clip(x, *(points[hole['v'][j] * 2] * UNIT for j in (1, half - 2)))    # at the corners: the lip beside them, not the shadow
+        ys = np.arange(4, 11) * (-1 if k < half else 1) + int(round(y))
+        lips.append(np.median(portrait[ys[:, None], int(round(x)) + np.arange(-6, 7)[None]].reshape(-1, 3), 0))
+    lips = (np.array(lips[:half]) + np.array(lips[half:])) / 2
+    shade = np.round(lips[:, ::-1] * (0.78, 0.56, 0.70)).astype(int).tolist()
+    return [v for _ in range(2) for colour in shade for v in colour]
+
+
 def without_dark_edges(im, n=28):
     """One portrait has a black frame with round corners; the picture just inside it takes its place."""
     if np.mean(im[0]) > 0.6 * np.mean(im[n]):
@@ -421,6 +434,7 @@ def main():
         about = json.load(open(os.path.join(made, 'about.json')))
         about['pictures'] = {f[:-4]: cv2.imread(os.path.join(made, f)) for f in os.listdir(made) if f.endswith('.png')}
         atlas, pack = build(finder, without_dark_edges(cv2.imread(os.path.join(pics, p['portrait']))), about)
+        pack['hole']['c'] = lip_shade(atlas, pack['points'], pack['hole'])
         for out in outs:
             os.makedirs(out, exist_ok=True)
             cv2.imwrite(os.path.join(out, p['id'] + '.jpg'), atlas, [cv2.IMWRITE_JPEG_QUALITY, 88, cv2.IMWRITE_JPEG_OPTIMIZE, 1])

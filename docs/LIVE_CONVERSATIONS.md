@@ -84,6 +84,8 @@ the picture costs nothing per minute.
   down, the lips from wide to round, and a smaller third one. The 21 mouths are a grid of the first two (7 x 3); the four
   around the present place are mixed, and between two moments the movement goes on in a soft curve. At m, b and p the lips are
   made to close, softly.
+  The line between closed or nearly closed lips is a deeper, slightly purple shade of the person's own lips (`lip_shade` in
+  `scripts/avatars/build.py`), not black: the owner found a black line too hard. The teeth come in as the gap opens.
 - **How it was learned** (`scripts/voice/mouth_examples.py`, `mouth_train.py`): ARO's own voices said sentences with four
   accents, and Ditto (Apache-2.0, Ant Group), a large model that has seen many people talk, moved a face to them. These three
   movements hold 98 % of what its lips did. On sentences it never heard, the small model moves the jaw as the large one does

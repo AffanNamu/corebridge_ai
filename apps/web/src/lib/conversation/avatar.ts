@@ -6,9 +6,9 @@ export interface AvatarRenderer {
   dispose(): void;
 }
 
-const VERTEX = `attribute vec2 p; attribute vec2 t; attribute float a; uniform vec2 scale; uniform vec2 shift; uniform vec2 pic; varying vec2 uv; varying float seen;
-void main() { uv = t / pic; seen = a; gl_Position = vec4(p * scale + shift, 0.0, 1.0); }`;
-const FRAGMENT = `precision mediump float; varying vec2 uv; varying float seen; uniform sampler2D img; uniform float alpha; uniform float light; void main() { gl_FragColor = vec4(texture2D(img, uv).rgb * mix(vec3(1.0, 0.72, 0.66) * light, vec3(1.0), smoothstep(0.42, 1.0, light)), seen * alpha); }`;
+const VERTEX = `attribute vec2 p; attribute vec2 t; attribute float a; attribute vec3 c; uniform vec2 scale; uniform vec2 shift; uniform vec2 pic; varying vec2 uv; varying float seen; varying vec3 line;
+void main() { uv = t / pic; seen = a; line = c; gl_Position = vec4(p * scale + shift, 0.0, 1.0); }`;
+const FRAGMENT = `precision mediump float; varying vec2 uv; varying float seen; varying vec3 line; uniform sampler2D img; uniform float alpha; uniform float light; void main() { gl_FragColor = vec4(mix(line, texture2D(img, uv).rgb, light), seen * alpha); }`;
 
 /** One piece of the drawing: which points, where they are in the picture file, how strongly they cover. */
 interface Part { v: number[] | null; at: Float32Array; p: WebGLBuffer; t: WebGLBuffer; a: WebGLBuffer; i: WebGLBuffer; count: number }
@@ -17,10 +17,11 @@ export class PortraitRenderer implements AvatarRenderer {
   private gl: WebGLRenderingContext;
   private points: Float32Array;
   private program: WebGLProgram;
-  private where: { p: number; t: number; a: number; scale: WebGLUniformLocation | null; shift: WebGLUniformLocation | null; alpha: WebGLUniformLocation | null; light: WebGLUniformLocation | null };
+  private where: { p: number; t: number; a: number; c: number; scale: WebGLUniformLocation | null; shift: WebGLUniformLocation | null; alpha: WebGLUniformLocation | null; light: WebGLUniformLocation | null };
   private skin: Part;
   private over: Part[];
   private holes: (Part | null)[];
+  private line: WebGLBuffer;
 
   constructor(private canvas: HTMLCanvasElement, private pack: AvatarPack, picture: TexImageSource) {
     const gl = canvas.getContext('webgl', { antialias: true, alpha: false, preserveDrawingBuffer: false });
@@ -38,7 +39,7 @@ export class PortraitRenderer implements AvatarRenderer {
     gl.linkProgram(program);
     gl.useProgram(program);
     const u = (name: string) => gl.getUniformLocation(program, name);
-    this.where = { p: gl.getAttribLocation(program, 'p'), t: gl.getAttribLocation(program, 't'), a: gl.getAttribLocation(program, 'a'), scale: u('scale'), shift: u('shift'), alpha: u('alpha'), light: u('light') };
+    this.where = { p: gl.getAttribLocation(program, 'p'), t: gl.getAttribLocation(program, 't'), a: gl.getAttribLocation(program, 'a'), c: gl.getAttribLocation(program, 'c'), scale: u('scale'), shift: u('shift'), alpha: u('alpha'), light: u('light') };
     for (const k of ['p', 't', 'a'] as const) gl.enableVertexAttribArray(this.where[k]);
 
     const buffer = (data: Float32Array | Uint16Array, target: number, use: number) => {
@@ -55,6 +56,7 @@ export class PortraitRenderer implements AvatarRenderer {
       };
     };
     this.points = new Float32Array(pack.points.length);
+    this.line = buffer(Float32Array.from(pack.hole.c, (x) => x / 255), gl.ARRAY_BUFFER, gl.STATIC_DRAW);
     this.skin = part(null, pack.points, null, pack.triangles);
     this.over = pack.layers.map((l) => part(l.v, l.uv, l.a, l.t));
     this.holes = pack.layers.map((l) => (l.hole ? part(pack.hole.v, l.hole, null, pack.hole.t) : null));
@@ -90,9 +92,17 @@ export class PortraitRenderer implements AvatarRenderer {
     gl.uniform2f(this.where.shift, -1 - (2 * x) / w, 1 + (2 * y) / h);
     pointsAt(pack, pose, this.points);
     const { holes, over } = passes(pack, pose);
-    gl.uniform1f(this.where.light, lightIn(pack, pose));
+    const { c, light } = this.where, under = this.holes.find((x) => x);
+    gl.enableVertexAttribArray(c);
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.line);
+    gl.vertexAttribPointer(c, 3, gl.FLOAT, false, 0, 0);
+    // The shade of the lips lies under everything: closed lips have no picture of the inside, and nothing black may show there.
+    gl.uniform1f(light, 0);
+    if (under) this.show(under, 1);
+    gl.uniform1f(light, lightIn(pack, pose));
     for (const { layer, alpha } of holes) this.show(this.holes[layer]!, alpha);
-    gl.uniform1f(this.where.light, 1);
+    gl.disableVertexAttribArray(c);
+    gl.uniform1f(light, 1);
     this.show(this.skin, 1);
     for (const { layer, alpha } of over) this.show(this.over[layer]!, alpha);
   }

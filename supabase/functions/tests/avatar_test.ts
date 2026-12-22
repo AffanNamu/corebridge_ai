@@ -20,6 +20,12 @@ Deno.test('every partner has a whole avatar, the same on the website and in the 
     const n = p.points.length / 2;
     assert([...p.triangles, ...p.hole.v].every((i) => i >= 0 && i < n) && n < 65_536, id);
     assert(p.hole.t.every((i) => i < p.hole.v.length));
+    // Between nearly closed lips lies a deeper shade of the lips (red strongest, a little purple), never black.
+    assertEquals(p.hole.c.length, p.hole.v.length * 3);
+    for (let k = 0; k < p.hole.c.length; k += 3) {
+      const [r, g, b] = p.hole.c.slice(k, k + 3) as [number, number, number], middle = Math.abs(k / 3 % 11 - 5) < 2;
+      assert(r > g && r > b && r < 200 && (!middle || r > 60), `${id}: ${r} ${g} ${b}`);
+    }
     assertEquals(new Set(p.layers.map((l) => l.name)), new Set<string>([...grid, 'smile', 'shut', 'brow', 'frown']));
     for (const l of p.layers) {
       assert(l.v.every((i) => i < n) && l.t.every((i) => i < l.v.length) && l.a.length === l.v.length && l.uv.length === l.v.length * 2 && l.a.every((a) => a >= 0 && a <= 255), `${id} ${l.name}`);
@@ -104,7 +110,7 @@ Deno.test('the pieces over the face: the resting mouth keeps its share, and half
   const four = mouths(p, { talk: 1, jaw: (jaw[3]! + jaw[4]!) / 2, shape: (shape[0]! + shape[1]!) / 2 });
   assertEquals([...four.values()], [0.25, 0.25, 0.25, 0.25]);
   // Teeth are seen in an open mouth, not in the line between lips that nearly touch.
-  assertEquals([lightIn(p, { talk: 1, jaw: jaw[5], shape: 0 }), lightIn(p, { talk: 1, jaw: jaw[1], shape: 0 })], [1, 0.42]);
+  assertEquals([lightIn(p, { talk: 1, jaw: jaw[5], shape: 0 }), lightIn(p, { talk: 1, jaw: jaw[1], shape: 0 })], [1, 0.15]);
   assertEquals([...mouths(p, { talk: 1, jaw: 99, shape: -99 })], [[`m${jaw.length - 1}0`, 1]]);
   assertEquals(passes(p, { shut: 0.3 }).over.length, 0);
   assertEquals(passes(p, { shut: 1 }).over[0]!.alpha, 1);

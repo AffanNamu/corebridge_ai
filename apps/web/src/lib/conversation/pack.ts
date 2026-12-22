@@ -28,7 +28,8 @@ export interface AvatarPack {
   /** The eyes first, then the skin over them. */
   triangles: number[];
   /** The opening between the lips; drawn before the skin. */
-  hole: { v: number[]; t: number[] };
+  /** The inside of the mouth; c: the colour of the line between nearly closed lips at each point, a deeper shade of the lips. */
+  hole: { v: number[]; t: number[]; c: number[] };
   mouth: MouthGrid;
   layers: Layer[];
   moves: Record<string, { i: number[]; d: number[] }>;
@@ -86,11 +87,11 @@ export function pointsAt(pack: AvatarPack, pose: Pose, out = new Float32Array(pa
 }
 
 export interface Pass { layer: number; alpha: number }
-/** How light it is inside the mouth: between lips that nearly touch no teeth are seen, only a dark line. */
+/** How much of the inside of the mouth is seen: between lips that nearly touch no teeth, but a line in a deeper shade of the lips. */
 export function lightIn(pack: AvatarPack, pose: Pose): number {
   const seen = mouths(pack, pose), gap = pack.layers.reduce((n, l) => n + (seen.get(l.name) ?? 0) * (l.open ?? 0), 0);
   const t = Math.min(1, Math.max(0, (gap - 2.5) / 4));
-  return 0.42 + 0.58 * t * t * (3 - 2 * t);
+  return 0.15 + 0.85 * t * t * (3 - 2 * t);
 }
 
 /** Which pieces are drawn, and how strongly: first the insides of the mouth, then (after the skin) the pieces over it. */

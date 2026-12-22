@@ -27,7 +27,7 @@ class PortraitFigure implements AvatarFigure {
 
   void _draw(Canvas canvas, Float32List at, Float32List texture, Uint16List triangles, [Int32List? colors]) {
     final vertices = ui.Vertices.raw(ui.VertexMode.triangles, at, textureCoordinates: texture, indices: triangles, colors: colors);
-    // A colour makes the picture see-through or darker.
+    // A colour makes the picture see-through.
     canvas.drawVertices(vertices, colors == null ? BlendMode.srcOver : BlendMode.modulate, _paint);
     vertices.dispose();
   }
@@ -50,11 +50,13 @@ class PortraitFigure implements AvatarFigure {
       ..clipRect(Offset.zero & size)
       ..scale(size.width / f.width, size.height / f.height)
       ..translate(-f.left, -f.top);
-    final light = pack.lightIn(pose);
+    final light = pack.lightIn(pose), hole = _at(pack.holePoints);
+    // The shade of the lips lies under everything: closed lips have no picture of the inside, and nothing black may show there.
+    _line(canvas, hole, 1);
     for (final (l, alpha) in passes.holes) {
-      final at = _at(pack.holePoints);
-      _draw(canvas, at, l.hole!, pack.holeTriangles, Int32List(at.length ~/ 2)..fillRange(0, at.length ~/ 2, _see(alpha * 255, light)));
+      _draw(canvas, hole, l.hole!, pack.holeTriangles, Int32List(hole.length ~/ 2)..fillRange(0, hole.length ~/ 2, _see(alpha * 255)));
     }
+    if (light < 1) _line(canvas, hole, 1 - light);
     _draw(canvas, _points, pack.rest, pack.triangles);
     for (final (l, alpha) in passes.over) {
       final colors = Int32List(l.cover.length);
@@ -66,12 +68,17 @@ class PortraitFigure implements AvatarFigure {
     canvas.restore();
   }
 
-  /// White that covers this much (0–255); with less [light] the picture gets darker and warmer, like a gap between lips.
-  static int _see(double cover, [double light = 1]) {
-    final t = ((light - 0.42) / 0.58).clamp(0.0, 1.0), full = t * t * (3 - 2 * t);
-    int part(double warm) => ((warm * light * (1 - full) + full) * 255).round();
-    return (cover.round() << 24 | part(1) << 16 | part(0.72) << 8 | part(0.66)).toSigned(32);
+  /// The gap between the lips in a deeper shade of the lips themselves, covering this much (0–1).
+  void _line(Canvas canvas, Float32List hole, double much) {
+    final c = pack.holeLine, cover = (much * 255).round() << 24;
+    final colors = Int32List.fromList([for (var k = 0; k < c.length; k += 3) (cover | c[k] << 16 | c[k + 1] << 8 | c[k + 2]).toSigned(32)]);
+    final vertices = ui.Vertices.raw(ui.VertexMode.triangles, hole, indices: pack.holeTriangles, colors: colors);
+    canvas.drawVertices(vertices, BlendMode.dst, Paint());
+    vertices.dispose();
   }
+
+  /// White that covers this much (0–255).
+  static int _see(double cover) => (cover.round() << 24 | 0xFFFFFF).toSigned(32);
 
   @override
   void dispose() => pack.dispose();
