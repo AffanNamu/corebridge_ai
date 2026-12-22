@@ -118,7 +118,7 @@ model, a real phone and real users are a different test.
 | 15 skills | Implemented as preview skills in the registry |
 | Close-ups of the parts in an answer | Implemented, tested here |
 | Play mode: the answer read aloud, the photo following | Implemented, tested here with a stand-in voice; not yet with the live voice or on a real phone. Only in ARO Voice's languages: not Hausa, Yoruba, Igbo, Swahili or Arabic yet |
-| ARO Live: talk by voice, with or without video, going over into a project | Implemented in the app and on the website, tested here with stand-ins for voice, microphone and models; not yet on a real phone |
+| ARO Live: talk by voice, with or without video, going over into a project | Implemented in the app and on the website, tested here with stand-ins for voice, microphone and models; not yet with a real account on a real phone |
 | ARO Live languages | Those the phone or browser can hear and speak. Without a voice for the language ARO writes the answer and says so |
 | Voice input for writing | The normal dictation button |
 | Measuring voltage, current, temperature or size from a photo | Not supported, on purpose |
@@ -140,7 +140,15 @@ model, a real phone and real users are a different test.
 3. Nothing to set: no new secret, no new GPU.
 4. Check: a signed-out call to `aro-visual` answers 401; then one photo and one "let's continue" with a test account.
 
-Until then the app and website say that ARO Vision is not switched on yet. To take it back: remove the function; the tables
+**Live since 22 December 2026** (steps 1 and 2; signed-out calls answer 401). The hosted model was then asked directly with
+ARO Live's real instructions and a small picture of a drawn circuit board. This did not go through sign-in or the function:
+
+| Said | Answer | Time | Cost |
+|---|---|---|---|
+| "What do you think of this? What is it used for?" | `TALK en`, and a right, careful answer in three spoken sentences | 2.4 s | $0.0008 |
+| "this one is not coming on again when I plug it, I want to make it work" | `WORK electronics en` | 1.3 s | $0.0004 |
+
+Without these steps the app and website say that ARO Vision is not switched on yet. To take it back: remove the function; the tables
 can stay.
 
 ## 7. Limits
