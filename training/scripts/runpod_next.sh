@@ -16,7 +16,13 @@
 # Rehearsal without a GPU: ARO_REHEARSAL=1 ARO_REPO=<checkout> ARO_BASE_DIR=<tiny model>, with a stand-in `vllm` on the PATH and
 # ready-made $ARO_CACHE_DIR/train/bin/python and $ARO_NEXT_DIR/data. It goes through every step in order (docs/TRAINING_NEXT_MODEL.md).
 #
-# A run that was cut off continues from its last checkpoint when the script is started again.
+# A run that was cut off continues from its last checkpoint when the script is started again. Checkpoints are written to the storage
+# volume all through the training, about 15 times, so an interruption costs minutes and not the whole run.
+#
+# As the pod's own start command (needed for a pod that can be interrupted, because nobody is there to start it again):
+#   ARO_BOOT=1          stay in the foreground, continue at every start, and once the run has ended only end the pod
+#                       ($ARO_NEXT_DIR/finished says how it ended; remove that file to run again)
+#   ARO_DELETE_POD=1    when stopping doesn't work, delete the pod. Only with a storage VOLUME at /workspace: it keeps the results
 set -uo pipefail
 
 ROOT="${ARO_NEXT_DIR:-/workspace/aro/next}"
@@ -28,6 +34,10 @@ export ARO_FOUNDATION="${ARO_FOUNDATION:-afrique-4b}" ARO_MAX_HOURS="${ARO_MAX_H
 export HF_HOME="$CACHE/hf" UV_CACHE_DIR="$CACHE/uv-cache" GIT_TERMINAL_PROMPT=0 PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True
 mkdir -p "$ROOT" "$CACHE"
 
+if [ -z "${ARO_DETACHED:-}" ] && [ "${ARO_BOOT:-}" = "1" ]; then
+  export ARO_DETACHED=1
+  exec > >(tee -a "$LOG") 2>&1
+fi
 if [ -z "${ARO_DETACHED:-}" ]; then
   if [ -s "$ROOT/run.pid" ] && grep -qs runpod_next "/proc/$(cat "$ROOT/run.pid")/cmdline"; then echo "Already running. Watch: tail -f $LOG"; exit 0; fi
   ARO_DETACHED=1 nohup bash "$0" "$@" >> "$LOG" 2>&1 &
@@ -37,13 +47,30 @@ if [ -z "${ARO_DETACHED:-}" ]; then
 fi
 
 say() { echo "[$(date -u +%H:%M:%S)] $*"; echo "$(date -u +%FT%TZ) $*" > "$ROOT/status.txt"; }
+# A stopped pod takes this program with it. When it is still here a while later, the pod is still being paid for.
 stop_pod() {
   [ "${ARO_AUTOSTOP:-1}" = "1" ] && [ -n "${RUNPOD_POD_ID:-}" ] || return 0
+  local try wait="${ARO_STOP_WAIT:-90}"
   sync
-  runpodctl pod stop "$RUNPOD_POD_ID" || runpodctl stop pod "$RUNPOD_POD_ID" || echo "COULD NOT STOP THE POD: stop it in the RunPod console now."
+  for try in 1 2 3; do
+    runpodctl pod stop "$RUNPOD_POD_ID" || runpodctl stop pod "$RUNPOD_POD_ID"
+    sleep "$wait"
+    if [ "${ARO_DELETE_POD:-}" = "1" ]; then
+      echo "The pod is still running: deleting it. The results stay on the storage volume."
+      runpodctl pod delete "$RUNPOD_POD_ID" || runpodctl remove pod "$RUNPOD_POD_ID"
+      sleep "$wait"
+    fi
+  done
+  say "COULD NOT END THE POD: end it in the RunPod console now, it is still being paid for."
 }
-finish() { say "$1"; kill "$WATCHDOG" 2>/dev/null; stop_pod; exit "${2:-1}"; }
-( sleep "$(python3 -c "print(int(float('$DEADLINE_HOURS')*3600))")"; echo "Time limit of $DEADLINE_HOURS hours reached: stopping the pod."; stop_pod ) &
+finish() { say "$1"; echo "$(date -u +%FT%TZ) $1" > "$ROOT/finished"; kill "$WATCHDOG" 2>/dev/null; stop_pod; exit "${2:-1}"; }
+if [ "${ARO_BOOT:-}" = "1" ] && [ -s "$ROOT/finished" ]; then
+  say "this run has already ended: $(cat "$ROOT/finished")"
+  stop_pod
+  exit 0
+fi
+rm -f "$ROOT/finished"
+( sleep "$(python3 -c "print(int(float('$DEADLINE_HOURS')*3600))")"; echo "$(date -u +%FT%TZ) time limit of $DEADLINE_HOURS hours reached" | tee "$ROOT/finished"; stop_pod ) &
 WATCHDOG=$!
 
 # df can show the size of the whole storage cluster instead of this volume, so what is used is counted as well.

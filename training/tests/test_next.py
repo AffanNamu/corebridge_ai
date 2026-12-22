@@ -1,6 +1,7 @@
 """ARO's next text model: data, trainer, merge, benchmark and the go/no-go rules. No GPU, no internet."""
 
 import json
+import os
 import random
 import re
 import subprocess
@@ -251,6 +252,32 @@ def test_the_run_script_is_valid_and_never_writes_to_the_live_folder():
     script = REPO / "training" / "scripts" / "runpod_next.sh"
     subprocess.run(["bash", "-n", str(script)], check=True)
     assert "aro/live" not in script.read_text(encoding="utf-8")
+
+
+def _pretend_pod(tmp_path, **env):
+    """Runs the script against a pretend RunPod whose pod never ends, with a repository that has no code in it."""
+    tools = tmp_path / "bin"
+    tools.mkdir(exist_ok=True)
+    (tools / "runpodctl").write_text(f'#!/bin/sh\necho "$@" >> {tmp_path}/asked\n')
+    (tools / "runpodctl").chmod(0o755)
+    (tmp_path / "repo").mkdir(exist_ok=True)
+    (tmp_path / "asked").write_text("")
+    script = REPO / "training" / "scripts" / "runpod_next.sh"
+    subprocess.run(["bash", str(script)], timeout=30, capture_output=True, env={
+        **os.environ, "PATH": f"{tools}:{os.environ['PATH']}", "ARO_NEXT_DIR": str(tmp_path / "next"), "ARO_CACHE_DIR": str(tmp_path / "cache"),
+        "ARO_REPO": str(tmp_path / "repo"), "ARO_REHEARSAL": "1", "ARO_BOOT": "1", "ARO_STOP_WAIT": "0", "RUNPOD_POD_ID": "pod1", **env})
+    return (tmp_path / "asked").read_text().splitlines(), (tmp_path / "next" / "status.txt").read_text()
+
+
+def test_the_pod_ends_itself_and_a_finished_run_never_starts_again(tmp_path):
+    asked, status = _pretend_pod(tmp_path)
+    assert asked == ["pod stop pod1"] * 3 and "COULD NOT END THE POD" in status  # it was not told that it may delete the pod
+    assert "the code is incomplete" in (tmp_path / "next" / "finished").read_text()
+    asked, _ = _pretend_pod(tmp_path, ARO_DELETE_POD="1")
+    assert asked == ["pod stop pod1", "pod delete pod1"] * 3
+    log = (tmp_path / "next" / "run.log").read_text()
+    assert "already ended" in log and log.count("1/6 installing") == 1
+    assert _pretend_pod(tmp_path, ARO_AUTOSTOP="0")[0] == []
 
 
 def test_production_stays_on_the_current_base(monkeypatch):

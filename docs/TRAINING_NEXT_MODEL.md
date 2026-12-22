@@ -108,6 +108,28 @@ The run times its first 30 steps, prints the expected hours and price, and **sto
 About 50 GB of programs and downloads go on the pod's own disk (80 GB container disk) and about 10 GB of results on the storage volume.
 That volume holds 80 GB in all; the script stops at the start if less than 12 GB is free. The pod is deleted once its result is kept.
 
+### Cloud storage and interruptible ("spot") pods
+
+The owner asked on 22 December 2026 whether the script should pull the data from cloud storage when a spot pod boots, push the final weights
+back, and end the pod. Checked against RunPod's documentation of that day:
+
+| The idea | Verdict |
+|---|---|
+| Fetch the data only when the pod starts | **Good, and already so.** The code, data and base model are fetched at the start; nothing waits on a paid disk |
+| Put the result into cloud storage | **Good, and already so.** `/workspace` is a RunPod network volume: it outlives every pod, and the live ARO reads its model from the same volume. A second bucket would mean one more copy, one more key and no gain. The volume can also be read without a pod ([S3-compatible API](https://docs.runpod.io/storage/s3-api), its data centre EU-RO-1 is supported) |
+| Push only the **final** weights | **Not good enough on a spot pod.** It can be stopped at any time and its own disk is then cleared ([RunPod](https://docs.runpod.io/pods/maintenance-and-outages)); everything since the start would be lost. So a checkpoint goes to the volume about 15 times during the training, every 5 to 20 minutes at the expected speeds |
+| End the pod by itself | **Good, and made safer now.** The script checks that the pod really ended, tries again, and with `ARO_DELETE_POD=1` deletes it when stopping doesn't work. Before, one failed stop could have left the GPU running |
+| Use a spot pod | **Ready, but not for this run.** Spot pods can't be rented through RunPod's normal API or command-line tool, only with a bid through its older one. This run costs $1.50 to $5, so the saving is a dollar or two against possibly waiting for a GPU. For runs of $20 and more it is worth it |
+
+For a spot pod the script is the pod's start command, so that it goes on by itself after an interruption (`--docker-args` or "container start command"):
+
+```bash
+bash -c 'export ARO_BOOT=1 ARO_DELETE_POD=1 ARO_GPU_PRICE=0.57; curl -fsSL https://raw.githubusercontent.com/AffanNamu/corebridge_ai/aro-ai-v1/training/scripts/runpod_next.sh -o /root/run.sh && bash /root/run.sh'
+```
+
+When the run has ended, `finished` in its folder says how, and a restarted pod only ends itself. `ARO_DELETE_POD=1` is only for pods with the storage volume
+at `/workspace`. Tested with a pretend RunPod (`training/tests/test_next.py`), not yet on a real pod.
+
 ### Before it starts: what the owner says yes to
 
 - renting the GPU, with the price of that day
