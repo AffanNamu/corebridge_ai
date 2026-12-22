@@ -247,7 +247,7 @@ function Chat() {
   const openStudio = (h: StudioHint) => {
     if (h.studio === 'code') { setChoosingRepo(h); return; }
     setStudioPrefill(h.task);
-    router.push(studioInfo(h).href);
+    router.push(h.visual ? `/vision/?id=${h.visual}` : studioInfo(h).href);
   };
 
   /** Starts discussing a text: it is pinned to this chat and ARO answers the chosen approach at once. */

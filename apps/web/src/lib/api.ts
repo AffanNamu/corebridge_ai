@@ -20,8 +20,11 @@ async function token(): Promise<string> {
   return user.getIdToken();
 }
 
+/** The signed-in user's token, for calls that stream. */
+export const idToken = token;
+
 /** Calls an ARO function ({ action, ...payload }) as the signed-in user. Throws the server's message on failure. */
-export async function callFn<T = any>(fn: 'aro-assets' | 'aro-jobs' | 'aro-knowledge' | 'ai-router' | 'aro-account' | 'aro-bridge' | 'aro-voice' | 'aro-connect' | 'aro-keys', action: string, payload: Record<string, unknown> = {}): Promise<T> {
+export async function callFn<T = any>(fn: 'aro-assets' | 'aro-jobs' | 'aro-knowledge' | 'ai-router' | 'aro-account' | 'aro-bridge' | 'aro-voice' | 'aro-connect' | 'aro-keys' | 'aro-visual', action: string, payload: Record<string, unknown> = {}): Promise<T> {
   const res = await fetch(`${functionsUrl()}/${fn}`, {
     method: 'POST',
     headers: { Authorization: `Bearer ${await token()}`, 'content-type': 'application/json' },
@@ -114,6 +117,8 @@ export async function* streamChat(params: {
       ...(params.discussion ? { discussion: params.discussion } : {}),
       // This page shows the button to the right Studio.
       studioHints: true,
+      // And the one that continues a visual project (docs/VISUAL_INTELLIGENCE.md).
+      visualProjects: true,
     }),
   });
   if (!res.ok || !res.body) {

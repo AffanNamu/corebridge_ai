@@ -2,7 +2,7 @@
  * The Studio made for what the user is talking about in the chat: the server's `meta.studio`
  * (supabase/functions/_shared/studio_hint.ts, docs/STUDIO_HINTS.md). Mirrors the app's widgets/studio_card.dart.
  */
-export interface StudioHint { studio: string; label: string; task?: string }
+export interface StudioHint { studio: string; label: string; task?: string; /** A visual project to continue. */ visual?: string }
 
 const STUDIOS: Record<string, { name: string; line: string; href: string }> = {
   code: { name: 'ARO Code', line: 'Where ARO builds, fixes and tests real projects for you.', href: '/code-studio/?chat=new' },
@@ -11,6 +11,7 @@ const STUDIOS: Record<string, { name: string; line: string; href: string }> = {
   image: { name: 'Image Studio', line: 'Pictures from your description, in the shape you need.', href: '/image-studio/' },
   '3d': { name: '3D Studio', line: '3D models from photos of an object.', href: '/3d-studio/' },
   research: { name: 'Research Studio', line: 'Reports with references from many sources.', href: '/research-studio/' },
+  vision: { name: 'ARO Vision', line: 'Show ARO the real thing. It points at parts, gives one safe test at a time, and remembers your work.', href: '/vision/' },
 };
 
 export const studioInfo = (h: StudioHint) => STUDIOS[h.studio]!;
@@ -18,7 +19,10 @@ export const studioInfo = (h: StudioHint) => STUDIOS[h.studio]!;
 export function parseStudioHint(raw: unknown): StudioHint | undefined {
   const h = raw as Partial<StudioHint> | null | undefined;
   if (!h || typeof h.studio !== 'string' || typeof h.label !== 'string' || !(h.studio in STUDIOS)) return undefined;
-  return { studio: h.studio, label: h.label, ...(typeof h.task === 'string' && h.task.trim() ? { task: h.task } : {}) };
+  return {
+    studio: h.studio, label: h.label, ...(typeof h.task === 'string' && h.task.trim() ? { task: h.task } : {}),
+    ...(h.studio === 'vision' && typeof h.visual === 'string' && /^[0-9a-f-]{36}$/i.test(h.visual) ? { visual: h.visual } : {}),
+  };
 }
 
 const KEY = 'aro-studio-prefill';

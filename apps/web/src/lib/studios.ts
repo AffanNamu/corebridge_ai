@@ -17,6 +17,12 @@ export interface Studio {
 
 export const STUDIOS: Studio[] = [
   {
+    id: 'vision', name: 'ARO Vision', short: 'Vision', tagline: 'Get help with real things, by photo or live camera.', tone: 1,
+    status: 'preview', href: '/vision/',
+    capabilities: ['Show a circuit, a machine or an instrument: ARO points at the parts on your photo', 'One safe test at a time; your readings are compared with the specification', 'Remembers photos, readings and steps, so you can go on another day', 'Reports as PDF, Word or text'],
+    note: 'ARO never measures from a photo: readings come from you or from the display of your meter. For mains voltage and other dangers it sends you to a qualified person.',
+  },
+  {
     id: 'video', name: 'Video Studio', short: 'Video', tagline: 'Generate, edit and produce videos.', tone: 0,
     status: 'preview', href: '/video-studio/',
     capabilities: ['Edit clips, photos and music in your browser', 'Synced lyrics and 19 animated templates', 'Export MP4 or WebM', 'Coming later: scenes from a prompt'],
