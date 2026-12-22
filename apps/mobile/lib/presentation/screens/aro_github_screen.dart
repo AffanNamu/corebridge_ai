@@ -7,6 +7,7 @@ import '../../core/di/providers.dart';
 import '../../core/network/aro_keys_client.dart';
 import '../../core/theme/app_theme.dart';
 import '../widgets/shell_menu_button.dart';
+import '../widgets/glass.dart';
 
 /// The workflow file people add to their repository (`.github/workflows/aro.yml`).
 const aroWorkflowYaml = '''name: ARO
@@ -184,7 +185,7 @@ class _AroGitHubScreenState extends ConsumerState<AroGitHubScreen> {
                   title: Text(k.name),
                   subtitle: Text('${k.prefix}…  ·  made ${k.createdAt == null ? '' : date.format(k.createdAt!)}'
                       '${k.lastUsedAt == null ? '  ·  never used' : '  ·  last used ${date.format(k.lastUsedAt!)}'}'),
-                  trailing: IconButton(tooltip: 'Revoke', icon: const Icon(Icons.delete_outline_rounded), onPressed: () => _revoke(k)),
+                  trailing: GlassMoreButton(tooltip: 'More for ${k.name}', items: [GlassMenuItem('Revoke', Icons.delete_outline_rounded, () => _revoke(k), danger: true)]),
                 ),
               ),
           Align(

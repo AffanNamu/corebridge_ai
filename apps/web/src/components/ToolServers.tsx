@@ -1,6 +1,7 @@
 'use client';
 
-import { AlertTriangle, ArrowLeft, CheckCircle2, Copy, ListChecks, LogIn, Plug, Plus, Upload, X, XCircle } from 'lucide-react';
+import { AlertTriangle, ArrowLeft, CheckCircle2, Copy, ListChecks, LogIn, Plug, Plus, Trash2, Upload, X, XCircle } from 'lucide-react';
+import { MoreMenu } from './HistoryView';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ApiError } from '@/lib/api';
 import {
@@ -601,7 +602,7 @@ function ServerView({ server: first, onSignIn, onChangeOps, onRemoved, onChanged
           <button disabled={busy} onClick={save} className="rounded-full bg-accent px-4 py-1.5 font-semibold text-on-accent disabled:opacity-60">{busy ? 'Saving…' : 'Save choices'}</button>
         )}
         {saved && <span className="text-success" role="status">Saved.</span>}
-        <button disabled={busy} onClick={remove} className="ml-auto text-error hover:underline disabled:opacity-60">Remove</button>
+        <span className="ml-auto"><MoreMenu label={`More for ${server.name}`} disabled={busy} items={[{ label: 'Remove', icon: Trash2, danger: true, onClick: () => void remove() }]} /></span>
       </div>
     </div>
   );

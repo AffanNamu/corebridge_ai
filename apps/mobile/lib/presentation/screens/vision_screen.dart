@@ -18,6 +18,7 @@ import '../../core/utils/cancel_token.dart';
 import '../../core/utils/text_direction.dart';
 import '../../domain/entities/visual_project.dart';
 import '../widgets/aro_ui.dart';
+import '../widgets/glass.dart';
 import '../widgets/shell_menu_button.dart';
 import '../widgets/terms_sheet.dart';
 import '../widgets/read_aloud.dart';
@@ -26,6 +27,7 @@ import '../widgets/visual/answer_parts.dart';
 import '../widgets/visual/live_camera.dart';
 import '../widgets/visual/visual_memory.dart';
 import '../widgets/voice_input_button.dart';
+import 'live_screen.dart';
 
 /// How a new visual project starts.
 enum VisionStart { none, camera, live, upload }
@@ -80,6 +82,19 @@ class _VisionScreenState extends ConsumerState<VisionScreen> {
         child: ListView(padding: const EdgeInsets.fromLTRB(20, 4, 20, 32), children: [
           Text('Show ARO a circuit, a machine or an instrument. It points at the parts on your photo, helps you test one step at a time, and remembers the work.', style: Theme.of(context).textTheme.bodyMedium),
           const SizedBox(height: 16),
+          Padding(
+            padding: const EdgeInsets.only(bottom: 10),
+            child: FilledButton.icon(
+              key: const ValueKey('vision-talk'),
+              style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(52)),
+              onPressed: () async {
+                await openLive(context, video: true);
+                if (mounted) ref.invalidate(visualProjectsProvider);
+              },
+              icon: const Icon(Icons.graphic_eq_rounded),
+              label: const Text('Talk with ARO Live'),
+            ),
+          ),
           for (final (start, icon, label) in const [
             (VisionStart.camera, Icons.photo_camera_outlined, 'Take a photo'),
             (VisionStart.live, Icons.videocam_outlined, 'Live camera'),
@@ -111,6 +126,16 @@ class _VisionScreenState extends ConsumerState<VisionScreen> {
     );
   }
 
+  /// Changes a project from its menu in the list.
+  Future<void> _do(String action, Map<String, dynamic> payload) async {
+    try {
+      await ref.read(visualClientProvider).call(action, payload);
+      if (mounted) ref.invalidate(visualProjectsProvider);
+    } catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(_words(e))));
+    }
+  }
+
   static String _when(DateTime? t) {
     if (t == null) return '';
     final days = DateTime.now().difference(t).inDays;
@@ -126,12 +151,23 @@ class _VisionScreenState extends ConsumerState<VisionScreen> {
           child: InkWell(
             onTap: () => _open(p.id),
             child: Padding(
-              padding: const EdgeInsets.all(14),
+              padding: const EdgeInsets.fromLTRB(14, 8, 10, 14),
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                 Row(children: [
                   Expanded(child: Text(p.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: AppColors.textPrimary, fontWeight: FontWeight.w700))),
                   const SizedBox(width: 8),
                   Text('${p.status == 'solved' ? 'Solved · ' : p.status == 'archived' ? 'Archived · ' : ''}${_when(p.lastActivity)}', style: TextStyle(color: AppColors.textMuted, fontSize: 12)),
+                  const SizedBox(width: 8),
+                  GlassMoreButton(tooltip: 'More for ${p.name}', items: [
+                    GlassMenuItem('Rename', Icons.drive_file_rename_outline_rounded, () async {
+                      final name = await showRenameDialog(context, title: 'Rename project', initial: p.name, maxLength: 80);
+                      if (name != null) await _do('update', {'id': p.id, 'name': name});
+                    }),
+                    GlassMenuItem(p.status == 'archived' ? 'Unarchive' : 'Archive', Icons.inventory_2_outlined, () => _do('update', {'id': p.id, 'status': p.status == 'archived' ? 'active' : 'archived'})),
+                    GlassMenuItem('Delete', Icons.delete_outline_rounded, () async {
+                      if (await confirmVisual(context, 'Delete "${p.name}"?', 'All its photos, readings and steps go too. This can’t be undone.')) await _do('delete', {'id': p.id, 'photos': true});
+                    }, danger: true),
+                  ]),
                 ]),
                 if (p.problem.isNotEmpty) Text(p.problem, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: AppColors.textSecondary, fontSize: 13)),
                 if (p.status == 'active' && p.next.isNotEmpty)
@@ -282,6 +318,16 @@ class _VisualWorkspaceScreenState extends ConsumerState<VisualWorkspaceScreen> w
     _text.clear();
     setState(_pictures.clear);
     await _ask(ask);
+  }
+
+  /// Goes on by voice in this project; what was said and seen is here afterwards.
+  Future<void> _talkLive() async {
+    await _mic.currentState?.stop();
+    if (!mounted) return;
+    final id = await Navigator.of(context, rootNavigator: true).push<String>(MaterialPageRoute(fullscreenDialog: true, builder: (_) => LiveScreen(projectId: _id)));
+    if (id == null || !mounted) return;
+    _id = id;
+    await _load();
   }
 
   Future<void> _pick(ImageSource source) async {
@@ -630,6 +676,7 @@ class _VisualWorkspaceScreenState extends ConsumerState<VisualWorkspaceScreen> w
               IconButton(key: const ValueKey('open-live'), tooltip: 'Live camera', icon: Icon(Icons.videocam_outlined, color: AppColors.accentText), onPressed: () => setState(() => _live = true)),
               IconButton(tooltip: 'Upload photos', icon: Icon(Icons.add_photo_alternate_outlined, color: AppColors.accentText), onPressed: () => _pick(ImageSource.gallery)),
               VoiceInputButton(key: _mic, controller: _text),
+              IconButton(key: const ValueKey('workspace-talk'), tooltip: 'Talk with ARO Live', icon: Icon(Icons.graphic_eq_rounded, color: AppColors.accentText), onPressed: _busy ? null : _talkLive),
               const Spacer(),
               FilledButton.icon(key: const ValueKey('vision-send'), onPressed: _busy ? null : _send, icon: const Icon(Icons.send_rounded, size: 18), label: const Text('Send')),
             ]),
@@ -707,11 +754,9 @@ class _VisualWorkspaceScreenState extends ConsumerState<VisualWorkspaceScreen> w
                   },
             child: const Text('Ask what changed'),
           ),
-        OutlinedButton.icon(
-          onPressed: _busy ? null : () async { if (await confirmVisual(context, 'Delete photo ${photo.n}?', 'Its marks and what ARO read in it go too.')) await _change('photo_delete', {'id': photo.id}); },
-          icon: const Icon(Icons.delete_outline_rounded, size: 18),
-          label: const Text('Delete photo'),
-        ),
+        GlassMoreButton(tooltip: 'More for photo ${photo.n}', enabled: !_busy, items: [
+          GlassMenuItem('Delete photo', Icons.delete_outline_rounded, () async { if (await confirmVisual(context, 'Delete photo ${photo.n}?', 'Its marks and what ARO read in it go too.')) await _change('photo_delete', {'id': photo.id}); }, danger: true),
+        ]),
       ]),
       if (_message.isNotEmpty) _box(Text(_message)),
     ]);

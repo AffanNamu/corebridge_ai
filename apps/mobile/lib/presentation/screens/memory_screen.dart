@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/di/providers.dart';
 import '../../core/theme/app_theme.dart';
+import '../widgets/glass.dart';
 
 /// Long-term memory: OFF unless the user turns it on. Shows everything ARO
 /// remembers, with add, delete and delete-all.
@@ -111,7 +112,7 @@ class _MemoryScreenState extends ConsumerState<MemoryScreen> {
       appBar: AppBar(
         title: const Text('Memory'),
         actions: [
-          if (_memories.isNotEmpty) IconButton(icon: const Icon(Icons.delete_sweep_outlined), tooltip: 'Delete all', onPressed: _clear),
+          if (_memories.isNotEmpty) ...[GlassMoreButton(items: [GlassMenuItem('Delete all', Icons.delete_sweep_outlined, _clear, danger: true)]), const SizedBox(width: 12)],
         ],
       ),
       floatingActionButton: enabled == true

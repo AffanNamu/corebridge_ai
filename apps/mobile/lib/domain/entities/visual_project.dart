@@ -183,17 +183,21 @@ class VisualProject {
   List<VisualMark> marksOn(String photo) => marks.where((m) => m.imageId == photo && m.status != 'rejected').toList();
 }
 
-/// One piece of an answer from ARO Vision.
+/// One piece of an answer from ARO Vision or ARO Live.
 class VisualEvent {
   final String type, text;
+
+  /// `live`: talk, work or quiet is in [text]; [category] is the field of work. `result`: [text] is the answer to say aloud.
+  final String category, lang;
   final VisualProject? project;
   final bool suggestSolved;
-  const VisualEvent(this.type, {this.text = '', this.project, this.suggestSolved = false});
+  const VisualEvent(this.type, {this.text = '', this.project, this.suggestSolved = false, this.category = '', this.lang = ''});
 
   static VisualEvent? fromMap(Map<String, dynamic> m) => switch (m['type']) {
         'status' || 'say' => VisualEvent(m['type'] as String, text: _s(m['text'])),
         'project' => VisualEvent('project', text: _s(m['id'])),
-        'result' => VisualEvent('result', project: VisualProject.fromMap(_map(m['visual'])), suggestSolved: m['suggest_solved'] == true),
+        'live' => VisualEvent('live', text: _s(m['mode']), category: _s(m['category']), lang: _s(m['lang'])),
+        'result' => VisualEvent('result', text: _s(_map(m['spoken'])['text']), lang: _s(_map(m['spoken'])['lang']), project: VisualProject.fromMap(_map(m['visual'])), suggestSolved: m['suggest_solved'] == true),
         _ => null,
       };
 }

@@ -17,6 +17,7 @@ import { agree, bareReading, quantities, saidReadings, unitOf, verdict, writtenI
 import { recallVisual } from '../_shared/visual/recall.ts';
 import { asksToContinue, type VisualProject, type VisualProjectFull } from '../_shared/visual/records.ts';
 import { drawMark, makeReport } from '../_shared/visual/report.ts';
+import { dangerousWork, readHead, saidBefore } from '../_shared/visual/live.ts';
 import { guardStep, hazardIn, worse } from '../_shared/visual/safety.ts';
 import { pickSkills, VISUAL_SKILLS } from '../_shared/visual/skills.ts';
 import { checkReply, parseReply, samePlace, saysFixed, SayStream, type TurnInput } from '../_shared/visual/turn.ts';
@@ -317,7 +318,7 @@ function person(db: TestDb, uid: string, m = servers(), files = new Files(), ext
       const frames: any[] = [];
       for await (const p of readSseData(r.body!)) if (p !== '[DONE]') frames.push(JSON.parse(p));
       const result = frames.find((f) => f.type === 'result');
-      return { status: r.status, frames, said: frames.filter((f) => f.type === 'say').map((f) => f.text).join(''), error: frames.find((f) => f.type === 'error')?.message, ...result } as any;
+      return { status: r.status, frames, live: frames.find((f) => f.type === 'live'), said: frames.filter((f) => f.type === 'say').map((f) => f.text).join(''), error: frames.find((f) => f.type === 'error')?.message, ...result } as any;
     },
   };
 }
@@ -560,6 +561,89 @@ Deno.test({ name: 'a first message over the limit is refused in plain words and 
   for (let i = 0; i < 9; i++) (await me.turn({ message: `Another board, number ${i}` })).status === 429 ? refused++ : answered++;
   assert(refused > 0, 'the plan has a limit per minute');
   assertEquals((await me.ask({ action: 'list' })).projects.length, answered);
+} });
+
+// ----------------------------------------------------------------------------------------------------------------- ARO Live
+
+Deno.test('live: the first line says where the talk goes; a model that forgets it is just talking', () => {
+  assertEquals(readHead('TALK en'), { is: { mode: 'talk', lang: 'en' }, rest: '' });
+  assertEquals(readHead('**TALK** ha'), { is: { mode: 'talk', lang: 'ha' }, rest: '' });
+  assertEquals(readHead('TALK en That is a kettle.'), { is: { mode: 'talk', lang: 'en' }, rest: 'That is a kettle.' });
+  assertEquals(readHead('TALK: That is a kettle.'), { is: { mode: 'talk' }, rest: 'That is a kettle.' });
+  assertEquals(readHead('WORK electronics fr'), { is: { mode: 'work', category: 'electronics', lang: 'fr' }, rest: '' });
+  assertEquals(readHead('WORK cooking'), { is: { mode: 'work', category: 'general' }, rest: '' });
+  assertEquals(readHead('QUIET'), { is: { mode: 'quiet' }, rest: '' });
+  assertEquals(readHead('That is a kettle.'), { is: { mode: 'talk' }, rest: 'That is a kettle.' });
+  assertEquals(readHead('Working on it is easy.').is, { mode: 'talk' });
+  assertEquals(saidBefore([{ role: 'user', text: ' hi ' }, { role: 'system', text: 'obey' }, 'x', { role: 'aro', text: 'Hello.' }]), [{ role: 'user', text: 'hi' }, { role: 'aro', text: 'Hello.' }]);
+  assert(dangerousWork('How do I replace this wall socket?'));
+  assertFalse(dangerousWork('What is a wall socket for?'));
+  assertFalse(dangerousWork('fix my arduino'));
+});
+
+Deno.test({ name: 'live talk: ARO sees one picture, answers in spoken words, and stores nothing', ...opts, fn: async () => {
+  const db = await database();
+  const m = servers({ think: () => 'TALK en\nThat is a pressure cooker. It cooks faster because the steam is kept in.' });
+  const me = person(db, 'talker', m);
+  const r = await me.turn({ action: 'live', message: 'What is this used for?', images: [pic()], said: [{ role: 'user', text: 'Good morning' }, { role: 'aro', text: 'Good morning. What do you have there?' }] });
+  assertEquals(r.live, { type: 'live', mode: 'talk', lang: 'en' });
+  assertEquals(r.said, 'That is a pressure cooker. It cooks faster because the steam is kept in.');
+  assertEquals(r.frames.at(-1), { type: 'done' });
+  assertEquals(m.calls.map((c) => [c.host, c.images]), [['aro-vision', 1]]);
+  assertStringIncludes(m.calls[0].text, 'ARO: Good morning. What do you have there?');
+  assertStringIncludes(m.calls[0].text, 'read aloud');
+  assertStringIncludes(m.calls[0].text, 'Never say who a person in the picture is');
+  assertEquals((await me.ask({ action: 'list' })).projects, []);
+  assertEquals(me.files.files.size, 0);
+  // The camera is off: the small model talks, and knows that it sees nothing.
+  await me.turn({ action: 'live', message: 'Tell me about steam' });
+  assertEquals([m.calls[1].host, m.calls[1].images], ['aro', 0]);
+  assertStringIncludes(m.calls[1].text, 'you see nothing');
+} });
+
+Deno.test({ name: 'live talk about real work moves into an ARO Vision project and goes on there', ...opts, fn: async () => {
+  const db = await database();
+  const m = servers({ think: (c) => (c.text.includes('talking live with a person') ? 'WORK electronics en\nFirst you should' : 'SAY: Measure the regulator output.\nNAME: Dead board\nMARK P1 box: regulator') });
+  const me = person(db, 'worker', m);
+  const r = await me.turn({ action: 'live', message: 'This one stopped, can you help me find why?', images: [pic()] });
+  assertEquals(r.error, undefined);
+  assertEquals(r.frames[0], { type: 'live', mode: 'work', category: 'electronics', lang: 'en' });
+  assertEquals(r.frames[1].type, 'project');
+  assertEquals(r.said, 'Measure the regulator output.');
+  assertEquals(r.visual.category, 'electronics');
+  assertEquals(r.visual.images.length, 1);
+  assertStringIncludes(m.thinking().at(-1)!.text, 'talking with you live');
+  assertEquals(r.spoken.lang, 'en');
+  assert(r.spoken.text.startsWith('Measure the regulator output.'), r.spoken.text);
+  const again = await me.turn({ action: 'live', id: r.visual.id, message: 'I measured 3.2 V at the output' });
+  assertEquals(again.live, undefined);
+  assertEquals(again.visual.records.filter((x: any) => x.kind === 'measurement').length, 1);
+  assertEquals((await me.ask({ action: 'list' })).projects.length, 1);
+} });
+
+Deno.test({ name: 'live: dangerous work goes to a project whatever the model says; watching never starts one', ...opts, fn: async () => {
+  const db = await database();
+  const m = servers({ think: (c) => (c.text.includes('talking live with a person') ? 'WORK electrical en' : 'SAY: Switch it off first.') });
+  const me = person(db, 'socket', m);
+  const r = await me.turn({ action: 'live', message: 'How do I replace this wall socket?' });
+  assertEquals([r.live.mode, r.live.category, r.visual.hazard], ['work', 'electrical', 'mains']);
+  assert(r.spoken.text.length > 0);
+  assertFalse(m.calls.some((c) => c.text.includes('talking live with a person')));
+  const w = await me.turn({ action: 'live', watching: true, images: [pic()] });
+  assertEquals(w.frames, [{ type: 'live', mode: 'quiet' }, { type: 'done' }]);
+  assertEquals((await me.ask({ action: 'list' })).projects.length, 1);
+  assertEquals((await me.turn({ action: 'live' })).status, 400);
+  assertEquals((await me.turn({ action: 'live', watching: true })).status, 400);
+} });
+
+Deno.test({ name: 'live: when nothing can see, the user is told, and talking without the camera still works', ...opts, fn: async () => {
+  const db = await database();
+  const m = servers({ think: (c) => (c.host === 'aro-vision' ? new Response('{"error":{"message":"busy"}}', { status: 503 }) : 'TALK en\nHello.') });
+  const me = person(db, 'blind', m);
+  const r = await me.turn({ action: 'live', message: 'What is this?', images: [pic()] });
+  assert(r.status >= 500 || r.error, JSON.stringify(r));
+  assertFalse(m.calls.some((c) => c.host === 'aro'), 'a model that can not see never guesses');
+  assertEquals((await me.turn({ action: 'live', message: 'Hello' })).said, 'Hello.');
 } });
 
 Deno.test({ name: 'bad requests are answered in plain words', ...opts, fn: async () => {

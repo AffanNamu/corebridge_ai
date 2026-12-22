@@ -14,6 +14,7 @@ import 'plan_card.dart';
 import 'read_aloud.dart';
 import 'video_widgets.dart';
 import '../screens/model3d_viewer_screen.dart' show modelLabel;
+import 'glass.dart' show GlassMenuItem, GlassMoreButton;
 
 IconData assetIcon(AssetKind kind) => switch (kind) {
       AssetKind.text => Icons.notes_rounded,
@@ -338,8 +339,6 @@ class _AssetSheetState extends ConsumerState<_AssetSheet> {
                     OutlinedButton.icon(onPressed: _busy ? null : () => _export(full!, 'pdf'), icon: const Icon(Icons.picture_as_pdf_rounded, size: 18), label: const Text('PDF')),
                     OutlinedButton.icon(onPressed: _busy ? null : () => _export(full!, 'docx'), icon: const Icon(Icons.description_rounded, size: 18), label: const Text('Word')),
                   ],
-                  if (full?.text != null && !a.hasFile)
-                    OutlinedButton.icon(onPressed: _busy ? null : () => _edit(full!), icon: const Icon(Icons.edit_note_rounded, size: 18), label: const Text('Edit')),
                   if (a.hasFile && a.kind == AssetKind.video && a.source != 'job')
                     FilledButton.tonalIcon(
                       onPressed: _busy
@@ -357,13 +356,12 @@ class _AssetSheetState extends ConsumerState<_AssetSheet> {
                       icon: const Icon(Icons.movie_creation_rounded, size: 18),
                       label: const Text('Make lyric video'),
                     ),
-                  OutlinedButton.icon(onPressed: _busy ? null : _rename, icon: const Icon(Icons.drive_file_rename_outline_rounded, size: 18), label: const Text('Rename')),
-                  OutlinedButton.icon(onPressed: _busy ? null : _move, icon: const Icon(Icons.drive_file_move_rounded, size: 18), label: const Text('Move')),
-                  OutlinedButton.icon(
-                    onPressed: _busy ? null : _delete,
-                    icon: Icon(Icons.delete_outline_rounded, size: 18, color: AppColors.error),
-                    label: Text('Delete', style: TextStyle(color: AppColors.error)),
-                  ),
+                  GlassMoreButton(enabled: !_busy, items: [
+                    if (full?.text != null && !a.hasFile) GlassMenuItem('Edit', Icons.edit_note_rounded, () => _edit(full!)),
+                    GlassMenuItem('Rename', Icons.drive_file_rename_outline_rounded, _rename),
+                    GlassMenuItem('Move', Icons.drive_file_move_rounded, _move),
+                    GlassMenuItem('Delete', Icons.delete_outline_rounded, _delete, danger: true),
+                  ]),
                 ],
               ),
               if (a.kind == AssetKind.video && (full ?? a).meta['storyboard'] is Map) ...[

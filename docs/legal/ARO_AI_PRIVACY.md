@@ -26,6 +26,7 @@
 > | Felo passes requests to other hosts and makes no training or sharing promises | Felo's API terms and its `X-Felo-Channel` documentation (openapi.felo.ai) |
 > | Your own API keys: encrypted, hint only, deleted on remove or account deletion | `_shared/provider_keys.ts`, `aro_provider_keys`, `aro_account_tables()` |
 > | Pictures: read for a model that can't see; reports 30 days after last use, counts 180 days, pictures not stored | `_shared/vision/gateway.ts`, `aro_vision_analyses`, `aro_vision_events`, `docs/VISION_GATEWAY.md` |
+> | ARO Live: the device turns speech into text; still pictures only; plain talk is not stored | `core/services/live_talk.dart`, `lib/live.ts`, action `live` in `aro-visual/handler.ts` (stores nothing unless it becomes a project) |
 > | ARO Vision projects: photos, marks, readings and steps kept until deleted; place and time taken out of photos; live camera sends single pictures only | `aro-visual`, `aro_visual_*` tables, `withoutCameraData`, `widgets/visual/live_camera.dart`, `components/visual/LiveCamera.tsx`, `docs/VISUAL_INTELLIGENCE.md` |
 > | No ads, no analytics or tracking SDKs | `apps/mobile/pubspec.yaml`, `apps/web/package.json` |
 
@@ -53,6 +54,7 @@ yourself, at any time, in Settings.
 | A provider you connect with your own API key | That provider | ARO and that provider, under your own agreement with it |
 | A picture, with a model that can't see pictures | Another model on your own key for that provider if it has one that can see, otherwise ARO Vision (a model that RunPod runs for us). It gets the picture and your message with it, and your model gets its written description | The company that runs the model that looks at it, and ARO |
 | A photo or live camera picture in ARO Vision | ARO Vision (a model that RunPod runs for us) looks at it; ARO's own models write the answer | ARO and RunPod |
+| Talking with ARO Live | Your phone or browser turns your speech into text, and ARO's own models answer. If the video is on, a still picture goes with your words, to a model that can see | ARO, the companies that run its models (section 3), and the maker of your phone's or browser's speech service |
 | Web search | A search provider: only the search words | ARO and that search provider |
 
 ## 1. What we collect
@@ -81,6 +83,12 @@ nothing: one still picture is sent when you ask something, or when the picture c
 can see, correct, download and delete all of it in the project. Please don't photograph people, patient names, passwords or
 confidential papers, and ask first at work.
 
+**ARO Live.** When you talk with ARO, your phone's or browser's own speech service (for example from Google, Apple or
+Microsoft) turns your voice into text. Depending on your settings it may send the sound to its maker, under that company's
+own privacy policy. ARO gets the text, never the sound. With the video on, ARO gets single still pictures, not the video:
+one with each thing you say, and one when the picture clearly changes. Talk and pictures are not kept, unless the talk
+becomes work on a real thing: then it goes on in an ARO Vision project, the screen shows it, and you can delete it there.
+
 **Memory, if you turn it on.** Facts ARO remembers about you across chats. Memory is off unless you turn it on; you can
 see and delete everything it holds in Settings → Memory.
 
@@ -93,7 +101,7 @@ use this for your limits and credits, to see costs and to fix problems. We do no
 are not offered in some places (see the ARO 3D terms), and we keep it with your agreement to terms.
 
 We do **not** use advertising or analytics trackers, and we do not ask for your location, contacts, microphone or camera
-except when you choose to speak a message, share a photo or file, or turn on the live camera.
+except when you choose to speak a message, share a photo or file, talk with ARO Live, or turn on the live camera.
 
 ## 2. Why we use it
 

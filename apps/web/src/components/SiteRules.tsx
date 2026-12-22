@@ -1,6 +1,8 @@
 'use client';
 
+import { Trash2 } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
+import { MoreMenu } from './HistoryView';
 import { listSites, removeSite, setSite, SITE_RULE_LABEL, SITE_RULE_MEANING, SITE_RULES, type SiteList, type SiteRule } from '@/lib/bridge';
 
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
@@ -90,7 +92,7 @@ export function SiteRules() {
                   onChange={(e) => void run(() => setSite(s.host, e.target.value as SiteRule))}>
                   {SITE_RULES.map((r) => <option key={r} value={r}>{SITE_RULE_LABEL[r]}</option>)}
                 </select>
-                <button className="btn-ghost text-error" disabled={busy} onClick={() => void run(() => removeSite(s.host))}>Remove</button>
+                <MoreMenu label={`More for ${s.host}`} disabled={busy} items={[{ label: 'Remove', icon: Trash2, danger: true, onClick: () => void run(() => removeSite(s.host)) }]} />
               </li>
             ))}
           </ul>

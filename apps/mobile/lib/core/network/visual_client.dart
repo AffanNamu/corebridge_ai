@@ -87,11 +87,21 @@ class VisualClient {
   Future<VisualProject> get(String id) async => VisualProject.fromMap(Map<String, dynamic>.from((await call('get', {'id': id}))['visual'] as Map));
 
   /// ARO's answer in pieces; the last one is the whole project as it is now.
-  Stream<VisualEvent> ask(VisualAsk ask, {String? id, CancelToken? cancel}) async* {
+  Stream<VisualEvent> ask(VisualAsk ask, {String? id, CancelToken? cancel}) => _events({'action': 'turn', ...ask.toMap(id)}, cancel);
+
+  /// ARO Live: just talk, or a turn in a project when there is real work to do. [watching]: nobody asked, the picture changed.
+  Stream<VisualEvent> live(VisualAsk ask, {String? id, List<({bool user, String text})> said = const [], bool watching = false, CancelToken? cancel}) => _events({
+        'action': 'live',
+        ...ask.toMap(id),
+        if (watching) 'watching': true,
+        if (id == null && said.isNotEmpty) 'said': [for (final s in said) {'role': s.user ? 'user' : 'aro', 'text': s.text}],
+      }, cancel);
+
+  Stream<VisualEvent> _events(Map<String, dynamic> body, CancelToken? cancel) async* {
     final client = HttpClient();
     cancel?.onCancel(() => client.close(force: true));
     try {
-      final response = await _post(client, {'action': 'turn', ...ask.toMap(id)});
+      final response = await _post(client, body);
       await for (final line in response.transform(utf8.decoder).transform(const LineSplitter())) {
         if (!line.startsWith('data: {')) continue;
         final m = jsonDecode(line.substring(6)) as Map<String, dynamic>;

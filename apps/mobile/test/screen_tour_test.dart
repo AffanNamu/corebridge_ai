@@ -48,6 +48,7 @@ import 'package:corebridge_mobile/presentation/screens/history_screen.dart';
 import 'package:corebridge_mobile/presentation/screens/image_studio_screen.dart';
 import 'package:corebridge_mobile/presentation/screens/knowledge_base_screen.dart';
 import 'package:corebridge_mobile/presentation/screens/library_screen.dart';
+import 'package:corebridge_mobile/presentation/screens/live_screen.dart';
 import 'package:corebridge_mobile/presentation/screens/memory_screen.dart';
 import 'package:corebridge_mobile/presentation/screens/music_studio_screen.dart';
 import 'package:corebridge_mobile/presentation/screens/onboarding_screen.dart';
@@ -187,6 +188,7 @@ final _screens = <String, Widget Function()>{
   'image-studio': () => const ImageStudioScreen(),
   'vision': () => const VisionScreen(),
   'vision-new': () => const VisualWorkspaceScreen(),
+  'live': () => const LiveScreen(),
   'projects': () => const ProjectsScreen(),
   'artifacts': () => const ArtifactsScreen(),
   'files': () => const FilesScreen(),

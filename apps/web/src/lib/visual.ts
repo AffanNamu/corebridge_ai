@@ -53,7 +53,15 @@ export type VisualEvent =
   | { type: 'status'; text: string }
   | { type: 'project'; id: string; name: string }
   | { type: 'say'; text: string }
-  | { type: 'result'; visual: Visual; say?: string; notes: string[]; cautions: string[]; suggest_solved: boolean; cut?: boolean };
+  | { type: 'result'; visual: Visual; say?: string; notes: string[]; cautions: string[]; suggest_solved: boolean; cut?: boolean; spoken?: { text: string; lang?: string } }
+  /** ARO Live: just talk, real work (it goes on in a project), or nothing new to say. */
+  | { type: 'live'; mode: 'talk' | 'work' | 'quiet'; category?: string; lang?: string };
+
+/** The fields of work of ARO Vision, as people call them. */
+export const FIELDS: Record<string, string> = {
+  electronics: 'Electronics', electrical: 'Electrical', mechanical: 'Mechanical', laboratory: 'Laboratory', education: 'Education', research: 'Research',
+  industrial: 'Industrial', medical_equipment: 'Medical equipment',
+};
 
 export const visual = <T = { visual: Visual }>(action: string, payload: Record<string, unknown> = {}) => callFn<T>('aro-visual', action, payload);
 
@@ -62,11 +70,17 @@ export interface VisualAsk {
 }
 
 /** One message to ARO Vision, answered in pieces. The same turnId sent again changes the memory only once. */
-export async function* askVisual(p: VisualAsk): AsyncGenerator<VisualEvent> {
+export const askVisual = (p: VisualAsk): AsyncGenerator<VisualEvent> => events(p, { action: 'turn' });
+
+/** ARO Live: talk, or a turn in a project when there is real work to do. `watching`: nobody asked, the picture changed. */
+export const askLive = (p: VisualAsk & { said?: { role: 'user' | 'aro'; text: string }[]; watching?: boolean }): AsyncGenerator<VisualEvent> =>
+  events(p, { action: 'live', ...(p.watching ? { watching: true } : {}), ...(!p.id && p.said?.length ? { said: p.said } : {}) });
+
+async function* events(p: VisualAsk, more: Record<string, unknown>): AsyncGenerator<VisualEvent> {
   const res = await fetch(`${functionsUrl()}/aro-visual`, {
     method: 'POST', signal: p.signal, headers: { Authorization: `Bearer ${await idToken()}`, 'content-type': 'application/json' },
     body: JSON.stringify({
-      action: 'turn', turn_id: p.turnId, message: p.message, ...(p.id ? { id: p.id } : {}), ...(p.taken ? { taken: p.taken } : {}), ...(p.focus ? { focus: p.focus } : {}),
+      ...more, turn_id: p.turnId, message: p.message, ...(p.id ? { id: p.id } : {}), ...(p.taken ? { taken: p.taken } : {}), ...(p.focus ? { focus: p.focus } : {}),
       ...(p.images?.length ? { images: p.images.map((i) => ({ mimeType: i.mimeType, data: i.data })) } : {}), ...(p.compareWith?.length ? { compare_with: p.compareWith } : {}),
     }),
   });

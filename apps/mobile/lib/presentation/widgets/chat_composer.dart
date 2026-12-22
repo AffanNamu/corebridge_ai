@@ -12,6 +12,7 @@ import '../../core/services/voice_input_service.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/utils/photo_privacy.dart';
 import '../../domain/entities/chat_attachment.dart';
+import '../screens/live_screen.dart';
 import 'model_picker_chip.dart';
 import 'voice_input_button.dart';
 
@@ -462,10 +463,17 @@ class _ChatComposerState extends ConsumerState<ChatComposer> {
                         _isListening
                             ? BreathingMicButton(onTap: _toggleVoiceInput)
                             : IconButton(
-                                icon: Icon(Icons.graphic_eq_rounded, color: AppColors.textSecondary),
+                                icon: Icon(Icons.mic_none_rounded, color: AppColors.textSecondary),
                                 tooltip: 'Voice input',
                                 onPressed: _toggleVoiceInput,
                               ),
+                      if (!widget.isSending && !_isListening && !_hasText)
+                        IconButton(
+                          key: const ValueKey('open-aro-live'),
+                          icon: Icon(Icons.graphic_eq_rounded, color: AppColors.textSecondary),
+                          tooltip: 'Talk with ARO Live',
+                          onPressed: () => openLive(context),
+                        ),
                       if (widget.isSending)
                         Container(
                           decoration: BoxDecoration(color: AppColors.surfaceRaised, shape: BoxShape.circle),

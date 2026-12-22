@@ -27,13 +27,13 @@
 	<key>ITSAppUsesNonExemptEncryption</key>
 	<false/>
 	<key>NSCameraUsageDescription</key>
-	<string>ARO AI uses the camera when you take a photo, or turn on the live camera to show ARO something you are working on.</string>
+	<string>ARO AI uses the camera when you take a photo, or turn on the live camera to show ARO something.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>ARO AI opens your photo library when you choose a photo or video to send in chat or use in a Studio.</string>
 	<key>NSPhotoLibraryAddUsageDescription</key>
 	<string>ARO AI saves the images and videos you create to your photo library when you choose to.</string>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>ARO AI uses the microphone when you speak a message instead of typing it.</string>
+	<string>ARO AI uses the microphone when you speak a message instead of typing it, or talk with ARO in ARO Live.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
 	<string>ARO AI turns what you say into text so you can talk to it instead of typing.</string>
 	<key>LSRequiresIPhoneOS</key>

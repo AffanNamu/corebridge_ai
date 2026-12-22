@@ -11,6 +11,7 @@ import { Markdown } from '@/components/Markdown';
 import { WorkSteps } from '@/components/WorkSteps';
 import { AnswerActions } from '@/components/AnswerActions';
 import { MicButton, type MicHandle } from '@/components/MicButton';
+import { LiveScreen } from '@/components/visual/LiveScreen';
 import { MessageQueue } from '@/components/MessageQueue';
 import { RepoDialog } from '@/components/RepoPicker';
 import { Shell } from '@/components/Shell';
@@ -28,7 +29,7 @@ import {
   accept, type Approach, approachInfo, type Discussion, fromMap, reject, restore, startDiscussion, stripSuggestions, toMap, toRequest,
   withApproach, withNote,
 } from '@/lib/discuss';
-import { ArrowRight, FolderGit2, Globe, Link2, MessagesSquare, Paperclip, SendHorizontal, ShieldCheck, Sparkles, Square, X, Zap } from 'lucide-react';
+import { ArrowRight, AudioLines, FolderGit2, Globe, Link2, MessagesSquare, Paperclip, SendHorizontal, ShieldCheck, Sparkles, Square, X, Zap } from 'lucide-react';
 
 // Same Firestore layout as the app: conversations/{id} and conversations/{id}/items/{id}.
 interface Conversation { id: string; title: string; updatedAt: number }
@@ -66,6 +67,7 @@ function Chat() {
   const [web, setWeb] = useState(false);
   const [verify, setVerify] = useState(false);
   const [mode, setMode] = useState<ChatMode | ''>('');
+  const [talking, setTalking] = useState(false);
   const [openAsset, setOpenAsset] = useState<string | null>(null);
   const [live, setLive] = useState<Message | null>(null);
   /** The message just sent, shown before it is saved (saving a new conversation waits for the server). */
@@ -465,6 +467,7 @@ function Chat() {
               onPaste={(e) => { const files = Array.from(e.clipboardData.files); if (files.length) { e.preventDefault(); void attach(files); } }}
               onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); submit(); } }} />
             <MicButton ref={mic} value={draft} onChange={setDraft} />
+            {!sending && !draft.trim() && <button type="button" className="btn-ghost h-11 w-11 shrink-0 p-0" aria-label="Talk with ARO Live" title="Talk with ARO Live: voice and video" onClick={() => { mic.current?.stop(); setTalking(true); }}><AudioLines size={18} aria-hidden className="mx-auto" /></button>}
             {sending && <button type="button" className="btn-ghost h-11 w-11 shrink-0 p-0" onClick={() => abort.current?.abort()} aria-label="Stop" title="Stop"><Square size={16} aria-hidden className="mx-auto" /></button>}
             <button className="btn-primary h-11 w-11 p-0" disabled={!!reading || (!draft.trim() && !docs.length && !pics.length)} aria-label={sending ? 'Send when ARO finishes' : 'Send'}><SendHorizontal size={18} aria-hidden className="mx-auto" /></button>
           </div>
@@ -486,6 +489,7 @@ function Chat() {
           </div>
         </form>
       </section>
+      {talking && <LiveScreen onClose={(id) => { setTalking(false); if (id) router.push(`/vision/?id=${id}`); }} />}
       {openAsset && <AssetDialog assetId={openAsset} onClose={() => setOpenAsset(null)} />}
       {discussFrom !== null && <DiscussDialog initialText={discussFrom} onStart={startDiscuss} onClose={() => setDiscussFrom(null)} />}
       {showVersions && discussion && (

@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/di/providers.dart';
 import '../../core/network/studio_client.dart';
 import '../../core/theme/app_theme.dart';
+import 'glass.dart';
 
 /// The four site rules, loosest first, with what each one means (the same texts as _shared/browser/sites.ts).
 const browserSiteRules = ['allow', 'ask', 'read', 'block'];
@@ -245,11 +246,10 @@ class _BrowserSitesViewState extends State<BrowserSitesView> {
             ],
             child: _ruleBadge(s.rule),
           ),
-          IconButton(
-            tooltip: 'Remove ${s.host}',
-            icon: const Icon(Icons.delete_outline_rounded),
-            onPressed: _busy ? null : () => _run(() => widget.remove(s.host)),
-          ),
+          const SizedBox(width: 8),
+          GlassMoreButton(tooltip: 'More for ${s.host}', enabled: !_busy, items: [
+            GlassMenuItem('Remove', Icons.delete_outline_rounded, () => _run(() => widget.remove(s.host)), danger: true),
+          ]),
         ]),
       );
 

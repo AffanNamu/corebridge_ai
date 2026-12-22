@@ -1,0 +1,327 @@
+import 'dart:async';
+import 'dart:math' as math;
+
+import 'package:camera/camera.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
+
+import '../../core/di/providers.dart';
+import '../../core/network/visual_client.dart';
+import '../../core/services/live_talk.dart';
+import '../../core/services/live_voice.dart';
+import '../../core/services/voice_input_service.dart';
+import '../../core/theme/app_theme.dart';
+import '../../core/utils/scene_watch.dart';
+import '../../core/utils/text_direction.dart';
+import '../widgets/terms_sheet.dart';
+import '../widgets/visual/camera_eye.dart';
+
+final liveEarsProvider = Provider.autoDispose<VoiceInputService>((ref) => VoiceInputService());
+final liveVoiceProvider = Provider.autoDispose<LiveVoice>((ref) => LiveVoice());
+
+/// The fields of work of ARO Vision, as people call them.
+const visualFields = {
+  'electronics': 'Electronics', 'electrical': 'Electrical', 'mechanical': 'Mechanical', 'laboratory': 'Laboratory', 'education': 'Education',
+  'research': 'Research', 'industrial': 'Industrial', 'medical_equipment': 'Medical equipment',
+};
+
+/// Opens ARO Live. When the talk moved into an ARO Vision project, that project opens afterwards, with everything said and seen.
+Future<void> openLive(BuildContext context, {bool video = false}) async {
+  final project = await Navigator.of(context, rootNavigator: true).push<String>(MaterialPageRoute(fullscreenDialog: true, builder: (_) => LiveScreen(video: video)));
+  if (project != null && context.mounted) context.push('/vision?id=$project');
+}
+
+/// Talking with ARO: the microphone, the camera, and a way out. Always dark, like a call.
+class LiveScreen extends ConsumerStatefulWidget {
+  /// Goes on in this ARO Vision project.
+  final String? projectId;
+
+  /// The camera is on from the start.
+  final bool video;
+  const LiveScreen({super.key, this.projectId, this.video = false});
+
+  @override
+  ConsumerState<LiveScreen> createState() => _LiveScreenState();
+}
+
+class _LiveScreenState extends ConsumerState<LiveScreen> with WidgetsBindingObserver {
+  late final LiveTalk _talk;
+  // A look costs about as much as a question, so not more often than this.
+  final _eye = CameraEye(newWatch: () => SceneWatch(limit: 12, gap: const Duration(seconds: 20)));
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _talk = LiveTalk(
+      client: ref.read(visualClientProvider), ears: ref.read(liveEarsProvider), voice: ref.read(liveVoiceProvider), projectId: widget.projectId,
+      run: (request) => runWithTerms(context, ref, request),
+    )
+      ..picture = _picture
+      ..addListener(_changed);
+    _eye.addListener(_changed);
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      if (widget.video) await _video();
+      if (mounted) await _talk.listen();
+    });
+  }
+
+  void _changed() {
+    if (mounted) setState(() {});
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _eye
+      ..removeListener(_changed)
+      ..dispose();
+    _talk
+      ..removeListener(_changed)
+      ..dispose();
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.paused || state == AppLifecycleState.hidden) _talk.rest();
+  }
+
+  Future<VisualPicture?> _picture() async {
+    final jpeg = _eye.on ? await _eye.take() : null;
+    return jpeg == null ? null : VisualPicture(jpeg, 'image/jpeg');
+  }
+
+  Future<void> _video() async {
+    if (_eye.on) return _eye.off();
+    await _eye.start();
+    await _watch();
+  }
+
+  Future<void> _watch() async {
+    if (_eye.on) await _eye.watch(() => unawaited(_talk.look()), may: () => _talk.mayLook);
+  }
+
+  void _close() => Navigator.of(context).pop(_talk.projectId);
+
+  @override
+  Widget build(BuildContext context) {
+    final video = _eye.on;
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (did, _) { if (!did) _close(); },
+      child: Theme(
+        data: ThemeData.dark(useMaterial3: true).copyWith(textTheme: Theme.of(context).textTheme.apply(bodyColor: Colors.white, displayColor: Colors.white)),
+        child: Scaffold(
+          key: const ValueKey('live-screen'),
+          backgroundColor: const Color(0xFF0B0B0F),
+          body: Stack(fit: StackFit.expand, children: [
+            if (video) ...[
+              FittedBox(
+                fit: BoxFit.cover,
+                clipBehavior: Clip.hardEdge,
+                child: SizedBox(width: 100, height: 100 * _tall(context), child: CameraPreview(_eye.controller!)),
+              ),
+              const DecoratedBox(decoration: BoxDecoration(gradient: LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter, colors: [Color(0x99000000), Color(0x00000000), Color(0x00000000), Color(0xC7000000), Color(0xE6000000)], stops: [0, 0.18, 0.42, 0.58, 1]))),
+            ],
+            SafeArea(
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(20, 12, 20, 20),
+                child: Column(children: [
+                  _top(video),
+                  Expanded(child: video ? const SizedBox.shrink() : Center(child: _Orb(state: _talk.state, onTap: _tap))),
+                  _words(video),
+                  const SizedBox(height: 20),
+                  _buttons(video),
+                ]),
+              ),
+            ),
+          ]),
+        ),
+      ),
+    );
+  }
+
+  /// The camera's picture is wide; on an upright phone it is shown upright.
+  double _tall(BuildContext context) {
+    final r = _eye.controller!.value.aspectRatio;
+    return MediaQuery.orientationOf(context) == Orientation.portrait ? r : 1 / r;
+  }
+
+  void _tap() => _talk.state == LiveState.quiet ? _talk.listen() : _talk.interrupt();
+
+  Widget _top(bool video) => Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Expanded(
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            const Text('ARO Live', style: TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.w700)),
+            if (_talk.projectId != null)
+              Padding(
+                padding: const EdgeInsets.only(top: 8),
+                child: ActionChip(
+                  key: const ValueKey('live-project'),
+                  backgroundColor: Colors.black.withValues(alpha: 0.55),
+                  side: BorderSide(color: AppColors.accent),
+                  avatar: const Icon(Icons.center_focus_strong_rounded, size: 18, color: Colors.white),
+                  label: Text(['ARO Vision', if (visualFields[_talk.category] case final field?) field, 'Open'].join(' · '), style: const TextStyle(color: Colors.white)),
+                  onPressed: _close,
+                ),
+              ),
+          ]),
+        ),
+        if (video && _eye.canSwitch) IconButton.filled(style: IconButton.styleFrom(backgroundColor: Colors.black54, foregroundColor: Colors.white), tooltip: 'Switch camera', onPressed: () async { await _eye.switchSide(); await _watch(); }, icon: const Icon(Icons.cameraswitch_rounded)),
+      ]);
+
+  Widget _words(bool video) {
+    final t = _talk;
+    final (label, text) = switch (t.state) {
+      LiveState.listening => (t.heard.isEmpty ? 'Listening' : 'You', t.heard.isEmpty ? '' : t.heard),
+      LiveState.thinking => (video ? 'Looking' : 'Thinking', t.answer.isNotEmpty ? t.answer : t.heard),
+      LiveState.speaking => ('ARO', t.answer),
+      LiveState.quiet => ('Microphone off', ''),
+    };
+    final notice = t.notice.isNotEmpty ? t.notice : _eye.error.isNotEmpty ? _eye.error.replaceFirst(', or upload a photo', '').replaceFirst(' Upload a photo instead.', '') : '';
+    final hint = text.isNotEmpty || notice.isNotEmpty
+        ? ''
+        : video
+            ? 'Ask about what you see. ARO also speaks when you show it something new.'
+            : t.projectId != null
+                ? 'Say what you measured, what you see, or ask for the next step.'
+                : 'Talk about anything, or turn on the video and show ARO something.';
+    return ConstrainedBox(
+      constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(context).height * 0.34, maxWidth: 560),
+      child: Column(mainAxisSize: MainAxisSize.min, children: [
+        Semantics(
+          liveRegion: true,
+          child: Row(mainAxisSize: MainAxisSize.min, children: [
+            if (video) ...[GestureDetector(onTap: _tap, child: _Orb(state: t.state, small: true)), const SizedBox(width: 8)],
+            Text(label, style: const TextStyle(color: Colors.white70, fontWeight: FontWeight.w600)),
+          ]),
+        ),
+        const SizedBox(height: 8),
+        if (text.isNotEmpty)
+          Flexible(
+            child: SingleChildScrollView(
+              reverse: true,
+              child: Text(text.replaceAll('**', ''), textAlign: TextAlign.center, textDirection: directionOf(text), style: const TextStyle(color: Colors.white, fontSize: 19, height: 1.4)),
+            ),
+          ),
+        if (hint.isNotEmpty) Text(hint, textAlign: TextAlign.center, style: const TextStyle(color: Colors.white70, fontSize: 15)),
+        if (notice.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 8), child: Text(notice, textAlign: TextAlign.center, style: const TextStyle(color: Color(0xFFFFD08A), fontSize: 14))),
+        if (t.busy)
+          TextButton(key: const ValueKey('live-stop'), onPressed: t.interrupt, child: Text(t.state == LiveState.speaking ? 'Tap to speak' : 'Stop', style: const TextStyle(color: Colors.white))),
+      ]),
+    );
+  }
+
+  Widget _buttons(bool video) => Column(children: [
+        Row(mainAxisAlignment: MainAxisAlignment.spaceEvenly, children: [
+          _round(const ValueKey('live-mic'), _talk.micOn ? Icons.mic_rounded : Icons.mic_off_rounded, _talk.micOn ? 'Turn off the microphone' : 'Turn on the microphone', _talk.micOn, _talk.toggleMic),
+          _round(const ValueKey('live-video'), video ? Icons.videocam_rounded : Icons.videocam_off_rounded, video ? 'Turn off the video' : 'Turn on the video', video, _eye.starting ? null : _video),
+          _round(const ValueKey('live-close'), Icons.close_rounded, 'End', false, _close, color: AppColors.error),
+        ]),
+        const SizedBox(height: 14),
+        Text(
+          video && _talk.projectId != null ? 'ARO gets still pictures, not the video. They are saved in your ARO Vision project, and you can delete them there.' : video ? 'ARO gets still pictures, not the video. Nothing is recorded. Don’t show patient names, passwords or private papers.' : 'Your phone turns speech into text. ARO gets the text; no sound is recorded.',
+          textAlign: TextAlign.center,
+          style: const TextStyle(color: Colors.white60, fontSize: 12),
+        ),
+      ]);
+
+  Widget _round(Key key, IconData icon, String label, bool on, VoidCallback? onTap, {Color? color}) => Semantics(
+        toggled: color == null ? on : null,
+        child: IconButton.filled(
+          key: key,
+          tooltip: label,
+          onPressed: onTap,
+          iconSize: 28,
+          style: IconButton.styleFrom(
+            fixedSize: const Size(64, 64),
+            backgroundColor: color ?? (on ? Colors.white : const Color(0xFF2A2A33)),
+            foregroundColor: color == null && on ? Colors.black : Colors.white,
+            disabledBackgroundColor: const Color(0xFF2A2A33),
+          ),
+          icon: Icon(icon),
+        ),
+      );
+}
+
+/// What ARO is doing, at a glance: calm while it listens, turning while it thinks, moving while it speaks.
+class _Orb extends StatefulWidget {
+  final LiveState state;
+  final bool small;
+  final VoidCallback? onTap;
+  const _Orb({required this.state, this.small = false, this.onTap});
+
+  @override
+  State<_Orb> createState() => _OrbState();
+}
+
+class _OrbState extends State<_Orb> with SingleTickerProviderStateMixin {
+  late final _move = AnimationController(vsync: this, duration: const Duration(seconds: 3));
+
+  void _run() {
+    final still = MediaQuery.disableAnimationsOf(context) || widget.state == LiveState.quiet;
+    still ? _move.stop() : (_move.isAnimating ? null : _move.repeat());
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _run();
+  }
+
+  @override
+  void didUpdateWidget(_Orb old) {
+    super.didUpdateWidget(old);
+    _run();
+  }
+
+  @override
+  void dispose() {
+    _move.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final size = widget.small ? 18.0 : math.min(220.0, MediaQuery.sizeOf(context).height * 0.26);
+    final orb = AnimatedBuilder(animation: _move, builder: (_, __) => CustomPaint(size: Size.square(size), painter: _OrbPainter(widget.state, _move.value)));
+    if (widget.onTap == null) return orb;
+    return Semantics(
+      button: true,
+      label: switch (widget.state) { LiveState.quiet => 'Talk', LiveState.listening => 'Send now', _ => 'Stop and talk' },
+      child: GestureDetector(key: const ValueKey('live-orb'), behavior: HitTestBehavior.opaque, onTap: widget.onTap, child: orb),
+    );
+  }
+}
+
+class _OrbPainter extends CustomPainter {
+  final LiveState state;
+  final double t;
+  const _OrbPainter(this.state, this.t);
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final c = size.center(Offset.zero), r = size.width / 2;
+    final a = t * 2 * math.pi;
+    final beat = switch (state) {
+      LiveState.quiet => 0.0,
+      LiveState.listening => 0.03 * math.sin(a),
+      LiveState.thinking => 0.015 * math.sin(a * 2),
+      LiveState.speaking => 0.06 * math.sin(a * 4) + 0.03 * math.sin(a * 7),
+    };
+    final colors = state == LiveState.quiet ? const [Color(0xFF4A4A55), Color(0xFF2A2A33)] : AppColors.brandGradient.colors;
+    for (final (scale, alpha) in const [(1.0, 0.12), (0.86, 0.22)]) {
+      canvas.drawCircle(c, r * (scale + beat).clamp(0, 1.1), Paint()..color = colors.first.withValues(alpha: alpha));
+    }
+    canvas.drawCircle(
+      c,
+      r * (0.7 + beat),
+      Paint()..shader = SweepGradient(colors: [...colors, colors.first], transform: GradientRotation(state == LiveState.thinking ? a : a / 4)).createShader(Rect.fromCircle(center: c, radius: r)),
+    );
+  }
+
+  @override
+  bool shouldRepaint(_OrbPainter old) => old.t != t || old.state != state;
+}

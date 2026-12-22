@@ -2,6 +2,7 @@
 
 import { Check, Pencil, Trash2, X } from 'lucide-react';
 import { useState } from 'react';
+import { MoreMenu } from '@/components/HistoryView';
 import { BASIS, expects, GROUPS, statusOf, toneOf, type Visual, type VisualRecord } from '@/lib/visual';
 
 const TONE = { good: 'text-success', bad: 'text-error', plain: 'text-text-muted' };
@@ -44,8 +45,10 @@ export function VisualMemory({ visual, busy, onCorrect, onDelete, onPhoto }: {
               </p>
               {r.body.reason && <p className="mt-0.5 text-xs text-text-secondary">{r.body.reason}</p>}
             </div>
-            {r.status !== 'superseded' && <button className="p-1 text-text-muted hover:text-text-primary" disabled={busy} aria-label={`Correct ${r.ref}`} title="Correct" onClick={() => { setEditing(r.id); setDraft(isNumber(r) ? String(r.body.value) : r.text); }}><Pencil size={14} aria-hidden /></button>}
-            <button className="p-1 text-text-muted hover:text-error" disabled={busy} aria-label={`Delete ${r.ref}`} title="Delete" onClick={() => { if (confirm(`Delete "${r.text.slice(0, 80)}" from this project's memory?`)) onDelete(r); }}><Trash2 size={14} aria-hidden /></button>
+            <MoreMenu label={`More for ${r.ref}`} disabled={busy} items={[
+              ...(r.status !== 'superseded' ? [{ label: 'Correct', icon: Pencil, onClick: () => { setEditing(r.id); setDraft(isNumber(r) ? String(r.body.value) : r.text); } }] : []),
+              { label: 'Delete', icon: Trash2, danger: true, onClick: () => { if (confirm(`Delete "${r.text.slice(0, 80)}" from this project's memory?`)) onDelete(r); } },
+            ]} />
           </div>
         )}
       </li>

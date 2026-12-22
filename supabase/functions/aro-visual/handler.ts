@@ -8,6 +8,9 @@
 //   turn          { id? | project_id?, turn_id, message?, images?: [{ mimeType, data }], taken?: camera|live|upload,
 //                   focus?: { image_id, box }, compare_with?: [image ids], provider?, model?, apiKey? }  → SSE:
 //                     status | project { id, name } | say (more words) | result { visual, notes, cautions, suggest_solved } | error
+//   live          { id?, turn_id, message, images?: [one], watching?, said?: [{ role: user|aro, text }] }  → SSE: a spoken answer.
+//                     Just talk: live { mode: talk, lang } | say | done. Nothing of it is stored.
+//                     Real work: live { mode: work, category, lang }, then the events of a turn in a new project. With an id: a turn.
 //   photo_urls    { ids }                                → { urls }        (≤ 50)
 //   photo_delete  { id }                                 → { deleted }     (with its marks and its Library file)
 //   record_correct { visual_id, id, text?, status?, body? } | record_delete { id }    → { visual }
@@ -29,21 +32,24 @@ import { hasFreeAccess } from '../_shared/free_access.ts';
 import { withoutUnfundedRunpod } from '../_shared/gpu_status.ts';
 import { CORS_HEADERS, errorResponse, jsonResponse, keepAlive, SSE_DONE, SSE_HEADERS, sseFrame } from '../_shared/http.ts';
 import { streamChat } from '../_shared/llm/chat_stream.ts';
+import { seesImages } from '../_shared/llm/tool_chat.ts';
 import { resolveEndpoints } from '../_shared/llm/providers.ts';
 import { type Endpoint, isProviderId, PROVIDER_LIST_TEXT, ProviderError, type StreamEvent } from '../_shared/llm/types.ts';
 import { keyForRequest } from '../_shared/provider_keys.ts';
 import { type StorageApi, storageFromEnv } from '../_shared/storage.ts';
 import { serviceTermsNeeded } from '../_shared/terms.ts';
 import { parseUserImages } from '../_shared/vision/agent.ts';
-import { DEFAULT_DAILY, type Picture, preparePictures, VisionGateway } from '../_shared/vision/gateway.ts';
+import { DEFAULT_DAILY, partOf, type Picture, preparePictures, VisionGateway } from '../_shared/vision/gateway.ts';
 import { base64Of, bytesOf, inspectPicture } from '../_shared/vision/image_info.ts';
 import { type Box, canDecode, cropPicture, decodePicture, widen } from '../_shared/vision/pixels.ts';
 import { unitOf } from '../_shared/visual/measure.ts';
 import { photoQuality, partsOf, reportInPicture, validBox } from '../_shared/visual/marks.ts';
+import { dangerousWork, type LiveMode, livePrompt, readHead, saidBefore, SPOKEN } from '../_shared/visual/live.ts';
 import { spokenParts } from '../_shared/visual/play.ts';
 import { asksToContinue, resumeText, stateOf, summaryOf, type VisualImage, type VisualProject, type VisualProjectFull } from '../_shared/visual/records.ts';
+import { speechLanguage, speechText, unitsAloud } from '../_shared/voice.ts';
 import { cautions, usedOnPatients } from '../_shared/visual/safety.ts';
-import { pickSkills, VISUAL_SKILLS } from '../_shared/visual/skills.ts';
+import { categoryOf, pickSkills, VISUAL_SKILLS } from '../_shared/visual/skills.ts';
 import { checkReply, corrected, hazardOf, needsStrongModel, SayStream, type TurnInput, type TurnPhoto, turnPrompt } from '../_shared/visual/turn.ts';
 
 export interface VisualDeps {
@@ -62,6 +68,7 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const isId = (v: unknown): v is string => typeof v === 'string' && UUID.test(v);
 const MAX_MESSAGE = 8_000;
 const ANSWER_TOKENS = 1_400;
+const LIVE_TOKENS = 600;
 const ANSWER_TIMEOUT_MS = 70_000;
 const EXT: Record<string, string> = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp', 'image/gif': 'gif' };
 
@@ -249,6 +256,8 @@ export async function handleRequest(req: Request, deps: VisualDeps): Promise<Res
         return jsonResponse({ skills: VISUAL_SKILLS.map(({ triggers: _t, steps: _s, ...s }) => s) });
       case 'turn':
         return await turn(body, { ...deps, env, db, storage, user });
+      case 'live':
+        return await live(body, { ...deps, env, db, storage, user });
       default:
         return errorResponse('Unknown action.', 400);
     }
@@ -267,7 +276,8 @@ interface TurnDeps extends VisualDeps {
   user: VerifiedUser;
 }
 
-async function turn(body: any, deps: TurnDeps): Promise<Response> {
+/** `from`: this turn began in ARO Live, which already checked the limits and knows the field of work. */
+async function turn(body: any, deps: TurnDeps, from?: { limits: GateResult; category: string; lead: Record<string, unknown> }): Promise<Response> {
   const { env, db, storage, user } = deps;
   const uid = user.uid;
   const provider = body.provider ?? 'aro';
@@ -299,14 +309,14 @@ async function turn(body: any, deps: TurnDeps): Promise<Response> {
     return stream((send) => {
       send({ type: 'project', id: existing.id, name: visual.name });
       send({ type: 'say', text: say });
-      send({ type: 'result', visual, notes: [], cautions: visual.cautions, suggest_solved: false, from: 'memory' });
+      send({ type: 'result', visual, notes: [], cautions: visual.cautions, suggest_solved: false, from: 'memory', ...(body.spoken === true ? { spoken: aloud([say]) } : {}) });
       return Promise.resolve();
     });
   }
 
   let limits: GateResult;
   try {
-    limits = await gate(db, uid, provider === 'aro', await hasFreeAccess(db, user, env));
+    limits = from?.limits ?? await gate(db, uid, provider === 'aro', await hasFreeAccess(db, user, env));
   } catch (err) {
     if (err instanceof GateError) return errorResponse(err.message, 429);
     throw err;
@@ -314,12 +324,13 @@ async function turn(body: any, deps: TurnDeps): Promise<Response> {
 
   // Made only now, so that a refused first message leaves no empty project behind.
   let project: VisualProjectFull = existing ?? await call<{ visual: VisualProject }>(db, 'aro_visual_save', {
-    p_user: uid, p_id: null, p: isId(body.project_id) ? { project_id: body.project_id } : {},
+    p_user: uid, p_id: null, p: { ...(isId(body.project_id) ? { project_id: body.project_id } : {}), ...(from && from.category !== 'general' ? { category: from.category } : {}) },
   }).then((made) => loadVisual(db, uid, made.visual.id));
 
   return stream(async (send) => {
     const traceId = crypto.randomUUID();
     const admin = limits.admin === true;
+    if (from) send(from.lead);
     send({ type: 'project', id: project.id, name: project.name });
 
     // Who thinks. The user's own model when they chose one; else ARO, the stronger one only for work that needs it.
@@ -422,6 +433,7 @@ async function turn(body: any, deps: TurnDeps): Promise<Response> {
     };
     const hazard = hazardOf(input);
     const prompt = turnPrompt(input, hazard);
+    if (body.spoken === true) prompt.system += `\n\nThe user is talking with you live. In SAY: at most 50 words. ${SPOKEN}`;
     send({ type: 'status', text: 'Thinking it through…' });
     const paid: { model: string; via?: string }[] = [];
     const endpoints = own.length ? own : await aroThinkers(db, uid, admin, env, deps.fetchImpl, needsStrongModel(input, hazard), visionUsed, message, paid);
@@ -471,7 +483,129 @@ async function turn(body: any, deps: TurnDeps): Promise<Response> {
       },
     });
     const visual = await forApp(db, storage, uid, await settle(db, uid, project.id));
-    send({ type: 'result', visual, say: result.say, notes: result.notes, cautions: result.cautions, suggest_solved: result.suggestSolved, ...(error ? { cut: true } : {}) });
+    send({
+      type: 'result', visual, say: result.say, notes: result.notes, cautions: result.cautions, suggest_solved: result.suggestSolved, ...(error ? { cut: true } : {}),
+      ...(body.spoken === true ? { spoken: aloud([result.say, ...result.notes, ...stepSafety(visual, existing)]) } : {}),
+    });
+  });
+}
+
+/** What to be careful about in a step that is new in this answer. */
+const stepSafety = (now: Pick<VisualProjectFull, 'state' | 'records'>, before: VisualProjectFull | null): string[] =>
+  now.state.next_ref && now.state.next_ref !== before?.state.next_ref ? now.records.find((r) => r.ref === now.state.next_ref)?.body.safety ?? [] : [];
+
+/** The checked answer as a voice says it. */
+function aloud(lines: string[]): { text: string; lang?: string } {
+  const text = speechText(lines.join('\n\n'));
+  const lang = speechLanguage(text)?.split('-')[0];
+  return { text: lang === 'en' ? unitsAloud(text) : text, ...(lang ? { lang } : {}) };
+}
+
+/** ARO Live: a spoken answer, or a move into an ARO Vision project when there is real work to do. */
+async function live(body: any, deps: TurnDeps): Promise<Response> {
+  const { env, db, user } = deps;
+  const uid = user.uid;
+  if (isId(body.id)) return await turn({ ...body, spoken: true, taken: 'live' }, deps);
+  const watching = body.watching === true;
+  const message = typeof body.message === 'string' ? body.message.trim() : '';
+  if (message.length > 2_000) throw new Refused('That was very long. Say it in parts.');
+  const images = parseUserImages(body.images);
+  if (typeof images === 'string') throw new Refused(images);
+  if (!message && !(watching && images.length)) throw new Refused('Say something first.');
+  const prepared = await preparePictures(images.slice(0, 1));
+  if (typeof prepared === 'string') throw new Refused(prepared);
+  if (deps.requireTerms) {
+    const needed = await serviceTermsNeeded(db, uid);
+    if (needed) return jsonResponse(needed, 403);
+  }
+  let limits: GateResult;
+  try {
+    limits = await gate(db, uid, true, await hasFreeAccess(db, user, env));
+  } catch (err) {
+    if (err instanceof GateError) return errorResponse(err.message, 429);
+    throw err;
+  }
+  const intoProject = (is: { category: string; lang?: string }) =>
+    turn({ ...body, id: undefined, spoken: true, taken: 'live' }, deps, { limits, category: is.category, lead: { type: 'live', mode: 'work', ...is } });
+  // Repairs on dangerous things always go where the safety rules are, whatever the model would say.
+  if (!watching && dangerousWork(message)) return await intoProject({ category: categoryOf(message) });
+  const admin = limits.admin === true;
+  const seeing = prepared.length > 0;
+  const paid: { model: string; via?: string }[] = [];
+  const giveBack = async () => { for (const p of paid.splice(0)) await refund(db, uid, p.model, p.via).catch(() => {}); };
+  const endpoints = (await aroThinkers(db, uid, admin, env, deps.fetchImpl, seeing, false, message, paid)).filter((e) => !seeing || seesImages(e));
+  if (seeing) {
+    // ARO 1.5 can't see, so it doesn't answer here and isn't counted.
+    const unused = paid.filter((p) => p.model !== 'aro-vision');
+    paid.splice(0, paid.length, ...paid.filter((p) => p.model === 'aro-vision'));
+    for (const p of unused) await refund(db, uid, p.model, p.via).catch(() => {});
+  }
+  if (!endpoints.length) {
+    await giveBack();
+    throw new ProviderError("ARO can't see through the camera right now. Turn the video off to go on talking, or try again later.", 503, true);
+  }
+  const prompt = livePrompt(saidBefore(body.said), message, seeing, watching);
+  const traceId = crypto.randomUUID();
+  const answer = async function* (): AsyncGenerator<string> {
+    for (const [i, e] of endpoints.entries()) {
+      const started = Date.now();
+      let usage: Extract<StreamEvent, { type: 'usage' }> | undefined;
+      let any = false;
+      let status: 'ok' | 'error' = 'ok';
+      try {
+        for await (const ev of streamChat(e, [
+          { role: 'system', content: prompt.system },
+          { role: 'user', content: seeing ? [{ type: 'text', text: prompt.user }, ...prepared.map(partOf)] : prompt.user },
+        ], { fetchImpl: deps.fetchImpl, maxTokens: LIVE_TOKENS, signal: AbortSignal.timeout(ANSWER_TIMEOUT_MS) })) {
+          if (ev.type === 'usage') usage = ev;
+          if (ev.type === 'content' && ev.text) { any = true; yield ev.text; }
+        }
+        if (!any) throw new ProviderError(`${e.model} returned nothing.`, 502, true);
+        return;
+      } catch (err) {
+        status = 'error';
+        if (any || i === endpoints.length - 1 || !canTryNext(err)) throw err;
+      } finally {
+        // Also when the answer is left early because the talk moves into a project.
+        await logUsage(db, {
+          traceId, userId: uid, surface: 'chat', provider: e.provider, aroModel: seeing ? 'aro-vision' : 'aro-1.5', model: e.model, servedBy: e.servedBy,
+          usage, latencyMs: Date.now() - started, status,
+        }, env, deps.fetchImpl);
+      }
+    }
+  };
+
+  // The first line decides where this goes, so it is read before anything is sent.
+  const words = answer();
+  let text = '';
+  let ended = false;
+  try {
+    while (!/\S[^\n]*\n/.test(text) && text.length < 400) {
+      const next = await words.next();
+      if (next.done) { ended = true; break; }
+      text += next.value;
+    }
+  } catch (err) {
+    await giveBack();
+    throw err;
+  }
+  text = text.trimStart();
+  const cut = text.indexOf('\n');
+  const { is, rest } = readHead(cut < 0 ? text : text.slice(0, cut));
+  const first = [rest, cut < 0 ? '' : text.slice(cut + 1)].filter(Boolean).join('\n').trimStart();
+  if (is.mode === 'work' && !watching) {
+    await words.return(undefined);
+    await giveBack();
+    return await intoProject({ category: is.category, ...(is.lang ? { lang: is.lang } : {}) });
+  }
+  return stream(async (send) => {
+    // A picture nobody asked about never starts a project.
+    const mode: LiveMode = is.mode === 'work' ? { mode: 'quiet' } : is;
+    send({ type: 'live', ...mode });
+    if (mode.mode === 'talk' && first) send({ type: 'say', text: first });
+    if (mode.mode === 'quiet') await words.return(undefined);
+    else if (!ended) for await (const t of words) send({ type: 'say', text: t });
+    send({ type: 'done' });
   });
 }
 

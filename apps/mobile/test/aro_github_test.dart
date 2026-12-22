@@ -56,7 +56,9 @@ void main() {
     expect(find.textContaining('never used'), findsOneWidget);
     expect(find.byKey(const Key('aro-key-secret')), findsNothing, reason: 'the key is not shown again');
 
-    await tester.tap(find.byTooltip('Revoke'));
+    await tester.tap(find.byTooltip(RegExp('^More for ')).first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Revoke'));
     await tester.pumpAndSettle();
     await tester.tap(find.widgetWithText(FilledButton, 'Revoke'));
     await tester.pumpAndSettle();

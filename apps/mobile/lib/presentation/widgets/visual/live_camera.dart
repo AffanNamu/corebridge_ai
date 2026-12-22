@@ -4,7 +4,7 @@ import 'dart:typed_data';
 import 'package:camera/camera.dart';
 import 'package:flutter/material.dart';
 
-import '../../../core/utils/scene_watch.dart';
+import 'camera_eye.dart';
 
 const visualPhotoCare = 'Don’t photograph people, patient names, passwords or confidential papers. At work, ask if photos are allowed.';
 
@@ -27,156 +27,66 @@ class LiveCamera extends StatefulWidget {
   State<LiveCamera> createState() => _LiveCameraState();
 }
 
-class _LiveCameraState extends State<LiveCamera> with WidgetsBindingObserver {
+class _LiveCameraState extends State<LiveCamera> {
   final _text = TextEditingController();
-  final _clock = Stopwatch()..start();
-  CameraController? _camera;
-  List<CameraDescription> _all = const [];
-  CameraDescription? _which;
-  SceneWatch _watch = SceneWatch();
-  Uint8List? _scene;
-  Duration _lastFrame = Duration.zero;
-  bool _starting = false, _paused = false, _auto = false, _torch = false, _asked = false, _taking = false;
-  double _zoom = 1, _minZoom = 1, _maxZoom = 1;
-  String _error = '';
+  late final _eye = CameraEye()..addListener(_changed);
+  bool _paused = false, _asked = false;
   Offset? _focus;
+
+  void _changed() {
+    if (mounted) setState(() {});
+  }
 
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addObserver(this);
-    if (widget.startNow) WidgetsBinding.instance.addPostFrameCallback((_) => _start());
+    if (widget.startNow) WidgetsBinding.instance.addPostFrameCallback((_) => _eye.start());
   }
 
   @override
   void dispose() {
-    WidgetsBinding.instance.removeObserver(this);
-    _camera?.dispose();
+    _eye.removeListener(_changed);
+    _eye.dispose();
     _text.dispose();
     super.dispose();
   }
 
-  @override
-  void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (_camera == null || (state != AppLifecycleState.paused && state != AppLifecycleState.hidden)) return;
-    _off();
-    setState(() => _error = 'The camera was switched off while you were away.');
-  }
-
-  Future<void> _off() async {
-    final c = _camera;
-    if (mounted) setState(() { _camera = null; _auto = false; _torch = false; _scene = null; });
-    await c?.dispose();
-  }
-
-  Future<void> _start() async {
-    if (_starting) return;
-    setState(() { _starting = true; _error = ''; });
-    CameraController? c;
-    try {
-      await _off();
-      if (_all.isEmpty) _all = await availableCameras();
-      if (_all.isEmpty) throw CameraException('none', 'none');
-      _which ??= _all.firstWhere((d) => d.lensDirection == CameraLensDirection.back, orElse: () => _all.first);
-      c = CameraController(_which!, ResolutionPreset.high, enableAudio: false);
-      await c.initialize();
-      // Otherwise a dark room would set off the flash at every look.
-      await c.setFlashMode(FlashMode.off).catchError((_) {});
-      final zoom = [await c.getMinZoomLevel(), await c.getMaxZoomLevel()];
-      if (!mounted) return unawaited(c.dispose());
-      setState(() { _camera = c; _paused = false; _minZoom = zoom[0]; _maxZoom = zoom[1].clamp(zoom[0], 8); _zoom = zoom[0]; });
-      _watch = SceneWatch();
-    } catch (e) {
-      unawaited(c?.dispose());
-      final code = e is CameraException ? e.code : '';
-      if (mounted) {
-        setState(() => _error = switch (code) {
-              'CameraAccessDenied' || 'CameraAccessDeniedWithoutPrompt' || 'CameraAccessRestricted' => 'ARO may not use the camera. Allow it in your phone’s settings, or upload a photo.',
-              'none' => 'No camera was found. Upload a photo instead.',
-              _ => 'The camera could not be started. Upload a photo instead.',
-            });
-      }
-    } finally {
-      if (mounted) setState(() => _starting = false);
-    }
-  }
-
   Future<void> _pause() async {
-    if (_paused) return _start();
+    if (_paused) {
+      await _eye.start();
+      if (mounted) setState(() => _paused = !_eye.on);
+      return;
+    }
     // Paused: the camera itself is off, not only the picture.
-    await _off();
+    await _eye.off();
     if (mounted) setState(() => _paused = true);
   }
 
-  Future<void> _switch() async {
-    if (_all.length < 2) return;
-    final other = _all.where((d) => d.lensDirection != _which!.lensDirection).firstOrNull ?? _all[(_all.indexOf(_which!) + 1) % _all.length];
-    _which = other;
-    await _start();
-  }
-
-  Future<void> _setAuto(bool on) async {
-    final c = _camera;
-    if (c == null) return;
-    try {
-      if (on && !c.value.isStreamingImages) {
-        _watch = SceneWatch();
-        await c.startImageStream(_frame);
-      } else if (!on && c.value.isStreamingImages) {
-        await c.stopImageStream();
-      }
-      if (mounted) setState(() => _auto = on);
-    } catch (_) {
-      if (mounted) setState(() { _auto = false; _error = 'This phone can’t watch for changes. Tap Ask when you want ARO to look.'; });
-    }
-  }
-
-  void _frame(CameraImage image) {
-    final now = _clock.elapsed;
-    if (now - _lastFrame < const Duration(milliseconds: 500) || image.planes.isEmpty) return;
-    _lastFrame = now;
-    final p = image.planes.first;
-    final scene = SceneWatch.small(p.bytes, frameWidth: image.width, frameHeight: image.height, bytesPerRow: p.bytesPerRow, bytesPerPixel: p.bytesPerPixel ?? 1);
-    if (_scene == null) _watch.mark(scene, now);
-    _scene = scene;
-    if (widget.busy || _taking || !mounted) return;
-    if (_watch.look(scene, now)) {
-      final typed = _text.text.trim();
-      _send(typed.isEmpty ? 'The picture has changed. What do you see now, and does it matter for the next step?' : typed);
-    }
-    if (_watch.looks >= _watch.limit) _setAuto(false);
-  }
+  void _setAuto(bool on) => on
+      ? _eye.watch(() {
+          final typed = _text.text.trim();
+          _send(typed.isEmpty ? 'The picture has changed. What do you see now, and does it matter for the next step?' : typed);
+        }, may: () => !widget.busy)
+      : _eye.unwatch();
 
   Future<void> _send(String text) async {
-    final c = _camera;
-    if (c == null || widget.busy || _taking) return;
-    setState(() => _taking = true);
-    try {
-      final bytes = await (await c.takePicture()).readAsBytes();
-      if (!mounted) return;
-      if (_scene != null) _watch.mark(_scene!, _clock.elapsed);
-      _text.clear();
-      setState(() => _asked = true);
-      widget.onAsk(bytes, text);
-    } catch (_) {
-      if (mounted) setState(() => _error = 'The picture could not be taken. Try again.');
-    } finally {
-      if (mounted) setState(() => _taking = false);
-    }
+    if (!_eye.on || widget.busy || _eye.taking) return;
+    final bytes = await _eye.take();
+    if (bytes == null || !mounted) return;
+    _text.clear();
+    setState(() => _asked = true);
+    widget.onAsk(bytes, text);
   }
 
   void _tapFocus(TapUpDetails d, Size s) {
-    final at = Offset((d.localPosition.dx / s.width).clamp(0, 1), (d.localPosition.dy / s.height).clamp(0, 1));
-    _camera?.setFocusPoint(at).catchError((_) {});
-    _camera?.setExposurePoint(at).catchError((_) {});
+    _eye.focus(Offset((d.localPosition.dx / s.width).clamp(0, 1), (d.localPosition.dy / s.height).clamp(0, 1)));
     setState(() => _focus = d.localPosition);
     Timer(const Duration(milliseconds: 900), () { if (mounted) setState(() => _focus = null); });
   }
 
   @override
   Widget build(BuildContext context) {
-    final c = _camera;
-    final on = c != null && c.value.isInitialized;
+    final on = _eye.on;
     return ColoredBox(
       key: const ValueKey('live-camera'),
       color: Colors.black,
@@ -187,7 +97,7 @@ class _LiveCameraState extends State<LiveCamera> with WidgetsBindingObserver {
             child: Stack(fit: StackFit.expand, children: [
               if (on)
                 Center(
-                  child: CameraPreview(c, child: LayoutBuilder(builder: (context, size) => GestureDetector(behavior: HitTestBehavior.opaque, onTapUp: (d) => _tapFocus(d, size.biggest)))),
+                  child: CameraPreview(_eye.controller!, child: LayoutBuilder(builder: (context, size) => GestureDetector(behavior: HitTestBehavior.opaque, onTapUp: (d) => _tapFocus(d, size.biggest)))),
                 )
               else
                 _startCard(),
@@ -218,7 +128,7 @@ class _LiveCameraState extends State<LiveCamera> with WidgetsBindingObserver {
                   tooltip: 'Turn off the camera',
                   icon: const Icon(Icons.close_rounded),
                   onPressed: () async {
-                    await _off();
+                    await _eye.off();
                     widget.onClose();
                   },
                 ),
@@ -237,15 +147,15 @@ class _LiveCameraState extends State<LiveCamera> with WidgetsBindingObserver {
           child: Column(mainAxisSize: MainAxisSize.min, children: [
             const Icon(Icons.videocam_outlined, size: 32, color: Colors.white),
             const SizedBox(height: 12),
-            Text(_error.isNotEmpty ? _error : _paused ? 'The camera is off. Resume when you are ready.' : 'ARO sees a still picture only when you ask something. Nothing is recorded, and there is no sound.', textAlign: TextAlign.center),
+            Text(_eye.error.isNotEmpty ? _eye.error : _paused ? 'The camera is off. Resume when you are ready.' : 'ARO sees a still picture only when you ask something. Nothing is recorded, and there is no sound.', textAlign: TextAlign.center),
             const SizedBox(height: 8),
             const Text(visualPhotoCare, textAlign: TextAlign.center, style: TextStyle(color: Colors.white70, fontSize: 12)),
             const SizedBox(height: 16),
             if (!_paused)
               FilledButton.icon(
                 key: const ValueKey('camera-on'),
-                onPressed: _starting ? null : _start,
-                icon: _starting ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)) : const Icon(Icons.videocam_rounded),
+                onPressed: _eye.starting ? null : _eye.start,
+                icon: _eye.starting ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)) : const Icon(Icons.videocam_rounded),
                 label: const Text('Turn on the camera'),
               ),
           ]),
@@ -264,7 +174,7 @@ class _LiveCameraState extends State<LiveCamera> with WidgetsBindingObserver {
       child: Padding(
         padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          if (on && _error.isNotEmpty) Padding(padding: const EdgeInsets.only(bottom: 8), child: Text(_error, style: const TextStyle(color: Colors.white70))),
+          if (on && _eye.error.isNotEmpty) Padding(padding: const EdgeInsets.only(bottom: 8), child: Text(_eye.error, style: const TextStyle(color: Colors.white70))),
           if (_asked && (widget.busy || widget.reply.isNotEmpty))
             Container(
               constraints: const BoxConstraints(maxHeight: 130),
@@ -289,41 +199,29 @@ class _LiveCameraState extends State<LiveCamera> with WidgetsBindingObserver {
               ),
             ),
             const SizedBox(width: 8),
-            FilledButton.icon(key: const ValueKey('camera-ask'), onPressed: on && !widget.busy && !_taking ? () => _ask(on) : null, icon: const Icon(Icons.send_rounded, size: 18), label: const Text('Ask')),
+            FilledButton.icon(key: const ValueKey('camera-ask'), onPressed: on && !widget.busy && !_eye.taking ? () => _ask(on) : null, icon: const Icon(Icons.send_rounded, size: 18), label: const Text('Ask')),
           ]),
           const SizedBox(height: 8),
           SingleChildScrollView(
             scrollDirection: Axis.horizontal,
             child: Row(children: [
-              button(_paused ? Icons.play_arrow_rounded : Icons.pause_rounded, _paused ? 'Resume' : 'Pause', _starting ? null : _pause),
+              button(_paused ? Icons.play_arrow_rounded : Icons.pause_rounded, _paused ? 'Resume' : 'Pause', _eye.starting ? null : _pause),
               const SizedBox(width: 8),
-              button(Icons.cameraswitch_rounded, 'Switch', on && _all.length > 1 ? _switch : null),
+              button(Icons.cameraswitch_rounded, 'Switch', on && _eye.canSwitch ? _eye.switchSide : null),
               const SizedBox(width: 8),
-              button(Icons.flashlight_on_rounded, 'Light', on
-                  ? () async {
-                      try {
-                        await _camera!.setFlashMode(_torch ? FlashMode.off : FlashMode.torch);
-                        if (mounted) setState(() => _torch = !_torch);
-                      } catch (_) {
-                        if (mounted) setState(() => _error = 'This camera has no light.');
-                      }
-                    }
-                  : null, active: _torch),
+              button(Icons.flashlight_on_rounded, 'Light', on ? _eye.toggleTorch : null, active: _eye.torch),
             ]),
           ),
-          if (on && _maxZoom > _minZoom)
+          if (on && _eye.maxZoom > _eye.minZoom)
             Row(children: [
               const Icon(Icons.zoom_in_rounded, color: Colors.white70, size: 20),
               Expanded(
                 child: Slider(
-                  value: _zoom,
-                  min: _minZoom,
-                  max: _maxZoom,
+                  value: _eye.zoom,
+                  min: _eye.minZoom,
+                  max: _eye.maxZoom,
                   semanticFormatterCallback: (v) => 'Zoom ${v.toStringAsFixed(1)}',
-                  onChanged: (v) {
-                    setState(() => _zoom = v);
-                    _camera?.setZoomLevel(v).catchError((_) {});
-                  },
+                  onChanged: _eye.setZoom,
                 ),
               ),
             ]),
@@ -334,7 +232,7 @@ class _LiveCameraState extends State<LiveCamera> with WidgetsBindingObserver {
                 key: const ValueKey('camera-auto'),
                 contentPadding: EdgeInsets.zero,
                 dense: true,
-                value: _auto,
+                value: _eye.watching,
                 onChanged: _setAuto,
                 title: const Text('Look again when the picture changes', style: TextStyle(color: Colors.white, fontSize: 14)),
                 subtitle: const Text('10 times at most', style: TextStyle(color: Colors.white60, fontSize: 12)),

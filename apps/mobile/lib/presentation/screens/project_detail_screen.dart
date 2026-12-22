@@ -11,6 +11,7 @@ import '../../domain/entities/aro_asset.dart';
 import '../../domain/entities/conversation_entity.dart';
 import '../widgets/asset_widgets.dart';
 import 'projects_screen.dart';
+import '../widgets/glass.dart';
 
 /// One project: its assets and its chats.
 class ProjectDetailScreen extends ConsumerWidget {
@@ -36,8 +37,11 @@ class ProjectDetailScreen extends ConsumerWidget {
           backgroundColor: Colors.transparent,
           title: Text(project.name),
           actions: [
-            IconButton(icon: const Icon(Icons.edit_rounded), tooltip: 'Edit', onPressed: () => showProjectDialog(context, ref, project: project)),
-            IconButton(icon: const Icon(Icons.delete_outline_rounded), tooltip: 'Delete', onPressed: () => _delete(context, ref, project)),
+            GlassMoreButton(tooltip: 'Project menu', items: [
+              GlassMenuItem('Edit', Icons.edit_outlined, () => showProjectDialog(context, ref, project: project)),
+              GlassMenuItem('Delete', Icons.delete_outline_rounded, () => _delete(context, ref, project), danger: true),
+            ]),
+            const SizedBox(width: 12),
           ],
           bottom: TabBar(
             indicatorColor: AppColors.accentText,

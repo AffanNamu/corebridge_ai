@@ -281,12 +281,17 @@ class GlassMenuItem {
 /// The round "•••" button that opens a menu of actions for a card.
 class GlassMoreButton extends StatelessWidget {
   final List<GlassMenuItem> items;
-  const GlassMoreButton({super.key, required this.items});
+
+  /// Says whose menu this is, where a screen has several.
+  final String tooltip;
+  final bool enabled;
+  const GlassMoreButton({super.key, required this.items, this.tooltip = 'More', this.enabled = true});
 
   @override
   Widget build(BuildContext context) {
     return PopupMenuButton<int>(
-      tooltip: 'More',
+      tooltip: tooltip,
+      enabled: enabled,
       position: PopupMenuPosition.under,
       offset: const Offset(0, 6),
       color: AppColors.isDark ? AppColors.surfaceRaised : Colors.white,

@@ -27,6 +27,7 @@ import '../widgets/repo_picker.dart';
 import '../widgets/composer_attachments.dart';
 import '../widgets/message_queue.dart';
 import '../../core/utils/text_direction.dart';
+import '../widgets/glass.dart';
 
 /// The longest message the server takes here (aro-studio MAX_MESSAGE_CHARS), attached files included.
 const int maxWorkspaceMessageChars = 20000;
@@ -266,7 +267,7 @@ class ComputerTile extends StatelessWidget {
             : 'Offline · start aro-bridge on it: node aro-bridge.mjs',
         style: TextStyle(color: AppColors.textMuted, fontSize: 12),
       ),
-      trailing: onRemove == null ? null : IconButton(tooltip: 'Remove', icon: const Icon(Icons.delete_outline_rounded), onPressed: onRemove),
+      trailing: onRemove == null ? null : GlassMoreButton(tooltip: 'More for ${computer.name}', items: [GlassMenuItem('Remove', Icons.delete_outline_rounded, onRemove!, danger: true)]),
     );
   }
 }

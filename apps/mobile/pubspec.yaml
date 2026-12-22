@@ -43,6 +43,8 @@ dependencies:
   webview_flutter_android: ^4.14.1
   # ARO Vision: live camera (no sound; one still picture when the user asks)
   camera: ^0.12.2
+  # ARO Live: the phone's own voice. Newer versions need Android 7; the app still runs on Android 6.
+  flutter_tts: 4.2.3
 dev_dependencies:
   flutter_test:
     sdk: flutter

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../../core/theme/app_theme.dart';
 import '../../../domain/entities/visual_project.dart';
+import '../glass.dart';
 
 /// What ARO remembers about a project: where each thing comes from. The user can correct or delete all of it.
 class VisualMemoryView extends StatefulWidget {
@@ -82,7 +83,7 @@ class _VisualMemoryViewState extends State<VisualMemoryView> {
     ].where((s) => s.isNotEmpty).join(' · ');
     return Container(
       margin: const EdgeInsets.only(bottom: 8),
-      padding: const EdgeInsets.fromLTRB(14, 10, 2, 10),
+      padding: const EdgeInsets.fromLTRB(14, 10, 8, 10),
       decoration: BoxDecoration(color: AppColors.surface, borderRadius: BorderRadius.circular(AppRadii.md), border: Border.all(color: AppColors.border)),
       child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Expanded(
@@ -101,8 +102,10 @@ class _VisualMemoryViewState extends State<VisualMemoryView> {
               ),
           ]),
         ),
-        if (!r.replaced) IconButton(iconSize: 18, tooltip: 'Correct ${r.ref}', icon: const Icon(Icons.edit_outlined), onPressed: widget.busy ? null : () => _edit(r)),
-        IconButton(iconSize: 18, tooltip: 'Delete ${r.ref}', icon: const Icon(Icons.delete_outline_rounded), onPressed: widget.busy ? null : () => _delete(r)),
+        GlassMoreButton(tooltip: 'More for ${r.ref}', enabled: !widget.busy, items: [
+          if (!r.replaced) GlassMenuItem('Correct', Icons.edit_outlined, () => _edit(r)),
+          GlassMenuItem('Delete', Icons.delete_outline_rounded, () => _delete(r), danger: true),
+        ]),
       ]),
     );
   }

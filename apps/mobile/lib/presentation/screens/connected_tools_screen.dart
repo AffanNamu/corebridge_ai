@@ -13,6 +13,7 @@ import 'add_api_screen.dart';
 import 'custom_api_screen.dart';
 import 'official_connector_screen.dart';
 import '../widgets/shell_menu_button.dart';
+import '../widgets/glass.dart';
 
 String _message(Object e) => '$e'.replaceFirst(RegExp(r'^\w*(Exception|Error): '), '');
 
@@ -806,8 +807,11 @@ class _ToolServerScreenState extends ConsumerState<ToolServerScreen> {
     final waiting = tools?.where((t) => t.needsReview).length ?? 0;
     return Scaffold(
       appBar: AppBar(leading: shellMenuButton(context), title: Text(_server.name), actions: [
-        IconButton(tooltip: 'Check again', icon: const Icon(Icons.refresh_rounded), onPressed: _busy ? null : _refresh),
-        IconButton(tooltip: 'Remove', icon: const Icon(Icons.delete_outline_rounded), onPressed: _busy ? null : _remove),
+        GlassMoreButton(enabled: !_busy, items: [
+          GlassMenuItem('Check again', Icons.refresh_rounded, _refresh),
+          GlassMenuItem('Remove', Icons.delete_outline_rounded, _remove, danger: true),
+        ]),
+        const SizedBox(width: 12),
       ]),
       body: ListView(
         padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),

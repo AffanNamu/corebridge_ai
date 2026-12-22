@@ -7,7 +7,8 @@ import { type Asset, callFn, formatBytes, lyricsForVideo, type Plan, type Projec
 import { PlanCard } from './PlanCard';
 import { Markdown } from './Markdown';
 import { KindGlyph } from './Icons';
-import { Clapperboard, Scissors, X } from 'lucide-react';
+import { Clapperboard, Pencil, Scissors, TextCursorInput, Trash2, X } from 'lucide-react';
+import { MoreMenu } from './HistoryView';
 
 /** One Library item: its text, or its file through a short-lived link; rename, move, delete. */
 export function AssetDialog({ assetId, onClose, onChanged }: { assetId: string; onClose: () => void; onChanged?: () => void }) {
@@ -59,7 +60,6 @@ export function AssetDialog({ assetId, onClose, onChanged }: { assetId: string; 
               )}
               {asset.text && <button className="btn-ghost" onClick={() => navigator.clipboard.writeText(asset.text ?? '')}>Copy</button>}
               {asset.text && (asset.kind === 'document' || asset.kind === 'text') && <ReadAloud text={asset.text} label />}
-              {asset.text != null && !asset.has_file && <button className="btn-ghost" disabled={busy} onClick={() => setEditing(asset.text ?? '')}>Edit</button>}
               {asset.meta?.document_kind === 'lyrics' && asset.text && (
                 <button className="btn-ghost" onClick={async () => { await navigator.clipboard.writeText(lyricsForVideo(asset.text ?? '')); window.location.href = '/video-studio/?lyrics=1'; }}>
                   <Clapperboard size={14} aria-hidden className="mr-1.5 inline -mt-0.5" />Make lyric video
@@ -70,18 +70,21 @@ export function AssetDialog({ assetId, onClose, onChanged }: { assetId: string; 
                   <Scissors size={14} aria-hidden className="mr-1.5 inline -mt-0.5" />Make shorts
                 </a>
               )}
-              <button className="btn-ghost" disabled={busy} onClick={() => {
-                const title = prompt('New name', asset.title);
-                if (title?.trim()) run(() => callFn('aro-assets', 'asset_update', { id: asset.id, title: title.trim() }));
-              }}>Rename</button>
               <select className="rounded-full border border-border bg-surface px-3 py-2 text-sm" value={asset.project_id ?? ''} disabled={busy}
                 onChange={(e) => run(() => callFn('aro-assets', 'asset_update', { id: asset.id, project_id: e.target.value || null }))}>
                 <option value="">No project</option>
                 {projects.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
               </select>
-              <button className="btn border border-error/50 text-error" disabled={busy} onClick={() => {
-                if (confirm(`Delete "${asset.title}" and all its versions?`)) run(() => callFn('aro-assets', 'asset_delete', { id: asset.id }), true);
-              }}>Delete</button>
+              <span className="ml-auto"><MoreMenu disabled={busy} items={[
+                ...(asset.text != null && !asset.has_file ? [{ label: 'Edit', icon: Pencil, onClick: () => setEditing(asset.text ?? '') }] : []),
+                { label: 'Rename', icon: TextCursorInput, onClick: () => {
+                  const title = prompt('New name', asset.title);
+                  if (title?.trim()) run(() => callFn('aro-assets', 'asset_update', { id: asset.id, title: title.trim() }));
+                } },
+                { label: 'Delete', icon: Trash2, danger: true, onClick: () => {
+                  if (confirm(`Delete "${asset.title}" and all its versions?`)) run(() => callFn('aro-assets', 'asset_delete', { id: asset.id }), true);
+                } },
+              ]} /></span>
             </div>
             {editing !== null && (
               <div className="mt-4">

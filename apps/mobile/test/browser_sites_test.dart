@@ -145,7 +145,8 @@ void main() {
       expect(find.text('news.example', skipOffstage: false), findsOneWidget);
       expect(find.text('3 of 200'), findsOneWidget);
 
-      await _tap(t, find.byTooltip('Remove shop.example'));
+      await _tap(t, find.byTooltip('More for shop.example'));
+      await _tap(t, find.text('Remove'));
       expect(fake.calls.last, 'remove shop.example');
       expect(find.text('shop.example', skipOffstage: false), findsNothing);
 

@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/di/providers.dart';
 import '../../core/theme/app_theme.dart';
 import '../widgets/shell_menu_button.dart';
+import '../widgets/glass.dart';
 
 /// The user's own documents. ARO searches them for every chat message and
 /// cites what it uses ([K1], [K2]…); "Docs only" in the chat bar makes it
@@ -184,7 +185,7 @@ class _KnowledgeBaseScreenState extends ConsumerState<KnowledgeBaseScreen> {
                     '${doc['embedded'] == true ? ' · semantic search' : ''}',
                     style: TextStyle(color: AppColors.textMuted, fontSize: 12),
                   ),
-                  trailing: IconButton(icon: const Icon(Icons.delete_outline_rounded), tooltip: 'Delete', onPressed: () => _delete(doc)),
+                  trailing: GlassMoreButton(tooltip: 'More for ${doc['title']}', items: [GlassMenuItem('Delete', Icons.delete_outline_rounded, () => _delete(doc), danger: true)]),
                 ),
               ),
           ],

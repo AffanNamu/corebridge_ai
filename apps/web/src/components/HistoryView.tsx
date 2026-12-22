@@ -78,7 +78,8 @@ export function Section({ title, count, children }: { title: string; count: numb
 
 interface MenuItem { label: string; icon: typeof Pin; onClick: () => void; danger?: boolean }
 
-export function MoreMenu({ items }: { items: MenuItem[] }) {
+/** `label` says whose menu this is, where a page has several. */
+export function MoreMenu({ items, label = 'More', disabled }: { items: MenuItem[]; label?: string; disabled?: boolean }) {
   const [open, setOpen] = useState(false);
   const box = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -91,7 +92,7 @@ export function MoreMenu({ items }: { items: MenuItem[] }) {
   }, [open]);
   return (
     <div ref={box} className="relative">
-      <button type="button" aria-label="More" aria-haspopup="menu" aria-expanded={open} onClick={(e) => { e.preventDefault(); setOpen((o) => !o); }}
+      <button type="button" aria-label={label} disabled={disabled} aria-haspopup="menu" aria-expanded={open} onClick={(e) => { e.preventDefault(); setOpen((o) => !o); }}
         className="flex h-10 w-10 items-center justify-center rounded-full border border-border bg-surface text-text-secondary transition hover:text-text-primary">
         <MoreHorizontal size={20} aria-hidden />
       </button>

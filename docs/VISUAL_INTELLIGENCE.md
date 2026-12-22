@@ -21,8 +21,8 @@ compares your readings with the specification, and goes on another day where the
 ## 2. Map of the parts
 
 ```
-App  screens/vision_screen.dart, widgets/visual/{live_camera,annotated_photo,visual_memory,answer_parts}.dart, network/visual_client.dart
-Web  app/vision/page.tsx, components/visual/*, lib/visual.ts
+App  screens/{vision,live}_screen.dart, services/live_{talk,voice}.dart, widgets/visual/{live_camera,annotated_photo,visual_memory,answer_parts}.dart, network/visual_client.dart
+Web  app/vision/page.tsx, components/visual/*, lib/{visual,live}.ts
           │  one request per message, answered in pieces (server-sent events)
           ▼
 aro-visual/handler.ts ── looks ──► _shared/vision/ (gateway) ──► the model that can see
@@ -31,6 +31,7 @@ aro-visual/handler.ts ── looks ──► _shared/vision/ (gateway) ──►
           │   skills.ts   which of the 15 skills this message needs
           │   safety.ts   dangers, cautions, steps that are never given
           │   turn.ts     the prompt, reading the reply, checking every claim in it
+          │   live.ts     ARO Live: just talk, or work that belongs in a project
           │   play.ts     where in an answer each part is named (Play mode)
           │   measure.ts  numbers, units, tolerances, in range or not
           │   records.ts  memory: state, summary, "let's continue"
@@ -80,6 +81,18 @@ shown. Pause turns the camera itself off, and so does leaving the app, the page 
 **The user's control.** View, correct and delete photos, marks, readings and every other entry; mark as solved; archive; download
 everything as JSON; delete the project with its photos.
 
+**ARO Live: talking, with or without the camera.** A simple screen with three buttons: microphone, video, end. It opens from
+the chat, from ARO Vision, and inside a project.
+- The device listens (its own speech recognition) and speaks (its own voice), so an answer starts at once. ARO Voice sounds
+  better but can take 20 to 40 seconds to wake up. It listens and speaks in turns, so it never hears itself. A tap interrupts.
+- With the video on, one still picture goes with everything the user says. ARO also speaks by itself when the picture
+  clearly changes, at most 12 times and not more often than every 20 seconds.
+- One request per sentence (`live` in `aro-visual`). The model's first line says what this is: `TALK`, `WORK <field>` or
+  `QUIET`. Just talk is answered and not stored. Real work (repairing, measuring, designing) becomes a project in the right
+  field, the screen shows "ARO Vision · Electronics", and closing opens it there. Dangerous work always becomes a project,
+  without asking the model, because the safety rules live there.
+- In a project the whole answer is checked before it is spoken, with the safety warnings of the next step.
+
 ## 4. Status of every part
 
 *Tested here* means automated tests with real database migrations and the real server code, but a scripted model. The live
@@ -105,7 +118,9 @@ model, a real phone and real users are a different test.
 | 15 skills | Implemented as preview skills in the registry |
 | Close-ups of the parts in an answer | Implemented, tested here |
 | Play mode: the answer read aloud, the photo following | Implemented, tested here with a stand-in voice; not yet with the live voice or on a real phone. Only in ARO Voice's languages: not Hausa, Yoruba, Igbo, Swahili or Arabic yet |
-| Voice input | The normal dictation button. Talking while the camera is on: planned |
+| ARO Live: talk by voice, with or without video, going over into a project | Implemented in the app and on the website, tested here with stand-ins for voice, microphone and models; not yet on a real phone |
+| ARO Live languages | Those the phone or browser can hear and speak. Without a voice for the language ARO writes the answer and says so |
+| Voice input for writing | The normal dictation button |
 | Measuring voltage, current, temperature or size from a photo | Not supported, on purpose |
 | Diagnosis of people | Not supported, on purpose |
 
@@ -115,6 +130,7 @@ model, a real phone and real users are a different test.
 - The same photo and question is not looked at twice. "Continue", corrections, marks, lists and reports use no model.
 - ARO 1.5 answers simple turns. A stronger model is used only for photos, dangers and longer troubleshooting.
 - Reading one picture cost about $0.001 to $0.002 in the live gateway test (`docs/VISION_GATEWAY.md`).
+- ARO Live: one model call per sentence. With a picture that is about the price of reading one picture; the voice is free.
 
 ## 6. Deploying
 
@@ -135,4 +151,7 @@ can stay.
 - The report font covers Latin, Greek and Cyrillic letters. For Arabic, Adlam and others the
   user is told that the PDF lacks letters and to use the Word file.
 
-Tests: `supabase/functions/tests/visual_test.ts`, `vision_core_test.ts`, `apps/mobile/test/vision_test.dart`.
+- ARO Live sees still pictures, not movement. The normal limit of messages a minute counts for talking too.
+- Firefox can't listen: ARO Live then has a field to type in, and still speaks.
+
+Tests: `supabase/functions/tests/visual_test.ts`, `vision_core_test.ts`, `apps/mobile/test/vision_test.dart`, `live_talk_test.dart`.

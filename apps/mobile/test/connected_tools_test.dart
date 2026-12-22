@@ -650,7 +650,9 @@ void main() {
     final review = connect.calls.lastWhere((c) => c.$1 == 'mcp_review').$2;
     expect((review['ops'] as List).first, {'op': 'search_notes', 'def_hash': _hashA, 'enabled': true, 'cls': 'read'});
 
-    await tester.tap(find.byTooltip('Remove'));
+    await tester.tap(find.byTooltip('More'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Remove'));
     await tester.pumpAndSettle();
     await tester.tap(find.widgetWithText(FilledButton, 'Remove'));
     await tester.pumpAndSettle();
