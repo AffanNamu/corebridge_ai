@@ -31,7 +31,7 @@ final _tables = () {
 
 /// Lips that touch must be seen to touch, whatever the jaw is about to do: how far it may be down for these sounds. Round lips
 /// reach each other with a lower jaw.
-const _shut = {'m': 0.2, 'b': 0.2, 'p': 0.2, 'f': 0.6, 'v': 0.6};
+const _shut = {'m': 0.05, 'b': 0.05, 'p': 0.05, 'f': 0.6, 'v': 0.6};
 
 /// The mouth of a whole sentence, 25 places a second.
 class MouthCurve {
@@ -86,7 +86,7 @@ class MouthCurve {
       at += s.long * _perBeat;
       final most = _shut[s.sound];
       if (most == null) continue;
-      final k = middle.round().clamp(0, n - 1), over = out[k * 3] - most - out[k * 3 + 1] * 0.45;
+      final k = middle.round().clamp(0, n - 1), over = out[k * 3] - most - out[k * 3 + 1] * 0.6;
       if (over <= 0) continue;
       final half = 2.8 + s.long * _perBeat / 2;
       for (var i = math.max(0, (middle - half).ceil()); i <= math.min(n - 1, middle + half); i++) {

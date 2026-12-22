@@ -30,7 +30,7 @@ function tables(): Float32Array[] {
  * Lips that touch must be seen to touch, whatever the jaw is about to do: how far it may be down for these sounds. Round lips
  * reach each other with a lower jaw.
  */
-const SHUT: Record<string, number> = { m: 0.2, b: 0.2, p: 0.2, f: 0.6, v: 0.6 };
+const SHUT: Record<string, number> = { m: 0.05, b: 0.05, p: 0.05, f: 0.6, v: 0.6 };
 
 function layer(x: Float32Array, n: number, wide: number, by: Float32Array, plus: Float32Array): Float32Array {
   const size = wide * REACH, out = new Float32Array(n * WIDE), near = new Float32Array(size);
@@ -85,7 +85,7 @@ export class MouthCurve {
       const middle = at + (s.long * PER_BEAT) / 2, most = SHUT[s.sound];
       at += s.long * PER_BEAT;
       if (most === undefined) continue;
-      const k = Math.min(n - 1, Math.round(middle)), over = out[k * 3]! - most - out[k * 3 + 1]! * 0.45;
+      const k = Math.min(n - 1, Math.round(middle)), over = out[k * 3]! - most - out[k * 3 + 1]! * 0.6;
       if (over <= 0) continue;
       const half = 2.8 + (s.long * PER_BEAT) / 2;
       for (let i = Math.max(0, Math.ceil(middle - half)); i <= Math.min(n - 1, middle + half); i++) out[i * 3]! -= over * Math.cos((((i - middle) / half) * Math.PI) / 2) ** 2;

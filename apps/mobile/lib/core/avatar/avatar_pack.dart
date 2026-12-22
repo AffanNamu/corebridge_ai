@@ -145,7 +145,7 @@ class AvatarPack {
     for (final l in layers) {
       gap += (seen[l.name] ?? 0) * (l.open ?? 0);
     }
-    final t = ((gap - 1) / 13).clamp(0.0, 1.0);
+    final t = ((gap - 2.5) / 4).clamp(0.0, 1.0);
     return 0.42 + 0.58 * t * t * (3 - 2 * t);
   }
 

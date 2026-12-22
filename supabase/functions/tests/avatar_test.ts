@@ -71,7 +71,7 @@ Deno.test('the mouth of a sentence moves like a person’s: no shaking, open for
     let at = 0;
     for (const b of beats) {
       const p = curve.at(at + b.long / 2);
-      if (b.sound === 'm') assert(p.jaw - 0.45 * p.shape < 0.5, `${text}: the lips are open at ${b.at}`);
+      if (b.sound === 'm') assert(p.jaw - 0.6 * p.shape < 0.35, `${text}: the lips are open at ${b.at}`);
       at += b.long;
     }
     for (let p = 0; p < at; p += 0.2) jaw.push(curve.at(p).jaw); // 60 pictures a second

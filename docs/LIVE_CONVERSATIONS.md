@@ -127,8 +127,9 @@ sentence → sounds with the accent (sounds.dart) → Kokoro-82M on the phone (a
 - **Speed:** the next sentences are made while one is spoken. A phone that needs longer to make a sentence than to speak it
   three times keeps the phone's own voice, as do Android 6 and languages other than English and Pidgin.
 - **Checked on a computer:** a speech recogniser wrote down 24 sentences for each accent, spoken by six people. Wrong words:
-  British 0 of 192, American 0, Indian 1, Nigerian 13 (mostly "Root" for "Ruth", which is how the accent says it). At p, b
-  and m the lips are visibly closed in all 24 checked clips; the old way, even with perfect word times, managed 77 %.
+  British 0 of 192, American 0, Indian 1, Nigerian 13 (mostly "Root" for "Ruth", which is how the accent says it). In
+  six films of three people (two men, one woman) the lips touch, or all but touch, at all 30 sounds m, b and p, and the mouth
+  turns round 3.3 to 4.4 times a second.
 - **Limits:** one Nigerian listener finds the Nigerian accent normal but not yet perfect, no Indian speaker has judged the
   Indian one, and real phones haven't been measured. The website
   keeps the browser's voices.

@@ -243,7 +243,9 @@ def build(finder, rest, made):
     reach = np.minimum(1, mouth * 1.6)[:, None]
     for name in MOUTH:
         q = finder.points(made['pictures'][name])
-        moves[name], layers[name] = shifts(made['pictures'][name], abs(q[14, 1] - q[13, 1]) < 1.6) * reach, mouth
+        # With the jaw up the lips touch, also of a person who smiles with the teeth a little visible.
+        closed = name in ('m01', 'm02', 'm11', 'm12') or abs(q[14, 1] - q[13, 1]) < 1.6
+        moves[name], layers[name] = shifts(made['pictures'][name], closed) * reach, mouth
     moves['third'] = (shifts(made['pictures']['third'], False) - shifts(made['pictures']['third_'], False)) * reach / (2 * THIRD)
     for name, where in (('smile', whole), ('shut', lids), ('brow', front), ('frown', front)):
         m = shifts(made['pictures'][name], True)

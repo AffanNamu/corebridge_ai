@@ -124,7 +124,7 @@ void main() {
     final track = SpeechTrack.heard('map', lips.beats, -100, 1000);
     expect(track.mouth(1100 + 170).jaw, greaterThan(1.2));
     final p = track.mouth(1100 + 287);
-    expect(p.jaw - 0.45 * p.shape, lessThan(0.4), reason: 'closed for p, though it lasts only 25 ms');
+    expect(p.jaw - 0.6 * p.shape, lessThan(0.25), reason: 'closed for p, though it lasts only 25 ms');
     // The phone says it is further: a small step at a time, a large one at once.
     track.at(200, 1280);
     expect(track.position(1280) / 12.5, closeTo(0.185, 0.001));
