@@ -40,9 +40,12 @@ export const keepCorrections = (before: Seen | null, now: Seen): Seen =>
 export const basisOf = (p: SeenPart): string =>
   p.basis === 'user' ? 'Yours' : !p.value ? 'Not readable' : p.basis === 'worked_out' ? 'From its marking' : { sure: 'Read clearly', likely: 'Likely', guess: 'A guess' }[p.sure];
 
-export const DESIGN_KINDS: Record<DesignKind, { label: string; hint: string; examples: [name: string, brief: string][]; checks: [what: string, how: string][] }> = {
+const TESTED = 'Tested in software, never built. Have an engineer review it before you make it.';
+/** What the studio makes: a tested circuit or chip, or an explanation that moves (docs/DESIGN_VISUALIZATION.md). */
+export type StudioKind = DesignKind | 'explain';
+export const DESIGN_KINDS: Record<StudioKind, { label: string; engine: string; title: string; action: string; list: string; note: string; hint: string; examples: [name: string, brief: string][]; checks: [what: string, how: string][] }> = {
   circuit: {
-    label: 'Circuit',
+    label: 'Circuit', engine: 'electronics.design', title: 'Design and test the circuit', action: 'Design and test', list: 'What is tested', note: TESTED,
     hint: 'What should the circuit do? Give the voltages, currents, frequencies and limits you know.',
     examples: [
       ['Low-pass filter', 'A 1 kHz low-pass filter for a 0 to 5 V sensor signal. Less than 1 dB loss at 100 Hz and at least 15 dB less at 10 kHz.'],
@@ -57,7 +60,7 @@ export const DESIGN_KINDS: Record<DesignKind, { label: string; hint: string; exa
     ],
   },
   logic: {
-    label: 'Digital chip',
+    label: 'Digital chip', engine: 'electronics.design', title: 'Design and test the chip', action: 'Design and test', list: 'What is tested', note: TESTED,
     hint: 'What should the chip do? Give the clock rate, the widths of the numbers and how data comes in and out.',
     examples: [
       ['PWM generator', 'An 8-bit PWM generator for a 50 MHz clock. A new duty cycle starts only at the beginning of a period.'],
@@ -70,6 +73,22 @@ export const DESIGN_KINDS: Record<DesignKind, { label: string; hint: string; exa
       ['Rules proven', 'for every input, not only for examples'],
       ['Faults planted', 'up to 16 wrong gates that the tests must notice'],
       ['Speed', 'placed on a Lattice ECP5 FPGA with its real distances'],
+    ],
+  },
+  explain: {
+    label: 'How it works', engine: 'explain.film', title: 'Draw it step by step', action: 'Show me', list: 'What you get',
+    note: 'A concept drawing shows the idea, not a real product, and nothing in it was measured.',
+    hint: 'What do you want to see working? A processor, a power supply, a sensor…',
+    examples: [
+      ['8-bit processor', 'Show me how an 8-bit processor works.'],
+      ['Step-down converter', 'Show me how a buck converter works.'],
+      ['Computer memory', 'Show me how RAM works.'],
+    ],
+    checks: [
+      ['About 15 seconds', 'in a few steps, one idea in each'],
+      ['Yours to turn', 'drag the drawing, or tap a step to jump to it'],
+      ['One step changed', 'say what should be different, and the others stay'],
+      ['A video', 'wide, vertical or square, when you ask for one'],
     ],
   },
 };

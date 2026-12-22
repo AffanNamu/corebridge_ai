@@ -2,6 +2,8 @@
 // there are, what connects them and what each scene shows; where things stand, how wires run and how long a scene lasts is worked
 // out here, never by a model. The result is what player.js draws.
 
+import { PLAYER } from './player_text.ts';
+
 export type Basis = 'concept' | 'design' | 'verified';
 export type PartKind = 'compute' | 'memory' | 'control' | 'io' | 'power' | 'analog' | 'plain';
 export const PART_KINDS: PartKind[] = ['compute', 'memory', 'control', 'io', 'power', 'analog', 'plain'];
@@ -130,8 +132,11 @@ export function cells(f: FilmSpec): Record<string, { c: number; r: number; w: nu
 const snap = (v: number) => Math.round(v / STEP) * STEP;
 const tidy = (v: number) => Math.round(v * 100) / 100;
 
-function stand(f: FilmSpec): FilmPart[] {
+function stand(f: FilmSpec, tall = false): FilmPart[] {
   const at = cells(f), px = PART.w + GAP.x, py = PART.d + GAP.y;
+  // A tall picture: columns become rows when that fills it better.
+  const all = Object.values(at), wide = Math.max(...all.map((c) => c.c + c.w)) - Math.min(...all.map((c) => c.c)), high = Math.max(...all.map((c) => c.r + c.h)) - Math.min(...all.map((c) => c.r));
+  if (tall && wide * px > high * py) for (const id in at) { const { c, r, w, h } = at[id]; at[id] = { c: r, r: c, w: h, h: w }; }
   return f.parts.map((p) => {
     const c = at[p.id];
     return { id: p.id, label: p.label.trim(), ...(p.sub?.trim() ? { sub: p.sub.trim() } : {}), kind: p.kind ?? 'plain', x: tidy(snap(c.c * px)), y: tidy(snap(c.r * py)), z: 0, w: tidy(snap(c.w * px - GAP.x)), d: tidy(snap(c.h * py - GAP.y)), h: PART.h };
@@ -230,11 +235,11 @@ export function timing(scenes: SceneSpec[]): number[] {
   return own.map((x) => Math.round(Math.max(2, x * k) * 10) / 10);
 }
 
-export interface Look { theme?: 'dark' | 'light'; words?: Partial<typeof WORDS>; basis?: Basis }
+export interface Look { theme?: 'dark' | 'light'; words?: Partial<typeof WORDS>; basis?: Basis; /** For a picture that is higher than wide. */ tall?: boolean }
 
 /** Lays an explanation out. Call `problems` first: this expects names that exist. */
 export function compile(f: FilmSpec, look: Look = {}): Film {
-  const parts = stand(f), paths = parts.length ? route(parts, f.links) : new Map<string, [number, number][]>();
+  const parts = stand(f, look.tall), paths = parts.length ? route(parts, f.links) : new Map<string, [number, number][]>();
   const a = Math.min(...parts.map((p) => p.x)), b = Math.min(...parts.map((p) => p.y)), c = Math.max(...parts.map((p) => p.x + p.w)), d = Math.max(...parts.map((p) => p.y + p.d));
   const bends = [...paths.values()].flat(), pad = 1;
   const x0 = Math.min(a, ...bends.map((p) => p[0])) - pad, y0 = Math.min(b, ...bends.map((p) => p[1])) - pad, x1 = Math.max(c, ...bends.map((p) => p[0])) + pad, y1 = Math.max(d, ...bends.map((p) => p[1])) + pad;
@@ -250,10 +255,11 @@ export function compile(f: FilmSpec, look: Look = {}): Film {
 /** Fields in one order: the database keeps an object's fields in its own order, and that must not make a scene look changed. */
 const sorted = (_: string, v: unknown) => (v && typeof v === 'object' && !Array.isArray(v) ? Object.fromEntries(Object.entries(v).sort(([a], [b]) => (a < b ? -1 : 1))) : v);
 
-/** One mark for each scene of a video: the same mark means the same pictures, so a scene that did not change is not rendered again. */
+/** One mark for each scene of a video: the same mark means the same pictures, so a scene that did not change is not rendered again. Another
+ * player draws other pictures, so it counts too. */
 export async function sceneMarks(film: Film): Promise<string[]> {
   const of = async (x: unknown) => [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify(x, sorted))))].slice(0, 16).map((b) => b.toString(16).padStart(2, '0')).join('');
-  const all = [film.title, film.floor, film.theme, film.words, film.parts, film.links, film.width, film.height, film.scenes.map((s) => s.seconds)];
+  const all = [await of(PLAYER), film.title, film.floor, film.theme, film.words, film.parts, film.links, film.width, film.height, film.scenes.map((s) => s.seconds)];
   const trace = (s: Film['scenes'][number]) => [s.show, s.set, s.focus, s.view, s.zoom, Math.max(0, ...(s.flows ?? []).map((x) => x.step)), !!(s.wave || s.plot || s.result)];
   return await Promise.all(film.scenes.map((s, i) => of([all, film.scenes.slice(0, i).map(trace), film.scenes[i - 1] ?? null, s, i])));
 }

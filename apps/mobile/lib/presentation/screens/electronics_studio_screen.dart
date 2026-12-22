@@ -12,20 +12,21 @@ import '../widgets/aro_ui.dart';
 import '../widgets/asset_widgets.dart';
 import '../widgets/chat_result.dart' show electronicsSummary;
 import '../widgets/electronics/circuit_pictures.dart';
+import '../widgets/explain_film.dart' show hasFilm;
 import '../widgets/plan_card.dart';
 import '../widgets/shell_menu_button.dart';
 
-/// The circuits and chips ARO designed, newest first.
+/// The circuits and chips ARO designed and the explanations it drew, newest first.
 final electronicsDesignsProvider = FutureProvider.autoDispose<List<AroAsset>>((ref) async {
   if (ref.watch(firebaseServiceProvider).currentUserId == null) return const [];
   final texts = await ref.watch(assetsClientProvider).listAssets(kind: AssetKind.text, limit: 100);
-  return [for (final a in texts) if (electronicsSummary(a) != null) a];
+  return [for (final a in texts) if (electronicsSummary(a) != null || hasFilm(a)) a];
 });
 
-/// Whether the design engine is switched on.
-final electronicsReadyProvider = FutureProvider.autoDispose<bool>((ref) async {
+/// What is switched on.
+final electronicsReadyProvider = FutureProvider.autoDispose<Set<String>>((ref) async {
   final engines = await ref.watch(jobsClientProvider).engines();
-  return engines.any((e) => e['id'] == 'electronics.design');
+  return {for (final e in engines) '${e['id']}'};
 });
 
 /// Electronics Studio (docs/ELECTRONICS_AND_CHIPS.md): a brief becomes a circuit or a chip that real tools have tested.
@@ -45,6 +46,8 @@ class _ElectronicsStudioScreenState extends ConsumerState<ElectronicsStudioScree
   String? _planId;
   bool _starting = false;
 
+  bool get _explain => _kind == DesignKind.explain;
+
   @override
   void dispose() {
     _brief.dispose();
@@ -59,7 +62,11 @@ class _ElectronicsStudioScreenState extends ConsumerState<ElectronicsStudioScree
     FocusScope.of(context).unfocus();
     setState(() => _starting = true);
     try {
-      final plan = await ref.read(jobsClientProvider).submit(engine: 'electronics.design', input: {'brief': brief, 'kind': _kind.name, if (_seen != null) 'seen': _seen!.toMap()}, title: _kind.title);
+      final plan = await ref.read(jobsClientProvider).submit(
+            engine: _kind.engine,
+            input: {'brief': brief, if (!_explain) 'kind': _kind.name, if (!_explain && _seen != null) 'seen': _seen!.toMap()},
+            title: _kind.title,
+          );
       if (mounted) setState(() => _planId = plan.id);
     } catch (e) {
       if (mounted) _say(e.toString().replaceFirst(RegExp(r'^\w+Exception: '), ''));
@@ -72,9 +79,10 @@ class _ElectronicsStudioScreenState extends ConsumerState<ElectronicsStudioScree
   Widget build(BuildContext context) {
     final studio = studioById('electronics')!;
     final designs = ref.watch(electronicsDesignsProvider);
-    final off = ref.watch(electronicsReadyProvider).valueOrNull == false;
+    final on = ref.watch(electronicsReadyProvider).valueOrNull;
+    final off = on != null && !on.contains(_kind.engine);
     final wide = MediaQuery.sizeOf(context).width >= 900;
-    final form = _form(studio, off), tested = _tested();
+    final form = _form(studio, off, explain: on?.contains(DesignKind.explain.engine) ?? false), tested = _tested();
     return Scaffold(
       appBar: AppBar(
         leading: shellMenuButton(context),
@@ -109,7 +117,7 @@ class _ElectronicsStudioScreenState extends ConsumerState<ElectronicsStudioScree
                           padding: const EdgeInsets.only(bottom: 10),
                           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                             AssetTile(asset: a, onTap: () => showAssetSheet(context, ref, a, onChanged: () => ref.invalidate(electronicsDesignsProvider))),
-                            Padding(padding: const EdgeInsetsDirectional.only(start: 14, top: 4), child: Text(electronicsSummary(a)!, style: TextStyle(color: AppColors.textMuted, fontSize: 12.5))),
+                            Padding(padding: const EdgeInsetsDirectional.only(start: 14, top: 4), child: Text(electronicsSummary(a) ?? 'Step-by-step explanation', style: TextStyle(color: AppColors.textMuted, fontSize: 12.5))),
                           ]),
                         ),
                     ]),
@@ -120,15 +128,17 @@ class _ElectronicsStudioScreenState extends ConsumerState<ElectronicsStudioScree
     );
   }
 
-  Widget _form(Studio studio, bool off) => GlassCard(
+  /// [explain]: an explanation is offered only when it is switched on; a design always, with a word about it.
+  Widget _form(Studio studio, bool off, {required bool explain}) => GlassCard(
         tint: studio.colors,
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Wrap(spacing: 8, runSpacing: 4, children: [
-            for (final k in DesignKind.values) ChoiceChip(label: Text(k.label), selected: _kind == k, onSelected: (_) => setState(() => _kind = k)),
+            for (final k in DesignKind.values)
+              if (k != DesignKind.explain || explain) ChoiceChip(label: Text(k.label), selected: _kind == k, onSelected: (_) => setState(() => _kind = k)),
           ]),
           const SizedBox(height: 10),
-          TextField(controller: _brief, minLines: 4, maxLines: 9, maxLength: maxBrief, decoration: InputDecoration(hintText: _kind.hint, hintMaxLines: 4)),
-          CircuitPictures(
+          TextField(controller: _brief, minLines: 4, maxLines: 9, maxLength: _explain ? 4000 : maxBrief, decoration: InputDecoration(hintText: _kind.hint, hintMaxLines: 4)),
+          if (!_explain) CircuitPictures(
             words: () => _brief.text.trim(),
             seen: _seen,
             onSeen: (s) => setState(() => _seen = s),
@@ -151,7 +161,7 @@ class _ElectronicsStudioScreenState extends ConsumerState<ElectronicsStudioScree
           ]),
           const SizedBox(height: 6),
           Text(
-            off ? 'Not switched on yet. ARO already answers electronics questions in the chat.' : 'Runs in the background. A larger design takes longer.',
+            off ? 'Not switched on yet. ARO already answers electronics questions in the chat.' : _explain ? 'Runs in the background. You can leave this page.' : 'Runs in the background. A larger design takes longer.',
             style: TextStyle(color: AppColors.textMuted, fontSize: 13),
           ),
           const SizedBox(height: 10),
@@ -160,7 +170,7 @@ class _ElectronicsStudioScreenState extends ConsumerState<ElectronicsStudioScree
             child: FilledButton.icon(
               onPressed: _starting || _reading || off ? null : _start,
               icon: _starting ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)) : const Icon(Icons.play_arrow_rounded),
-              label: const Text('Design and test'),
+              label: Text(_kind.action),
             ),
           ),
           if (_planId != null) PlanCard(key: ValueKey(_planId), planId: _planId!),
@@ -169,7 +179,7 @@ class _ElectronicsStudioScreenState extends ConsumerState<ElectronicsStudioScree
 
   Widget _tested() => GlassCard(
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Text('What is tested', style: TextStyle(color: AppColors.textPrimary, fontSize: 16, fontWeight: FontWeight.w700)),
+          Text(_kind.list, style: TextStyle(color: AppColors.textPrimary, fontSize: 16, fontWeight: FontWeight.w700)),
           const SizedBox(height: 10),
           for (final (what, how) in _kind.checks)
             Padding(
@@ -187,7 +197,7 @@ class _ElectronicsStudioScreenState extends ConsumerState<ElectronicsStudioScree
             ),
           Divider(color: AppColors.border),
           const SizedBox(height: 4),
-          Text('Tested in software, never built. Have an engineer review it before you make it.', style: TextStyle(color: AppColors.textMuted, fontSize: 13, height: 1.35)),
+          Text(_kind.note, style: TextStyle(color: AppColors.textMuted, fontSize: 13, height: 1.35)),
         ]),
       );
 }

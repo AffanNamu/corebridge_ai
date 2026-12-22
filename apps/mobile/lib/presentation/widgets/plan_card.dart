@@ -30,7 +30,10 @@ class PlanCard extends ConsumerStatefulWidget {
 
   /// Sends a message in chat (Apply on a found opportunity). Null hides those buttons.
   final void Function(String message)? onSendMessage;
-  const PlanCard({super.key, required this.planId, this.onAnswerInChat, this.inChat = false, this.kind, this.onSendMessage});
+
+  /// Called once when every job has ended while this card was watching.
+  final void Function(AroPlan plan)? onEnded;
+  const PlanCard({super.key, required this.planId, this.onAnswerInChat, this.inChat = false, this.kind, this.onSendMessage, this.onEnded});
 
   @override
   ConsumerState<PlanCard> createState() => _PlanCardState();
@@ -41,6 +44,7 @@ class _PlanCardState extends ConsumerState<PlanCard> {
   String? _error;
   bool _busy = false;
   Timer? _timer;
+  bool _ran = false;
   final _started = DateTime.now();
 
   @override
@@ -72,7 +76,14 @@ class _PlanCardState extends ConsumerState<PlanCard> {
   /// Polls while the plan runs: every 3 s, then every 8 s after two minutes.
   void _schedule(AroPlan plan) {
     _timer?.cancel();
-    if (!plan.isRunning) return;
+    if (!plan.isRunning) {
+      if (_ran && plan.jobs.every((j) => j.state.isTerminal)) {
+        _ran = false;
+        widget.onEnded?.call(plan);
+      }
+      return;
+    }
+    _ran = true;
     final slow = DateTime.now().difference(_started) > const Duration(minutes: 2);
     _timer = Timer(Duration(seconds: slow ? 8 : 3), _load);
   }

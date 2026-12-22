@@ -465,10 +465,10 @@
   }
 
   // ------------------------------------------------------------------------------------------------- words around it
-  function wrap(text, width, most) {
+  function wrap(text, width) {
     const rows = ['']; 
     for (const w of text.split(' ')) { const next = rows[rows.length - 1] ? rows[rows.length - 1] + ' ' + w : w; if (ctx.measureText(next).width > width && rows[rows.length - 1]) rows.push(w); else rows[rows.length - 1] = next; }
-    return rows.slice(0, most);
+    return rows;
   }
   function badge(basis, x, y, right, a) {
     const text = film.words[basis] || '', f = 25 * U;
@@ -485,7 +485,7 @@
   function around(t, i) {
     const s = scenes[i], u = t - starts[i], a = ease(u / 0.45) * (i < scenes.length - 1 ? ease((s.seconds - u) / 0.25) : 1), m = 84 * U, tall = H > W * 1.1;
     // The words stand on a calm ground, whatever passes behind them.
-    const from = tall ? 270 * U : 190 * U, to = H - (tall ? 330 : 200) * U;
+    const from = tall ? 270 * U : 190 * U, to = H - (tall ? 330 : W < H * 1.4 ? 250 : 200) * U;
     for (const [y0, y1] of [[0, from], [H, to]]) {
       const g = ctx.createLinearGradient(0, y0, 0, y1); g.addColorStop(0, C.bg); g.addColorStop(0.72, alpha(C.bg, 0.92)); g.addColorStop(1, alpha(C.bg, 0));
       ctx.fillStyle = g; ctx.fillRect(0, Math.min(y0, y1), W, Math.abs(y1 - y0));
@@ -494,9 +494,11 @@
     ctx.globalAlpha = 1; ctx.fillStyle = C.soft; ctx.font = '600 ' + 26 * U + 'px ' + FONT; ctx.fillText(film.title, m, 92 * U);
     badge(s.basis, tall ? m : W - m, tall ? 200 * U : 56 * U, !tall, 1);
     ctx.globalAlpha = a; ctx.fillStyle = C.ink; const size = fitted(s.title, 60 * U, 700, FONT, W - 2 * m - (tall ? 0 : 380 * U)); ctx.font = '700 ' + size + 'px ' + FONT; ctx.fillText(s.title, m, 160 * U);
-    ctx.font = '500 ' + 38 * U + 'px ' + FONT; ctx.fillStyle = C.ink;
-    const rows = wrap(s.say, Math.min(W - 2 * m, 1500 * U), tall ? 4 : 2);
-    rows.forEach((r, n) => ctx.fillText(r, m, H - 92 * U - (rows.length - 1 - n) * 50 * U));
+    ctx.fillStyle = C.ink;
+    // The whole sentence is always there: smaller letters before lost words.
+    let rows, f = 38 * U;
+    for (const most = tall ? 4 : W < H * 1.4 ? 3 : 2; ; f *= 0.94) { ctx.font = '500 ' + f + 'px ' + FONT; rows = wrap(s.say, Math.min(W - 2 * m, 1500 * U)); if (rows.length <= most || f < 24 * U) break; }
+    rows.forEach((r, n) => ctx.fillText(r, m, H - 92 * U - (rows.length - 1 - n) * f * 1.32));
     ctx.globalAlpha = 1;
     const gap = 12 * U, w = (W - 2 * m - gap * (scenes.length - 1)) / scenes.length;
     scenes.forEach((_, n) => { const x = m + n * (w + gap), y = H - 48 * U; round(ctx, x, y, w, 7 * U, 4 * U); ctx.fillStyle = C.edge; ctx.fill(); const k = clamp((t - starts[n]) / scenes[n].seconds, 0, 1); if (k > 0) { round(ctx, x, y, Math.max(7 * U, w * k), 7 * U, 4 * U); ctx.fillStyle = C.compute; ctx.fill(); } });
@@ -509,7 +511,7 @@
     const g = ctx.createRadialGradient(W * 0.5, H * 0.42, 0, W * 0.5, H * 0.42, Math.max(W, H) * 0.75);
     g.addColorStop(0, C.bg2); g.addColorStop(1, C.bg); ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
     const i = sceneAt(t), s = scenes[i], u = t - starts[i], tall = H > W * 1.1;
-    area = video ? { x: 84 * U, y: (tall ? 290 : 205) * U, w: W - 168 * U, h: H - (tall ? 620 : 400) * U } : { x: 10, y: 10, w: W - 20, h: H - 20 };
+    area = video ? { x: 84 * U, y: (tall ? 290 : 205) * U, w: W - 168 * U, h: H - (tall ? 620 : W < H * 1.4 ? 450 : 400) * U } : { x: 10, y: 10, w: W - 20, h: H - 20 };
     // How much each part matters now, fading from the last scene's focus.
     const m = i ? ease(u / 0.7) : 1, now = focusOf(s), then = i ? focusOf(scenes[i - 1]) : now;
     const weight = (f, id) => (!f || f.includes(id) ? 1 : 0);

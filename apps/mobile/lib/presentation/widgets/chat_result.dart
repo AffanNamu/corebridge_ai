@@ -6,6 +6,7 @@ import '../../core/di/providers.dart';
 import '../../core/theme/app_theme.dart';
 import '../../domain/entities/aro_asset.dart';
 import 'asset_widgets.dart';
+import 'explain_film.dart';
 
 /// Where a finished result is kept, by kind: the Studio it belongs to, or the Library.
 String resultHome(AssetKind kind) => switch (kind) {
@@ -168,7 +169,8 @@ class ChatResultView extends StatelessWidget {
       clipBehavior: Clip.antiAlias,
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         if (media != null) InkWell(onTap: onOpen, child: ColoredBox(color: a.kind == AssetKind.text ? Colors.white : AppColors.canvas, child: media)),
-        if (media == null && preview.isNotEmpty)
+        if (media == null && hasFilm(a)) FilmLoader(asset: a, builder: (page) => FilmPlayer(html: page.html)),
+        if (media == null && !hasFilm(a) && preview.isNotEmpty)
           InkWell(
             onTap: onOpen,
             child: Padding(

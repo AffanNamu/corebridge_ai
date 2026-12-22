@@ -104,7 +104,7 @@ export const explainVideo: JobEngine = {
     if (!ctx.sandbox || !ctx.storage) return { kind: 'fail', message: "Making videos isn't set up on this server yet." };
     const from = await source(job, ctx, madeFrom(job.input));
     if (!from) return { kind: 'fail', message: 'That explanation could not be read. Make it again.' };
-    const size = sizeOf(job.input), aspect = job.input.aspect ?? '16:9', film = { ...compile(from.film, { theme: job.input.theme === 'light' ? 'light' : 'dark' }), ...size };
+    const size = sizeOf(job.input), aspect = job.input.aspect ?? '16:9', film = { ...compile(from.film, { theme: job.input.theme === 'light' ? 'light' : 'dark', tall: size.height > size.width }), ...size };
     const s: Rendering = { ...job.stepState as Rendering }, n = film.scenes.length;
     s.marks ??= await sceneMarks(film);
     const path = (i: number) => `${job.userId}/films/${s.marks![i]}.mp4`, video = `${job.userId}/videos/${job.id}.mp4`, poster = `${job.userId}/videos/${job.id}.jpg`;

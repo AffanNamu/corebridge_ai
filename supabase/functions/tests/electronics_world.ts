@@ -42,7 +42,7 @@ const SPEC_PLAN = {
   requirements: [...PLAN.requirements, { text: 'The result agrees with an independent reference model for 1,000 random matrix pairs', source: 'user' }],
   deliverables: [
     ['The SystemVerilog sources', 'code'], ['Self-checking test benches', 'test_bench'], ['Waveforms of one multiplication', 'waveforms'], ['Formal proofs of the control', 'proof'], ['Timing with the critical path', 'critical_path'],
-    ['FPGA resources', 'resources'], ['An optimised version next to the first one', 'optimised_version'], ['A power estimate', 'power'], ['A package with the commands to repeat every step', 'source_package'], ['A layout for a chip factory', 'chip_layout'],
+    ['FPGA resources', 'resources'], ['An optimised version next to the first one', 'optimised_version'], ['A power estimate', 'power'], ['A package with the commands to repeat every step', 'source_package'], ['A layout for a chip factory', 'chip_layout'], ['An animation of how it works', 'animation'],
   ].map(([text, kind]) => ({ text, kind })),
 };
 const thousand = (s: string) => swap("$sformatf(\"R1 R3 random matrices %0d%s\", t, (t % 2) ? \" with pauses\" : \"\")", '"R1 R3 random matrices"')(s)

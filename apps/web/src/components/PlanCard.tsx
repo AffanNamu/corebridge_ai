@@ -19,10 +19,12 @@ import type { BrowserFrame } from '@/lib/browserTask';
 
 /** A plan ARO proposed (an ```aro-plan block): approve it, watch it run; finished results show here with Download.
  *  In chat (`inChat`), an image plan shows only the pictures: a placeholder while each is made, then the picture. */
-export function PlanCard({ planId, onOpenAsset, onAnswerInChat, inChat = false, kind, onSend }: {
+export function PlanCard({ planId, onOpenAsset, onAnswerInChat, inChat = false, kind, onSend, onSettled }: {
   planId: string; onOpenAsset?: (assetId: string) => void; onAnswerInChat?: () => void; inChat?: boolean; kind?: string;
   /** Sends a chat message (Apply on a found opportunity); without it there is no Apply button. */
   onSend?: (text: string) => void;
+  /** Called once when every job has ended while this card was watching. */
+  onSettled?: (plan: Plan) => void;
 }) {
   const [plan, setPlan] = useState<Plan | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -40,6 +42,11 @@ export function PlanCard({ planId, onOpenAsset, onAnswerInChat, inChat = false, 
 
   useEffect(() => { load(); }, [load]);
   const running = !!plan && plan.jobs.some((j) => !TERMINAL.has(j.state) && j.state !== 'waiting_for_user_approval');
+  const ran = useRef(false);
+  useEffect(() => {
+    if (running) ran.current = true;
+    else if (plan && ran.current && plan.jobs.every((j) => TERMINAL.has(j.state))) { ran.current = false; onSettled?.(plan); }
+  }, [running, plan, onSettled]);
   const waiting = !!plan && plan.jobs.some((j) => browserWaitOf(j));
   useEffect(() => {
     if (!running) return;

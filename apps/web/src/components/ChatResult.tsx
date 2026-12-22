@@ -6,6 +6,7 @@ import { useEffect, useState } from 'react';
 import { type Asset, callFn } from '@/lib/api';
 import { exportText } from '@/lib/export';
 import { electronicsSummary, hasThumbnail, isSlides, isSpreadsheet, officeSummary } from '@/lib/office';
+import { FilmInChat, hasFilm } from './ExplainFilm';
 import { KindGlyph } from './Icons';
 
 /** Where a finished result is kept, by kind: the Studio it belongs to, or the Library. */
@@ -58,6 +59,7 @@ export function ChatResult({ assetId, onOpen, loaded }: { assetId: string; onOpe
     }
   };
   const open = () => onOpen?.(asset.id);
+  const film = hasFilm(asset);
   const preview = (asset.preview ?? officeSummary(asset) ?? '').trim();
 
   return (
@@ -69,7 +71,8 @@ export function ChatResult({ assetId, onOpen, loaded }: { assetId: string; onOpe
           {asset.kind === 'video' && <PlayCircle size={52} aria-hidden className="absolute inset-0 m-auto text-white/90" />}
         </button>
       )}
-      {!picture && preview && (
+      {!picture && film && <FilmInChat asset={asset} />}
+      {!picture && !film && preview && (
         <button type="button" onClick={open} className="block w-full px-3 pt-3 text-left text-sm text-text-secondary">
           <span className="line-clamp-5 whitespace-pre-line">{preview}</span>
         </button>

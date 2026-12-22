@@ -22,7 +22,7 @@ others are short or are also correct English, where the answer follows the rest 
 
 ## The texts of the app and the website
 
-- One list for both: `apps/web/src/lib/pcm.json` (English → Pidgin, about 1,900 texts). `{}` is a changing part.
+- One list for both: `apps/web/src/lib/pcm.json` (English → Pidgin, about 2,060 texts). `{}` is a changing part.
 - After a change run `python3 scripts/build_pidgin.py`: it writes `apps/mobile/lib/core/l10n/pcm.dart`. A test fails when the
   two differ or a changing part got lost.
 - App: screens import `core/l10n/ui.dart` instead of `material.dart`. Its `Text` and `InputDecoration` look their words up

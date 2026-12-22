@@ -1,6 +1,8 @@
 // The written result of an electronics or chip design (docs/ELECTRONICS_AND_CHIPS.md), in Markdown: the result first, then what
 // shows it, then what nobody has checked yet, then the design itself. Every figure is one the tools gave.
 
+import { filmOfDesign } from '../explain/from_design.ts';
+import { problems } from '../explain/scene.ts';
 import { cautions, hazardIn, usedOnPatients } from '../visual/safety.ts';
 import {
   amount, assumed, type CircuitDesign, type Deliverable, type DoneBlock, type EdaResult, evidence, inside, type LogicDesign, type LogicPlan, proven, range, sources, STRESS_UNIT, type Verdict,
@@ -77,7 +79,7 @@ export const gains = (a: EdaResult, b: EdaResult): string[] =>
 
 const NOT_HERE: Partial<Record<Deliverable['kind'], string>> = {
   power: 'ARO has no power tool for this FPGA. No figure is given, because it would be a guess', board_layout: "ARO can't make boards yet", chip_layout: "ARO can't make a chip layout (GDSII) yet",
-  hardware_test: 'Nothing was built: this needs a real board', animation: 'Not part of this report', other: 'ARO has no step for this. Look in the report, or ask for it in the chat',
+  hardware_test: 'Nothing was built: this needs a real board', other: 'ARO has no step for this. Look in the report, or ask for it in the chat',
 };
 /** Whether something the user asked for was delivered, and where it is. Only the tools' results decide. */
 export function delivered(kind: Deliverable['kind'], r: EdaResult, whole: boolean, f?: Faster): [done: boolean, where: string] {
@@ -99,6 +101,7 @@ export function delivered(kind: Deliverable['kind'], r: EdaResult, whole: boolea
     case 'critical_path': return of(r.chip?.path, 'Under "How sure is it"');
     case 'resources': return of(r.chip?.ok, 'Under "How sure is it"');
     case 'optimised_version': return of(f?.design, 'Under "Optimised version"', f?.why ? `Tried: ${f.why}` : 'Not reached');
+    case 'animation': { const film = filmOfDesign('Film', r, true, ''); return of(film && !problems(film, true).length, 'The step-by-step film with this report. "Make a video" there gives an MP4'); }
     case 'block_diagram': return of(r.picture, 'On the result sheet');
     default: return [true, kind === 'report' ? 'This report' : 'Download the package'];
   }

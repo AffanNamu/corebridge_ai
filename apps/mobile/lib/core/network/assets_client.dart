@@ -5,6 +5,13 @@ import 'package:firebase_auth/firebase_auth.dart';
 
 import '../../domain/entities/aro_asset.dart';
 
+/// A step-by-step film (docs/DESIGN_VISUALIZATION.md): a closed page, and its steps. `basis`: concept, design or verified.
+class FilmPage {
+  final String html;
+  final List<({String title, String say, String basis})> steps;
+  const FilmPage({required this.html, required this.steps});
+}
+
 /// Calls the aro-assets Edge Function: projects and the Library's assets.
 /// Every call is scoped to the signed-in user.
 class AssetsClient {
@@ -159,6 +166,15 @@ class AssetsClient {
       (page['posters'] as Map? ?? const {}).forEach((k, v) => out['$k'] = '$v');
     }
     return out;
+  }
+
+  /// The page that plays the step-by-step film of an item, and its steps.
+  Future<FilmPage> filmPage(String id, {bool light = false, bool play = false}) async {
+    final out = await call('film_page', {'id': id, 'theme': light ? 'light' : 'dark', 'play': play});
+    return FilmPage(
+      html: out['html'] as String,
+      steps: [for (final s in out['steps'] as List) (title: '${(s as Map)['title']}', say: '${s['say']}', basis: '${s['basis']}')],
+    );
   }
 
   Future<AroAsset> updateAsset(String id, {String? title, String? projectId, bool clearProject = false}) async =>

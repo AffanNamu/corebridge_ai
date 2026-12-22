@@ -545,7 +545,7 @@ export function proposeFilm(text: string, documents: AttachedDocument[] = []): P
       ...(cut.length ? [`Only the first part of ${cut.map((n) => `"${n}"`).join(', ')} is used: the files are long.`] : []),
     ],
     jobs: [{ engine: 'explain.film', title: 'Draw it step by step', input: { brief: t, ...(material.length ? { material } : {}) } }],
-    intro: ready ? 'I have this one ready. Here it is, step by step:' : "I'm drawing it now, step by step. It takes about a minute.",
+    intro: ready ? 'I have this one ready. Here it is, step by step:' : "I'm drawing it now, step by step.",
     autoStart: true,
   };
 }

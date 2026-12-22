@@ -153,8 +153,9 @@ contradicting assumptions, overloaded parts, a diode that fails when hot.
 ## Deployment and rollback
 
 In this order:
-1. Pin the new image digest on the sandbox endpoint. Other work in the sandbox is unchanged. Built and tested offline from 73f26a8:
-   `ghcr.io/affannamu/aro-sandbox@sha256:cf765e9824c2e9d338e9238aebfef580fca641c05e10ba8fa927e52e2c1f8679` (77 tests, 2 skipped).
+1. Pin the new image digest on the sandbox endpoint. Other work in the sandbox is unchanged. Built and tested offline from b5ca3fb:
+   `ghcr.io/affannamu/aro-sandbox@sha256:fc168f901c61b3e2eb0bc57e5418cb3ba1e59610aa667fb1095e025a18d1b3cf`.
+   Finished designs also get a film of their own blocks, signals and results (`docs/DESIGN_VISUALIZATION.md`).
 2. Deploy `aro-jobs`, `ai-router`, `aro-agent`, `aro-studio` and `export-artifact`.
 3. Apply `20270122000000_aro_electronics.sql`. Its engine row is the switch.
 

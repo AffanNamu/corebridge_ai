@@ -10,6 +10,7 @@ import '../../core/providers/library_providers.dart';
 import '../../core/theme/app_theme.dart';
 import '../../domain/entities/aro_asset.dart';
 import 'aro_ui.dart';
+import 'explain_film.dart';
 import 'chat_result.dart' show electronicsSummary;
 import 'plan_card.dart';
 import 'read_aloud.dart';
@@ -326,6 +327,7 @@ class _AssetSheetState extends ConsumerState<_AssetSheet> {
                   const SizedBox(height: 12),
                 ],
               ],
+              if (full != null && hasFilm(full)) ExplainFilm(asset: full, onChanged: () { widget.onChanged?.call(); _reload(); }),
               if (a.kind == AssetKind.text && hasThumbnail(full ?? a))
                 if (ref.watch(posterUrlsProvider(a.id)).valueOrNull?[a.id] case final sheet?)
                   Padding(
@@ -385,7 +387,7 @@ class _AssetSheetState extends ConsumerState<_AssetSheet> {
                       label: const Text('Make lyric video'),
                     ),
                   GlassMoreButton(enabled: !_busy, items: [
-                    if (full?.text != null && !a.hasFile) GlassMenuItem('Edit', Icons.edit_note_rounded, () => _edit(full!)),
+                    if (full?.text != null && !a.hasFile && !hasFilm(full!)) GlassMenuItem('Edit', Icons.edit_note_rounded, () => _edit(full)),
                     GlassMenuItem('Rename', Icons.drive_file_rename_outline_rounded, _rename),
                     GlassMenuItem('Move', Icons.drive_file_move_rounded, _move),
                     GlassMenuItem('Delete', Icons.delete_outline_rounded, _delete, danger: true),
@@ -419,7 +421,10 @@ class _AssetSheetState extends ConsumerState<_AssetSheet> {
               else if (full == null)
                 const Padding(padding: EdgeInsets.all(24), child: Center(child: CircularProgressIndicator()))
               else ...[
-                if (full.text != null && full.mime == 'text/markdown' && !full.isLyrics)
+                // The steps of an explanation already hold its text.
+                if (full.meta['film_made'] != null)
+                  const SizedBox.shrink()
+                else if (full.text != null && full.mime == 'text/markdown' && !full.isLyrics)
                   ReportText(full.text!.length > 60000 ? '${full.text!.substring(0, 60000)}\n…' : full.text!)
                 else if (full.text != null)
                   Container(

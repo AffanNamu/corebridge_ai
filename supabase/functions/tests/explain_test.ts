@@ -133,3 +133,17 @@ Deno.test('a changed scene is rendered again, with the one after it that starts 
   const after = await sceneMarks(compile(next));
   assertEquals(after.map((x, i) => x === before[i]), [true, true, false, false, true]);
 });
+
+Deno.test('a tall picture stands wide drawings upright, with the same parts and every wire; another shape is another picture', async () => {
+  for (const l of LESSONS) {
+    const wide = compile(l.film), tall = compile(l.film, { tall: true });
+    const size = (f: typeof wide) => { const p = f.parts.filter((x) => !x.plate); return [Math.max(...p.map((x) => x.x + x.w)) - Math.min(...p.map((x) => x.x)), Math.max(...p.map((x) => x.y + x.d)) - Math.min(...p.map((x) => x.y))]; };
+    const [w, h] = size(tall), [w0, h0] = size(wide);
+    assert(w <= Math.max(h, w0), `${l.id}: ${w} by ${h}`);
+    if (w0 > h0) assert(h > h0, l.id);
+    assertEquals(tall.links.map((x) => x.id).sort(), wide.links.map((x) => x.id).sort());
+    assertEquals(tall.scenes, wide.scenes);
+  }
+  const f = compile(LESSONS[0].film), one = await sceneMarks({ ...f, width: 1920, height: 1080 }), two = await sceneMarks({ ...f, width: 1080, height: 1080 });
+  assertEquals(one.some((m) => two.includes(m)), false);
+});

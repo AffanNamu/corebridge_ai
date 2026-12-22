@@ -5,6 +5,7 @@ import { useEffect, useState } from 'react';
 import { Model3dView } from './Model3dView';
 import { ReadAloud, voiceoverLabel } from '@/components/ReadAloud';
 import { type Asset, callFn, formatBytes, lyricsForVideo, type Plan, type Project } from '@/lib/api';
+import { ExplainFilm, hasFilm } from './ExplainFilm';
 import { PlanCard } from './PlanCard';
 import { Markdown } from './Markdown';
 import { KindGlyph } from './Icons';
@@ -85,7 +86,7 @@ export function AssetDialog({ assetId, onClose, onChanged }: { assetId: string; 
                 {projects.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
               </select>
               <span className="ml-auto"><MoreMenu disabled={busy} items={[
-                ...(asset.text != null && !asset.has_file ? [{ label: 'Edit', icon: Pencil, onClick: () => setEditing(asset.text ?? '') }] : []),
+                ...(asset.text != null && !asset.has_file && !hasFilm(asset) ? [{ label: 'Edit', icon: Pencil, onClick: () => setEditing(asset.text ?? '') }] : []),
                 { label: 'Rename', icon: TextCursorInput, onClick: () => {
                   const title = prompt('New name', asset.title);
                   if (title?.trim()) run(() => callFn('aro-assets', 'asset_update', { id: asset.id, title: title.trim() }));
@@ -131,6 +132,7 @@ export function AssetDialog({ assetId, onClose, onChanged }: { assetId: string; 
               <p className="mt-3 text-sm text-text-muted">Made from: {asset.links.map((l) => `${l.title} (v${l.to_version})`).join(', ')}</p>
             )}
             {asset.kind === 'image' && asset.has_file && <AssetImage id={asset.id} />}
+            {hasFilm(asset) && <ExplainFilm key={asset.id} asset={asset} onChanged={() => run(async () => {})} />}
             {asset.kind === 'text' && hasThumbnail(asset) && <AssetSheet id={asset.id} />}
             {asset.kind === 'video' && asset.has_file && <AssetVideo id={asset.id} aspect={String(asset.meta?.aspect ?? '16:9')} />}
             {asset.kind === 'video' && voiceoverLabel(asset.meta) && <p className="mt-2 text-sm text-text-muted">{voiceoverLabel(asset.meta)}</p>}
@@ -150,7 +152,8 @@ export function AssetDialog({ assetId, onClose, onChanged }: { assetId: string; 
                 {remakePlan && <PlanCard planId={remakePlan} />}
               </div>
             )}
-            {asset.text && <div className="mt-4 rounded-xl border border-border bg-canvas p-4 text-sm"><Markdown text={asset.text} /></div>}
+            {/* The steps of an explanation already hold its text. */}
+            {asset.text && !asset.meta?.film_made && <div className="mt-4 rounded-xl border border-border bg-canvas p-4 text-sm"><Markdown text={asset.text} /></div>}
           </>
         )}
       </div>

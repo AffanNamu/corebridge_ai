@@ -32,6 +32,28 @@ enum DesignKind {
       ('Faults planted', 'up to 16 wrong gates that the tests must notice'),
       ('Speed', 'placed on a Lattice ECP5 FPGA with its real distances'),
     ],
+  ),
+
+  /// An explanation that moves (docs/DESIGN_VISUALIZATION.md).
+  explain(
+    'How it works',
+    'What do you want to see working? A processor, a power supply, a sensor…',
+    'Draw it step by step',
+    [
+      ('8-bit processor', 'Show me how an 8-bit processor works.'),
+      ('Step-down converter', 'Show me how a buck converter works.'),
+      ('Computer memory', 'Show me how RAM works.'),
+    ],
+    [
+      ('About 15 seconds', 'in a few steps, one idea in each'),
+      ('Yours to turn', 'drag the drawing, or tap a step to jump to it'),
+      ('One step changed', 'say what should be different, and the others stay'),
+      ('A video', 'wide, vertical or square, when you ask for one'),
+    ],
+    engine: 'explain.film',
+    action: 'Show me',
+    list: 'What you get',
+    note: 'A concept drawing shows the idea, not a real product, and nothing in it was measured.',
   );
 
   final String label;
@@ -45,5 +67,24 @@ enum DesignKind {
 
   /// What is tested, and how.
   final List<(String, String)> checks;
-  const DesignKind(this.label, this.hint, this.title, this.examples, this.checks);
+
+  /// The job that makes it.
+  final String engine;
+
+  /// The button.
+  final String action;
+
+  /// The heading of [checks], and the word under them.
+  final String list, note;
+  const DesignKind(
+    this.label,
+    this.hint,
+    this.title,
+    this.examples,
+    this.checks, {
+    this.engine = 'electronics.design',
+    this.action = 'Design and test',
+    this.list = 'What is tested',
+    this.note = 'Tested in software, never built. Have an engineer review it before you make it.',
+  });
 }

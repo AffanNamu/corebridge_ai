@@ -171,7 +171,7 @@ Deno.test('a specification: an optimised version is kept next to the design, and
   assertStringIncludes(w.asked[4].user, 'neither faster nor smaller');
   assertEquals(w.jobs[3]['tb_systolic.sv'], w.jobs[1]['tb_systolic.sv'], 'the same tests');
   const text: string = end.asset.version.text;
-  for (const x of ['1000 random matrix pairs | Passed', '| A power estimate | **Not done** |', '| A layout for a chip factory | **Not done** |', '| An optimised version next to the first one | Done |', '| Highest clock on the FPGA (MHz) | 110.4 | 139.6 | +26.4% |',
+  for (const x of ['1000 random matrix pairs | Passed', '| A power estimate | **Not done** |', '| A layout for a chip factory | **Not done** |', '| An animation of how it works | Done |', '| An optimised version next to the first one | Done |', '| Highest clock on the FPGA (MHz) | 110.4 | 139.6 | +26.4% |',
     'The slowest path decides the speed', '**optimised/systolic.sv**', '| Planted faults noticed | 16 of 16 | 14 of 16 |']) assertStringIncludes(text, x);
   // Never a better one: the report says so and the first design stands.
   const never = world([...SPEC_TURNS.slice(0, 4), SPEC_TURNS[3]], played([...RECORDED.spec.slice(0, 3), RECORDED.spec[2]]));
