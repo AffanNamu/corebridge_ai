@@ -78,7 +78,8 @@ def all_specs() -> dict[str, ModelSpec]:
             id=m["id"],
             name=m["name"],
             served_name=arch.get("served_name", m["id"]),
-            base_model=arch.get("base_model") or catalog["shared_foundation"]["base_model"],
+            base_model=(os.environ.get("ARO_BASE_MODEL") if arch["strategy"] == "shared-foundation-lora" else None)
+            or arch.get("base_model") or catalog["shared_foundation"]["base_model"],
             system_prompt=m.get("system_prompt", ""),
             trainable=arch["strategy"] == "shared-foundation-lora",
             thinking_default=bool(arch.get("thinking_default")),

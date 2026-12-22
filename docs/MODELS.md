@@ -45,7 +45,7 @@ An admin can change any capability's status in the dashboard. `planned` and `dis
 
 ARO 1.5's general, coding, research and translation capabilities are **one base model with four small LoRA adapters**. vLLM loads the base once and serves each adapter under its capability key (`aro-1.5`, `aro-code`, …). One GPU serves the whole generation, and each capability trains and versions independently. Every adapter is trained to identify itself as ARO 1.5.
 
-- **Base model:** `Qwen/Qwen3-4B`, Apache-2.0. A free Colab T4 can fine-tune it. The upgrade path is `Qwen/Qwen3-8B` (also Apache-2.0) once production has a 24 GB GPU.
+- **Base model:** `Qwen/Qwen3-4B`, Apache-2.0. A free Colab T4 can fine-tune it. The next one is prepared: `AfriqueQwen3.5-4B` by McGill NLP (CC-BY-4.0), which already reads Hausa, Yoruba, Igbo and Swahili, plus our own training for Fulfulde, tools and ARO's formats. It waits for the owner's go: [TRAINING_NEXT_MODEL.md](TRAINING_NEXT_MODEL.md). Every base model ARO may use is in [`models/foundations.json`](../models/foundations.json).
 - **Capabilities without a published adapter:** the server answers with ARO 1.5's general weights under the capability's instructions. The answer is recorded under the general capability, so training data goes to the weights that actually produced it.
 
 The planned Vision, Voice and Creative capabilities need different architectures. These are the candidate components; apart from ARO 3D 1.0 they aren't deployed:
@@ -169,6 +169,7 @@ Generation-level goals live in `models/catalog.json → generations`. Near-term 
    - add an Edge Function in front of a Whisper speech-to-text endpoint and a Kokoro server
    - fine-tune Whisper on Common Voice and FLEURS for Hausa, Yoruba and Igbo
 4. **Creative capability:** a credit-billed generation service (FLUX.2 [klein] 4B is built as ARO Image 1.0; then Wan2.1 and ACE-Step) behind the same entitlement check.
-5. **ARO 2.0:** pick and license-check a larger foundation, retrain the capabilities, and release only if it beats ARO 1.5 everywhere.
-6. **Payments:** connect Paystack or Stripe webhooks to the existing `aro_admin_grant_plan`, `aro_admin_grant_model` and `aro_admin_add_credits` functions.
-7. **Before a public commercial launch:** have a lawyer review the dataset and model licenses listed here.
+5. **The next text model for ARO 1.5:** one training run on a rented GPU ([TRAINING_NEXT_MODEL.md](TRAINING_NEXT_MODEL.md)), live only after a GO.
+6. **ARO 2.0:** pick and license-check a larger foundation, retrain the capabilities, and release only if it beats ARO 1.5 everywhere.
+7. **Payments:** connect Paystack or Stripe webhooks to the existing `aro_admin_grant_plan`, `aro_admin_grant_model` and `aro_admin_add_credits` functions.
+8. **Before a public commercial launch:** have a lawyer review the dataset and model licenses listed here.

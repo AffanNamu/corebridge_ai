@@ -83,6 +83,16 @@ The app is served by a RunPod **Serverless** endpoint that reads `/workspace/aro
 
 New versions are picked up at the endpoint's next cold start. A model accepted for the first time must also be added to the endpoint's `VLLM_EXTRA_ARGS` (`--lora-modules <id>=/runpod-volume/aro/live/<id>`).
 
+### The next text model (African languages, Fulfulde, tools)
+
+`scripts/runpod_next.sh` trains and tests ARO on another base model, in its own folder, without touching the live one. It costs money: read
+[docs/TRAINING_NEXT_MODEL.md](../docs/TRAINING_NEXT_MODEL.md) first. To count steps, tokens and hours without a GPU:
+
+```bash
+python -m aro_training.african --out data/next
+ARO_FOUNDATION=afrique-4b python -m aro_training.lora --data data/next/train.jsonl --plan
+```
+
 ### Loss curves
 
 Every run holds back a few of its examples (3%, at most 200, always the same ones for the same data) and scores the model on them about eight times while it trains. Next to each adapter it writes `loss_curve.jsonl` (training loss every 10 steps, held-out loss at each check) and `loss_curve.svg` (both as a chart). The manifest's `curve` field sums it up: first and last loss, best held-out loss, and `overfitting: true` when the held-out loss has climbed 5% above its best. The training loss alone can't show that.
@@ -126,4 +136,4 @@ If there's no new feedback that day, the cycle stops early and no GPU time is sp
 pip install -e '.[dev]' && pytest -q
 ```
 
-The tests cover the license gate and registry rules, the data rules above (consent, ARO-only, per-model routing of feedback, ratings), converters for every starter dataset, scrubbing, de-duplication, contamination removal, language ID, manifests, replay mixing, evaluation decisions and metrics, the vLLM command, version rollback, and that the database seed matches `models/`. They need no GPU.
+The tests cover the license gate and registry rules, the data rules above (consent, ARO-only, per-model routing of feedback, ratings), converters for every starter dataset, scrubbing, de-duplication, contamination removal, language ID, manifests, replay mixing, evaluation decisions and metrics, the vLLM command, version rollback, and that the database seed matches `models/`. They need no GPU. `tests/test_next.py` also trains and merges a tiny model when torch, transformers 5 and peft are installed.

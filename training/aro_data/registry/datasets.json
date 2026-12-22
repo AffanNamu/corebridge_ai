@@ -1468,21 +1468,31 @@
       "hf_id": "google/smol",
       "version": "fdaff3a1a019f89fa30a562a85d7c1d3e9150444",
       "download_method": "hf-datasets",
-      "size": "see source",
+      "size": "862 sentences and 213-668 short documents per language; word lists of about 4,000",
       "format": "",
       "languages": [
         "en",
+        "ff",
         "ha",
         "yo",
         "ig",
         "pcm",
-        "ff",
         "sw",
         "am",
         "wo",
         "zu",
         "xh",
-        "ar"
+        "so",
+        "ti",
+        "om",
+        "rw",
+        "ln",
+        "bm",
+        "sn",
+        "ny",
+        "mg",
+        "lg",
+        "multi"
       ],
       "license": "cc-by-4.0",
       "license_checked": "hf-api 2026-11-22",
@@ -1494,6 +1504,7 @@
       "attribution": "Cite SMOL (CC-BY-4.0)",
       "quality": "professional translations",
       "models": [
+        "aro-1.5",
         "aro-translate"
       ],
       "notes": "Main training source for ARO 1.5's translation capability for African languages."
@@ -1891,6 +1902,210 @@
         "aro-vision"
       ],
       "notes": "Non-commercial license."
+    },
+    {
+      "id": "injongo-intent",
+      "name": "InjongoIntent",
+      "publisher": "Masakhane",
+      "source_url": "https://huggingface.co/datasets/masakhane/InjongoIntent",
+      "hf_id": "masakhane/InjongoIntent",
+      "version": "fe4be3882a1614161dfe231ec793197bb74f4b44",
+      "download_method": "hf-files",
+      "size": "3,200 requests per language, 16 African languages + English",
+      "format": "jsonl",
+      "languages": [
+        "ha",
+        "yo",
+        "ig",
+        "sw",
+        "am",
+        "wo",
+        "zu",
+        "xh",
+        "ln",
+        "rw",
+        "om",
+        "en"
+      ],
+      "license": "apache-2.0",
+      "license_checked": "hf-api 2026-12-22",
+      "commercial_status": "allowed",
+      "usage": [
+        "train",
+        "eval"
+      ],
+      "redistribution": "Apache-2.0",
+      "attribution": "Cite InjongoIntent",
+      "quality": "written by native speakers, intent and slot labels",
+      "models": [
+        "aro-1.5"
+      ],
+      "notes": "Train split: requests turned into tool calls. Test split: benchmark only.",
+      "splits": {
+        "train": "train",
+        "eval": "test"
+      }
+    },
+    {
+      "id": "arprim-pulaar",
+      "name": "ARPRIM Saggitorde (French-Pulaar)",
+      "publisher": "ARPRIM",
+      "source_url": "https://huggingface.co/datasets/ARPRIM/pulaar_fulfulde",
+      "hf_id": "ARPRIM/pulaar_fulfulde",
+      "version": "dcdbd8877622fc015f28a9b72ab22d70ad1a88e0",
+      "download_method": "hf-files",
+      "size": "1,708 aligned passages; 652 used",
+      "format": "jsonl",
+      "languages": [
+        "ff",
+        "fr"
+      ],
+      "license": "cc-by-4.0",
+      "license_checked": "hf-api 2026-12-22",
+      "commercial_status": "allowed",
+      "usage": [
+        "train"
+      ],
+      "redistribution": "CC-BY-4.0",
+      "attribution": "Cite ARPRIM and the source documents",
+      "quality": "human translations: health, law, science, news",
+      "models": [
+        "aro-1.5"
+      ],
+      "notes": "The novel, the deportation testimony and the history book are left out (african.py ARPRIM_SKIP): the rights to the books themselves are not certain."
+    },
+    {
+      "id": "oldi-seed",
+      "name": "OLDI Seed",
+      "publisher": "OLDI",
+      "source_url": "https://huggingface.co/datasets/openlanguagedata/oldi_seed",
+      "hf_id": "openlanguagedata/oldi_seed",
+      "version": "ba216439cfc272bbc940c5ab1cec5556937604a3",
+      "download_method": "hf-files",
+      "size": "6,193 sentences per language",
+      "format": "",
+      "languages": [
+        "ff",
+        "ha",
+        "ig",
+        "multi"
+      ],
+      "license": "cc-by-sa-4.0",
+      "license_checked": "hf-api 2026-12-22",
+      "commercial_status": "conditional",
+      "usage": [
+        "train-after-review"
+      ],
+      "redistribution": "",
+      "attribution": "Cite OLDI Seed",
+      "quality": "professional translations of Wikipedia sentences",
+      "models": [
+        "aro-1.5"
+      ],
+      "notes": "The best extra source for Nigerian Fulfulde. Share-alike: whether a trained model counts as an adaptation is not settled, so it needs a legal decision first."
+    },
+    {
+      "id": "openmath-african",
+      "name": "OpenMathInstruct-2 in African languages",
+      "publisher": "Taresco",
+      "source_url": "https://huggingface.co/datasets/taresco/open_math_instruct_v2_translated_african_languages",
+      "hf_id": "taresco/open_math_instruct_v2_translated_african_languages",
+      "version": "04c77b2e629275ce5bb5e165dd4c71c27bcb5de4",
+      "download_method": "hf-files",
+      "size": "41k problems, 9 languages",
+      "format": "",
+      "languages": [
+        "sw",
+        "zu",
+        "yo",
+        "ig",
+        "ha",
+        "ar",
+        "so"
+      ],
+      "license": "cc-by-4.0 (tag)",
+      "license_checked": "hf-api 2026-12-22",
+      "commercial_status": "excluded",
+      "usage": [],
+      "redistribution": "",
+      "attribution": "",
+      "quality": "",
+      "models": [],
+      "notes": "Translated with GPT-4o: the provider's terms forbid training a competing model on its outputs."
+    },
+    {
+      "id": "fulfulde-instruct",
+      "name": "FulfuldeInstruct (InstructLR)",
+      "publisher": "27Group",
+      "source_url": "https://huggingface.co/datasets/27Group/InstructLR_Generate_Datasets",
+      "hf_id": "27Group/InstructLR_Generate_Datasets",
+      "version": "d8a960bb897e7e14538cfec077e03ecffab7d953",
+      "download_method": "hf-files",
+      "size": "50k instructions",
+      "format": "",
+      "languages": [
+        "ff"
+      ],
+      "license": "cc-by-4.0 (tag)",
+      "license_checked": "hf-api 2026-12-22",
+      "commercial_status": "excluded",
+      "usage": [],
+      "redistribution": "",
+      "attribution": "",
+      "quality": "",
+      "models": [],
+      "notes": "Generated with Gemini 2.5 Pro: the provider's terms forbid training a competing model on its outputs."
+    },
+    {
+      "id": "saar-ful-post-training",
+      "name": "Fula post-training set",
+      "publisher": "SaarAI",
+      "source_url": "https://huggingface.co/datasets/SaarAI/ful-post-training",
+      "hf_id": "SaarAI/ful-post-training",
+      "version": "51f2ccf11687007cf32c2b7fe43b6f4198e0f376",
+      "download_method": "hf-files",
+      "size": "58,911 rows",
+      "format": "",
+      "languages": [
+        "ff"
+      ],
+      "license": "no single licence; source licences not filtered",
+      "license_checked": "hf-api 2026-12-22",
+      "commercial_status": "excluded",
+      "usage": [],
+      "redistribution": "",
+      "attribution": "",
+      "quality": "",
+      "models": [],
+      "notes": "Contains MauriCorpus (CC-BY-NC-SA) and OLDI Seed. Its clean parts (SMOL, ARPRIM) are used directly."
+    },
+    {
+      "id": "aro-flows",
+      "name": "ARO step-by-step work examples",
+      "publisher": "ARO AI",
+      "source_url": "training/aro_training/flows.py",
+      "hf_id": null,
+      "version": "in the repository",
+      "download_method": "repo",
+      "size": "360 examples from 12 made-up repairs",
+      "format": "",
+      "languages": [
+        "en",
+        "fr"
+      ],
+      "license": "proprietary (ARO AI)",
+      "license_checked": "owned by ARO AI",
+      "commercial_status": "allowed",
+      "usage": [
+        "train"
+      ],
+      "redistribution": "",
+      "attribution": "",
+      "quality": "hand-written",
+      "models": [
+        "aro-1.5"
+      ],
+      "notes": "Teaches working with tools in several steps. No user code."
     },
     {
       "id": "aro-identity",

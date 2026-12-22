@@ -26,7 +26,7 @@ LANG_NAMES = {
     "fr": "French",
 }
 TRANSLATE_LANGS = ["ha", "yo", "ig", "pcm", "ff", "sw", "am", "wo", "zu", "xh"]
-AYA_LANGS = {"hau", "ibo", "yor", "swa", "amh", "wol", "xho", "zul", "eng", "fra", "arb"}
+AYA_LANGS = {"hau", "ibo", "yor", "swh", "amh", "wol", "xho", "zul", "eng", "fra", "arb"}
 
 _PROMPTS_TO = [
     "Translate into {tl}:\n\n{text}",

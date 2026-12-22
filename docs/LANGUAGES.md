@@ -82,6 +82,13 @@ A larger model (the user's own key, or a cloud account for ARO) has not been mea
 The run also showed that ARO 1.5 "thought" before each reading, which costs time it doesn't have. Readings and translations now switch
 that off, as chat answers already did.
 
+## The next model
+
+A new base model reads and writes Hausa, Yoruba, Igbo and Swahili far better than ARO 1.5 in a small test (for example Hausa into English 41
+instead of 17 out of 100). It doesn't know Fulfulde, can't use tools and ignores ARO's formats, so it needs a training run of ours. That run is
+built and waits for the owner's go. Results, data, price and rules: [TRAINING_NEXT_MODEL.md](TRAINING_NEXT_MODEL.md).
+**Until it has passed and is live, everything below still holds.**
+
 ## Languages ARO 1.5 can't read yet
 
 Swahili, Hausa, Yoruba, Igbo, Fulfulde and other African languages, and any language it copies back untranslated. With ARO's own small model:

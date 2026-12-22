@@ -1,0 +1,32 @@
+{
+  "_doc": "Base models ARO's text model can be trained from. `current` is the one in production; training/aro_training/foundations.py reads this file (ARO_FOUNDATION picks another one for a run). Facts were read from each model's page on the date in `checked`. docs/TRAINING_NEXT_MODEL.md explains the choice.",
+  "current": "qwen3-4b",
+  "foundations": {
+    "qwen3-4b": {
+      "base_model": "Qwen/Qwen3-4B",
+      "revision": null,
+      "license": "apache-2.0",
+      "attribution": "Qwen team, Alibaba Cloud",
+      "checked": "2026-11-22",
+      "trainer": "qlora",
+      "tool_call_parser": "hermes",
+      "reasoning_parser": "qwen3",
+      "serve_args": []
+    },
+    "afrique-4b": {
+      "base_model": "McGill-NLP/AfriqueQwen3.5-4B-50Langs-Instruct-v1",
+      "revision": "0ff0ff64853f73e7065d6f743585309ad87755d3",
+      "license": "cc-by-4.0",
+      "attribution": "AfriqueQwen3.5-4B-50Langs-Instruct-v1 by McGill NLP (CC-BY-4.0), built on Qwen3.5-4B by the Qwen team (Apache-2.0)",
+      "checked": "2026-12-22",
+      "trainer": "lora-bf16",
+      "tool_call_parser": "qwen3_coder",
+      "reasoning_parser": "qwen3",
+      "serve_args": ["--language-model-only"],
+      "learning_rate": 0.0001,
+      "lora_rank": 32,
+      "min_vram_gb": 24,
+      "notes": "Trained in bf16, not 4-bit: Unsloth's guide advises against 4-bit training for Qwen3.5. The checkpoint has no vision weights, so vLLM needs --language-model-only. The makers' paper says 324M of about 26B training tokens were translated with GPT-4.1."
+    }
+  }
+}
