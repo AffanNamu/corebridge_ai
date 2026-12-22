@@ -15,7 +15,10 @@ class StudioHint {
 
   /// The user's request, when they want something made.
   final String task;
-  const StudioHint({required this.studio, required this.label, this.task = ''});
+
+  /// A visual project to continue (ARO Vision).
+  final String? visual;
+  const StudioHint({required this.studio, required this.label, this.task = '', this.visual});
 
   /// Null when it isn't one this app knows, or that Studio isn't live here.
   static StudioHint? fromMap(Object? raw) {
@@ -23,7 +26,13 @@ class StudioHint {
     final id = raw['studio'], label = raw['label'];
     if (id is! String || label is! String || label.isEmpty) return null;
     if (!studios.any((s) => s.id == id && s.isLive && s.route != null)) return null;
-    return StudioHint(studio: id, label: label, task: raw['task'] is String ? raw['task'] as String : '');
+    final visual = raw['visual'];
+    return StudioHint(
+      studio: id,
+      label: label,
+      task: raw['task'] is String ? raw['task'] as String : '',
+      visual: id == 'vision' && visual is String && RegExp(r'^[0-9a-fA-F-]{36}$').hasMatch(visual) ? visual : null,
+    );
   }
 
   Studio get info => studios.firstWhere((s) => s.id == studio);
@@ -34,7 +43,7 @@ class StudioHint {
 Future<void> openStudioFromChat(BuildContext context, WidgetRef ref, StudioHint hint, {String? carried}) async {
   if (hint.studio != 'code') {
     ref.read(studioPrefillProvider.notifier).state = hint.task.isEmpty ? null : hint.task;
-    context.push(hint.info.route!);
+    context.push(hint.visual == null ? hint.info.route! : '${hint.info.route}?id=${hint.visual}');
     return;
   }
   final pick = await showRepoPicker(context, ref);

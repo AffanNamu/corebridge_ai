@@ -22,7 +22,7 @@ import {
 } from './analysis.ts';
 import { type CapabilityDeps, keyReaders, learnTextOnly, resolveVision, takesPictures, type VisionCapability } from './capability.ts';
 import { pictureProblem } from './errors.ts';
-import { base64Of, bytesOf, inspectPicture, type PictureInfo } from './image_info.ts';
+import { base64Of, bytesOf, inspectPicture, type PictureInfo, withoutCameraData } from './image_info.ts';
 import { type Box, boxInPicture, canDecode, cropPicture, decodePicture, encodePicture, enlargeBy, type Pixels, widen } from './pixels.ts';
 
 /** Pictures read per message; more than this are named but not read. */
@@ -87,7 +87,10 @@ export async function preparePictures(parts: { data: string }[]): Promise<Pictur
     const bytes = bytesOf(part.data);
     const info = inspectPicture(bytes);
     if (typeof info === 'string') return info;
-    out.push({ info, data: part.data.replace(/^data:[^;,]{1,100};base64,/, '').replace(/\s+/g, ''), hash: await sha256(bytes!) });
+    // Where and when a photo was taken is nobody's business: not the model's, not the storage's.
+    const clean = withoutCameraData(bytes!);
+    const data = clean === bytes ? part.data.replace(/^data:[^;,]{1,100};base64,/, '').replace(/\s+/g, '') : base64Of(clean);
+    out.push({ info: { ...info, bytes: clean.length }, data, hash: await sha256(clean) });
   }
   return out;
 }

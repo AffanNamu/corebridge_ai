@@ -23,6 +23,7 @@ import '../screens/model3d_viewer_screen.dart';
 import '../screens/shorts_screen.dart';
 import '../screens/studios_screen.dart';
 import '../screens/video_studio_screen.dart';
+import '../screens/vision_screen.dart';
 import '../../data/local/local_cache.dart';
 import '../screens/history_screen.dart';
 import '../screens/knowledge_base_screen.dart';
@@ -126,6 +127,13 @@ final routerProvider = Provider<GoRouter>((ref) {
           GoRoute(path: '/music-studio', builder: (context, state) => const MusicStudioScreen()),
           GoRoute(path: '/research-studio', builder: (context, state) => const ResearchStudioScreen()),
           GoRoute(path: '/3d-studio', builder: (context, state) => const ThreeDStudioScreen()),
+          GoRoute(
+            path: '/vision',
+            builder: (context, state) => VisionScreen(
+              projectId: state.uri.queryParameters['id'],
+              start: VisionStart.values.asNameMap()[state.uri.queryParameters['start']] ?? VisionStart.none,
+            ),
+          ),
           GoRoute(path: '/image-studio', builder: (context, state) => const ImageStudioScreen()),
           GoRoute(
             path: '/model-viewer',

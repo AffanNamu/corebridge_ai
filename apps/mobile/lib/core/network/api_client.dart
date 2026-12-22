@@ -66,6 +66,8 @@ class AiRouterClient {
         if (discussion != null) 'discussion': discussion,
         // This app shows the button to the right Studio (older ones don't, so ARO doesn't mention one there).
         'studioHints': true,
+        // And the one that continues a visual project (docs/VISUAL_INTELLIGENCE.md).
+        'visualProjects': true,
       }));
       request.add(bodyBytes);
 

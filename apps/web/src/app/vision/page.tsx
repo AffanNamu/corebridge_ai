@@ -31,7 +31,7 @@ export default function VisionPage() {
     addEventListener('popstate', read);
     return () => removeEventListener('popstate', read);
   }, []);
-  const load = useCallback((all: boolean) => visual<{ projects: VisualCard[] }>('list', { archived: all }).then((r) => { setProjects(r.projects); setError(''); }).catch((e) => setError((e as Error).message)), []);
+  const load = useCallback((all: boolean) => visual<{ projects: VisualCard[] }>('list', { archived: all }).then((r) => { setProjects(r.projects); setError(''); }).catch((e) => setError(/\(404\)|not found/i.test((e as Error).message) ? 'ARO Vision is not switched on yet. Try again later.' : (e as Error).message)), []);
   useEffect(() => { if (!session) void load(archived); }, [session, archived, load]);
 
   const open = (id: string | null, start: StartWith = null) => { setSession({ id, start, key: Date.now() }); if (id) history.pushState(null, '', `?id=${id}`); };

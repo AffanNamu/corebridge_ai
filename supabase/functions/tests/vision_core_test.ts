@@ -6,8 +6,8 @@ import { type ChatMessage, ProviderError } from '../_shared/llm/types.ts';
 import { parseAnalysis, reportText } from '../_shared/vision/analysis.ts';
 import { forgetLearned, keyReaders, LEARNED_MS, learnTextOnly, resolveVision, takesPictures } from '../_shared/vision/capability.ts';
 import { pictureProblem } from '../_shared/vision/errors.ts';
-import { askedPictures, withoutPictures, withPictures } from '../_shared/vision/gateway.ts';
-import { inspectPicture } from '../_shared/vision/image_info.ts';
+import { askedPictures, preparePictures, withoutPictures, withPictures } from '../_shared/vision/gateway.ts';
+import { base64Of, bytesOf, inspectPicture, withoutCameraData } from '../_shared/vision/image_info.ts';
 import { boxInPicture, cropPicture, decodePicture, encodePicture, enlargeBy, type Pixels, turn, widen } from '../_shared/vision/pixels.ts';
 import { picture } from './vision_pictures.ts';
 
@@ -19,6 +19,27 @@ const red = (p: Pixels, x: number, y: number) => {
   const i = (Math.floor(y * p.height) * p.width + Math.floor(x * p.width)) * 4;
   return p.data[i]! > 150 && p.data[i + 1]! < 100;
 };
+
+Deno.test('where and when a photo was taken never leaves with it; which way up it is stays', async () => {
+  const jpeg = encodePicture(picture(400, 200));
+  // Orientation 6 and a second block with a place in it, as phones write them.
+  const exif = [0x45, 0x78, 0x69, 0x66, 0, 0, 0x4d, 0x4d, 0, 42, 0, 0, 0, 8, 0, 1, 1, 0x12, 0, 3, 0, 0, 0, 1, 0, 6, 0, 0, 0, 0, 0, 0, ...new TextEncoder().encode('GPS 9.05785N 7.49508E 2026:12:22')];
+  const xmp = [...new TextEncoder().encode('http://ns.adobe.com/xap/1.0/ GPSLatitude 9.05785')];
+  const block = (b: number[]) => [0xff, 0xe1, (b.length + 2) >> 8, (b.length + 2) & 255, ...b];
+  const photo = new Uint8Array([...jpeg.slice(0, 2), ...block(exif), ...block(xmp), ...jpeg.slice(2)]);
+  const [sent] = await preparePictures([{ data: base64Of(photo) }]) as { data: string; info: { orientation: number; width: number } }[];
+  const bytes = bytesOf(sent!.data)!;
+  const text = new TextDecoder('latin1').decode(bytes);
+  assertFalse(text.includes('9.05785') || text.includes('GPS'));
+  const info = inspectPicture(bytes);
+  assert(typeof info !== 'string');
+  assertEquals([info.orientation, sent!.info.orientation, info.width], [6, 6, 400]);
+  assertEquals(decodePicture(bytes, info).height, 400);
+  // Nothing to take out: the very same bytes, and broken files are left for the checks after.
+  assertEquals(withoutCameraData(jpeg).length <= jpeg.length, true);
+  assertEquals(withoutCameraData(new Uint8Array([0xff, 0xd8, 0xff, 0xe1, 0xff, 0xff, 1])).length, 7);
+  assertEquals(withoutCameraData(new Uint8Array([1, 2, 3])).length, 3);
+});
 
 Deno.test('a picture is checked by its bytes, not its name', () => {
   const info = inspectPicture(encodePicture(picture()));

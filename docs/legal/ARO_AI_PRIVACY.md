@@ -25,10 +25,11 @@
 > | Felo passes requests to other hosts and makes no training or sharing promises | Felo's API terms and its `X-Felo-Channel` documentation (openapi.felo.ai) |
 > | Your own API keys: encrypted, hint only, deleted on remove or account deletion | `_shared/provider_keys.ts`, `aro_provider_keys`, `aro_account_tables()` |
 > | Pictures: read for a model that can't see; reports 30 days after last use, counts 180 days, pictures not stored | `_shared/vision/gateway.ts`, `aro_vision_analyses`, `aro_vision_events`, `docs/VISION_GATEWAY.md` |
+> | ARO Vision projects: photos, marks, readings and steps kept until deleted; place and time taken out of photos; live camera sends single pictures only | `aro-visual`, `aro_visual_*` tables, `withoutCameraData`, `widgets/visual/live_camera.dart`, `components/visual/LiveCamera.tsx`, `docs/VISUAL_INTELLIGENCE.md` |
 > | No ads, no analytics or tracking SDKs | `apps/mobile/pubspec.yaml`, `apps/web/package.json` |
 
 <!-- published:start -->
-Version: 2026-12-21
+Version: 2026-12-22
 
 This policy explains what personal data ARO AI collects, why, who we share it with, how long we keep it, and the choices
 and rights you have. ARO AI (the app, the website and the ARO models) is provided by **Nassara CoreTech Ventures** (ARO
@@ -49,6 +50,7 @@ yourself, at any time, in Settings.
 | Claude, ChatGPT, Gemini or Qwen | That company | ARO and that company |
 | A provider you connect with your own API key | That provider | ARO and that provider, under your own agreement with it |
 | A picture, with a model that can't see pictures | Another model on your own key for that provider if it has one that can see, otherwise ARO Vision (a model that RunPod runs for us). It gets the picture and your message with it, and your model gets its written description | The company that runs the model that looks at it, and ARO |
+| A photo or live camera picture in ARO Vision | ARO Vision (a model that RunPod runs for us) looks at it; ARO's own models write the answer | ARO and RunPod |
 | Web search | A search provider: only the search words | ARO and that search provider |
 
 ## 1. What we collect
@@ -70,6 +72,13 @@ table above) and we keep its written description, which can include words shown 
 needs no second look. The gateway that does this does not store the picture itself, and only your account can use the
 description.
 
+**ARO Vision projects.** When you work on a real thing with ARO Vision, we keep your photos, the marks on them, the
+readings, steps and findings, and your messages about them, so that you can go on another day. We take the place, the time
+and the camera details out of JPEG photos before they are stored or looked at. The live camera has no sound and records
+nothing: one still picture is sent when you ask something, or when the picture clearly changes if you switch that on. You
+can see, correct, download and delete all of it in the project. Please don't photograph people, patient names, passwords or
+confidential papers, and ask first at work.
+
 **Memory, if you turn it on.** Facts ARO remembers about you across chats. Memory is off unless you turn it on; you can
 see and delete everything it holds in Settings → Memory.
 
@@ -82,7 +91,7 @@ use this for your limits and credits, to see costs and to fix problems. We do no
 are not offered in some places (see the ARO 3D terms), and we keep it with your agreement to terms.
 
 We do **not** use advertising or analytics trackers, and we do not ask for your location, contacts, microphone or camera
-except when you choose to share a photo or file.
+except when you choose to speak a message, share a photo or file, or turn on the live camera.
 
 ## 2. Why we use it
 
@@ -175,6 +184,8 @@ China (for example DeepSeek), and process your requests there under their own po
 * **Usage records:** while your account exists. Totals without your identity (for example daily costs) are kept longer.
 * **Short-lived copies:** answers to one-off short questions may be kept for up to 6 hours to answer the same question
   faster; they are stored under a one-way code of the question, not under your name.
+* **ARO Vision projects:** until you delete the photo, the entry or the project, or your account. Descriptions of a
+  project's photos go with it.
 * **Descriptions of your pictures:** 30 days after they were last used, or until you delete your account. Counts of how
   pictures were handled (never what they show) are kept for 180 days.
 * **Training:** if you allowed training and then turn it off or delete your account, your chats are not used in any new

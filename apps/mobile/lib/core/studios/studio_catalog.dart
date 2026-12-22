@@ -59,8 +59,26 @@ class Studio {
       };
 }
 
-/// The seven Studios from the master plan, in the mockups' order.
+/// ARO Vision, then the seven Studios from the master plan in the mockups' order.
 const studios = <Studio>[
+  Studio(
+    id: 'vision',
+    name: 'ARO Vision',
+    shortName: 'Vision',
+    tagline: 'Get help with real things, by photo or live camera.',
+    icon: Icons.center_focus_strong_rounded,
+    tone: 1,
+    status: StudioStatus.preview,
+    capabilities: [
+      'Show a circuit, a machine or an instrument: ARO points at the parts on your photo',
+      'One safe test at a time; your readings are compared with the specification',
+      'Remembers photos, readings and steps, so you can go on another day',
+      'Reports as PDF, Word or text',
+    ],
+    engineNote: 'ARO never measures from a photo: readings come from you or from the display of your meter. For mains voltage '
+        'and other dangers it sends you to a qualified person.',
+    route: '/vision',
+  ),
   Studio(
     id: 'video',
     name: 'Video Studio',

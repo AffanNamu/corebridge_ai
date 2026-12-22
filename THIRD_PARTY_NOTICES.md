@@ -139,6 +139,10 @@ Serif and Sans Mono as fallbacks for letters the others lack) are under the SIL 
 inside each package. The image also installs Debian's ffmpeg (LGPL/GPL, run as a separate program), Noto fonts (OFL), Node.js (MIT),
 Playwright's Chromium headless shell (Apache-2.0 / BSD) and HyperFrames (Apache-2.0).
 
+**Noto Sans** (https://github.com/notofonts), © The Noto Project Authors, SIL Open Font License 1.1 (https://openfontlicense.org). ARO
+Vision's PDF reports embed regular and bold, cut down to Latin, Greek, Cyrillic and common signs
+(`supabase/functions/_shared/visual/report_font.ts`).
+
 ## ARO Video sound, captions and frame check (docs/VIDEO_PIPELINE.md, "Sound, captions and the frame check")
 
 **explainer-video** (https://github.com/kaomei/explainer-video), MIT, Copyright (c) 2026 Crazy Mei (@CrazyKaomei /

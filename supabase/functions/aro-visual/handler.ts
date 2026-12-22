@@ -286,20 +286,15 @@ async function turn(body: any, deps: TurnDeps): Promise<Response> {
     const needed = await serviceTermsNeeded(db, uid);
     if (needed) return jsonResponse(needed, 403);
   }
-  let project: VisualProjectFull;
-  if (isId(body.id)) project = await loadVisual(db, uid, body.id);
-  else {
-    const made = await call<{ visual: VisualProject }>(db, 'aro_visual_save', { p_user: uid, p_id: null, p: isId(body.project_id) ? { project_id: body.project_id } : {} });
-    project = await loadVisual(db, uid, made.visual.id);
-  }
+  const existing = isId(body.id) ? await loadVisual(db, uid, body.id) : null;
 
   // "Let's continue" is answered from the memory: exact, at once, and free.
-  if (!prepared.length && !focus && !compare.length && project.records.length && asksToContinue(message)) {
-    const say = resumeText(project);
-    await call(db, 'aro_visual_apply', { p_user: uid, p_id: project.id, p: { turn_id: turnId, user: { text: message }, aro: { text: say, data: { from: 'memory' } } } });
-    const visual = await forApp(db, storage, uid, await settle(db, uid, project.id));
+  if (existing && !prepared.length && !focus && !compare.length && existing.records.length && asksToContinue(message)) {
+    const say = resumeText(existing);
+    await call(db, 'aro_visual_apply', { p_user: uid, p_id: existing.id, p: { turn_id: turnId, user: { text: message }, aro: { text: say, data: { from: 'memory' } } } });
+    const visual = await forApp(db, storage, uid, await settle(db, uid, existing.id));
     return stream((send) => {
-      send({ type: 'project', id: project.id, name: visual.name });
+      send({ type: 'project', id: existing.id, name: visual.name });
       send({ type: 'say', text: say });
       send({ type: 'result', visual, notes: [], cautions: visual.cautions, suggest_solved: false, from: 'memory' });
       return Promise.resolve();
@@ -313,6 +308,11 @@ async function turn(body: any, deps: TurnDeps): Promise<Response> {
     if (err instanceof GateError) return errorResponse(err.message, 429);
     throw err;
   }
+
+  // Made only now, so that a refused first message leaves no empty project behind.
+  let project: VisualProjectFull = existing ?? await call<{ visual: VisualProject }>(db, 'aro_visual_save', {
+    p_user: uid, p_id: null, p: isId(body.project_id) ? { project_id: body.project_id } : {},
+  }).then((made) => loadVisual(db, uid, made.visual.id));
 
   return stream(async (send) => {
     const traceId = crypto.randomUUID();

@@ -18,6 +18,7 @@ import 'package:corebridge_mobile/core/network/jobs_client.dart';
 import 'package:corebridge_mobile/core/network/knowledge_client.dart';
 import 'package:corebridge_mobile/core/network/studio_client.dart';
 import 'package:corebridge_mobile/core/network/tool_servers_client.dart';
+import 'package:corebridge_mobile/core/network/visual_client.dart';
 import 'package:corebridge_mobile/core/network/voice_client.dart';
 import 'package:corebridge_mobile/core/theme/app_theme.dart';
 import 'package:corebridge_mobile/core/theme/theme_controller.dart';
@@ -61,6 +62,7 @@ import 'package:corebridge_mobile/presentation/screens/studios_screen.dart';
 import 'package:corebridge_mobile/presentation/screens/three_d_studio_screen.dart';
 import 'package:corebridge_mobile/presentation/screens/usage_stats_screen.dart';
 import 'package:corebridge_mobile/presentation/screens/video_studio_screen.dart';
+import 'package:corebridge_mobile/presentation/screens/vision_screen.dart';
 import 'package:corebridge_mobile/presentation/screens/workspace_screen.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
@@ -115,6 +117,7 @@ class _Studio with _Offline implements StudioClient {}
 class _Jobs with _Offline implements JobsClient {}
 class _Voice with _Offline implements VoiceClient {}
 class _Assets with _Offline implements AssetsClient {}
+class _Visual with _Offline implements VisualClient {}
 class _Connect with _Offline implements ConnectClient {}
 class _Tools with _Offline implements ToolServersClient {}
 class _GitHub with _Offline implements GitHubApi {}
@@ -145,6 +148,7 @@ final _overrides = [
   voiceClientProvider.overrideWithValue(_Voice()),
   voiceEnabledProvider.overrideWith((ref) async => false),
   assetsClientProvider.overrideWithValue(_Assets()),
+  visualClientProvider.overrideWithValue(_Visual()),
   connectClientProvider.overrideWithValue(_Connect()),
   toolServersClientProvider.overrideWithValue(_Tools()),
   gitHubApiProvider.overrideWithValue(_GitHub()),
@@ -181,6 +185,8 @@ final _screens = <String, Widget Function()>{
   'research-studio': () => const ResearchStudioScreen(),
   '3d-studio': () => const ThreeDStudioScreen(),
   'image-studio': () => const ImageStudioScreen(),
+  'vision': () => const VisionScreen(),
+  'vision-new': () => const VisualWorkspaceScreen(),
   'projects': () => const ProjectsScreen(),
   'artifacts': () => const ArtifactsScreen(),
   'files': () => const FilesScreen(),
@@ -201,7 +207,7 @@ final _only = Platform.environment['ARO_TOUR_ONLY'];
 
 /// Screens opened from the menu: on a phone each needs its own menu button (there is nothing to go back to).
 const _menuDestinations = {
-  'chat', 'code', 'studios', 'library', 'video-studio', 'music-studio', 'research-studio', '3d-studio', 'image-studio',
+  'chat', 'code', 'studios', 'library', 'video-studio', 'music-studio', 'research-studio', '3d-studio', 'image-studio', 'vision',
   'projects', 'artifacts', 'files', 'knowledge-base', 'prompt-library', 'history', 'aro-github', 'connected-tools',
 };
 

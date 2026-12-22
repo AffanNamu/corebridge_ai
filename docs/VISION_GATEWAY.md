@@ -196,6 +196,8 @@ That is why small pictures are enlarged first. The enlarged copy of the 300 x 17
 
 - Positions in long thin pictures stay less exact: they can't be enlarged to 700 pixels on the short side.
 
+- Where and when a photo was taken is removed from JPEG files before any model or storage gets them. PNG, WebP and GIF
+  files are sent as they are.
 - Image, 3D and Video Studio have their own picture handling and don't use the gateway.
 - Only JPEG and PNG up to 6 megapixels can be turned upright or enlarged. Other pictures are read as they are. The apps
   shrink pictures to 1568 pixels, which fits.

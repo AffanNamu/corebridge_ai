@@ -77,7 +77,8 @@ function jpegInfo(b: Uint8Array): { width: number; height: number; orientation: 
     if (marker === 0xda || marker === 0xd9) break;
     const size = (b[at + 2] << 8) | b[at + 3];
     if (size < 2) break;
-    if (marker === 0xe1) orientation = exifOrientation(b, at + 4, Math.min(b.length, at + 2 + size));
+    // Phones often write a second such block (XMP) after the EXIF one: it says nothing about the turn.
+    if (marker === 0xe1 && orientation === 1) orientation = exifOrientation(b, at + 4, Math.min(b.length, at + 2 + size));
     // SOF0 to SOF15 (not DHT, JPG, DAC): the frame's size.
     if (marker >= 0xc0 && marker <= 0xcf && marker !== 0xc4 && marker !== 0xc8 && marker !== 0xcc) {
       return { height: (b[at + 5] << 8) | b[at + 6], width: (b[at + 7] << 8) | b[at + 8], orientation };
@@ -85,6 +86,37 @@ function jpegInfo(b: Uint8Array): { width: number; height: number; orientation: 
     at += 2 + size;
   }
   return { width: 0, height: 0, orientation };
+}
+
+/**
+ * A JPEG without what the camera wrote about the place, the time and the phone (EXIF, XMP, IPTC). Which way up it is
+ * stays, in the smallest EXIF block there is. Other bytes are returned as they are. The app does the same before
+ * sending (apps/mobile/lib/core/utils/photo_privacy.dart).
+ */
+export function withoutCameraData(b: Uint8Array): Uint8Array {
+  if (b.length < 4 || b[0] !== 0xff || b[1] !== 0xd8) return b;
+  const keep: Uint8Array[] = [];
+  let at = 2, orientation = 1, removed = false;
+  while (at + 4 <= b.length && b[at] === 0xff) {
+    const marker = b[at + 1];
+    if (marker === 0xda) break; // the picture itself
+    const next = at + 2 + ((b[at + 2] << 8) | b[at + 3]);
+    if (next <= at + 3 || next > b.length) return b;
+    if (marker === 0xe1 || marker === 0xed) {
+      if (marker === 0xe1 && orientation === 1) orientation = exifOrientation(b, at + 4, next);
+      removed = true;
+    } else keep.push(b.subarray(at, next));
+    at = next;
+  }
+  if (!removed) return b;
+  const turn = orientation === 1 ? new Uint8Array() : new Uint8Array([
+    0xff, 0xe1, 0, 34, 0x45, 0x78, 0x69, 0x66, 0, 0, 0x4d, 0x4d, 0, 42, 0, 0, 0, 8, 0, 1, 0x01, 0x12, 0, 3, 0, 0, 0, 1, 0, orientation, 0, 0, 0, 0, 0, 0,
+  ]);
+  const parts = [b.subarray(0, 2), turn, ...keep, b.subarray(at)];
+  const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
+  let to = 0;
+  for (const p of parts) { out.set(p, to); to += p.length; }
+  return out;
 }
 
 function sizeOf(b: Uint8Array, type: PictureType): { width: number; height: number; orientation: number } {

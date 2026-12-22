@@ -1,0 +1,129 @@
+# ARO Vision: working on real things, and remembering the work
+
+Show ARO a circuit board, a machine or an instrument. It points at the parts on the photo, gives one safe test at a time,
+compares your readings with the specification, and goes on another day where the work stopped.
+
+**ARO remembers the work, not only the conversation.**
+
+## 1. What was there before (audit)
+
+| Needed | Already in ARO | What was done |
+|---|---|---|
+| Reading pictures with any model | ARO Vision Gateway (`_shared/vision/`): checks, structured report, zoom, saved reports | Reused for every photo. No second vision path |
+| Skills | Registry (`_shared/registry/`) | 15 visual skills added there. No second registry |
+| Files | Library assets and private storage (`aro_asset_save`) | Photos and reports are Library assets |
+| Projects | `aro_projects` | A visual project always belongs to one |
+| Memory | `aro_memory` (facts about the person, opt-in), Discuss, conversation summaries | Left alone. The work's memory is separate because it needs units, sources and status, which facts about a person don't |
+| Model choice, limits, usage, costs, safety | `ai-router` pipeline, `_shared/llm`, entitlements | Reused; usage is counted on the same plan |
+| Word and PDF | `_shared/office/`, `export-artifact` | Word writer reused. The PDF writer gained pictures and an embedded font |
+| Studios, chat buttons | Studio catalogue, `studio_hint.ts` | ARO Vision added as a Studio; the chat can offer "Continue: NAME" |
+
+## 2. Map of the parts
+
+```
+App  screens/vision_screen.dart, widgets/visual/{live_camera,annotated_photo,visual_memory}.dart, network/visual_client.dart
+Web  app/vision/page.tsx, components/visual/*, lib/visual.ts
+          │  one request per message, answered in pieces (server-sent events)
+          ▼
+aro-visual/handler.ts ── looks ──► _shared/vision/ (gateway) ──► the model that can see
+          │ _shared/visual/
+          │   marks.ts    parts of a photo, positions, photo quality
+          │   skills.ts   which of the 15 skills this message needs
+          │   safety.ts   dangers, cautions, steps that are never given
+          │   turn.ts     the prompt, reading the reply, checking every claim in it
+          │   measure.ts  numbers, units, tolerances, in range or not
+          │   records.ts  memory: state, summary, "let's continue"
+          │   report.ts   PDF, Word, text
+          ▼
+Postgres (functions only the server may call): aro_visual_projects, _images, _annotations, _records, _turns
+ai-router ── recall.ts ──► finds the visual project a normal chat message is about
+```
+
+## 3. How it works
+
+**One message.** The photo is checked, stripped of place and time, read by the gateway and stored. The model that answers
+gets the project's *state* (not the whole conversation): equipment, specifications, readings, causes, last test, next step,
+and the numbered parts of the newest photo. It answers in short lines. Code, not the model, then decides what is kept.
+
+**Guesses never become facts.**
+- Every entry says where it comes from: *you said*, *read from a meter in a photo*, *from a document*, *seen in a photo*,
+  *ARO's idea*. The database refuses a confirmed finding or a reading that rests only on ARO's idea.
+- A reading is kept only when its number is in the user's words or on an instrument's display in the photo. In the second
+  case the user is asked to check it.
+- A finding needs evidence that exists (`[M2]`, `[T1]`). Otherwise it is saved as not confirmed.
+- "In range", "too low" and "too high" are computed, never asked from a model. A typical value is labelled as typical.
+- When a new reading differs from an old one, both are kept.
+
+**Positions.** Marks are stored in thousandths of the upright photo, so they stay right when the picture is resized, zoomed or
+turned. For a closer look only that part is sent, and the marks are moved back to the whole photo.
+
+**Safety.** Mains, high voltage, microwave and picture-tube equipment, gas, big batteries, hot, moving and chemical dangers are
+recognised in the message, the photo's report and the equipment. The project then keeps a caution, steps that need live
+mains contact are removed whatever the model says, and the user is sent to a qualified person. Medical devices get a
+"not for patients until checked" note. ARO gives no diagnosis.
+
+**Continue.** "Let's continue" is answered from the records without a model call: the problem, the last readings, the likely
+cause, what was done last and what is next.
+
+**Live camera.** The picture stays on the device. One still picture is sent when the user asks something. If they switch on
+"look again when the picture changes", the device compares a 32 x 24 brightness copy twice a second and sends one picture
+after a clear change that has settled, at most every 12 seconds and 10 times. No sound, no recording. "Camera on" is always
+shown. Pause turns the camera itself off, and so does leaving the app, the page or the tab.
+
+**The user's control.** View, correct and delete photos, marks, readings and every other entry; mark as solved; archive; download
+everything as JSON; delete the project with its photos.
+
+## 4. Status of every part
+
+*Tested here* means automated tests with real database migrations and the real server code, but a scripted model. The live
+model, a real phone and real users are a different test.
+
+| Part | Status |
+|---|---|
+| Photos: upload, camera, up to 4 a message | Implemented, tested here |
+| Marks on photos: boxes, points, highlights, labels, numbers, confidence | Implemented, tested here. How exact the live model is on real boards: not measured |
+| Arrows | Partially implemented: kept as arrows, but shown as a round mark on the part |
+| Pointing at a part, naming it, looking closer | Implemented, tested here |
+| Comparing two photos, side by side | Implemented, tested here. Laying one photo over the other: planned |
+| Live camera, website | Implemented, tested in Chromium with a simulated camera |
+| Live camera, app (zoom, light, focus, switch, pause) | Implemented, not fully verified: tested with a stand-in camera, not yet on a real phone |
+| Look again on a change | Implemented, not fully verified: website tested with a video, app logic tested, not yet on a real phone |
+| Troubleshooting steps, specifications, readings, verdicts | Implemented, tested here |
+| Safety rules | Implemented, tested here with fixed examples. They reduce risk; they can't replace a qualified person |
+| Continue where the work stopped, in ARO Vision and from the normal chat | Implemented, tested here |
+| Correct, delete, archive, export; one user can't see another's work | Implemented, tested here |
+| Reports as PDF, Word and text, with marked photos | Implemented; PDF and Word were opened and looked at. The text report can be edited in the Library; the Word file in Word |
+| Reading an instrument's display | Implemented, not fully verified with real photos |
+| Using a datasheet or service manual | Partially implemented: the user gives the value and ARO keeps it as their word. ARO doesn't search the manual itself: planned |
+| 15 skills | Implemented as preview skills in the registry |
+| Voice | The normal dictation button. Talking while the camera is on: planned |
+| Measuring voltage, current, temperature or size from a photo | Not supported, on purpose |
+| Diagnosis of people | Not supported, on purpose |
+
+## 5. Costs
+
+- A photo is made smaller on the device (1568 pixels at most; live pictures 1280 x 720 in the app).
+- The same photo and question is not looked at twice. "Continue", corrections, marks, lists and reports use no model.
+- ARO 1.5 answers simple turns. A stronger model is used only for photos, dangers and longer troubleshooting.
+- Reading one picture cost about $0.001 to $0.002 in the live gateway test (`docs/VISION_GATEWAY.md`).
+
+## 6. Deploying
+
+1. Apply `supabase/migrations/20270119000000_aro_visual_projects.sql` (only adds tables and functions).
+2. Deploy `aro-visual` and `ai-router`, and the other functions that bundle the changed gateway or registry: `aro-agent`,
+   `aro-studio`, `aro-jobs`, `aro-github`.
+3. Nothing to set: no new secret, no new GPU.
+4. Check: a signed-out call to `aro-visual` answers 401; then one photo and one "let's continue" with a test account.
+
+Until then the app and website say that ARO Vision is not switched on yet. To take it back: remove the function; the tables
+can stay.
+
+## 7. Limits
+
+- Small, long and thin or blurry photos give less exact marks. ARO asks for a better photo when it notices.
+- Place and time are removed from JPEG photos only. The website redraws every picture, which removes them from all.
+- The words that recognise dangers are mostly English. The answering model is also told the rules in every language.
+- The report font covers Latin, Greek and Cyrillic letters. For Arabic, Adlam and others the
+  user is told that the PDF lacks letters and to use the Word file.
+
+Tests: `supabase/functions/tests/visual_test.ts`, `vision_core_test.ts`, `apps/mobile/test/vision_test.dart`.

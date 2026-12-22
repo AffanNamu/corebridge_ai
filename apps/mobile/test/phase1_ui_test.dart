@@ -44,10 +44,10 @@ void main() {
   });
 
   group('studios', () {
-    test('seven Studios; only the ones that work today say so', () {
-      expect(studios.map((s) => s.id).toSet().length, 7);
+    test('ARO Vision and seven Studios; only the ones that work today say so', () {
+      expect(studios.map((s) => s.id).toSet().length, 8);
       final live = studios.where((s) => s.isLive).map((s) => s.id).toSet();
-      expect(live, {'code', 'research', 'video', 'music', '3d', 'image'});
+      expect(live, {'vision', 'code', 'research', 'video', 'music', '3d', 'image'});
       expect(studioById('video')!.status, StudioStatus.preview);
       expect(studioById('code')!.route, '/code');
       expect(studioById('nope'), isNull);
@@ -61,9 +61,9 @@ void main() {
         expect(find.text(s.name), findsOneWidget);
       }
       expect(find.text('Available'), findsWidgets);
-      expect(find.text('Coming soon'), findsWidgets);
       await tester.tap(find.text('Video Studio'));
       expect(opened?.id, 'video');
+      await tester.scrollUntilVisible(find.text('Coming soon'), 200, scrollable: find.byType(Scrollable).first);
     });
 
     testWidgets('a Studio that is not built yet says so and has no Open button', (tester) async {

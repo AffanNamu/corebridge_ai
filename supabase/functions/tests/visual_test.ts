@@ -551,6 +551,16 @@ Deno.test({ name: 'deleting an account deletes its visual projects', ...opts, fn
   assertEquals(rows.length, 5);
 } });
 
+Deno.test({ name: 'a first message over the limit is refused in plain words and leaves no empty project', ...opts, fn: async () => {
+  const me = person(await database(), 'hurry');
+  const kept = await me.turn({ message: 'My sensor board is dead' });
+  assertEquals(kept.status, 200);
+  let refused = 0, answered = 1;
+  for (let i = 0; i < 9; i++) (await me.turn({ message: `Another board, number ${i}` })).status === 429 ? refused++ : answered++;
+  assert(refused > 0, 'the plan has a limit per minute');
+  assertEquals((await me.ask({ action: 'list' })).projects.length, answered);
+} });
+
 Deno.test({ name: 'bad requests are answered in plain words', ...opts, fn: async () => {
   const me = person(await database(), 'bad');
   assertEquals((await me.turn({})).status, 400);

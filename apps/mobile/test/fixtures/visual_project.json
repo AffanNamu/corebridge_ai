@@ -1,0 +1,354 @@
+{
+ "id": "d84209df-bdc0-484a-b216-6d031d556122",
+ "name": "Sensor board",
+ "cover": "b4c6851c-d3ad-458a-8977-8522474be1a5",
+ "state": {
+  "next": "Unplug the board and measure the resistance across capacitor C3",
+  "task": "The sensor board does not power on.",
+  "cause": "C3 has failed and pulls the supply down",
+  "next_ref": "T2",
+  "cause_ref": "H1",
+  "last_done": "Set the meter to DC volts, black probe on GND, red probe on TP1, and read the regulator output (failed: measured 1.2 V, too low)",
+  "waiting_for": "The reading at capacitor C3 in Ω"
+ },
+ "turns": [
+  {
+   "data": {},
+   "role": "user",
+   "text": "My sensor board does not power on. What do you see?",
+   "image_ids": [
+    "4387f7f7-a20b-43d8-bff6-269f69b7db5b"
+   ],
+   "created_at": "2026-12-22T09:37:54.614+00:00"
+  },
+  {
+   "data": {
+    "refs": [
+     "O1",
+     "H1",
+     "H2",
+     "A1"
+    ],
+    "notes": [],
+    "skills": [
+     "electronics-troubleshooting",
+     "power-rail-analysis",
+     "circuit-board-inspection"
+    ]
+   },
+   "role": "aro",
+   "text": "This is a small sensor board. The big capacitor next to the regulator (C3) looks burnt on top, so I would start there. That is a clue, not proof yet.\n\nBefore we measure anything: what feeds this board, and what voltage should the regulator give?",
+   "image_ids": [],
+   "created_at": "2026-12-22T09:37:54.614+00:00"
+  },
+  {
+   "data": {},
+   "role": "user",
+   "text": "It uses a 9 V adapter. The regulator should give 5 V ±5%.",
+   "image_ids": [],
+   "created_at": "2026-12-22T09:37:54.924+00:00"
+  },
+  {
+   "data": {
+    "refs": [
+     "S1",
+     "S2",
+     "T1"
+    ],
+    "notes": [],
+    "skills": [
+     "power-rail-analysis",
+     "visual-component-recognition"
+    ]
+   },
+   "role": "aro",
+   "text": "Good, that is low voltage, so we can test it safely. Measure the regulator output first. It tells us if the supply is being pulled down.",
+   "image_ids": [],
+   "created_at": "2026-12-22T09:37:54.924+00:00"
+  },
+  {
+   "data": {},
+   "role": "user",
+   "text": "1.2 V",
+   "image_ids": [],
+   "created_at": "2026-12-22T09:37:55.206+00:00"
+  },
+  {
+   "data": {
+    "refs": [
+     "M1",
+     "T2"
+    ],
+    "notes": [],
+    "skills": [
+     "power-rail-analysis"
+    ]
+   },
+   "role": "aro",
+   "text": "That is far too low for a 5 V rail. Something is pulling it down, and the burnt capacitor is the first suspect. Take the power off for the next test.",
+   "image_ids": [],
+   "created_at": "2026-12-22T09:37:55.206+00:00"
+  }
+ ],
+ "hazard": "low",
+ "images": [
+  {
+   "n": 1,
+   "id": "4387f7f7-a20b-43d8-bff6-269f69b7db5b",
+   "taken": "camera",
+   "width": 1280,
+   "height": 960,
+   "caption": "A green sensor board with a USB connector, a voltage regulator, a large capacitor with a brown, burnt top, and a microcontroller.",
+   "asset_id": "b4c6851c-d3ad-458a-8977-8522474be1a5",
+   "created_at": "2026-12-22T09:37:54.114+00:00",
+   "report": {
+    "kind": "photo of a circuit board",
+    "summary": "A green sensor board with a USB connector, a voltage regulator, a large capacitor with a brown, burnt top, and a microcontroller.",
+    "text": [
+     "AMS1117",
+     "MCU-32",
+     "SENSOR BOARD v1.2"
+    ],
+    "unsure": [
+     "the value printed on capacitor C3"
+    ]
+   }
+  }
+ ],
+ "photos": 1,
+ "status": "active",
+ "problem": "The sensor board does not power on.",
+ "records": [
+  {
+   "id": "4271430a-b2ce-4ae0-9bc9-6aad548fa48e",
+   "ref": "H1",
+   "body": {
+    "reason": "the rail is far too low, which fits a shorted capacitor"
+   },
+   "kind": "hypothesis",
+   "text": "C3 has failed and pulls the supply down",
+   "basis": "model",
+   "status": "likely",
+   "evidence": [
+    "M1"
+   ],
+   "image_id": null,
+   "replaces": null,
+   "created_at": "2026-12-22T09:37:54.614+00:00",
+   "updated_at": "2026-12-22T09:37:55.206+00:00"
+  },
+  {
+   "id": "cb536e53-a3fc-496b-9c62-15289184997b",
+   "ref": "H2",
+   "body": {
+    "reason": "it could also give too little"
+   },
+   "kind": "hypothesis",
+   "text": "The regulator U1 is damaged",
+   "basis": "model",
+   "status": "possible",
+   "evidence": [
+    "M1"
+   ],
+   "image_id": null,
+   "replaces": null,
+   "created_at": "2026-12-22T09:37:54.614+00:00",
+   "updated_at": "2026-12-22T09:37:55.206+00:00"
+  },
+  {
+   "id": "55d88ab3-1b9c-4e19-8ee7-43088ab5bfe0",
+   "ref": "O1",
+   "body": {},
+   "kind": "observation",
+   "text": "Capacitor C3 has a brown, burnt top.",
+   "basis": "picture",
+   "status": "current",
+   "evidence": [],
+   "image_id": "4387f7f7-a20b-43d8-bff6-269f69b7db5b",
+   "replaces": null,
+   "created_at": "2026-12-22T09:37:54.614+00:00",
+   "updated_at": "2026-12-22T09:37:54.614+00:00"
+  },
+  {
+   "id": "d0425c70-a636-4b02-8742-c1f17955688f",
+   "ref": "A1",
+   "body": {
+    "result": "a 9 V adapter, 5 V output"
+   },
+   "kind": "question",
+   "text": "What feeds the board, and what voltage should the regulator give?",
+   "basis": "model",
+   "status": "answered",
+   "evidence": [],
+   "image_id": null,
+   "replaces": null,
+   "created_at": "2026-12-22T09:37:54.614+00:00",
+   "updated_at": "2026-12-22T09:37:54.924+00:00"
+  },
+  {
+   "id": "14e2853d-a83e-46a6-806b-622ef09b7353",
+   "ref": "S1",
+   "body": {
+    "name": "regulator output",
+    "unit": "V",
+    "value": 5,
+    "tolerance": 5
+   },
+   "kind": "spec",
+   "text": "regulator output: 5 V ±5%",
+   "basis": "user",
+   "status": "current",
+   "evidence": [],
+   "image_id": null,
+   "replaces": null,
+   "created_at": "2026-12-22T09:37:54.924+00:00",
+   "updated_at": "2026-12-22T09:37:54.924+00:00"
+  },
+  {
+   "id": "cfdd5865-c569-4037-ba8f-843e16bd01ce",
+   "ref": "S2",
+   "body": {
+    "name": "supply",
+    "unit": "V",
+    "value": 9
+   },
+   "kind": "spec",
+   "text": "supply: 9 V",
+   "basis": "user",
+   "status": "current",
+   "evidence": [],
+   "image_id": null,
+   "replaces": null,
+   "created_at": "2026-12-22T09:37:54.924+00:00",
+   "updated_at": "2026-12-22T09:37:54.924+00:00"
+  },
+  {
+   "id": "73c2bfe7-7bb7-4a80-8976-d4d19cac55ef",
+   "ref": "T1",
+   "body": {
+    "max": 5.25,
+    "min": 4.75,
+    "unit": "V",
+    "place": "regulator output",
+    "result": "measured 1.2 V, too low"
+   },
+   "kind": "test",
+   "text": "Set the meter to DC volts, black probe on GND, red probe on TP1, and read the regulator output",
+   "basis": "model",
+   "status": "failed",
+   "evidence": [
+    "M1"
+   ],
+   "image_id": null,
+   "replaces": null,
+   "created_at": "2026-12-22T09:37:54.924+00:00",
+   "updated_at": "2026-12-22T09:37:55.206+00:00"
+  },
+  {
+   "id": "fe6630ef-3883-452d-9728-a88c20bfe705",
+   "ref": "M1",
+   "body": {
+    "unit": "V",
+    "place": "regulator output",
+    "value": 1.2,
+    "result": "4.75 to 5.25 V",
+    "against": "T1",
+    "verdict": "low"
+   },
+   "kind": "measurement",
+   "text": "regulator output: 1.2 V",
+   "basis": "user",
+   "status": "current",
+   "evidence": [],
+   "image_id": null,
+   "replaces": null,
+   "created_at": "2026-12-22T09:37:55.206+00:00",
+   "updated_at": "2026-12-22T09:37:55.206+00:00"
+  },
+  {
+   "id": "11832693-5f17-4069-8f10-d72c95b48019",
+   "ref": "T2",
+   "body": {
+    "max": 1000000,
+    "min": 1000,
+    "unit": "Ω",
+    "place": "capacitor C3",
+    "typical": true
+   },
+   "kind": "test",
+   "text": "Unplug the board and measure the resistance across capacitor C3",
+   "basis": "model",
+   "status": "next",
+   "evidence": [],
+   "image_id": null,
+   "replaces": null,
+   "created_at": "2026-12-22T09:37:55.206+00:00",
+   "updated_at": "2026-12-22T09:37:55.206+00:00"
+  }
+ ],
+ "summary": "Problem: The sensor board does not power on.\nMeasured: regulator output: 1.2 V (too low, expected 4.75 to 5.25 V)\nTests done: Set the meter to DC volts, black probe on GND, red probe on TP1, and read the regulator output (failed)\nMost likely cause so far: C3 has failed and pulls the supply down\nNext: Unplug the board and measure the resistance across capacitor C3",
+ "category": "electronics",
+ "equipment": "SENSOR BOARD v1.2",
+ "created_at": "2026-12-22T09:37:53.516+00:00",
+ "project_id": "e3b1e2dc-c14c-4406-a60b-627bdf6c2c2d",
+ "annotations": [
+  {
+   "n": 1,
+   "id": "c3398970-c21a-4c82-93cb-37693f954be0",
+   "box": [
+    437,
+    229,
+    539,
+    388
+   ],
+   "kind": "box",
+   "label": "Burnt capacitor C3",
+   "record": null,
+   "source": "aro",
+   "status": "unverified",
+   "image_id": "4387f7f7-a20b-43d8-bff6-269f69b7db5b",
+   "confidence": "sure",
+   "explanation": "The top is brown and open. A capacitor like this often shorts the supply."
+  },
+  {
+   "n": 2,
+   "id": "55fbc8c2-4d5a-4a34-8aaa-a63b8154ed2a",
+   "box": [
+    258,
+    224,
+    375,
+    401
+   ],
+   "kind": "box",
+   "label": "Voltage regulator U1",
+   "record": null,
+   "source": "aro",
+   "status": "unverified",
+   "image_id": "4387f7f7-a20b-43d8-bff6-269f69b7db5b",
+   "confidence": "sure",
+   "explanation": "It makes 5 V for the chips."
+  },
+  {
+   "n": 3,
+   "id": "16421238-aa13-48a4-b343-9a8933bb1066",
+   "box": [
+    406,
+    479,
+    432,
+    513
+   ],
+   "kind": "point",
+   "label": "Test point TP1",
+   "record": null,
+   "source": "aro",
+   "status": "unverified",
+   "image_id": "4387f7f7-a20b-43d8-bff6-269f69b7db5b",
+   "confidence": "likely",
+   "explanation": "A good place to measure."
+  }
+ ],
+ "measurements": 1,
+ "last_activity": "2026-12-22T09:37:55.206+00:00",
+ "resume": "We are working on **SENSOR BOARD v1.2**. The problem: The sensor board does not power on.\n\nLast readings: regulator output: 1.2 V (too low, expected 4.75 to 5.25 V).\n\nLast thing done: Set the meter to DC volts, black probe on GND, red probe on TP1, and read the regulator output (failed: measured 1.2 V, too low).\n\nMost likely cause so far: C3 has failed and pulls the supply down (not confirmed yet).\n\n**Next:** Unplug the board and measure the resistance across capacitor C3 I expect 1 kΩ to 1 MΩ.\n\nSend me the reading in Ω, or a photo of the meter.",
+ "cautions": []
+}

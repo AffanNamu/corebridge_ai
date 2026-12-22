@@ -3,12 +3,14 @@ import 'dart:typed_data';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 import 'package:image_picker/image_picker.dart';
 import '../../core/di/providers.dart';
 import '../../core/providers/draft_message_provider.dart';
 import '../../core/providers/selected_model_provider.dart';
 import '../../core/services/voice_input_service.dart';
 import '../../core/theme/app_theme.dart';
+import '../../core/utils/photo_privacy.dart';
 import '../../domain/entities/chat_attachment.dart';
 import 'model_picker_chip.dart';
 import 'voice_input_button.dart';
@@ -144,7 +146,8 @@ class _ChatComposerState extends ConsumerState<ChatComposer> {
     );
     if (picked == null) return;
 
-    final Uint8List bytes = await picked.readAsBytes();
+    // Without the place and camera data phones write into photos.
+    final Uint8List bytes = withoutCameraData(await picked.readAsBytes());
     final base64Data = base64Encode(bytes);
     final mimeType = picked.mimeType ?? _guessMimeType(picked.name);
 
@@ -262,6 +265,16 @@ class _ChatComposerState extends ConsumerState<ChatComposer> {
               onTap: () {
                 Navigator.pop(sheetContext);
                 _pickImage(ImageSource.camera);
+              },
+            ),
+            ListTile(
+              key: const ValueKey('attach-live-camera'),
+              leading: Icon(Icons.videocam_outlined, color: AppColors.accentText),
+              title: const Text('Live camera'),
+              subtitle: const Text('Work on a real thing with ARO Vision'),
+              onTap: () {
+                Navigator.pop(sheetContext);
+                context.push('/vision?start=live');
               },
             ),
             ListTile(

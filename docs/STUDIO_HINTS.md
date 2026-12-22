@@ -13,6 +13,7 @@ a card under the answer takes them there with one tap. The other Studios work th
 |---|---|
 | ARO Code | ARO asks which repository (or a new one, or none), then starts the request there with this chat's last messages. Without a repository, the request is in the box, ready to send. |
 | Music, Image, Research | The request in the box. Nothing starts until the user taps the Studio's own button. |
+| ARO Vision | The start page with the camera and photos, or, for "continue the board", that project where it stopped ([VISUAL_INTELLIGENCE.md](VISUAL_INTELLIGENCE.md)). Only for apps that send `visualProjects: true`. |
 | Video, 3D | The Studio's page (they start from the user's own files). |
 
 ## How it works

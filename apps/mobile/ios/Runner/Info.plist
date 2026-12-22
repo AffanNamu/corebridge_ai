@@ -27,7 +27,7 @@
 	<key>ITSAppUsesNonExemptEncryption</key>
 	<false/>
 	<key>NSCameraUsageDescription</key>
-	<string>ARO AI uses the camera when you take a photo to send in chat or to turn into a 3D model.</string>
+	<string>ARO AI uses the camera when you take a photo, or turn on the live camera to show ARO something you are working on.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>ARO AI opens your photo library when you choose a photo or video to send in chat or use in a Studio.</string>
 	<key>NSPhotoLibraryAddUsageDescription</key>
