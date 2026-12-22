@@ -119,7 +119,7 @@ class PracticeTalk extends ChangeNotifier {
       if (state != TalkState.paused && state != TalkState.ended && state != TalkState.ready) _set(() => seconds++);
     });
     // The voice first: afterwards the iPhone's sound settings belong to the listening.
-    voice.warm().whenComplete(() { if (!_closed) _say(lines.isEmpty ? 'start' : 'resume'); });
+    voice.warm(session.setup.language).whenComplete(() { if (!_closed) _say(lines.isEmpty ? 'start' : 'resume'); });
     ears.understands(session.setup.language).then((ok) { if (!ok) _set(() => mayMishear = true); }).ignore();
   }
 
@@ -374,16 +374,19 @@ class PracticeTalk extends ChangeNotifier {
   }
 
   static final _marks = RegExp(r'[*_#`]');
+  static String _plain(String s) => s.replaceAll(_marks, '').replaceAll(RegExp(r'\s+'), ' ').trim();
+  double get _rate => session.setup.difficulty == 'beginner' ? 0.9 : 1;
 
   /// Says one sentence with the lips moving.
   Future<void> _voice(String sentence, int mine) async {
-    final text = sentence.replaceAll(_marks, '').replaceAll(RegExp(r'\s+'), ' ').trim();
+    final text = _plain(sentence);
     if (text.isEmpty || mine != _turn || _closed) return;
     _nowText = text;
     _aloud += '$text ';
     var begun = false;
-    void start() {
-      if (mine != _turn || begun) return;
+    void start([VoidCallback? lips]) {
+      if (mine != _turn) return;
+      if (begun) return lips?.call();
       begun = true;
       final t = now();
       if (_lastWord > 0) {
@@ -391,7 +394,7 @@ class PracticeTalk extends ChangeNotifier {
         delays.add(_delay);
         _lastWord = 0;
       }
-      life.speak(text, t, session.setup.language);
+      lips == null ? life.speak(text, t, session.setup.language) : lips();
       _set(() { state = TalkState.speaking; caption = text; });
     }
 
@@ -402,7 +405,7 @@ class PracticeTalk extends ChangeNotifier {
       begun = false;
       _nowAt = 0;
       spoke = !silent &&
-          await voice.speak(text, lang: session.setup.language, female: partnerOf(session.setup.partner).female, rate: session.setup.difficulty == 'beginner' ? 0.9 : 1, onStart: start, onWord: (char) {
+          await voice.speak(text, lang: session.setup.language, female: partnerOf(session.setup.partner).female, person: session.setup.partner, rate: _rate, onStart: start, onLips: (part, beats, ms) => start(() => life.speakHeard(part, beats, ms, now())), onAt: (ms) => life.at(ms, now()), onWord: (char) {
             if (mine != _turn || _held != null) return;
             start(); // some engines don't say that they started
             _nowAt = char;
@@ -455,7 +458,11 @@ class PracticeTalk extends ChangeNotifier {
     _said = '';
     var unsaid = '', all = '', ended = false, line = -1;
     var speech = Future<void>.value();
-    void say(String s) => speech = speech.then((_) => gone() ? null : _voice(s, mine));
+    void say(String s) {
+      if (!gone()) voice.prepare(_plain(s), lang: session.setup.language, person: session.setup.partner, rate: _rate);
+      speech = speech.then((_) => gone() ? null : _voice(s, mine));
+    }
+
     final arrived = Completer<void>();
     _inFlight = arrived.future;
     try {

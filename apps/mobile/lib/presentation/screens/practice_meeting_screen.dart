@@ -7,6 +7,7 @@ import '../../core/l10n/ui.dart';
 import '../../core/avatar/avatar_life.dart';
 import '../../core/di/providers.dart';
 import '../../core/services/live_voice.dart';
+import '../../core/voice/own_voice.dart';
 import '../../core/services/practice_talk.dart';
 import '../../core/services/voice_input_service.dart';
 import '../../core/theme/app_theme.dart';
@@ -18,7 +19,7 @@ import '../widgets/terms_sheet.dart';
 import '../widgets/visual/camera_eye.dart';
 
 final practiceEarsProvider = Provider.autoDispose<VoiceInputService>((ref) => VoiceInputService());
-final practiceVoiceProvider = Provider.autoDispose<PartnerVoice>((ref) => PartnerVoice());
+final practiceVoiceProvider = Provider.autoDispose<PartnerVoice>((ref) => PartnerVoice(own: ref.read(ownVoiceProvider)));
 
 String _clock(int s) => '${s ~/ 60}:${(s % 60).toString().padLeft(2, '0')}';
 const _warn = Color(0xFFFFD08A), _dark = Color(0xFF2A2A33), _panel = Color(0xFF17171E);
@@ -94,7 +95,7 @@ class _PracticeMeetingScreenState extends ConsumerState<PracticeMeetingScreen> w
   Future<void> _voice() async {
     final t = _talk!, open = t.state != TalkState.paused && t.state != TalkState.ended;
     if (open) t.pause();
-    await showSpeechChoice(context, partner: (name: _partner.name, female: _partner.female, lang: widget.session.setup.language));
+    await showSpeechChoice(context, partner: (id: _partner.id, name: _partner.name, female: _partner.female, lang: widget.session.setup.language));
     if (mounted && open) await t.resume();
   }
 

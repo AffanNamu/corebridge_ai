@@ -159,6 +159,7 @@ the copyright line given here.
 ## ARO Voice 1.0 (docs/ARO_VOICE.md)
 
 ARO Voice runs only on ARO's servers (the sandbox image in `infra/sandbox/image`); nothing below ships in the app or website.
+What the app uses is in the next part.
 
 **Kokoro-82M** (https://huggingface.co/hexgrad/Kokoro-82M), Apache-2.0, © hexgrad. The ONNX export and voice files come from
 onnx-community/Kokoro-82M-v1.0-ONNX (Apache-2.0) at a pinned revision, checked by sha256 (`image/fetch_voice.py`).
@@ -174,6 +175,17 @@ exports the generator and detector to ONNX at image build time (`image/export_wa
 **eSpeak NG** (https://github.com/espeak-ng/espeak-ng), with **espeakng-loader** and **phonemizer-fork**, GPL-3.0-or-later. They run
 only inside ARO's server-side sandbox and are not distributed to users. If the sandbox image is ever distributed, its
 corresponding source must be offered with it.
+
+## ARO's own voices in the app (docs/LIVE_CONVERSATIONS.md, section 4a)
+
+**Kokoro-82M** (https://huggingface.co/hexgrad/Kokoro-82M), Apache-2.0, © hexgrad. The app downloads the ONNX export with sound
+lengths from onnx-community/Kokoro-82M-v1.0-ONNX-timestamped (Apache-2.0) at a pinned revision, checked by sha256. The voices in
+`assets/voice/voices.bin` are 18 of Kokoro's, with every fourth row kept in half precision; ARO mixes them.
+
+**misaki** (https://github.com/hexgrad/misaki), Apache-2.0, © hexgrad: its British and American dictionaries, packed smaller in
+`assets/voice/sounds_*.gz`. The text reader and the accents are ARO's own code. eSpeak NG is not used.
+
+**ONNX Runtime** 1.28.0 (https://github.com/microsoft/onnxruntime), MIT, © Microsoft Corporation, unmodified, in the app.
 
 ## ARO Clips 1.0 (docs/ARO_CLIPS.md)
 

@@ -52,8 +52,15 @@ class AvatarLife {
         _smile = (_manners[style] ?? _manners['professional']!).smile;
 
   /// The voice starts this sentence now.
-  void speak(String sentence, double now, [String lang = '']) {
-    _track = SpeechTrack(sentence, now, _speed, lang);
+  void speak(String sentence, double now, [String lang = '']) => _speak(SpeechTrack(sentence, now, _speed, lang), now);
+
+  /// The same with ARO's own voice, which knows when every sound is heard.
+  void speakHeard(String sentence, List<Beat> beats, double ms, double now) => _speak(SpeechTrack.heard(sentence, beats, ms, now), now);
+  void at(double ms, double now) => _track?.exact == true ? _track!.at(ms, now) : null;
+
+  void _speak(SpeechTrack track, double now) {
+    final sentence = track.text;
+    _track = track;
     doing = Doing.speaking;
     _stressAt = now;
     _warm = _warmWords.hasMatch(sentence) ? 1 : _graveWords.hasMatch(sentence) ? -1 : 0;
@@ -69,7 +76,7 @@ class AvatarLife {
 
   /// The sentence is over; the next one uses the speed this voice really had.
   void quiet() {
-    if (_track case final t?) _speed = t.speed;
+    if (_track case final t? when !t.exact) _speed = t.speed;
     _track = null;
   }
 

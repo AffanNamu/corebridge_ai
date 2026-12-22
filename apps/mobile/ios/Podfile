@@ -30,6 +30,9 @@ flutter_ios_podfile_setup
 target 'Runner' do
   use_frameworks!
 
+  # The engine of ARO's own voices (packages/aro_phone_voice): Microsoft's build from NuGet.
+  pod 'AroOnnxRuntime', :podspec => '../packages/aro_phone_voice/ios/AroOnnxRuntime.podspec'
+
   flutter_install_all_ios_pods File.dirname(File.realpath(__FILE__))
   target 'RunnerTests' do
     inherit! :search_paths

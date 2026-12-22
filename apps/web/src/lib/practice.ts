@@ -39,6 +39,7 @@ export const PARTNERS: { id: string; name: string; voice: 'female' | 'male'; loo
   { id: 'victor', name: 'Victor', voice: 'male', look: 'Dark cardigan, moustache' },
   { id: 'clara', name: 'Clara', voice: 'female', look: 'Grey cardigan, dark hair' },
   { id: 'ruth', name: 'Ruth', voice: 'female', look: 'Grey suit, glasses' },
+  { id: 'auwal', name: 'Auwal', voice: 'male', look: 'Grey suit, blue tie, short beard' },
 ];
 export const partnerOf = (id: string) => PARTNERS.find((p) => p.id === id) ?? PARTNERS[0]!;
 

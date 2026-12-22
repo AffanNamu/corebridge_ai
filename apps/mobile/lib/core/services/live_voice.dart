@@ -4,7 +4,10 @@ import 'dart:ui' show PlatformDispatcher, VoidCallback;
 
 import 'package:flutter_tts/flutter_tts.dart';
 
+import '../avatar/speech.dart' show Beat;
 import '../l10n/speech_choice.dart';
+import '../voice/own_voice.dart';
+import '../voice/sounds.dart' show Accent;
 
 /// ARO Live's voice: the phone's own speech engine. It starts at once and works in every language the phone has a voice
 /// for. (ARO Voice sounds better but needs seconds to make a clip, too long for a conversation.) Who speaks, and with which
@@ -209,17 +212,34 @@ Map<String, String>? pickVoice(List<Map<String, String>> all, String lang, {requ
 /// The voice of somebody in Live Practice. The person on the screen decides whether it is a woman's or a man's; the accent is
 /// the user's choice, also when they change it during the conversation. It says which word it is at, so the lips can follow.
 class PartnerVoice extends LiveVoice {
-  PartnerVoice() : super(call: true);
+  /// ARO's own voices, when they are on this phone: they have real accents, and their sounds lead the lips.
+  final OwnVoice? own;
+  PartnerVoice({this.own}) : super(call: true);
   String _key = '';
   bool _can = false;
   VoidCallback? _onStart;
   void Function(int char)? _onWord;
 
+  Accent _accent(String lang) => OwnVoice.accentOf(SpeechChoice.current.accent, lang, PlatformDispatcher.instance.locale.countryCode ?? '');
+
   @override
-  Future<void> warm() async {
+  Future<void> warm([String lang = 'en']) async {
     try {
       await _prepare();
+      await own?.look();
+      if (own?.speaks(lang) == true) await own!.warm(_accent(lang));
     } catch (_) {/* speak() tells whether there is a voice */}
+  }
+
+  /// These words come next: the own voice makes them while others are still being said.
+  void prepare(String text, {required String lang, required String person, double rate = 1}) {
+    if (own?.speaks(lang, text) == true) own!.prepare(text, person: person, accent: _accent(lang), rate: rate);
+  }
+
+  @override
+  Future<void> stop() async {
+    own?.stop();
+    await super.stop();
   }
 
   Future<bool> _choose(String lang, bool female, double rate) async {
@@ -245,8 +265,13 @@ class PartnerVoice extends LiveVoice {
   }
 
   /// Says [text] and returns when it has been said or stopped. False when the phone has no voice for [lang].
-  Future<bool> speak(String text, {required String lang, required bool female, double rate = 1, VoidCallback? onStart, void Function(int char)? onWord}) async {
+  /// With one of ARO's own voices ([person] of Live Practice) [onLips] comes in place of [onStart], and [onAt] keeps the lips in time.
+  Future<bool> speak(String text, {required String lang, required bool female, String person = '', double rate = 1, VoidCallback? onStart, void Function(int char)? onWord, void Function(String text, List<Beat> beats, double ms)? onLips, void Function(double ms)? onAt}) async {
     try {
+      if (person.isNotEmpty && own?.speaks(lang, text) == true) {
+        await _prepare();
+        if (await own!.speak(text, person: person, accent: _accent(lang), rate: rate, onStart: onLips, onAt: onAt, onWord: onWord)) return true;
+      }
       final key = '$lang $female $rate ${SpeechChoice.current.accent}';
       if (key != _key) {
         _can = await _choose(lang, female, rate);

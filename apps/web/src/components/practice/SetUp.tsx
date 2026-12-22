@@ -157,7 +157,7 @@ export function SetUp({ options, from, onStart }: { options: Options; from: From
       <section>
         <h2 className="text-xl font-semibold">Who is on the screen?</h2>
         <p className="mb-3 text-sm text-text-secondary">These people are made by AI. They don’t exist.</p>
-        <div className="grid grid-cols-3 gap-3 sm:grid-cols-6">
+        <div className="grid grid-cols-3 gap-3 sm:grid-cols-7">
           {PARTNERS.map((p) => (
             <button key={p.id} aria-pressed={partner === p.id} onClick={() => setPartner(p.id)} title={p.look} className={`overflow-hidden rounded-2xl border-2 text-center transition ${partner === p.id ? 'border-accent' : 'border-transparent hover:border-accent/50'}`}>
               {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -165,7 +165,7 @@ export function SetUp({ options, from, onStart }: { options: Options; from: From
             </button>
           ))}
         </div>
-        <p className="mt-2 text-xs text-text-muted">Pictures: <a className="underline" href="https://huggingface.co/datasets/willalexm/synthetic-identity-faces" target="_blank" rel="noreferrer">Synthetic Identity Faces</a> by willalexm, <a className="underline" href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noreferrer">CC BY 4.0</a>, changed by ARO.</p>
+        <p className="mt-2 text-xs text-text-muted">Pictures: <a className="underline" href="https://huggingface.co/datasets/willalexm/synthetic-identity-faces" target="_blank" rel="noreferrer">Synthetic Identity Faces</a> by willalexm, <a className="underline" href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noreferrer">CC BY 4.0</a>, changed by ARO. Auwal: made for ARO with ChatGPT.</p>
       </section>
 
       <section>

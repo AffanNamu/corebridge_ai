@@ -9,6 +9,7 @@ import hashlib
 import io
 import json
 import os
+import shutil
 import sys
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
@@ -57,7 +58,11 @@ def main():
     people = json.load(open(sys.argv[1]))
     folder = sys.argv[2]
     os.makedirs(folder, exist_ok=True)
-    want = {p['portrait'] for p in people['people']}
+    # Portraits that are not from the dataset are kept beside this program.
+    own = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'portraits')
+    for f in os.listdir(own):
+        shutil.copy(os.path.join(own, f), folder)
+    want = {p['portrait'] for p in people['people']} - set(os.listdir(own))
     have = lambda f: os.path.exists(os.path.join(folder, f)) and hashlib.sha256(open(os.path.join(folder, f), 'rb').read()).hexdigest() == SHA256[f]
 
     def part(name):

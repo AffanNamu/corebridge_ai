@@ -1,0 +1,23 @@
+group = "com.corebridgetechs.phonevoice"
+version = "1.0"
+
+apply plugin: "com.android.library"
+apply plugin: "kotlin-android"
+
+android {
+    namespace = "com.corebridgetechs.phonevoice"
+    compileSdk = 35
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+    kotlinOptions { jvmTarget = "17" }
+    defaultConfig {
+        minSdk = 23
+        consumerProguardFiles("keep.pro")
+    }
+}
+
+dependencies {
+    implementation("com.microsoft.onnxruntime:onnxruntime-android:1.28.0")
+}

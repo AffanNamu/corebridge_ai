@@ -8,6 +8,7 @@
     { "id": "grace", "name": "Grace", "voice": "female", "look": "Grey suit, long grey hair", "portrait": "id0708_v16.png" },
     { "id": "victor", "name": "Victor", "voice": "male", "look": "Dark cardigan, moustache", "portrait": "b_id0710_v16.png" },
     { "id": "clara", "name": "Clara", "voice": "female", "look": "Grey cardigan, dark hair", "portrait": "id0028_v16.png" },
-    { "id": "ruth", "name": "Ruth", "voice": "female", "look": "Grey suit, glasses", "portrait": "b_id1242_v16.png" }
+    { "id": "ruth", "name": "Ruth", "voice": "female", "look": "Grey suit, glasses", "portrait": "b_id1242_v16.png" },
+    { "id": "auwal", "name": "Auwal", "voice": "male", "look": "Grey suit, blue tie, short beard", "portrait": "auwal.jpg" }
   ]
 }

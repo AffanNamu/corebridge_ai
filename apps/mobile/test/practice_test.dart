@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:corebridge_mobile/core/avatar/avatar_life.dart';
+import 'package:corebridge_mobile/core/avatar/speech.dart';
 import 'package:corebridge_mobile/core/di/providers.dart';
 import 'package:corebridge_mobile/core/l10n/speech_choice.dart';
 import 'package:corebridge_mobile/core/network/practice_client.dart';
@@ -92,7 +93,7 @@ class _Voice extends PartnerVoice {
   Completer<void>? hold;
   void Function(int)? word;
   @override
-  Future<bool> speak(String text, {required String lang, required bool female, double rate = 1, void Function()? onStart, void Function(int char)? onWord}) async {
+  Future<bool> speak(String text, {required String lang, required bool female, String person = '', double rate = 1, void Function()? onStart, void Function(int char)? onWord, void Function(String text, List<Beat> beats, double ms)? onLips, void Function(double ms)? onAt}) async {
     if (!can) return false;
     this.female.add(female);
     said.add(text);
@@ -108,7 +109,7 @@ class _Voice extends PartnerVoice {
   }
 
   @override
-  Future<void> warm() async {}
+  Future<void> warm([String lang = 'en']) async {}
   @override
   Future<void> release() async => released = true;
 }

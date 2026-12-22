@@ -12,6 +12,7 @@ import '../../../core/providers/library_providers.dart';
 import '../../../core/services/live_voice.dart' show accentNames;
 import '../../../core/theme/app_theme.dart';
 import '../../../core/utils/text_direction.dart';
+import '../../../core/voice/own_voice.dart';
 import '../../../domain/entities/aro_asset.dart';
 import '../../../domain/entities/practice.dart';
 import '../speech_choice_sheet.dart';
@@ -295,7 +296,7 @@ class _PracticeSetUpState extends ConsumerState<PracticeSetUp> {
                     _field(_role, 'Who you talk to', chosen.partner, max: 200),
                   ],
                   _title('Who is on the screen?', 'These people are made by AI. They don’t exist.'),
-                  _grid(wide ? 6 : 3, [
+                  _grid(wide ? 7 : 3, [
                     for (final p in partners)
                       Semantics(
                         selected: _partner == p.id,
@@ -324,7 +325,7 @@ class _PracticeSetUpState extends ConsumerState<PracticeSetUp> {
                       ('Synthetic Identity Faces', 'https://huggingface.co/datasets/willalexm/synthetic-identity-faces'),
                       (' by willalexm, ', ''),
                       ('CC BY 4.0', 'https://creativecommons.org/licenses/by/4.0/'),
-                      (', changed by ARO', ''),
+                      ('Changed by ARO. Auwal: made for ARO with ChatGPT.', ''),
                     ])
                       InkWell(
                         onTap: url.isEmpty ? null : () => launchUrl(Uri.parse(url), mode: LaunchMode.externalApplication),
@@ -352,9 +353,9 @@ class _PracticeSetUpState extends ConsumerState<PracticeSetUp> {
                         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(AppRadii.lg), side: BorderSide(color: AppColors.border)),
                         leading: Icon(Icons.record_voice_over_outlined, color: AppColors.textSecondary),
                         title: const Text('Accent'),
-                        subtitle: Text(accentNames[ref.watch(speechChoiceProvider).accent] ?? 'The phone’s own'),
+                        subtitle: Text(accentNames[ref.watch(speechChoiceProvider).accent] ?? (ref.watch(ownVoiceProvider).ready ? 'Automatic' : 'The phone’s own')),
                         trailing: const Icon(Icons.chevron_right_rounded),
-                        onTap: () => showSpeechChoice(context, partner: (name: partnerOf(_partner).name, female: partnerOf(_partner).female, lang: _language)),
+                        onTap: () => showSpeechChoice(context, partner: (id: _partner, name: partnerOf(_partner).name, female: partnerOf(_partner).female, lang: _language)),
                       ),
                     ),
                   _select('Length', length, {for (final m in ({5, 10, 15, 20, 30, length}.toList()..sort())) m: 'About $m minutes'}, (v) => _minutes = v),

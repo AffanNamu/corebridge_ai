@@ -45,6 +45,11 @@ dependencies:
   camera: ^0.12.2
   # ARO Live: the phone's own voice. Newer versions need Android 7; the app still runs on Android 6.
   flutter_tts: 4.2.3
+  # ARO's own voices in Live Practice: the speech model on the phone
+  aro_phone_voice:
+    path: packages/aro_phone_voice
+  path_provider: ^2.1.6
+  crypto: ^3.0.8
 dev_dependencies:
   flutter_test:
     sdk: flutter
@@ -67,6 +72,8 @@ flutter:
     - assets/brand/
     # The people of Live Practice, made by AI (scripts/avatars)
     - assets/avatars/
+    # ARO's own voices: pronunciation and voices (scripts/voice/build.py)
+    - assets/voice/
     # Video Studio editor (copy of LYRICS Studio; see assets/video_studio/SOURCE.md)
     - assets/video_studio/
     - assets/video_studio/js/

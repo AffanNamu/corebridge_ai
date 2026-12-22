@@ -34,5 +34,11 @@
   "name": "Ruth",
   "voice": "female",
   "look": "Grey suit, glasses"
+ },
+ {
+  "id": "auwal",
+  "name": "Auwal",
+  "voice": "male",
+  "look": "Grey suit, blue tie, short beard"
  }
 ]

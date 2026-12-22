@@ -21,6 +21,7 @@ const partners = [
   PracticePartner('victor', 'Victor', false, 'Dark cardigan, moustache'),
   PracticePartner('clara', 'Clara', true, 'Grey cardigan, dark hair'),
   PracticePartner('ruth', 'Ruth', true, 'Grey suit, glasses'),
+  PracticePartner('auwal', 'Auwal', false, 'Grey suit, blue tie, short beard'),
 ];
 PracticePartner partnerOf(String id) => partners.firstWhere((p) => p.id == id, orElse: () => partners.first);
 

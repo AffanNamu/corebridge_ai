@@ -152,4 +152,5 @@ export type Style = keyof typeof STYLES;
 export const PARTNERS: Record<string, { name: string; voice: 'female' | 'male' }> = {
   lena: { name: 'Lena', voice: 'female' }, daniel: { name: 'Daniel', voice: 'male' }, grace: { name: 'Grace', voice: 'female' },
   victor: { name: 'Victor', voice: 'male' }, clara: { name: 'Clara', voice: 'female' }, ruth: { name: 'Ruth', voice: 'female' },
+  auwal: { name: 'Auwal', voice: 'male' },
 };

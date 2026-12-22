@@ -1,13 +1,16 @@
 # The people of ARO Live Practice
 
-Six people who **do not exist**. How the packs work: [docs/LIVE_CONVERSATIONS.md](../../docs/LIVE_CONVERSATIONS.md), section 4.
+Seven people who **do not exist**. How the packs work: [docs/LIVE_CONVERSATIONS.md](../../docs/LIVE_CONVERSATIONS.md), section 4.
 
 ## Source and licence
 
-Portraits: [Synthetic Identity Faces](https://huggingface.co/datasets/willalexm/synthetic-identity-faces) by willalexm,
+Portraits of six of them: [Synthetic Identity Faces](https://huggingface.co/datasets/willalexm/synthetic-identity-faces) by willalexm,
 version `ee3af7a4c93987f58db492149715ed6236c10729`, licence
 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Its author made every face from a written description, without a
 photograph of a real person, and screened them for likeness to public figures.
+
+The seventh, **Auwal** (`portraits/auwal.jpg`), was made with ChatGPT's picture generator on 22 December 2026 and given by the
+owner of ARO, who confirmed that no photograph of a real person was used. OpenAI's terms give the maker of a picture its rights.
 
 **Changes by ARO:** new names; cut to size and compressed; a mesh laid over the picture; further pictures of the same face
 (open mouths, closed eyes, a smile, the head turned) made with LivePortrait; moved while speaking.

@@ -11,6 +11,8 @@ ARO Voice turns text into natural speech. It does three things:
 Every clip ARO Voice makes carries an inaudible **AudioSeal watermark** that marks it as AI-made by ARO. ARO Voice only
 reads text. It does not clone voices, and it cannot copy a real person's voice.
 
+The voices of the characters in Live Practice are made on the phone instead (`docs/LIVE_CONVERSATIONS.md`, section 4a).
+
 ## Languages
 
 ARO Voice has 49 voices in 9 language variants:

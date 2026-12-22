@@ -159,20 +159,34 @@ class SpeechTrack {
   double length = 0;
   double speed;
   double _from, _at = 0;
-  SpeechTrack(this.text, double now, [double? speed, String lang = '']) : beats = beatsOf(text, lang), speed = speed ?? _usual, _from = now {
+
+  /// The times are those of the real sound, not estimated.
+  final bool exact;
+  SpeechTrack(String text, double now, [double? speed, String lang = '']) : this._(text, beatsOf(text, lang), now, speed ?? _usual, false);
+
+  /// The sounds of ARO's own voice (core/voice/lips.dart); [ms] of them have been heard (less than 0: they begin later).
+  SpeechTrack.heard(String text, List<Beat> beats, double ms, double now) : this._(text, beats, now - ms, _usual, true);
+  SpeechTrack._(this.text, this.beats, this._from, this.speed, this.exact) {
     for (final b in beats) {
       _starts.add(length);
       length += b.long;
     }
   }
 
-  double position(double now) => (_at + (now - _from) / 1000 * speed).clamp(0, length).toDouble();
+  double position(double now) => (_at + (now - _from) / 1000 * speed).clamp(exact ? -2 : 0, length).toDouble();
 
   /// 0 at the beginning, 1 at the end.
   double part(double now) => length == 0 ? 1 : position(now) / length;
 
+  /// [ms] of the sound have been heard. Small differences are taken in softly, so the mouth never jumps.
+  void at(double ms, double now) {
+    final off = now - ms - _from;
+    _from += off.abs() > 120 ? off : off * 0.25;
+  }
+
   /// The voice begins the word at this character.
   void word(int char, double now) {
+    if (exact) return;
     final k = beats.indexWhere((b) => b.at >= char), at = k < 0 ? length : _starts[k], passed = (now - _from) / 1000;
     if (at > _at && passed > 0.15) speed += (math.min(26.0, math.max(5.0, (at - _at) / passed)) - speed) * 0.35;
     _at = at;

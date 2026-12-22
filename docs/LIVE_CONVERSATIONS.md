@@ -53,7 +53,8 @@ website read the list from the server, so they need no new version.
   two such mistakes the microphone is off while it speaks, and the button says *Interrupt*. Headphones work best.
 - **Voice.** Who is on the screen decides whether it is a woman's or a man's voice. The accent is the user's choice (African,
   Asian, or a country), before and during the call; it is used from the next sentence on. The first time, the voice and the
-  language chosen in ARO's settings pick the character and the language, Pidgin included. Accents depend on the voices the
+  language chosen in ARO's settings pick the character and the language, Pidgin included. With ARO's own
+  voices (section 4a) there are four real accents and a voice for every person; without them accents depend on the voices the
   phone or browser has (`docs/PIDGIN.md`).
 - **The end.** Models like to say goodbye after a few short answers. The character may only end the call when three quarters of
   the planned time are over or the user wants to stop (`mayEnd` in `_shared/practice/partner.ts`).
@@ -75,19 +76,46 @@ real lips, teeth and eyelids instead of a stretched photograph. **No video is ge
 the picture costs nothing per minute.
 
 - **How the pictures were made:** once, on a normal computer, with LivePortrait (`scripts/avatars/README.md`). Only for these
-  six AI-made people.
+  seven AI-made people: Lena, Daniel, Grace, Victor, Clara, Ruth and Auwal.
 - **Lips:** nine mouths. English is read by its sounds ("enough" ends with the lip at the teeth), other languages letter by
   letter. The voice's own word events and an adapted speed give the time; the lips are 45 ms ahead of the sound, as in people.
+  With ARO's own voices nothing is guessed: the lips follow each sound of the voice (section 4a).
 - **Life:** eyes jump and the head follows; the eyes stay on the user while the head turns; blinks come every few seconds and
   with big looks; the head beats with long words; friendly words bring a smile, "unfortunately" a serious face; brows rise with a
   question; nodding, sometimes twice, while listening; breathing. With *reduce motion* switched on, the movements are much smaller.
-- **Limits:** the lips follow the words, not the sound itself, so they can be a little early or late, most in voices without
-  word events. The head turns about 10° each way. Hands are not seen.
+- **Limits:** with the phone's or browser's voice the lips follow the words, not the sound itself, so they can be a little
+  early or late, most in voices without word events. The head turns about 10° each way. Hands are not seen.
 - **A 3D avatar later:** the conversation only knows `AvatarFigure` (app) and `AvatarRenderer` (web): load, draw a pose, close. A new
   kind of figure needs no change in the conversation.
 
 The people are AI-made and don't exist (`scripts/avatars/README.md` has the source, licence and changes). The screen always
 says **AI character**, and the character says so when asked. No avatar can be made from a user's photo.
+
+## 4a. ARO's own voices and exact lips (app)
+
+In the voice sheet of Live Practice, *ARO's own voices* is one download of 92 MB. After that the phone itself makes the
+voice of the character in English and Pidgin: nothing is sent, and it costs nothing.
+
+```
+sentence → sounds with the accent (sounds.dart) → Kokoro-82M on the phone (aro_phone_voice) → the voice
+                                                                 └→ the length of every sound → the lips (lips.dart)
+```
+
+- **Accents:** British, American, Nigerian and Indian. The accent is in the sounds, not in a filter: "name is Ruth" is
+  `nˈAm ɪz ɹˈuːθ` in British, `nˈem iz ɹˈut` in Nigerian and `nˈeːm ɪz ɾˈuːt` in Indian English. British and American sounds
+  come from misaki's dictionaries (176,000 words). The Nigerian and Indian ones are made from them by rules, with a list of
+  Pidgin words and Nigerian names. Another chosen accent takes the nearest of the four.
+- **People:** each of the seven has a voice of their own, mixed from Kokoro's voices, a little different for each accent.
+- **Lips:** the model tells how long it made every sound, and the player tells which moment is being heard, Bluetooth delay
+  included. A sound is heard 55 ms before the time the model gives (measured with `scripts/voice/timing.py`). At m, b, p, f and v
+  the lips get at least 72 ms to close; a loud vowel opens the mouth more than a quiet one.
+- **Speed:** the next sentences are made while one is spoken. A phone that needs longer to make a sentence than to speak it
+  three times keeps the phone's own voice, as do Android 6 and languages other than English and Pidgin.
+- **Checked on a computer:** a speech recogniser wrote down 24 sentences for each accent, spoken by six people. Wrong words:
+  British 0 of 192, American 0, Indian 1, Nigerian 13 (mostly "Root" for "Ruth", which is how the accent says it). At p, b
+  and m the lips are visibly closed in all 24 checked clips; the old way, even with perfect word times, managed 77 %.
+- **Limits:** no Nigerian or Indian speaker has judged the accents yet, and real phones haven't been measured. The website
+  keeps the browser's voices.
 
 ## 5. The feedback
 
@@ -177,13 +205,13 @@ limit; 260 tokens for an answer; 200 kept sessions for each person; the call pau
 | 2 From a chat, notes or documents | The same |
 | 3 All scenarios, levels, manners, evaluation | The same |
 | 4 Projects and memory | Built: the chat remembers past practice, a project can be the preparation, and the feedback shows what got better (section 6). Server deployed on 2026-12-22. The same two questions were asked with the hosted model (kimi-k2.6, shortened instructions) and with ARO 1.5 (full instructions): all answers kept to the saved facts, but ARO 1.5 said "You didn't get the job in the practice". The instruction now says that a practice has no result. Open: deploying that line and asking again, and a try by a signed-in person |
-| 5 Better voices, 3D avatars, several people in one meeting | Not started. The interfaces are ready for the first two |
+| 5 Better voices, 3D avatars, several people in one meeting | ARO's own voices with four accents are built for the app (section 4a). Open: real phones, listeners from Nigeria and India, the website. 3D avatars and meetings are not started |
 | 6 For schools and companies | Not started |
 
-**Limits known today.** Phone voices differ in quality, and few phones have a Hausa voice. A phone voice of the wrong gender
+**Limits known today.** The phone's own voices differ in quality, and few phones have a Hausa voice. A phone voice of the wrong gender
 is used when a language has only one. The character can't hear tone.
 
 ## 11. Tests
 
 `supabase/functions/tests/practice_test.ts` and `avatar_test.ts`; `apps/mobile/test/practice_test.dart` and
-`avatar_test.dart`; the whole call in a browser with stand-ins for the voice and the model (phone and desktop).
+`avatar_test.dart`; `own_voice_test.dart` (accents, lips, the voice with a stand-in for the model); the whole call in a browser with stand-ins for the voice and the model (phone and desktop).

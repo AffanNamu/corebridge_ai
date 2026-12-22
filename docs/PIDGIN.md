@@ -50,6 +50,10 @@ says so and names the voice that speaks instead. By the open list of the
 the start; Isha, Sangeeta, Veena and others can be added in the settings), Google's Android voices include four Indian ones, Windows has
 Heera and Ravi, and Microsoft Edge also has Singaporean, Filipino and Hong Kong ones.
 
+In **Live Practice in the app** there is a real Nigerian accent on every phone, iPhones included: ARO's own voices
+(`docs/LIVE_CONVERSATIONS.md`, section 4a). It knows Pidgin words ("wetin", "abeg", "oya") and is made by rules, so Nigerian
+listeners should judge it.
+
 For listening, Pidgin uses Nigerian English (`en-NG`) where the device offers it.
 
 ## Speech data for a real ARO Pidgin voice (checked December 2026)
