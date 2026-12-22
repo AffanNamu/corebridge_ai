@@ -180,6 +180,17 @@ def test_chrf():
     assert 0 < african_eval.chrf("Ina wuni", "Ina kwana") < 60
 
 
+@pytest.mark.parametrize("text, number", [
+    ("\\[ \\boxed{15} \\] There are **15 liters** of water in the remaining 24 liters.", 15),
+    ("Total = 3 + 4 = 7\n\n**Final Answer:** Billy sold **7 DVDs** on Tuesday, 3 more than 4.", 7),
+    ("It burns from 1:00 PM to 5:00 PM.\nAnswer: 8", 8),
+    ("4 hours x 2 cm\n**Answer:** 8 cm shorter at 5:00 PM", 8),
+    ("The total is 1,200.", 1200), ("Raymond's son was born **2 years ago**.", 2), ("Ban sani ba.", None),
+])
+def test_the_final_number_of_a_maths_answer(text, number):
+    assert african_eval.final_number(text) == number
+
+
 BENCH = (
     [{"id": f"r-{lang}", "kind": "read", "lang": lang, "ref": "Where is the market today?"} for lang in ("ha", "yo", "ig", "sw", "ff", "fuc")]
     + [{"id": "t", "kind": "tool", "lang": "hau", "expect": {"name": "get_weather", "arguments": {"place": "Kano"}}},

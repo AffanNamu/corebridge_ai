@@ -284,7 +284,7 @@ def bench_maths(lang: str, count: int = 20) -> list[dict[str, Any]]:
         number = next((c.replace(",", "") for c in cells[1:] if re.fullmatch(r"-?[\d,]+(\.\d+)?", c)), None)
         if number is None:
             continue
-        out.append({"id": f"math-{lang}-{len(out)}", "kind": "math", "lang": lang, "system": CONFIG.system_prompt + "\n\nSolve step by step, briefly. End with the final number.",
+        out.append({"id": f"math-{lang}-{len(out)}", "kind": "math", "lang": lang, "system": CONFIG.system_prompt + "\n\nSolve step by step, briefly. End with one line: Answer: <the number>",
                     "user": cells[0].strip('"'), "ref": number, "max_tokens": 900})
         if len(out) == count:
             break

@@ -53,12 +53,19 @@ def read_json(text: str) -> dict[str, Any] | None:
     return found if isinstance(found, dict) else None
 
 
-def last_number(text: str) -> float | None:
-    found = re.findall(r"-?\d[\d,]*(?:\.\d+)?", text)
-    try:
-        return float(found[-1].replace(",", "")) if found else None
-    except ValueError:
-        return None
+_NUMBER = r"-?\d[\d,]*(?:\.\d+)?"
+
+
+def final_number(text: str) -> float | None:
+    """The number a maths answer ends on: the "Answer:" line it was asked for, else a boxed or bold result, else the last number.
+
+    The last number alone isn't enough: "There are **15 liters** in the remaining 24 liters" is a right answer.
+    """
+    for pattern in (rf"(?im)^\W*answer\W*?({_NUMBER})", rf"\\boxed\{{\D*?({_NUMBER})", rf"\*\*[^*\d]*?({_NUMBER})[^*]*\*\*(?![^*]*\*\*)", rf"({_NUMBER})"):
+        found = re.findall(pattern, text)
+        if found:
+            return float(found[-1].replace(",", ""))
+    return None
 
 
 def score(item: dict[str, Any], answer: dict[str, Any]) -> dict[str, float]:
@@ -71,7 +78,7 @@ def score(item: dict[str, Any], answer: dict[str, Any]) -> dict[str, float]:
     if kind == "to":
         return {"chrf": chrf(text, item["ref"])}
     if kind == "math":
-        return {"right": float(last_number(text) == float(item["ref"]))}
+        return {"right": float(final_number(text) == float(item["ref"]))}
     if kind in ("tool", "unseen-tool"):
         want = item["expect"]
         right = len(calls) == 1 and calls[0]["name"] == want["name"]
