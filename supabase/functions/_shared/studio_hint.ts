@@ -16,6 +16,9 @@ export interface StudioHint {
   visual?: string;
   /** What to practise (docs/LIVE_CONVERSATIONS.md); the button takes this conversation along as the preparation. */
   scenario?: string;
+  /** A practice conversation to open again, and whether its difficult questions start at once. */
+  session?: string;
+  again?: 'difficult';
 }
 
 const STUDIOS: Record<StudioId, { name: string; make: string; does: string }> = {
@@ -114,12 +117,13 @@ const CONVERSATIONS: [string, RegExp][] = [
   ['language', /\b(?:speaking (?:practi[cs]e|english|french|spanish|german|arabic)|practi[cs]e (?:my |speaking )*(?:english|french|spanish|german|arabic|hausa|yoruba|igbo|swahili|chinese|portuguese|italian))\b/i],
 ];
 
+/** The kind of conversation a message names, or null. */
+export const conversationIn = (text: string): string | null => CONVERSATIONS.find(([, r]) => r.test(text.trim().slice(0, 4000)))?.[0] ?? null;
+
+export const gettingReady = (text: string): boolean => GETTING_READY.test(text.trim().slice(0, 4000));
+
 /** The conversation the user is getting ready for, or null. */
-export function practiceFor(text: string): string | null {
-  const t = text.trim().slice(0, 4000);
-  if (!GETTING_READY.test(t)) return null;
-  return CONVERSATIONS.find(([, r]) => r.test(t))?.[0] ?? null;
-}
+export const practiceFor = (text: string): string | null => (gettingReady(text) ? conversationIn(text) : null);
 
 const FOLLOW_UP = /^\s*(?:yes|yeah|yep|ok(?:ay)?|sure|please|go|continue|proceed|do it|start|and|also|make it|add|but|what about)\b/i;
 

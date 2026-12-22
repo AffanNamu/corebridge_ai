@@ -22,7 +22,7 @@ import { DOCUMENT_ACCEPT, documentBlock, IMAGE_ACCEPT, type ImageAttachment, MAX
 import { DocumentChip, PictureChip, ReadingChip, UserBubble } from '@/components/DocumentCards';
 import { firebase } from '@/lib/firebase';
 import { carriedConversation, eventRepos, handOff, type OpenRepoEvent } from '@/lib/open_repo';
-import { setPreparation } from '@/lib/practice';
+import { setAgain, setPreparation } from '@/lib/practice';
 import { setStudioPrefill, studioInfo, type StudioHint } from '@/lib/studio_hint';
 import { parseSteps, settleSteps, stepDuration, THINK_STEP_MIN_MS, upsertStep, type WorkStep } from '@/lib/steps';
 import { CorrectDialog, DiscussDialog, DiscussionBar, SuggestionCards, VersionsDialog } from '@/components/Discuss';
@@ -256,6 +256,11 @@ function Chat() {
   /** Opens the Studio with the request in its box; ARO Code asks which repository first. */
   const openStudio = (h: StudioHint) => {
     if (h.studio === 'code') { setChoosingRepo(h); return; }
+    if (h.studio === 'practice' && h.session) {
+      setAgain({ id: h.session, ...(h.again ? { again: h.again } : {}), ...(conversationId ? { chatId: conversationId } : {}) });
+      router.push(`/practice/?id=${h.session}`);
+      return;
+    }
     if (h.studio === 'practice') { practiseLive(h.scenario); return; }
     setStudioPrefill(h.task);
     router.push(h.visual ? `/vision/?id=${h.visual}` : studioInfo(h).href);

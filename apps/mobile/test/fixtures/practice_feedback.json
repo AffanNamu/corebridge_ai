@@ -96,5 +96,37 @@
    "text": "Sorry, it rained a lot.",
    "data": {}
   }
- ]
+ ],
+ "progress": {
+  "practices": [
+   {
+    "id": "22222222-2222-4222-8222-222222222222",
+    "at": "2026-12-18T09:00:00Z",
+    "difficulty": "beginner",
+    "strong": 0,
+    "answers": 3
+   },
+   {
+    "id": "11111111-1111-4111-8111-111111111111",
+    "at": "2026-12-22T09:00:00Z",
+    "difficulty": "intermediate",
+    "strong": 1,
+    "answers": 2
+   }
+  ],
+  "better": [
+   "clear"
+  ],
+  "worse": [],
+  "still": [
+   "complete"
+  ],
+  "questions": [
+   {
+    "question": "Can you tell me about yourself and your work?",
+    "before": "weak",
+    "now": "good"
+   }
+  ]
+ }
 }

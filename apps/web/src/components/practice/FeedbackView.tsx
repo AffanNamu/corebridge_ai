@@ -3,10 +3,30 @@
 import { ArrowRight, Download, MessageSquare, RotateCcw, Target, Trash2, TrendingUp, UserRound } from 'lucide-react';
 import { useState } from 'react';
 import { MoreMenu } from '@/components/HistoryView';
-import { type Answer, minutesOf, partnerOf, practice, type Session } from '@/lib/practice';
+import { type Answer, minutesOf, partnerOf, practice, type Progress, type Session } from '@/lib/practice';
 
 const RATING: Record<Answer['rating'], [string, string]> = { good: ['Strong', 'text-success'], fair: ['Fair', 'text-text-secondary'], weak: ['Needs work', 'text-error'], unanswered: ['Not answered', 'text-error'] };
 const LEVEL = { strong: 'Strong', fair: 'Fair', 'needs work': 'Needs work' } as const;
+
+const LEVEL_NAME: Record<string, string> = { beginner: 'Beginner', intermediate: 'Intermediate', advanced: 'Advanced' };
+
+/** What changed since the last practice of the same conversation. Counted from both feedbacks, not written by the model. */
+function SinceLast({ p }: { p: Progress }) {
+  const lines: [string, string[], string][] = [['Better', p.better, 'text-success'], ['Still needs work', p.still, 'text-error'], ['Less strong this time', p.worse, 'text-text-secondary']];
+  const last = p.practices.at(-1)!, before = p.practices.at(-2)!;
+  return (
+    <section data-testid="progress"><h2 className="mb-2 text-lg font-semibold">Since your last practice</h2>
+      <div className="card space-y-3 p-4">
+        {lines.map(([name, items, color]) => items.length > 0 && <p key={name} className="text-sm"><b className={color}>{name}: </b>{items.join(', ')}</p>)}
+        {p.questions.map((q) => <p key={q.question} dir="auto" className="text-sm"><span className="font-medium">{q.question}</span> <span className="text-text-secondary">{RATING[q.before][0]}</span> <ArrowRight size={14} aria-label="now" className="inline rtl:rotate-180" /> <b className={RATING[q.now][1]}>{RATING[q.now][0]}</b></p>)}
+        <ol className="space-y-1 border-t border-border pt-3 text-sm">{p.practices.map((x) => (
+          <li key={x.id} className="flex flex-wrap gap-x-3"><span className="w-20 text-text-secondary">{x.id === last.id ? 'This time' : new Date(x.at).toLocaleDateString(undefined, { day: 'numeric', month: 'short' })}</span><span className="w-24 text-text-secondary">{LEVEL_NAME[x.difficulty] ?? x.difficulty}</span><span>{x.strong} of {x.answers} strong</span></li>
+        ))}</ol>
+        {last.difficulty !== before.difficulty && <p className="text-xs text-text-muted">The level was different, so the two are not exactly the same test.</p>}
+      </div>
+    </section>
+  );
+}
 
 /** A finished conversation: what was strong, what to improve, the words, and ways to go on. */
 export function FeedbackView({ session, writing, error, onRetry, onAgain, onChange, onDeleted, onChat }: {
@@ -52,6 +72,7 @@ export function FeedbackView({ session, writing, error, onRetry, onAgain, onChan
           <button className="btn-ghost" onClick={() => onAgain('style')}><UserRound size={16} aria-hidden />Someone else</button>
           {session.chat_id && <button className="btn-ghost" onClick={() => onChat(session.chat_id!)}><MessageSquare size={16} aria-hidden />Back to your chat</button>}
         </div>
+        {session.progress && session.progress.practices.length > 1 && <SinceLast p={session.progress} />}
         {f.answers.length > 0 && <section><h2 className="mb-2 text-lg font-semibold">Your answers</h2><ol className="space-y-3">{f.answers.map((a) => (
           <li key={a.n} className="card p-4"><div className="flex items-start gap-3"><p dir="auto" className="min-w-0 flex-1 font-medium">{a.question}</p><span className={`shrink-0 text-sm font-semibold ${RATING[a.rating][1]}`}>{RATING[a.rating][0]}</span></div>
             {a.quote && <p dir="auto" className="mt-2 border-s-2 border-accent ps-3 text-sm text-text-secondary">“{a.quote}”</p>}

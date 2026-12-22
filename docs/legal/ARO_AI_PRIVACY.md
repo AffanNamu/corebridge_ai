@@ -28,6 +28,7 @@
 > | Pictures: read for a model that can't see; reports 30 days after last use, counts 180 days, pictures not stored | `_shared/vision/gateway.ts`, `aro_vision_analyses`, `aro_vision_events`, `docs/VISION_GATEWAY.md` |
 > | ARO Live: the device turns speech into text; still pictures only; plain talk is not stored | `core/services/live_talk.dart`, `lib/live.ts`, action `live` in `aro-visual/handler.ts` (stores nothing unless it becomes a project) |
 > | Live Practice: text only, no sound or camera picture; words deleted after the feedback if the user wants | `aro-practice/handler.ts`, `aro_practice_*` tables, `docs/LIVE_CONVERSATIONS.md` |
+> | The chat uses the feedback of a past practice; projects can be the preparation | `_shared/practice/recall.ts`, `aro-practice/handler.ts` (`projectMaterial`) |
 > | ARO Vision projects: photos, marks, readings and steps kept until deleted; place and time taken out of photos; live camera sends single pictures only | `aro-visual`, `aro_visual_*` tables, `withoutCameraData`, `widgets/visual/live_camera.dart`, `components/visual/LiveCamera.tsx`, `docs/VISUAL_INTELLIGENCE.md` |
 > | No ads, no analytics or tracking SDKs | `apps/mobile/pubspec.yaml`, `apps/web/package.json` |
 
@@ -96,7 +97,9 @@ the words that were said and the feedback, so that you can read them and practis
 the conversation*, the words are deleted as soon as the feedback is written. Your phone's or browser's speech service works
 as described for ARO Live. ARO never gets the sound, nothing is recorded, and your camera picture, if you turn it on, stays
 on your device. We judge what you said, never your accent, face, feelings or personality. The person on the screen is made by
-AI and does not exist.
+AI and does not exist. When you write in a normal chat about a conversation you practised, ARO uses the feedback of that
+practice for its answer. If you choose one of your projects as the preparation, ARO reads its description and texts. Delete a
+practice, and ARO no longer knows it.
 
 **Memory, if you turn it on.** Facts ARO remembers about you across chats. Memory is off unless you turn it on; you can
 see and delete everything it holds in Settings → Memory.

@@ -70,6 +70,8 @@ class AiRouterClient {
         'visualProjects': true,
         // And the one that rehearses a conversation (docs/LIVE_CONVERSATIONS.md).
         'practice': true,
+        // And the one that opens an earlier practice again.
+        'practiceSessions': true,
       }));
       request.add(bodyBytes);
 

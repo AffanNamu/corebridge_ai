@@ -7,8 +7,10 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../../core/di/providers.dart';
+import '../../../core/providers/library_providers.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/utils/text_direction.dart';
+import '../../../domain/entities/aro_asset.dart';
 import '../../../domain/entities/practice.dart';
 import '../terms_sheet.dart';
 
@@ -37,6 +39,7 @@ class _PracticeSetUpState extends ConsumerState<PracticeSetUp> {
   String _mode = 'prepared', _difficulty = 'intermediate', _style = 'professional', _partner = 'lena', _language = 'en';
   int _minutes = 0;
   bool _keep = true;
+  AroProject? _project;
   PracticeBrief? _brief;
   String _busy = '', _error = '';
 
@@ -66,7 +69,7 @@ class _PracticeSetUpState extends ConsumerState<PracticeSetUp> {
   }
 
   TextEditingController _detail(String key) => _details[key] ??= TextEditingController();
-  bool get _material => _chat != null || _notes.text.trim().isNotEmpty || _documents.isNotEmpty;
+  bool get _material => _chat != null || _project != null || _notes.text.trim().isNotEmpty || _documents.isNotEmpty;
 
   Future<void> _run(String what, Future<void> Function() work) async {
     if (!mounted || _busy.isNotEmpty) return;
@@ -86,6 +89,7 @@ class _PracticeSetUpState extends ConsumerState<PracticeSetUp> {
       if (_scenario.isNotEmpty) 'scenario': _scenario,
       if (chat != null) 'messages': [for (final m in chat.messages) {'role': m.user ? 'user' : 'aro', 'text': m.text}],
       if (chat?.chatId case final id?) 'conversation_id': id,
+      if (_project case final p?) 'project_id': p.id,
       'notes': _notes.text,
       'documents': [for (final d in _documents) {'name': d.name, 'text': d.text}],
     });
@@ -100,6 +104,32 @@ class _PracticeSetUpState extends ConsumerState<PracticeSetUp> {
       _brief = brief;
     });
     return brief;
+  }
+
+  /// One of the user's projects: its description and its texts become the preparation.
+  Future<void> _pickProject(List<AroProject> projects) async {
+    final p = await showModalBottomSheet<AroProject>(
+      context: context,
+      showDragHandle: true,
+      isScrollControlled: true,
+      builder: (sheet) => SafeArea(
+        child: ConstrainedBox(
+          constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(sheet).height * 0.7),
+          child: ListView(shrinkWrap: true, padding: const EdgeInsets.only(bottom: 12), children: [
+            Padding(padding: const EdgeInsets.fromLTRB(20, 0, 20, 8), child: Text('Practise with a project', style: Theme.of(sheet).textTheme.titleLarge)),
+            for (final p in projects)
+              ListTile(
+                key: ValueKey('practice-project-${p.id}'),
+                leading: const Icon(Icons.folder_outlined),
+                title: Text(p.name, maxLines: 1, overflow: TextOverflow.ellipsis),
+                subtitle: p.description.trim().isEmpty ? null : Text(p.description.trim(), maxLines: 1, overflow: TextOverflow.ellipsis),
+                onTap: () => Navigator.of(sheet).pop(p),
+              ),
+          ]),
+        ),
+      ),
+    );
+    if (p != null && mounted) setState(() { _project = p; _brief = null; });
   }
 
   Future<void> _attach() async {
@@ -138,6 +168,7 @@ class _PracticeSetUpState extends ConsumerState<PracticeSetUp> {
           },
           'brief': brief.map, 'keep_transcript': _keep,
           if (_chat?.chatId case final id?) 'chat_id': id,
+          if (_project case final p?) 'project_id': p.id,
         });
         if (mounted) widget.onStart(session);
       });
@@ -210,6 +241,7 @@ class _PracticeSetUpState extends ConsumerState<PracticeSetUp> {
   @override
   Widget build(BuildContext context) {
     final o = widget.options, chosen = o.scenarios.where((s) => s.id == _scenario).firstOrNull, brief = _brief;
+    final projects = ref.watch(projectsProvider).valueOrNull ?? const <AroProject>[];
     final length = _minutes > 0 ? _minutes : chosen?.minutes ?? 10;
     return Column(children: [
       Expanded(
@@ -223,11 +255,12 @@ class _PracticeSetUpState extends ConsumerState<PracticeSetUp> {
                   _title('What do you want to practise?'),
                   _grid(wide ? 3 : 2, [for (final s in o.scenarios) _choice(key: ValueKey('practice-scenario-${s.id}'), name: s.name, about: s.about, on: s.id == _scenario, onTap: () => setState(() => _scenario = s.id))]),
                   _title('What should ARO know?', 'Optional: your CV, the job advert, your slides or notes. ARO asks about them; it never says your answers for you.'),
-                  if (_chat != null || _documents.isNotEmpty)
+                  if (_chat != null || _project != null || _documents.isNotEmpty)
                     Padding(
                       padding: const EdgeInsets.only(bottom: 10),
                       child: Wrap(spacing: 8, runSpacing: 4, children: [
                         if (_chat != null) _chip(Icons.chat_bubble_outline_rounded, 'Your chat', () => setState(() { _chat = null; _brief = null; })),
+                        if (_project case final p?) _chip(Icons.folder_outlined, p.name, () => setState(() { _project = null; _brief = null; })),
                         for (final d in _documents) _chip(Icons.description_outlined, d.name, () => setState(() { _documents.remove(d); _brief = null; })),
                       ]),
                     ),
@@ -244,6 +277,8 @@ class _PracticeSetUpState extends ConsumerState<PracticeSetUp> {
                   const SizedBox(height: 8),
                   Wrap(spacing: 8, runSpacing: 4, children: [
                     OutlinedButton.icon(onPressed: _busy.isNotEmpty || _documents.length >= 5 ? null : _attach, icon: const Icon(Icons.attach_file_rounded, size: 18), label: const Text('Add documents')),
+                    // Without projects (or when they can't be read) the choice isn't shown.
+                    if (_project == null && projects.isNotEmpty) OutlinedButton.icon(key: const ValueKey('practice-project'), onPressed: _busy.isNotEmpty ? null : () => _pickProject(projects), icon: const Icon(Icons.folder_outlined, size: 18), label: const Text('Use a project')),
                     if (_material && brief == null) OutlinedButton.icon(key: const ValueKey('practice-read'), onPressed: _busy.isNotEmpty ? null : () => _run('prepare', _read), icon: const Icon(Icons.auto_awesome_rounded, size: 18), label: const Text('Show what ARO understands')),
                   ]),
                   if (_busy == 'prepare' || _busy == 'attach') Padding(padding: const EdgeInsets.only(top: 12), child: Text('ARO is reading your preparation. This takes a moment.', style: TextStyle(color: AppColors.textSecondary))),

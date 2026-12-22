@@ -21,7 +21,13 @@ class StudioHint {
 
   /// The kind of conversation to rehearse (Live Practice).
   final String? scenario;
-  const StudioHint({required this.studio, required this.label, this.task = '', this.visual, this.scenario});
+
+  /// An earlier practice to open, and whether its difficult questions start at once.
+  final String? session;
+  final bool difficult;
+  const StudioHint({required this.studio, required this.label, this.task = '', this.visual, this.scenario, this.session, this.difficult = false});
+
+  static String? _id(Object? v) => v is String && RegExp(r'^[0-9a-fA-F-]{36}$').hasMatch(v) ? v : null;
 
   /// Null when it isn't one this app knows, or that Studio isn't live here.
   static StudioHint? fromMap(Object? raw) {
@@ -29,13 +35,15 @@ class StudioHint {
     final id = raw['studio'], label = raw['label'];
     if (id is! String || label is! String || label.isEmpty) return null;
     if (!studios.any((s) => s.id == id && s.isLive && s.route != null)) return null;
-    final visual = raw['visual'];
+    final session = id == 'practice' ? _id(raw['session']) : null;
     return StudioHint(
       studio: id,
       label: label,
       task: raw['task'] is String ? raw['task'] as String : '',
-      visual: id == 'vision' && visual is String && RegExp(r'^[0-9a-fA-F-]{36}$').hasMatch(visual) ? visual : null,
+      visual: id == 'vision' ? _id(raw['visual']) : null,
       scenario: id == 'practice' && raw['scenario'] is String ? raw['scenario'] as String : null,
+      session: session,
+      difficult: session != null && raw['again'] == 'difficult',
     );
   }
 
@@ -87,7 +95,7 @@ class StudioCard extends StatelessWidget {
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Text(code ? 'ARO Code' : s.name, style: TextStyle(color: AppColors.textPrimary, fontSize: 15, fontWeight: FontWeight.w700)),
             const SizedBox(height: 2),
-            Text(code ? 'Where ARO builds, fixes and tests real projects for you.' : s.tagline,
+            Text(code ? 'Where ARO builds, fixes and tests real projects for you.' : hint.session != null ? 'ARO remembers your last practice of this conversation and its feedback.' : s.tagline,
                 style: TextStyle(color: AppColors.textSecondary, fontSize: 13)),
             const SizedBox(height: 10),
             FilledButton.icon(

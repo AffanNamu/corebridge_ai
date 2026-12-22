@@ -28,6 +28,7 @@ import { SPOKEN_INPUT_RULE } from '../_shared/spoken.ts';
 import { studioBlock, studioHint } from '../_shared/studio_hint.ts';
 import type { VisualProject } from '../_shared/visual/records.ts';
 import { mayRecall, recallBlock, recallHint, recallVisual } from '../_shared/visual/recall.ts';
+import { practiceBlock, practiceHint, practiceMemory } from '../_shared/practice/recall.ts';
 import { looksSpoken, readingBlock, understand } from '../_shared/understand.ts';
 import {
   answerIn, codeOf, type ForeignReading, inOwnWords, LANGUAGE_RULE, type LanguageCallOptions, localize, localizePlan, looksForeign, readForeign, WEAK_NOTE,
@@ -668,7 +669,13 @@ export async function handleRequest(req: Request, deps: RouterDeps): Promise<Res
   const visualRead = db && body.studioHints === true && body.visualProjects === true && !pictures.length && mayRecall(said)
     ? db.rpc<VisualProject[]>('aro_visual_list', { p_user: user.uid, p_archived: false }).catch(() => [] as VisualProject[])
     : Promise.resolve([] as VisualProject[]);
-  const [kbDone, connsDone, memoryDone, openAsk, seenBefore, visuals] = await Promise.all([kbRead, connsRead, memoryRead, openRead, seenRead, visualRead]);
+  // "My interview is tomorrow, what should I improve?": what they practised in Live Practice, only for apps that can open it.
+  const saidBefore = messages.filter((m) => m.role === 'user').map((m) => textOf(m.content)).slice(0, -1);
+  const practiceRead = db && body.studioHints === true && body.practiceSessions === true && !pictures.length
+    ? practiceMemory(db, user.uid, [...saidBefore, said], typeof body.conversationId === 'string' ? body.conversationId : null)
+      .catch((e) => (console.warn('practice recall failed', e), null))
+    : Promise.resolve(null);
+  const [kbDone, connsDone, memoryDone, openAsk, seenBefore, visuals, practised] = await Promise.all([kbRead, connsRead, memoryRead, openRead, seenRead, visualRead, practiceRead]);
   if (seenBefore.length) finalMessages = withSystemBlock(finalMessages, earlierBlock(seenBefore, asksAboutPicture(said)));
   kb = kbDone.r;
   const kbMs = kbDone.ms;
@@ -987,11 +994,17 @@ export async function handleRequest(req: Request, deps: RouterDeps): Promise<Res
           steps.record('memory', `Found your project ${visual.name}`);
           finalMessages = withSystemBlock(finalMessages, recallBlock(visual));
         }
-        const found = mayHint && !visual
-          ? studioHint([...messages.filter((m) => m.role === 'user').map((m) => textOf(m.content)).slice(0, -1), said], body.practice === true)
-          : null;
+        const found = mayHint && !visual ? studioHint([...saidBefore, said], body.practice === true) : null;
+        // Something to be made goes first ("build an interview app").
+        const practice = mayHint && !visual && found?.want !== 'make' ? practised : null;
+        if (practice) {
+          const button = !practice.follow || found?.studio === 'practice' ? practiceHint(practice) : null;
+          if (button) metaExtra.studio = button;
+          steps.record('memory', `Found your practice ${practice.session.title}`);
+          finalMessages = withSystemBlock(finalMessages, practiceBlock(practice, button));
+        }
         // An app from before ARO Vision has no button for it, so nothing is said about one.
-        const hint = found?.studio === 'vision' && body.visualProjects !== true ? null : found;
+        const hint = practice || (found?.studio === 'vision' && body.visualProjects !== true) ? null : found;
         if (hint) {
           metaExtra.studio = hint;
           finalMessages = withSystemBlock(finalMessages, studioBlock(hint));

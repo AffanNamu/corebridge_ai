@@ -12,6 +12,8 @@ import 'package:corebridge_mobile/core/services/practice_talk.dart';
 import 'package:corebridge_mobile/core/services/voice_input_service.dart';
 import 'package:corebridge_mobile/core/theme/app_theme.dart';
 import 'package:corebridge_mobile/core/utils/cancel_token.dart';
+import 'package:corebridge_mobile/core/providers/library_providers.dart';
+import 'package:corebridge_mobile/domain/entities/aro_asset.dart';
 import 'package:corebridge_mobile/domain/entities/practice.dart';
 import 'package:corebridge_mobile/presentation/screens/practice_meeting_screen.dart';
 import 'package:corebridge_mobile/presentation/screens/practice_screen.dart';
@@ -399,5 +401,82 @@ void main() {
   test('the chat offers it with the kind of conversation', () {
     final hint = StudioHint.fromMap({'studio': 'practice', 'label': 'Practise it live', 'scenario': 'defence'})!;
     expect((hint.info.route, hint.scenario), ('/practice', 'defence'));
+  });
+
+  const id = '11111111-1111-4111-8111-111111111111';
+
+  test('the chat offers an earlier practice only with a real id', () {
+    final h = StudioHint.fromMap({'studio': 'practice', 'label': 'Repeat the difficult question', 'session': id, 'again': 'difficult'})!;
+    expect((h.session, h.difficult), (id, true));
+    final open = StudioHint.fromMap({'studio': 'practice', 'label': 'Open your feedback', 'session': id})!;
+    expect((open.session, open.difficult), (id, false));
+    final bad = StudioHint.fromMap({'studio': 'practice', 'label': 'x', 'session': '../x', 'again': 'difficult'})!;
+    expect((bad.session, bad.difficult), (null, false));
+    expect(StudioHint.fromMap({'studio': 'image', 'label': 'x', 'session': id})!.session, isNull);
+  });
+
+  Future<void> remembered(WidgetTester tester, PracticeAgain again) async {
+    await tester.pumpWidget(ProviderScope(
+      overrides: [
+        practiceClientProvider.overrideWithValue(client), practiceEarsProvider.overrideWithValue(ears), practiceVoiceProvider.overrideWithValue(voice), practiceAgainProvider.overrideWith((ref) => again),
+      ],
+      child: MaterialApp(theme: AppTheme.dark(), home: const PracticeScreen()),
+    ));
+    for (var i = 0; i < 10; i++) {
+      await tester.pump(const Duration(milliseconds: 200));
+    }
+  }
+
+  testWidgets('from the chat, the difficult questions start at once and lead back to that chat', (tester) async {
+    await remembered(tester, const PracticeAgain(id, difficult: true, chatId: 'c9'));
+    expect(client.calls.firstWhere((c) => c.$1 == 'get').$2['id'], id);
+    final starts = client.calls.where((c) => c.$1 == 'start').toList();
+    expect(starts.length, 1);
+    expect((starts.single.$2['from'] as Map)['again'], 'difficult');
+    expect(starts.single.$2['chat_id'], 'c9');
+    expect(find.byKey(const ValueKey('practice-meeting')), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('from the chat, the feedback opens with what changed since the last practice', (tester) async {
+    await remembered(tester, const PracticeAgain(id));
+    expect(client.calls.where((c) => c.$1 == 'start'), isEmpty);
+    expect(find.byKey(const ValueKey('practice-session')), findsOneWidget);
+    await tester.scrollUntilVisible(find.byKey(const ValueKey('practice-progress')), 200, scrollable: find.byType(Scrollable).last);
+    expect(find.textContaining('Better: clear'), findsOneWidget);
+    expect(find.text('0 of 3 strong'), findsOneWidget);
+    expect(find.text('1 of 2 strong'), findsOneWidget);
+    expect(find.textContaining('The level was different'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('a project becomes the preparation', (tester) async {
+    await tester.pumpWidget(ProviderScope(
+      overrides: [
+        practiceClientProvider.overrideWithValue(client), practiceEarsProvider.overrideWithValue(ears), practiceVoiceProvider.overrideWithValue(voice),
+        projectsProvider.overrideWith((ref) async => [AroProject(id: 'p1', name: 'Road job', description: 'Site engineer', updatedAt: DateTime(2026))]),
+      ],
+      child: MaterialApp(theme: AppTheme.dark(), home: const PracticeScreen()),
+    ));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.scrollUntilVisible(find.byKey(const ValueKey('practice-project')), 200, scrollable: find.byType(Scrollable).first);
+    await tester.ensureVisible(find.byKey(const ValueKey('practice-project')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('practice-project')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('practice-project-p1')));
+    await tester.pumpAndSettle();
+    expect(find.widgetWithText(InputChip, 'Road job'), findsOneWidget);
+    expect(find.byKey(const ValueKey('practice-project')), findsNothing);
+    await tester.ensureVisible(find.byKey(const ValueKey('practice-read')));
+    await tester.tap(find.byKey(const ValueKey('practice-read')));
+    await tester.pumpAndSettle();
+    expect(client.calls.firstWhere((c) => c.$1 == 'prepare').$2['project_id'], 'p1');
+    await tester.tap(find.byKey(const ValueKey('practice-start')));
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(client.calls.firstWhere((c) => c.$1 == 'start').$2['project_id'], 'p1');
+    await tester.pumpWidget(const SizedBox());
   });
 }

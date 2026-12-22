@@ -105,17 +105,30 @@ class PracticeFeedback {
         wordsPerAnswer = _n(_m(m['speaking'])['words_per_answer']), wordsPerMinute = _n(_m(m['speaking'])['words_per_minute']);
 }
 
+/// What changed since the last practice of the same conversation, counted by the server from both feedbacks.
+class PracticeProgress {
+  final List<({DateTime? at, String difficulty, int strong, int answers})> practices;
+  final List<String> better, worse, still;
+  final List<({String question, String before, String now})> questions;
+  PracticeProgress.fromMap(Map<String, dynamic> m)
+      : practices = [for (final p in _l(m['practices'])) (at: DateTime.tryParse(_s(p['at']))?.toLocal(), difficulty: _s(p['difficulty']), strong: _n(p['strong']), answers: _n(p['answers']))],
+        better = _t(m['better']), worse = _t(m['worse']), still = _t(m['still']),
+        questions = [for (final q in _l(m['questions'])) (question: _s(q['question']), before: _s(q['before']), now: _s(q['now']))];
+}
+
 class PracticeSession {
   final String id, title;
   final bool finished, keepsWords;
   final PracticeSetup setup;
   final PracticeFeedback? feedback;
+  final PracticeProgress? progress;
   final String? chatId;
   final int seconds, answers;
   final List<PracticeTurn> turns;
   PracticeSession.fromMap(Map<String, dynamic> m)
       : id = _s(m['id']), title = _s(m['title']), finished = m['status'] == 'finished', keepsWords = m['keep_transcript'] == true,
         setup = PracticeSetup.fromMap(_m(m['setup'])), feedback = m['feedback'] is Map ? PracticeFeedback.fromMap(_m(m['feedback'])) : null,
+        progress = m['progress'] is Map ? PracticeProgress.fromMap(_m(m['progress'])) : null,
         chatId = m['chat_id'] is String ? m['chat_id'] as String : null, seconds = _n(m['seconds']), answers = _n(m['answers']),
         turns = [for (final t in _l(m['turns'])) if (_s(t['text']).isNotEmpty) PracticeTurn.fromMap(t)];
 }
@@ -135,6 +148,16 @@ class PracticeFromChat {
   final String? chatId, scenario;
   final List<({bool user, String text})> messages;
   const PracticeFromChat({required this.messages, this.chatId, this.scenario});
+}
+
+/// An earlier practice the chat found: opened with its feedback, or its difficult questions repeated at once.
+class PracticeAgain {
+  final String id;
+  final bool difficult;
+
+  /// The chat to go back to afterwards.
+  final String? chatId;
+  const PracticeAgain(this.id, {this.difficult = false, this.chatId});
 }
 
 String practiceMinutes(int seconds) => seconds < 60 ? 'under a minute' : '${(seconds / 60).round()} min';

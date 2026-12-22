@@ -1,8 +1,9 @@
 'use client';
 
-import { FileText, MessageSquare, Paperclip, Sparkles, X } from 'lucide-react';
+import { FileText, Folder, MessageSquare, Paperclip, Sparkles, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { useTermsGate } from '@/components/TermsDialog';
+import { callFn, type Project } from '@/lib/api';
 import { readAttachment } from '@/lib/attachments';
 import { type Brief, type FromChat, LANGUAGES, type Options, PARTNERS, practice, type Session, type Setup } from '@/lib/practice';
 
@@ -26,6 +27,8 @@ export function SetUp({ options, from, onStart }: { options: Options; from: From
   const [chat, setChat] = useState(from);
   const [notes, setNotes] = useState('');
   const [documents, setDocuments] = useState<{ name: string; text: string }[]>([]);
+  const [projects, setProjects] = useState<Project[]>([]);
+  const [project, setProject] = useState<Project | null>(null);
   const [brief, setBrief] = useState<Brief | null>(null);
   const [busy, setBusy] = useState<'' | 'prepare' | 'start'>('');
   const [error, setError] = useState('');
@@ -44,15 +47,18 @@ export function SetUp({ options, from, onStart }: { options: Options; from: From
     } catch { /* the usual choices */ }
   }, [options]);
 
+  // Without projects (or when they can't be read) the choice isn't shown.
+  useEffect(() => { callFn<{ projects: Project[] }>('aro-assets', 'project_list').then((r) => setProjects(r.projects), () => {}); }, []);
+
   const chosen = options.scenarios.find((s) => s.id === scenario);
-  const material = !!(chat || notes.trim() || documents.length);
+  const material = !!(chat || project || notes.trim() || documents.length);
   const run = async (what: 'prepare' | 'start', work: () => Promise<void>) => {
     setBusy(what);
     setError('');
     try { await gate(work); } catch (e) { setError((e as Error).message); } finally { setBusy(''); }
   };
   const read = async (): Promise<Brief> => {
-    const r = await practice<{ setup: Partial<Setup>; brief: Brief }>('prepare', { ...(scenario ? { scenario } : {}), ...(chat ? { messages: chat.messages, conversation_id: chat.chatId } : {}), notes, documents });
+    const r = await practice<{ setup: Partial<Setup>; brief: Brief }>('prepare', { ...(scenario ? { scenario } : {}), ...(chat ? { messages: chat.messages, conversation_id: chat.chatId } : {}), ...(project ? { project_id: project.id } : {}), notes, documents });
     if (r.setup.scenario) setScenario(r.setup.scenario);
     setDetails((d) => ({ ...r.setup.details, ...Object.fromEntries(Object.entries(d).filter(([, v]) => v.trim())) }));
     setRole((v) => v || (r.setup.role ?? ''));
@@ -82,7 +88,7 @@ export function SetUp({ options, from, onStart }: { options: Options; from: From
     try { localStorage.setItem(KEEP, JSON.stringify({ language, partner, style, difficulty, keep })); } catch { /* not kept */ }
     const known = brief ?? (material ? await read() : EMPTY);
     const { session } = await practice('start', {
-      setup: { scenario, mode, difficulty, style, language, partner, details, ...(role.trim() ? { role: role.trim() } : {}), ...(minutes ? { minutes } : {}) }, brief: known, keep_transcript: keep, ...(chat?.chatId ? { chat_id: chat.chatId } : {}),
+      setup: { scenario, mode, difficulty, style, language, partner, details, ...(role.trim() ? { role: role.trim() } : {}), ...(minutes ? { minutes } : {}) }, brief: known, keep_transcript: keep, ...(chat?.chatId ? { chat_id: chat.chatId } : {}), ...(project ? { project_id: project.id } : {}),
     });
     onStart(session);
   });
@@ -107,14 +113,16 @@ export function SetUp({ options, from, onStart }: { options: Options; from: From
       <section>
         <h2 className="text-xl font-semibold">What should ARO know? <span className="text-sm font-normal text-text-muted">Optional</span></h2>
         <p className="mb-3 text-sm text-text-secondary">Your CV, the job advert, your slides or notes. ARO asks about them; it never says your answers for you.</p>
-        {(chat || documents.length > 0) && <ul className="mb-3 flex flex-wrap gap-2">
+        {(chat || project || documents.length > 0) && <ul className="mb-3 flex flex-wrap gap-2">
           {chat && <li className="chip-on flex items-center gap-2"><MessageSquare size={14} aria-hidden />Your chat<button aria-label="Remove your chat" onClick={() => { setChat(null); setBrief(null); }}><X size={14} aria-hidden /></button></li>}
+          {project && <li className="chip-on flex items-center gap-2"><Folder size={14} aria-hidden /><span className="max-w-[14rem] truncate">{project.name}</span><button aria-label={`Remove ${project.name}`} onClick={() => { setProject(null); setBrief(null); }}><X size={14} aria-hidden /></button></li>}
           {documents.map((d, i) => <li key={i} className="chip-on flex items-center gap-2"><FileText size={14} aria-hidden /><span className="max-w-[14rem] truncate">{d.name}</span><button aria-label={`Remove ${d.name}`} onClick={() => { setDocuments(documents.filter((_, k) => k !== i)); setBrief(null); }}><X size={14} aria-hidden /></button></li>)}
         </ul>}
         <textarea dir="auto" className="input min-h-[5.5rem]" aria-label="Notes" placeholder="Write or paste notes here" value={notes} maxLength={20_000} onChange={(e) => { setNotes(e.target.value); setBrief(null); }} />
         <input ref={files} type="file" multiple hidden accept=".pdf,.doc,.docx,.ppt,.pptx,.xlsx,.odt,.odp,.rtf,.txt,.md,.epub" onChange={(e) => { void attach(e.target.files); e.target.value = ''; }} />
         <div className="mt-2 flex flex-wrap gap-2">
           <button className="btn-ghost" onClick={() => files.current?.click()} disabled={documents.length >= 5}><Paperclip size={16} aria-hidden />Add documents</button>
+          {projects.length > 0 && !project && <label className="btn-ghost relative cursor-pointer focus-within:border-accent"><Folder size={16} aria-hidden />Use a project<select aria-label="Use a project" className="absolute inset-0 cursor-pointer opacity-0" value="" onChange={(e) => { setProject(projects.find((p) => p.id === e.target.value) ?? null); setBrief(null); }}><option value="" disabled>Choose a project</option>{projects.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select></label>}
           {material && !brief && <button className="btn-ghost" disabled={!!busy} onClick={() => void run('prepare', async () => { await read(); })}><Sparkles size={16} aria-hidden />{busy === 'prepare' ? 'Reading…' : 'Show what ARO understands'}</button>}
         </div>
         {busy === 'prepare' && <p role="status" className="mt-3 text-sm text-text-secondary">ARO is reading your preparation. This takes a moment.</p>}

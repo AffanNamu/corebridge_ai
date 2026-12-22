@@ -22,7 +22,12 @@ export interface Feedback {
 }
 export interface Session {
   id: string; title: string; status: 'active' | 'finished'; setup: Setup; brief: Brief; feedback: Feedback | null; keep_transcript: boolean; parent_id: string | null; chat_id: string | null;
-  seconds: number; answers: number; created_at: string; last_activity: string; turns: Turn[];
+  seconds: number; answers: number; created_at: string; last_activity: string; turns: Turn[]; progress?: Progress | null;
+}
+/** Compared with the practice of the same conversation before this one; counted on the server. */
+export interface Progress {
+  practices: { id: string; at: string; difficulty: string; strong: number; answers: number }[]; better: string[]; worse: string[]; still: string[];
+  questions: { question: string; before: Answer['rating']; now: Answer['rating'] }[];
 }
 export interface SessionCard { id: string; title: string; status: 'active' | 'finished'; setup: Setup; summary: string | null; hard: number; seconds: number; answers: number; last_activity: string }
 
@@ -91,6 +96,18 @@ export function takePreparation(): FromChat | null {
     const p = JSON.parse(sessionStorage.getItem(KEY) ?? 'null') as FromChat | null;
     sessionStorage.removeItem(KEY);
     return p && Array.isArray(p.messages) ? p : null;
+  } catch { return null; }
+}
+
+const AGAIN = 'aro-practice-again';
+export interface OpenAgain { id: string; again?: 'difficult'; chatId?: string }
+/** Which practice the page that opens next repeats at once. Not in the address, so a reload or a link never starts one. */
+export function setAgain(p: OpenAgain): void { try { sessionStorage.setItem(AGAIN, JSON.stringify(p)); } catch { /* the feedback opens, with its own buttons */ } }
+export function takeAgain(id: string): OpenAgain | null {
+  try {
+    const p = JSON.parse(sessionStorage.getItem(AGAIN) ?? 'null') as OpenAgain | null;
+    sessionStorage.removeItem(AGAIN);
+    return p?.id === id ? p : null;
   } catch { return null; }
 }
 

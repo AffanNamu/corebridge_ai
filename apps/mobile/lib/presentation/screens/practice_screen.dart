@@ -21,6 +21,9 @@ import 'practice_meeting_screen.dart';
 /// The chat that is the preparation, for the Live Practice screen that opens next. Taken once.
 final practiceFromChatProvider = StateProvider<PracticeFromChat?>((ref) => null);
 
+/// An earlier practice the chat found, for the Live Practice screen that opens next. Taken once.
+final practiceAgainProvider = StateProvider<PracticeAgain?>((ref) => null);
+
 final practiceOptionsProvider = FutureProvider<PracticeOptions>((ref) => ref.watch(practiceClientProvider).options());
 final practiceSessionsProvider = FutureProvider.autoDispose<List<PracticeCard>>((ref) => ref.watch(practiceClientProvider).list());
 
@@ -51,10 +54,21 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen> {
     _from = ref.read(practiceFromChatProvider);
     _preparing = _from != null;
     if (_from != null) Future.microtask(() { if (mounted) ref.read(practiceFromChatProvider.notifier).state = null; });
+    final again = ref.read(practiceAgainProvider);
+    if (again != null) {
+      Future.microtask(() {
+        if (!mounted) return;
+        ref.read(practiceAgainProvider.notifier).state = null;
+        _do(() async {
+          final s = await ref.read(practiceClientProvider).session('get', {'id': again.id});
+          if (mounted) await _open(s, talk: false, again: again);
+        });
+      });
+    }
   }
 
-  Future<void> _open(PracticeSession session, {required bool talk}) async {
-    await Navigator.of(context, rootNavigator: true).push(MaterialPageRoute<void>(builder: (_) => PracticeSessionScreen(session: session, talk: talk)));
+  Future<void> _open(PracticeSession session, {required bool talk, PracticeAgain? again}) async {
+    await Navigator.of(context, rootNavigator: true).push(MaterialPageRoute<void>(builder: (_) => PracticeSessionScreen(session: session, talk: talk, again: again)));
     if (!mounted) return;
     setState(() { _preparing = false; _from = null; });
     ref.invalidate(practiceSessionsProvider);
@@ -161,7 +175,10 @@ class PracticeSessionScreen extends ConsumerStatefulWidget {
 
   /// Starts talking at once.
   final bool talk;
-  const PracticeSessionScreen({super.key, required this.session, this.talk = false});
+
+  /// How the chat opened it.
+  final PracticeAgain? again;
+  const PracticeSessionScreen({super.key, required this.session, this.talk = false, this.again});
 
   @override
   ConsumerState<PracticeSessionScreen> createState() => _PracticeSessionScreenState();
@@ -176,6 +193,7 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> {
   void initState() {
     super.initState();
     if (widget.talk) WidgetsBinding.instance.addPostFrameCallback((_) => _talk());
+    if (widget.again?.difficult == true && _s.finished) WidgetsBinding.instance.addPostFrameCallback((_) => _again('difficult'));
   }
 
   Future<void> _talk() async {
@@ -210,6 +228,7 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> {
         final next = partners[(partners.indexOf(partnerOf(_s.setup.partner)) + 1) % partners.length];
         final s = await ref.read(practiceClientProvider).session('start', {
           'from': {'id': _s.id, 'again': how == 'other' ? 'same' : how}, 'keep_transcript': _s.keepsWords,
+          if (widget.again?.chatId case final id?) 'chat_id': id,
           if (how == 'other') 'setup': {'partner': next.id, 'style': styles.isEmpty ? _s.setup.style : styles[(styles.indexOf(_s.setup.style) + 1) % styles.length]},
         });
         if (!mounted) return;
@@ -300,6 +319,7 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> {
                       label: const Text('Back to your chat'),
                     ),
                 ]),
+                if (_s.progress case final p? when p.practices.length > 1) ..._since(p),
                 if (f.answers.isNotEmpty) _h('Your answers'),
                 for (final a in f.answers) _answer(a),
                 if (f.scores.isNotEmpty) _h('How it came across'),
@@ -343,8 +363,56 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> {
     );
   }
 
+  static (String, Color) _rating(String r) =>
+      switch (r) { 'good' => ('Strong', AppColors.success), 'fair' => ('Fair', AppColors.textSecondary), 'unanswered' => ('Not answered', AppColors.error), _ => ('Needs work', AppColors.error) };
+
+  /// What changed since the last practice of the same conversation.
+  List<Widget> _since(PracticeProgress p) {
+    final levels = ref.watch(practiceOptionsProvider).valueOrNull?.difficulties ?? const <String, String>{};
+    final small = TextStyle(color: AppColors.textSecondary, fontSize: 13);
+    return [
+      _h('Since your last practice'),
+      KeyedSubtree(
+        key: const ValueKey('practice-progress'),
+        child: _box(Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          for (final (name, items, color) in [('Better', p.better, AppColors.success), ('Still needs work', p.still, AppColors.error), ('Less strong this time', p.worse, AppColors.textSecondary)])
+            if (items.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 8),
+                child: Text.rich(TextSpan(children: [TextSpan(text: '$name: ', style: TextStyle(color: color, fontWeight: FontWeight.w700)), TextSpan(text: items.join(', '))]), style: TextStyle(color: AppColors.textPrimary, fontSize: 14, height: 1.4)),
+              ),
+          for (final q in p.questions)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                _p(q.question, size: 14),
+                Text.rich(TextSpan(children: [
+                  TextSpan(text: '${_rating(q.before).$1}  '),
+                  WidgetSpan(alignment: PlaceholderAlignment.middle, child: Icon(Icons.arrow_forward_rounded, size: 14, color: AppColors.textMuted)),
+                  const TextSpan(text: '  '),
+                  TextSpan(text: _rating(q.now).$1, style: TextStyle(color: _rating(q.now).$2, fontWeight: FontWeight.w700)),
+                ]), semanticsLabel: 'Before: ${_rating(q.before).$1}. Now: ${_rating(q.now).$1}.', style: small),
+              ]),
+            ),
+          Divider(height: 18, color: AppColors.border),
+          for (final (i, x) in p.practices.indexed)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 2),
+              child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Expanded(flex: 4, child: Text(i == p.practices.length - 1 ? 'This time' : _when(x.at), style: small)),
+                Expanded(flex: 4, child: Text(levels[x.difficulty] ?? x.difficulty, style: small)),
+                Expanded(flex: 5, child: Text('${x.strong} of ${x.answers} strong', textAlign: TextAlign.end, style: TextStyle(color: AppColors.textPrimary, fontSize: 13, fontWeight: FontWeight.w600))),
+              ]),
+            ),
+          if (p.practices.last.difficulty != p.practices[p.practices.length - 2].difficulty)
+            Padding(padding: const EdgeInsets.only(top: 6), child: Text('The level was different, so the two are not exactly the same test.', style: TextStyle(color: AppColors.textMuted, fontSize: 12))),
+        ])),
+      ),
+    ];
+  }
+
   Widget _answer(PracticeAnswer a) {
-    final (label, color) = switch (a.rating) { 'good' => ('Strong', AppColors.success), 'fair' => ('Fair', AppColors.textSecondary), 'unanswered' => ('Not answered', AppColors.error), _ => ('Needs work', AppColors.error) };
+    final (label, color) = _rating(a.rating);
     return _box(Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Expanded(child: Text(a.question, style: TextStyle(color: AppColors.textPrimary, fontWeight: FontWeight.w600, height: 1.35))),

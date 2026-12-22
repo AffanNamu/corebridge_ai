@@ -1,6 +1,7 @@
 // A practice session: what is practised, what ARO knows about it, what was said, and the feedback.
 
 import { type Difficulty, DIFFICULTIES, PARTNERS, type Scenario, scenarioOf, type Style, STYLES } from './scenarios.ts';
+import type { Progress } from './progress.ts';
 
 export type Mode = 'prepared' | 'spontaneous';
 
@@ -77,6 +78,8 @@ export interface Session {
   created_at: string;
   last_activity: string;
   turns: Turn[];
+  /** Compared with earlier practices of the same conversation; worked out when it is read. */
+  progress?: Progress | null;
 }
 
 const one = (v: unknown, max: number): string => (typeof v === 'string' ? v.replace(/\s+/g, ' ').trim().slice(0, max) : '');

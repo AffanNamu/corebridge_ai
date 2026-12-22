@@ -3,8 +3,8 @@
 // POST JSON { action, ... }, Firebase sign-in:
 //   options   {}                                         → { scenarios, difficulties, styles }
 //   list      {}                                         → { sessions }
-//   get       { id }                                     → { session }
-//   prepare   { scenario?, messages?: [{ role, text }], conversation_id?, notes?, documents?: [{ name, text }] }
+//   get       { id }                                     → { session }   (with progress since the practice before it)
+//   prepare   { scenario?, messages?: [{ role, text }], conversation_id?, project_id?, notes?, documents?: [{ name, text }] }
 //                → { setup, brief }     (what ARO understood from the preparation; nothing is stored)
 //   start     { setup, brief?, keep_transcript?, chat_id?, project_id?, from?: { id, again: same|difficult|harder } }  → { session }
 //   turn      { id, turn_id, kind?: start|answer|silence|repeat|resume|close, text?, cut?, speech_ms?, heard_ms?, seconds? }  → SSE:
@@ -28,7 +28,8 @@ import { streamChat } from '../_shared/llm/chat_stream.ts';
 import { ProviderError, type StreamEvent } from '../_shared/llm/types.ts';
 import { feedbackPrompt, hardQuestions, readFeedback, tooShort, withoutWords } from '../_shared/practice/feedback.ts';
 import { heardOf, type Kind, partnerPrompt, SpokenStream } from '../_shared/practice/partner.ts';
-import { hasMaterial, materialOf, preparePrompt, readPreparation } from '../_shared/practice/prepare.ts';
+import { hasMaterial, materialOf, preparePrompt, PROJECT_TEXTS, type ProjectMaterial, readPreparation } from '../_shared/practice/prepare.ts';
+import { earlierOf, type PracticeCard, progressOf } from '../_shared/practice/progress.ts';
 import { DIFFICULTIES, type Difficulty, PARTNERS, SCENARIOS, scenarioOf, STYLES } from '../_shared/practice/scenarios.ts';
 import { type Brief, briefOf, type Feedback, type Session, setupOf, speakingOf, titleOf } from '../_shared/practice/session.ts';
 import { sessionText } from '../_shared/practice/export.ts';
@@ -76,6 +77,33 @@ async function load(db: Db, user: string, id: unknown): Promise<Session> {
   return { ...s, brief: briefOf(s.brief) };
 }
 
+/** What got better since the last practice of the same conversation. Not worth an error when it can't be read. */
+async function withProgress(db: Db, user: string, s: Session): Promise<Session> {
+  if (!s.feedback || s.feedback.short) return s;
+  try {
+    const cards = earlierOf(s, await db.rpc<PracticeCard[]>('aro_practice_list', { p_user: user }) ?? []);
+    if (!cards.length) return s;
+    const earlier = await Promise.all(cards.map((c) => db.rpc<Session | null>('aro_practice_get', { p_user: user, p_id: c.id })));
+    return { ...s, progress: progressOf(s, earlier.filter((e) => e !== null)) };
+  } catch (err) {
+    console.warn('practice progress failed:', err instanceof Error ? err.message : err);
+    return s;
+  }
+}
+
+/** The project's own words and the texts in it. Pictures, sound and files without text stay out. */
+async function projectMaterial(db: Db, user: string, id: string): Promise<ProjectMaterial> {
+  const [projects, assets] = await Promise.all([
+    db.rpc<{ id: string; name: string; description: string | null }[]>('aro_project_list', { p_user: user }),
+    db.rpc<{ id: string; preview: string | null }[]>('aro_asset_list', { p_user: user, p_filter: { project_id: id, limit: 60 } }),
+  ]);
+  const project = projects?.find((p) => p.id === id.toLowerCase());
+  if (!project) throw new Refused('This project was not found.', 404);
+  const texts = await Promise.all((assets ?? []).filter((a) => a.preview?.trim()).slice(0, PROJECT_TEXTS)
+    .map((a) => db.rpc<{ title: string; text: string | null } | null>('aro_asset_get', { p_user: user, p_id: a.id })));
+  return { name: project.name, description: project.description ?? '', documents: texts.flatMap((t) => (t?.text?.trim() ? [{ name: t.title, text: t.text }] : [])) };
+}
+
 const ms = (v: unknown, max = 600_000): number | undefined => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? Math.round(Math.min(v, max)) : undefined);
 
 export async function handleRequest(req: Request, deps: PracticeDeps): Promise<Response> {
@@ -105,13 +133,13 @@ export async function handleRequest(req: Request, deps: PracticeDeps): Promise<R
       case 'list':
         return jsonResponse({ sessions: await db.rpc('aro_practice_list', { p_user: uid }) });
       case 'get':
-        return jsonResponse({ session: await load(db, uid, body.id) });
+        return jsonResponse({ session: await withProgress(db, uid, await load(db, uid, body.id)) });
       case 'update': {
         const s = await load(db, uid, body.id);
         await call(db, 'aro_practice_update', {
           p_user: uid, p_id: s.id, p: { ...(typeof body.title === 'string' ? { title: body.title } : {}), ...(typeof body.keep_transcript === 'boolean' ? { keep_transcript: body.keep_transcript } : {}) },
         });
-        return jsonResponse({ session: await load(db, uid, s.id) });
+        return jsonResponse({ session: await withProgress(db, uid, await load(db, uid, s.id)) });
       }
       case 'export': {
         const s = await load(db, uid, body.id);
@@ -216,8 +244,11 @@ async function prepare(body: any, deps: Deps): Promise<Response> {
     const memory = await deps.db.rpc<{ summary?: string } | null>('aro_conversation_memory_get', { p_user: deps.user.uid, p_conversation: body.conversation_id }).catch(() => null);
     summary = memory?.summary ?? '';
   }
-  const material = materialOf(body, summary);
-  if (!hasMaterial(material)) throw new Refused('There is nothing to prepare from yet. Add notes or a document, or start without them.');
+  const project = isId(body.project_id) ? await projectMaterial(deps.db, deps.user.uid, body.project_id) : null;
+  const material = materialOf(body, summary, project);
+  if (!hasMaterial(material)) {
+    throw new Refused(project ? `There is no text in “${project.name}” yet. Add notes or a document, or start without them.` : 'There is nothing to prepare from yet. Add notes or a document, or start without them.');
+  }
   const refused = await terms(deps);
   if (refused) return refused;
   const limits = await limitsOf(deps);
@@ -326,7 +357,7 @@ async function finish(body: any, deps: Deps): Promise<Response> {
   const { db } = deps;
   const uid = deps.user.uid;
   const s = await load(db, uid, body.id);
-  if (s.status === 'finished' && s.feedback && !s.feedback.short && body.again !== true) return jsonResponse({ session: s });
+  if (s.status === 'finished' && s.feedback && !s.feedback.short && body.again !== true) return jsonResponse({ session: await withProgress(db, uid, s) });
   if (s.status === 'finished' && !s.turns.length) throw new Refused('The words of this conversation were not kept, so new feedback is not possible.');
   const scenario = scenarioOf(s.setup.scenario)!;
   const seconds = ms(body.seconds, 86_400) ?? s.seconds;
@@ -342,7 +373,7 @@ async function finish(body: any, deps: Deps): Promise<Response> {
     if (!feedback.summary && !feedback.answers.some((a) => a.why)) throw new ProviderError("ARO couldn't write the feedback just now. Your conversation is kept; try again.", 502, true);
   }
   await call(db, 'aro_practice_finish', { p_user: uid, p_id: s.id, p_feedback: s.keep_transcript ? feedback : withoutWords(feedback), p_seconds: seconds });
-  return jsonResponse({ session: await load(db, uid, s.id) });
+  return jsonResponse({ session: await withProgress(db, uid, await load(db, uid, s.id)) });
 }
 
 function stream(run: (send: (payload: Record<string, unknown>) => void) => Promise<void>): Response {

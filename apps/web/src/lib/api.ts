@@ -121,6 +121,8 @@ export async function* streamChat(params: {
       visualProjects: true,
       // And the one that practises a coming conversation (docs/LIVE_CONVERSATIONS.md).
       practice: true,
+      // And the one that opens an earlier practice again.
+      practiceSessions: true,
     }),
   });
   if (!res.ok || !res.body) {

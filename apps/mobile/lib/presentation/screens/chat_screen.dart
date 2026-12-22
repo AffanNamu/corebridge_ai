@@ -419,6 +419,13 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   }
 
   /// Rehearses the conversation this chat prepared: the chat goes along, so nothing has to be said again.
+  /// Opens the practice this chat remembered.
+  void _openPractice(StudioHint hint) {
+    final id = _conversationId;
+    ref.read(practiceAgainProvider.notifier).state = PracticeAgain(hint.session!, difficult: hint.difficult, chatId: id == null || id.startsWith('local-') ? null : id);
+    context.push('/practice');
+  }
+
   void _practiseLive([String? scenario]) {
     final said = _messages.where((m) => m.content.trim().isNotEmpty && !_errorMessageIds.contains(m.id)).toList();
     final id = _conversationId;
@@ -644,7 +651,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                                     final hint = _studio!;
                                     return StudioCard(
                                       hint: hint,
-                                      onOpen: () => hint.studio == 'practice' ? _practiseLive(hint.scenario) : openStudioFromChat(context, ref, hint, carried: _carried()),
+                                      onOpen: () => hint.session != null ? _openPractice(hint) : hint.studio == 'practice' ? _practiseLive(hint.scenario) : openStudioFromChat(context, ref, hint, carried: _carried()),
                                       onDismiss: () => setState(() {
                                         _closedStudios.add(hint.studio);
                                         _studio = null;

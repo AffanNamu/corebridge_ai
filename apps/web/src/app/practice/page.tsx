@@ -2,7 +2,7 @@
 
 import { ArrowLeft, Pencil, Play, Trash2 } from 'lucide-react';
 import { useRouter } from 'next/navigation';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { StudioGlyph } from '@/components/Icons';
 import { MoreMenu } from '@/components/HistoryView';
 import { FeedbackView } from '@/components/practice/FeedbackView';
@@ -11,7 +11,7 @@ import { SetUp } from '@/components/practice/SetUp';
 import { Shell } from '@/components/Shell';
 import { useTermsGate } from '@/components/TermsDialog';
 import { RequireAuth } from '@/lib/auth';
-import { type FromChat, minutesOf, type Options, partnerOf, PARTNERS, practice, type Session, type SessionCard, takePreparation } from '@/lib/practice';
+import { type FromChat, minutesOf, type OpenAgain, type Options, partnerOf, PARTNERS, practice, type Session, type SessionCard, takeAgain, takePreparation } from '@/lib/practice';
 
 const isId = (v: string | null): v is string => !!v && /^[0-9a-f-]{36}$/i.test(v);
 const when = (iso: string) => { const d = Math.floor((Date.now() - Date.parse(iso)) / 86_400_000); return d <= 0 ? 'today' : d === 1 ? 'yesterday' : d < 30 ? `${d} days ago` : new Date(iso).toLocaleDateString(); };
@@ -29,6 +29,11 @@ export default function PracticePage() {
   const [error, setError] = useState('');
   const [problem, setProblem] = useState('');
 
+  /** The chat the user came from to repeat a practice, so they can go back to it. */
+  const chat = useRef<string | undefined>(undefined);
+  const wish = useRef<OpenAgain | null>(null);
+  const repeat = useRef<(s: Session, how: 'difficult') => Promise<void>>(async () => {});
+
   const load = useCallback(async () => {
     setError('');
     try {
@@ -39,13 +44,29 @@ export default function PracticePage() {
   }, []);
   const show = useCallback(async (id: string) => {
     setProblem('');
-    try { setSession((await practice('get', { id })).session); } catch (e) { setError((e as Error).message); }
+    try {
+      const s = (await practice('get', { id })).session;
+      setSession(s);
+      return s;
+    } catch (e) { setError((e as Error).message); return null; }
   }, []);
   useEffect(() => {
     const p = takePreparation();
     if (p) { setFrom(p); setPreparing(true); }
     void load();
-    const read = () => { const id = new URLSearchParams(location.search).get('id'); if (isId(id)) void show(id); else { setSession(null); setTalking(false); } };
+    // The chat's button "Repeat the difficult questions" opens the practice and starts them.
+    const first = new URLSearchParams(location.search).get('id');
+    if (isId(first)) wish.current ??= takeAgain(first);
+    chat.current ??= wish.current?.chatId;
+    const read = () => {
+      const id = new URLSearchParams(location.search).get('id');
+      if (!isId(id)) { setSession(null); setTalking(false); return; }
+      void show(id).then((s) => {
+        const how = wish.current?.id === id ? wish.current.again : undefined;
+        wish.current = null;
+        if (s && how && s.status === 'finished') void repeat.current(s, how);
+      });
+    };
     read();
     addEventListener('popstate', read);
     return () => removeEventListener('popstate', read);
@@ -65,10 +86,12 @@ export default function PracticePage() {
     const manner = options?.styles.map((x) => x.id) ?? [];
     try {
       await gate(async () => open((await practice('start', {
-        from: { id: s.id, again: how === 'style' ? 'same' : how }, keep_transcript: s.keep_transcript, ...(how === 'style' ? { setup: { partner: next, style: manner[(manner.indexOf(s.setup.style) + 1) % manner.length] ?? s.setup.style } } : {}),
+        from: { id: s.id, again: how === 'style' ? 'same' : how }, keep_transcript: s.keep_transcript, ...(chat.current ? { chat_id: chat.current } : {}), ...(how === 'style' ? { setup: { partner: next, style: manner[(manner.indexOf(s.setup.style) + 1) % manner.length] ?? s.setup.style } } : {}),
       })).session, true));
     } catch (e) { setProblem((e as Error).message); }
   };
+
+  repeat.current = again;
 
   return (
     <RequireAuth>

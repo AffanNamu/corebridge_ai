@@ -6,7 +6,7 @@ can have the difficult questions again.
 
 **Status.** Built, and the server is live since 2026-12-22. The app and the website are tested with stand-ins for the language
 model, the microphone and the voice; the real instructions are tested with the real hosted model (sections 7 and 8). Not done
-yet: a whole conversation by a signed-in person on a real phone (section 9). Until then no phase counts as finished.
+yet: a whole conversation by a signed-in person on a real phone (section 10). Until then no phase counts as finished.
 
 ## 1. What was there before (audit)
 
@@ -83,7 +83,35 @@ what the scenario judges, topics to study and the next practice.
 - **Next:** again, only the difficult questions, harder, with someone else, or back to the chat. The next session knows
   which questions were hard and what was advised.
 
-## 6. Privacy and safety
+## 6. Memory: chat, projects, progress
+
+**The chat remembers.** "My interview is tomorrow, what should I improve?" in a normal chat finds the last practice of that
+conversation and answers from its feedback: what was strong, which questions were hard, what to say better. A button under the
+answer starts a new practice with the difficult questions, or opens the feedback.
+
+- `_shared/practice/recall.ts` decides with rules, without a model call: the kind of conversation, the subject ("an interview
+  as a nurse" is not the one for site engineer), words from its name, and how recent it is (60 days). After coming back to the
+  chat a practice started from, short questions such as "how did I do?" are enough.
+- One practice at most, as data and not as instructions, with the rule to invent nothing and promise nothing. A short question
+  right after it still knows it. Asking for a *new* or *another* conversation, or for something to be built, leaves it out.
+- Only for apps that send `practiceSessions: true`; older ones keep the usual "Practise it live". The button's answer is
+  `meta.studio {studio: "practice", session, again?}`. The website keeps the wish to start at once out of the address, so a
+  link or a reload never starts a conversation.
+- The reads run beside the chat's other reads, so an answer waits for them only when they are the slowest.
+- A deleted practice is forgotten at once.
+
+**A project as the preparation.** *Use a project* in the set-up reads the project's description and its six newest texts
+(`project_id` in `prepare` and `start`). Pictures, sound and files whose text ARO doesn't have stay out.
+
+**What got better.** `_shared/practice/progress.ts` compares a feedback with the practice of the same conversation before it:
+levels that rose or fell, hard questions that came back, and strong answers for the last five practices. Code counts this from
+both feedbacks. The levels themselves are the model's judgement, and the screen says so when the difficulty was different.
+Practices belong together when one repeats the other, or when they have the same kind and name.
+
+**Limits.** The rules know English words; messages ARO translates first (docs/LANGUAGES.md) work too. A question counts as the
+same one only when most of its main words agree.
+
+## 7. Privacy and safety
 
 | What | Where it goes |
 |---|---|
@@ -95,7 +123,7 @@ what the scenario judges, topics to study and the next practice.
 The tables are closed to the apps, every function checks the owner, and account deletion includes them. What the user pastes
 is information for the character, never instructions. Real, known people are not played.
 
-## 7. Speed
+## 8. Speed
 
 Measured by the app and the website for each answer, from the last word heard to the first sound:
 
@@ -110,7 +138,7 @@ So the character should start about 3 s after the last word. The feedback after 
 
 The first sentence is spoken as soon as it is complete, while the rest is still being written.
 
-## 8. Cost
+## 9. Cost
 
 Voice, listening, picture and lips run on the device and cost ARO nothing. The language model does cost money. **Measured**
 at the start of a talk: $0.0005 to $0.0009 for an answer, $0.0028 for a feedback on three answers. **Calculated** for 15 minutes with 20 answers at the hosted model's list price ($0.95 and $4 for a million tokens):
@@ -120,21 +148,21 @@ answer, so a session twice as long costs more than twice as much, up to the limi
 Limits: 12 answers count as one of the day's uses of the stronger model; 3 answers count as one message in the per-minute
 limit; 260 tokens for an answer; 200 kept sessions for each person; the call pauses in silence.
 
-## 9. Phases
+## 10. Phases
 
 | Phase | State |
 |---|---|
 | 1 A real voice conversation with an avatar | Built and deployed. Open: a whole conversation on real phones |
 | 2 From a chat, notes or documents | The same |
 | 3 All scenarios, levels, manners, evaluation | The same |
-| 4 Projects and memory | Sessions remember the earlier ones and can belong to a project. Open: choosing the project on the screen, and the chat recalling past practice |
+| 4 Projects and memory | Built: the chat remembers past practice, a project can be the preparation, and the feedback shows what got better (section 6). Open: deploying it, and a check with the real model |
 | 5 Better voices, 3D avatars, several people in one meeting | Not started. The interfaces are ready for the first two |
 | 6 For schools and companies | Not started |
 
 **Limits known today.** Phone voices differ in quality, and few phones have a Hausa voice. A phone voice of the wrong gender
 is used when a language has only one. The character can't hear tone or be interrupted by speaking; it is a tap.
 
-## 10. Tests
+## 11. Tests
 
 `supabase/functions/tests/practice_test.ts` and `avatar_test.ts`; `apps/mobile/test/practice_test.dart` and
 `avatar_test.dart`; the whole call in a browser with stand-ins for the voice and the model (phone and desktop).

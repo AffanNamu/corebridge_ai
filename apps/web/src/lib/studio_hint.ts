@@ -2,7 +2,7 @@
  * The Studio made for what the user is talking about in the chat: the server's `meta.studio`
  * (supabase/functions/_shared/studio_hint.ts, docs/STUDIO_HINTS.md). Mirrors the app's widgets/studio_card.dart.
  */
-export interface StudioHint { studio: string; label: string; task?: string; /** A visual project to continue. */ visual?: string; /** What to practise live. */ scenario?: string }
+export interface StudioHint { studio: string; label: string; task?: string; /** A visual project to continue. */ visual?: string; /** What to practise live. */ scenario?: string; /** An earlier practice to open, and whether its difficult questions start at once. */ session?: string; again?: 'difficult' }
 
 const STUDIOS: Record<string, { name: string; line: string; href: string }> = {
   code: { name: 'ARO Code', line: 'Where ARO builds, fixes and tests real projects for you.', href: '/code-studio/?chat=new' },
@@ -15,7 +15,7 @@ const STUDIOS: Record<string, { name: string; line: string; href: string }> = {
   practice: { name: 'Live practice', line: 'Have this conversation now, by voice, with an AI character on a video call. ARO brings along what you prepared here.', href: '/practice/' },
 };
 
-export const studioInfo = (h: StudioHint) => STUDIOS[h.studio]!;
+export const studioInfo = (h: StudioHint) => (h.session ? { ...STUDIOS[h.studio]!, line: 'ARO remembers your last practice of this conversation and its feedback.' } : STUDIOS[h.studio]!);
 
 export function parseStudioHint(raw: unknown): StudioHint | undefined {
   const h = raw as Partial<StudioHint> | null | undefined;
@@ -24,6 +24,7 @@ export function parseStudioHint(raw: unknown): StudioHint | undefined {
     studio: h.studio, label: h.label, ...(typeof h.task === 'string' && h.task.trim() ? { task: h.task } : {}),
     ...(h.studio === 'vision' && typeof h.visual === 'string' && /^[0-9a-f-]{36}$/i.test(h.visual) ? { visual: h.visual } : {}),
     ...(h.studio === 'practice' && typeof h.scenario === 'string' && /^[a-z_]{3,30}$/.test(h.scenario) ? { scenario: h.scenario } : {}),
+    ...(h.studio === 'practice' && typeof h.session === 'string' && /^[0-9a-f-]{36}$/i.test(h.session) ? { session: h.session, ...(h.again === 'difficult' ? { again: 'difficult' as const } : {}) } : {}),
   };
 }
 
