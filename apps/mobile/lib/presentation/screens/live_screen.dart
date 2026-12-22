@@ -19,7 +19,7 @@ import '../widgets/terms_sheet.dart';
 import '../widgets/visual/camera_eye.dart';
 
 final liveEarsProvider = Provider.autoDispose<VoiceInputService>((ref) => VoiceInputService());
-final liveVoiceProvider = Provider.autoDispose<LiveVoice>((ref) => LiveVoice());
+final liveVoiceProvider = Provider.autoDispose<LiveVoice>((ref) => LiveVoice(call: true));
 
 /// The fields of work of ARO Vision, as people call them.
 const visualFields = {
@@ -266,7 +266,7 @@ class _LiveScreenState extends ConsumerState<LiveScreen> with WidgetsBindingObse
         if (hint.isNotEmpty) Text(hint, textAlign: TextAlign.center, style: const TextStyle(color: Colors.white70, fontSize: 15)),
         if (notice.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 8), child: Text(notice, textAlign: TextAlign.center, style: const TextStyle(color: Color(0xFFFFD08A), fontSize: 14))),
         if (t.busy)
-          TextButton(key: const ValueKey('live-stop'), onPressed: t.interrupt, child: Text(t.state == LiveState.speaking ? 'Tap to speak' : 'Stop', style: const TextStyle(color: Colors.white))),
+          TextButton(key: const ValueKey('live-stop'), onPressed: t.interrupt, child: Text(t.hearsYou ? 'Just talk, or tap to stop' : t.state == LiveState.speaking ? 'Tap to speak' : 'Stop', style: const TextStyle(color: Colors.white))),
       ]),
     );
   }

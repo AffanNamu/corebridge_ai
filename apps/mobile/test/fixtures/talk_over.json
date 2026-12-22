@@ -1,0 +1,19 @@
+{
+  "aloud": "That is a voltage regulator. It gives the small computer a steady 5 volts, even when the battery gets weak.",
+  "cases": [
+    { "name": "only the echo", "heard": "that is a voltage regulator it gives the small computer", "text": null },
+    { "name": "the echo, a little misheard", "heard": "That is a vaultage regulators. It give the small computers", "text": null },
+    { "name": "two words written as one, and a number", "heard": "that is a voltageregulator it gives the small computer a steady five volts", "text": null },
+    { "name": "it began to listen late", "heard": "computer a steady 5 volts even when the battery", "text": null },
+    { "name": "one strange word is a mistake", "heard": "that is a voltage regulator hit gives the small", "text": null },
+    { "name": "somebody who is listening", "heard": "that is a voltage regulator okay mm-hmm yeah it gives", "text": null },
+    { "name": "a question over the echo", "heard": "that is a voltage regulator it gives how much does this cost", "text": "how much does this cost", "sure": true, "stop": false },
+    { "name": "a question that ends in common words", "heard": "that is a voltage regulator where can I buy it", "text": "where can I buy it", "sure": true, "stop": false },
+    { "name": "stop", "heard": "that is a voltage regulator stop", "text": "stop", "sure": true, "stop": true },
+    { "name": "wait a minute", "heard": "that is a wait a minute", "text": "wait a minute", "sure": true, "stop": true },
+    { "name": "wait, and then a question", "heard": "that is a wait what about the capacitor", "text": "wait what about the capacitor", "sure": true, "stop": false },
+    { "name": "no echo at all, with headphones", "heard": "tell me more", "text": "tell me more", "sure": true, "stop": false },
+    { "name": "two strange words in the echo may be a mistake", "heard": "that is a voltage regulator hit knives the small", "text": "hit knives the small", "sure": false, "stop": false },
+    { "name": "Pidgin", "heard": "that is a voltage regulator abeg wetin be the price", "text": "abeg wetin be the price", "sure": true, "stop": false }
+  ]
+}

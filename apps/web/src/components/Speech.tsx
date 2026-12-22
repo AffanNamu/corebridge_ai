@@ -7,7 +7,7 @@ import { useAuth } from '@/lib/auth';
 import { firebase } from '@/lib/firebase';
 import { chosenVoice, countryOf, englishAccents, kindOf, Mouth } from '@/lib/live';
 import { translatePage } from '@/lib/pidgin';
-import { ACCENTS, NO_CHOICE, parseSpeech, setSpeechChoice, type SpeechChoice } from '@/lib/speech';
+import { ACCENTS, accentsFor, NO_CHOICE, parseSpeech, setSpeechChoice, type SpeechChoice } from '@/lib/speech';
 
 const KEY = 'aro-speech';
 const SpeechContext = createContext<{ choice: SpeechChoice; choose: (c: SpeechChoice) => void }>({ choice: NO_CHOICE, choose: () => {} });
@@ -85,6 +85,8 @@ export function SpeechPanel() {
       const country = v ? countryOf(v) : '', kind = v ? kindOf(v.name) : null;
       setLimits(!v ? [] : [
         ...(pidgin && country !== 'NG' && ACCENTS[country] ? [`This device has no Nigerian voice, so ARO speaks Pidgin with a voice that is ${ACCENTS[country]}.`] : []),
+        ...(!pidgin && choice.accent && !accentsFor('en', choice.accent).includes(country)
+          ? [`This device has no ${ACCENTS[choice.accent]} voice${ACCENTS[country] ? `, so ARO speaks with one that is ${ACCENTS[country]}` : ''}.`] : []),
         ...(choice.who !== 'auto' && kind && kind !== (choice.who === 'woman' ? 'female' : 'male')
           ? [choice.who === 'woman' ? 'This device has no woman’s voice with this accent, so ARO makes the voice higher.' : 'This device has no man’s voice with this accent, so ARO makes the voice lower.'] : []),
       ]);
@@ -100,7 +102,7 @@ export function SpeechPanel() {
     setSpeaking(false);
   };
   const small = 'mt-2 text-xs text-text-muted';
-  const list = [...new Set([...accents, ...(choice.accent ? [choice.accent] : [])])];
+  const list = [...new Set(['XF', 'XS', ...accents, ...(choice.accent ? [choice.accent] : [])])];
 
   return (
     <div data-testid="speech-panel">
@@ -109,9 +111,9 @@ export function SpeechPanel() {
         ? 'ARO answers, speaks and shows this website in Nigerian Pidgin. Letters, CVs and other documents stay in standard English unless you ask for Pidgin. This is new: tell us when a word is wrong.'
         : 'This website is in English, and ARO answers in the language you write or speak.'}</p>
       <Choice label="Who speaks" value={choice.who} options={[['auto', 'Automatic'], ['woman', 'Woman'], ['man', 'Man']]} onPick={(who) => pick({ who })} />
-      {list.length > 1 && <>
+      {accents.length > 0 && <>
         <Choice label="Accent in English" value={choice.accent} options={[['', 'Automatic'], ...list.map((c): [string, string] => [c, ACCENTS[c] ?? c])]} onPick={(accent) => pick({ accent })} />
-        <p className={small}>These are the voices this browser has. Microsoft Edge has Nigerian, Kenyan, Tanzanian and South African ones.</p>
+        <p className={small}>These are the voices this browser has. Microsoft Edge has the most: Nigerian, Kenyan, Tanzanian, South African, Indian, Singaporean, Filipino, Hong Kong and more.</p>
       </>}
       {limits.map((l) => <p key={l} className={small}>{l}</p>)}
       <button type="button" className="btn-ghost mt-4 inline-flex items-center gap-2" onClick={() => void hear()}>

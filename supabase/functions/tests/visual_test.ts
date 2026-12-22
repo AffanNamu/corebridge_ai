@@ -588,16 +588,16 @@ Deno.test({ name: 'live talk: ARO sees one picture, answers in spoken words, and
   const r = await me.turn({ action: 'live', message: 'What is this used for?', images: [pic()], said: [{ role: 'user', text: 'Good morning' }, { role: 'aro', text: 'Good morning. What do you have there?' }] });
   assertEquals(r.live, { type: 'live', mode: 'talk', lang: 'en' });
   assertEquals(r.said, 'That is a pressure cooker. It cooks faster because the steam is kept in.');
-  assertEquals(r.frames.at(-1), { type: 'done' });
+  assertEquals(r.frames.at(-1).type, 'done');
   assertEquals(m.calls.map((c) => [c.host, c.images]), [['aro-vision', 1]]);
   assertStringIncludes(m.calls[0].text, 'ARO: Good morning. What do you have there?');
   assertStringIncludes(m.calls[0].text, 'read aloud');
   assertStringIncludes(m.calls[0].text, 'Never say who a person in the picture is');
   assertEquals((await me.ask({ action: 'list' })).projects, []);
   assertEquals(me.files.files.size, 0);
-  // The camera is off: the small model talks, and knows that it sees nothing.
+  // The camera is off: the same quick model talks (not a GPU that may be asleep), and knows that it sees nothing.
   await me.turn({ action: 'live', message: 'Tell me about steam' });
-  assertEquals([m.calls[1].host, m.calls[1].images], ['aro', 0]);
+  assertEquals([m.calls[1].host, m.calls[1].images], ['aro-vision', 0]);
   assertStringIncludes(m.calls[1].text, 'you see nothing');
 } });
 
@@ -607,7 +607,7 @@ Deno.test({ name: 'live talk about real work moves into an ARO Vision project an
   const me = person(db, 'worker', m);
   const r = await me.turn({ action: 'live', message: 'This one stopped, can you help me find why?', images: [pic()] });
   assertEquals(r.error, undefined);
-  assertEquals(r.frames[0], { type: 'live', mode: 'work', category: 'electronics', lang: 'en' });
+  assertEquals(r.frames[0], { type: 'live', mode: 'work', category: 'electronics', lang: 'en', moment: 'Okay, let me look at that.' });
   assertEquals(r.frames[1].type, 'project');
   assertEquals(r.said, 'Measure the regulator output.');
   assertEquals(r.visual.category, 'electronics');
@@ -630,7 +630,7 @@ Deno.test({ name: 'live: dangerous work goes to a project whatever the model say
   assert(r.spoken.text.length > 0);
   assertFalse(m.calls.some((c) => c.text.includes('talking live with a person')));
   const w = await me.turn({ action: 'live', watching: true, images: [pic()] });
-  assertEquals(w.frames, [{ type: 'live', mode: 'quiet' }, { type: 'done' }]);
+  assertEquals(w.frames.map((f: any) => f.mode ?? f.type), ['quiet', 'done']);
   assertEquals((await me.ask({ action: 'list' })).projects.length, 1);
   assertEquals((await me.turn({ action: 'live' })).status, 400);
   assertEquals((await me.turn({ action: 'live', watching: true })).status, 400);
@@ -695,15 +695,25 @@ Deno.test({ name: 'live: an answer that breaks off is kept when it is whole, and
   const me = person(db, 'cut-off', servers({ think: () => broken(out) }));
   const ask = { action: 'live', message: 'What is this?', images: [pic()] };
   let r = await me.turn(ask);
-  assertEquals([r.said, r.error, r.frames.at(-1)], ['That is pounded yam with vegetable soup. Are you about to eat?', undefined, { type: 'done' }]);
+  assertEquals([r.said, r.error, r.frames.at(-1).type], ['That is pounded yam with vegetable soup. Are you about to eat?', undefined, 'done']);
+  // In the middle of the first sentence nothing was said yet: it asks once more, and says so in plain words when that fails too.
   out = 'TALK en\nThat is pounded yam with';
   r = await me.turn(ask);
-  assertEquals([r.said, r.error], ['That is pounded yam with', 'My answer was cut off. Ask me again.']);
+  assertEquals([r.said, r.error], [undefined, 'The answer was cut off. Try again.']);
   for (out of ['', 'TALK en', 'TALK']) {
     r = await me.turn(ask);
     assert(r.error, `nothing said for "${out}"`);
     assertFalse(/decoding|model server/i.test(r.error), r.error);
   }
+} });
+
+Deno.test({ name: 'live: the rest of an answer that broke off in the middle is asked for once', ...opts, fn: async () => {
+  const db = await database();
+  let n = 0;
+  const m = servers({ think: (c) => (n++ === 0 ? broken('TALK en\nThat is pounded yam. It goes well wi') : c.text.includes('cut off there') ? 'It goes well with vegetable soup.' : 'WRONG') });
+  const r = await person(db, 'rest', m).turn({ action: 'live', message: 'What is this?', images: [pic()] });
+  assertEquals([r.said, r.error, m.calls.length], ['That is pounded yam. It goes well with vegetable soup.', undefined, 2]);
+  assertStringIncludes(m.calls[1].text, 'TALK en\nThat is pounded yam.');
 } });
 
 Deno.test({ name: 'food in ARO Vision is food: no question about its power supply, and an ordinary answer', ...opts, fn: async () => {
@@ -735,6 +745,8 @@ Deno.test({ name: 'live: when nothing can see, the user is told, and talking wit
   assert(r.status >= 500 || r.error, JSON.stringify(r));
   assertFalse(m.calls.some((c) => c.host === 'aro'), 'a model that can not see never guesses');
   assertEquals((await me.turn({ action: 'live', message: 'Hello' })).said, 'Hello.');
+  assertEquals(m.calls.at(-1)!.host, 'aro', 'ARO 1.5 is behind the quick model');
+  assertEquals((await me.ask({ action: 'ready' })).ready, true);
 } });
 
 Deno.test({ name: 'bad requests are answered in plain words', ...opts, fn: async () => {

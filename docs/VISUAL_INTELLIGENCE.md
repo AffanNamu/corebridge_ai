@@ -83,7 +83,8 @@ everything as JSON; delete the project with its photos.
 **ARO Live: talking, with or without the camera.** A simple screen with three buttons: microphone, video, end. It opens from
 the chat, from ARO Vision, and inside a project. A small keyboard button is there for loud places.
 - The device listens (its own speech recognition) and speaks (its own voice), so an answer starts at once. ARO Voice sounds
-  better but can take 20 to 40 seconds to wake up. It listens and speaks in turns, so it never hears itself. A tap interrupts.
+  better but can take 20 to 40 seconds to wake up.
+- The user can talk at any time, as in a call: see "Talking over ARO".
 - When the camera goes on, ARO speaks first (`first` with `watching`), in the device's language if nobody has spoken yet.
 - With the video on, one still picture goes with everything the user says. ARO also speaks by itself when the picture
   clearly changes and is still again: the device compares a 32 x 24 brightness copy twice a second, and sends at most 20
@@ -91,12 +92,35 @@ the chat, from ARO Vision, and inside a project. A small keyboard button is ther
 - A look nobody asked for is never stored. Inside a project it knows the project's summary, and only reads it.
 - ARO's own looks count like questions (100 a day, fewer or more on some plans). They stop when 3 are left, so the last ones
   are for the user's questions.
-- It ends a sentence after 1.2 seconds of silence, twice that after a word like "and" or "because".
+- It ends a sentence after 0.95 seconds of silence, 0.65 after a finished one ("?"), 1.9 after a word like "and" or "because".
+  Who goes on talking while ARO thinks is not cut off: the words are added to the question.
 - One request per sentence (`live` in `aro-visual`). The model's first line says what this is: `TALK`, `WORK <field>` or
   `QUIET`. Just talk is answered and not stored. Real work (repairing, measuring, designing) becomes a project in the right
   field, the screen shows "ARO Vision · Electronics", and closing opens it there. Dangerous work always becomes a project,
   without asking the model, because the safety rules live there.
-- In a project the whole answer is checked before it is spoken, with the safety warnings of the next step.
+- In a project the whole answer is checked before it is spoken, with the safety warnings of the next step. So that nobody
+  waits in silence, ARO first says "Okay, let me look at that" (`moment`; in English, Pidgin, French, Spanish and Portuguese).
+
+**Quick answers** (`_shared/llm/talk_stream.ts`, also used by Live Practice).
+- The hosted model answers first, with and without the camera. ARO 1.5's own GPU sleeps when nobody uses it and needs up to
+  two minutes to wake up: on 22 December 2026 a question without the camera waited 70 seconds for it and got no answer.
+  It stays the last choice.
+- A model that says nothing for 7 seconds (11 with a picture) is left for the next try, and the app waits at most 30 seconds
+  (90 for work in a project). Then ARO says aloud that it could not answer. "Thinking" can't stay for ever.
+- Whole sentences are spoken as they arrive. The instructions ask for a very short first one.
+- The hosted model's stream often breaks off with an error after its last word. Then nothing is lost. In the middle of a
+  sentence the rest is asked for once.
+- Checks run side by side. `ready` warms them and the connection when the screen opens, and the picture is taken in the pause.
+
+**Talking over ARO** (`services/talk_over.dart`, `lib/talk-over.ts`; both pass `test/fixtures/talk_over.json`).
+- The microphone stays on while ARO thinks and speaks. When the user talks, ARO stops at once, listens until they have
+  finished, and answers that. It remembers how far it came.
+- The device also hears ARO from the loudspeaker. ARO knows its own text: words that follow it, also a little misheard, are its
+  echo. "Yeah" and "mm-hmm" don't stop it. One word like "stop", "wait" or "abeg" does. After "stop" alone it only listens.
+- Two or three strange words may be a mistake: ARO is quiet for 0.8 seconds, then goes on with the same sentence or listens.
+  After two such mistakes the microphone rests while ARO speaks, for the rest of that talk; a tap still interrupts.
+- A device writes down speech in one language. When ARO speaks another one, the microphone rests while it speaks.
+- Headphones work best: then there is no echo.
 
 ## 4. Status of every part
 
@@ -165,7 +189,8 @@ can stay.
 - The report font covers Latin, Greek and Cyrillic letters. For Arabic, Adlam and others the
   user is told that the PDF lacks letters and to use the Word file.
 
+- Talking over ARO is tested with written examples and stand-ins, not yet with the loudspeaker and microphone of a real phone.
 - ARO Live sees still pictures, not movement. The normal limit of messages a minute counts for talking too.
 - Firefox can't listen: ARO Live then has a field to type in, and still speaks.
 
-Tests: `supabase/functions/tests/visual_test.ts`, `vision_core_test.ts`, `apps/mobile/test/vision_test.dart`, `live_talk_test.dart`.
+Tests: `supabase/functions/tests/visual_test.ts`, `vision_core_test.ts`, `talk_stream_test.ts`, `talk_over_test.ts`, `apps/mobile/test/vision_test.dart`, `live_talk_test.dart`, `talk_over_test.dart`.

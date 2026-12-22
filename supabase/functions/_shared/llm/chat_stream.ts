@@ -250,9 +250,7 @@ async function* streamOpenAI(
       };
     }
     const finish = event.choices?.[0]?.finish_reason;
-    if (typeof finish === 'string' && finish) stop = finish;
-    const delta = event.choices?.[0]?.delta;
-    if (!delta) continue;
+    const delta = event.choices?.[0]?.delta ?? {};
     const reasoning = delta.reasoning_content ?? delta.reasoning;
     if (typeof reasoning === 'string' && reasoning) {
       produced = true;
@@ -262,8 +260,12 @@ async function* streamOpenAI(
       produced = true;
       yield { type: 'content', text: delta.content };
     }
+    // At once, not when the stream closes: a voice can say the last sentence now.
+    if (typeof finish === 'string' && finish && !stop) {
+      stop = finish;
+      yield { type: 'stop', reason: stop };
+    }
   }
-  if (stop) yield { type: 'stop', reason: stop };
   if (usage) yield usage;
 }
 

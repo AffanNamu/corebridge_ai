@@ -55,10 +55,12 @@ export function livePrompt(said: Said[], message: string, picture: boolean, look
       look?.first
         ? 'The person has just turned on the camera, as in a video call, and waits for you to speak first. In 1 or 2 short sentences say what you see, the most useful thing first, then ask one short question that fits it. No greeting, and do not describe the picture as a picture. If it is too dark, blurred or shows nothing special, say that simply and ask what they want to show you.'
         : watching ? 'At most 2 short sentences about what is new: what it is and what it is used for. Do not repeat what you said before.' : 'In 1 to 3 short sentences. Go longer only when they ask for more.',
+      'Start with a very short first sentence, so that your voice begins at once.',
       SPOKEN,
       chosen ? `Speak ${LANGUAGE_NAMES[chosen]}, whatever language they speak, and write "${chosen}" as the language code.` : `Answer in the person's language.${look?.lang && !said.some((s) => s.role === 'user') ? ` They have not spoken yet; their device is set to "${look.lang}", so use that language.` : ''}`,
       '',
       'Rules:',
+      '- The person may talk while you speak. Then you stop, and your last words under SAID BEFORE end with "…". Answer what they say now, and go back to what you were saying only if they still want it.',
       '- Talk about anything they show or ask: food, plants, clothes, papers, places, machines. Never say that you are only for machines or repairs.',
       '- Food: say what it looks like, what a photo can not show (how fresh it is, what is in it), and then a simple view, such as "if it is fresh and hot, enjoy it". Never say from a picture that a wild plant, a mushroom or a medicine is safe to eat.',
       '- Say what you are not sure of. Never invent what the picture does not show; ask them to come closer or hold still instead.',
@@ -77,6 +79,10 @@ export function livePrompt(said: Said[], message: string, picture: boolean, look
     ].filter(Boolean).join('\n\n'),
   };
 }
+
+/** Said at once when the talk becomes work: reading the picture and thinking take some seconds. */
+const MOMENT: Record<string, string> = { en: 'Okay, let me look at that.', pcm: 'Okay, make I look am.', fr: 'D’accord, je regarde.', es: 'Vale, déjame verlo.', pt: 'Certo, deixa eu ver.' };
+export const momentIn = (lang = '', chosen: AnswerLanguage | null = null): string => MOMENT[chosen ?? lang] ?? '';
 
 const HANDS_ON = /\b(?:fix|repair|open(?:ing)? (?:it|the|this|up)|replac\w*|(?:re)?wir(?:e|ing)|connect\w*|install\w*|measur\w*|test\w*|bypass\w*|remov\w*|tak(?:e|ing) (?:it |the |this )?(?:\w+ )?(?:off|out|apart)|solder\w*|charg\w*|not work\w*|doesn'?t work|stopped working|broken)\b/i;
 

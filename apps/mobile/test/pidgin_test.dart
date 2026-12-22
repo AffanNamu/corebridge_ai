@@ -21,6 +21,10 @@ class _Voice implements LiveVoice {
   final said = <String>[];
   _Voice(this.have);
   @override
+  bool get call => false;
+  @override
+  Future<void> warm() async {}
+  @override
   Future<List<Map<String, String>>> voices() async => have;
   @override
   Future<bool> say(String text, {String lang = ''}) async {
@@ -56,6 +60,31 @@ void main() {
     expect(pickVoice(all, 'fr', female: null, accents: const ['NG'])!['name'], 'Marie');
     expect(pickVoice([all.last], 'pcm', female: null), isNull);
     expect(englishAccents(all), ['NG', 'ZA', 'GB', 'US']);
+  });
+
+  test('an Asian or African accent is the nearest one the phone has; the exact one goes first', () {
+    final all = [_v('Sam', 'en-US', 'female'), _v('Rishi', 'en-IN', 'male'), _v('Isha', 'en-IN', 'female'), _v('Rosa', 'en-PH', 'female'), _v('Tessa', 'en-ZA', 'female')];
+    String? best(String accent, [bool? woman]) => pickVoice(all, 'en', female: woman, accents: SpeechChoice(accent: accent).accentsFor('en'))?['name'];
+    expect([best('XS', false), best('XS', true), best('PH'), best('XF')], ['Rishi', 'Isha', 'Rosa', 'Tessa']);
+    expect(englishAccents(all), ['ZA', 'IN', 'PH', 'US']);
+    expect(SpeechChoice.fromMap(const SpeechChoice(accent: 'XS').toMap()).accent, 'XS');
+    expect(const SpeechChoice(accent: 'XS').accentsFor('pcm').take(5), ['IN', 'SG', 'PH', 'HK', 'MY'], reason: 'the user chose it');
+  });
+
+  testWidgets('Asian is always offered, and the phone says plainly when it has no such voice', (t) async {
+    final voice = _Voice([_v('Sam', 'en-US', 'female'), _v('Tessa', 'en-ZA', 'female')]);
+    await t.pumpWidget(ProviderScope(
+      overrides: [speechChoiceProvider.overrideWith((_) => _Controller(const SpeechChoice())), previewVoiceProvider.overrideWith((_) => voice)],
+      child: MaterialApp(theme: AppTheme.dark(), home: const Scaffold(body: SingleChildScrollView(child: SpeechChoicePanel()))),
+    ));
+    await t.pumpAndSettle();
+    await t.tap(find.text('Asian'));
+    await t.pumpAndSettle();
+    expect(SpeechChoice.current.accent, 'XS');
+    expect(find.textContaining('Your phone has no Asian voice, so ARO speaks with one that is'), findsOneWidget);
+    await t.tap(find.text('African'));
+    await t.pumpAndSettle();
+    expect(find.textContaining('Your phone has no'), findsNothing);
   });
 
   test('texts, texts with changing parts, and several texts in one line', () {

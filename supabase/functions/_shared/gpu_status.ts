@@ -183,10 +183,16 @@ export async function withoutUnfundedRunpod<T extends { baseUrl: string; apiKey:
   const runpod = endpoints.filter((e) => onRunpod(e.baseUrl));
   if (!runpod.length) return { endpoints, dropped: 0, balance: null };
   const key = runpod[0].apiKey;
-  if (!aroBalanceCache || aroBalanceCache.key !== key || now() - aroBalanceCache.at > 120_000) {
-    aroBalanceCache = { at: now(), key, value: await runpodBalance(key, fetchImpl) };
-  }
-  const balance = aroBalanceCache.value;
+  const read = async () => (aroBalanceCache = { at: now(), key, value: await runpodBalance(key, fetchImpl) });
+  const known = aroBalanceCache?.key === key ? aroBalanceCache : null;
+  let balance: number | null;
+  if (known && now() - known.at <= 120_000) balance = known.value;
+  else if (known && known.value !== null && known.value >= aroMinBalance(env) + 0.05 && now() - known.at < 1_800_000) {
+    // There was enough a moment ago: nobody waits for the new number.
+    known.at = now();
+    void read().catch(() => {});
+    balance = known.value;
+  } else balance = (await read()).value;
   if (balance === null || balance >= aroMinBalance(env)) return { endpoints, dropped: 0, balance };
   const kept = endpoints.filter((e) => !onRunpod(e.baseUrl));
   return { endpoints: kept, dropped: endpoints.length - kept.length, balance };

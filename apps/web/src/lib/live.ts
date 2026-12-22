@@ -3,10 +3,13 @@
 import type { ImageAttachment } from './attachments';
 import { DictationBuffer } from './dictation';
 import { ACCENTS, accentsFor, speechChoice } from './speech';
-import { askLive, type Visual } from './visual';
+import { afterwards, onlyNods, onlyStop, talkedOver, wordsFrom } from './talk-over';
+import { askLive, liveReady, type Visual } from './visual';
 
 // ARO Live: talking with ARO, with or without the camera. Same rules as the app (apps/mobile/lib/core/services/live_talk.dart):
-// it listens until the user stops talking, asks ARO, says the answer, and listens again. It never listens while it speaks.
+// it listens until the user stops talking, asks ARO, says the answer, and listens again. The microphone stays on meanwhile:
+// when the user talks, ARO is quiet at once, hears them out, and answers what they said. Its own voice in the microphone is
+// told apart by the words (talk-over.ts).
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 export type LiveState = 'quiet' | 'listening' | 'thinking' | 'speaking';
@@ -14,6 +17,8 @@ export interface LiveView {
   state: LiveState; heard: string; answer: string; notice: string; mic: boolean; projectId: string | null; category: string; visual: Visual | null;
   /** The camera has just gone on, and ARO is about to say what it sees. */
   firstLook: boolean;
+  /** The user can just talk while ARO thinks or speaks. */
+  hearsYou: boolean;
 }
 
 /** The browser's speech recognition (Chrome, Edge, Safari); it starts again by itself after its own pauses. */
@@ -166,6 +171,9 @@ export function sentenceEnd(s: string): number {
 const UNFINISHED = /(?:^|\s)(?:and|or|but|so|because|then|also|the|a|an|to|of|with|for|like|um+|uh+|er+|hmm+|well|et|ou|mais|donc|parce que|euh|y|o|pero|porque|und|oder|aber|weil|äh|e|mas|da|ko|amma|saboda|kuma)[,.…]?$/i;
 export const pauseFor = (heard: string, normal = 1_500) => (UNFINISHED.test(heard.trim()) ? normal * 2 : normal);
 
+const WHOLE = /[.?!؟।。？！]$/;
+const TOO_LATE = 'ARO took too long to answer. Say it again.';
+
 export class LiveTalk {
   view: LiveView;
   /** A still picture from the camera, or null when it is off. */
@@ -176,39 +184,138 @@ export class LiveTalk {
   private looking = false;
   private pauseTimer?: ReturnType<typeof setTimeout>;
   private idleTimer?: ReturnType<typeof setTimeout>;
+  private lateTimer?: ReturnType<typeof setTimeout>;
   private abort: AbortController | null = null;
+  private readyAt = -Infinity;
+
+  // The microphone can't stay on while ARO speaks: another language, or a device that hears ARO too badly to tell it apart.
+  private deaf = false;
+  private otherLanguage = false;
+  private misheard = 0;
+  /** The user's words begin at this one; before it the browser heard ARO. */
+  private from: number | null = null;
+  /** The question so far, when the user goes on after a pause. */
+  private before = '';
+  private asked = '';
+  private lastHeard = '';
+  /** Everything the voice has said or is saying in this answer, and what was said to the end. */
+  private aloud = '';
+  private out = '';
+  /** ARO stopped in the middle of a sentence, because somebody may be talking. */
+  private held: { free: Promise<void>; release: () => void; words: number; timer?: ReturnType<typeof setTimeout> } | null = null;
 
   constructor(
     private onChange: (v: LiveView) => void,
     /** Runs a request; the page shows the terms first when they have not been accepted. */
     private run: (request: () => Promise<void>) => Promise<void>, projectId: string | null = null,
-    private ears = new Ears(), private mouth = new Mouth(), private pauseMs = 1_200, private idleMs = 120_000,
+    private ears = new Ears(), private mouth = new Mouth(), private pauseMs = 950, private idleMs = 120_000,
   ) {
-    this.view = { state: 'quiet', heard: '', answer: '', notice: '', mic: false, projectId, category: '', visual: null, firstLook: false };
+    this.view = { state: 'quiet', heard: '', answer: '', notice: '', mic: false, projectId, category: '', visual: null, firstLook: false, hearsYou: false };
   }
 
   private set(change: Partial<LiveView>): void {
     if (this.closed) return;
     this.view = { ...this.view, ...change };
+    this.view.hearsYou = this.hearsYou;
     this.onChange(this.view);
   }
 
   get busy(): boolean { return this.view.state === 'thinking' || this.view.state === 'speaking'; }
+  private get hearsYou(): boolean { return this.view.mic && !this.deaf && !this.otherLanguage; }
   /** Nobody is talking. */
   get mayLook(): boolean { return !this.busy && !this.looking && !this.view.heard && !this.closed; }
+
+  /** A new listening session. */
+  private open(): void {
+    this.from = null;
+    this.lastHeard = '';
+    this.ears.start((text) => this.words(text), () => {
+      const talking = this.busy;
+      this.set({ ...(talking ? {} : { state: 'quiet' as const }), mic: false, notice: 'ARO can’t hear you. Allow the microphone for this site.' });
+    });
+  }
 
   listen(): void {
     if (this.closed) return;
     if (!Ears.supported) return this.set({ state: 'quiet', heard: '', mic: false });
+    this.before = '';
     this.set({ mic: true, state: 'listening', heard: '' });
     this.rest();
-    this.ears.start((text) => {
-      if (this.view.state !== 'listening') return;
-      this.set({ heard: text, notice: '' });
+    if (performance.now() - this.readyAt > 50_000) { this.readyAt = performance.now(); void liveReady(); }
+    this.open();
+  }
+
+  /** The browser has heard something: `text` is everything since this listening session began. */
+  private words(text: string): void {
+    this.lastHeard = text;
+    if (this.view.state === 'listening') {
+      const mine = this.from == null ? text : wordsFrom(text, this.from);
+      if (!mine) return;
+      this.set({ heard: [this.before, mine].filter(Boolean).join(' '), notice: '' });
       clearTimeout(this.idleTimer);
-      clearTimeout(this.pauseTimer);
-      this.pauseTimer = setTimeout(() => this.finish(), pauseFor(text, this.pauseMs));
-    }, () => this.set({ state: 'quiet', mic: false, notice: 'ARO can’t hear you. Allow the microphone for this site.' }));
+      return this.waitForEnd();
+    }
+    if (!this.busy || !this.hearsYou) return;
+    if (!this.aloud) {
+      // ARO hasn't said anything yet: the user goes on with the question.
+      if (!onlyNods(text)) this.giveWay(0, onlyStop(text) ? '' : this.asked);
+      return;
+    }
+    const over = talkedOver(text, this.aloud);
+    if (!over) return;
+    if (over.sure || (this.held && over.own > this.held.words)) return this.giveWay(over.from, over.stop || this.view.answer ? '' : this.asked);
+    if (!this.held) this.hold(over.own);
+  }
+
+  /** Two strange words may be the user, or a mistake of the browser: ARO is quiet for a moment and listens. */
+  private hold(words: number): void {
+    let release = () => {};
+    const free = new Promise<void>((r) => { release = r; });
+    this.held = { free, release, words };
+    this.held.timer = setTimeout(() => {
+      const over = talkedOver(this.lastHeard, this.aloud);
+      if (over?.last) return this.giveWay(over.from, '');
+      // It was ARO's own voice. When that happens again, the microphone goes off while ARO speaks.
+      if (++this.misheard >= 2) { this.deaf = true; this.ears.stop(); }
+      this.letGo();
+    }, 800);
+    this.mouth.stop();
+  }
+
+  private letGo(): void {
+    const held = this.held;
+    this.held = null;
+    if (held) { clearTimeout(held.timer); held.release(); }
+  }
+
+  /** The user talks: ARO stops at once and listens. What it hasn't said is dropped. */
+  private giveWay(from: number, before: string): void {
+    this.leave(!before);
+    this.mouth.stop();
+    this.from = from;
+    this.before = before;
+    this.set({ state: 'listening', notice: '', firstLook: false, heard: [before, wordsFrom(this.lastHeard, from)].filter(Boolean).join(' ') });
+    this.waitForEnd();
+  }
+
+  /** Ends the answer that is running. ARO remembers what it was asked and how far it came. */
+  private leave(keepQuestion = true): void {
+    this.turn++;
+    this.abort?.abort();
+    clearTimeout(this.lateTimer);
+    if (keepQuestion && this.asked) this.remember('user', this.asked);
+    const spoken = this.aloud.trim();
+    if (keepQuestion && spoken) this.remember('aro', this.aloud.length > this.out.length ? `${spoken.replace(/[.!?…]+$/, '')}…` : spoken);
+    this.asked = this.aloud = this.out = '';
+    this.looking = false;
+    this.letGo();
+  }
+
+  /** After a finished sentence a shorter pause is enough: when the user goes on after all, their words are added. */
+  private waitForEnd(): void {
+    clearTimeout(this.pauseTimer);
+    const { heard } = this.view;
+    this.pauseTimer = setTimeout(() => this.finish(), WHOLE.test(heard) ? this.pauseMs * 0.7 : pauseFor(heard, this.pauseMs));
   }
 
   private rest(): void {
@@ -224,21 +331,25 @@ export class LiveTalk {
   }
 
   toggleMic(): void {
-    if (this.view.mic) this.mute(); else if (this.busy) this.set({ mic: true }); else this.listen();
+    if (this.view.mic) return this.mute();
+    if (!this.busy) return this.listen();
+    this.set({ mic: true });
+    if (this.hearsYou) this.open();
   }
 
   finish(): void {
     clearTimeout(this.pauseTimer);
     const text = this.view.heard.trim();
-    if (this.view.state === 'listening' && text) void this.ask(text);
+    if (this.view.state !== 'listening' || !text) return;
+    // "Stop", "wait": ARO is quiet, and goes on listening.
+    if (this.from != null && onlyStop(text)) return this.listen();
+    void this.ask(text);
   }
 
   /** Stops ARO in the middle of an answer and listens again. */
   interrupt(): void {
     if (!this.busy) return this.finish();
-    this.turn++;
-    this.abort?.abort();
-    if (this.view.answer) this.remember('aro', this.view.answer);
+    this.leave();
     this.mouth.stop();
     this.next();
   }
@@ -250,56 +361,89 @@ export class LiveTalk {
   /** `first`: the camera has just gone on, so ARO speaks first, as in a call. The user can talk at any time, and then they go first. */
   look(first = false): Promise<void> { return this.mayLook ? this.request('', true, first) : Promise.resolve(); }
 
+  /** The browser writes down speech in one language. When ARO speaks another one it can't tell their voices apart. */
+  private speaksIn(lang: string): void {
+    const base = (l: string) => (l === 'pcm' ? 'en' : l.split('-')[0]!.toLowerCase());
+    this.otherLanguage = !!lang && base(lang) !== base(speechChoice().language === 'pcm' ? 'pcm' : navigator.language || 'en');
+    if (this.otherLanguage) this.ears.stop();
+  }
+
   private async request(text: string, watching: boolean, first = false): Promise<void> {
     if (this.closed || this.busy || (watching && this.looking)) return;
     const mine = ++this.turn;
     const gone = () => this.closed || mine !== this.turn;
     clearTimeout(this.pauseTimer);
     clearTimeout(this.idleTimer);
+    this.asked = text;
+    this.aloud = this.out = '';
+    this.otherLanguage = false;
     // While it looks it goes on listening: the user may be about to say something.
     if (watching) { this.looking = true; if (first) this.set({ firstLook: true }); }
-    else { this.set({ heard: text, answer: '', notice: '', state: 'thinking' }); this.ears.stop(); }
+    else {
+      this.set({ heard: text, answer: '', notice: '', state: 'thinking' });
+      if (this.hearsYou) this.open(); else this.ears.stop();
+    }
     const abort = this.abort = new AbortController();
-    let lang = '', written = '', unsaid = '', dumb = false, work = !!this.view.projectId && !watching;
+    let lang = '', written = '', unsaid = '', dumb = false, late = false, work = !!this.view.projectId && !watching;
     let speech: Promise<void> = Promise.resolve();
     const say = (sentence: string) => {
       speech = speech.then(async () => {
         if (gone() || dumb) return;
+        this.aloud += `${sentence} `;
         if (this.view.state !== 'speaking') this.set({ state: 'speaking' });
-        dumb = !(await this.mouth.say(sentence, lang));
+        do {
+          await this.held?.free;
+          if (gone()) return;
+          dumb = !(await this.mouth.say(sentence, lang));
+        } while (this.held); // it was quiet for a moment: the same sentence again
+        if (!gone()) this.out = this.aloud;
       });
+    };
+    // Never a long silence: after this the user hears what is wrong.
+    const waitAgain = () => {
+      clearTimeout(this.lateTimer);
+      if (!gone()) this.lateTimer = setTimeout(() => { late = true; abort.abort(); }, work ? 90_000 : 30_000);
     };
     const turnId = crypto.randomUUID();
     const request = async () => {
       const photo = this.picture?.() ?? null;
       if (watching && !photo) return;
+      waitAgain();
       const ask = { id: this.view.projectId ?? undefined, turnId, message: text, images: photo ? [photo] : [], taken: 'live' as const, signal: abort.signal, said: this.said, watching, first, lang: navigator.language };
       for await (const e of askLive(ask)) {
         if (gone()) return;
         if (e.type === 'live') {
           lang = e.lang ?? '';
-          if (e.mode === 'work') { work = true; this.set({ category: e.category ?? '' }); }
+          this.speaksIn(lang);
+          if (e.mode === 'work') {
+            work = true;
+            this.set({ category: e.category ?? '' });
+            if (e.moment) { say(e.moment); speech = speech.then(() => { if (!gone() && !this.view.answer) this.set({ state: 'thinking' }); }); }
+          }
         } else if (e.type === 'project') this.set({ projectId: e.id });
         else if (e.type === 'say') {
           if (watching && !this.busy) {
             if (this.view.heard) return abort.abort(); // the user began to talk: they go first
             this.set({ answer: '', state: 'thinking' });
-            this.ears.stop();
+            if (!this.hearsYou) this.ears.stop();
           }
           written += e.text;
           this.set({ answer: written });
-          if (work) continue; // in a project the answer is checked first, then said
-          unsaid += e.text;
-          for (let cut = sentenceEnd(unsaid); cut > 0; cut = sentenceEnd(unsaid)) { say(unsaid.slice(0, cut)); unsaid = unsaid.slice(cut); }
+          if (!work) { // in a project the answer is checked first, then said
+            unsaid += e.text;
+            for (let cut = sentenceEnd(unsaid); cut > 0; cut = sentenceEnd(unsaid)) { say(unsaid.slice(0, cut)); unsaid = unsaid.slice(cut); }
+          }
         } else if (e.type === 'result') {
           this.set({ visual: e.visual });
-          lang = e.spoken?.lang ?? lang;
+          if (e.spoken?.lang) this.speaksIn(lang = e.spoken.lang);
           say(e.spoken?.text || written);
         }
+        waitAgain();
       }
     };
     try {
       await this.run(request);
+      clearTimeout(this.lateTimer);
       if (gone()) return;
       if (unsaid.trim()) say(unsaid);
       await speech;
@@ -308,25 +452,41 @@ export class LiveTalk {
       if (written.trim()) this.remember('aro', written.trim());
       if (dumb) this.set({ notice: 'This device has no voice for this language, so ARO writes.' });
     } catch (e) {
+      clearTimeout(this.lateTimer);
       await speech;
-      if (!gone() && (!watching || first)) this.set({ notice: (e as Error).message });
+      if (!gone() && (!watching || first)) {
+        this.set({ notice: late ? TOO_LATE : (e as Error).message });
+        // Somebody who isn't looking at the screen must hear it too.
+        const pidgin = speechChoice().language === 'pcm';
+        if (!written && !watching && (pidgin || /^en/i.test(navigator.language))) {
+          say(pidgin ? 'Abeg no vex, I no fit answer now. Talk am again.' : 'Sorry, I could not answer that. Please say it again.');
+          await speech;
+        }
+      }
     } finally {
-      if (watching) { this.looking = false; if (first) this.set({ firstLook: false }); }
+      if (watching && !gone()) { this.looking = false; if (first) this.set({ firstLook: false }); }
       if (!gone()) {
+        this.asked = '';
         if (this.busy) {
           const { notice } = this.view;
-          this.next();
+          // "Shall I go on?" - "Yes": the answer may have come before the last word was over.
+          const quick = this.hearsYou && this.aloud.trim().endsWith('?') ? afterwards(this.lastHeard, this.aloud) : null;
+          this.aloud = this.out = '';
+          if (quick?.text) {
+            this.from = quick.from;
+            this.before = '';
+            this.set({ state: 'listening', heard: quick.text });
+            this.waitForEnd();
+          } else this.next();
           if (notice) this.set({ notice });
-        } else if (this.view.state === 'listening') this.rest();
+        } else if (this.view.state === 'listening' && !this.view.heard) this.rest();
       }
     }
   }
 
   /** Everything off, for instance when the user goes to another tab. */
   sleep(): void {
-    this.turn++;
-    this.abort?.abort();
-    this.looking = false;
+    this.leave(this.busy);
     clearTimeout(this.pauseTimer);
     clearTimeout(this.idleTimer);
     this.ears.stop();

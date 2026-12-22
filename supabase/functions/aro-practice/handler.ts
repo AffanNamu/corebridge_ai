@@ -25,7 +25,8 @@ import type { VerifiedUser } from '../_shared/firebase-auth.ts';
 import { hasFreeAccess } from '../_shared/free_access.ts';
 import { CORS_HEADERS, errorResponse, jsonResponse, keepAlive, SSE_DONE, SSE_HEADERS, sseFrame } from '../_shared/http.ts';
 import { streamChat } from '../_shared/llm/chat_stream.ts';
-import { ProviderError, type StreamEvent } from '../_shared/llm/types.ts';
+import { talkStream } from '../_shared/llm/talk_stream.ts';
+import { type ChatMessage, ProviderError, type StreamEvent } from '../_shared/llm/types.ts';
 import { feedbackPrompt, hardQuestions, readFeedback, tooShort, withoutWords } from '../_shared/practice/feedback.ts';
 import { heardOf, type Kind, partnerPrompt, SpokenStream } from '../_shared/practice/partner.ts';
 import { hasMaterial, materialOf, preparePrompt, PROJECT_TEXTS, type ProjectMaterial, readPreparation } from '../_shared/practice/prepare.ts';
@@ -188,20 +189,33 @@ async function limitsOf(deps: Deps, inTheTalk = false): Promise<GateResult> {
 }
 
 /** ARO's answer in pieces, from the first of its models that works. Nothing is charged when none does. */
-async function* think(deps: Deps, admin: boolean, prompt: { system: string; user: string }, opt: { counted: boolean; tokens: number; timeout: number; about: string }): AsyncGenerator<string> {
+async function* think(deps: Deps, admin: boolean, prompt: { system: string; user: string }, opt: { counted: boolean; tokens: number; timeout: number; about: string; spoken?: boolean }): AsyncGenerator<string> {
   const { db, env } = deps;
   const uid = deps.user.uid;
   const paid: { model: string; via?: string }[] = [];
   const endpoints = await aroThinkers(db, uid, admin, env, deps.fetchImpl, true, opt.counted, opt.about, paid);
   const traceId = crypto.randomUUID();
   let any = false;
+  const messages: ChatMessage[] = [{ role: 'system', content: prompt.system }, { role: 'user', content: prompt.user }];
   try {
+    if (opt.spoken) {
+      for await (const text of talkStream(endpoints, messages, {
+        fetchImpl: deps.fetchImpl, maxTokens: opt.tokens, totalMs: opt.timeout,
+        log: (c) => logUsage(db, {
+          traceId, userId: uid, surface: 'chat', provider: c.endpoint.provider, aroModel: 'aro-1.5', model: c.endpoint.model, servedBy: c.endpoint.servedBy, usage: c.usage, latencyMs: c.ms, status: c.status,
+        }, env, deps.fetchImpl),
+      })) {
+        any = true;
+        yield text;
+      }
+      return;
+    }
     for (const [i, e] of endpoints.entries()) {
       const started = Date.now();
       let usage: Extract<StreamEvent, { type: 'usage' }> | undefined;
       let status: 'ok' | 'error' = 'ok';
       try {
-        for await (const ev of streamChat(e, [{ role: 'system', content: prompt.system }, { role: 'user', content: prompt.user }], {
+        for await (const ev of streamChat(e, messages, {
           fetchImpl: deps.fetchImpl, maxTokens: opt.tokens, signal: AbortSignal.timeout(opt.timeout),
         })) {
           if (ev.type === 'usage') usage = ev;
@@ -329,7 +343,7 @@ async function turn(body: any, deps: Deps): Promise<Response> {
     };
     let broken = false;
     try {
-      for await (const piece of think(deps, limits.admin === true, prompt, { counted, tokens: SPOKEN_TOKENS, timeout: TIMEOUT_MS, about: text || 'Go on.' })) say(words.add(piece));
+      for await (const piece of think(deps, limits.admin === true, prompt, { counted, tokens: SPOKEN_TOKENS, timeout: TIMEOUT_MS, about: text || 'Go on.', spoken: true })) say(words.add(piece));
       say(words.finish());
     } catch (err) {
       say(words.finish());

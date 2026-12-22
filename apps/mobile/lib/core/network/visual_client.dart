@@ -68,6 +68,21 @@ class VisualClient {
   /// ARO's answer in pieces; the last one is the whole project as it is now.
   Stream<VisualEvent> ask(VisualAsk ask, {String? id, CancelToken? cancel}) => _events({'action': 'turn', ...SpeechChoice.current.forServer, ...ask.toMap(id)}, cancel);
 
+  /// ARO Live keeps its connection open: making a new one for every sentence costs time.
+  HttpClient? _live;
+  HttpClient _open() => _live ??= HttpClient()..idleTimeout = const Duration(seconds: 55);
+  void _drop(HttpClient client) {
+    if (_live == client) _live = null;
+    client.close(force: true);
+  }
+
+  /// Somebody is about to talk: the connection is made, and the server reads what the first answer needs.
+  Future<void> ready() async {
+    try {
+      await (await _post(_open(), {'action': 'ready'})).drain<void>();
+    } catch (_) {/* only a head start */}
+  }
+
   /// ARO Live: just talk, or a turn in a project when there is real work to do. [watching]: nobody asked, the picture changed.
   ///
   /// [watching]: nobody asked, so [id] only says what the work is about and nothing is stored. [first]: the camera has just
@@ -78,11 +93,13 @@ class VisualClient {
         ...ask.toMap(watching ? null : id),
         if (watching) ...{'watching': true, if (first) 'first': true, if (lang.isNotEmpty) 'lang': lang, if (id != null) 'about': id},
         if ((id == null || watching) && said.isNotEmpty) 'said': [for (final s in said) {'role': s.user ? 'user' : 'aro', 'text': s.text}],
-      }, cancel);
+      }, cancel, _open());
 
-  Stream<VisualEvent> _events(Map<String, dynamic> body, CancelToken? cancel) async* {
-    final client = HttpClient();
-    cancel?.onCancel(() => client.close(force: true));
+  /// [kept]: a connection that stays open for the next request.
+  Stream<VisualEvent> _events(Map<String, dynamic> body, CancelToken? cancel, [HttpClient? kept]) async* {
+    final client = kept ?? HttpClient();
+    var whole = false;
+    cancel?.onCancel(() { if (!whole) _drop(client); });
     try {
       final response = await _post(client, body);
       await for (final line in response.transform(utf8.decoder).transform(const LineSplitter())) {
@@ -92,11 +109,12 @@ class VisualClient {
         final event = VisualEvent.fromMap(m);
         if (event != null) yield event;
       }
+      whole = true;
     } catch (_) {
       if (cancel?.isCancelled == true) return;
       rethrow;
     } finally {
-      client.close(force: true);
+      if (kept == null || !whole) _drop(client);
     }
   }
 }

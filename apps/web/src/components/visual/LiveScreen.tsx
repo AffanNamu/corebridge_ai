@@ -121,7 +121,7 @@ export function LiveScreen({ projectId = null, video: withVideo = false, onClose
     return () => document.removeEventListener('keydown', esc);
   }, [close]);
 
-  const v = view ?? { state: 'quiet', heard: '', answer: '', notice: '', mic: false, projectId, category: '', visual: null, firstLook: false } as LiveView;
+  const v = view ?? { state: 'quiet', heard: '', answer: '', notice: '', mic: false, projectId, category: '', visual: null, firstLook: false, hearsYou: false } as LiveView;
   const busy = v.state === 'thinking' || v.state === 'speaking';
   const label = { listening: v.heard ? 'You' : v.firstLook ? 'Looking' : 'Listening', thinking: video ? 'Looking' : 'Thinking', speaking: 'ARO', quiet: v.firstLook ? 'Looking' : hears ? 'Microphone off' : 'Type to talk' }[v.state];
   // ARO's last words stay until the user answers.
@@ -171,7 +171,7 @@ export function LiveScreen({ projectId = null, video: withVideo = false, onClose
         {text && <p dir="auto" className={`mt-2 min-h-0 overflow-y-auto text-xl leading-relaxed ${said ? 'text-white/70' : ''}`}>{text.replaceAll('**', '')}</p>}
         {!text && !notice && <p className="mt-2 text-white/75">{hint}</p>}
         {notice && <p role="alert" className="mt-2 text-sm text-[#ffd08a]">{notice}</p>}
-        {busy && <button className="mt-2 px-3 py-2 text-sm underline" onClick={() => talk.current?.interrupt()}>{v.state === 'speaking' ? 'Tap to speak' : 'Stop'}</button>}
+        {busy && <button className="mt-2 px-3 py-2 text-sm underline" onClick={() => talk.current?.interrupt()}>{v.hearsYou ? 'Just talk, or tap to stop' : v.state === 'speaking' ? 'Tap to speak' : 'Stop'}</button>}
         {(!hears || typing) && (
           <form className="mt-3 flex w-full gap-2" onSubmit={(e) => { e.preventDefault(); const t = typed.trim(); if (!t) return; if (busy) talk.current?.interrupt(); setTyped(''); void talk.current?.ask(t); }}>
             <input className="min-w-0 flex-1 rounded-full bg-white/15 px-4 py-3 placeholder:text-white/60" placeholder={hears ? 'Write to ARO' : 'This browser can’t listen. Type here, ARO still speaks.'} aria-label="Message" value={typed} onChange={(e) => setTyped(e.target.value)} />

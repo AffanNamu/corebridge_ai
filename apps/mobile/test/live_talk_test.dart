@@ -30,11 +30,17 @@ class _Client extends VisualClient {
   final firsts = <({bool first, String lang})>[];
   List<VisualEvent> next = const [VisualEvent('live', text: 'talk', lang: 'en'), VisualEvent('say', text: 'That is a kettle. It holds 1.7 li'), VisualEvent('say', text: 'tres. '), VisualEvent('say', text: 'Shall I go on?')];
   Object? fail;
+  Completer<void>? wait;
+  int readies = 0;
+  @override
+  Future<void> ready() async => readies++;
 
   @override
   Stream<VisualEvent> live(VisualAsk ask, {String? id, List<({bool user, String text})> said = const [], bool watching = false, bool first = false, String lang = '', CancelToken? cancel}) async* {
     firsts.add((first: first, lang: lang));
     asked.add((id: id, text: ask.message, pictures: ask.pictures.length, watching: watching, said: said.length));
+    if (wait != null) await Future.any([wait!.future, _gone(cancel)]);
+    if (cancel?.isCancelled == true) return;
     if (fail != null) throw fail!;
     for (final e in next) {
       yield e;
@@ -42,13 +48,22 @@ class _Client extends VisualClient {
   }
 }
 
+Future<void> _gone(CancelToken? c) {
+  final done = Completer<void>();
+  c?.onCancel(done.complete);
+  return done.future;
+}
+
 class _Ears extends VoiceInputService {
   bool on = false, allowed = true;
+  int sessions = 0;
   void Function(String, bool)? hear;
   @override
   Future<bool> startListening({required void Function(String recognizedText, bool isFinal) onResult}) async {
     if (!allowed) return false;
+    if (on) throw StateError('still listening');
     on = true;
+    sessions++;
     hear = onResult;
     return true;
   }
@@ -64,7 +79,10 @@ class _Voice extends LiveVoice {
   _Voice(this.ears);
   final said = <String>[];
   bool can = true, heardItself = false;
+  int stops = 0;
   Completer<void>? hold;
+  @override
+  Future<void> warm() async {}
   @override
   Future<bool> say(String text, {String lang = ''}) async {
     if (!can) return false;
@@ -76,6 +94,7 @@ class _Voice extends LiveVoice {
 
   @override
   Future<void> stop() async {
+    stops++;
     if (hold?.isCompleted == false) hold!.complete();
   }
 }
@@ -159,16 +178,130 @@ void main() {
   testWidgets('listens, waits for the end of the sentence, answers whole sentences aloud, and listens again', (t) async {
     await talk.listen();
     ears.hear!('what is', false);
-    await t.pump(const Duration(seconds: 1));
+    await t.pump(const Duration(milliseconds: 900));
     expect(client.asked, isEmpty, reason: 'a short pause is not the end');
     await say(t, 'what is this');
     expect(client.asked.single, (id: null, text: 'what is this', pictures: 0, watching: false, said: 0));
     expect(voice.said, ['That is a kettle.', 'It holds 1.7 litres.', 'Shall I go on?']);
-    expect(voice.heardItself, isFalse);
     expect(talk.state, LiveState.listening);
     expect(ears.on, isTrue);
     await say(t, 'yes');
     expect(client.asked.last.said, 2, reason: 'ARO knows what was said before');
+    expect(client.readies, 1);
+    // A finished sentence needs a shorter wait.
+    ears.hear!('How are you doing?', false);
+    await t.pump(const Duration(milliseconds: 700));
+    expect(client.asked.last.text, 'How are you doing?');
+    talk.dispose();
+  });
+
+  testWidgets('the user goes on while ARO thinks: the words belong to the same question', (t) async {
+    client.wait = Completer();
+    await talk.listen();
+    await say(t, 'what is this');
+    expect((talk.state, ears.on), (LiveState.thinking, true));
+    ears.hear!('mm-hmm', false);
+    expect(talk.state, LiveState.thinking);
+    ears.hear!('on the left', false);
+    expect((talk.state, talk.heard), (LiveState.listening, 'what is this on the left'));
+    client.wait = null;
+    await t.pump(const Duration(seconds: 2));
+    await t.pump();
+    expect((client.asked.last.text, client.asked.last.said), ('what is this on the left', 0));
+    expect(client.asked, hasLength(2));
+    talk.dispose();
+  });
+
+  testWidgets('the user talks while ARO speaks: it is quiet at once, hears them out, and answers that', (t) async {
+    voice.hold = Completer();
+    await talk.listen();
+    await say(t, 'what is this');
+    expect((talk.state, ears.on), (LiveState.speaking, true));
+    ears.hear!('that is a kettle', false);
+    expect(talk.state, LiveState.speaking, reason: 'that was ARO itself');
+    final stops = voice.stops;
+    ears.hear!('that is a kettle wait how much', false);
+    expect((voice.stops, talk.state, talk.heard), (stops + 1, LiveState.listening, 'wait how much'));
+    await t.pump(const Duration(milliseconds: 500));
+    ears.hear!('that is a kettle wait how much does it cost', false);
+    await t.pump(const Duration(milliseconds: 900));
+    expect(client.asked, hasLength(1), reason: 'it waits until the user has finished');
+    await t.pump(const Duration(milliseconds: 100));
+    await t.pump();
+    expect((client.asked.last.text, client.asked.last.said), ('wait how much does it cost', 2), reason: 'the old question and how far ARO came');
+    expect(voice.said.take(2), ['That is a kettle.', 'That is a kettle.'], reason: 'the rest of the old answer is never said');
+    talk.dispose();
+  });
+
+  testWidgets('"stop" is only that: ARO is quiet and listens', (t) async {
+    voice.hold = Completer();
+    await talk.listen();
+    await say(t, 'what is this');
+    ears.hear!('that is a stop', false);
+    await t.pump(const Duration(seconds: 2));
+    expect((talk.state, talk.heard, client.asked.length, ears.on), (LiveState.listening, '', 1, true));
+    talk.dispose();
+  });
+
+  testWidgets('its own voice, badly heard: the sentence goes on, and after two times the microphone rests while it speaks', (t) async {
+    client.next = const [VisualEvent('live', text: 'talk', lang: 'en'), VisualEvent('say', text: 'That is a kettle for boiling water. ')];
+    voice.hold = Completer();
+    await talk.listen();
+    await say(t, 'what is this');
+    for (var i = 1; i <= 2; i++) {
+      ears.hear!('that is a kettle four boy ling water', false);
+      await t.pump();
+      ears.hear!('that is a kettle hit knives boiling water', false);
+      expect(talk.state, LiveState.speaking);
+      voice.hold = Completer();
+      await t.pump(const Duration(seconds: 1));
+      expect(voice.said, List.filled(i + 1, 'That is a kettle for boiling water.'));
+      expect(ears.on, i == 1);
+    }
+    expect(talk.hearsYou, isFalse);
+    voice.hold!.complete();
+    await t.pump();
+    await t.pump();
+    expect((talk.state, ears.on), (LiveState.listening, true));
+    talk.dispose();
+  });
+
+  testWidgets('a quick "yes" to a question is not lost, and another language keeps the microphone off', (t) async {
+    voice.hold = Completer();
+    client.next = const [VisualEvent('live', text: 'talk', lang: 'en'), VisualEvent('say', text: 'Shall I go on?')];
+    await talk.listen();
+    await say(t, 'what is this');
+    ears.hear!('shall I go on yes', false);
+    voice.hold!.complete();
+    voice.hold = null;
+    await t.pump();
+    expect((talk.state, talk.heard), (LiveState.listening, 'yes'));
+    voice.hold = Completer();
+    client.next = const [VisualEvent('live', text: 'talk', lang: 'fr'), VisualEvent('say', text: 'Bonjour à vous. ')];
+    await t.pump(const Duration(seconds: 1));
+    await t.pump();
+    expect((client.asked.last.text, talk.state, ears.on), ('yes', LiveState.speaking, false));
+    talk.dispose();
+  });
+
+  testWidgets('it never stays on "Thinking": after half a minute it says so, aloud too', (t) async {
+    client.wait = Completer();
+    await talk.listen();
+    await say(t, 'how are you doing');
+    await t.pump(const Duration(seconds: 27));
+    expect(talk.state, LiveState.thinking);
+    await t.pump(const Duration(seconds: 3));
+    await t.pump();
+    expect((talk.state, talk.notice), (LiveState.listening, 'ARO took too long to answer. Say it again.'));
+    expect(voice.said.single, contains('Please say it again'));
+    talk.dispose();
+  });
+
+  testWidgets('work that needs time begins with a word at once', (t) async {
+    client.next = [const VisualEvent('live', text: 'work', category: 'electronics', lang: 'en', moment: 'Okay, let me look at that.'), VisualEvent('result', text: 'Look at the fuse.', lang: 'en', project: _project())];
+    await talk.listen();
+    await say(t, 'it is dead');
+    expect(voice.said, ['Okay, let me look at that.', 'Look at the fuse.']);
     talk.dispose();
   });
 

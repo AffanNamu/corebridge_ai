@@ -1,7 +1,7 @@
 // How ARO speaks and which language it uses: who the voice is, its accent in English, and Nigerian Pidgin everywhere
 // (docs/PIDGIN.md). The same choice the app has; the value here is for code outside the components.
 
-export interface SpeechChoice { who: 'auto' | 'woman' | 'man'; /** A country whose English the voice has ("NG"); empty for the device's own. */ accent: string; language: 'auto' | 'pcm' }
+export interface SpeechChoice { who: 'auto' | 'woman' | 'man'; /** A country whose English the voice has ("NG"), or XF (African) or XS (Asian); empty for the device's own. */ accent: string; language: 'auto' | 'pcm' }
 export const NO_CHOICE: SpeechChoice = { who: 'auto', accent: '', language: 'auto' };
 
 export function parseSpeech(v: unknown): SpeechChoice {
@@ -25,9 +25,13 @@ export const toVoice = (): Record<string, string> => ({
   ...(current.who === 'auto' ? {} : { gender: current.who === 'woman' ? 'female' : 'male' }), ...(current.accent ? { accent: current.accent } : {}), ...answerIn(),
 });
 
+/** "African" and "Asian" mean the nearest one the device has. The codes are free for own use in ISO 3166. */
+export const GROUPS: Record<string, string[]> = { XF: ['NG', 'GH', 'KE', 'TZ', 'ZA'], XS: ['IN', 'SG', 'PH', 'HK', 'MY', 'PK', 'BD', 'LK'] };
 export const ACCENTS: Record<string, string> = {
-  NG: 'Nigerian', GH: 'Ghanaian', KE: 'Kenyan', TZ: 'Tanzanian', ZA: 'South African', GB: 'British', US: 'American', IE: 'Irish',
-  AU: 'Australian', NZ: 'New Zealand', CA: 'Canadian', IN: 'Indian', SG: 'Singaporean', PH: 'Filipino', HK: 'Hong Kong',
+  XF: 'African', XS: 'Asian',
+  NG: 'Nigerian', GH: 'Ghanaian', KE: 'Kenyan', TZ: 'Tanzanian', ZA: 'South African',
+  IN: 'Indian', SG: 'Singaporean', PH: 'Filipino', HK: 'Hong Kong', MY: 'Malaysian', PK: 'Pakistani', BD: 'Bangladeshi', LK: 'Sri Lankan',
+  GB: 'British', US: 'American', IE: 'Irish', AU: 'Australian', NZ: 'New Zealand', CA: 'Canadian',
 };
 /** The countries whose English comes closest, best first. Few devices have a Pidgin voice; an African one says it best. */
-export const accentsFor = (lang: string, accent = current.accent): string[] => [...(accent ? [accent] : []), ...(lang === 'pcm' ? ['NG', 'GH', 'KE', 'TZ', 'ZA'] : [])];
+export const accentsFor = (lang: string, accent = current.accent): string[] => [...new Set([...(accent ? GROUPS[accent] ?? [accent] : []), ...(lang === 'pcm' ? GROUPS.XF! : [])])];

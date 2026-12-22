@@ -6,7 +6,7 @@ Settings → **Language and voice** (app and website, and a button in ARO Live) 
 |---|---|---|
 | Language | Automatic, Naijá (Pidgin) | ARO's answers, its voice, what it listens for, and the texts of the app |
 | Who speaks | Automatic, Woman, Man | ARO Live and Read aloud |
-| Accent in English | Automatic, or one of the accents the device has | ARO Live; Read aloud has American and British |
+| Accent in English | Automatic, African, Asian, or one of the accents the device has | ARO Live; Read aloud has American and British |
 
 The choice is saved on the device and on the account (`users/{uid}.speech`: `who`, `accent`, `language`), so it follows the user.
 
@@ -42,6 +42,13 @@ voice reads it: Nigerian if there is one, then Ghanaian, Kenyan, Tanzanian, Sout
 there is no Nigerian one. Microsoft Edge has Nigerian (Ezinne, Abeo), Kenyan, Tanzanian and South African voices; iPhones have
 one South African voice (Tessa). What an Android phone has depends on its speech engine, so the list is read on the phone.
 When the wanted kind (woman, man) is missing, the voice is made higher or lower.
+
+**African** and **Asian** are always offered. They take the nearest voice the device has: Nigerian, Ghanaian, Kenyan, Tanzanian,
+South African; or Indian, Singaporean, Filipino, Hong Kong, Malaysian, Pakistani, Bangladeshi, Sri Lankan. Without one the panel
+says so and names the voice that speaks instead. By the open list of the
+[Readium project](https://github.com/HadrienGardeur/web-speech-recommended-voices), iPhones have Indian voices (Rishi is there from
+the start; Isha, Sangeeta, Veena and others can be added in the settings), Google's Android voices include four Indian ones, Windows has
+Heera and Ravi, and Microsoft Edge also has Singaporean, Filipino and Hong Kong ones.
 
 For listening, Pidgin uses Nigerian English (`en-NG`) where the device offers it.
 

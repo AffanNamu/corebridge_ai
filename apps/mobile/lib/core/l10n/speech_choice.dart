@@ -13,7 +13,8 @@ class SpeechChoice {
   /// A woman's voice, a man's voice, or null for the phone's own.
   final bool? woman;
 
-  /// The country whose English the voice should have ("NG", "GB"); empty for the phone's own.
+  /// The country whose English the voice should have ("NG", "GB"), or XF (African) or XS (Asian): the nearest one the phone
+  /// has. Empty for the phone's own.
   final String accent;
 
   /// ARO answers, speaks and shows its menus in Nigerian Pidgin.
@@ -31,8 +32,11 @@ class SpeechChoice {
   /// What ARO Voice (read aloud) needs. It has American and British voices.
   Map<String, dynamic> get toVoice => {if (woman != null) 'gender': woman! ? 'female' : 'male', if (accent.isNotEmpty) 'accent': accent, if (pidgin) 'answer_in': 'pcm'};
 
+  /// The codes are free for own use in ISO 3166.
+  static const groups = {'XF': ['NG', 'GH', 'KE', 'TZ', 'ZA'], 'XS': ['IN', 'SG', 'PH', 'HK', 'MY', 'PK', 'BD', 'LK']};
+
   /// The countries whose English comes closest, best first. No phone has a Pidgin voice; an African one says it best.
-  List<String> accentsFor(String lang) => [if (accent.isNotEmpty) accent, if (lang == 'pcm') ...const ['NG', 'GH', 'KE', 'TZ', 'ZA']];
+  List<String> accentsFor(String lang) => {...?groups[accent], if (accent.isNotEmpty && !groups.containsKey(accent)) accent, if (lang == 'pcm') ...groups['XF']!}.toList();
 
   Map<String, dynamic> toMap() => {'who': woman == null ? 'auto' : woman! ? 'woman' : 'man', 'accent': accent, 'language': pidgin ? 'pcm' : 'auto'};
 

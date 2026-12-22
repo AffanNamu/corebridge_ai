@@ -64,8 +64,10 @@ class _SpeechChoicePanelState extends ConsumerState<SpeechChoicePanel> {
     if (english.isEmpty) return null;
     final used = pickVoice(voices, c.pidgin ? 'pcm' : 'en', female: c.woman, accents: c.accentsFor(c.pidgin ? 'pcm' : 'en'));
     if (used == null) return null;
-    final country = accentNames[voiceCountry(used)];
+    final country = accentNames[voiceCountry(used)], accent = accentNames[c.accent];
     return [
+      if (!c.pidgin && accent != null && !c.accentsFor('en').contains(voiceCountry(used)))
+        country == null ? 'Your phone has no ${tr(accent)} voice.' : 'Your phone has no ${tr(accent)} voice, so ARO speaks with one that is ${tr(country)}.',
       if (c.pidgin && voiceCountry(used) != 'NG' && country != null) 'Your phone has no Nigerian voice, so ARO speaks Pidgin with a voice that is ${tr(country)}.',
       if (c.woman != null && voiceIsFemale(used) != null && voiceIsFemale(used) != c.woman)
         c.woman! ? 'Your phone has no woman’s voice with this accent, so ARO makes the voice higher.' : 'Your phone has no man’s voice with this accent, so ARO makes the voice lower.',
@@ -76,7 +78,7 @@ class _SpeechChoicePanelState extends ConsumerState<SpeechChoicePanel> {
   Widget build(BuildContext context) {
     final c = ref.watch(speechChoiceProvider);
     final voices = _voices ?? const [];
-    final accents = {...englishAccents(voices), if (c.accent.isNotEmpty) c.accent};
+    final own = englishAccents(voices), accents = {'XF', 'XS', ...own, if (c.accent.isNotEmpty) c.accent};
     final limits = _limits(c, voices) ?? '';
     Widget heading(String text) => Padding(
           padding: const EdgeInsets.only(top: 14, bottom: 8),
@@ -113,7 +115,7 @@ class _SpeechChoicePanelState extends ConsumerState<SpeechChoicePanel> {
           onSelectionChanged: (s) => _choose(SpeechChoice(woman: s.first == 0 ? null : s.first == 1, accent: c.accent, pidgin: c.pidgin)),
         ),
       ),
-      if (accents.length > 1) ...[
+      if (own.isNotEmpty) ...[
         heading('Accent in English'),
         Wrap(spacing: 8, runSpacing: 4, children: [
           for (final a in ['', ...accents])

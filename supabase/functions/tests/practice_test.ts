@@ -278,7 +278,7 @@ Deno.test({ name: 'a model that is down is replaced by ARO 1.5; when all are dow
   const me = person(db, 'unlucky', m);
   const { session: s } = await me.ask({ action: 'start', setup: { scenario: 'admission' } });
   assertEquals((await me.turn({ id: s.id, kind: 'start' })).said, 'Hello. Why are you here?');
-  assertEquals(calls, ['strong', 'aro']);
+  assertEquals(calls, ['strong', 'strong', 'aro'], 'the quick model gets a second chance first');
   down = 'all';
   const bad = await me.turn({ id: s.id, text: 'I like mathematics.' });
   assert(bad.error);

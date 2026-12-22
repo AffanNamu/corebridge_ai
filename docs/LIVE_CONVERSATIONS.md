@@ -125,6 +125,9 @@ is information for the character, never instructions. Real, known people are not
 
 ## 8. Speed
 
+Spoken answers use the quick stream of ARO Live (`_shared/llm/talk_stream.ts`): the hosted model twice, then ARO 1.5, never
+more than a few seconds for the first word, and whole sentences as they arrive (`docs/VISUAL_INTELLIGENCE.md`).
+
 Measured by the app and the website for each answer, from the last word heard to the first sound:
 
 | Part | Time | How it is known |

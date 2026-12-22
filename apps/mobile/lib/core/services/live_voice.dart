@@ -10,10 +10,18 @@ import '../l10n/speech_choice.dart';
 /// for. (ARO Voice sounds better but needs seconds to make a clip, too long for a conversation.) Who speaks, and with which
 /// accent, is the user's choice ([SpeechChoice]).
 class LiveVoice {
+  /// The microphone stays on while it speaks, as in a call.
+  final bool call;
+  LiveVoice({this.call = false});
+
   late final FlutterTts _tts = FlutterTts();
   Completer<void>? _saying;
   bool _ready = false;
   String _lang = '', _chosen = '';
+
+  /// Where the voice is in the text, and when it got there.
+  int _at = 0;
+  final _since = Stopwatch();
 
   Future<void> _prepare() async {
     if (_ready) return;
@@ -25,8 +33,21 @@ class LiveVoice {
     _tts.setCompletionHandler(done);
     _tts.setCancelHandler(done);
     _tts.setErrorHandler((_) => done());
+    if (!Platform.isIOS) return;
     // Heard also when the iPhone's silent switch is on, like a call.
-    if (Platform.isIOS) await _tts.setIosAudioCategory(IosTextToSpeechAudioCategory.playback, []);
+    await _tts.setIosAudioCategory(IosTextToSpeechAudioCategory.playback, []);
+    if (!call) return;
+    await _tts.autoStopSharedSession(false);
+    _tts.setProgressHandler((_, start, __, ___) { _at = start; _since.reset(); });
+  }
+
+  /// Gets the voice ready, so that the first words come at once. In a call this comes before the listening: afterwards the
+  /// iPhone's sound settings belong to the listening.
+  Future<void> warm() async {
+    try {
+      await _prepare();
+      await _chosenVoice('');
+    } catch (_) {/* say() tells whether there is a voice */}
   }
 
   /// Says [text] and returns when it has been said or stopped. False when the phone has no voice for [lang].
@@ -37,13 +58,33 @@ class LiveVoice {
       await _prepare();
       if (!await _chosenVoice(lang)) return false;
       final saying = _saying = Completer<void>();
+      _at = 0;
+      _since..reset()..start();
       await _tts.speak(words);
+      final stuck = call && Platform.isIOS ? _keepGoing(words, saying) : null;
       // An engine that never answers must not hold up the talk.
       await saying.future.timeout(Duration(seconds: 6 + words.length ~/ 5), onTimeout: () => _tts.stop());
+      stuck?.cancel();
       return true;
     } catch (_) {
       return false;
     }
+  }
+
+  /// On the iPhone a new listening session can stop the voice in the middle of a word without a sign. Then it goes on from there.
+  Timer _keepGoing(String words, Completer<void> saying) {
+    var from = 0, tries = 0;
+    return Timer.periodic(const Duration(milliseconds: 500), (t) {
+      if (saying.isCompleted || tries >= 2) return t.cancel();
+      if (_since.elapsedMilliseconds < 2500) return;
+      tries++;
+      from = (from + _at).clamp(0, words.length);
+      _at = 0;
+      _since.reset();
+      final rest = words.substring(from).trim();
+      if (rest.isEmpty) return saying.complete();
+      _tts.speak(rest);
+    });
   }
 
   /// The voices this phone has, as the phone describes them.
@@ -131,8 +172,10 @@ List<String> englishAccents(List<Map<String, String>> all) {
 }
 
 const accentNames = {
-  'NG': 'Nigerian', 'GH': 'Ghanaian', 'KE': 'Kenyan', 'TZ': 'Tanzanian', 'ZA': 'South African', 'GB': 'British', 'US': 'American', 'IE': 'Irish',
-  'AU': 'Australian', 'NZ': 'New Zealand', 'CA': 'Canadian', 'IN': 'Indian', 'SG': 'Singaporean', 'PH': 'Filipino', 'HK': 'Hong Kong',
+  'XF': 'African', 'XS': 'Asian',
+  'NG': 'Nigerian', 'GH': 'Ghanaian', 'KE': 'Kenyan', 'TZ': 'Tanzanian', 'ZA': 'South African',
+  'IN': 'Indian', 'SG': 'Singaporean', 'PH': 'Filipino', 'HK': 'Hong Kong', 'MY': 'Malaysian', 'PK': 'Pakistani', 'BD': 'Bangladeshi', 'LK': 'Sri Lankan',
+  'GB': 'British', 'US': 'American', 'IE': 'Irish', 'AU': 'Australian', 'NZ': 'New Zealand', 'CA': 'Canadian',
 };
 
 /// The best voice for a language: the right kind, with the wanted accent ([accents], best first), on the phone (a voice from
@@ -147,7 +190,7 @@ Map<String, String>? pickVoice(List<Map<String, String>> all, String lang, {requ
     final odd = id.contains('eloquence') || id.contains('speech.synthesis.voice');
     final accent = near.indexOf(voiceCountry(v));
     return (female == null || kind == female ? 100 : kind == null ? 40 : 0) +
-        (want == 'en' && accent >= 0 ? 59 - accent * 4 : 0) +
+        (want == 'en' && accent >= 0 ? 59 - accent * 3 : 0) +
         (v['network_required'] == '1' ? 0 : 30) +
         (odd ? 0 : 50) +
         (region.isNotEmpty && (v['locale'] ?? '').toLowerCase().endsWith('-${region.toLowerCase()}') ? 8 : 0) +

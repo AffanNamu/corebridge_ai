@@ -189,14 +189,17 @@ class VisualEvent {
 
   /// `live`: talk, work or quiet is in [text]; [category] is the field of work. `result`: [text] is the answer to say aloud.
   final String category, lang;
+
+  /// `live`: something short to say at once, because the answer needs some seconds.
+  final String moment;
   final VisualProject? project;
   final bool suggestSolved;
-  const VisualEvent(this.type, {this.text = '', this.project, this.suggestSolved = false, this.category = '', this.lang = ''});
+  const VisualEvent(this.type, {this.text = '', this.project, this.suggestSolved = false, this.category = '', this.lang = '', this.moment = ''});
 
   static VisualEvent? fromMap(Map<String, dynamic> m) => switch (m['type']) {
         'status' || 'say' => VisualEvent(m['type'] as String, text: _s(m['text'])),
         'project' => VisualEvent('project', text: _s(m['id'])),
-        'live' => VisualEvent('live', text: _s(m['mode']), category: _s(m['category']), lang: _s(m['lang'])),
+        'live' => VisualEvent('live', text: _s(m['mode']), category: _s(m['category']), lang: _s(m['lang']), moment: _s(m['moment'])),
         'result' => VisualEvent('result', text: _s(_map(m['spoken'])['text']), lang: _s(_map(m['spoken'])['lang']), project: VisualProject.fromMap(_map(m['visual'])), suggestSolved: m['suggest_solved'] == true),
         _ => null,
       };

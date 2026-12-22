@@ -54,9 +54,9 @@ export type VisualEvent =
   | { type: 'status'; text: string }
   | { type: 'project'; id: string; name: string }
   | { type: 'say'; text: string }
-  | { type: 'result'; visual: Visual; say?: string; notes: string[]; cautions: string[]; suggest_solved: boolean; cut?: boolean; spoken?: { text: string; lang?: string } }
+  | { type: 'result'; visual: Visual; say?: string; notes: string[]; cautions: string[]; suggest_solved: boolean; cut?: boolean; spoken?: { text: string; lang?: string; /** Said at once, because the answer needs some seconds. */ moment?: string } }
   /** ARO Live: just talk, real work (it goes on in a project), or nothing new to say. */
-  | { type: 'live'; mode: 'talk' | 'work' | 'quiet'; category?: string; lang?: string };
+  | { type: 'live'; mode: 'talk' | 'work' | 'quiet'; category?: string; lang?: string; /** Said at once, because the answer needs some seconds. */ moment?: string };
 
 /** The fields of work of ARO Vision, as people call them. */
 export const FIELDS: Record<string, string> = {
@@ -72,6 +72,13 @@ export interface VisualAsk {
 
 /** One message to ARO Vision, answered in pieces. The same turnId sent again changes the memory only once. */
 export const askVisual = (p: VisualAsk): AsyncGenerator<VisualEvent> => events(p, { action: 'turn' });
+
+/** Somebody is about to talk: the connection is made, and the server reads what the first answer needs. Only a head start. */
+export async function liveReady(): Promise<void> {
+  try {
+    await fetch(`${functionsUrl()}/aro-visual`, { method: 'POST', headers: { Authorization: `Bearer ${await idToken()}`, 'content-type': 'application/json' }, body: '{"action":"ready"}' });
+  } catch { /* the first question makes the connection */ }
+}
 
 /** ARO Live: talk, or a turn in a project when there is real work to do. `watching`: nobody asked, the picture changed. */
 /** `watching`: nobody asked, so the project only says what the work is about and nothing is stored. */
