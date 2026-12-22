@@ -32,6 +32,7 @@ export interface OrchestratorReply {
   reply: string;
 }
 
+import { designRequest } from './electronics/ask.ts';
 import { LANGUAGE_NAMES, pickVoice, SUPPORTED_LANGUAGES_TEXT, VOICES, voiceHints, wantsVoiceover } from './voice.ts';
 import { APPLICATION_SKILLS, ASKS_FOR_PROFILE, detectSkill } from './profile/skills.ts';
 import { releaseKit } from './kits.ts';
@@ -492,6 +493,40 @@ export function proposeOffice(text: string, documents: AttachedDocument[] = []):
   };
 }
 
+// ------------------------------------------------------------------ electronics and chips
+
+/** "Design and simulate a 5 V regulator", "write an SPI master in Verilog": aro-jobs/electronics_engine.ts designs it and real tools judge it. */
+export function proposeElectronics(text: string, documents: AttachedDocument[] = []): PlanProposal | null {
+  const t = text.trim();
+  const kind = designRequest(t);
+  if (!kind) return null;
+  const { material, cut } = jobMaterial(documents);
+  const input = { brief: t, kind, ...(material.length ? { material } : {}) };
+  const notes = [
+    ...(material.length ? [`Built from ${material.map((d) => `"${d.name}"`).join(', ')}.`] : []),
+    ...(cut.length ? [`Only the first part of ${cut.map((n) => `"${n}"`).join(', ')} is used: the files are long.`] : []),
+    'Everything is tested in software. Nothing is built, measured or sent to a manufacturer; have an engineer review it before you build it.',
+    ...(/\b(?:pcb|board|layout|gerber|gds(?:ii)?|tape-?out)\b/i.test(t) ? ['ARO can\'t make board layouts, Gerber or GDSII files yet: you get the tested design they start from.'] : []),
+  ];
+  return kind === 'logic'
+    ? {
+      title: `Chip design: ${topic(t)}`,
+      summary: 'ARO writes down the requirements, plans the blocks, and then designs them one by one in SystemVerilog. Each block is simulated in two simulators, turned into gates, proven for every input and tried with planted faults before the next one. The finished design is placed on a real FPGA type to measure its speed.',
+      notes,
+      jobs: [{ engine: 'electronics.design', title: 'Design, test and prove it', input }],
+      intro: "On it: I'm designing it now, block by block, and real chip tools check every step. A small design takes a few minutes, a big one much longer; you can keep chatting or leave the app. The report will be in your Library.",
+      autoStart: true,
+    }
+    : {
+      title: `Circuit: ${topic(t)}`,
+      summary: 'ARO chooses the circuit and its parts, simulates it in ngspice, checks the load on every part, two temperatures and 100 builds with real part tolerances, and corrects what does not meet your requirements.',
+      notes,
+      jobs: [{ engine: 'electronics.design', title: 'Design and simulate it', input }],
+      intro: "On it: I'm designing the circuit now and testing it in a real circuit simulator. It takes a few minutes; the report will be in your Library.",
+      autoStart: true,
+    };
+}
+
 // ------------------------------------------------------------------ browser tasks
 
 const URL_IN = /\bhttps?:\/\/[^\s<>"'`)\]]+/i;
@@ -646,8 +681,8 @@ export function proposePlan(
   // (a document that mentions slides doesn't start a deck), and a long attachment no longer stops the file being made.
   const { request, documents } = splitDocuments(t);
   if (documents.length) {
-    const office = proposeOffice(request, documents);
-    if (office) return office;
+    const made = proposeOffice(request, documents) ?? proposeElectronics(request, documents);
+    if (made) return made;
   }
   if (t.length < 12 || t.length > 4_000) return null;
   // "Should I build…?" is a question, but one worth a researched answer.
@@ -677,6 +712,8 @@ export function proposePlan(
   }
   const office = documents.length ? null : proposeOffice(t);
   if (office) return office;
+  const electronics = documents.length || VIDEO.test(t) ? null : proposeElectronics(t);
+  if (electronics) return electronics;
   // Which video pipeline: a vehicle or the user's own 3D model is filmed (fastest and most real), other 3D scenes are
   // built in Blender, and everything else (stories, explainers, words and numbers) is motion design.
   const film = opts.showcase ? proposeShowcase(t, opts.models, opts.songs) : null;

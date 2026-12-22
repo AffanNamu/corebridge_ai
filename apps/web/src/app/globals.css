@@ -158,6 +158,10 @@ progress {
 .prose-aro pre { @apply my-3 overflow-x-auto rounded-xl border border-border bg-canvas-alt p-3; }
 .prose-aro pre code { @apply bg-transparent p-0; }
 .prose-aro hr { @apply my-4 border-border; }
+/* Tables scroll sideways on a phone instead of being squeezed. */
+.prose-aro table { @apply my-3 block w-fit max-w-full overflow-x-auto border-y border-border text-sm; }
+.prose-aro th { @apply bg-raised px-3 py-2 text-start font-semibold; }
+.prose-aro td { @apply min-w-[4.5rem] max-w-xs border-t border-border px-3 py-2 align-top; }
 
 /* ARO Image in chat: the space where a picture is being made. Dark: green rings on the surface. Light: white rings on
    ARO green. Rings spread from the middle and fade; with reduced motion they stand still at their resting size. */

@@ -7,6 +7,17 @@ const count = (n: number, one: string) => (n === 1 ? `1 ${one}` : `${n} ${one}s`
 export const isSpreadsheet = (mime: string | undefined) => !!mime && mime.includes('spreadsheetml');
 export const isSlides = (mime: string | undefined) => !!mime && mime.includes('presentationml');
 
+/** A text or a video with a picture beside it: a poster, a 3D render, or the sheet of an electronics design. */
+export const hasThumbnail = (a: Pick<Asset, 'kind' | 'meta'>): boolean =>
+  ((a.kind === 'video' || a.kind === 'text') && !!a.meta?.poster_path) || (a.kind === 'model3d' && !!a.meta?.thumbnail_path);
+
+/** "Tested in software: 24 of 24 checks passed · rules proven · 110.4 MHz", for a circuit or chip ARO designed; null for others. */
+export function electronicsSummary(a: Pick<Asset, 'meta'>): string | null {
+  const c = a.meta?.checks as Record<string, unknown> | undefined;
+  if (!c || (c.kind !== 'logic' && c.kind !== 'circuit')) return null;
+  return [`${c.passed === true ? 'Tested in software' : 'Not finished'}: ${c.met}`, c.proven === true && 'rules proven', c.mhz && `${c.mhz} MHz`].filter(Boolean).join(' · ');
+}
+
 /** "2 sheets · 14 formulas checked · 1 chart" or "9 slides · every slide fits", from the saved details; null for other files. */
 export function officeSummary(a: Pick<Asset, 'mime' | 'meta'>): string | null {
   const checks = a.meta?.checks as Record<string, unknown> | undefined;

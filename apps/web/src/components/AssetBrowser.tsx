@@ -3,6 +3,7 @@
 import { alert } from '@/lib/pidgin';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { type Asset, callFn, uploadToLibrary } from '@/lib/api';
+import { hasThumbnail } from '@/lib/office';
 import { AssetDialog, AssetRow } from './AssetDialog';
 
 const KINDS: [string | null, string][] = [[null, 'All'], ['text', 'Text'], ['code', 'Code'], ['image', 'Images'], ['audio', 'Audio'], ['video', 'Video'], ['model3d', '3D'], ['document', 'Documents'], ['dataset', 'Data']];
@@ -23,7 +24,7 @@ export function AssetBrowser({ projectId, emptyText }: { projectId?: string; emp
       const r = await callFn<{ assets: Asset[] }>('aro-assets', 'asset_list', { ...(kind ? { kind } : {}), ...(projectId ? { project_id: projectId } : {}), ...(q.trim() ? { query: q.trim() } : {}), limit: 200 });
       setAssets(r.assets);
       setError(null);
-      const videos = r.assets.filter((a) => (a.kind === 'video' && a.meta?.poster_path) || (a.kind === 'model3d' && a.meta?.thumbnail_path)).map((a) => a.id).slice(0, 50);
+      const videos = r.assets.filter(hasThumbnail).map((a) => a.id).slice(0, 50);
       if (videos.length) callFn<{ posters: Record<string, string> }>('aro-assets', 'poster_urls', { ids: videos }).then((p) => setPosters(p.posters)).catch(() => {});
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));

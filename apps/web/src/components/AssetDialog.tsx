@@ -8,6 +8,7 @@ import { type Asset, callFn, formatBytes, lyricsForVideo, type Plan, type Projec
 import { PlanCard } from './PlanCard';
 import { Markdown } from './Markdown';
 import { KindGlyph } from './Icons';
+import { hasThumbnail } from '@/lib/office';
 import { Clapperboard, Pencil, Scissors, TextCursorInput, Trash2, X } from 'lucide-react';
 import { MoreMenu } from './HistoryView';
 
@@ -123,6 +124,7 @@ export function AssetDialog({ assetId, onClose, onChanged }: { assetId: string; 
               <p className="mt-3 text-sm text-text-muted">Made from: {asset.links.map((l) => `${l.title} (v${l.to_version})`).join(', ')}</p>
             )}
             {asset.kind === 'image' && asset.has_file && <AssetImage id={asset.id} />}
+            {asset.kind === 'text' && hasThumbnail(asset) && <AssetSheet id={asset.id} />}
             {asset.kind === 'video' && asset.has_file && <AssetVideo id={asset.id} aspect={String(asset.meta?.aspect ?? '16:9')} />}
             {asset.kind === 'video' && voiceoverLabel(asset.meta) && <p className="mt-2 text-sm text-text-muted">{voiceoverLabel(asset.meta)}</p>}
             {asset.kind === 'model3d' && asset.has_file && <Model3dView id={asset.id} title={asset.title} meta={asset.meta} />}
@@ -154,6 +156,19 @@ function AssetImage({ id }: { id: string }) {
   useEffect(() => { callFn<{ url: string }>('aro-assets', 'asset_url', { id }).then((r) => setUrl(r.url)).catch(() => {}); }, [id]);
   // eslint-disable-next-line @next/next/no-img-element
   return url ? <img src={url} alt="" className="mt-4 max-h-[60vh] rounded-xl" /> : null;
+}
+
+/** The result sheet of an electronics design; it opens large in a new tab. */
+function AssetSheet({ id }: { id: string }) {
+  const [url, setUrl] = useState<string | null>(null);
+  useEffect(() => { callFn<{ posters: Record<string, string> }>('aro-assets', 'poster_urls', { ids: [id] }).then((r) => setUrl(r.posters[id] ?? null)).catch(() => {}); }, [id]);
+  if (!url) return null;
+  return (
+    <a href={url} target="_blank" rel="noreferrer" title="Open large" className="mt-4 block overflow-hidden rounded-xl border border-border bg-white">
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      <img src={url} alt="Result sheet" className="mx-auto max-h-[70vh] w-full object-contain" />
+    </a>
+  );
 }
 
 const SHAPES: [string, string][] = [['16:9', 'Wide'], ['9:16', 'Vertical'], ['1:1', 'Square']];

@@ -25,6 +25,7 @@ import { codeProject } from './code_engine.ts';
 import { clipCut, clipsFind } from './clips_engine.ts';
 import { sheetXlsx, slidesPptx } from './office_engine.ts';
 import { browserTask } from './browser_engine.ts';
+import { electronicsDesign } from './electronics_engine.ts';
 import { sourcesBlock } from './sources.ts';
 
 export type JobState = 'planning' | 'running' | 'processing' | 'reviewing';
@@ -612,6 +613,8 @@ export const LIVE_ENGINES: Record<string, JobEngine> = {
   [clipCut.id]: clipCut,
   [sheetXlsx.id]: sheetXlsx,
   [slidesPptx.id]: slidesPptx,
+  // Chips and circuits, tested and proven by real tools in the sandbox (docs/ELECTRONICS_AND_CHIPS.md).
+  [electronicsDesign.id]: electronicsDesign,
   // The browser on the user's computer (ARO Bridge), step by step with checkpoints.
   [browserTask.id]: browserTask,
   // Admin only (aro-jobs/handler.ts): the model test bench.

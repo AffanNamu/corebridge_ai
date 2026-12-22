@@ -28,6 +28,8 @@ const LOGIC_THING = /\b(?:counters?|timers?|pwm|uart|spi|i2c|fifos?|alus?|adders
 const CIRCUIT_THING = /\b(?:filters?|amplifiers?|pre-?amps?|regulators?|converters?|rectifiers?|oscillators?|dividers?|power suppl(?:y|ies)|h-?bridge|drivers?|multivibrators?|timers?|comparators?|buffers?|integrators?|differentiators?|current (?:sources?|mirrors?|limiters?|sense)|protection|chargers?|inverters?|circuits?|schematics?|netlists?|mixers?|detectors?|sensors? (?:interface|circuit)|attenuators?|snubbers?|soft[- ]?start|level shifters?|pcbs?|boards?)\b/i;
 /** Work on something real in front of the user, or on a repository: other parts of ARO do that. */
 const ELSEWHERE = /\b(?:my|the|this) (?:repo(?:sitory)?|codebase|pull request)\b|\b(?:repair|fix|broken|dead|burnt|not working|stopped working|isn'?t working|won'?t (?:turn|power|start|charge))\b/i;
+/** What is to be made is something else about electronics: an app, a picture, a text. */
+const OTHER_PRODUCT = /\b(?:apps?|applications?|web ?sites?|web ?pages?|games?|videos?|animations?|songs?|logos?|posters?|flyers?|pictures?|images?|slides?|decks?|presentations?|spreadsheets?|excel|workbooks?|essays?|articles?|blogs?|posts?|quiz(?:zes)?|questions?|lessons?|courses?|curriculum|notes?|summar(?:y|ies)|reports?|letters?|emails?|cvs?|resumes?|lists?|python|arduino (?:code|sketch)|firmware|business plans?)\b/i;
 /** Only the parts of the work that no tool here can do. */
 const VHDL_ONLY = /\bvhdl\b/i;
 
@@ -35,6 +37,11 @@ const VHDL_ONLY = /\bvhdl\b/i;
 export function designRequest(text: string): DesignKind | null {
   const t = text.trim();
   if (t.length < 12 || t.length > 8000 || ASKING.test(t) || ELSEWHERE.test(t) || !DO.test(t)) return null;
+  // The first thing asked for decides: "make an app that designs filters" is an app.
+  const verb = t.match(DO)!;
+  const first = t.slice(verb.index! + verb[0].length).split(/[.!?\n]/)[0].slice(0, 60);
+  const other = first.search(OTHER_PRODUCT), own = Math.min(...[CHIP, CIRCUIT, LOGIC_THING, CIRCUIT_THING].map((x) => first.search(x)).filter((i) => i >= 0), Infinity);
+  if (other >= 0 && other < own) return null;
   const about = aboutElectronics(t);
   if (about === 'logic') return !VHDL_ONLY.test(t) && LOGIC_THING.test(t) ? 'logic' : null;
   return about === 'circuit' && CIRCUIT_THING.test(t) ? 'circuit' : null;
@@ -46,8 +53,8 @@ export function electronicsBlock(kind: DesignKind, canDesign: boolean): string {
     'This message is about ' + (kind === 'logic' ? 'digital or chip design' : 'electronics') + '. Answer as an experienced engineer: give values with units, the formula they come from, and say what you assumed.',
     'Nothing was simulated, measured or synthesised for this answer, so never say or suggest that it was. Call your own numbers calculated or typical. Check part ratings (voltage, current, power) and say which figure to look up in the data sheet; never invent a part number or a data sheet value.',
     canDesign
-      ? 'ARO can also design and test in the background, with real tools: Verilog designs (Verilator, Icarus Verilog, Yosys) and circuits (ngspice). When a tested design would help, say in one sentence that they can ask for it, for example "design and simulate a 1 kHz low-pass filter".'
+      ? 'ARO can also design and test in the background, with real tools: SystemVerilog designs (simulation, gates, formal proof of rules, and the clock rate on a Lattice ECP5 FPGA) and circuits (ngspice, with tolerances, temperatures and the load on the parts). When a tested design would help, say in one sentence that they can ask for it, for example "design and simulate a 1 kHz low-pass filter".'
       : 'ARO can\'t run a circuit or chip simulator here. When a simulation is needed, say so and name a free tool they can use (LTspice, ngspice, KiCad, Verilator).',
-    'ARO can\'t make board layouts, Gerber or GDSII files, run VHDL, or check timing in a real chip. Say so plainly when it is asked for, then help with the part you can do.',
+    'ARO can\'t make board layouts, Gerber or GDSII files, run VHDL, or check the timing of a chip of their own (ASIC). Say so plainly when it is asked for, then help with the part you can do.',
   ].join('\n');
 }

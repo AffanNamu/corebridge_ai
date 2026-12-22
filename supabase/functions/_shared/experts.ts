@@ -115,6 +115,26 @@ export const EXPERTS: Expert[] = [
     ],
   },
   {
+    name: 'hardware',
+    title: 'Digital hardware expert',
+    files: /\.(sv|svh|v|vh|vhdl?|xdc|sdc|lpf|pcf|sby)$/i,
+    triggers: ['verilog', 'systemverilog', 'vhdl', 'rtl', 'fpga', 'asic', 'testbench', 'yosys', 'verilator', 'synthesis'],
+    guide: [
+      'Registers: always_ff with non-blocking assignments and a reset. Logic: always_comb with a value for every output in every case, so no latch appears.',
+      'Say how wide every number is and whether it is signed; work out the widest possible sum before choosing a register width.',
+      'A signal from another clock goes through a two-flip-flop synchroniser; a bus through an asynchronous FIFO or a handshake.',
+      'Ready/valid: valid never waits for ready, and data stays still until it is taken.',
+      'Write a self-checking test bench with the limits, random cases and pauses; compare with ===, so an unknown value fails.',
+      'Claim a simulation, gate count or clock rate only from a tool that ran in this session, and name the tool.',
+    ],
+    review: [
+      'Blocking assignments in clocked blocks, or a combinational block that leaves an output without a value (latch).',
+      'Lost bits: a result put into a narrower signal, or signed and unsigned numbers mixed.',
+      'A signal used in another clock domain without a synchroniser; registers that matter without a reset.',
+      'A test bench that prints but never compares, or that can wait for ever.',
+    ],
+  },
+  {
     name: 'python',
     title: 'Python expert',
     files: /\.py$|(^|\/)requirements[^/]*\.txt$|(^|\/)pyproject\.toml$|(^|\/)setup\.(py|cfg)$/i,

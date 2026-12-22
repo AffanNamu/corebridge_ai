@@ -12,6 +12,7 @@ import '../../domain/entities/aro_asset.dart';
 import 'aro_ui.dart';
 import 'plan_card.dart';
 import 'read_aloud.dart';
+import 'report_text.dart';
 import 'video_widgets.dart';
 import '../screens/model3d_viewer_screen.dart' show modelLabel;
 import 'glass.dart' show GlassMenuItem, GlassMoreButton;
@@ -175,6 +176,17 @@ class _AssetSheetState extends ConsumerState<_AssetSheet> {
     GoRouter.of(context).push('/video-studio', extra: {'lyricsTitle': full.title});
   }
 
+  void _enlarge(String url) => showDialog<void>(
+        context: context,
+        builder: (c) => Dialog.fullscreen(
+          backgroundColor: Colors.white,
+          child: Stack(children: [
+            Positioned.fill(child: InteractiveViewer(maxScale: 8, child: Image.network(url, fit: BoxFit.contain))),
+            PositionedDirectional(top: MediaQuery.paddingOf(c).top + 8, end: 8, child: IconButton.filledTonal(tooltip: 'Close', onPressed: () => Navigator.pop(c), icon: const Icon(Icons.close_rounded))),
+          ]),
+        ),
+      );
+
   void _snack(String text) => ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
 
   Future<void> _run(Future<void> Function() step, {bool close = false}) async {
@@ -313,6 +325,19 @@ class _AssetSheetState extends ConsumerState<_AssetSheet> {
                   const SizedBox(height: 12),
                 ],
               ],
+              if (a.kind == AssetKind.text && hasThumbnail(full ?? a))
+                if (ref.watch(posterUrlsProvider(a.id)).valueOrNull?[a.id] case final sheet?)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 14),
+                    child: Semantics(
+                      button: true,
+                      label: 'Result sheet, tap to enlarge',
+                      child: InkWell(
+                        onTap: () => _enlarge(sheet),
+                        child: ClipRRect(borderRadius: BorderRadius.circular(AppRadii.md), child: ColoredBox(color: Colors.white, child: Image.network(sheet, fit: BoxFit.contain, errorBuilder: (_, __, ___) => const SizedBox.shrink()))),
+                      ),
+                    ),
+                  ),
               Wrap(
                 spacing: 8,
                 runSpacing: 8,
@@ -391,7 +416,9 @@ class _AssetSheetState extends ConsumerState<_AssetSheet> {
               else if (full == null)
                 const Padding(padding: EdgeInsets.all(24), child: Center(child: CircularProgressIndicator()))
               else ...[
-                if (full.text != null)
+                if (full.text != null && full.mime == 'text/markdown' && !full.isLyrics)
+                  ReportText(full.text!.length > 60000 ? '${full.text!.substring(0, 60000)}\n…' : full.text!)
+                else if (full.text != null)
                   Container(
                     padding: const EdgeInsets.all(14),
                     decoration: BoxDecoration(color: AppColors.canvas, borderRadius: BorderRadius.circular(AppRadii.md), border: Border.all(color: AppColors.border)),
@@ -462,9 +489,10 @@ class _AssetSheetState extends ConsumerState<_AssetSheet> {
   }
 }
 
-/// Videos with a poster and ARO 3D models with a render have a picture thumbnail (signed by aro-assets).
+/// Videos with a poster, ARO 3D models with a render, and electronics reports with their result sheet have a picture
+/// (signed by aro-assets).
 bool hasThumbnail(AroAsset a) =>
-    (a.kind == AssetKind.video && a.meta['poster_path'] != null) || (a.kind == AssetKind.model3d && a.meta['thumbnail_path'] != null);
+    ((a.kind == AssetKind.video || a.kind == AssetKind.text) && a.meta['poster_path'] != null) || (a.kind == AssetKind.model3d && a.meta['thumbnail_path'] != null);
 
 /// A list of assets with loading, error and empty states.
 class AssetList extends ConsumerWidget {

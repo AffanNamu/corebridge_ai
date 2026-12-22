@@ -399,6 +399,23 @@ const DOT_LINES = /^\.(?:model|subckt|ends|param|ic|nodeset|func|global|options?
 /** The limits that matter for each kind of part. */
 const LIMITS: Record<string, (keyof Part)[]> = { R: ['watts'], C: ['volts'], L: ['amps'], D: ['volts', 'amps'], Q: ['volts', 'amps'], M: ['volts', 'amps', 'gate_volts'] };
 
+const E24 = [1, 1.1, 1.2, 1.3, 1.5, 1.6, 1.8, 2, 2.2, 2.4, 2.7, 3, 3.3, 3.6, 3.9, 4.3, 4.7, 5.1, 5.6, 6.2, 6.8, 7.5, 8.2, 9.1, 10];
+const E96 = Array.from({ length: 97 }, (_, i) => Number((10 ** (i / 96)).toPrecision(3)));
+const SPICE_SCALE: Record<string, number> = { t: 1e12, g: 1e9, meg: 1e6, k: 1e3, '': 1, m: 1e-3, u: 1e-6, n: 1e-9, p: 1e-12, f: 1e-15 };
+
+/** The nearest value a shop sells (E24, resistors also E96) when the part's plain value isn't one; null when it is, or isn't a plain number. */
+export function buyable(line: string): string | null {
+  const m = line.match(/^([RC])\w*\s+\S+\s+\S+\s+(\d+(?:\.\d+)?)(meg|[tgkmunpf])?[a-z]*(?:\s|$)/i);
+  if (!m) return null;
+  const value = Number(m[2]) * SPICE_SCALE[(m[3] ?? '').toLowerCase()];
+  if (!(value > 0)) return null;
+  const ten = 10 ** Math.floor(Math.log10(value) + 1e-9);
+  const near = (series: number[]) => series.reduce((a, b) => (Math.abs(b * ten - value) < Math.abs(a * ten - value) ? b : a)) * ten;
+  const best = [near(E24), ...(/r/i.test(m[1]) ? [near(E96)] : [])];
+  if (best.some((b) => Math.abs(b - value) <= value * 0.002)) return null;
+  return amount(best[0], /r/i.test(m[1]) ? 'Ω' : 'F');
+}
+
 /** The model's circuit, or what is wrong with it. */
 export function readCircuit(a: Record<string, any>, brief: string): { design: CircuitDesign } | { problems: string[] } {
   const problems: string[] = [];
@@ -463,6 +480,11 @@ export function readCircuit(a: Record<string, any>, brief: string): { design: Ci
     if (none.length) problems.push(`${r} needs its limit in parts: ${none.join(', ')}.`);
   }
   if (refs.some((r) => !listed.get(r.toLowerCase())?.outside) && !analyses.some((x) => /^(?:tran|op)\b/i.test(x.command))) problems.push('Add a tran or op analysis, so the load on each part can be checked.');
+  const odd = kept.filter((l) => !listed.get(l.split(/\s+/)[0].toLowerCase())?.outside).flatMap((l) => {
+    const near = buyable(l);
+    return near ? [`${l.split(/\s+/)[0]} (nearest: ${near})`] : [];
+  });
+  if (odd.length) problems.push(`Nobody sells these values: ${odd.slice(0, 12).join(', ')}. Use E24 values, for resistors also E96, or put two parts together.`);
   const t = a.temperature && a.temperature.min < a.temperature.max ? a.temperature : DEFAULT_TEMPERATURE;
   if (problems.length) return { problems: unique(problems) };
   return {

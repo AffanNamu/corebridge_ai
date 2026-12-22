@@ -4,7 +4,7 @@
 
 import fontkit from 'npm:@pdf-lib/fontkit@1.1.1';
 import { AlignmentType, Document, Footer, HeadingLevel, ImageRun, Packer, PageNumber, Paragraph, Table, TableCell, TableRow, TextRun, WidthType } from 'npm:docx@8.5.0';
-import { PDFDocument, type PDFFont, type PDFPage, rgb } from 'npm:pdf-lib@1.17.1';
+import { PDFDocument, type PDFFont, type PDFPage, rgb, StandardFonts } from 'npm:pdf-lib@1.17.1';
 import { bytesOf, inspectPicture, type PictureInfo } from '../vision/image_info.ts';
 import { type Box, canDecode, decodePicture, encodePicture, type Pixels } from '../vision/pixels.ts';
 import { whereIs } from './marks.ts';
@@ -15,12 +15,22 @@ import { NOTO_BOLD, NOTO_REGULAR } from './report_font.ts';
 
 export type ReportFormat = 'pdf' | 'docx' | 'md';
 
-type Block =
+export type Block =
   | { kind: 'heading'; text: string }
   | { kind: 'text'; text: string; bold?: boolean }
   | { kind: 'list'; items: string[] }
   | { kind: 'table'; head: string[]; rows: string[][]; widths: number[] }
-  | { kind: 'photo'; image: VisualImage; marks: VisualAnnotation[] };
+  | { kind: 'photo'; image: VisualImage; marks: VisualAnnotation[] }
+  // For other reports (_shared/markdown_report.ts):
+  | { kind: 'subheading'; text: string }
+  | { kind: 'code'; lines: string[] }
+  | { kind: 'picture'; bytes: Uint8Array; width: number; height: number; alt: string };
+
+/** Markdown inside a line, only where the text is known to be Markdown: **bold** and `code`. */
+export type Inline = (text: string) => { text: string; bold?: boolean; code?: boolean }[];
+const PLAIN: Inline = (text) => [{ text }];
+/** An empty picture that nobody asked for. */
+const NO_PHOTO: Photo = () => Promise.resolve(null);
 
 export interface Report {
   bytes: Uint8Array;
@@ -182,7 +192,7 @@ function toMarkdown(title: string, date: string, blocks: Block[]): string {
     else if (b.kind === 'table') {
       const head = b.head.length ? b.head : ['', ''];
       out.push([head, head.map(() => '---'), ...b.rows].map((r) => `| ${r.map(cell).join(' | ')} |`).join('\n'));
-    } else out.push([`**${photoTitle(b.image)}**`, ...legend(b.marks, false).map((l) => l)].join('\n\n'));
+    } else if (b.kind === 'photo') out.push([`**${photoTitle(b.image)}**`, ...legend(b.marks, false).map((l) => l)].join('\n\n'));
   }
   return `${out.join('\n\n')}\n`;
 }
@@ -219,21 +229,31 @@ export function drawMark(p: Pixels, box: Box, n: number): void {
 
 // --------------------------------------------------------------------------------------------------------------------- Word
 
-async function toDocx(title: string, date: string, blocks: Block[], photo: Photo): Promise<Uint8Array> {
+export async function toDocx(title: string, date: string, blocks: Block[], photo: Photo = NO_PHOTO, inline: Inline = PLAIN): Promise<Uint8Array> {
+  const runs = (text: string, o: { size?: number; bold?: boolean } = {}) =>
+    inline(text).map((x) => new TextRun({ text: x.text, ...(o.size ? { size: o.size } : {}), ...(o.bold || x.bold ? { bold: true } : {}), ...(x.code ? { font: 'Consolas' } : {}) }));
   const children: (Paragraph | Table)[] = [
     new Paragraph({ heading: HeadingLevel.TITLE, children: [new TextRun(title)] }),
     new Paragraph({ children: [new TextRun({ text: date, color: '666666' })], spacing: { after: 200 } }),
   ];
   for (const b of blocks) {
-    if (b.kind === 'heading') children.push(new Paragraph({ heading: HeadingLevel.HEADING_1, keepNext: true, spacing: { before: 280, after: 100 }, children: [new TextRun(b.text)] }));
-    else if (b.kind === 'text') children.push(new Paragraph({ children: [new TextRun({ text: b.text, bold: b.bold })], spacing: { after: 100 } }));
-    else if (b.kind === 'list') b.items.forEach((i) => children.push(new Paragraph({ bullet: { level: 0 }, children: [new TextRun(i)], spacing: { after: 60 } })));
+    if (b.kind === 'heading') children.push(new Paragraph({ heading: HeadingLevel.HEADING_1, keepNext: true, spacing: { before: 280, after: 100 }, children: runs(b.text) }));
+    else if (b.kind === 'subheading') children.push(new Paragraph({ heading: HeadingLevel.HEADING_2, keepNext: true, spacing: { before: 200, after: 80 }, children: runs(b.text) }));
+    else if (b.kind === 'text') children.push(new Paragraph({ children: runs(b.text, { bold: b.bold }), spacing: { after: 100 } }));
+    else if (b.kind === 'list') b.items.forEach((i) => children.push(new Paragraph({ bullet: { level: 0 }, children: runs(i), spacing: { after: 60 } })));
+    else if (b.kind === 'code') {
+      b.lines.forEach((l) => children.push(new Paragraph({ shading: { fill: 'F3F5F8' }, spacing: { after: 0, line: 240 }, children: [new TextRun({ text: l, font: 'Consolas', size: 16 })] })));
+      children.push(new Paragraph({ children: [] }));
+    } else if (b.kind === 'picture') {
+      const k = Math.min(600 / b.width, 560 / b.height, 1);
+      children.push(new Paragraph({ spacing: { after: 160 }, children: [new ImageRun({ data: b.bytes, transformation: { width: Math.round(b.width * k), height: Math.round(b.height * k) }, altText: { title: b.alt, description: b.alt, name: b.alt } })] }));
+    }
     else if (b.kind === 'table') {
       const row = (r: string[], head: boolean) => new TableRow({
         tableHeader: head, cantSplit: true,
         children: r.map((c, k) => new TableCell({
           width: { size: b.widths[k], type: WidthType.PERCENTAGE }, margins: { top: 50, bottom: 50, left: 90, right: 90 }, ...(head ? { shading: { fill: 'EEF2F8' } } : {}),
-          children: [new Paragraph({ children: [new TextRun({ text: c, size: 19, bold: head || (!b.head.length && k === 0) })] })],
+          children: [new Paragraph({ children: runs(c, { size: 19, bold: head || (!b.head.length && k === 0) }) })],
         })),
       });
       children.push(new Table({ width: { size: 100, type: WidthType.PERCENTAGE }, columnWidths: b.widths.map((w) => Math.round(w / b.widths.reduce((x, y) => x + y, 0) * 9_026)), rows: [...(b.head.length ? [row(b.head, true)] : []), ...b.rows.map((r) => row(r, false))] }), new Paragraph({ children: [] }));
@@ -259,7 +279,9 @@ async function toDocx(title: string, date: string, blocks: Block[], photo: Photo
 
 // ---------------------------------------------------------------------------------------------------------------------- PDF
 
-async function toPdf(title: string, date: string, blocks: Block[], photo: Photo, notes: string[]): Promise<Uint8Array> {
+export async function toPdf(title: string, date: string, blocks: Block[], photo: Photo, notes: string[], inline: Inline = PLAIN): Promise<Uint8Array> {
+  const flat = (text: string) => inline(text).map((x) => x.text).join('');
+  const isBold = (text: string) => { const parts = inline(text).filter((x) => x.text.trim()); return parts.length > 0 && parts.every((x) => x.bold); };
   const doc = await PDFDocument.create();
   doc.registerFontkit(fontkit);
   doc.setTitle(title);
@@ -275,6 +297,7 @@ async function toPdf(title: string, date: string, blocks: Block[], photo: Photo,
   }).join('');
 
   const W = 595.28, H = 841.89, M = 50, INK = rgb(0.1, 0.11, 0.13), SOFT = rgb(0.4, 0.42, 0.46), RULE = rgb(0.82, 0.84, 0.88), RED = rgb(0.8, 0.12, 0.12), WHITE = rgb(1, 1, 1);
+  let mono: PDFFont | undefined;
   let page: PDFPage = doc.addPage([W, H]);
   let y = H - M;
   const room = (h: number) => { if (y - h < M + 14) { page = doc.addPage([W, H]); y = H - M; } };
@@ -313,21 +336,44 @@ async function toPdf(title: string, date: string, blocks: Block[], photo: Photo,
   for (const b of blocks) {
     if (b.kind === 'heading') {
       y -= 8;
-      write(b.text, { size: 13.5, font: bold, gap: 5, keep: 50 });
-    } else if (b.kind === 'text') write(b.text, { font: b.bold ? bold : regular });
+      write(flat(b.text), { size: 13.5, font: bold, gap: 5, keep: 50 });
+    } else if (b.kind === 'subheading') {
+      y -= 4;
+      write(flat(b.text), { size: 11.5, font: bold, gap: 4, keep: 40 });
+    } else if (b.kind === 'text') write(flat(b.text), { font: b.bold || isBold(b.text) ? bold : regular });
+    else if (b.kind === 'code') {
+      mono ??= await doc.embedFont(StandardFonts.Courier);
+      const size = 7.6, h = size * 1.32, most = Math.floor((W - 2 * M - 12) / mono.widthOfTextAtSize('m', size));
+      for (const raw of b.lines) {
+        const line = raw.replace(/\t/g, '  ').replace(/[^\x20-\x7e\xa1-\xff]/g, '?');
+        for (let at = 0; at === 0 || at < line.length; at += most) {
+          room(h);
+          page.drawRectangle({ x: M, y: y - h, width: W - 2 * M, height: h, color: rgb(0.955, 0.963, 0.975) });
+          y -= h;
+          page.drawText(line.slice(at, at + most), { x: M + 6, y: y + 2.6, size, font: mono, color: INK });
+        }
+      }
+      y -= 9;
+    } else if (b.kind === 'picture') {
+      const img = await doc.embedPng(b.bytes), k = Math.min((W - 2 * M) / b.width, 420 / b.height);
+      room(b.height * k);
+      y -= b.height * k;
+      page.drawImage(img, { x: M, y, width: b.width * k, height: b.height * k });
+      y -= 12;
+    }
     else if (b.kind === 'list') {
       for (const i of b.items) {
         room(15);
         page.drawCircle({ x: M + 4, y: y - 8.2, size: 1.6, color: INK });
-        write(i, { x: M + 14, width: W - 2 * M - 14, gap: 3 });
+        write(flat(i), { x: M + 14, width: W - 2 * M - 14, gap: 3 });
       }
       y -= 3;
     } else if (b.kind === 'table') {
       const total = b.widths.reduce((a, c) => a + c, 0), size = 9, h = size * 1.38, pad = 5;
       const cols = b.widths.map((w) => w / total * (W - 2 * M));
       const row = (cells: string[], head: boolean) => {
-        const fonts = cells.map((_, k) => (head || (!b.head.length && k === 0) ? bold : regular));
-        const lines = cells.map((c, k) => wrap(c, fonts[k], size, cols[k] - 2 * pad));
+        const fonts = cells.map((_, k) => (head || (!b.head.length && k === 0) || isBold(cells[k]) ? bold : regular));
+        const lines = cells.map((c, k) => wrap(flat(c), fonts[k], size, cols[k] - 2 * pad));
         const high = Math.max(...lines.map((l) => l.length)) * h + 2 * pad - 2;
         const before = page;
         room(Math.min(high, H - 2 * M - 20));

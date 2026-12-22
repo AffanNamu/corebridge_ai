@@ -26,6 +26,7 @@
 
 import { SPOKEN_INPUT_RULE } from '../_shared/spoken.ts';
 import { studioBlock, studioHint } from '../_shared/studio_hint.ts';
+import { aboutElectronics, electronicsBlock } from '../_shared/electronics/ask.ts';
 import type { VisualProject } from '../_shared/visual/records.ts';
 import { mayRecall, recallBlock, recallHint, recallVisual } from '../_shared/visual/recall.ts';
 import { practiceBlock, practiceHint, practiceMemory } from '../_shared/practice/recall.ts';
@@ -994,6 +995,13 @@ export async function handleRequest(req: Request, deps: RouterDeps): Promise<Res
               "Don't claim you opened, read or changed anything in it."
             : `The user asked to open "${openAsk.name}", and more than one of their repositories has that name ` +
               `(${openAsk.repos.map((r) => `${r.owner}/${r.name}`).join(', ')}). The app shows a button for each; ask which one in one sentence.`);
+        }
+        // Electronics: for this message only, so the next question about something else gets an ordinary answer. The
+        // tools are named only when they are switched on (aro_engines).
+        const electronics = strict || discussion ? null : aboutElectronics(said);
+        if (electronics) {
+          const engines = db && body.orchestrate !== false ? await db.rpc<{ id: string }[]>('aro_engine_list', {}).catch(() => []) : [];
+          finalMessages = withSystemBlock(finalMessages, electronicsBlock(electronics, !!engines?.some((e) => e.id === 'electronics.design')));
         }
         // They want something a studio does (an app, a song, a video) or talk about it: a button takes them there.
         // Only for apps that show the button (studioHints), and not when this message already offers a repository.

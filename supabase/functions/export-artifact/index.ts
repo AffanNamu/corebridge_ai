@@ -7,10 +7,10 @@
 
 import { serve } from 'https://deno.land/std@0.224.0/http/server.ts';
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.45.0';
-import { PDFDocument, StandardFonts, rgb } from 'https://esm.sh/pdf-lib@1.17.1';
-import { Document, Packer, Paragraph, TextRun } from 'https://esm.sh/docx@8.5.0';
 import { BlobWriter, BlobReader, ZipWriter } from 'https://esm.sh/@zip.js/zip.js@2.7.44';
 import { verifyFirebaseToken } from '../_shared/firebase-auth.ts';
+import { markdownFile, type Picture } from '../_shared/markdown_report.ts';
+import { inspectPicture } from '../_shared/vision/image_info.ts';
 
 const CORS_HEADERS = {
   'Access-Control-Allow-Origin': '*',
@@ -36,93 +36,27 @@ async function buildMarkdown(content: string): Promise<Uint8Array> {
   return new TextEncoder().encode(content);
 }
 
-async function buildPdf(title: string, content: string): Promise<Uint8Array> {
-  const pdfDoc = await PDFDocument.create();
-  const font = await pdfDoc.embedFont(StandardFonts.Helvetica);
-  const boldFont = await pdfDoc.embedFont(StandardFonts.HelveticaBold);
-
-  const pageWidth = 612;
-  const pageHeight = 792;
-  const margin = 56;
-  const fontSize = 11;
-  const lineHeight = fontSize * 1.4;
-  const maxWidth = pageWidth - margin * 2;
-
-  let page = pdfDoc.addPage([pageWidth, pageHeight]);
-  let cursorY = pageHeight - margin;
-
-  page.drawText(title, {
-    x: margin,
-    y: cursorY,
-    size: 18,
-    font: boldFont,
-    color: rgb(0.11, 0.11, 0.11),
-  });
-  cursorY -= 32;
-
-  const wrapLine = (line: string): string[] => {
-    const words = line.split(' ');
-    const wrapped: string[] = [];
-    let current = '';
-
-    for (const word of words) {
-      const candidate = current ? `${current} ${word}` : word;
-      const width = font.widthOfTextAtSize(candidate, fontSize);
-      if (width > maxWidth && current) {
-        wrapped.push(current);
-        current = word;
-      } else {
-        current = candidate;
-      }
-    }
-    if (current) wrapped.push(current);
-    return wrapped.length > 0 ? wrapped : [''];
-  };
-
-  const rawLines = content.split('\n');
-
-  for (const rawLine of rawLines) {
-    const wrappedLines = wrapLine(rawLine);
-
-    for (const line of wrappedLines) {
-      if (cursorY < margin) {
-        page = pdfDoc.addPage([pageWidth, pageHeight]);
-        cursorY = pageHeight - margin;
-      }
-      page.drawText(line, {
-        x: margin,
-        y: cursorY,
-        size: fontSize,
-        font,
-        color: rgb(0.15, 0.15, 0.15),
-      });
-      cursorY -= lineHeight;
-    }
-  }
-
-  return pdfDoc.save();
+/** The result sheet beside an electronics report (aro_asset_posters gives only the caller's own). */
+async function sheetOf(uid: string, assetId: string): Promise<Picture | undefined> {
+  if (!/^[0-9a-f-]{36}$/i.test(assetId)) return undefined;
+  const { data } = await supabaseAdmin.rpc('aro_asset_posters', { p_user: uid, p_ids: [assetId] });
+  const path = (data as Record<string, string> | null)?.[assetId];
+  if (!path || !/\/electronics\/[0-9a-f-]{36}\/plot\.png$/.test(path)) return undefined;
+  const file = await supabaseAdmin.storage.from('aro-assets').download(path);
+  if (!file.data) return undefined;
+  const bytes = new Uint8Array(await file.data.arrayBuffer());
+  const info = inspectPicture(bytes);
+  return typeof info === 'string' ? undefined : { bytes, width: info.width, height: info.height, alt: 'Result sheet' };
 }
 
-async function buildDocx(title: string, content: string): Promise<Uint8Array> {
-  const paragraphs = [
-    new Paragraph({
-      children: [new TextRun({ text: title, bold: true, size: 32 })],
-    }),
-    new Paragraph({ text: '' }),
-    ...content.split('\n').map(
-      (line) =>
-        new Paragraph({
-          children: [new TextRun({ text: line, size: 22 })],
-        }),
-    ),
-  ];
+/** Why a text can't be made into this file, in words for the user. */
+class ExportProblem extends Error {}
 
-  const doc = new Document({
-    sections: [{ properties: {}, children: paragraphs }],
-  });
-
-  const blob = await Packer.toBlob(doc);
-  return new Uint8Array(await blob.arrayBuffer());
+async function buildReport(uid: string, artifactId: string, title: string, content: string, format: 'pdf' | 'docx'): Promise<Uint8Array> {
+  const sheet = await sheetOf(uid, artifactId).catch((e) => (console.warn('export-artifact: no sheet', e), undefined));
+  const file = await markdownFile(title, content, format, sheet);
+  if ('problem' in file) throw new ExportProblem(file.problem);
+  return file.bytes;
 }
 
 async function buildZip(title: string, content: string): Promise<Uint8Array> {
@@ -191,10 +125,10 @@ serve(async (req: Request) => {
         fileBytes = await buildMarkdown(content);
         break;
       case 'pdf':
-        fileBytes = await buildPdf(title, content);
+        fileBytes = await buildReport(user.uid, String(artifactId), String(title), String(content), 'pdf');
         break;
       case 'docx':
-        fileBytes = await buildDocx(title, content);
+        fileBytes = await buildReport(user.uid, String(artifactId), String(title), String(content), 'docx');
         break;
       case 'zip':
         fileBytes = await buildZip(title, content);
@@ -206,6 +140,9 @@ serve(async (req: Request) => {
         });
     }
   } catch (err) {
+    if (err instanceof ExportProblem) {
+      return new Response(JSON.stringify({ error: err.message }), { status: 422, headers: { ...CORS_HEADERS, 'content-type': 'application/json' } });
+    }
     const message = err instanceof Error ? err.message : 'Unknown export error';
     return new Response(JSON.stringify({ error: `Export generation failed: ${message}` }), {
       status: 500,

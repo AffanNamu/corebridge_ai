@@ -100,6 +100,17 @@ class _ChatResultCardState extends ConsumerState<ChatResultCard> {
 
 String _count(int n, String one) => n == 1 ? '1 $one' : '$n ${one}s';
 
+/// What the tools found in a circuit or chip ARO designed ("Tested in software: 24 of 24 checks passed · rules proven").
+String? electronicsSummary(AroAsset a) {
+  final checks = a.meta['checks'];
+  if (checks is! Map || (checks['kind'] != 'logic' && checks['kind'] != 'circuit')) return null;
+  return [
+    '${checks['passed'] == true ? 'Tested in software' : 'Not finished'}: ${checks['met']}',
+    if (checks['proven'] == true) 'rules proven',
+    if (checks['mhz'] != null) '${checks['mhz']} MHz',
+  ].join(' · ');
+}
+
 /// What was checked in a workbook or deck ARO made ("2 sheets · 14 formulas checked · 1 chart"), from its saved details.
 String? officeSummary(AroAsset a) {
   final checks = a.meta['checks'];
@@ -139,8 +150,9 @@ class ChatResultView extends StatelessWidget {
     if (pictureUrl != null) {
       media = Stack(alignment: Alignment.center, children: [
         AspectRatio(
-          aspectRatio: a.kind == AssetKind.image ? 1 : 16 / 9,
-          child: Image.network(pictureUrl!, fit: a.kind == AssetKind.image ? BoxFit.contain : BoxFit.cover,
+          // The sheet of an electronics design is 2400 wide and about 1500 to 1750 high.
+          aspectRatio: a.kind == AssetKind.image ? 1 : a.kind == AssetKind.text ? 3 / 2 : 16 / 9,
+          child: Image.network(pictureUrl!, fit: a.kind == AssetKind.image || a.kind == AssetKind.text ? BoxFit.contain : BoxFit.cover,
               errorBuilder: (_, __, ___) => Center(child: Icon(assetIconOf(a), color: AppColors.textMuted, size: 40))),
         ),
         if (a.kind == AssetKind.video) Icon(Icons.play_circle_fill_rounded, size: 52, color: Colors.white.withValues(alpha: 0.9)),
@@ -155,7 +167,7 @@ class ChatResultView extends StatelessWidget {
       ),
       clipBehavior: Clip.antiAlias,
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        if (media != null) InkWell(onTap: onOpen, child: ColoredBox(color: AppColors.canvas, child: media)),
+        if (media != null) InkWell(onTap: onOpen, child: ColoredBox(color: a.kind == AssetKind.text ? Colors.white : AppColors.canvas, child: media)),
         if (media == null && preview.isNotEmpty)
           InkWell(
             onTap: onOpen,
@@ -172,7 +184,7 @@ class ChatResultView extends StatelessWidget {
             Expanded(
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                 PlainText(a.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: AppColors.textPrimary, fontWeight: FontWeight.w600, fontSize: 13)),
-                Text('Saved in ${resultHome(a.kind)}', style: TextStyle(color: AppColors.textMuted, fontSize: 11.5)),
+                Text(electronicsSummary(a) ?? 'Saved in ${resultHome(a.kind)}', style: TextStyle(color: AppColors.textMuted, fontSize: 11.5)),
               ]),
             ),
             IconButton(

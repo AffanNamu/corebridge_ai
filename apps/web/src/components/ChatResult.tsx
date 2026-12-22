@@ -5,7 +5,7 @@ import { Download, FileSpreadsheet, Maximize2, PlayCircle, Presentation } from '
 import { useEffect, useState } from 'react';
 import { type Asset, callFn, functionsUrl } from '@/lib/api';
 import { firebase } from '@/lib/firebase';
-import { isSlides, isSpreadsheet, officeSummary } from '@/lib/office';
+import { electronicsSummary, hasThumbnail, isSlides, isSpreadsheet, officeSummary } from '@/lib/office';
 import { KindGlyph } from './Icons';
 
 /** Where a finished result is kept, by kind: the Studio it belongs to, or the Library. */
@@ -43,7 +43,7 @@ export function ChatResult({ assetId, onOpen, loaded }: { assetId: string; onOpe
         const { asset: a } = await callFn<{ asset: Asset }>('aro-assets', 'asset_get', { id: assetId });
         let pic: string | null = null;
         if (a.kind === 'image' && a.has_file) pic = (await callFn<{ url: string }>('aro-assets', 'asset_url', { id: a.id })).url;
-        else if ((a.kind === 'video' && a.meta?.poster_path) || (a.kind === 'model3d' && a.meta?.thumbnail_path)) {
+        else if (hasThumbnail(a)) {
           pic = (await callFn<{ posters: Record<string, string> }>('aro-assets', 'poster_urls', { ids: [a.id] })).posters[a.id] ?? null;
         }
         if (live) { setAsset(a); setPicture(pic); }
@@ -79,7 +79,7 @@ export function ChatResult({ assetId, onOpen, loaded }: { assetId: string; onOpe
       {picture && (
         <button type="button" onClick={open} className="relative block w-full bg-canvas">
           {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img src={picture} alt={asset.title} className={`w-full ${asset.kind === 'image' ? 'max-h-96 object-contain' : 'aspect-video object-cover'}`} />
+          <img src={picture} alt={asset.title} className={`w-full ${asset.kind === 'image' ? 'max-h-96 object-contain' : asset.kind === 'text' ? 'max-h-[28rem] bg-white object-contain' : 'aspect-video object-cover'}`} />
           {asset.kind === 'video' && <PlayCircle size={52} aria-hidden className="absolute inset-0 m-auto text-white/90" />}
         </button>
       )}
@@ -94,7 +94,7 @@ export function ChatResult({ assetId, onOpen, loaded }: { assetId: string; onOpe
           : <KindGlyph kind={asset.kind} size={16} className="text-text-muted" />}
         <div className="min-w-0 flex-1">
           <div className="truncate text-sm font-semibold text-text-primary">{asset.title}</div>
-          <div className="text-xs text-text-muted">Saved in {resultHome(asset.kind)}</div>
+          <div className="text-xs text-text-muted">{electronicsSummary(asset) ?? `Saved in ${resultHome(asset.kind)}`}</div>
         </div>
         <button type="button" className="rounded-lg p-2 text-accent-text hover:bg-raised" title="Download" aria-label="Download" disabled={busy} onClick={download}>
           <Download size={18} aria-hidden className={busy ? 'animate-pulse' : ''} />
