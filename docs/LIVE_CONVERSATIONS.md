@@ -105,6 +105,9 @@ sentence → sounds with the accent (sounds.dart) → Kokoro-82M on the phone (a
   `nˈAm ɪz ɹˈuːθ` in British, `nˈem iz ɹˈut` in Nigerian and `nˈeːm ɪz ɾˈuːt` in Indian English. British and American sounds
   come from misaki's dictionaries (176,000 words). The Nigerian and Indian ones are made from them by rules, with a list of
   Pidgin words and Nigerian names. Another chosen accent takes the nearest of the four.
+- **Full vowels in the Nigerian accent:** Nigerians say the vowel that is written where British English has a weak one: "today"
+  begins like "too", "moment" ends like "meant", "national" like "pal". The first listener from Nigeria heard "toh-day"; the
+  rules were corrected (`_full` in `sounds.dart`), which changed 119 of 337 common words that were looked through.
 - **People:** each of the seven has a voice of their own, mixed from Kokoro's voices, a little different for each accent.
 - **Lips:** the model tells how long it made every sound, and the player tells which moment is being heard, Bluetooth delay
   included. A sound is heard 55 ms before the time the model gives (measured with `scripts/voice/timing.py`). At m, b, p, f and v
@@ -114,7 +117,8 @@ sentence → sounds with the accent (sounds.dart) → Kokoro-82M on the phone (a
 - **Checked on a computer:** a speech recogniser wrote down 24 sentences for each accent, spoken by six people. Wrong words:
   British 0 of 192, American 0, Indian 1, Nigerian 13 (mostly "Root" for "Ruth", which is how the accent says it). At p, b
   and m the lips are visibly closed in all 24 checked clips; the old way, even with perfect word times, managed 77 %.
-- **Limits:** no Nigerian or Indian speaker has judged the accents yet, and real phones haven't been measured. The website
+- **Limits:** one Nigerian listener finds the Nigerian accent normal but not yet perfect, no Indian speaker has judged the
+  Indian one, and real phones haven't been measured. The website
   keeps the browser's voices.
 
 ## 5. The feedback

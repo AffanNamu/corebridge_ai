@@ -98,6 +98,9 @@ class Sounds {
     final whole = _look(w);
     if (whole != null) return whole;
     final low = w.toLowerCase(), i = american ? 'ᵻ' : 'ɪ';
+    // The dictionary writes "organize".
+    final z = low.replaceFirstMapped(RegExp(r'is(e|ed|es|er|ing|ation)$'), (m) => 'iz${m[1]}');
+    if (z != low && _find(z) != null && _find(z.replaceFirst(RegExp(r'iz(e|ed|es|er|ing|ation)$'), 'ize')) != null) return _find(z);
     String? stem(int cut, [String end = '']) => low.length - cut < 2 ? null : _look(low.substring(0, low.length - cut) + end);
     if (low.endsWith("'s") || (low.endsWith('s') && !low.endsWith('ss'))) {
       final s = low.endsWith("'s") ? stem(2) : stem(1) ?? (low.endsWith('es') ? stem(2) : null) ?? (low.endsWith('ies') ? stem(3, 'y') : null);
@@ -188,48 +191,91 @@ class Sounds {
     for (final w in 'the di|di di|a a|an an|of ɔf|to tu|and and|for fɔ|dey dˈe|wey wˈe|wetin wˈetin|dis dˈis|dat dˈat|dem dˈɛm|dia dˈia|una ˈuna|abi ˈabi|sabi sˈabi|pikin pˈikin|oga ˈoɡa|wahala wahˈala|abeg abˈɛɡ|sef sˈɛf|don dˈɔn|'
             'na nˈa|e e|im ˈim|am am|weda wˈɛda|waka wˈaka|wan wˈan|dia dˈia|kpele kpˈɛlɛ|chop ʧˈɔp|commot kɔmˈɔt|naija nˈIʤa|naijá nIʤˈa|omo ˈɔmɔ|shey ʃˈe|sey sˈe|pesin pˈɛsin|pipol pˈipul|tins tˈins|tin tˈin|tori tˈɔɹi|'
             'gist ʤˈist|como kˈɔmɔ|kom kˈɔm|dey dˈe|howfar hW fˈa|biko bikˈo|wella wˈɛla|sharp-sharp ʃˈap ʃˈap|oyibo ojˈibo|yab jˈab|moni mˈɔni|bin bin|neva nˈɛva|ova ˈova|moto mˈɔto|broda bɹˈɔda|sista sˈista|mama mˈama|papa pˈapa|'
-            'something sˈɔmtin|nothing nˈɔtin|everything ˈɛvɹitin|people pˈipul|little lˈitul|auwal ˈawal'
+            'something sˈɔmtin|nothing nˈɔtin|everything ˈɛvɹitin|people pˈipul|little lˈitul|auwal ˈawal|theory tˈiɔɹi|chocolate ʧˈɔkolet|government ɡˈɔvamɛnt'
         .split('|'))
       w.substring(0, w.indexOf(' ')): w.substring(w.indexOf(' ') + 1),
   };
 
-  // Nigerian English: no long and short vowels, a full vowel in every syllable (the one that is written), t and d for th, no r
+  // Nigerian English: no long and short vowels, a full vowel in every syllable (mostly the one that is written), t and d for th, no r
   // after a vowel. After U. Gut, "Nigerian English: phonology" (2008).
   static final _written = RegExp('[aeiouy]+'), _silent = RegExp(r'(?<=[^aeiou])e(?=s?$)|(?<=[^aeioutd])e(?=d$)'), _dark = RegExp('[ou]r');
   static String _nigerian(String word, String s) {
-    final letters = _written.allMatches(word.replaceAll(_silent, '')).map((m) => m[0]!).toList();
+    final plain = word.replaceAll(_silent, ''), letters = _written.allMatches(plain).toList();
     final vowels = _vowelSound.allMatches(s.replaceAll('ɪə', 'ɪ').replaceAll('ɛə', 'ɛ').replaceAll('ʊə', 'ʊ')).length;
     // The vowel that is written where the weak one is said.
     String weak(int k, bool last) {
       if (last || letters.isEmpty) return 'a';
-      final l = letters[(k * letters.length / vowels).floor().clamp(0, letters.length - 1)];
-      return switch (l[l.startsWith('io') ? 1 : 0]) { 'o' || 'u' => 'ɔ', 'a' => 'a', 'i' || 'y' => 'i', _ => 'e' };
+      final m = letters[(k * letters.length / vowels).floor().clamp(0, letters.length - 1)], l = m[0]!;
+      if (k > 0 && l == 'e' && _r.hasMatch(plain.substring(m.end))) return 'a'; // interview, government
+      return switch (l[l.startsWith('io') ? 1 : 0]) { 'o' || 'u' => 'ɔ', 'a' => 'a', 'i' || 'y' => 'i', _ => 'ɛ' };
     }
 
     final out = StringBuffer();
     var k = 0;
     for (var i = 0; i < s.length; i++) {
-      final c = s[i], next = i + 1 < s.length ? s[i + 1] : '';
+      final c = s[i], next = i + 1 < s.length ? s[i + 1] : '', then = i + 2 < s.length ? s[i + 2] : '';
       if (!_vowelSound.hasMatch(c)) {
         out.write(switch (c) { 'ː' => '', 'ˌ' => '', 'θ' => 't', 'ð' => 'd', 'ʒ' => 'ʃ', 'ɾ' => 't', _ => c });
         continue;
       }
       final v = k++;
-      if (next == 'ə' && 'ɪɛʊ'.contains(c)) {
+      if (next == 'ə' && 'ɪɛʊ'.contains(c) || c == 'ɛ' && next == 'ː') {
         i++;
-        out.write(c == 'ɪ' ? 'ia' : c == 'ɛ' ? 'ɛ' : 'ua');
+        final r = then == 'ɹ';
+        out.write(switch (c) {
+          'ɪ' => r ? 'i' : 'nd'.contains(then) && then != '' && word.contains('ie') ? 'iɛ' : 'nds'.contains(then) && then != '' && word.contains('io') ? 'iɔ' : 'ia',
+          'ɛ' => then == '' || 'dz'.contains(then) ? 'ɛa' : 'ɛ',
+          _ => r ? 'u' : 'ua',
+        });
         continue;
       }
       out.write(switch (c) {
         'A' => 'e', 'O' || 'Q' => 'o', 'æ' || 'ɑ' => 'a', 'ɒ' || 'ʌ' => 'ɔ', 'ɪ' || 'ᵻ' => 'i', 'ʊ' => 'u',
         'ɜ' => _dark.hasMatch(word) ? 'ɔ' : 'ɛ',
-        'ᵊ' => next == 'l' ? 'u' : i > 0 && 'ʃʒ'.contains(s[i - 1]) ? 'ɔ' : 'i',
-        'ə' || 'ɐ' => weak(v, i == s.length - 1),
+        'ᵊ' when next == 'l' => 'u',
+        'ə' || 'ɐ' || 'ᵊ' => i > 0 && 'IW'.contains(s[i - 1]) && word.contains(_fire) ? 'a' : weak(v, i == s.length - 1),
         _ => c,
       });
     }
-    return out.toString();
+    var said = out.toString();
+    for (final (written, sound, full) in _full) {
+      if (written.hasMatch(word)) said = said.replaceFirstMapped(sound, (m) => '${m[1]}$full${m[2]}');
+    }
+    return said;
   }
+
+  static final _r = RegExp('^r[^aeiouy]'), _fire = RegExp('[iyou]re|ower|our');
+
+  /// The full vowels of beginnings and endings: "moment" is not "momint", "today" is "tuday", "potato" begins like "post".
+  static final _full = [
+    for (final (written, sound, full) in const [
+      ('^to(day|night|geth|ward)', '^(t)[ɔo]()', 'u'),
+      ('^([^aeiouy]*o([^aeiouy]|th|ch|ph)[aeiouy]|pro)', '^([^aeiouɔɛIWYˈ]*)ɔ()', 'o'),
+      ('^ex', '^()i([kɡ])', 'ɛ'),
+      ('^e[mn][^aeiouymn]', '^()i([mn])', 'ɛ'),
+      ('ion', '([ʃʧʤj])[iaɛ](n)', 'ɔ'),
+      ('ments?', '(m)[iae]?(nts?)', 'ɛ'),
+      ('[cptlnvs]ial', '(ʃ)()(?=l)', 'a'),
+      (r'al(s|ly|ity|i[sz].*)?$', r'()u(l(?!.*l))', 'a'),
+      (r'el(s|l?ed|l?ing)?$', r'()u(l(?!.*l))', 'ɛ'),
+      ('cult', '(k)u?(lt)', 'ɔ'),
+      ('and', '([dtsz])()(?=nd?s?z?\$)', 'a'),
+      ('[ae]nt', '([dtsz])()(?=nts?\$)', 'ɛ'),
+      (r'[^e]ens?$', r'([^ˈ])i(nz?$)', 'ɛ'),
+      (r'ains?$', r'([^ˈ])[ia](nz?$)', 'ɛ'),
+      (r'ons?$', r'([^ˈ])[iɛ](nz?$)', 'ɔ'),
+      (r'ans?$', r'([^ˈ])[iɛ](nz?$)', 'a'),
+      (r'en(ce|cy|t|ts|tly|ces)$', r'([^ˈ])[ia](n[st])', 'ɛ'),
+      (r'ants?$', r'([^ˈ])[iɛ](nts?$)', 'a'),
+      ('iety', '(I)i(t)', 'ɛ'),
+      ('oyal', '(Y)ɔ?(l)', 'a'),
+      (r'ages?$', '([^ˈ])i(ʤ)', 'ɛ'),
+      (r'ates?(ly)?$', r'([^ˈ])[iaɛ](t(s|li)?$)', 'e'),
+      (r'ab(le|ly)$', '([^ˈaeiouɛɔ])[aɛiɔ]?(b[ul])', 'e'),
+      (r'(est|ect|ess|et|[td]ed)s?$', r'([^ˈ])i([sktd]t?s?$)', 'ɛ'),
+    ])
+      (RegExp(written), RegExp(sound), full),
+  ];
 
   // Indian English: the tongue is curled back for t and d, one sound for v and w, plain long e and o, r with the tip of the tongue.
   static String _indian(String s) {

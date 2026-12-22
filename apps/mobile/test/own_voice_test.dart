@@ -76,6 +76,20 @@ void main() {
     expect(say('Auwal', Accent.nigerian), isNot(contains('ɔː')));
   });
 
+  test('Nigerian English says the full vowel, as people write it: too-day, mo-ment, nation-al', () {
+    for (final (word, sounds) in const [
+      ('today', 'tudˈe'), ('tonight', 'tunˈIt'), ('together', 'tuɡˈɛda'), ('tomorrow', 'tumˈɔɹo'), ('potato', 'potˈeto'), ('professional', 'pɹofˈɛʃɔnal'), ('position', 'pozˈiʃɔn'),
+      ('moment', 'mˈomɛnt'), ('student', 'stjˈudɛnt'), ('questions', 'kwˈɛsʧɔnz'), ('region', 'ɹˈiʤɔn'), ('national', 'nˈaʃɔnal'), ('special', 'spˈɛʃal'), ('model', 'mˈɔdɛl'), ('people', 'pˈipul'),
+      ('table', 'tˈebul'), ('available', 'avˈelebul'), ('company', 'kˈɔmpani'), ('government', 'ɡˈɔvamɛnt'), ('interview', 'ˈintavju'), ('message', 'mˈɛsɛʤ'), ('private', 'pɹˈIvet'),
+      ('experience', 'ɛkspˈiɹiɛns'), ('serious', 'sˈiɹiɔs'), ('market', 'mˈakɛt'), ('wanted', 'wˈɔntɛd'), ('seven', 'sˈɛvɛn'), ('second', 'sˈɛkɔnd'), ('chair', 'ʧˈɛa'), ('society', 'sosˈIɛti'),
+    ]) {
+      expect(say(word, Accent.nigerian), sounds, reason: word);
+    }
+    expect(say('today', Accent.british), 'tədˈA');
+    expect(say('organised', Accent.british), say('organized', Accent.british));
+    expect(say('promise advise', Accent.british), isNot(contains('Iz ')));
+  });
+
   test('numbers, money, times, short forms and capital letters are read as people say them', () {
     for (final (written, said) in const [
       ('2027', 'twenty twenty seven'), ('1905', 'nineteen oh five'), ('2008', 'two thousand and eight'), ('350', 'three hundred and fifty'), ('2,500,000', 'two million five hundred thousand'),
