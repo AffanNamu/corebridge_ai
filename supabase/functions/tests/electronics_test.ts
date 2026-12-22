@@ -4,19 +4,21 @@
 import { assert, assertEquals, assertFalse, assertStringIncludes } from 'jsr:@std/assert@1';
 import { handleRequest as chatRequest } from '../ai-router/handler.ts';
 import { designFromPicture } from '../_shared/electronics/ask.ts';
-import { electronicsDesign } from '../aro-jobs/electronics_engine.ts';
+import { electronicsDesign, excerpt } from '../aro-jobs/electronics_engine.ts';
+import { corrected, correctionsPart, failed } from '../_shared/electronics/corrections.ts';
+import { designPackage } from '../_shared/electronics/package.ts';
 import { LIVE_ENGINES } from '../aro-jobs/engines.ts';
 import { runJob } from '../aro-jobs/runner.ts';
-import { aboutElectronics, designRequest } from '../_shared/electronics/ask.ts';
+import { aboutElectronics, designRequest, MAX_BRIEF } from '../_shared/electronics/ask.ts';
 import { amount, buyable, type CircuitDesign, type EdaResult, judge, type LogicDesign, readBlock, readCircuit, readPlan } from '../_shared/electronics/design.ts';
 import { EDA_RUNNER } from '../_shared/electronics/runner.ts';
 import { proposePlan } from '../_shared/orchestrator.ts';
 import { builtinEntries } from '../_shared/registry/builtin.ts';
-import { CHIP_BRIEF, CHIP_TURNS, FILTER_BRIEF, FILTER_TURNS, type Kept, PLAN, runEngine, type Turn, world } from './electronics_world.ts';
+import { CHIP_BRIEF, CHIP_TURNS, FILTER_BRIEF, FILTER_TURNS, type Kept, PLAN, runEngine, SPEC_BRIEF, SPEC_TURNS, type Turn, world } from './electronics_world.ts';
 import { testDb } from './pg.ts';
 
 const pg = { sanitizeResources: false, sanitizeOps: false };
-const RECORDED = JSON.parse(Deno.readTextFileSync(new URL('./fixtures/electronics.json', import.meta.url))) as { chip: Kept[]; filter: Kept[] };
+const RECORDED = JSON.parse(Deno.readTextFileSync(new URL('./fixtures/electronics.json', import.meta.url))) as { chip: Kept[]; filter: Kept[]; spec: Kept[] };
 const result = (k: Kept) => structuredClone(JSON.parse(k['aro-result.json'])) as EdaResult;
 /** Plays the recordings back, one for each job. */
 const played = (kept: Kept[]) => { let n = 0; return () => kept[n++] ?? (() => { throw new Error('one tool run too many'); })(); };
@@ -91,7 +93,108 @@ Deno.test('a chip design is made block by block, and every fault the tools find 
   assertEquals(end.asset.version.meta.poster_path, 'u1/electronics/00000000-0000-4000-8000-000000000001/plot.png');
   assert(w.pictures.length > 0);
   // The last job holds both blocks with their tests, so the first one is tested again inside the finished design.
-  assertEquals(Object.keys(w.jobs.at(-1)!).filter((f) => f.endsWith('.sv')).sort(), ['fv_mac_pe.sv', 'fv_systolic.sv', 'mac_pe.sv', 'systolic.sv', 'tb_mac_pe.sv', 'tb_systolic.sv']);
+  assertEquals(Object.keys(w.jobs.at(-1)!).filter((f) => f.endsWith('.sv')).sort(), ['fv_mac_pe.sv', 'fv_systolic.sv', 'mac_pe.sv', 'systolic.sv', 'tb_mac_pe.sv', 'tb_systolic.sv', 'was2_systolic.sv']);
+});
+
+Deno.test('ARO shows its own mistakes: what found them, what changed, and that the wrong version fails the final tests', async () => {
+  const w = world(CHIP_TURNS, played(RECORDED.chip));
+  const { end } = await runEngine(electronicsDesign, w.ctx, { kind: 'logic', brief: CHIP_BRIEF });
+  const text: string = end.asset.version.text;
+  assertEquals(end.output.checks.corrections, { found: 2, shown: 2 });
+  assertStringIncludes(end.output.summary, '2 mistakes of its own found and corrected');
+  // The wrong versions went to the tools with the tests of the version that passed.
+  assertEquals([JSON.parse(w.jobs[0]['design.json']).earlier, JSON.parse(w.jobs[1]['design.json']).earlier], [undefined, [{ id: 1, files: ['was1_mac_pe.sv'], changed: [['was1_mac_pe.sv', 'mac_pe.sv']] }]]);
+  assertEquals(w.jobs[1]['was1_mac_pe.sv'], w.jobs[0]['mac_pe.sv']);
+  assertEquals(JSON.parse(w.jobs[3]['design.json']).earlier, [{ id: 2, files: ['mac_pe.sv', 'was2_systolic.sv'], changed: [['was2_systolic.sv', 'systolic.sv']] }]);
+  const part = text.slice(text.indexOf('## Mistakes ARO found'), text.indexOf('## Blocks'));
+  for (const x of ['Simulation (Icarus Verilog)', 'Yes: the old version fails the final tests', 'Yes: the old version breaks a rule, by proof', 'no test sees this mistake', 'R5_done_exactly_nine_cycles_after_the_last_column',
+    'without its sign', '**corrections/01_mac_pe.patch**', '-', '+', 'A mistake that no check, rule or measurement looks for is not in it.']) assertStringIncludes(part, x);
+
+  const files = designPackage(text)!, patch = files['corrections/01_mac_pe.patch'];
+  assert(patch.startsWith('# Correction 1, mac_pe, shown by: test\n--- a/mac_pe.sv\n+++ b/mac_pe.sv\n@@ '), patch);
+  assert(/^-.*\$unsigned\(product\)/m.test(patch) && files['rtl/mac_pe.sv'].includes(patch.match(/^\+(?!\+)(.*)$/m)![1]), 'the patch leads to the file that was tested');
+  assert(files['run.sh'].includes('= corrections ]') && files['README.md'].includes('`corrections/`'));
+
+  // A circuit: the old netlist, measured with the final analyses.
+  const c = world(FILTER_TURNS, played(RECORDED.filter));
+  const circuit: string = (await runEngine(electronicsDesign, c.ctx, { kind: 'circuit', brief: FILTER_BRIEF })).end.asset.version.text;
+  for (const x of ['The old circuit, measured with the final analyses: Cut-off frequency of 1 kHz: 72', 'It fails.', '-C1 out 0 220n', '+C1 out 0 160n']) assertStringIncludes(circuit, x);
+  assert('corrections/01_circuit.patch' in designPackage(circuit)!);
+});
+
+Deno.test('a mistake in the test is not sold as a mistake in the design, and nothing is called shown without the tools', () => {
+  const good = result(RECORDED.chip[1]), bad = result(RECORDED.chip[0]), wrong = { ...mac, code: mac.code.replace("acc + ACC_W'(product)", "acc + ACC_W'($unsigned(product))") };
+  const was = failed(1, 1, wrong, bad, plan, []);
+  assertEquals([was.found.map((f) => f.tool).includes('Icarus Verilog'), corrected([was], 'mac_pe', mac, good, [], {})[0].shown], [true, 'test']);
+  // The design stayed as it was: only the test changed.
+  const same = corrected([{ ...was, files: { 'mac_pe.sv': mac.code } }], 'mac_pe', mac, good, [], {});
+  assertEquals([same[0].shown, same[0].patches], ['test_was_wrong', {}]);
+  assertStringIncludes(correctionsPart(same, mac).join('\n'), 'The mistake was in the test or in the rules, not in the design.');
+  // Another design, but the final tests and rules accept the old one too.
+  const passes = corrected([was], 'mac_pe', mac, { ...good, earlier: [{ id: 1, compiled: true, passed: true, checks: 5, failed: [], proof: 'proven', broken: [] }] }, [], {});
+  assertEquals(passes[0].shown, 'test_was_wrong');
+  // The old version was never run again.
+  const never = corrected([was], 'mac_pe', mac, { ...good, earlier: undefined }, [], {});
+  assertEquals(never[0].shown, 'not_shown');
+  assertStringIncludes(correctionsPart(never, mac).join('\n'), '**No**');
+});
+
+Deno.test('a specification of many pages starts the design, whatever its last pages mention', () => {
+  const many = SPEC_BRIEF + '\n\n13. APPENDIX\n\n' + 'Fix the cause of every failure, then make a video of the array for the report. The SystemVerilog must pass Verilator and Yosys on the FPGA.\n\n'.repeat(90);
+  for (const t of [SPEC_BRIEF, many]) {
+    assertEquals([designRequest(t), proposePlan(t)?.jobs[0].engine], ['logic', 'electronics.design'], String(t.length));
+    assertEquals((proposePlan(t)!.jobs[0].input as any).brief, t.trim());
+    assertEquals(electronicsDesign.validate({ kind: 'logic', brief: t }), null);
+  }
+  assert(many.length > 14_000 && many.length < MAX_BRIEF);
+  assertStringIncludes(electronicsDesign.validate({ brief: 'x'.repeat(MAX_BRIEF + 1) })!, '40,000');
+  // A question about the same text, an article, and a plan for an app stay with the chat.
+  assertEquals(proposePlan(`What will happen if I give ARO this prompt?\n\n${many}`), null);
+  assertEquals(proposePlan(`The history of the microchip\n\n${'In 1971 the first microprocessor came out. Engineers design chips with transistors, FPGA boards and Verilog; they test each one. '.repeat(50)}`), null);
+  assertEquals(proposePlan(`Build a web app for our school\n\n${'It has a page on chip design with FPGA, Verilog, RTL and ASIC lessons. '.repeat(80)}`), null);
+});
+
+Deno.test('one block gets the parts of a long specification that concern it', () => {
+  const block = plan.blocks[0], far = `${SPEC_BRIEF}\n\n${'Our company was founded long ago and has a nice canteen.\n\n'.repeat(200)}`;
+  const part = excerpt(far, block);
+  assert(part.length < 8_300 && part.includes('1,000 random matrix pairs') && part.includes('Processing element: multiplier'), part.slice(0, 200));
+  assertEquals([excerpt(SPEC_BRIEF, block), excerpt(far, undefined)], [SPEC_BRIEF, far]);
+});
+
+Deno.test('a specification: an optimised version is kept next to the design, and everything asked for is accounted for', async () => {
+  const w = world(SPEC_TURNS, played(RECORDED.spec));
+  const { end, stages } = await runEngine(electronicsDesign, w.ctx, { kind: 'logic', brief: SPEC_BRIEF });
+  assertEquals([end.kind, end.output.checks.passed, end.output.checks.met, w.jobs.length], ['done', true, '25 of 25 checks passed', 4], end.message);
+  assert(stages.some((s) => s.startsWith('Making the optimised version')) && stages.includes('Testing the optimised version'));
+  // The first try was no better, so it went back; the model saw what limits the clock.
+  assertStringIncludes(w.asked[3].user, 'The slowest path goes from');
+  assertStringIncludes(w.asked[4].user, 'neither faster nor smaller');
+  assertEquals(w.jobs[3]['tb_systolic.sv'], w.jobs[1]['tb_systolic.sv'], 'the same tests');
+  const text: string = end.asset.version.text;
+  for (const x of ['1000 random matrix pairs | Passed', '| A power estimate | **Not done** |', '| A layout for a chip factory | **Not done** |', '| An optimised version next to the first one | Done |', '| Highest clock on the FPGA (MHz) | 110.4 | 139.6 | +26.4% |',
+    'The slowest path decides the speed', '**optimised/systolic.sv**', '| Planted faults noticed | 16 of 16 | 14 of 16 |']) assertStringIncludes(text, x);
+  // Never a better one: the report says so and the first design stands.
+  const never = world([...SPEC_TURNS.slice(0, 4), SPEC_TURNS[3]], played([...RECORDED.spec.slice(0, 3), RECORDED.spec[2]]));
+  const second = await runEngine(electronicsDesign, never.ctx, { kind: 'logic', brief: SPEC_BRIEF });
+  assertEquals(second.end.output.checks.passed, true);
+  assertStringIncludes(second.end.asset.version.text, 'ARO tried 2 times and kept none: it was not better in any figure');
+  assertStringIncludes(second.end.asset.version.text, '| An optimised version next to the first one | **Not done** |');
+
+  const files = designPackage(text)!;
+  assertEquals(Object.keys(files).sort(), ['README.md', 'REPORT.md', 'SHA256SUMS', 'formal/fv_mac_pe.sv', 'formal/fv_systolic.sv', 'formal/mac_pe.sby', 'formal/systolic.sby', 'optimised/rtl/systolic.sv', 'rtl/mac_pe.sv', 'rtl/systolic.sv', 'run.sh', 'tests/tb_mac_pe.sv', 'tests/tb_systolic.sv']);
+  // The files are the ones that were tested, to the byte.
+  for (const name of ['mac_pe.sv', 'systolic.sv']) {
+    const sum = [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(files[`rtl/${name}`])))].map((b) => b.toString(16).padStart(2, '0')).join('');
+    assertStringIncludes(files.SHA256SUMS, `${sum}  rtl/${name}`);
+  }
+});
+
+Deno.test('the package of a circuit holds the netlist with its analyses; other texts have none', async () => {
+  const { end } = await runEngine(electronicsDesign, world(FILTER_TURNS, played(RECORDED.filter)).ctx, { kind: 'circuit', brief: FILTER_BRIEF });
+  const files = designPackage(end.asset.version.text)!;
+  assertEquals(Object.keys(files), ['README.md', 'REPORT.md', 'circuit.cir', 'corrections/01_circuit.patch', 'run.sh']);
+  for (const x of ['ac dec 50 10 100k', 'meas ac fc when vdb(out)=-3', 'C1 out 0 160n']) assertStringIncludes(files['circuit.cir'], x);
+  assertEquals(designPackage('# An essay\n\nAbout chips.'), null);
 });
 
 Deno.test('a circuit that misses a requirement is corrected, and the user\'s figures stay', async () => {

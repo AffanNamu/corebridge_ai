@@ -73,3 +73,6 @@ export const DESIGN_KINDS: Record<DesignKind, { label: string; hint: string; exa
     ],
   },
 };
+
+/** The longest brief: a specification of some twenty pages (MAX_BRIEF in _shared/electronics/ask.ts). */
+export const MAX_BRIEF = 40_000;

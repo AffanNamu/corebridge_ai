@@ -91,7 +91,19 @@ def small(code: str, bench: str, rules: str) -> dict:
     return check({"kind": "logic", "title": "x", "files": ["x.sv"], "covers": False, "implement": False, **names("x")}, {"x.sv": code, "tb_x.sv": bench, "fv_x.sv": rules})
 
 
+def earlier():
+    """The finished block, and three versions before it: one that the tests see, one that hangs nothing and breaks nothing, one that can't be compiled."""
+    def put(files):
+        good = files["mac_pe.sv"]
+        files["was1_mac_pe.sv"] = good.replace("ACC_W'(product)", "ACC_W'($unsigned(product))")
+        files["was2_mac_pe.sv"] = "// only a remark is different\n" + good
+        files["was3_mac_pe.sv"] = good.replace("endmodule", "")
+    return logic("mac_pe", put, earlier=[{"id": n, "files": ["was%d_mac_pe.sv" % n], "changed": [["was%d_mac_pe.sv" % n, "mac_pe.sv"]]} for n in (1, 2, 3)])
+
+
 CASES = {
+    "earlier": earlier,
+    "filter_earlier": lambda: check({**FILTER, "earlier": [{"id": 1, "netlist": FILTER["netlist"].replace("159n", "220n")}]}, {}),
     "accelerator": lambda: logic("systolic", implement=True, blocks=[{**names("mac_pe"), "files": ["mac_pe.sv", "systolic.sv"]}], record=["mac_pe.sv", "systolic.sv"]),
     "too_early": lambda: logic("systolic", swap("systolic.sv", "2*N - 1)) state <= FINISH", "2*N - 3)) state <= FINISH")),
     "unsigned": lambda: logic("mac_pe", swap("mac_pe.sv", "ACC_W'(product)", "ACC_W'($unsigned(product))")),
@@ -138,9 +150,31 @@ class Electronics(unittest.TestCase):
         self.assertEqual((r["lint"]["errors"], r["lint"]["warnings"], r["synthesis"]["latches"]), (0, [], 0))
         self.assertGreaterEqual(r["faults"]["noticed"], 14, r["faults"])
         self.assertTrue(r["chip"]["ok"] and r["chip"]["mhz"] > 80 and r["chip"]["used"]["multipliers"][0] == 16, r["chip"])
+        path = r["chip"]["path"]
+        self.assertTrue(path["steps"] > 3 and abs(path["ns"] - path["logic_ns"] - path["wire_ns"]) < 0.1 and abs(1000 / path["ns"] - r["chip"]["mhz"]) < 1, path)
         self.assertEqual(r["blocks"]["mac_pe"]["proof"], "proven")
         self.assertTrue(r["picture"], r.get("picture_problem"))
         self.assertEqual(len(r["sha256"]["systolic.sv"]), 64)
+
+    def test_what_an_explanation_may_draw_from(self):
+        """The blocks and wires as Yosys reads them, and what they held in the simulation: signed numbers with their sign."""
+        s = self.got["accelerator"]["structure"]
+        self.assertEqual([len(s["parts"]), {p["block"] for p in s["parts"]}], [16, {"mac_pe"}])
+        wires = {(w["from"], w["to"]): w["bits"] for w in s["wires"]}
+        self.assertEqual([wires.get(("g_row[0].g_col[0].pe", "g_row[0].g_col[1].pe")), wires.get(("g_row[0].g_col[0].pe", "g_row[1].g_col[1].pe"))], [9, None])
+        values = [int(p["acc"]) for c in s["run"]["cycles"] for p in c["values"].values() if p["acc"] != "x"]
+        self.assertTrue(len(s["run"]["cycles"]) == 16 and min(values) < 0 < max(values), values[:20])
+        w = self.got["accelerator"]["waves"]
+        self.assertTrue(w["signals"][0]["name"] == "clk" and all(x["at"] for x in w["signals"]), w["signals"][0])
+        curve = self.got["filter"]["curves"][0]
+        self.assertTrue(curve["log"] and len(curve["x"]) == len(curve["series"][0]["y"]) <= 260, curve["title"])
+
+    def test_a_wrong_version_is_given_to_the_final_tests(self):
+        one, two, three = self.got["earlier"]["earlier"]
+        self.assertTrue(one["compiled"] and not one["passed"] and one["failed"] and not one["hung"], one)
+        self.assertEqual([two["passed"], two["proof"], two["broken"], three["compiled"]], [True, "proven", [], False])
+        self.assertEqual(len({one["sha256"]["mac_pe.sv"], two["sha256"]["mac_pe.sv"], three["sha256"]["mac_pe.sv"]}), 3)
+        self.assertTrue(self.got["filter_earlier"]["earlier"][0]["values"]["fc"] < 850 < self.got["filter_earlier"]["simulation"]["values"]["fc"])
 
     def test_only_the_proof_sees_a_result_that_is_ready_too_early(self):
         r = self.got["too_early"]

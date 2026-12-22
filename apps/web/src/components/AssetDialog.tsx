@@ -8,8 +8,9 @@ import { type Asset, callFn, formatBytes, lyricsForVideo, type Plan, type Projec
 import { PlanCard } from './PlanCard';
 import { Markdown } from './Markdown';
 import { KindGlyph } from './Icons';
-import { hasThumbnail } from '@/lib/office';
-import { Clapperboard, Pencil, Scissors, TextCursorInput, Trash2, X } from 'lucide-react';
+import { exportText } from '@/lib/export';
+import { electronicsSummary, hasThumbnail } from '@/lib/office';
+import { Clapperboard, FileDown, FolderArchive, Pencil, Scissors, TextCursorInput, Trash2, X } from 'lucide-react';
 import { MoreMenu } from './HistoryView';
 
 /** One Library item: its text, or its file through a short-lived link; rename, move, delete. */
@@ -61,6 +62,12 @@ export function AssetDialog({ assetId, onClose, onChanged }: { assetId: string; 
                 })}>{asset.kind === 'video' ? 'Open in a new tab' : 'Open file'}</button>
               )}
               {asset.text && <button className="btn-ghost" onClick={() => navigator.clipboard.writeText(asset.text ?? '')}>Copy</button>}
+              {asset.text && !asset.has_file && (asset.kind === 'document' || asset.kind === 'text') && (
+                [...(electronicsSummary(asset) ? [['zip', 'Design files']] as const : []), ['pdf', 'PDF'], ['docx', 'Word']] as const).map(([format, name]) => (
+                <button key={format} className="btn-ghost" disabled={busy} onClick={() => run(async () => { window.open(await exportText(asset, format), '_blank', 'noopener'); })}>
+                  {format === 'zip' ? <FolderArchive size={14} aria-hidden className="mr-1.5 inline -mt-0.5" /> : <FileDown size={14} aria-hidden className="mr-1.5 inline -mt-0.5" />}{name}
+                </button>
+              ))}
               {asset.text && (asset.kind === 'document' || asset.kind === 'text') && <ReadAloud text={asset.text} label />}
               {asset.meta?.document_kind === 'lyrics' && asset.text && (
                 <button className="btn-ghost" onClick={async () => { await navigator.clipboard.writeText(lyricsForVideo(asset.text ?? '')); window.location.href = '/video-studio/?lyrics=1'; }}>

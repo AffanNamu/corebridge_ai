@@ -65,9 +65,9 @@ class _ChatResultCardState extends ConsumerState<ChatResultCard> {
       if (a.hasFile) {
         url = await client.fileUrl(a.id);
       } else {
-        // Text results have no file yet: download them as a Word document.
+        // Text results have no file yet: download them as a Word document, a tested design as its files.
         final full = a.text == null ? await client.getAsset(a.id) : a;
-        url = await client.exportText(id: full.id, title: full.title, text: full.text ?? full.preview ?? '', format: 'docx');
+        url = await client.exportText(id: full.id, title: full.title, text: full.text ?? full.preview ?? '', format: electronicsSummary(a) != null ? 'zip' : 'docx');
       }
       await launchUrl(Uri.parse(url), mode: LaunchMode.externalApplication);
     } catch (e) {

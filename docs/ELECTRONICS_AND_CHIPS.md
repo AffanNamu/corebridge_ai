@@ -35,6 +35,34 @@ What makes a proof worth something here:
 - What the proof takes for granted is printed in the report.
 - Between rounds the model can't remove or weaken a requirement, a check or a rule (`loosened`).
 
+### ARO's own mistakes
+
+A version that a tool finds wrong is kept until its block passes. Then the runner gives it to the **final** tests and rules
+(`earlier_version` in `eda_runner.py`), and the report gets the part "Mistakes ARO found and corrected"
+(`_shared/electronics/corrections.ts`):
+
+- which tool found it and what it said, the signals when it went wrong, and the changed lines as a patch;
+- what the same step says about the finished version;
+- whether the old version was shown to be wrong: it fails the final tests, it breaks a rule by proof, or the same tool measured
+  both (speed, latches, load). When the old version passes the final tests and rules too, the report says that the *test* was wrong
+  and not the design. When nothing showed it, the report says "No".
+
+The only words of the model here are its explanation of the cause, and they are marked as such. The record can't hold a mistake that
+no check, rule or measurement looks for; planted faults measure how large that gap is.
+
+### Long specifications
+
+A specification of up to 40,000 characters starts a design (`MAX_BRIEF`). Its beginning decides what it is, so a last page that asks
+for slides or an animation doesn't turn it into something else. The architecture is made from all of it; each block gets the parts
+that concern it (`excerpt`), at most 8,000 characters. The model lists everything the user asked to receive; code, not the model,
+says for each whether it is done (`delivered`), and power, chip layout and GDSII are "Not done".
+
+- **Optimised version**: when asked for, a second version is written from the measured slowest path and must pass the same tests and
+  rules. It is kept only when it is faster or smaller, next to the first one. At most two tries.
+- **Package**: *Design files* in the Library and the chat gives a ZIP with the code, tests, rules, corrections, report, SHA-256 marks
+  and `run.sh`, which runs every step again on the user's own computer. `run.sh optimised` does it for the optimised version, and
+  `run.sh corrections` puts each corrected mistake back and shows that the final tests or proofs see it.
+
 ### Circuits
 
 | Step | Question it answers |
@@ -74,6 +102,9 @@ These two designs were written by hand to test the tools. They are **not** evide
 |---|---|
 | 4 × 4 int8 matrix multiplier (systolic array, the core operation of a neural network) | 24 of 24 checks, rules proven, 16 of 16 planted faults noticed, 11,857 gates, 110.4 MHz (100 needed) |
 | 1 kHz low-pass filter | every requirement met, 100 of 100 builds good |
+| The array from a three-page specification, with 1,000 random matrix pairs | 25 of 25 checks; optimised version 110.4 to 139.6 MHz (+26.4%), gates −30.4%, flip-flops +37.5%, 14 of 16 planted faults noticed |
+| A sign fault put into the array's element | fails 4 of 7 final checks |
+| A result that is ready two cycles too early | passes all 24 checks; only the proof sees it |
 
 `infra/sandbox/tests/test_electronics.py` also gives the checker 12 wrong or special designs and checks that each is caught: a
 result one cycle early that only the proof sees, wrong arithmetic, a missing reset, a latch, two clocks taken for one,

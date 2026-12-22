@@ -367,7 +367,7 @@ export async function handleRequest(req: Request, deps: JobsDeps): Promise<Respo
         const key = requestId();
         if (engine.id === BENCH_ENGINE_ID && !isAdmin(uid, env)) return errorResponse('Only the ARO admin can run model tests.', 403);
         const input = body.input && typeof body.input === 'object' && !Array.isArray(body.input) ? body.input : {};
-        if (JSON.stringify(input).length > 20_000) throw new BadRequest('The request is too long.');
+        if (JSON.stringify(input).length > (engine.maxInput ?? 20_000)) throw new BadRequest('The request is too long.');
         const problem = engine.validate(input);
         if (problem) throw new BadRequest(problem);
         const where = territoryProblem(engine.id, requestCountry(req, body.country));

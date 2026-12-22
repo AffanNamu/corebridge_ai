@@ -36,10 +36,30 @@ const OTHER_PRODUCT = /\b(?:apps?|applications?|web ?sites?|web ?pages?|games?|v
 /** Only the parts of the work that no tool here can do. */
 const VHDL_ONLY = /\bvhdl\b/i;
 
+/** The longest brief a design is made from: a complete engineering specification of some twenty pages. */
+export const MAX_BRIEF = 40_000;
+/** From here on a message is a specification, not a sentence. */
+export const SPECIFICATION = 2_500;
+const CHIPS = new RegExp(CHIP, 'gi'), CIRCUITS = new RegExp(CIRCUIT, 'gi');
+
+/**
+ * A whole specification pasted in. What it asks for stands at its beginning; the thousands of words after it mention fixes,
+ * reports and animations that decide nothing. It has to speak the language of the field throughout, so a long article or a plan
+ * for an app that mentions chips stays with the chat.
+ */
+function specified(t: string): DesignKind | null {
+  const head = t.slice(0, 900);
+  const kind = designRequest(head);
+  if (!kind) return null;
+  const words = new Set((t.match(kind === 'logic' ? CHIPS : CIRCUITS) ?? []).map((w) => w.toLowerCase()));
+  return words.size >= 4 ? kind : null;
+}
+
 /** A design to make and test: which kind, or null when the chat should answer. */
 export function designRequest(text: string): DesignKind | null {
   const t = text.trim();
-  if (t.length < 12 || t.length > 8000 || ASKING.test(t) || ELSEWHERE.test(t) || !DO.test(t)) return null;
+  if (t.length > SPECIFICATION) return t.length > MAX_BRIEF ? null : specified(t);
+  if (t.length < 12 || ASKING.test(t) || ELSEWHERE.test(t) || !DO.test(t)) return null;
   // The first thing asked for decides: "make an app that designs filters" is an app.
   const verb = t.match(DO)!;
   const first = t.slice(verb.index! + verb[0].length).split(/[.!?\n]/)[0].slice(0, 60);

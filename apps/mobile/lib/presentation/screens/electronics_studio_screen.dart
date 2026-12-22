@@ -127,13 +127,13 @@ class _ElectronicsStudioScreenState extends ConsumerState<ElectronicsStudioScree
             for (final k in DesignKind.values) ChoiceChip(label: Text(k.label), selected: _kind == k, onSelected: (_) => setState(() => _kind = k)),
           ]),
           const SizedBox(height: 10),
-          TextField(controller: _brief, minLines: 4, maxLines: 9, maxLength: 4000, decoration: InputDecoration(hintText: _kind.hint, hintMaxLines: 4)),
+          TextField(controller: _brief, minLines: 4, maxLines: 9, maxLength: maxBrief, decoration: InputDecoration(hintText: _kind.hint, hintMaxLines: 4)),
           CircuitPictures(
             words: () => _brief.text.trim(),
             seen: _seen,
             onSeen: (s) => setState(() => _seen = s),
             onBusy: (b) => setState(() => _reading = b),
-            onWords: (t) { final all = [_brief.text.trim(), t].where((x) => x.isNotEmpty).join('\n'); _brief.text = all.length > 4000 ? all.substring(0, 4000) : all; },
+            onWords: (t) { final all = [_brief.text.trim(), t].where((x) => x.isNotEmpty).join('\n'); _brief.text = all.length > maxBrief ? all.substring(0, maxBrief) : all; },
             onRead: (r) => setState(() {
               _kind = switch (r.design) { 'logic' => DesignKind.logic, 'circuit' => DesignKind.circuit, _ => _kind };
               if (_brief.text.trim().isEmpty) _brief.text = r.brief;

@@ -3,7 +3,7 @@
 
 import { cautions, hazardIn, usedOnPatients } from '../visual/safety.ts';
 import {
-  amount, assumed, type CircuitDesign, type DoneBlock, type EdaResult, evidence, inside, type LogicDesign, type LogicPlan, proven, range, sources, STRESS_UNIT, type Verdict,
+  amount, assumed, type CircuitDesign, type Deliverable, type DoneBlock, type EdaResult, evidence, inside, type LogicDesign, type LogicPlan, proven, range, sources, STRESS_UNIT, type Verdict,
 } from './design.ts';
 import { comparedWithPicture, PICTURE_KINDS, type Seen } from './picture.ts';
 
@@ -64,8 +64,48 @@ const PROOF = {
 };
 const proofWords = (r: EdaResult) => (!r.proof ? 'Not done' : r.proof.idle ? '**Not valid**: the assumptions contradict each other' : PROOF[r.proof.status](r));
 
+/** An optimised version next to the finished design; `why` when none was kept. */
+export interface Faster { tried: number; design?: LogicDesign; result?: EdaResult; why?: string }
+
+const FIGURES: [name: string, of: (r: EdaResult) => number | null | undefined, up: boolean][] = [
+  ['Highest clock on the FPGA (MHz)', (r) => r.chip?.mhz, true], ['Slowest path (ns)', (r) => r.chip?.path?.ns, false], ['FPGA logic cells', (r) => r.chip?.used?.['logic cells']?.[0], false],
+  ['FPGA multipliers', (r) => r.chip?.used?.multipliers?.[0], false], ['FPGA memory blocks', (r) => r.chip?.used?.['memory blocks']?.[0], false], ['Gates', (r) => r.synthesis?.gates, false], ['Flip-flops', (r) => r.synthesis?.flipflops, false],
+];
+/** The figures in which `b` beats `a` by more than one percent. */
+export const gains = (a: EdaResult, b: EdaResult): string[] =>
+  FIGURES.filter(([, of, up]) => { const x = of(a), y = of(b); return typeof x === 'number' && typeof y === 'number' && (up ? y > x * 1.01 : y < x * 0.99); }).map(([n]) => n);
+
+const NOT_HERE: Partial<Record<Deliverable['kind'], string>> = {
+  power: 'ARO has no power tool for this FPGA. No figure is given, because it would be a guess', board_layout: "ARO can't make boards yet", chip_layout: "ARO can't make a chip layout (GDSII) yet",
+  hardware_test: 'Nothing was built: this needs a real board', animation: 'Not part of this report', other: 'ARO has no step for this. Look in the report, or ask for it in the chat',
+};
+/** Whether something the user asked for was delivered, and where it is. Only the tools' results decide. */
+export function delivered(kind: Deliverable['kind'], r: EdaResult, whole: boolean, f?: Faster): [done: boolean, where: string] {
+  const of = (ok: unknown, where: string, not = 'Not reached'): [boolean, string] => (ok ? [true, where] : [false, not]);
+  if (NOT_HERE[kind]) return [false, NOT_HERE[kind]!];
+  if (!whole && kind !== 'report') return [false, 'The whole design was not finished'];
+  const checks = r.simulation?.checks ?? [];
+  switch (kind) {
+    case 'code': return of(r.synthesis?.ok, 'Under "Code", and as files in the package');
+    case 'test_bench': return of(checks.length, 'Under "Code", and as files in the package');
+    case 'simulation': return of(r.simulation?.passed, `${checks.length} checks passed`, 'Not every check passed');
+    case 'waveforms': return of(r.waves || r.picture, 'On the result sheet. The package makes the full recording (VCD) again');
+    case 'second_simulation': return of(r.second_simulation?.passed, 'Verilator gives the same results');
+    case 'proof': return of(r.proof?.status === 'proven' && !r.proof.idle, 'Under "The rules"', r.proof?.status === 'bounded' ? `Only for the first ${r.proof.cycles} clock cycles` : 'Not proven');
+    case 'fault_test': return of(r.faults?.tried, `${r.faults?.noticed} of ${r.faults?.tried} planted faults noticed`);
+    case 'synthesis': return of(r.synthesis?.ok, `${r.synthesis?.gates.toLocaleString('en')} gates`);
+    case 'gate_simulation': return of(r.gates_simulation?.passed, 'The same results on the gates');
+    case 'place_and_route': return of(r.chip?.ok, `${r.chip?.mhz} MHz on ${r.chip?.device}`);
+    case 'critical_path': return of(r.chip?.path, 'Under "How sure is it"');
+    case 'resources': return of(r.chip?.ok, 'Under "How sure is it"');
+    case 'optimised_version': return of(f?.design, 'Under "Optimised version"', f?.why ? `Tried: ${f.why}` : 'Not reached');
+    case 'block_diagram': return of(r.picture, 'On the result sheet');
+    default: return [true, kind === 'report' ? 'This report' : 'Download the package'];
+  }
+}
+
 /** The report of a digital design. `d` is the last block that was tested, `done` the ones before it; `stoppedAt` is a later block that never got to a test. */
-export function logicReport(plan: LogicPlan, d: LogicDesign, r: EdaResult, v: Verdict, done: DoneBlock[], brief: string, rounds: number, stoppedAt = d.block, seen?: Seen): string {
+export function logicReport(plan: LogicPlan, d: LogicDesign, r: EdaResult, v: Verdict, done: DoneBlock[], brief: string, rounds: number, stoppedAt = d.block, seen?: Seen, f?: Faster, mistakes: string[] = []): string {
   const whole = d.block === plan.blocks[plan.blocks.length - 1].name;
   const good = v.passed && whole;
   const sim = r.simulation, s = r.synthesis, checks = sim?.checks ?? [], passed = checks.filter((c) => c.ok).length;
@@ -82,6 +122,10 @@ export function logicReport(plan: LogicPlan, d: LogicDesign, r: EdaResult, v: Ve
     return [q.id, q.text, who(q.source), shown || 'Nothing yet', failed ? '**Failed**' : e.rules.length ? (e.checks.length ? 'Proven and tested' : 'Proven') : e.checks.length ? 'Tested' : '**Open**'];
   })), '', 'Proven means true for every possible input. Tested means true for the cases that were run.', '');
 
+  if (plan.deliverables?.length) {
+    const rows = plan.deliverables.map((x) => { const [ok, at] = delivered(x.kind, r, whole, f); return [x.text, ok ? 'Done' : '**Not done**', at]; });
+    out.push('## What you asked to receive', '', ...table(['Asked for', 'State', 'Where, or why not'], rows), '');
+  }
   if (seen) out.push(...fromPicture(seen));
   if (whole) {
     const c = r.chip, two = r.second_simulation, f = r.faults;
@@ -98,6 +142,22 @@ export function logicReport(plan: LogicPlan, d: LogicDesign, r: EdaResult, v: Ve
     ]), '');
     const used = Object.entries(c?.used ?? {}).filter(([, [n]]) => n);
     if (used.length) out.push(`On that FPGA it needs ${used.map(([k, [n, all]]) => `${n.toLocaleString('en')} ${k} (${(100 * n / all).toPrecision(2)}%)`).join(', ')}.`, '');
+    const p = c?.path;
+    if (p) out.push(`The slowest path decides the speed. It goes from \`${p.from}\` to \`${p.to}\` and takes ${p.ns} ns: ${p.logic_ns} ns in ${count(p.steps, 'logic step')} and registers, ${p.wire_ns} ns in the wires between them.`, '');
+  }
+
+  out.push(...mistakes);
+
+  if (whole && f) {
+    out.push('## Optimised version', '');
+    if (!f.design) out.push(`ARO tried ${f.tried === 1 ? 'once' : `${f.tried} times`} and kept none: ${f.why ?? 'it was not better'}. The design above stands.`, '');
+    else {
+      const say = (n: number | null | undefined) => (typeof n === 'number' ? n.toLocaleString('en') : 'not measured');
+      out.push(`${f.design.notes}`, '', 'It passed the same tests and proofs as the first design. Both are in the package.', '', ...table(['Figure', 'First design', 'Optimised', 'Change'], [...FIGURES.map(([n, of]) => {
+        const a = of(r), b = of(f.result!);
+        return [n, say(a), say(b), typeof a !== 'number' || typeof b !== 'number' ? '' : a === b ? 'same' : a ? `${b > a ? '+' : ''}${(100 * (b - a) / a).toFixed(1)}%` : 'new'];
+      }), ['Planted faults noticed', ...[r, f.result!].map((x) => (x.faults?.tried ? `${x.faults.noticed} of ${x.faults.tried}` : 'not done')), '']]), '');
+    }
   }
 
   const blocks = [...done, ...(whole ? [] : [{ design: d, result: r, rounds }])];
@@ -125,13 +185,18 @@ export function logicReport(plan: LogicPlan, d: LogicDesign, r: EdaResult, v: Ve
     out.push(`### ${x.block}`, '', x.notes, '');
     for (const [name, code] of [[`${x.block}.sv`, files[`${x.block}.sv`]], [`tb_${x.block}.sv`, x.bench], [`fv_${x.block}.sv`, x.rules]]) out.push(`**${name}**`, '', '```systemverilog', code.trimEnd(), '```', '');
   }
+  if (whole && f?.design) {
+    const now = sources(f.design, done);
+    out.push('### Optimised version', '', 'Only the files that differ. The tests and rules are the same.', '');
+    for (const [name, code] of Object.entries(now)) if (code !== files[name]) out.push(`**optimised/${name}**`, '', '```systemverilog', code.trimEnd(), '```', '');
+  }
   out.push('## Record', '', `Tools: ${Object.entries(r.tools).map((t) => t.join(' ')).join(', ')}. ${count(rounds, 'round')} of design and checking.`, '');
   const marks = Object.entries(r.sha256 ?? {});
   if (marks.length) out.push(...table(['File', 'SHA-256'], marks.map(([n, h]) => [n, `\`${h}\``])), '');
   return out.join('\n');
 }
 
-export function circuitReport(d: CircuitDesign, r: EdaResult, v: Verdict, brief: string, rounds: number, seen?: Seen): string {
+export function circuitReport(d: CircuitDesign, r: EdaResult, v: Verdict, brief: string, rounds: number, seen?: Seen, mistakes: string[] = []): string {
   const values = r.simulation?.values ?? {};
   const out = [`# ${d.title}`, '', v.passed ? '**Result: every requirement is met in the simulation.**' : '**Result: not finished. It does not meet everything yet, see "Still open".**', '', d.summary, ''];
   const danger = cautions(hazardIn(brief), usedOnPatients(brief), true);
@@ -151,6 +216,7 @@ export function circuitReport(d: CircuitDesign, r: EdaResult, v: Verdict, brief:
   }
   if (sure.length) out.push('## How sure is it', '', ...table(['Check', 'Result'], sure), '');
   if (t.length) out.push('Only parts with a temperature in their model change with it: transistors and diodes do, plain resistors and capacitors here do not.', '');
+  out.push(...mistakes);
   const load = (ref: string) => (r.stress ?? []).filter((x) => x.ref.toLowerCase() === ref.toLowerCase()).map((x) => `${amount(x.value, STRESS_UNIT[x.what])} of ${amount(x.limit, STRESS_UNIT[x.what])}${x.what === 'gate_volts' ? ' (gate)' : ''}, ${x.percent}%`).join('; ');
   out.push('## Parts', '', ...table(['Part', 'What', 'Load and limit'], d.parts.filter((p) => !p.outside).map((p) => [p.ref, p.what, load(p.ref) || 'not checked'])), '');
   const around = d.parts.filter((p) => p.outside);

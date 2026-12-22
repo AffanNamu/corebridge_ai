@@ -2,6 +2,7 @@
 library;
 
 const pcm = <String, String>{
+  'Design files': 'Design files dem',
   'One key for 100+ chat models (Claude, GPT, Gemini, DeepSeek, GLM and open models), billed per call.': 'One key for 100+ chat models (Claude, GPT, Gemini, DeepSeek, GLM and open models), you go pay for each call.',
   'Low-priced open models with a very long memory: DeepSeek, GLM and Kimi. Prompts are not kept.': 'Open models wey no cost well well and fit remember long: DeepSeek, GLM and Kimi. Dem no dey keep your prompts.',
   'An Amazon Bedrock API key and its AWS region.': 'One Amazon Bedrock API key and im AWS region.',

@@ -10,12 +10,13 @@
 //            finished", never as working.
 
 import { runSandbox, SandboxError, type SandboxOutcome, isJobId, sandboxResult } from '../_shared/sandbox.ts';
-import { designRequest, aboutElectronics, type DesignKind } from '../_shared/electronics/ask.ts';
+import { type Correction, corrected, correctionsPart, earlier, type Failed, failed, findings } from '../_shared/electronics/corrections.ts';
+import { designRequest, aboutElectronics, type DesignKind, MAX_BRIEF } from '../_shared/electronics/ask.ts';
 import {
-  BLOCK_TOOL, type BlockPlan, CIRCUIT_TOOL, type Design, type DoneBlock, EDA_SECONDS, edaFiles, type EdaResult, judge, type LogicDesign, type LogicPlan, loosened, missingTools,
+  BLOCK_TOOL, type BlockPlan, CIRCUIT_TOOL, type Design, type DoneBlock, EDA_SECONDS, edaFiles, type EdaResult, FASTER_TOOL, judge, type LogicDesign, type LogicPlan, loosened, missingTools,
   PLAN_TOOL, PLOT_FILE, proven, readBlock, readCircuit, readPlan, RESULT_FILE, type Verdict,
 } from '../_shared/electronics/design.ts';
-import { circuitReport, logicReport } from '../_shared/electronics/report.ts';
+import { circuitReport, type Faster, gains, logicReport } from '../_shared/electronics/report.ts';
 import type { JobContext, JobEngine, JobInput, StepResult } from './engines.ts';
 import { awayFromPicture, readSeen, type Seen, seenBlock, seenFigures } from '../_shared/electronics/picture.ts';
 import { ask, materialBlock, validateBrief } from './office_engine.ts';
@@ -24,6 +25,8 @@ import { sourcesBlock } from './sources.ts';
 const BUCKET = 'aro-assets';
 /** Rounds of design and check for a circuit, for an architecture, and for each block. */
 export const MAX_ROUNDS = 4;
+/** Tries at an optimised version. */
+const MAX_FASTER = 2;
 const MAX_SANDBOX_TRIES = 2;
 const MAX_REPORT = 195_000;
 const NOT_SET_UP = "The electronics tools aren't set up on this server yet.";
@@ -37,7 +40,10 @@ export const PLAN_SYSTEM = [
   'You are ARO, a senior digital design engineer. Call submit_architecture once. Nothing is coded yet: you decide what will be built and how it is divided.',
   'Requirements: each one a single thing a test can decide, with its figures (widths, ranges, latency in clock cycles, throughput, what happens at reset, at the limits and on overflow). Include what the user asked for and what a professional would add.',
   'Architecture: one block when the design is small (a counter, a PWM, a UART transmitter). For anything larger, divide it so that each block does one job, has a clear interface, and can be tested alone; ' +
-  'two to eight blocks is usual. List inner blocks before the ones that contain them. The last block is the whole design. Repeated units (processing elements, lanes) are one block with parameters.',
+  'two to eight blocks is usual. List inner blocks before the ones that contain them. The last block is the whole design. Repeated units (processing elements, lanes) are one block with parameters. ' +
+  'A block that the user names is a block of its own, with that name.',
+  'A long specification: turn everything in it that a test can decide into requirements, also the special cases, reset situations and numbers of random cases it lists; put what belongs together into one. ' +
+  'Everything else it wants to receive goes into deliverables, each one it names.',
   'behaviour is the contract of a block: exact enough that its tests can be written without seeing its code. Say when each output changes, in clock cycles, how handshakes work, and how numbers are coded (signed or not, width, rounding, saturation). ' +
   'Work out the widths so that nothing overflows unless it is meant to: n products of a-bit by b-bit signed numbers need a + b + log2(n) bits.',
   'Interfaces: one clock called clk and an active-low synchronous reset called rst_n, unless the user asks for something else. Ports are plain packed vectors with names of their own: no interfaces, structs or unpacked arrays, no packages. ' +
@@ -55,7 +61,7 @@ export const BLOCK_SYSTEM = [
   'Register the path between large multiplications and additions so that it reaches the clock rate.',
   'test_bench: one module tb_<block> without ports, starting with `timescale 1ns/1ps. Use the default parameters and only the ports, never signals inside (it also runs on the finished gates). Change inputs at the falling edge of the clock. ' +
   'Work out the expected value on your own way, as a reference model in the test bench, and compare with ===. For each check print exactly "ARO_CHECK PASS name" or "ARO_CHECK FAIL name (expected .., got ..) at %0t" with $time. ' +
-  'Start the name with the number of the requirement it shows, like "R2 random matrices". Test reset, ordinary cases, both limits (largest and smallest numbers), back-to-back use and pauses, and at least 20 random cases from $random(seed) with "int seed = 1;". ' +
+  'Start the name with the number of the requirement it shows, like "R2 random matrices". Test reset, ordinary cases, both limits (largest and smallest numbers), back-to-back use and pauses, and at least 20 random cases from $random(seed) with "int seed = 1;"; when the brief asks for a number of random cases, run that many and say the number in the name of the check. ' +
   'Give every wait a limit. At the end print ARO_END and call $finish. Stay under 100,000 clock cycles.',
   'rules: one module fv_<block> whose inputs are the block\'s inputs (free, so the proof covers every case) and which contains the block. Only immediate asserts with a label, inside always_ff or always_comb; $past for the cycle before; no "assert property". Example:\n' +
   'module fv_counter(input logic clk, input logic rst_n, input logic en);\n  logic [3:0] q;\n  counter u (.*);\n  logic started = 0;\n  always_ff @(posedge clk) begin\n    started <= 1;\n    if (!started) assume (!rst_n);\n' +
@@ -104,12 +110,18 @@ interface State {
   /** The first version, whose requirements, rules and number of checks stay. */
   first?: Design;
   first_checks?: number;
+  /** Versions of the present block that did not pass, the model's explanation of each correction, and the record of the blocks before. */
+  failed?: Failed[];
+  causes?: Record<number, string>;
+  corrections?: Correction[];
   /** What to correct in the next turn. */
   fix?: string[];
   sandbox_job?: string;
   tries?: number;
   /** The best version so far, when a later one is worse. */
   best?: { design: Design; result: EdaResult };
+  /** The optimised version the user asked for, next to the finished design in `best`, which stays as it is. */
+  faster?: Faster;
 }
 
 /** The kind of design a brief asks for. */
@@ -124,6 +136,9 @@ function short(r: EdaResult): EdaResult {
   const out: EdaResult = structuredClone(r);
   for (const x of [out.lint, out.simulation, out.synthesis, out.second_simulation, out.gates_simulation, out.proof]) if (x?.log) x.log = '';
   if (out.simulation) delete out.simulation.trace;
+  delete out.structure;
+  delete out.waves;
+  delete out.earlier;
   return out;
 }
 
@@ -134,24 +149,38 @@ export const electronicsDesign: JobEngine = {
   id: 'electronics.design',
   firstStep: 'design',
   aroModel: 'aro-code',
+  maxInput: 4 * MAX_BRIEF,
   validate(input) {
     if (input.kind !== undefined && input.kind !== 'logic' && input.kind !== 'circuit') return 'The kind must be logic or circuit.';
     const seen = readSeen(input.seen);
     if (typeof seen === 'string') return seen;
     if (seen) input.seen = seen;
-    return validateBrief(input);
+    return validateBrief(input, MAX_BRIEF);
   },
   async step(job, ctx): Promise<StepResult> {
     if (!ctx.sandbox || !ctx.storage) return { kind: 'fail', message: NOT_SET_UP };
     const now = job.stepState as Partial<State>;
     const s: State = { ...now, kind: now.kind ?? kindOf(job.input), round: Number(now.round ?? 0), rounds: Number(now.rounds ?? 0), done: now.done ?? [] };
     if (job.step === 'check') return await check(job, s, ctx);
+    if (s.faster) return await optimise(job, s, ctx);
     return s.kind === 'logic' && !s.plan ? await architecture(job, s, ctx) : await design(job, s, ctx);
   },
 };
 
 const seenIn = (job: JobInput): Seen | undefined => { const s = readSeen(job.input.seen); return typeof s === 'string' ? undefined : s; };
-const about = (job: JobInput) => `Brief:\n${String(job.input.brief).trim()}${seenBlock(seenIn(job))}${sourcesBlock(job.sources)}${materialBlock(job.input.material)}`;
+/** One block needs its contract, not twenty pages: from a long specification the parts that speak of it and of testing, in their order. */
+export function excerpt(brief: string, block: BlockPlan | undefined, most = 8_000): string {
+  if (!block || brief.length <= most) return brief;
+  const words = [...new Set(`${block.name} ${block.purpose}`.toLowerCase().split(/[^a-z0-9]+/).filter((w) => w.length > 3))];
+  const parts = brief.split(/\n\s*\n/).map((text, i) => {
+    const t = text.toLowerCase();
+    return { text, i, score: words.filter((w) => t.includes(w)).length + (/\b(?:test|verif|random|corner|reset|assert|formal|propert|width|signed|latency|handshake|interface)/.test(t) ? 2 : 0) + (i < 4 ? 3 : 0) };
+  });
+  let room = most;
+  const kept = [...parts].sort((a, b) => b.score - a.score || a.i - b.i).filter((p) => { const fits = p.text.length + 2 <= room; if (fits) room -= p.text.length + 2; return fits; });
+  return `${kept.sort((a, b) => a.i - b.i).map((p) => p.text).join('\n\n')}\n\n(These are the parts of a longer specification that matter for this block. The requirements below cover all of it.)`;
+}
+const about = (job: JobInput, block?: BlockPlan) => `Brief:\n${excerpt(String(job.input.brief).trim(), block)}${seenBlock(seenIn(job))}${sourcesBlock(job.sources)}${materialBlock(job.input.material)}`;
 /** The user's own words and the figures they confirmed in a picture. */
 const wishes = (job: JobInput) => [String(job.input.brief).trim(), seenFigures(seenIn(job))].filter(Boolean).join('\n');
 const toFix = (fix: string[] | undefined, intro: string) => (fix?.length ? `\n\n${intro}\n${fix.map((x) => `- ${x}`).join('\n').slice(0, 14_000)}` : '');
@@ -161,7 +190,7 @@ const again = (s: State, stage: string): StepResult => ({
 });
 
 async function architecture(job: JobInput, s: State, ctx: JobContext): Promise<StepResult> {
-  const { args, why } = await ask(ctx, PLAN_SYSTEM, about(job) + toFix(s.fix, 'Your last architecture was not accepted. Correct this and submit all of it again:'), PLAN_TOOL, 9_000);
+  const { args, why } = await ask(ctx, PLAN_SYSTEM, about(job) + toFix(s.fix, 'Your last architecture was not accepted. Correct this and submit all of it again:'), PLAN_TOOL, String(job.input.brief).length > 4_000 ? 13_000 : 9_000);
   if (!args) return { kind: 'retry', message: `The model did not submit an architecture (${why}).` };
   const read = readPlan(args, wishes(job));
   const round = s.round + 1;
@@ -186,7 +215,7 @@ function blockBrief(plan: LogicPlan, block: BlockPlan, done: DoneBlock[], withCo
 async function design(job: JobInput, s: State, ctx: JobContext): Promise<StepResult> {
   const brief = wishes(job);
   const block = s.plan?.blocks[s.done.length];
-  const user = about(job) + (block ? blockBrief(s.plan!, block, s.done, !!s.fix?.length) : '') +
+  const user = about(job, block) + (block ? blockBrief(s.plan!, block, s.done, !!s.fix?.length) : '') +
     (s.design ? `\n\nYour version so far:\n${shown(s.design)}` : '') +
     toFix(s.fix, 'The tools found this. Correct the cause and submit everything again, not only the changed part:');
   const { args, why } = block ? await ask(ctx, BLOCK_SYSTEM, user, BLOCK_TOOL, 14_000) : await ask(ctx, CIRCUIT_SYSTEM, user, CIRCUIT_TOOL, 10_000);
@@ -202,7 +231,9 @@ async function design(job: JobInput, s: State, ctx: JobContext): Promise<StepRes
   const changed = s.first ? loosened(s.first, read.design) : [];
   if (changed.length && round < MAX_ROUNDS) return again({ ...s, round, rounds, fix: [...changed, ...(s.fix ?? [])] }, 'Keeping your requirements');
   if (changed.length) return s.best || s.done.length ? await finish(job, s, brief) : { kind: 'fail', message: 'The model could not keep to your requirements.' };
-  const next: State = { ...s, round, rounds, design: read.design, first: s.first ?? read.design, fix: undefined, sandbox_job: undefined, tries: 0 };
+  const last = s.failed?.[s.failed.length - 1], cause = typeof args.correction === 'string' ? args.correction.trim() : '';
+  const causes = last && cause && !s.causes?.[last.id] ? { ...s.causes, [last.id]: clip(cause, 800) } : s.causes;
+  const next: State = { ...s, round, rounds, causes, design: read.design, first: s.first ?? read.design, fix: undefined, sandbox_job: undefined, tries: 0 };
   return { kind: 'continue', step: 'check', stepState: { ...next }, state: 'processing', stage: `${block ? 'Testing and proving' : 'Simulating the circuit'}${where(s)}`, progress: progress(s, Math.min(0.85, 0.2 + round * 0.2)) };
 }
 
@@ -215,7 +246,7 @@ async function check(job: JobInput, s: State, ctx: JobContext): Promise<StepResu
     else {
       if ((s.tries ?? 0) >= MAX_SANDBOX_TRIES) return { kind: 'fail', message: 'The tools could not be run. Try again later.' };
       s.tries = (s.tries ?? 0) + 1;
-      outcome = await runSandbox({ mode: 'repo', ...edaFiles(d, s.plan, s.done), timeout_seconds: EDA_SECONDS, keep_changes: [RESULT_FILE, PLOT_FILE] }, ctx.sandbox!, wait(ctx, 90_000));
+      outcome = await runSandbox({ mode: 'repo', ...edaFiles(d, s.plan, s.done, s.faster ? undefined : earlier(s.failed ?? [], d, s.done)), timeout_seconds: EDA_SECONDS, keep_changes: [RESULT_FILE, PLOT_FILE] }, ctx.sandbox!, wait(ctx, 90_000));
     }
   } catch (err) {
     if (!(err instanceof SandboxError)) throw err;
@@ -241,9 +272,13 @@ async function check(job: JobInput, s: State, ctx: JobContext): Promise<StepResu
   const v = judge(d, r, s.plan);
   if (d.kind === 'logic' && s.first_checks) v.problems.push(...loosened(s.first!, d, s.first_checks, checks));
   v.passed = v.problems.length === 0;
+  if (s.faster) return await faster(job, s, d as LogicDesign, r, v, brief);
   const best = !s.best || better(v, judge(s.best.design, s.best.result, s.plan)) < 0 ? { design: d, result: r } : s.best;
   if (best.design === d && kept[PLOT_FILE]) await ctx.storage!.upload(BUCKET, paths(job), decode(kept[PLOT_FILE]!), 'image/png').catch((e) => console.warn('electronics: picture not saved', e instanceof Error ? e.message : e));
-  const next: State = { ...s, first_checks: s.first_checks ?? (r.simulation?.ended ? checks : undefined), best, sandbox_job: undefined };
+  // A version that is wrong is kept, until the one that passes has shown what was wrong with it. After a version that passed, a worse one is no mistake to report.
+  const wrong = !v.passed && !(s.best && judge(s.best.design, s.best.result, s.plan).passed) && findings(d, r, s.plan).length > 0;
+  const kept_ = wrong ? [...(s.failed ?? []), failed((s.corrections?.length ?? 0) + (s.failed?.length ?? 0) + 1, s.round, d, r, s.plan, s.done)] : s.failed;
+  const next: State = { ...s, failed: kept_, first_checks: s.first_checks ?? (r.simulation?.ended ? checks : undefined), best, sandbox_job: undefined };
   // Something is wrong: correct it. Only weak spots: one more turn, once.
   const go = !v.passed ? s.round < MAX_ROUNDS : v.weak.length > 0 && s.round < 2;
   if (go) return again({ ...next, fix: [...v.problems, ...v.weak] }, v.passed ? 'It works. Making it surer' : 'Correcting what the tools found');
@@ -252,8 +287,45 @@ async function check(job: JobInput, s: State, ctx: JobContext): Promise<StepResu
     const mine = best.design as LogicDesign;
     const done = s.done.map((b) => (mine.corrected[b.design.block] ? { ...b, design: { ...b.design, code: mine.corrected[b.design.block] } } : b));
     done.push({ design: { ...mine, corrected: {} }, result: short(best.result), rounds: s.round });
-    return again({ kind: s.kind, plan: s.plan, round: 0, rounds: s.rounds, done }, 'Designing');
+    return again({ kind: s.kind, plan: s.plan, round: 0, rounds: s.rounds, done, corrections: record(s, best) }, 'Designing');
   }
+  const wants = s.plan?.deliverables?.some((x) => x.kind === 'optimised_version');
+  if (wants && judge(best.design, best.result, s.plan).passed) {
+    return again({ ...next, corrections: record(next, best), failed: undefined, causes: undefined, design: best.design, faster: { tried: 0 }, round: 0, fix: undefined }, 'Making the optimised version');
+  }
+  return await finish(job, next, brief);
+}
+
+/** The record of the mistakes so far, with those of the block that just passed. */
+const record = (s: State, best: { design: Design; result: EdaResult }): Correction[] => [
+  ...(s.corrections ?? []), ...corrected(s.failed ?? [], best.design.kind === 'logic' ? best.design.block : 'circuit', best.design, best.result, s.done, s.causes ?? {}),
+];
+
+/** The optimised version: the same ports, tests and rules, other code. What it gained is read from the tools. */
+async function optimise(job: JobInput, s: State, ctx: JobContext): Promise<StepResult> {
+  const brief = wishes(job), base = s.best!.design as LogicDesign, r = s.best!.result, block = s.plan!.blocks[s.plan!.blocks.length - 1];
+  const p = r.chip?.path;
+  const facts = [
+    r.chip?.mhz ? `It reaches ${r.chip.mhz} MHz on the FPGA.` : '', p ? `The slowest path goes from ${p.from} to ${p.to}: ${p.ns} ns, ${p.logic_ns} ns of it logic (${p.steps} steps) and ${p.wire_ns} ns wires.` : '',
+    r.synthesis ? `It has ${r.synthesis.gates} gates and ${r.synthesis.flipflops} flip-flops.` : '',
+  ].filter(Boolean).join(' ');
+  const { args } = await ask(ctx, BLOCK_SYSTEM.replace('Call submit_block once with the block that is asked for: its code, its test bench and the rules to prove.', 'Call submit_optimised_version once.'),
+    about(job, block) + blockBrief(s.plan!, block, s.done, true) + `\n\nThe finished design, which passed every test and proof:\n--- ${block.name}.sv\n${clip(base.code, 40_000)}` +
+    `\n\n${facts}\nWrite an optimised version of it. Work on what the slowest path shows first, then on fewer cells. Its ports and its behaviour at the ports, clock cycle for clock cycle, stay the same: the same tests and rules are run on it.` +
+    toFix(s.fix, 'Your last optimised version was not accepted. Correct this:'), FASTER_TOOL, 14_000);
+  const tried = s.faster!.tried + 1;
+  const give = (why: string) => finish(job, { ...s, fix: undefined, faster: { ...s.faster!, tried, why: s.faster!.why ?? why } }, brief);
+  if (!args) return await give('no usable version was written');
+  const read = readBlock({ code: args.code, corrected_blocks: args.corrected_blocks, test_bench: base.bench, rules: base.rules, rule_list: base.rule_list, notes: args.change }, s.plan!, block);
+  if ('problems' in read) return tried < MAX_FASTER ? again({ ...s, faster: { ...s.faster!, tried }, fix: read.problems }, 'Correcting the optimised version') : await give('the tools could not take it');
+  const design = { ...read.design, corrected: { ...base.corrected, ...read.design.corrected } };
+  return { kind: 'continue', step: 'check', stepState: { ...s, design, faster: { ...s.faster!, tried }, fix: undefined, sandbox_job: undefined, tries: 0 }, state: 'processing', stage: 'Testing the optimised version', progress: 0.95 };
+}
+
+async function faster(job: JobInput, s: State, d: LogicDesign, r: EdaResult, v: Verdict, brief: string): Promise<StepResult> {
+  const f = s.faster!, base = s.best!.result, gained = gains(base, r);
+  const next: State = { ...s, sandbox_job: undefined, faster: v.passed && gained.length ? { ...f, design: d, result: r } : { ...f, why: v.passed ? 'it was not better in any figure' : 'it did not pass every test' } };
+  if (!next.faster!.design && f.tried < MAX_FASTER) return again({ ...next, fix: v.passed ? ['It passes, but it is neither faster nor smaller than the finished design.'] : v.problems }, 'Correcting the optimised version');
   return await finish(job, next, brief);
 }
 
@@ -269,11 +341,12 @@ async function finish(job: JobInput, s: State, brief: string): Promise<StepResul
   }
   const { design: d, result: r } = best;
   const v = judge(d, r, s.plan);
+  const corrections = v.passed && !stopped ? record(s, best) : s.corrections ?? [], mistakes = correctionsPart(corrections, d, v.passed && !stopped ? [] : s.failed);
   if (stopped) { v.problems.push(stopped); v.passed = false; }
   const whole = d.kind === 'circuit' || (!stopped && s.done.length === s.plan!.blocks.length - 1);
   for (const b of done) v.weak.push(...judge(b.design, b.result, s.plan).weak.map((w) => `${b.design.block}: ${w}`));
   const passed = v.passed && whole;
-  let text = d.kind === 'logic' ? logicReport(s.plan!, d, r, v, done, brief, s.rounds, stoppedAt, seenIn(job)) : circuitReport(d, r, v, brief, s.rounds, seenIn(job));
+  let text = d.kind === 'logic' ? logicReport(s.plan!, d, r, v, done, brief, s.rounds, stoppedAt, seenIn(job), s.faster, mistakes) : circuitReport(d, r, v, brief, s.rounds, seenIn(job), mistakes);
   if (text.length > MAX_REPORT) text = `${text.slice(0, MAX_REPORT)}\n\nThe rest was cut off: the design is too long for one page.\n`;
   const values = r.simulation?.values ?? {};
   const unmet = d.kind === 'circuit' ? d.needs.filter((n) => typeof values[n.measure] !== 'number' || v.problems.some((p) => p.startsWith(`"${n.text}" is not met`))).length : 0;
@@ -284,6 +357,7 @@ async function finish(job: JobInput, s: State, brief: string): Promise<StepResul
     ...(d.kind === 'logic' && whole && proven(r) ? ['rules proven for every input'] : []),
     ...(whole && r.chip?.ok && r.chip.mhz ? [`${r.chip.mhz} MHz on ${r.chip.device?.split(',')[0]}`] : []),
     ...(r.builds?.tried ? [`${r.builds.good} of ${r.builds.tried} simulated builds pass`] : []),
+    ...(corrections.length ? [`${corrections.length} ${corrections.length === 1 ? 'mistake' : 'mistakes'} of its own found and corrected`] : []),
   ];
   const tools = Object.entries(r.tools).map(([n, x]) => `${n} ${x}`).join(', ');
   const summary = `${passed ? 'Tested in software' : 'Not finished: it does not meet everything yet'}. ${[met, ...more].join(', ')} (${tools}). It was not built or measured.`;
@@ -291,6 +365,7 @@ async function finish(job: JobInput, s: State, brief: string): Promise<StepResul
   const checks = {
     passed, kind: d.kind, met, tools: r.tools, rounds: s.rounds, open: [...v.problems, ...v.weak].map((p) => clip(p, 300)).slice(0, 10),
     ...(s.plan ? { blocks: { planned: s.plan.blocks.length, passed: done.length + (passed || stopped ? 1 : 0) }, proven: whole && proven(r) } : {}),
+    ...(corrections.length ? { corrections: { found: corrections.length, shown: corrections.filter((c) => c.shown !== 'not_shown').length } } : {}),
     ...(r.builds ? { builds: { tried: r.builds.tried, good: r.builds.good } } : {}), ...(r.faults ? { faults: { tried: r.faults.tried, noticed: r.faults.noticed } } : {}),
     ...(r.synthesis?.ok ? { gates: r.synthesis.gates, flipflops: r.synthesis.flipflops } : {}), ...(whole && r.chip?.ok ? { mhz: r.chip.mhz } : {}),
   };

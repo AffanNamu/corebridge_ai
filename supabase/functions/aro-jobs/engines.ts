@@ -132,6 +132,8 @@ export interface JobEngine {
   firstStep: string;
   /** The ARO capability it writes with (default aro-1.5). */
   aroModel?: string;
+  /** The longest request it takes, in characters of JSON (20,000 when not said). */
+  maxInput?: number;
   /** null when the input is fine, else a reason for the user. */
   validate(input: Record<string, any>): string | null;
   step(job: JobInput, ctx: JobContext): Promise<StepResult>;

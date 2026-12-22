@@ -27,6 +27,9 @@ class SeenPart {
               : switch (sure) { 'sure' => 'Read clearly', 'likely' => 'Likely', _ => 'A guess' };
 }
 
+/// The longest brief for a design: a specification of some twenty pages (MAX_BRIEF on the server).
+const maxBrief = 40000;
+
 /// What a design may take from the pictures. [toMap] goes back to the server with the user's corrections.
 class CircuitSeen {
   final Map<String, dynamic> _map;

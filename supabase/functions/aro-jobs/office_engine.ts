@@ -40,10 +40,10 @@ async function sha256(bytes: Uint8Array): Promise<string> {
   return [...new Uint8Array(d)].map((b) => b.toString(16).padStart(2, '0')).join('');
 }
 
-export function validateBrief(input: Record<string, any>): string | null {
+export function validateBrief(input: Record<string, any>, most = 4_000): string | null {
   const brief = typeof input.brief === 'string' ? input.brief.trim() : '';
   if (brief.length < 5) return 'Say what the file should contain.';
-  if (brief.length > 4000) return 'Keep the brief under 4,000 characters.';
+  if (brief.length > most) return `Keep the brief under ${most.toLocaleString('en')} characters.`;
   if (input.title !== undefined && (typeof input.title !== 'string' || input.title.length > 120)) return 'The title must be text under 120 characters.';
   if (input.material !== undefined) {
     const m = input.material;

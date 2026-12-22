@@ -170,7 +170,7 @@ class AssetsClient {
 
   Future<void> deleteAsset(String id) => call('asset_delete', {'id': id});
 
-  /// Turns text into a PDF, Word or Markdown file (the export-artifact function); returns a short-lived download link.
+  /// Turns text into a PDF, Word or Markdown file, or a tested design into a ZIP of its files (the export-artifact function); returns a short-lived download link.
   Future<String> exportText({required String id, required String title, required String text, required String format}) async {
     final user = FirebaseAuth.instance.currentUser;
     if (user == null) throw StateError('Sign in first.');

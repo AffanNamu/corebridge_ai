@@ -2,6 +2,7 @@
 // the verdict. The verdict is worked out here from the tools' numbers. A model writes the design; it never says whether the
 // design works. report.ts writes the result down.
 
+import type { Replay } from './corrections.ts';
 import type { ToolDefinition } from '../llm/tool_chat.ts';
 import { EDA_RUNNER } from './runner.ts';
 
@@ -25,6 +26,13 @@ export interface BlockPlan {
   uses: string[];
 }
 
+/** What a user can ask to receive besides the design itself. Whether it was delivered is worked out in report.ts from the tools' results. */
+export const DELIVERABLES = [
+  'code', 'test_bench', 'simulation', 'waveforms', 'second_simulation', 'proof', 'fault_test', 'synthesis', 'gate_simulation', 'place_and_route', 'critical_path', 'resources', 'optimised_version',
+  'block_diagram', 'animation', 'report', 'source_package', 'run_commands', 'power', 'board_layout', 'chip_layout', 'hardware_test', 'other',
+] as const;
+export type Deliverable = { text: string; kind: (typeof DELIVERABLES)[number] };
+
 /** The architecture of a digital design: small blocks, each designed and checked before the next. The last one is the whole. */
 export interface LogicPlan {
   title: string;
@@ -34,6 +42,8 @@ export interface LogicPlan {
   mhz: number;
   mhz_source: Source;
   assumptions: string[];
+  /** Everything the user asked to receive, so that nothing they asked for is passed over in silence. */
+  deliverables?: Deliverable[];
 }
 
 /** One block as the model wrote it. Its files have fixed names: block.sv, tb_block.sv (tests) and fv_block.sv (rules to prove). */
@@ -92,6 +102,23 @@ export interface CircuitDesign {
 
 export type Design = LogicDesign | CircuitDesign;
 
+/** The path that limits the clock. */
+export interface SlowPath { from: string; to: string; ns: number; logic_ns: number; wire_ns: number; steps: number }
+
+/** The blocks inside the finished design and the wires between them, as Yosys reads them, and what they held in a simulation that passed. */
+export interface Structure {
+  top: string;
+  /** outputs: [port, bits, signed]. */
+  parts: { id: string; block: string; outputs: [string, number, boolean][] }[];
+  ports: [string, string, number][];
+  /** From and to: a part, "" for the logic of the top block itself, "in" and "out" for its pins. */
+  wires: { from: string; to: string; bits: number; ports: [string, string, number][] }[];
+  run?: { tick: number; cycles: { t: number; values: Record<string, Record<string, string>> }[] } | null;
+}
+
+export interface Waves { from: number; to: number; tick: number; signals: { name: string; bits: number; at: [number, string][] }[] }
+export interface Curves { title: string; log: boolean; xunit: string; unit: string; x: number[]; series: { name: string; y: number[] }[] }
+
 /** result.json of eda_runner.py. */
 export interface EdaResult {
   tools: Record<string, string>;
@@ -114,11 +141,16 @@ export interface EdaResult {
     idle?: boolean; reached?: boolean; unreached?: string[];
   };
   faults?: { tried: number; noticed: number; by_proof: number; missed: string[] };
-  chip?: { ok: boolean; device?: string; mhz?: number | null; used?: Record<string, [number, number]>; stopped?: boolean; log?: string };
+  chip?: { ok: boolean; device?: string; mhz?: number | null; used?: Record<string, [number, number]>; stopped?: boolean; log?: string; path?: SlowPath };
+  structure?: Structure | null;
+  waves?: Waves | null;
+  curves?: Curves[];
   blocks?: Record<string, { passed: boolean; checks: number; log: string; proof?: string }>;
   // circuit
   stress?: { ref: string; what: 'volts' | 'amps' | 'watts' | 'gate_volts'; value: number; limit: number; percent: number }[];
   temperatures?: { celsius: number; values: Record<string, number | null>; failed: string[] }[];
+  /** What the tests and rules of this version say about earlier, wrong versions. */
+  earlier?: Replay[];
   builds?: { tried: number; good: number; failed: Record<string, number>; low: Record<string, number>; high: Record<string, number> };
 }
 
@@ -160,7 +192,7 @@ export const PLAN_TOOL: ToolDefinition = {
       title: text('Short name of the design', 90),
       summary: text('What it does and how it is built, in 2 to 6 plain sentences', 2000),
       requirements: {
-        type: 'array', minItems: 1, maxItems: 20,
+        type: 'array', minItems: 1, maxItems: 40,
         items: { type: 'object', additionalProperties: false, required: ['text', 'source'], properties: { text: text('One thing the finished design must do, with its figures, that a test can decide', 300), source: SOURCE } },
       },
       blocks: {
@@ -177,6 +209,10 @@ export const PLAN_TOOL: ToolDefinition = {
         },
       },
       clock_mhz: { type: 'number', minimum: 0.001, maximum: 1000, description: 'The clock it has to run at on an FPGA' },
+      deliverables: {
+        type: 'array', maxItems: 40, description: 'Everything the user asked to receive besides the design working: files, analyses, drawings, films, layouts, measurements. Leave out nothing they named, also what no tool here can do',
+        items: { type: 'object', additionalProperties: false, required: ['text', 'kind'], properties: { text: text('In the words of the user, short', 160), kind: { type: 'string', enum: [...DELIVERABLES], description: 'What it is; other when nothing fits' } } },
+      },
       assumptions: ASSUMPTIONS,
     },
   },
@@ -199,8 +235,25 @@ export const BLOCK_TOOL: ToolDefinition = {
         },
       },
       notes: text('How the block works, in 1 to 3 plain sentences', 1000),
+      correction: text('Only when you correct an earlier version: the cause of the mistake and what you changed, in 1 to 3 plain sentences', 800),
       corrected_blocks: {
         type: 'array', maxItems: 3, description: 'Only when an earlier block has a fault: its complete corrected module',
+        items: { type: 'object', additionalProperties: false, required: ['name', 'code'], properties: { name: text('The block', 40), code: { type: 'string', maxLength: MAX_CODE } } },
+      },
+    },
+  },
+};
+
+export const FASTER_TOOL: ToolDefinition = {
+  name: 'submit_optimised_version',
+  description: 'Submit an optimised version of the finished design. Its tests and rules stay as they are and ARO runs them on it.',
+  parameters: {
+    type: 'object', additionalProperties: false, required: ['code', 'change'],
+    properties: {
+      code: { type: 'string', maxLength: MAX_CODE, description: 'The complete module of the whole design, with the same header' },
+      change: text('What was changed and why it helps, in 1 to 4 plain sentences', 1200),
+      corrected_blocks: {
+        type: 'array', maxItems: 6, description: 'Inner blocks that change: their complete modules',
         items: { type: 'object', additionalProperties: false, required: ['name', 'code'], properties: { name: text('The block', 40), code: { type: 'string', maxLength: MAX_CODE } } },
       },
     },
@@ -218,6 +271,7 @@ export const CIRCUIT_TOOL: ToolDefinition = {
       title: text('Short name of the circuit', 90),
       summary: text('How it works and how the values were chosen, with the formulas, in 2 to 8 plain sentences', 3000),
       netlist: { type: 'string', maxLength: 30_000, description: 'Parts, sources, .model and .subckt lines only' },
+      correction: text('Only when you correct an earlier version: the cause of the mistake and what you changed, in 1 to 3 plain sentences', 800),
       analyses: {
         type: 'array', minItems: 1, maxItems: 5,
         items: {
@@ -342,6 +396,7 @@ export function readPlan(a: Record<string, any>, brief: string): { plan: LogicPl
       mhz_source: /\b[kMG]?Hz\b/i.test(brief) && said.some((f) => f === mhz || Math.abs(f - mhz * 1e6) < 1) ? 'user' : 'aro',
       requirements: (a.requirements as any[]).map((q, i) => ({ id: `R${i + 1}`, text: String(q.text).trim(), source: q.source === 'user' && asked(String(q.text)) ? 'user' : 'aro' })),
       assumptions: strings(a.assumptions, 10),
+      ...(a.deliverables?.length ? { deliverables: (a.deliverables as Deliverable[]).map((x) => ({ text: String(x.text).trim(), kind: x.kind })).filter((x) => x.text) } : {}),
     },
   };
 }
@@ -527,7 +582,7 @@ export function sources(d: LogicDesign, done: DoneBlock[]): Record<string, strin
 }
 
 /** The sandbox job for one design. For a block of a larger design, `done` holds the blocks before it. */
-export function edaFiles(d: Design, plan?: LogicPlan, done: DoneBlock[] = []): { files: Record<string, string>; command: string } {
+export function edaFiles(d: Design, plan?: LogicPlan, done: DoneBlock[] = [], was: { list: Record<string, unknown>[]; files: Record<string, string> } = { list: [], files: {} }): { files: Record<string, string>; command: string } {
   const files: Record<string, string> = {};
   let spec: Record<string, unknown>;
   if (d.kind === 'circuit') {
@@ -548,7 +603,7 @@ export function edaFiles(d: Design, plan?: LogicPlan, done: DoneBlock[] = []): {
       mhz: plan!.mhz, implement: whole, blocks: again.map((b) => ({ ...names(b.design.block), files: Object.keys(code) })), record: Object.keys(code),
     };
   }
-  return { files: { ...files, 'design.json': JSON.stringify(spec), 'aro_eda_runner.py': EDA_RUNNER }, command: `ARO_EDA_SECONDS=${EDA_SECONDS - 30} python3 aro_eda_runner.py` };
+  return { files: { ...files, ...was.files, 'design.json': JSON.stringify(was.list.length ? { ...spec, earlier: was.list } : spec), 'aro_eda_runner.py': EDA_RUNNER }, command: `ARO_EDA_SECONDS=${EDA_SECONDS - 30} python3 aro_eda_runner.py` };
 }
 
 /** The tools this server is missing (an older sandbox image). */

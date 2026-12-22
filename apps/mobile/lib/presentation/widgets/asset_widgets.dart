@@ -10,6 +10,7 @@ import '../../core/providers/library_providers.dart';
 import '../../core/theme/app_theme.dart';
 import '../../domain/entities/aro_asset.dart';
 import 'aro_ui.dart';
+import 'chat_result.dart' show electronicsSummary;
 import 'plan_card.dart';
 import 'read_aloud.dart';
 import 'report_text.dart';
@@ -361,8 +362,10 @@ class _AssetSheetState extends ConsumerState<_AssetSheet> {
                     ),
                   if (full?.text != null && (a.kind == AssetKind.document || a.kind == AssetKind.text)) ...[
                     ReadAloudButton(text: full?.text ?? '', compact: false),
-                    OutlinedButton.icon(onPressed: _busy ? null : () => _export(full!, 'pdf'), icon: const Icon(Icons.picture_as_pdf_rounded, size: 18), label: const Text('PDF')),
-                    OutlinedButton.icon(onPressed: _busy ? null : () => _export(full!, 'docx'), icon: const Icon(Icons.description_rounded, size: 18), label: const Text('Word')),
+                    if (electronicsSummary(full!) != null)
+                      OutlinedButton.icon(onPressed: _busy ? null : () => _export(full, 'zip'), icon: const Icon(Icons.folder_zip_rounded, size: 18), label: const Text('Design files')),
+                    OutlinedButton.icon(onPressed: _busy ? null : () => _export(full, 'pdf'), icon: const Icon(Icons.picture_as_pdf_rounded, size: 18), label: const Text('PDF')),
+                    OutlinedButton.icon(onPressed: _busy ? null : () => _export(full, 'docx'), icon: const Icon(Icons.description_rounded, size: 18), label: const Text('Word')),
                   ],
                   if (a.hasFile && a.kind == AssetKind.video && a.source != 'job')
                     FilledButton.tonalIcon(

@@ -6,11 +6,13 @@
 // returns a short-lived signed download URL.
 
 import { serve } from 'https://deno.land/std@0.224.0/http/server.ts';
+import { strToU8, zipSync } from 'npm:fflate@0.8.2';
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.45.0';
 import { BlobWriter, BlobReader, ZipWriter } from 'https://esm.sh/@zip.js/zip.js@2.7.44';
 import { verifyFirebaseToken } from '../_shared/firebase-auth.ts';
 import { markdownFile, type Picture } from '../_shared/markdown_report.ts';
 import { inspectPicture } from '../_shared/vision/image_info.ts';
+import { designPackage } from '../_shared/electronics/package.ts';
 
 const CORS_HEADERS = {
   'Access-Control-Allow-Origin': '*',
@@ -59,7 +61,13 @@ async function buildReport(uid: string, artifactId: string, title: string, conte
   return file.bytes;
 }
 
-async function buildZip(title: string, content: string): Promise<Uint8Array> {
+async function buildZip(uid: string, artifactId: string, title: string, content: string): Promise<Uint8Array> {
+  // A tested circuit or chip design comes as an engineering package: code, tests, rules, and the commands that test it again.
+  const files = designPackage(content);
+  if (files) {
+    const sheet = await sheetOf(uid, artifactId).catch(() => undefined);
+    return zipSync({ ...Object.fromEntries(Object.entries(files).map(([name, text]) => [name, strToU8(text)])), ...(sheet ? { 'result-sheet.png': sheet.bytes } : {}) });
+  }
   const zipWriter = new ZipWriter(new BlobWriter('application/zip'));
   await zipWriter.add(`${title}.md`, new BlobReader(new Blob([content])));
   const zipBlob = await zipWriter.close();
@@ -131,7 +139,7 @@ serve(async (req: Request) => {
         fileBytes = await buildReport(user.uid, String(artifactId), String(title), String(content), 'docx');
         break;
       case 'zip':
-        fileBytes = await buildZip(title, content);
+        fileBytes = await buildZip(user.uid, String(artifactId), String(title), String(content));
         break;
       default:
         return new Response(JSON.stringify({ error: `Unsupported format: ${format}` }), {

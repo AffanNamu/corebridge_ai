@@ -3,28 +3,14 @@
 import { alert } from '@/lib/pidgin';
 import { Download, FileSpreadsheet, Maximize2, PlayCircle, Presentation } from 'lucide-react';
 import { useEffect, useState } from 'react';
-import { type Asset, callFn, functionsUrl } from '@/lib/api';
-import { firebase } from '@/lib/firebase';
+import { type Asset, callFn } from '@/lib/api';
+import { exportText } from '@/lib/export';
 import { electronicsSummary, hasThumbnail, isSlides, isSpreadsheet, officeSummary } from '@/lib/office';
 import { KindGlyph } from './Icons';
 
 /** Where a finished result is kept, by kind: the Studio it belongs to, or the Library. */
 export function resultHome(kind: string): string {
   return ({ image: 'Image Studio', video: 'Video Studio', audio: 'Music Studio', model3d: '3D Studio', code: 'Code Studio' } as Record<string, string>)[kind] ?? 'Library';
-}
-
-/** Text results have no file: they download as a Word document (export-artifact). */
-async function exportDocx(a: Asset): Promise<string> {
-  const full = a.text == null ? (await callFn<{ asset: Asset }>('aro-assets', 'asset_get', { id: a.id })).asset : a;
-  const token = await firebase().auth.currentUser?.getIdToken();
-  const res = await fetch(`${functionsUrl()}/export-artifact`, {
-    method: 'POST',
-    headers: { Authorization: `Bearer ${token}`, 'content-type': 'application/json' },
-    body: JSON.stringify({ artifactId: full.id, title: full.title, content: full.text ?? full.preview ?? '', format: 'docx' }),
-  });
-  const body = await res.json().catch(() => ({}));
-  if (!res.ok || typeof body.url !== 'string') throw new Error(body.error ?? `Export failed (${res.status})`);
-  return body.url;
 }
 
 /** A finished result inside the chat: a preview (picture, video poster, 3D render or the first lines of text), Download
@@ -63,7 +49,7 @@ export function ChatResult({ assetId, onOpen, loaded }: { assetId: string; onOpe
   const download = async () => {
     setBusy(true);
     try {
-      const url = asset.has_file ? (await callFn<{ url: string }>('aro-assets', 'asset_url', { id: asset.id })).url : await exportDocx(asset);
+      const url = asset.has_file ? (await callFn<{ url: string }>('aro-assets', 'asset_url', { id: asset.id })).url : await exportText(asset, electronicsSummary(asset) ? 'zip' : 'docx');
       window.open(url, '_blank', 'noopener');
     } catch (e) {
       alert(`Couldn't download: ${e instanceof Error ? e.message : String(e)}`);

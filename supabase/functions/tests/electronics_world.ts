@@ -30,9 +30,39 @@ export const CHIP_BRIEF = 'Design a 4 × 4 matrix multiplier for signed int8 num
 export const CHIP_TURNS: Turn[] = [
   ['submit_architecture', PLAN],
   ['submit_block', block('mac_pe', swap("acc + ACC_W'(product)", "acc + ACC_W'($unsigned(product))"))],
-  ['submit_block', block('mac_pe')],
+  ['submit_block', { ...block('mac_pe'), correction: 'The product was widened without its sign, so a negative product was added as a large positive number. It is now widened as a signed number.' }],
   ['submit_block', block('systolic', swap('2*N - 1)) state <= FINISH', '2*N - 3)) state <= FINISH'))],
-  ['submit_block', block('systolic')],
+  ['submit_block', { ...block('systolic'), correction: 'The state machine waited two clock cycles too few before it said that the result is ready. It now waits until the last product is added.' }],
+];
+
+/** A specification of many pages, as an engineer pastes it: 1,000 random cases, an optimised version, and things no tool here can do. */
+export const SPEC_BRIEF = read('specification.md');
+const SPEC_PLAN = {
+  ...PLAN,
+  requirements: [...PLAN.requirements, { text: 'The result agrees with an independent reference model for 1,000 random matrix pairs', source: 'user' }],
+  deliverables: [
+    ['The SystemVerilog sources', 'code'], ['Self-checking test benches', 'test_bench'], ['Waveforms of one multiplication', 'waveforms'], ['Formal proofs of the control', 'proof'], ['Timing with the critical path', 'critical_path'],
+    ['FPGA resources', 'resources'], ['An optimised version next to the first one', 'optimised_version'], ['A power estimate', 'power'], ['A package with the commands to repeat every step', 'source_package'], ['A layout for a chip factory', 'chip_layout'],
+  ].map(([text, kind]) => ({ text, kind })),
+};
+const thousand = (s: string) => swap("$sformatf(\"R1 R3 random matrices %0d%s\", t, (t % 2) ? \" with pauses\" : \"\")", '"R1 R3 random matrices"')(s)
+  .replace('    $display("ARO_END");', `    wrong = 0;
+    for (int t = 0; t < 1000; t++) begin
+      foreach (a[i, j]) begin a[i][j] = $signed(8'($random(seed))); b[i][j] = $signed(8'($random(seed))); end
+      multiply("", t % 2);
+      if (bad != 0) wrong++;
+    end
+    if (wrong == 0) $display("ARO_CHECK PASS R6 1000 random matrix pairs"); else $display("ARO_CHECK FAIL R6 1000 random matrix pairs (%0d wrong) at %0t", wrong, $time);
+    $display("ARO_END");`)
+  .replace('waited, seed;', 'waited, seed, wrong;').replace('    if (bad == 0) $display', '    if (name == "") begin end else if (bad == 0) $display');
+const whole = block('systolic');
+/** The finished design, then a version that is no better, then one that is faster. */
+export const SPEC_TURNS: Turn[] = [
+  ['submit_architecture', SPEC_PLAN],
+  ['submit_block', block('mac_pe')],
+  ['submit_block', { ...whole, test_bench: thousand(whole.test_bench) }],
+  ['submit_optimised_version', { code: whole.code, change: 'Nothing yet.' }],
+  ['submit_optimised_version', { code: read('systolic_fast.sv'), change: 'The product of each processing element is now kept in a register, so the multiplication and the addition no longer share one clock cycle.' }],
 ];
 
 export const FILTER_BRIEF = 'Design and simulate a 1 kHz low-pass filter for a 5 V signal.';
@@ -54,7 +84,7 @@ const filter = (farads: string) => ({
   assumptions: ['The stage after it takes almost no current.'],
 });
 /** The wrong capacitor first. */
-export const FILTER_TURNS: Turn[] = [['submit_circuit', filter('220n')], ['submit_circuit', filter('160n')]];
+export const FILTER_TURNS: Turn[] = [['submit_circuit', filter('220n')], ['submit_circuit', { ...filter('160n'), correction: 'The capacitor was too large, so the cut-off frequency was too low.' }]];
 
 export const ARO: Endpoint = { provider: 'aro', kind: 'openai', baseUrl: 'https://aro.example/v1', apiKey: 'k', model: 'aro-1.5', servedBy: 'aro' };
 

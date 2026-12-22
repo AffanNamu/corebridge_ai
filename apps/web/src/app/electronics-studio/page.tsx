@@ -9,7 +9,7 @@ import { PlanCard } from '@/components/PlanCard';
 import { Shell } from '@/components/Shell';
 import { type Asset, callFn, type Plan } from '@/lib/api';
 import { RequireAuth } from '@/lib/auth';
-import { DESIGN_KINDS, type DesignKind, type Seen } from '@/lib/electronics';
+import { DESIGN_KINDS, type DesignKind, MAX_BRIEF, type Seen } from '@/lib/electronics';
 import { electronicsSummary, hasThumbnail } from '@/lib/office';
 import { alert } from '@/lib/pidgin';
 import { takeStudioPrefill } from '@/lib/studio_hint';
@@ -69,9 +69,9 @@ export default function ElectronicsStudioPage() {
                   <button key={k} type="button" role="radio" aria-checked={kind === k} className={kind === k ? 'chip-on' : 'chip'} onClick={() => setKind(k)}>{DESIGN_KINDS[k].label}</button>
                 ))}
               </div>
-              <textarea className="input mt-3 min-h-[130px]" maxLength={4000} aria-label="Brief" placeholder={of.hint} value={brief} onChange={(e) => setBrief(e.target.value)} />
+              <textarea className="input mt-3 min-h-[130px]" maxLength={MAX_BRIEF} aria-label="Brief" placeholder={of.hint} value={brief} onChange={(e) => setBrief(e.target.value)} />
               <CircuitPictures
-                words={brief} seen={seen} onSeen={setSeen} onBusy={setReading} onWords={(t) => setBrief((b) => [b.trim(), t].filter(Boolean).join('\n').slice(0, 4000))}
+                words={brief} seen={seen} onSeen={setSeen} onBusy={setReading} onWords={(t) => setBrief((b) => [b.trim(), t].filter(Boolean).join('\n').slice(0, MAX_BRIEF))}
                 onRead={(r) => { if (r.design) setKind(r.design); if (r.brief) setBrief((b) => b.trim() || r.brief); }}
               />
               <div className="mt-3 flex flex-wrap items-center gap-2 text-sm">

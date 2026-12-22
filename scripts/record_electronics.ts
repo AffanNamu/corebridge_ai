@@ -3,7 +3,7 @@
 //   python3 infra/sandbox/image/fetch_eda.py /opt/aro-eda      (once; ngspice, g++ and Pillow are needed too)
 //   deno run -A scripts/build_eda_runner.ts && ARO_EDA_BIN=/opt/aro-eda/bin deno run -A scripts/record_electronics.ts [folder for the reports]
 import { electronicsDesign } from '../supabase/functions/aro-jobs/electronics_engine.ts';
-import { CHIP_BRIEF, CHIP_TURNS, FILTER_BRIEF, FILTER_TURNS, type Kept, runEngine, type Turn, world } from '../supabase/functions/tests/electronics_world.ts';
+import { CHIP_BRIEF, CHIP_TURNS, FILTER_BRIEF, FILTER_TURNS, type Kept, runEngine, SPEC_BRIEF, SPEC_TURNS, type Turn, world } from '../supabase/functions/tests/electronics_world.ts';
 
 const python = Deno.env.get('ARO_PYTHON') ?? 'python3';
 
@@ -30,4 +30,6 @@ async function record(name: string, kind: string, brief: string, turns: Turn[]):
 }
 
 const [chip, filter] = await Promise.all([record('chip', 'logic', CHIP_BRIEF, CHIP_TURNS), record('filter', 'circuit', FILTER_BRIEF, FILTER_TURNS)]);
-await Deno.writeTextFile(new URL('../supabase/functions/tests/fixtures/electronics.json', import.meta.url), JSON.stringify({ chip, filter }, null, 1) + '\n');
+// After the others: the time each design takes on the FPGA tools is part of the result.
+const spec = await record('spec', 'logic', SPEC_BRIEF, SPEC_TURNS);
+await Deno.writeTextFile(new URL('../supabase/functions/tests/fixtures/electronics.json', import.meta.url), JSON.stringify({ chip, filter, spec }, null, 1) + '\n');

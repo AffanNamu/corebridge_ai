@@ -32,7 +32,7 @@ export interface OrchestratorReply {
   reply: string;
 }
 
-import { type DesignKind, designRequest } from './electronics/ask.ts';
+import { type DesignKind, designRequest, SPECIFICATION } from './electronics/ask.ts';
 import { LANGUAGE_NAMES, pickVoice, SUPPORTED_LANGUAGES_TEXT, VOICES, voiceHints, wantsVoiceover } from './voice.ts';
 import { APPLICATION_SKILLS, ASKS_FOR_PROFILE, detectSkill } from './profile/skills.ts';
 import { releaseKit } from './kits.ts';
@@ -685,7 +685,11 @@ export function proposePlan(
     const made = proposeOffice(request, documents) ?? proposeElectronics(request, documents);
     if (made) return made;
   }
-  if (t.length < 12 || t.length > 4_000) return null;
+  // A whole specification of a chip or a circuit is longer than any other request, and its last pages may well ask for slides or
+  // an animation: its beginning decides.
+  const specified = t.length > SPECIFICATION && !documents.length ? proposeElectronics(t) : null;
+  if (specified || t.length > 4_000) return specified;
+  if (t.length < 12) return null;
   // "Should I build…?" is a question, but one worth a researched answer.
   if (IDEA.test(t)) {
     return {
@@ -713,7 +717,7 @@ export function proposePlan(
   }
   const office = documents.length ? null : proposeOffice(t);
   if (office) return office;
-  const electronics = documents.length || VIDEO.test(t) ? null : proposeElectronics(t);
+  const electronics = documents.length || VIDEO.test(t.slice(0, 900)) ? null : proposeElectronics(t);
   if (electronics) return electronics;
   // Which video pipeline: a vehicle or the user's own 3D model is filmed (fastest and most real), other 3D scenes are
   // built in Blender, and everything else (stories, explainers, words and numbers) is motion design.
