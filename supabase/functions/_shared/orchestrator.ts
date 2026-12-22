@@ -33,6 +33,8 @@ export interface OrchestratorReply {
 }
 
 import { type DesignKind, designRequest, SPECIFICATION } from './electronics/ask.ts';
+import { filmRequest } from './explain/ask.ts';
+import { lessonFor } from './explain/library.ts';
 import { LANGUAGE_NAMES, pickVoice, SUPPORTED_LANGUAGES_TEXT, VOICES, voiceHints, wantsVoiceover } from './voice.ts';
 import { APPLICATION_SKILLS, ASKS_FOR_PROFILE, detectSkill } from './profile/skills.ts';
 import { releaseKit } from './kits.ts';
@@ -528,6 +530,26 @@ export function proposeElectronics(text: string, documents: AttachedDocument[] =
     };
 }
 
+// ------------------------------------------------------------------ explanation films
+
+/** "Show me how an 8-bit processor works": aro-jobs/explain_engine.ts (docs/DESIGN_VISUALIZATION.md). */
+export function proposeFilm(text: string, documents: AttachedDocument[] = []): PlanProposal | null {
+  const t = text.trim();
+  if (!filmRequest(t)) return null;
+  const { material, cut } = jobMaterial(documents), ready = !material.length && lessonFor(t);
+  return {
+    title: `How it works: ${topic(t)}`,
+    summary: 'ARO divides the subject into a few steps and draws them: the parts, how they are connected, and what moves through them.',
+    notes: [
+      'A concept drawing: it shows the idea, not a real product, and nothing in it was measured.',
+      ...(cut.length ? [`Only the first part of ${cut.map((n) => `"${n}"`).join(', ')} is used: the files are long.`] : []),
+    ],
+    jobs: [{ engine: 'explain.film', title: 'Draw it step by step', input: { brief: t, ...(material.length ? { material } : {}) } }],
+    intro: ready ? 'I have this one ready. Here it is, step by step:' : "I'm drawing it now, step by step. It takes about a minute.",
+    autoStart: true,
+  };
+}
+
 // ------------------------------------------------------------------ browser tasks
 
 const URL_IN = /\bhttps?:\/\/[^\s<>"'`)\]]+/i;
@@ -675,7 +697,7 @@ export function proposeOpportunities(text: string): PlanProposal | null {
 
 export function proposePlan(
   text: string,
-  opts: { animation3d?: boolean; voice?: boolean; showcase?: boolean; models?: LibraryModel[]; songs?: LibraryModel[] } = {},
+  opts: { /** Explanation films are switched on (aro_engines). */ films?: boolean; animation3d?: boolean; voice?: boolean; showcase?: boolean; models?: LibraryModel[]; songs?: LibraryModel[] } = {},
 ): PlanProposal | null {
   const t = text.trim();
   // Files attached to the message are material, not the request: an Office file is chosen from the user's own words
@@ -704,6 +726,9 @@ export function proposePlan(
   // "Find me grants for…" (no link): a shortlist first; applying to one is a browser task the user starts.
   const opportunities = proposeOpportunities(t);
   if (opportunities) return opportunities;
+  // "Show me how a processor works" wants to see it; "how does it work?" is answered in the chat.
+  const shown = opts.films ? proposeFilm(t, documents) : null;
+  if (shown) return shown;
   if (HOW_TO.test(t)) return null;
 
   if (VIDEO.test(t) && SCRIPT_ONLY.test(t) && !/\b(and|then)\s+(make|render|generate|animate)\b/i.test(t)) {

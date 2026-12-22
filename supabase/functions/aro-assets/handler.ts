@@ -13,6 +13,7 @@
 //   asset_import    { assets: [asset_save bodies with source_ref] }   → { saved, failed }  (mirroring, ≤ 100)
 //   upload_url      { filename, mime, bytes }          → { bucket, path, upload_url }  (PUT the file there, then asset_save)
 //   asset_url       { id, version? }                   → { url, mime, expires_in }
+//   film_page       { id, theme?, play? }                → { html, title, steps }  (a step-by-step explanation; a page for a closed frame)
 //   poster_urls     { ids }                            → { posters: { id: url }, expires_in }  (video thumbnails, ≤ 50)
 //   asset_update    { id, title?, project_id? }        → { asset }
 //   asset_delete    { id } | { source, source_ref }    → { deleted }
@@ -31,6 +32,9 @@ import { type StorageApi, storageFromEnv } from '../_shared/storage.ts';
 import { gate, gateMessage } from '../_shared/cost.ts';
 import { isAdmin } from '../_shared/entitlements.ts';
 import { hasFreeAccess } from '../_shared/free_access.ts';
+import { filmPage } from '../_shared/explain/page.ts';
+import { compile } from '../_shared/explain/scene.ts';
+import { storedFilm } from '../_shared/explain/write.ts';
 import { convertModel, MODEL_FORMATS, parseFormats, signFiles } from '../_shared/model_files.ts';
 import { cloudBlenderEnabled } from '../aro-studio/cloud_blender.ts';
 
@@ -213,6 +217,18 @@ export async function handleRequest(req: Request, deps: AssetsDeps): Promise<Res
         if (!file) return errorResponse('That asset has no file.', 404);
         const url = await storage().signedDownloadUrl(file.bucket, file.path, 3600);
         return jsonResponse({ url, mime: file.mime, expires_in: 3600 });
+      }
+      case 'film_page': {
+        const asset: any = await db.rpc('aro_asset_get', { p_user: uid, p_id: id() });
+        if (!asset) return errorResponse('Asset not found.', 404);
+        let film = storedFilm(asset.meta);
+        if (!film) return errorResponse('There is no explanation to play here.', 404);
+        // Only what an ARO job made can say that tools measured it.
+        if (asset.source !== 'job') film = { ...film, scenes: film.scenes.map((s) => ({ ...s, basis: 'concept' as const })) };
+        return jsonResponse({
+          html: filmPage(compile(film, { theme: body.theme === 'light' ? 'light' : 'dark' }), body.play === true), title: film.title,
+          steps: film.scenes.map((s) => ({ title: s.title, say: s.say, basis: s.basis ?? 'concept' })),
+        });
       }
       case 'poster_urls': {
         // Poster frames of video assets, for thumbnails: { posters: { [asset id]: signed url } } (up to 50 per call).

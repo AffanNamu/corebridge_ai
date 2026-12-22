@@ -217,13 +217,15 @@ function route(parts: FilmPart[], links: LinkSpec[]): Map<string, [number, numbe
 
 export const LENGTH = { least: 12, most: 18, scene: [2.5, 6] as const };
 
+/** Seconds one scene needs by itself. */
+export function needs(s: SceneSpec): number {
+  const steps = Math.max(0, ...(s.flows ?? []).map((x) => x.step), ...(s.set ?? []).map((x) => x.step)), chart = s.wave || s.plot ? 1.2 : 0;
+  return Math.min(LENGTH.scene[1], Math.max(LENGTH.scene[0], 1.2 + Math.max(s.say.split(/\s+/).length * 0.17, steps * 0.75) + chart));
+}
+
 /** Seconds of each scene: long enough to read its sentence and to follow what moves, and about fifteen seconds in all. */
 export function timing(scenes: SceneSpec[]): number[] {
-  const own = scenes.map((s) => {
-    if (s.seconds) return s.seconds;
-    const steps = Math.max(0, ...(s.flows ?? []).map((x) => x.step), ...(s.set ?? []).map((x) => x.step)), chart = s.wave || s.plot ? 1.2 : 0;
-    return Math.min(LENGTH.scene[1], Math.max(LENGTH.scene[0], 1.2 + Math.max(s.say.split(/\s+/).length * 0.17, steps * 0.75) + chart));
-  });
+  const own = scenes.map((s) => s.seconds ?? needs(s));
   const sum = own.reduce((a, b) => a + b, 0), k = scenes.some((s) => s.seconds) ? 1 : sum < LENGTH.least ? LENGTH.least / sum : sum > LENGTH.most ? LENGTH.most / sum : 1;
   return own.map((x) => Math.round(Math.max(2, x * k) * 10) / 10);
 }

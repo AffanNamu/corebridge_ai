@@ -5,7 +5,7 @@ import { assert, assertEquals, assertStringIncludes } from 'jsr:@std/assert@1';
 import { corrected, failed } from '../_shared/electronics/corrections.ts';
 import { type EdaResult, type LogicDesign, readBlock, readPlan } from '../_shared/electronics/design.ts';
 import { filmOfDesign } from '../_shared/explain/from_design.ts';
-import { LESSONS } from '../_shared/explain/library.ts';
+import { lessonFor, LESSONS } from '../_shared/explain/library.ts';
 import { filmPage, filmVideo } from '../_shared/explain/page.ts';
 import { PLAYER } from '../_shared/explain/player_text.ts';
 import { compile, type Film, type FilmSpec, LENGTH, problems, sceneMarks } from '../_shared/explain/scene.ts';
@@ -42,9 +42,24 @@ Deno.test('every checked lesson can be drawn, in about fifteen seconds, and clai
     assertEquals([f.links.length, new Set(f.scenes.map((s) => s.basis))], [l.film.links.length, new Set(['concept'])], l.id);
     assert(seconds >= LENGTH.least - 0.5 && seconds <= LENGTH.most + 0.5, `${l.id}: ${seconds} s`);
   }
+  const said = (id: string, ...words: string[]) => { const all = JSON.stringify(LESSONS.find((l) => l.id === id)!.film.scenes); for (const w of words) assertStringIncludes(all, w, id); };
+  said('gates', `binary ${(1 + 1).toString(2)}`);
+  said('alu', `12 - 5 = ${12 - 5}`, `AND = ${12 & 5}`, `5 << 1 = ${5 << 1}`);
+  const at = parseInt('2C', 16);
+  said('memory', `row ${at >> 4}`, `byte ${at & 15}`, `byte ${at}`, `number ${at} of all ${2 ** 8}`);
+  said('supply', `0 to ${(9 * Math.SQRT2 - 2 * 0.7).toFixed(1)} V`);
+  said('buck', `${Math.round(5 / 12 * 100)}% on`);
+  const step = Math.floor(25 * 0.01 / 3.3 * 1024), degrees = (step * 3.3 / 1024 / 0.01).toFixed(1);
+  said('sensor', `step ${step}`, `"${degrees}"`, `about ${(3.3 / 1024 / 0.01).toFixed(1)} degrees`);
   // The sum in the processor film.
   const all = JSON.stringify(cpu.scenes);
   assert(23 + 42 === 65 && all.includes('"23 + 42"') && all.includes('R1 = 65') && all.includes('Z=0 C=0'));
+});
+
+Deno.test('a question gets the checked lesson only when that lesson answers it', () => {
+  const id = (t: string) => lessonFor(t)?.id ?? null;
+  assertEquals(['Show me how an 8-bit processor works.', 'animate how a CMOS inverter works', 'show how an ALU works step by step', 'how does a buck converter work?', 'show me how RAM works', 'how an ADC reads a temperature sensor'].map(id), ['cpu8', 'inverter', 'alu', 'buck', 'memory', 'sensor']);
+  for (const t of ['show me how a pipelined processor works', 'how a 64-bit processor works', 'show how a CMOS camera sensor works', 'how a food processor works', 'how a PC power supply works', 'show how an ALU and RAM work together', 'how the human memory works']) assertEquals(id(t), null, t);
 });
 
 Deno.test('a layout without given places: sources left, nothing on top of anything, circles allowed', () => {

@@ -29,6 +29,7 @@ import { SPOKEN_INPUT_RULE } from '../_shared/spoken.ts';
 import { studioBlock, studioHint } from '../_shared/studio_hint.ts';
 import { aboutElectronics, designFromPicture, type DesignKind, electronicsBlock } from '../_shared/electronics/ask.ts';
 import { readBack } from '../_shared/electronics/picture.ts';
+import { filmRequest } from '../_shared/explain/ask.ts';
 import { aroThinkers } from '../_shared/aro_thinkers.ts';
 import type { VisualProject } from '../_shared/visual/records.ts';
 import { mayRecall, recallBlock, recallHint, recallVisual } from '../_shared/visual/recall.ts';
@@ -921,12 +922,16 @@ export async function handleRequest(req: Request, deps: RouterDeps): Promise<Res
     showcase && OWN_MODEL.test(said) ? libraryAssets(db!, user.uid, 'model3d') : Promise.resolve([]),
     showcase && (MUSIC_VIDEO.test(said) || OWN_SONG.test(said)) ? libraryAssets(db!, user.uid, 'audio') : Promise.resolve([]),
   ]);
+  // Only while they are switched on: otherwise the request goes on to ARO Video or the answer, as before.
+  const films = !!orchestrate && filmRequest(said) && await db!.rpc<{ id: string }[]>('aro_engine_list', {}).then((l) => !!l?.some((e) => e.id === 'explain.film'), () => false);
   const foundPlan = orchestrate
-    ? proposePlan(foreign ? [said, ...(lastUserText.match(/```document\n[\s\S]*?\n```/g) ?? [])].join('\n\n') : lastUserText, { animation3d: cloudBlenderEnabled(env), voice: voiceEnabled(env), showcase, models, songs })
+    ? proposePlan(foreign ? [said, ...(lastUserText.match(/```document\n[\s\S]*?\n```/g) ?? [])].join('\n\n') : lastUserText, { animation3d: cloudBlenderEnabled(env), voice: voiceEnabled(env), showcase, models, songs, films })
     : null;
+  /** This user's plan doesn't include what they asked to be made: told first, and then answered in words. */
+  let notIncluded = '';
   if (foundPlan) {
     const proposal = await planFor(foundPlan);
-    const created = await db!.rpc<{ plan?: { id: string }; error?: string }>('aro_job_plan_create', {
+    const created = await db!.rpc<{ plan?: { id: string }; error?: string; reason?: string; plan_id?: string }>('aro_job_plan_create', {
       p_user: user.uid,
       p_plan: {
         title: proposal.title, summary: proposal.summary, notes: proposal.notes, jobs: proposal.jobs,
@@ -953,6 +958,11 @@ export async function handleRequest(req: Request, deps: RouterDeps): Promise<Res
       });
       return new Response(planStream, { headers: SSE_HEADERS });
     }
+    if (created?.reason === 'plan' && created.error) {
+      notIncluded = created.error;
+      if (created.plan_id) await db!.rpc('aro_job_plan_cancel', { p_user: user.uid, p_plan: created.plan_id }).catch((e) => console.warn('ai-router: plan not cancelled', e));
+      finalMessages = withSystemBlock(finalMessages, 'The user asked for something to be made that their ARO plan does not include. ARO has already told them so. Answer the subject itself in words, fully, and do not say that anything was made.');
+    }
   }
 
   const stream = new ReadableStream<Uint8Array>({
@@ -965,6 +975,7 @@ export async function handleRequest(req: Request, deps: RouterDeps): Promise<Res
       let usage: Usage | undefined;
       const steps = new StepTracker((f) => controller.enqueue(f));
       try {
+        if (notIncluded) controller.enqueue(sseFrame({ delta: `${notIncluded}\n\n` }));
         // What ARO already did before the answer started: the user's documents, memories, help articles.
         if (kb.documents > 0 && (kb.searched || passages.length)) {
           const titles = [...new Set(passages.map((p) => p.title))];

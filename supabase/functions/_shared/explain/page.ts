@@ -26,8 +26,8 @@ button:focus-visible{outline:2px solid var(--on);outline-offset:2px}
 @media (max-height:420px){#say{min-height:0;font-size:14px}#basis{margin-top:4px}}`;
 
 /** A page of its own, without any request to the network. */
-export function filmPage(film: Film): string {
-  const { mode: _m, ...screen } = film;
+export function filmPage(film: Film, autoplay = true): string {
+  const { mode: _m, ...rest } = film, screen = { ...rest, autoplay };
   return `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="${RULES}"><title>${text(film.title)}</title><style>${STYLE}</style></head>` +
     `<body class="${film.theme}"><canvas id="stage" role="img" aria-label="${text(film.title).replace(/"/g, '&quot;')}"></canvas><div id="words"><div id="bar"></div><div id="row"><button id="play" type="button"></button><h1 id="title"></h1><span id="step"></span></div><p id="say" aria-live="polite"></p><span id="basis"></span></div>` +
     `<script type="application/json" id="aro-film">${safe(screen)}</script><script>${PLAYER}</script></body></html>`;

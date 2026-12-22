@@ -20,6 +20,8 @@ import { circuitReport, type Faster, gains, logicReport } from '../_shared/elect
 import type { JobContext, JobEngine, JobInput, StepResult } from './engines.ts';
 import { awayFromPicture, readSeen, type Seen, seenBlock, seenFigures } from '../_shared/electronics/picture.ts';
 import { ask, materialBlock, validateBrief } from './office_engine.ts';
+import { problems } from '../_shared/explain/scene.ts';
+import { filmOfDesign } from '../_shared/explain/from_design.ts';
 import { sourcesBlock } from './sources.ts';
 
 const BUCKET = 'aro-assets';
@@ -329,6 +331,17 @@ async function faster(job: JobInput, s: State, d: LogicDesign, r: EdaResult, v: 
   return await finish(job, next, brief);
 }
 
+/** The film of this design (docs/DESIGN_VISUALIZATION.md). A report without it is still a report. */
+function film(title: string, r: EdaResult, passed: boolean, met: string, corrections: Correction[]): Record<string, unknown> {
+  try {
+    const f = filmOfDesign(title, r, passed, met, corrections);
+    return f && !problems(f, true).length ? { film: f } : {};
+  } catch (err) {
+    console.warn('electronics.design: no film', err);
+    return {};
+  }
+}
+
 async function finish(job: JobInput, s: State, brief: string): Promise<StepResult> {
   // The present block never got as far as a test: the last one that passed is what there is to show.
   let done = s.done, best = s.best, stopped = '', stoppedAt: string | undefined;
@@ -372,6 +385,6 @@ async function finish(job: JobInput, s: State, brief: string): Promise<StepResul
   return {
     kind: 'done',
     output: { summary, excerpt: summary, checks },
-    asset: { kind: 'text', title, version: { text, mime: 'text/markdown', meta: { checks, ...(r.picture ? { poster_path: paths(job) } : {}) }, prompt: clip(brief, 2000) } },
+    asset: { kind: 'text', title, version: { text, mime: 'text/markdown', meta: { checks, ...film(title, r, passed, met, corrections), ...(r.picture ? { poster_path: paths(job) } : {}) }, prompt: clip(brief, 2000) } },
   };
 }
