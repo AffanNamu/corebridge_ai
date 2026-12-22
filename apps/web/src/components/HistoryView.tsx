@@ -1,5 +1,6 @@
 'use client';
 
+import { confirm, prompt } from '@/lib/pidgin';
 import Link from 'next/link';
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -155,7 +156,7 @@ export function HistoryView({ tab, onTab: setTab, chats, tasks, jobs, error, onN
   const match = useCallback((...texts: string[]) => !q.trim() || texts.some((t) => t.toLowerCase().includes(q.trim().toLowerCase())), [q]);
 
   const rename = (c: Chat) => {
-    const t = window.prompt('Rename chat', c.title)?.trim();
+    const t = prompt('Rename chat', c.title)?.trim();
     if (t && t !== c.title) save(c.id, { title: t.slice(0, 120) });
   };
   const chatCard = (c: Chat) => {
@@ -168,7 +169,7 @@ export function HistoryView({ tab, onTab: setTab, chats, tasks, jobs, error, onN
             { label: 'Rename', icon: Pencil, onClick: () => rename(c) },
             { label: c.archived ? 'Unarchive' : 'Archive', icon: Archive, onClick: () => save(c.id, { archived: !c.archived }) },
             { label: c.pinned ? 'Unpin' : 'Pin to top', icon: Pin, onClick: () => save(c.id, { pinned: !c.pinned }) },
-            { label: 'Delete', icon: Trash2, onClick: () => { if (window.confirm(`"${c.title}" will be permanently deleted.`)) onDelete(c); }, danger: true },
+            { label: 'Delete', icon: Trash2, onClick: () => { if (confirm(`"${c.title}" will be permanently deleted.`)) onDelete(c); }, danger: true },
           ]} />
         </>} />
     );

@@ -1,9 +1,9 @@
 import 'package:file_picker/file_picker.dart';
-import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 import 'package:url_launcher/url_launcher.dart';
+import '../../core/l10n/ui.dart';
 import '../../core/di/providers.dart';
 import '../../core/providers/scaffold_key_provider.dart';
 import '../../core/theme/app_theme.dart';
@@ -237,7 +237,7 @@ class _FilesScreenState extends ConsumerState<FilesScreen> {
                 child: IconButton(
                   style: IconButton.styleFrom(backgroundColor: Glass.fill, side: BorderSide(color: Glass.edge)),
                   icon: Icon(Icons.menu_rounded, color: AppColors.textPrimary),
-                  tooltip: 'Menu',
+                  tooltip: tr('Menu'),
                   onPressed: () => ref.read(scaffoldKeyProvider).currentState?.openDrawer(),
                 ),
               ),

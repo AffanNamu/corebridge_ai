@@ -1,9 +1,9 @@
 import 'dart:math' as math;
 
-import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../../core/l10n/ui.dart';
 import '../../core/di/providers.dart';
 import '../../core/theme/app_theme.dart';
 import '../../domain/entities/aro_job.dart';
@@ -262,7 +262,7 @@ class ImageShotView extends StatelessWidget {
               child: Image.network(
                 url,
                 fit: BoxFit.contain,
-                semanticLabel: 'Picture made by ARO Image',
+                semanticLabel: tr('Picture made by ARO Image'),
                 loadingBuilder: (_, child, progress) => progress == null ? child : const ImageMaking(),
                 errorBuilder: (_, __, ___) =>
                     AspectRatio(aspectRatio: 1, child: Center(child: Icon(Icons.broken_image_outlined, color: AppColors.textMuted, size: 40))),
@@ -277,7 +277,7 @@ class ImageShotView extends StatelessWidget {
               shape: const CircleBorder(),
               child: IconButton(
                 key: const ValueKey('image-download'),
-                tooltip: 'Download',
+                tooltip: tr('Download'),
                 onPressed: busy ? null : onDownload,
                 icon: busy
                     ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))

@@ -6,6 +6,7 @@ import '../../domain/entities/visual_project.dart';
 import '../utils/cancel_token.dart';
 import '../utils/photo_privacy.dart';
 import 'aro_post.dart';
+import '../l10n/speech_choice.dart';
 
 /// A photo on its way to ARO Vision.
 class VisualPicture {
@@ -65,7 +66,7 @@ class VisualClient {
   Future<VisualProject> get(String id) async => VisualProject.fromMap(Map<String, dynamic>.from((await call('get', {'id': id}))['visual'] as Map));
 
   /// ARO's answer in pieces; the last one is the whole project as it is now.
-  Stream<VisualEvent> ask(VisualAsk ask, {String? id, CancelToken? cancel}) => _events({'action': 'turn', ...ask.toMap(id)}, cancel);
+  Stream<VisualEvent> ask(VisualAsk ask, {String? id, CancelToken? cancel}) => _events({'action': 'turn', ...SpeechChoice.current.forServer, ...ask.toMap(id)}, cancel);
 
   /// ARO Live: just talk, or a turn in a project when there is real work to do. [watching]: nobody asked, the picture changed.
   ///
@@ -73,6 +74,7 @@ class VisualClient {
   /// gone on and ARO speaks first, in the phone's language [lang] when nothing was said yet.
   Stream<VisualEvent> live(VisualAsk ask, {String? id, List<({bool user, String text})> said = const [], bool watching = false, bool first = false, String lang = '', CancelToken? cancel}) => _events({
         'action': 'live',
+        ...SpeechChoice.current.forServer,
         ...ask.toMap(watching ? null : id),
         if (watching) ...{'watching': true, if (first) 'first': true, if (lang.isNotEmpty) 'lang': lang, if (id != null) 'about': id},
         if ((id == null || watching) && said.isNotEmpty) 'said': [for (final s in said) {'role': s.user ? 'user' : 'aro', 'text': s.text}],

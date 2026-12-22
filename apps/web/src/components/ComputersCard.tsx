@@ -1,5 +1,6 @@
 'use client';
 
+import { confirm } from '@/lib/pidgin';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { SiteRules } from './SiteRules';
 import { type Computer, listComputers, type Pairing, pairStart, removeComputer, serversOf } from '@/lib/bridge';
@@ -85,7 +86,7 @@ export function ComputersCard() {
   };
 
   const remove = async (c: Computer) => {
-    if (!window.confirm(`Remove ${c.name}? ARO stops using the tools on it.`)) return;
+    if (!confirm(`Remove ${c.name}? ARO stops using the tools on it.`)) return;
     await removeComputer(c.id).catch((e) => setError(message(e)));
     await load();
   };

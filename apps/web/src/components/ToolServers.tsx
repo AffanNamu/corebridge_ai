@@ -1,5 +1,6 @@
 'use client';
 
+import { confirm } from '@/lib/pidgin';
 import { AlertTriangle, ArrowLeft, CheckCircle2, Copy, ListChecks, LogIn, Plug, Plus, Trash2, Upload, X, XCircle } from 'lucide-react';
 import { MoreMenu } from './HistoryView';
 import { useCallback, useEffect, useRef, useState } from 'react';

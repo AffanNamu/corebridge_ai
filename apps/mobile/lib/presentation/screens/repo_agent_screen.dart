@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
 
-import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_markdown/flutter_markdown.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -10,6 +9,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import 'package:uuid/uuid.dart';
 
+import '../../core/l10n/ui.dart';
 import '../../core/di/providers.dart';
 import '../../core/network/agent_client.dart';
 import '../../core/providers/selected_model_provider.dart';
@@ -810,7 +810,7 @@ class _RepoAgentScreenState extends ConsumerState<RepoAgentScreen> {
                           },
                           color: s.status == 'error' ? AppColors.error : AppColors.accentText,
                         ),
-                        title: Text(s.title, maxLines: 1, overflow: TextOverflow.ellipsis),
+                        title: PlainText(s.title, maxLines: 1, overflow: TextOverflow.ellipsis),
                         subtitle: Text(
                           '${s.commitCount} commit${s.commitCount == 1 ? '' : 's'} · ${s.workBranch ?? s.baseBranch}',
                           style: TextStyle(color: AppColors.textMuted, fontSize: 12),
@@ -842,9 +842,9 @@ class _RepoAgentScreenState extends ConsumerState<RepoAgentScreen> {
         scrolledUnderElevation: 0,
         title: Align(alignment: Alignment.centerLeft, child: RepoPickerChip(repo: widget.repo, enabled: !_running)),
         actions: [
-          _BarButton(icon: Icons.rocket_launch_outlined, tooltip: 'Background tasks', onPressed: () => context.push('/code/background', extra: widget.repo)),
-          _BarButton(icon: Icons.history_rounded, tooltip: 'Past tasks', onPressed: _showSessions),
-          _BarButton(icon: Icons.add_rounded, tooltip: 'New task', onPressed: _running ? null : _newSession),
+          _BarButton(icon: Icons.rocket_launch_outlined, tooltip: tr('Background tasks'), onPressed: () => context.push('/code/background', extra: widget.repo)),
+          _BarButton(icon: Icons.history_rounded, tooltip: tr('Past tasks'), onPressed: _showSessions),
+          _BarButton(icon: Icons.add_rounded, tooltip: tr('New task'), onPressed: _running ? null : _newSession),
           const SizedBox(width: 10),
         ],
         bottom: (_workBranch != null || _prUrl != null || _context != null)
@@ -1092,11 +1092,11 @@ class _RepoAgentScreenState extends ConsumerState<RepoAgentScreen> {
                 if (_running)
                   IconButton(
                     icon: Icon(Icons.stop_circle_rounded, color: AppColors.error, size: 30),
-                    tooltip: 'Stop',
+                    tooltip: tr('Stop'),
                     onPressed: _stop,
                   ),
                 // While ARO works, a message waits its turn (it is numbered above the box).
-                _SendButton(tooltip: _running ? 'Send when ARO finishes' : 'Send', onPressed: () => _sendComposer(queue: _running)),
+                _SendButton(tooltip: tr(_running ? 'Send when ARO finishes' : 'Send'), onPressed: () => _sendComposer(queue: _running)),
               ],
             ),
             // Tools on their own full-width row, so the model, Thinking and Spec first are never cut off.
@@ -1106,7 +1106,7 @@ class _RepoAgentScreenState extends ConsumerState<RepoAgentScreen> {
                 children: [
                 IconButton(
                   icon: Icon(Icons.add_circle_outline_rounded, color: AppColors.textSecondary),
-                  tooltip: 'Attach files or pictures',
+                  tooltip: tr('Attach files or pictures'),
                   visualDensity: VisualDensity.compact,
                   onPressed: () => _attachments.showMenu(context),
                 ),
@@ -1238,7 +1238,7 @@ class _TimelineTile extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.end,
               mainAxisSize: MainAxisSize.min,
               children: [
-                Text(item.text, style: TextStyle(color: AppColors.onAccent)),
+                PlainText(item.text, style: TextStyle(color: AppColors.onAccent)),
                 if (item.detail != null && item.detail != item.text) ...[
                   const SizedBox(height: 6),
                   Row(
@@ -1775,7 +1775,7 @@ class _CodeSection extends StatelessWidget {
               Expanded(child: Text(title, style: TextStyle(color: AppColors.textMuted, fontSize: 13))),
               IconButton(
                 icon: const Icon(Icons.copy_rounded, size: 18),
-                tooltip: 'Copy',
+                tooltip: tr('Copy'),
                 onPressed: () {
                   Clipboard.setData(ClipboardData(text: text));
                   ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Copied')));
@@ -1874,7 +1874,7 @@ class _BarButton extends StatelessWidget {
         padding: const EdgeInsets.only(left: 6),
         child: IconButton(
           icon: Icon(icon, size: 21),
-          tooltip: tooltip,
+          tooltip: tr(tooltip),
           onPressed: onPressed,
           style: IconButton.styleFrom(
             fixedSize: const Size(42, 42),

@@ -1,5 +1,6 @@
 'use client';
 
+import { confirm, prompt } from '@/lib/pidgin';
 import { Archive, Camera, ImagePlus, Pencil, Trash2, Video } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import { StudioGlyph } from '@/components/Icons';

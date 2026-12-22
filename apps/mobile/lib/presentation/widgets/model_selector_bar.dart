@@ -1,6 +1,6 @@
-import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import '../../core/l10n/ui.dart';
 import '../../core/providers/conversation_provider.dart';
 import '../../core/theme/app_theme.dart';
 import '../shell/app_shell.dart';
@@ -15,7 +15,7 @@ class ModelSelectorBar extends ConsumerWidget {
     return AroTopBar(
       action: IconButton(
         icon: Icon(Icons.edit_square, color: AppColors.textPrimary),
-        tooltip: 'New chat',
+        tooltip: tr('New chat'),
         onPressed: () {
           ref.read(activeConversationIdProvider.notifier).state = null;
           context.go('/chat');

@@ -1,6 +1,7 @@
 import type { Metadata, Viewport } from 'next';
 import { AuthProvider } from '@/lib/auth';
 import { THEME_BOOT_SCRIPT, ThemeProvider } from '@/lib/theme';
+import { SpeechProvider } from '@/components/Speech';
 import './globals.css';
 
 export const metadata: Metadata = {
@@ -33,7 +34,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
       </head>
       <body className="font-sans antialiased text-text-primary">
         <AuthProvider>
-          <ThemeProvider>{children}</ThemeProvider>
+          <ThemeProvider><SpeechProvider>{children}</SpeechProvider></ThemeProvider>
         </AuthProvider>
       </body>
     </html>

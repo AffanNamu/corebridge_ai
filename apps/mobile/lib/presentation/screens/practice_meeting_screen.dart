@@ -1,9 +1,9 @@
 import 'dart:math' as math;
 
 import 'package:camera/camera.dart';
-import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../core/l10n/ui.dart';
 import '../../core/avatar/avatar_life.dart';
 import '../../core/di/providers.dart';
 import '../../core/services/live_voice.dart';
@@ -144,7 +144,7 @@ class _PracticeMeetingScreenState extends ConsumerState<PracticeMeetingScreen> w
         const SizedBox(width: 6),
         Expanded(
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text(widget.session.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.w700)),
+            PlainText(widget.session.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.w700)),
             Text('${_clock(t.seconds)} of about ${_clock(widget.session.setup.minutes * 60)}${widget.session.setup.mode == 'spontaneous' ? ' · Surprise questions' : ''}', style: const TextStyle(color: Colors.white70, fontSize: 12)),
           ]),
         ),
@@ -154,7 +154,7 @@ class _PracticeMeetingScreenState extends ConsumerState<PracticeMeetingScreen> w
 
   Widget _toggle(Key key, String label, IconData icon, bool on, VoidCallback onTap) => Semantics(
         toggled: on,
-        child: IconButton(key: key, tooltip: label, onPressed: onTap, style: IconButton.styleFrom(backgroundColor: on ? Colors.white24 : Colors.transparent, foregroundColor: Colors.white), icon: Icon(icon)),
+        child: IconButton(key: key, tooltip: tr(label), onPressed: onTap, style: IconButton.styleFrom(backgroundColor: on ? Colors.white24 : Colors.transparent, foregroundColor: Colors.white), icon: Icon(icon)),
       );
 
   Widget _stage(PracticeTalk t) {
@@ -323,7 +323,7 @@ class _PracticeMeetingScreenState extends ConsumerState<PracticeMeetingScreen> w
           ),
         ),
         const SizedBox(width: 8),
-        IconButton.filled(tooltip: 'Send', onPressed: t.mayType && _typed.text.trim().isNotEmpty ? _send : null, icon: const Icon(Icons.send_rounded)),
+        IconButton.filled(tooltip: tr('Send'), onPressed: t.mayType && _typed.text.trim().isNotEmpty ? _send : null, icon: const Icon(Icons.send_rounded)),
       ]);
 
   Widget _buttons(PracticeTalk t) {
@@ -336,7 +336,7 @@ class _PracticeMeetingScreenState extends ConsumerState<PracticeMeetingScreen> w
               toggled: on,
               child: IconButton.filled(
                 key: ValueKey('practice-$key'),
-                tooltip: label,
+                tooltip: tr(label),
                 onPressed: onTap,
                 padding: EdgeInsets.zero,
                 style: IconButton.styleFrom(

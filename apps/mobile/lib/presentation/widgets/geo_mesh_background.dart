@@ -1,5 +1,5 @@
 import 'dart:math';
-import 'package:flutter/material.dart';
+import '../../core/l10n/ui.dart';
 import '../../core/theme/app_theme.dart';
 
 /// Faint low-poly mesh + soft gradient glows behind auth/home/chat

@@ -2,11 +2,11 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 
+import '../../core/l10n/ui.dart';
 import '../../core/di/providers.dart';
 import '../../core/network/assets_client.dart';
 import '../../core/theme/app_theme.dart';
@@ -182,7 +182,7 @@ class _Model3dViewerScreenState extends ConsumerState<Model3dViewerScreen> {
     final extents = meta['extents_m'] is List ? (meta['extents_m'] as List).whereType<num>().toList() : const <num>[];
     final needsHuman = meta['needs_human'] is List ? (meta['needs_human'] as List).map((e) => '$e').toList() : const <String>[];
     return Scaffold(
-      appBar: AppBar(backgroundColor: Colors.transparent, title: Text(widget.asset.title, overflow: TextOverflow.ellipsis)),
+      appBar: AppBar(backgroundColor: Colors.transparent, title: PlainText(widget.asset.title, overflow: TextOverflow.ellipsis)),
       body: ListView(
         padding: const EdgeInsets.fromLTRB(16, 0, 16, 32),
         children: [

@@ -1,5 +1,6 @@
 'use client';
 
+import { alert } from '@/lib/pidgin';
 import { Download } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { callFn, type Plan, TERMINAL } from '@/lib/api';

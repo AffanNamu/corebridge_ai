@@ -76,6 +76,7 @@ import { carriesOn, type PauseReason } from '../aro-agent/big_jobs.ts';
 import { looksSpoken, readingBlock, readingText, understand } from '../_shared/understand.ts';
 import { type ForeignReading, foreignBlock, LANGUAGE_RULE, looksForeign, readForeign } from '../_shared/message_language.ts';
 import { adlamToLatin, inAdlam, isAdlam } from '../_shared/adlam.ts';
+import { inChosenLanguage } from '../_shared/languages.ts';
 import { checkConnection, CONNECT_PROMPT_LINE, CONNECT_TOOL } from '../_shared/integrations/connect_check.ts';
 import { githubAppConfig } from '../_shared/integrations/github_app.ts';
 
@@ -279,6 +280,8 @@ async function callWithFallback(endpoints: Endpoint[], system: string, transcrip
 export type StudioStatus = 'completed' | 'paused' | 'awaiting_confirmation' | 'failed';
 
 export interface StudioRun {
+  /** The language the user set for everything ARO says, ready to put after the instructions. */
+  spokenIn?: string;
   endpoints: Endpoint[];
   /** check_connection: the user's connected accounts (GitHub, GitLab, Supabase, Firebase). */
   accounts?: { db: Db; user: string; githubApp: boolean };
@@ -348,7 +351,7 @@ async function runStudioInner(
     ...(run.cloud ? [CLOUD_BLENDER_TOOL, CLOUD_ANIMATION_TOOL, CLOUD_BLENDER_RESULT_TOOL] : []),
     ...(run.accounts ? [CONNECT_TOOL] : []),
   ];
-  const system = systemPrompt(allTools, run.bridge?.bridges.map((b) => b.name) ?? [], !!run.cloud, !!run.vision, !!run.accounts, !!run.mcp?.searchable);
+  const system = systemPrompt(allTools, run.bridge?.bridges.map((b) => b.name) ?? [], !!run.cloud, !!run.vision, !!run.accounts, !!run.mcp?.searchable) + (run.spokenIn ?? '');
   let cloudBuilds = 0;
   // Progress notes: several tool-call replies in a row without a note get a reminder in the next results.
   const silence = new SilenceCounter();
@@ -828,6 +831,7 @@ export async function handleRequest(req: Request, deps: StudioDeps): Promise<Res
           ? { user: user.uid, sessionId: state.sessionId, db, storage, sandbox: { env, fetchImpl: deps.fetchImpl, now, sleep: deps.sleep }, now, deadline, send, vision }
           : undefined;
         status = await runStudio(state, {
+          spokenIn: inChosenLanguage(body.answer_in),
           endpoints, mcp, bridge, sites, cloud, vision, send, now, sleep: deps.sleep, fetchImpl: deps.fetchImpl,
           meter: meter.add,
           accounts: db ? { db, user: user.uid, githubApp: !!githubAppConfig(env) } : undefined,

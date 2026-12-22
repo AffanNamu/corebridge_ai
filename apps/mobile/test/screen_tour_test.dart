@@ -1,4 +1,4 @@
-// Opens every screen of the app on a phone (390×844) in light and dark with offline fakes, and fails on any crash or
+// Opens every screen of the app on a phone (390×844) in light, in dark and in Nigerian Pidgin with offline fakes, and fails on any crash or
 // overflow. With ARO_SHOTS set it also saves a screenshot of each screen and writes tour.txt with what each screen threw.
 import 'dart:async';
 import 'dart:convert';
@@ -8,6 +8,8 @@ import 'dart:ui' as ui;
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:corebridge_mobile/core/di/providers.dart';
+import 'package:corebridge_mobile/core/l10n/speech_choice.dart';
+import 'package:corebridge_mobile/core/l10n/ui.dart' as own show Text, tr;
 import 'package:corebridge_mobile/core/network/account_client.dart';
 import 'package:corebridge_mobile/core/network/admin_client.dart';
 import 'package:corebridge_mobile/core/network/agent_client.dart';
@@ -143,6 +145,10 @@ class _Settings with _Offline implements UserSettingsRepository {
   Future<UserApiKeys> getApiKeys(String uid) => Completer<UserApiKeys>().future;
 }
 
+class _Speech extends StateNotifier<SpeechChoice> with _Offline implements SpeechChoiceController {
+  _Speech(super.state);
+}
+
 final _overrides = [
   firebaseServiceProvider.overrideWithValue(_Firebase()),
   firestoreProvider.overrideWithValue(_Fs()),
@@ -244,8 +250,10 @@ void main() {
 
   for (final entry in _screens.entries) {
     if (_only != null && !_only!.split(',').contains(entry.key)) continue;
-    for (final mode in [ThemeMode.light, ThemeMode.dark]) {
-      testWidgets('tour: ${entry.key} (${mode.name})', (t) async {
+    for (final (mode, look) in const [(ThemeMode.light, 'light'), (ThemeMode.dark, 'dark'), (ThemeMode.dark, 'pidgin')]) {
+      testWidgets('tour: ${entry.key} ($look)', (t) async {
+        SpeechChoice.current = SpeechChoice(pidgin: look == 'pidgin');
+        addTearDown(() => SpeechChoice.current = const SpeechChoice());
         t.view.devicePixelRatio = 1;
         t.view.physicalSize = const Size(390, 844);
         addTearDown(t.view.reset);
@@ -261,7 +269,7 @@ void main() {
         addTearDown(() => FlutterError.onError = old);
         final key = GlobalKey();
         await t.pumpWidget(ProviderScope(
-          overrides: _overrides,
+          overrides: [..._overrides, speechChoiceProvider.overrideWith((_) => _Speech(SpeechChoice.current))],
           child: RepaintBoundary(
             key: key,
             child: MaterialApp(
@@ -277,7 +285,7 @@ void main() {
         for (var i = 0; i < 5; i++) {
           await t.pump(const Duration(milliseconds: 200));
         }
-        if (_menuDestinations.contains(entry.key) && find.byTooltip('Menu').evaluate().isEmpty) errors.add('no menu button on a phone');
+        if (_menuDestinations.contains(entry.key) && find.byTooltip(own.tr('Menu')).evaluate().isEmpty) errors.add('no menu button on a phone');
         final thrown = t.takeException();
         if (thrown != null) errors.add('$thrown'.split('\n').first);
         if (_shots != null) {
@@ -285,14 +293,21 @@ void main() {
             final boundary = key.currentContext!.findRenderObject()! as RenderRepaintBoundary;
             final image = await boundary.toImage(pixelRatio: 1.5);
             final png = await image.toByteData(format: ui.ImageByteFormat.png);
-            File('$_shots/${entry.key}-${mode.name}.png').writeAsBytesSync(png!.buffer.asUint8List());
+            File('$_shots/${entry.key}-$look.png').writeAsBytesSync(png!.buffer.asUint8List());
           });
         }
-        report.add('${entry.key} (${mode.name}): ${errors.isEmpty ? 'OK' : errors.toSet().join(' || ')}');
+        if (look == 'pidgin') {
+          final english = {
+            for (final e in find.byType(own.Text).evaluate())
+              if ((e.widget as own.Text).data case final String d when own.tr(d) == d && RegExp('[a-z]{2,} [a-z]{2,} [a-z]{2,}').hasMatch(d)) d,
+          };
+          if (english.isNotEmpty) report.add('${entry.key} still English: ${english.join(' | ')}');
+        }
+        report.add('${entry.key} ($look): ${errors.isEmpty ? 'OK' : errors.toSet().join(' || ')}');
         await t.pumpWidget(const SizedBox());
         await t.pump(const Duration(seconds: 1));
         FlutterError.onError = old;
-        expect(errors, isEmpty, reason: '${entry.key} (${mode.name})');
+        expect(errors, isEmpty, reason: '${entry.key} ($look)');
       });
     }
   }

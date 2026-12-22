@@ -1,8 +1,8 @@
 import 'dart:io';
 
-import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../core/l10n/ui.dart';
 import '../../core/di/providers.dart';
 import '../../core/theme/app_theme.dart';
 import '../../domain/entities/aro_asset.dart';
@@ -503,7 +503,7 @@ class _ProfileEditorState extends State<_ProfileEditor> with AutomaticKeepAliveC
             subtitle: sub(r) == null ? null : Text(sub(r)!, maxLines: 2, overflow: TextOverflow.ellipsis, style: TextStyle(color: AppColors.textMuted, fontSize: 12)),
             onTap: edit == null ? null : () => edit(i),
             trailing: IconButton(
-              tooltip: 'Remove',
+              tooltip: tr('Remove'),
               icon: Icon(Icons.close_rounded, size: 18, color: AppColors.textMuted),
               onPressed: () => _removeAt(k, i),
             ),
@@ -616,8 +616,8 @@ class _ApplicationsListState extends State<_ApplicationsList> with AutomaticKeep
       child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Expanded(
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text(a.title, maxLines: 2, overflow: TextOverflow.ellipsis, style: TextStyle(color: AppColors.textPrimary, fontSize: 14.5, fontWeight: FontWeight.w700)),
-            if (a.organisation != null) Text(a.organisation!, style: TextStyle(color: AppColors.textSecondary, fontSize: 13)),
+            PlainText(a.title, maxLines: 2, overflow: TextOverflow.ellipsis, style: TextStyle(color: AppColors.textPrimary, fontSize: 14.5, fontWeight: FontWeight.w700)),
+            if (a.organisation != null) PlainText(a.organisation!, style: TextStyle(color: AppColors.textSecondary, fontSize: 13)),
             const SizedBox(height: 6),
             Row(children: [
               Container(width: 8, height: 8, decoration: BoxDecoration(color: _statusColor(a.status), shape: BoxShape.circle)),
@@ -629,7 +629,7 @@ class _ApplicationsListState extends State<_ApplicationsList> with AutomaticKeep
             Text(meta.join(' · '), style: TextStyle(color: AppColors.textMuted, fontSize: 12)),
             if (a.notes != null && a.notes!.isNotEmpty) ...[
               const SizedBox(height: 4),
-              Text(a.notes!, maxLines: 3, overflow: TextOverflow.ellipsis, style: TextStyle(color: AppColors.textSecondary, fontSize: 12.5, height: 1.3)),
+              PlainText(a.notes!, maxLines: 3, overflow: TextOverflow.ellipsis, style: TextStyle(color: AppColors.textSecondary, fontSize: 12.5, height: 1.3)),
             ],
           ]),
         ),

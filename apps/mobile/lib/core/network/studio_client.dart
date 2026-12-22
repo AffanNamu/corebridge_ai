@@ -5,6 +5,7 @@ import 'package:firebase_auth/firebase_auth.dart';
 
 import '../../domain/entities/agent_session.dart';
 import '../utils/cancel_token.dart';
+import '../l10n/speech_choice.dart';
 
 /// One of the user's computers connected through ARO Bridge (aro-bridge function).
 class BridgeComputer {
@@ -169,6 +170,7 @@ class StudioClient {
         if (continueRun) 'continue': true,
         // This app starts the next round by itself when `done` says auto (docs/BIG_JOBS.md).
         'autoContinue': true,
+        ...SpeechChoice.current.forServer,
         if (state != null) 'state': state,
         if (state == null && sessionId != null) 'sessionId': sessionId,
         if (resend) 'resend': true,

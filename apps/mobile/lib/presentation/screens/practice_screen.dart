@@ -1,10 +1,10 @@
 import 'dart:convert';
 
 import 'package:file_picker/file_picker.dart';
-import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../core/l10n/ui.dart';
 import '../../core/di/providers.dart';
 import '../../core/providers/conversation_provider.dart';
 import '../../core/studios/studio_catalog.dart';
@@ -146,13 +146,13 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen> {
               const SizedBox(width: 12),
               Expanded(
                 child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  Text(c.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: AppColors.textPrimary, fontWeight: FontWeight.w700)),
-                  if (c.summary.isNotEmpty) Text(c.summary, maxLines: 2, overflow: TextOverflow.ellipsis, style: TextStyle(color: AppColors.textSecondary, fontSize: 13)),
+                  PlainText(c.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: AppColors.textPrimary, fontWeight: FontWeight.w700)),
+                  if (c.summary.isNotEmpty) PlainText(c.summary, maxLines: 2, overflow: TextOverflow.ellipsis, style: TextStyle(color: AppColors.textSecondary, fontSize: 13)),
                   const SizedBox(height: 3),
                   Text([if (!c.finished) 'Still open', _when(c.lastActivity), practiceMinutes(c.seconds), if (c.hard > 0) '${c.hard} to practise again'].join(' · '), style: TextStyle(color: AppColors.textMuted, fontSize: 12)),
                 ]),
               ),
-              GlassMoreButton(tooltip: 'More for ${c.title}', items: [
+              GlassMoreButton(tooltip: tr('More for ${c.title}'), items: [
                 GlassMenuItem('Rename', Icons.drive_file_rename_outline_rounded, () async {
                   final title = await showRenameDialog(context, title: 'Rename conversation', initial: c.title);
                   if (title != null) await _do(() async { await client.call('update', {'id': c.id, 'title': title}); ref.invalidate(practiceSessionsProvider); });
@@ -257,7 +257,7 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> {
         backgroundColor: Colors.transparent,
         title: const Text('Live Practice'),
         actions: [
-          GlassMoreButton(tooltip: 'More for this conversation', items: [
+          GlassMoreButton(tooltip: tr('More for this conversation'), items: [
             GlassMenuItem('Download', Icons.download_rounded, () => _run(() async {
               final r = await client.call('export', {'id': _s.id});
               await FilePicker.platform.saveFile(fileName: '${'${r['title']}'.replaceAll(RegExp(r'[^\w\- ]'), '').trim()}.md', bytes: utf8.encode('${r['markdown']}'));
@@ -415,7 +415,7 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> {
     final (label, color) = _rating(a.rating);
     return _box(Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Expanded(child: Text(a.question, style: TextStyle(color: AppColors.textPrimary, fontWeight: FontWeight.w600, height: 1.35))),
+        Expanded(child: PlainText(a.question, style: TextStyle(color: AppColors.textPrimary, fontWeight: FontWeight.w600, height: 1.35))),
         const SizedBox(width: 10),
         Text(label, style: TextStyle(color: color, fontWeight: FontWeight.w700, fontSize: 13)),
       ]),

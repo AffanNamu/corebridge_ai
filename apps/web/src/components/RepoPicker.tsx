@@ -1,5 +1,6 @@
 'use client';
 
+import { confirm } from '@/lib/pidgin';
 import { Check, ChevronDown, FolderGit2, FolderX, Globe, Lock, PlusCircle, Search, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { useAuth } from '@/lib/auth';

@@ -1,5 +1,6 @@
 'use client';
 
+import { confirm } from '@/lib/pidgin';
 import {
   addDoc, collection, deleteField, doc, limit, onSnapshot, orderBy, query, setDoc, updateDoc, where,
 } from 'firebase/firestore';
@@ -291,7 +292,7 @@ function Chat() {
   };
 
   const endDiscussion = () => {
-    if (window.confirm('End the discussion? Your text and its versions are removed from this chat; the messages stay.')) saveDiscussion(null);
+    if (confirm('End the discussion? Your text and its versions are removed from this chat; the messages stay.')) saveDiscussion(null);
   };
 
   // A prompt handed over from a Studio page (?prompt=…) is sent once, in a new chat.

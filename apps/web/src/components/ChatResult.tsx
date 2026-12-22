@@ -1,5 +1,6 @@
 'use client';
 
+import { alert } from '@/lib/pidgin';
 import { Download, FileSpreadsheet, Maximize2, PlayCircle, Presentation } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { type Asset, callFn, functionsUrl } from '@/lib/api';

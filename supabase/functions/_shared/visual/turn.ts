@@ -15,7 +15,7 @@ import {
 import {
   briefOf, CATEGORIES, current, type RecordBasis, type RecordBody, type RecordKind, valueText, type VisualProjectFull, type VisualRecord,
 } from './records.ts';
-import { cautions, guardStep, type Hazard, hazardIn, safetyBlock, usedOnPatients, worse } from './safety.ts';
+import { cautions, everyday, guardStep, type Hazard, hazardIn, safetyBlock, usedOnPatients, worse } from './safety.ts';
 import { categoryOf, skillsText, type VisualSkill } from './skills.ts';
 
 export interface TurnPhoto {
@@ -38,7 +38,8 @@ export interface TurnInput {
 // ------------------------------------------------------------------------------------------------------- what the model gets
 
 const ROLE = [
-  'You are ARO, helping a person with a real thing they are working on: a circuit, a machine, an instrument, an experiment.',
+  'You are ARO, helping a person with something real in front of them. It can be anything: a circuit, a machine or an experiment they work on, or food, a plant, a document, clothes or a place they ask about.',
+  "Answer what they ask. An ordinary question about an ordinary thing gets an ordinary answer: SAY alone (with NAME the first time), without CAUSE, TEST, STEP or MEASURED. Never say that you are only for machines or repairs, and never answer that there is nothing to fix.",
   "You can't touch or measure anything. What you know is in the project memory, the photo report and the user's message below.",
   '',
   'Answer in short lines. Start with SAY, then only the lines you need, each starting with its word:',
@@ -85,7 +86,7 @@ export function turnPrompt(input: TurnInput, hazard: Hazard): { system: string; 
     ].filter(Boolean).join('\n');
   }).join('\n\n');
   return {
-    system: [ROLE, '', safetyBlock(hazard, patients), ...(skills.length ? ['', skillsText(skills)] : [])].join('\n'),
+    system: [ROLE, '', safetyBlock(hazard, patients, onlyEveryday(input)), ...(skills.length ? ['', skillsText(skills)] : [])].join('\n'),
     user: [
       `PROJECT MEMORY\n${briefOf(project, message)}`,
       talk ? `LAST MESSAGES\n${talk}` : '',
@@ -96,6 +97,16 @@ export function turnPrompt(input: TurnInput, hazard: Hazard): { system: string; 
     ].filter(Boolean).join('\n\n'),
   };
 }
+
+/** Is it all about an ordinary thing: what the user says and what the photos show, now and before? */
+export const everydayProject = (p: Pick<VisualProjectFull, 'name' | 'equipment' | 'problem' | 'turns' | 'images' | 'category'>, more: string[] = []): boolean =>
+  p.category === 'general' && everyday([
+    p.name === 'Visual project' ? '' : p.name, p.equipment, p.problem, ...p.turns.filter((t) => t.role === 'user').map((t) => t.text),
+    ...p.images.map((i) => (i.report ? `${i.report.kind}. ${i.report.summary}` : '')), ...more,
+  ].join('\n'));
+
+const onlyEveryday = (input: Pick<TurnInput, 'project' | 'message' | 'photos'>): boolean =>
+  everydayProject(input.project, [input.message, ...input.photos.map((p) => (p.report ? `${p.report.kind}. ${p.report.summary}` : ''))]);
 
 function allText(input: Pick<TurnInput, 'project' | 'message' | 'photos'>): string {
   const p = input.project;
@@ -502,7 +513,7 @@ export function checkReply(raw: string, input: TurnInput): TurnResult {
   if (loose.length) notes.push(`${[...new Set(loose)].slice(0, 4).join(', ')}: ARO's general knowledge, not measured and not from your documents.`);
 
   return {
-    say, notes: [...new Set(notes)].slice(0, 8), cautions: cautions(hazard, patients), suggestSolved: !fixed && lines.some((l) => l.word === 'SOLVED' && /yes/i.test(l.text || l.head)),
+    say, notes: [...new Set(notes)].slice(0, 8), cautions: cautions(hazard, patients, onlyEveryday(input)), suggestSolved: !fixed && lines.some((l) => l.word === 'SOLVED' && /yes/i.test(l.text || l.head)),
     payload: {
       project: {
         hazard, ...(category && CATEGORIES.includes(category) && category !== 'general' ? { category } : {}),

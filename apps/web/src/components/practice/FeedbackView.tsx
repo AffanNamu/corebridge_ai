@@ -1,5 +1,6 @@
 'use client';
 
+import { confirm } from '@/lib/pidgin';
 import { ArrowRight, Download, MessageSquare, RotateCcw, Target, Trash2, TrendingUp, UserRound } from 'lucide-react';
 import { useState } from 'react';
 import { MoreMenu } from '@/components/HistoryView';

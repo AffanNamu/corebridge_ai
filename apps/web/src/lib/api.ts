@@ -1,5 +1,6 @@
 'use client';
 
+import { answerIn } from './speech';
 import { parseStudioHint, type StudioHint } from '@/lib/studio_hint';
 import { firebase } from './firebase';
 import { parseStep, type WorkStep } from './steps';
@@ -115,6 +116,7 @@ export async function* streamChat(params: {
       ...(params.verify ? { verify: true } : {}),
       ...(params.mode ? { mode: params.mode } : {}),
       ...(params.discussion ? { discussion: params.discussion } : {}),
+      ...answerIn(),
       // This page shows the button to the right Studio.
       studioHints: true,
       // And the one that continues a visual project (docs/VISUAL_INTELLIGENCE.md).

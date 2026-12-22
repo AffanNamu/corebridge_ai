@@ -5,7 +5,7 @@
 import { assert, assertEquals, assertStringIncludes } from 'jsr:@std/assert@1';
 import { handleRequest as chat, isRepeating } from '../ai-router/handler.ts';
 import { readSseData } from '../_shared/http.ts';
-import { LANGUAGE_FACTS, languageGrounding, languagesIn, sentenceTranslationInto } from '../_shared/languages.ts';
+import { answerLanguage, inChosenLanguage, isPidgin, LANGUAGE_FACTS, languageGrounding, languagesIn, sentenceTranslationInto } from '../_shared/languages.ts';
 import { testDb } from './pg.ts';
 
 const pg = { sanitizeResources: false, sanitizeOps: false };
@@ -28,6 +28,24 @@ Deno.test('the verified reference has the facts ARO got wrong in the audit', () 
   for (const invented of ['Kamalama', 'Aba!', 'Kordofanian', 'kɛnna', 'Aje', 'Ebe ']) {
     assert(!Object.values(LANGUAGE_FACTS).join('\n').includes(invented), invented);
   }
+});
+
+Deno.test('Nigerian Pidgin is told from English and from languages that share its short words', () => {
+  for (const t of ['Wetin dey happen for Lagos today?', 'Abeg help me write letter give my landlord', 'E get one problem wey dey worry me', 'I no sabi how dem dey do am, how e dey work?']) assert(isPidgin(t), t);
+  for (const t of [
+    'Write a letter to my landlord', 'What does wahala mean?', 'Ho una casa e un cane, no?', 'Tengo una casa para ti', 'Dat is een huis en dat is een boom', 'Ina kwana? Na gode sosai',
+    'Kain na tayo, sabi ng nanay', 'Ich bin am See mit dem Hund', 'Je te dis que non', '',
+  ]) assert(!isPidgin(t), t);
+  assertEquals(languagesIn([user('Abeg wetin dey make my phone hot?')]), ['pcm']);
+});
+
+Deno.test('only a language ARO has a checked reference for can be set for everything it says', () => {
+  assertEquals(['pcm', 'xx', '', null, { a: 1 }].map(answerLanguage), ['pcm', null, null, null, null]);
+  assertEquals(inChosenLanguage(undefined), '');
+  const block = inChosenLanguage('pcm');
+  assertStringIncludes(block, 'everything you say to them is in Nigerian Pidgin');
+  assertStringIncludes(block, 'stays in standard English unless they ask for Pidgin');
+  assertStringIncludes(block, 'must be as exact and complete as in English');
 });
 
 Deno.test('languages are detected by name or by writing in them', () => {

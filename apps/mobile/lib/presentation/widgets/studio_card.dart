@@ -1,7 +1,7 @@
-import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../core/l10n/ui.dart';
 import '../../core/providers/studio_prefill_provider.dart';
 import '../../core/studios/studio_catalog.dart';
 import '../../core/theme/app_theme.dart';
@@ -109,7 +109,7 @@ class StudioCard extends StatelessWidget {
         IconButton(
           key: const ValueKey('studio-dismiss'),
           icon: Icon(Icons.close_rounded, size: 18, color: AppColors.textMuted),
-          tooltip: 'Not now',
+          tooltip: tr('Not now'),
           visualDensity: VisualDensity.compact,
           onPressed: onDismiss,
         ),

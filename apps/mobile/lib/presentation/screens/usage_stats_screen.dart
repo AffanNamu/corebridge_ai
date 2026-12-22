@@ -1,7 +1,7 @@
-import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 
+import '../../core/l10n/ui.dart';
 import '../../core/di/providers.dart';
 import '../../core/theme/app_theme.dart';
 import '../widgets/geo_mesh_background.dart';
@@ -43,7 +43,7 @@ class _UsageStatsScreenState extends ConsumerState<UsageStatsScreen> {
   Widget build(BuildContext context) {
     final usage = _usage;
     return Scaffold(
-      appBar: AppBar(title: const Text('Usage & Stats'), actions: [IconButton(tooltip: 'Refresh', onPressed: _load, icon: const Icon(Icons.refresh_rounded))]),
+      appBar: AppBar(title: const Text('Usage & Stats'), actions: [IconButton(tooltip: tr('Refresh'), onPressed: _load, icon: const Icon(Icons.refresh_rounded))]),
       body: Stack(
         children: [
           const Positioned.fill(child: GeoMeshBackground()),

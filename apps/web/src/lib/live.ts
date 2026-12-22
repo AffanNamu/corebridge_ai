@@ -2,6 +2,7 @@
 
 import type { ImageAttachment } from './attachments';
 import { DictationBuffer } from './dictation';
+import { ACCENTS, accentsFor, speechChoice } from './speech';
 import { askLive, type Visual } from './visual';
 
 // ARO Live: talking with ARO, with or without the camera. Same rules as the app (apps/mobile/lib/core/services/live_talk.dart):
@@ -56,15 +57,17 @@ export class Ears {
 }
 
 /** The language to listen in: the browser's own kind of it when it is the same language. */
-function hearIn(lang: string): string {
+export function hearIn(lang: string): string {
   const own = navigator.language || 'en-US';
+  // No browser has Pidgin itself; Nigerian English hears it best.
+  if (lang === 'pcm' || (!lang && speechChoice().language === 'pcm')) return 'en-NG';
   return !lang || own.toLowerCase().startsWith(lang.toLowerCase()) ? own : { en: 'en-US', ar: 'ar-SA', zh: 'zh-CN', pt: 'pt-BR' }[lang] ?? lang;
 }
 
 /** How something is said, and what happens at the first sound and at every word (not every voice tells its words). */
 export interface Voicing { voice?: 'female' | 'male'; rate?: number; onStart?: () => void; onWord?: (char: number) => void }
 
-/** The device's own voice: it starts at once. */
+/** The device's own voice: it starts at once. Who speaks is the user's choice, unless `how` names somebody. */
 export class Mouth {
   private done: (() => void) | null = null;
 
@@ -75,14 +78,15 @@ export class Mouth {
     const words = text.replace(/[*_#`]/g, '').trim();
     if (!words) return true;
     if (!Mouth.supported) return false;
-    const voice = await pickVoice(lang, how.voice);
+    const who = how.voice ?? chosenKind();
+    const voice = await pickVoice(lang, who, how.voice ? [] : accentsFor(lang));
     if (voice === false) return false;
     return new Promise((resolve) => {
       const u = new SpeechSynthesisUtterance(words);
-      if (voice) { u.voice = voice; u.lang = voice.lang; } else if (lang) u.lang = lang;
+      if (voice) { u.voice = voice; u.lang = voice.lang; } else if (lang) u.lang = hearIn(lang);
       if (how.rate) u.rate = how.rate;
       // No voice of the right kind: at least a lower or a higher one.
-      if (how.voice && kindOf(voice?.name ?? '') !== how.voice) u.pitch = how.voice === 'male' ? 0.75 : 1.15;
+      if (who && kindOf(voice?.name ?? '') !== who) u.pitch = who === 'male' ? 0.75 : 1.15;
       if (how.onStart) u.onstart = how.onStart;
       if (how.onWord) u.onboundary = (e) => { if (e.name !== 'sentence') how.onWord!(e.charIndex); };
       // An engine that never answers must not hold up the talk.
@@ -101,23 +105,49 @@ export class Mouth {
   }
 }
 
-const WOMEN = /female|samantha|victoria|karen|moira|tessa|fiona|allison|ava|susan|zira|hazel|heera|aria|jenny|michelle|sonia|libby|natasha|clara|emma|google us english|am[eé]lie|audrey|hortense|denise|helena|laura|elvira|m[oó]nica|paulina|anna|katja|hedda|alice|elsa|luciana|joana|francisca|milena|irina|svetlana|kyoko|nanami|yuna|tingting|ting-ting|xiaoxiao|zuri|ezinne|salma|hoda|laila|zariyah|swara|lekha/i;
-const MEN = /\bmale|daniel|alex\b|fred|david|mark\b|george|james|ryan|guy\b|davis|christopher|william|thomas|paul\b|henri|claude|jorge|diego|pablo|[aá]lvaro|stefan|conrad|luca|cosimo|felipe|yuri|pavel|dmitry|maged|naayf|hamed|shakir|abeo|chilemba|rafiki|madhur|keita|yunxi/i;
-const kindOf = (name: string): 'female' | 'male' | null => (WOMEN.test(name) ? 'female' : MEN.test(name) ? 'male' : null);
+const WOMEN = /female|samantha|victoria|karen|moira|tessa|fiona|allison|ava|susan|zira|hazel|heera|aria|jenny|michelle|sonia|libby|natasha|clara|emma|google us english|am[eé]lie|audrey|hortense|denise|helena|laura|elvira|m[oó]nica|paulina|anna|katja|hedda|alice|elsa|luciana|joana|francisca|milena|irina|svetlana|kyoko|nanami|yuna|tingting|ting-ting|xiaoxiao|zuri|ezinne|salma|hoda|laila|zariyah|swara|lekha|asilia|imani|leah/i;
+const MEN = /\bmale|daniel|alex\b|fred|david|mark\b|george|james|ryan|guy\b|davis|christopher|william|thomas|paul\b|henri|claude|jorge|diego|pablo|[aá]lvaro|stefan|conrad|luca|cosimo|felipe|yuri|pavel|dmitry|maged|naayf|hamed|shakir|abeo|chilemba|rafiki|madhur|keita|yunxi|elimu|luke\b/i;
+export const kindOf = (name: string): 'female' | 'male' | null => (WOMEN.test(name) ? 'female' : MEN.test(name) ? 'male' : null);
 
-/** null: let the browser choose. false: it has voices, but none for this language. */
-async function pickVoice(lang: string, kind?: 'female' | 'male'): Promise<SpeechSynthesisVoice | null | false> {
+const chosenKind = (): 'female' | 'male' | undefined => ({ auto: undefined, woman: 'female' as const, man: 'male' as const })[speechChoice().who];
+export const countryOf = (v: { lang: string }): string => /[-_]([A-Za-z]{2})$/.exec(v.lang)?.[1]?.toUpperCase() ?? '';
+
+/** The voice the user's choice gives for a language; null when the browser decides or has none. */
+export async function chosenVoice(lang: string): Promise<SpeechSynthesisVoice | null> {
+  return Mouth.supported ? (await pickVoice(lang, chosenKind(), accentsFor(lang))) || null : null;
+}
+
+/** The countries of the English voices here, best known first. */
+export async function englishAccents(): Promise<string[]> {
+  if (!Mouth.supported) return [];
+  const have = new Set((await allVoices()).filter((v) => /^en/i.test(v.lang)).map(countryOf));
+  return Object.keys(ACCENTS).filter((c) => have.has(c));
+}
+
+async function allVoices(): Promise<SpeechSynthesisVoice[]> {
   let voices = speechSynthesis.getVoices();
   if (!voices.length) {
     // Chrome loads them on first use.
     await new Promise<void>((r) => { const t = setTimeout(r, 1_000); speechSynthesis.addEventListener('voiceschanged', () => { clearTimeout(t); r(); }, { once: true }); });
     voices = speechSynthesis.getVoices();
   }
+  return voices;
+}
+
+/** null: let the browser choose. false: it has voices, but none for this language. `accents`: countries, best first. */
+async function pickVoice(lang: string, kind?: 'female' | 'male', accents: string[] = []): Promise<SpeechSynthesisVoice | null | false> {
+  const voices = await allVoices();
   if (!voices.length) return null;
   const own = navigator.language || 'en-US';
-  const want = (lang || own).split('-')[0]!.toLowerCase();
-  const same = voices.filter((v) => v.lang.toLowerCase().split(/[-_]/)[0] === want);
+  // Pidgin is read by an English voice: devices have none of its own.
+  const want = lang === 'pcm' ? 'en' : (lang || own).split('-')[0]!.toLowerCase();
+  let same = voices.filter((v) => v.lang.toLowerCase().split(/[-_]/)[0] === want);
   if (!same.length) return false;
+  if (want === 'en') {
+    // With the wanted accent and of the right kind, else the right accent, else the right kind.
+    const near = accents.map((c) => same.filter((v) => countryOf(v) === c)).filter((l) => l.length);
+    same = near.find((l) => !kind || l.some((v) => kindOf(v.name) === kind)) ?? near[0] ?? same;
+  }
   if (kind) {
     const of = same.filter((v) => kindOf(v.name) === kind);
     const best = of.find((v) => /natural|neural|enhanced|premium/i.test(v.name)) ?? of.find((v) => v.lang.replace('_', '-') === own) ?? of[0];

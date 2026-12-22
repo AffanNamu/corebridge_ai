@@ -1,5 +1,6 @@
 'use client';
 
+import { alert } from '@/lib/pidgin';
 import { takeStudioPrefill } from '@/lib/studio_hint';
 import { useCallback, useEffect, useState } from 'react';
 import { AssetDialog, AssetRow } from '@/components/AssetDialog';

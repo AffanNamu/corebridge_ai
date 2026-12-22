@@ -1,5 +1,5 @@
-import 'package:flutter/material.dart';
 import 'package:flutter_animate/flutter_animate.dart';
+import '../../core/l10n/ui.dart';
 import '../../core/services/voice_input_service.dart';
 import '../../core/theme/app_theme.dart';
 
@@ -66,7 +66,7 @@ class VoiceInputButtonState extends State<VoiceInputButton> {
     if (_listening) return BreathingMicButton(onTap: _toggle);
     return IconButton(
       icon: Icon(Icons.mic_none_rounded, color: AppColors.textSecondary),
-      tooltip: 'Speak your message',
+      tooltip: tr('Speak your message'),
       onPressed: widget.enabled ? _toggle : null,
     );
   }

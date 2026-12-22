@@ -1,5 +1,6 @@
 'use client';
 
+import { alert } from '@/lib/pidgin';
 import { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
 import { AssetDialog, AssetRow } from '@/components/AssetDialog';

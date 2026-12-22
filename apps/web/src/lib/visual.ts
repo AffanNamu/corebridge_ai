@@ -1,5 +1,6 @@
 'use client';
 
+import { answerIn } from './speech';
 import { ApiError, callFn, functionsUrl, idToken, TermsRequiredError } from './api';
 import type { ImageAttachment } from './attachments';
 
@@ -84,7 +85,7 @@ async function* events(p: VisualAsk, more: Record<string, unknown>): AsyncGenera
   const res = await fetch(`${functionsUrl()}/aro-visual`, {
     method: 'POST', signal: p.signal, headers: { Authorization: `Bearer ${await idToken()}`, 'content-type': 'application/json' },
     body: JSON.stringify({
-      ...more, turn_id: p.turnId, message: p.message, ...(p.id ? { id: p.id } : {}), ...(p.taken ? { taken: p.taken } : {}), ...(p.focus ? { focus: p.focus } : {}),
+      ...more, ...answerIn(), turn_id: p.turnId, message: p.message, ...(p.id ? { id: p.id } : {}), ...(p.taken ? { taken: p.taken } : {}), ...(p.focus ? { focus: p.focus } : {}),
       ...(p.images?.length ? { images: p.images.map((i) => ({ mimeType: i.mimeType, data: i.data })) } : {}), ...(p.compareWith?.length ? { compare_with: p.compareWith } : {}),
     }),
   });

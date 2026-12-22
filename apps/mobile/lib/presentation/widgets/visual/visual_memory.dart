@@ -1,5 +1,5 @@
-import 'package:flutter/material.dart';
 
+import '../../../core/l10n/ui.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../domain/entities/visual_project.dart';
 import '../glass.dart';
@@ -102,7 +102,7 @@ class _VisualMemoryViewState extends State<VisualMemoryView> {
               ),
           ]),
         ),
-        GlassMoreButton(tooltip: 'More for ${r.ref}', enabled: !widget.busy, items: [
+        GlassMoreButton(tooltip: tr('More for ${r.ref}'), enabled: !widget.busy, items: [
           if (!r.replaced) GlassMenuItem('Correct', Icons.edit_outlined, () => _edit(r)),
           GlassMenuItem('Delete', Icons.delete_outline_rounded, () => _delete(r), danger: true),
         ]),

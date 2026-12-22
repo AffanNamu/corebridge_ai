@@ -1,8 +1,8 @@
 import 'dart:async';
 import 'dart:io';
-import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:url_launcher/url_launcher.dart';
+import '../../core/l10n/ui.dart';
 import '../../core/network/aro_keys_client.dart';
 import '../../core/constants/ai_models.dart';
 import '../../core/constants/ai_providers.dart';

@@ -52,7 +52,8 @@ import { asksToContinue, resumeText, stateOf, summaryOf, type VisualImage, type 
 import { speechLanguage, speechText, unitsAloud } from '../_shared/voice.ts';
 import { cautions, usedOnPatients } from '../_shared/visual/safety.ts';
 import { categoryOf, pickSkills, VISUAL_SKILLS } from '../_shared/visual/skills.ts';
-import { checkReply, corrected, hazardOf, needsStrongModel, SayStream, type TurnInput, type TurnPhoto, turnPrompt } from '../_shared/visual/turn.ts';
+import { answerLanguage, inChosenLanguage, isPidgin } from '../_shared/languages.ts';
+import { checkReply, corrected, everydayProject, hazardOf, needsStrongModel, SayStream, type TurnInput, type TurnPhoto, turnPrompt } from '../_shared/visual/turn.ts';
 
 export interface VisualDeps {
   verify: (req: Request) => Promise<VerifiedUser | null>;
@@ -130,7 +131,7 @@ async function forApp(db: Db, storage: StorageApi | null, user: string, v: Visua
       report: report ? { kind: report.kind, summary: report.summary, text: report.text.map((t) => t.text).slice(0, 60), unsure: report.unsure.slice(0, 10) } : null,
     })),
     resume: resumeText(v),
-    cautions: cautions(v.hazard, usedOnPatients(`${v.equipment} ${v.problem}`) || v.category === 'medical_equipment'),
+    cautions: cautions(v.hazard, usedOnPatients(`${v.equipment} ${v.problem}`) || v.category === 'medical_equipment', everydayProject(v)),
   };
 }
 
@@ -437,6 +438,7 @@ async function turn(body: any, deps: TurnDeps, from?: { limits: GateResult; cate
     };
     const hazard = hazardOf(input);
     const prompt = turnPrompt(input, hazard);
+    prompt.system += inChosenLanguage(body.answer_in);
     if (body.spoken === true) prompt.system += `\n\nThe user is talking with you live. In SAY: at most 50 words. ${SPOKEN}`;
     send({ type: 'status', text: 'Thinking it through…' });
     const paid: { model: string; via?: string }[] = [];
@@ -489,7 +491,7 @@ async function turn(body: any, deps: TurnDeps, from?: { limits: GateResult; cate
     const visual = await forApp(db, storage, uid, await settle(db, uid, project.id));
     send({
       type: 'result', visual, say: result.say, notes: result.notes, cautions: result.cautions, suggest_solved: result.suggestSolved, ...(error ? { cut: true } : {}),
-      ...(body.spoken === true ? { spoken: aloud([result.say, ...result.notes, ...stepSafety(visual, existing)]) } : {}),
+      ...(body.spoken === true ? { spoken: aloud([result.say, ...result.notes, ...stepSafety(visual, existing)], !!answerLanguage(body.answer_in)) } : {}),
     });
   });
 }
@@ -499,11 +501,16 @@ const stepSafety = (now: Pick<VisualProjectFull, 'state' | 'records'>, before: V
   now.state.next_ref && now.state.next_ref !== before?.state.next_ref ? now.records.find((r) => r.ref === now.state.next_ref)?.body.safety ?? [] : [];
 
 /** The checked answer as a voice says it. */
-function aloud(lines: string[]): { text: string; lang?: string } {
+function aloud(lines: string[], pidgin = false): { text: string; lang?: string } {
   const text = speechText(lines.join('\n\n'));
-  const lang = speechLanguage(text)?.split('-')[0];
-  return { text: lang === 'en' ? unitsAloud(text) : text, ...(lang ? { lang } : {}) };
+  const heard = speechLanguage(text)?.split('-')[0];
+  const lang = isPidgin(text) || (pidgin && heard === 'en') ? 'pcm' : heard;
+  return { text: lang === 'en' || lang === 'pcm' ? unitsAloud(text) : text, ...(lang ? { lang } : {}) };
 }
+
+/** Ends with a finished sentence, in any script. */
+const WHOLE = /[\p{L}\p{N}"')\]][\s"')\]*]*[.!?…。！？؟।።][\s"')\]*”’»]*$/u;
+const HEAD_ONLY = /^[\s*`"#-]*(?:TALK|WORK|QUIET)\b[^\n]{0,40}$/i;
 
 /** ARO Live: a spoken answer, or a move into an ARO Vision project when there is real work to do. */
 async function live(body: any, deps: TurnDeps): Promise<Response> {
@@ -559,7 +566,7 @@ async function live(body: any, deps: TurnDeps): Promise<Response> {
     if (day?.left === 0) throw new ProviderError(`You have used today's ${day.limit} looks through the camera. Turn the video off to go on talking.`, 429, false);
     throw new ProviderError("ARO can't see through the camera right now. Turn the video off to go on talking, or try again later.", 503, true);
   }
-  const prompt = livePrompt(saidBefore(body.said), message, seeing, look);
+  const prompt = livePrompt(saidBefore(body.said), message, seeing, look, answerLanguage(body.answer_in));
   const traceId = crypto.randomUUID();
   const answer = async function* (): AsyncGenerator<string> {
     for (const [i, e] of endpoints.entries()) {
@@ -601,8 +608,14 @@ async function live(body: any, deps: TurnDeps): Promise<Response> {
       text += next.value;
     }
   } catch (err) {
-    await giveBack();
-    throw err;
+    // The model's server broke off. What is already a whole answer is still said.
+    const said = text.includes('\n') ? text.slice(text.indexOf('\n') + 1) : HEAD_ONLY.test(text) ? '' : text;
+    if (!WHOLE.test(said)) {
+      await giveBack();
+      throw err;
+    }
+    console.error('aro-visual live: cut off after an answer:', err instanceof Error ? err.message : err);
+    ended = true;
   }
   text = text.trimStart();
   const cut = text.indexOf('\n');
@@ -619,7 +632,19 @@ async function live(body: any, deps: TurnDeps): Promise<Response> {
     send({ type: 'live', ...mode });
     if (mode.mode === 'talk' && first) send({ type: 'say', text: first });
     if (mode.mode === 'quiet') await words.return(undefined);
-    else if (!ended) for await (const t of words) send({ type: 'say', text: t });
+    else if (!ended) {
+      let said = first;
+      try {
+        for await (const t of words) {
+          said += t;
+          send({ type: 'say', text: t });
+        }
+      } catch (err) {
+        // Broken off after the last sentence: the person has the whole answer. In the middle: they hear that, in plain words.
+        console.error('aro-visual live: cut off:', err instanceof Error ? err.message : err);
+        if (!WHOLE.test(said)) throw new ProviderError(watching ? 'The connection broke off. I am still looking.' : 'My answer was cut off. Ask me again.', 502, true);
+      }
+    }
     send({ type: 'done' });
   });
 }

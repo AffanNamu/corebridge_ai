@@ -2,9 +2,9 @@ import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
-import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
 
+import '../../../core/l10n/ui.dart';
 import '../../../core/avatar/avatar_life.dart';
 import '../../../core/avatar/avatar_pack.dart';
 

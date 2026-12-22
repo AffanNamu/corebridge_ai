@@ -1,13 +1,14 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
-import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import '../../core/l10n/ui.dart';
 import '../../core/di/providers.dart';
 import '../../core/providers/app_preferences_provider.dart';
 import '../../core/providers/selected_model_provider.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/theme/theme_controller.dart';
 import '../widgets/account_sheets.dart';
+import '../widgets/speech_choice_sheet.dart';
 import '../widgets/terms_sheet.dart';
 
 class SettingsScreen extends ConsumerStatefulWidget {
@@ -207,7 +208,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                           _isLoadingProfile ? '…' : (_displayName?.isNotEmpty == true ? _displayName! : email.split('@').first),
                           style: TextStyle(color: AppColors.textPrimary, fontWeight: FontWeight.w600, fontSize: 15),
                         ),
-                        Text(email, style: TextStyle(color: AppColors.textMuted, fontSize: 13)),
+                        PlainText(email, style: TextStyle(color: AppColors.textMuted, fontSize: 13)),
                       ],
                     ),
                   ),
@@ -238,6 +239,11 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
               Text('System default follows your device. Your choice is saved and follows your account to your other devices.',
                   style: TextStyle(color: AppColors.textMuted, fontSize: 12, height: 1.35)),
             ],
+          ),
+          _sectionCard(
+            title: 'Language and voice',
+            subtitle: 'How ARO talks to you, in the chat and in ARO Live.',
+            children: const [SpeechChoicePanel()],
           ),
           _sectionCard(
             title: 'AI Preferences',

@@ -1,5 +1,6 @@
 'use client';
 
+import { confirm } from '@/lib/pidgin';
 import { CheckCircle2, Database, ExternalLink, X, XCircle } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { type Connection, connectService, disconnectGitHub, serviceConnections, testConnection } from '@/lib/code';

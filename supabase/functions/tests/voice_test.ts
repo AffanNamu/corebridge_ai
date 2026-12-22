@@ -50,6 +50,15 @@ Deno.test('voice: the language of a text picks the voice; languages without a vo
   assertEquals(pickVoice('Sannu da zuwa, ina kwana? Na gode.'), null);
 });
 
+Deno.test('voice: Pidgin is read by an English voice, never by an Italian one; the accent and the speaker are the user\'s choice', () => {
+  const t = 'Di phone dey hot because e dey charge. Make you no use am now.';
+  assertEquals(speechLanguage(t), 'en-us');
+  assertEquals(pickVoice(t, { gender: 'male' }), 'am_michael');
+  assertEquals(pickVoice('The phone is hot.', { gender: 'male', accent: 'GB' }), 'bm_george');
+  assertEquals(pickVoice('The phone is hot.', { gender: 'female', accent: 'NG' }), 'af_heart');
+  assertEquals(pickVoice('Le téléphone est chaud et il est dans la maison.', { accent: 'GB' }), 'ff_siwis');
+});
+
 Deno.test('voice: requests that ask for a voice-over, and the voice they describe', () => {
   for (const t of ['Make a 15-second video about solar power with a voice-over', 'an explainer, narrated', 'add narration to it',
     'a promo with a male voice', 'make a video with a narrator']) {

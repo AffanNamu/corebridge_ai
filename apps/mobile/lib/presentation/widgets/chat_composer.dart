@@ -1,9 +1,9 @@
 import 'dart:convert';
 import 'dart:typed_data';
 import 'package:file_picker/file_picker.dart';
-import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:image_picker/image_picker.dart';
+import '../../core/l10n/ui.dart';
 import '../../core/di/providers.dart';
 import '../../core/providers/draft_message_provider.dart';
 import '../../core/providers/selected_model_provider.dart';
@@ -462,7 +462,7 @@ class _ChatComposerState extends ConsumerState<ChatComposer> {
                     children: [
                       IconButton(
                         icon: Icon(Icons.add_circle_outline_rounded, color: AppColors.textSecondary),
-                        tooltip: 'Add files',
+                        tooltip: tr('Add files'),
                         onPressed: _showAttachMenu,
                       ),
                       // The chips scroll sideways on narrow phones instead of overflowing.
@@ -478,14 +478,14 @@ class _ChatComposerState extends ConsumerState<ChatComposer> {
                             ? BreathingMicButton(onTap: _toggleVoiceInput)
                             : IconButton(
                                 icon: Icon(Icons.mic_none_rounded, color: AppColors.textSecondary),
-                                tooltip: 'Voice input',
+                                tooltip: tr('Voice input'),
                                 onPressed: _toggleVoiceInput,
                               ),
                       if (!widget.isSending && !_isListening && !_hasText)
                         IconButton(
                           key: const ValueKey('open-aro-live'),
                           icon: Icon(Icons.graphic_eq_rounded, color: AppColors.textSecondary),
-                          tooltip: 'Talk with ARO Live',
+                          tooltip: tr('Talk with ARO Live'),
                           onPressed: () => openLive(context),
                         ),
                       if (widget.isSending)
@@ -494,7 +494,7 @@ class _ChatComposerState extends ConsumerState<ChatComposer> {
                           margin: const EdgeInsets.only(right: 2),
                           child: IconButton(
                             icon: Icon(Icons.stop_rounded, color: AppColors.textPrimary),
-                            tooltip: 'Stop',
+                            tooltip: tr('Stop'),
                             onPressed: widget.onStop,
                           ),
                         ),
@@ -505,7 +505,7 @@ class _ChatComposerState extends ConsumerState<ChatComposer> {
                           margin: const EdgeInsets.only(right: 2),
                           child: IconButton(
                             icon: Icon(Icons.arrow_upward_rounded, color: AppColors.onAccent),
-                            tooltip: widget.isSending ? 'Send when ARO finishes' : 'Send',
+                            tooltip: tr(widget.isSending ? 'Send when ARO finishes' : 'Send'),
                             onPressed: _hasText ? _submit : null,
                           ),
                         ),
@@ -614,7 +614,7 @@ class _ChatComposerState extends ConsumerState<ChatComposer> {
       title: d.name,
       subtitle: '${_words(d.text)}${d.truncated ? ' · first part only' : ''} · sent with your message',
       trailing: IconButton(
-        tooltip: 'Remove ${d.name}',
+        tooltip: tr('Remove ${d.name}'),
         icon: Icon(Icons.close_rounded, size: 18, color: AppColors.textMuted),
         onPressed: () => setState(() => _docs.removeAt(index)),
       ),

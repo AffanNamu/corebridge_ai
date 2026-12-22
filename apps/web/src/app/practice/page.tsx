@@ -1,5 +1,6 @@
 'use client';
 
+import { confirm, prompt } from '@/lib/pidgin';
 import { ArrowLeft, Pencil, Play, Trash2 } from 'lucide-react';
 import { useRouter } from 'next/navigation';
 import { useCallback, useEffect, useRef, useState } from 'react';

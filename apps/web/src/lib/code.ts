@@ -1,5 +1,6 @@
 'use client';
 
+import { answerIn } from './speech';
 import { type AgentEvent, readAgentStream } from './agent_stream';
 import { addDoc, collection, deleteField, doc, getDoc, setDoc, updateDoc } from 'firebase/firestore';
 import { callFn, functionsUrl } from './api';
@@ -346,6 +347,7 @@ export async function* runCode(opts: {
     ...(opts.continueRun ? { continue: true } : {}),
     // This page starts the next round by itself when `done` says auto (docs/BIG_JOBS.md).
     autoContinue: true,
+    ...answerIn(),
     ...(opts.state ? { state: opts.state } : {}),
     ...(opts.confirm ? { confirm: opts.confirm } : {}),
     ...(opts.answer ? { answer: opts.answer } : {}),

@@ -2,10 +2,10 @@ import 'dart:convert';
 import 'dart:ui' show PlatformDispatcher;
 
 import 'package:file_picker/file_picker.dart';
-import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../../../core/l10n/ui.dart';
 import '../../../core/di/providers.dart';
 import '../../../core/providers/library_providers.dart';
 import '../../../core/theme/app_theme.dart';
@@ -385,7 +385,7 @@ class _PracticeSetUpState extends ConsumerState<PracticeSetUp> {
               for (final x in brief.part(key))
                 Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
                   Expanded(child: Padding(padding: const EdgeInsets.symmetric(vertical: 8), child: Text(x, style: TextStyle(color: AppColors.textPrimary, fontSize: 14)))),
-                  IconButton(tooltip: 'Remove: $x', visualDensity: VisualDensity.compact, icon: Icon(Icons.close_rounded, size: 16, color: AppColors.textMuted), onPressed: () => setState(() => _brief = brief.without(key, x))),
+                  IconButton(tooltip: tr('Remove: $x'), visualDensity: VisualDensity.compact, icon: Icon(Icons.close_rounded, size: 16, color: AppColors.textMuted), onPressed: () => setState(() => _brief = brief.without(key, x))),
                 ]),
             ],
         ]),

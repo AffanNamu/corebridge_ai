@@ -1,8 +1,8 @@
 import 'dart:async';
 
-import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../../core/l10n/ui.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/utils/agent_story.dart';
 import '../../domain/entities/work_step.dart';

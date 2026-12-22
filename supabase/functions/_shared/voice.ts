@@ -7,6 +7,8 @@
 //
 // Switched on with ARO_VOICE=on (Supabase secrets) once the sandbox endpoint runs an image with the voice models.
 
+import { isPidgin } from './languages.ts';
+
 export type VoiceLang = 'en-us' | 'en-gb' | 'es' | 'fr' | 'hi' | 'it' | 'pt-br' | 'zh';
 
 export interface VoiceInfo {
@@ -118,6 +120,8 @@ export function speechLanguage(text: string): VoiceLang | null {
   if (deva / letters.length > 0.3) return 'hi';
   if (latin / letters.length < 0.6) return null; // Arabic, Cyrillic, Ethiopic, Japanese kana, ... : no voice yet
   if (UNSUPPORTED_LETTERS.test(text)) return null;
+  // Pidgin's "di", "e" and "na" look like Italian or Hausa; an English voice says it best until ARO has its own.
+  if (isPidgin(text)) return 'en-us';
   const words = text.toLowerCase().match(/[\p{L}']+/gu) ?? [];
   const scores: Record<string, number> = {};
   for (const [lang, list] of Object.entries(STOPWORDS)) {
@@ -133,12 +137,13 @@ export function speechLanguage(text: string): VoiceLang | null {
 }
 
 /** The voice to use: the one asked for if it exists, else the best voice for the language (and gender) of the text. */
-export function pickVoice(text: string, opts: { voice?: unknown; gender?: unknown; lang?: VoiceLang } = {}): string | null {
+export function pickVoice(text: string, opts: { voice?: unknown; gender?: unknown; lang?: VoiceLang; accent?: unknown } = {}): string | null {
   if (isVoice(opts.voice)) return opts.voice;
   const lang = opts.lang ?? speechLanguage(text);
   if (!lang) return null;
   const gender = opts.gender === 'male' ? 'male' : 'female';
-  return DEFAULT_VOICES[lang][gender];
+  // The accent chosen in Settings, where ARO Voice has it.
+  return DEFAULT_VOICES[lang === 'en-us' && opts.accent === 'GB' ? 'en-gb' : lang][gender];
 }
 
 export const SUPPORTED_LANGUAGES_TEXT =

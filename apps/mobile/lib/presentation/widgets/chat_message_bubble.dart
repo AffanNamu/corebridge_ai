@@ -1,9 +1,9 @@
 import 'dart:convert';
-import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_markdown/flutter_markdown.dart';
 import 'package:go_router/go_router.dart';
 import 'package:url_launcher/url_launcher.dart';
+import '../../core/l10n/ui.dart';
 import '../../core/constants/free_models.dart';
 import '../../core/theme/app_theme.dart';
 import '../../domain/entities/message_entity.dart';
@@ -233,7 +233,7 @@ class _ChatMessageBubbleState extends State<ChatMessageBubble> {
             if (_thinkingExpanded)
               Padding(
                 padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
-                child: Text(thinking, style: TextStyle(color: AppColors.textMuted, fontSize: 13, height: 1.4, fontStyle: FontStyle.italic)),
+                child: PlainText(thinking, style: TextStyle(color: AppColors.textMuted, fontSize: 13, height: 1.4, fontStyle: FontStyle.italic)),
               ),
           ],
         ),
@@ -359,7 +359,7 @@ class _ChatMessageBubbleState extends State<ChatMessageBubble> {
             padding: const EdgeInsets.fromLTRB(10, 10, 40, 10),
             child: SingleChildScrollView(
               scrollDirection: Axis.horizontal,
-              child: Text(code, style: TextStyle(fontFamily: 'monospace', fontSize: 13, color: AppColors.textPrimary)),
+              child: PlainText(code, style: TextStyle(fontFamily: 'monospace', fontSize: 13, color: AppColors.textPrimary)),
             ),
           ),
           Positioned(

@@ -1,7 +1,8 @@
 'use client';
 
-import { AudioLines, Flashlight, Keyboard, Mic, MicOff, Send, SwitchCamera, Video, VideoOff, X } from 'lucide-react';
+import { AudioLines, AudioWaveform, Flashlight, Keyboard, Mic, MicOff, Send, SwitchCamera, Video, VideoOff, X } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { SpeechPanel } from '@/components/Speech';
 import { useTermsGate } from '@/components/TermsDialog';
 import { MAX_IMAGE_SIDE, type ImageAttachment } from '@/lib/attachments';
 import { Ears, LiveTalk, type LiveView } from '@/lib/live';
@@ -24,6 +25,7 @@ export function LiveScreen({ projectId = null, video: withVideo = false, onClose
   const [typed, setTyped] = useState('');
   const [hears, setHears] = useState(true);
   const [typing, setTyping] = useState(false);
+  const [choosing, setChoosing] = useState(false);
   /** The camera's lamp: null when it has none. */
   const [light, setLight] = useState<boolean | null>(null);
   const talk = useRef<LiveTalk | null>(null);
@@ -141,9 +143,19 @@ export function LiveScreen({ projectId = null, video: withVideo = false, onClose
           {v.projectId && <button className="mt-2 rounded-full border border-accent bg-black/60 px-4 py-2 text-sm" onClick={close}>{['ARO Vision', FIELDS[v.category], 'Open'].filter(Boolean).join(' · ')}</button>}
         </div>
         {video && light !== null && <button className={`rounded-full p-3 ${light ? 'bg-white text-black' : 'bg-black/60'}`} aria-pressed={light} aria-label={light ? 'Turn off the light' : 'Turn on the light'} onClick={() => { void stream.current?.getVideoTracks()[0]?.applyConstraints({ advanced: [{ torch: !light } as MediaTrackConstraintSet] }).then(() => setLight(!light)).catch(() => {}); }}><Flashlight size={20} aria-hidden /></button>}
+        <button className="rounded-full bg-black/60 p-3" aria-label="Language and voice" title="Language and voice" onClick={() => { if (busy) talk.current?.interrupt(); talk.current?.mute(); setChoosing(true); }}><AudioWaveform size={20} aria-hidden /></button>
         {hears && <button className="rounded-full bg-black/60 p-3" aria-pressed={typing} aria-label="Type instead" onClick={() => setTyping(!typing)}><Keyboard size={20} aria-hidden /></button>}
         {video && cameras > 1 && <button className="rounded-full bg-black/60 p-3" aria-label="Switch camera" onClick={() => { const n = side === 'environment' ? 'user' : 'environment'; setSide(n); void on(n); }}><SwitchCamera size={20} aria-hidden /></button>}
       </header>
+      {choosing && (
+        <div role="dialog" aria-modal="true" aria-label="Language and voice" className="absolute inset-0 z-10 grid place-items-center overflow-y-auto bg-black/70 p-4">
+          <div className="card w-full max-w-md p-5">
+            <h2 className="text-lg font-semibold text-text-primary">Language and voice</h2>
+            <SpeechPanel />
+            <button className="btn-primary mt-4 w-full" onClick={() => { setChoosing(false); talk.current?.listen(); }}>Done</button>
+          </div>
+        </div>
+      )}
       <div className="relative grid min-h-0 flex-1 place-items-center">
         {!video && (
           <button onClick={tap} aria-label={v.state === 'quiet' ? 'Talk' : busy ? 'Stop and talk' : 'Send now'}

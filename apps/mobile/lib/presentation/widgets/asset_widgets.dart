@@ -1,10 +1,10 @@
-import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../../core/l10n/ui.dart';
 import '../../core/di/providers.dart';
 import '../../core/providers/library_providers.dart';
 import '../../core/theme/app_theme.dart';
@@ -87,7 +87,7 @@ class AssetTile extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(asset.title, maxLines: 1, overflow: TextOverflow.ellipsis,
+                PlainText(asset.title, maxLines: 1, overflow: TextOverflow.ellipsis,
                     style: TextStyle(color: AppColors.textPrimary, fontSize: 15, fontWeight: FontWeight.w600)),
                 const SizedBox(height: 3),
                 Text(assetSubtitle(asset), maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: AppColors.textMuted, fontSize: 12.5)),
@@ -233,7 +233,7 @@ class _AssetSheetState extends ConsumerState<_AssetSheet> {
             const ListTile(title: Text('Move to project', style: TextStyle(fontWeight: FontWeight.w700))),
             ListTile(leading: const Icon(Icons.inbox_rounded), title: const Text('No project'), onTap: () => Navigator.pop(c, '')),
             for (final p in projects)
-              ListTile(leading: const Icon(Icons.folder_rounded), title: Text(p.name), onTap: () => Navigator.pop(c, p.id)),
+              ListTile(leading: const Icon(Icons.folder_rounded), title: PlainText(p.name), onTap: () => Navigator.pop(c, p.id)),
           ],
         ),
       ),

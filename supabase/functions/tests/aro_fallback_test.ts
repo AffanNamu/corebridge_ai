@@ -34,7 +34,7 @@ Deno.test('chat: an error after text has streamed is not retried (no two answers
   await assertRejects(
     () => streamWithFallback(aroEndpoints('text', 'aro-code', env), [{ role: 'user', content: 'x' }], false, fetchImpl, () => {}),
     ProviderError,
-    'boom',
+    'The answer was cut off',
   );
 });
 

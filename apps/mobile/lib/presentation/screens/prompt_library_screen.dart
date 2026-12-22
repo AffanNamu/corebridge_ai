@@ -1,8 +1,8 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
-import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import '../../core/l10n/ui.dart';
 import '../../core/di/providers.dart';
 import '../../core/providers/conversation_provider.dart';
 import '../../core/providers/draft_message_provider.dart';
@@ -315,7 +315,7 @@ class _PromptLibraryScreenState extends ConsumerState<PromptLibraryScreen> {
                 child: IconButton(
                   style: IconButton.styleFrom(backgroundColor: Glass.fill, side: BorderSide(color: Glass.edge)),
                   icon: Icon(Icons.menu_rounded, color: AppColors.textPrimary),
-                  tooltip: 'Menu',
+                  tooltip: tr('Menu'),
                   onPressed: () => ref.read(scaffoldKeyProvider).currentState?.openDrawer(),
                 ),
               ),
@@ -437,7 +437,7 @@ class _PromptSheet extends StatelessWidget {
               GlassIconTile(promptCategoryIcon(prompt.mine ? 'Mine' : prompt.category), size: 40),
               const SizedBox(width: 12),
               Expanded(child: Text(prompt.title, style: TextStyle(color: AppColors.textPrimary, fontSize: 20, fontWeight: FontWeight.w800))),
-              IconButton(tooltip: 'Copy', onPressed: onCopy, icon: Icon(Icons.copy_rounded, color: AppColors.textSecondary, size: 20)),
+              IconButton(tooltip: tr('Copy'), onPressed: onCopy, icon: Icon(Icons.copy_rounded, color: AppColors.textSecondary, size: 20)),
             ]),
             const SizedBox(height: 14),
             Flexible(

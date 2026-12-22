@@ -1,5 +1,6 @@
 'use client';
 
+import { confirm } from '@/lib/pidgin';
 import { CheckCircle2, Circle, CircleDashed, Cloud, ExternalLink, GitCommitHorizontal, GitPullRequest, MinusCircle } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { callFn, type Job } from '@/lib/api';
@@ -158,7 +159,7 @@ export function BackgroundBuilds({ repo }: { repo: Repo }) {
   };
 
   const stop = async (b: Build) => {
-    if (!window.confirm(`Stop this build? Commits ARO already pushed stay on ${platformOf(repo)}.`)) return;
+    if (!confirm(`Stop this build? Commits ARO already pushed stay on ${platformOf(repo)}.`)) return;
     await callFn('aro-jobs', 'job_cancel', { id: b.id }).catch(() => {});
     await load();
   };

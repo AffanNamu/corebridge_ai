@@ -1,9 +1,9 @@
 import 'dart:typed_data';
 
-import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:image_picker/image_picker.dart';
 
+import '../../core/l10n/ui.dart';
 import '../../core/di/providers.dart';
 import '../../core/studios/studio_catalog.dart';
 import '../../core/theme/app_theme.dart';
@@ -168,7 +168,7 @@ class _ImageStudioScreenState extends ConsumerState<ImageStudioScreen> {
                           child: IconButton.filledTonal(
                             visualDensity: VisualDensity.compact,
                             iconSize: 16,
-                            tooltip: 'Remove photo',
+                            tooltip: tr('Remove photo'),
                             onPressed: () => setState(() => _photos.removeAt(i)),
                             icon: const Icon(Icons.close_rounded),
                           ),

@@ -2,8 +2,8 @@ import 'dart:async';
 import 'dart:io' show HttpException;
 import 'dart:typed_data';
 
-import 'package:flutter/material.dart';
 
+import '../../core/l10n/ui.dart';
 import '../../core/theme/app_theme.dart';
 import '../../domain/entities/aro_job.dart';
 
@@ -247,7 +247,7 @@ class _BrowserTakeoverPanelState extends State<BrowserTakeoverPanel> {
               key: const ValueKey('browser-takeover-send'),
               onPressed: f == null || _sending ? null : _typeText,
               icon: const Icon(Icons.keyboard_return_rounded, size: 18),
-              tooltip: 'Type it',
+              tooltip: tr('Type it'),
             ),
           ]),
         ),
@@ -273,7 +273,7 @@ class _BrowserTakeoverPanelState extends State<BrowserTakeoverPanel> {
                     visualDensity: VisualDensity.compact,
                     avatar: icon == null ? null : Icon(icon, size: 16),
                     label: Text(label, style: const TextStyle(fontSize: 12.5)),
-                    tooltip: id == 'up' || id == 'down' ? 'Scroll ${label.toLowerCase()}' : null,
+                    tooltip: id == 'up' || id == 'down' ? tr('Scroll ${label.toLowerCase()}') : null,
                     onPressed: f == null || _sending ? null : () => _send([action]),
                   ),
                 ),

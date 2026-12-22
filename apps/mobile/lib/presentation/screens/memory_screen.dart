@@ -1,6 +1,6 @@
-import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../core/l10n/ui.dart';
 import '../../core/di/providers.dart';
 import '../../core/theme/app_theme.dart';
 import '../widgets/glass.dart';
@@ -116,7 +116,7 @@ class _MemoryScreenState extends ConsumerState<MemoryScreen> {
         ],
       ),
       floatingActionButton: enabled == true
-          ? FloatingActionButton(onPressed: _add, tooltip: 'Add a memory', child: const Icon(Icons.add_rounded))
+          ? FloatingActionButton(onPressed: _add, tooltip: tr('Add a memory'), child: const Icon(Icons.add_rounded))
           : null,
       body: RefreshIndicator(
         onRefresh: _load,
@@ -162,7 +162,7 @@ class _MemoryScreenState extends ConsumerState<MemoryScreen> {
                     switch (m['source']) { 'explicit' => 'You asked ARO to remember', 'manual' => 'Added by you', _ => 'Noticed from your chat' },
                     style: TextStyle(color: AppColors.textMuted, fontSize: 12),
                   ),
-                  trailing: IconButton(icon: const Icon(Icons.close_rounded), tooltip: 'Forget this', onPressed: () => _delete(m['id'] as String)),
+                  trailing: IconButton(icon: const Icon(Icons.close_rounded), tooltip: tr('Forget this'), onPressed: () => _delete(m['id'] as String)),
                 ),
               ),
           ],

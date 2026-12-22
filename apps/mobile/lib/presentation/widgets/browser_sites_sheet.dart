@@ -1,8 +1,8 @@
 import 'dart:io';
 
-import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../core/l10n/ui.dart';
 import '../../core/di/providers.dart';
 import '../../core/network/studio_client.dart';
 import '../../core/theme/app_theme.dart';
@@ -125,7 +125,7 @@ class _BrowserSitesViewState extends State<BrowserSitesView> {
           Icon(Icons.shield_outlined, color: AppColors.accentText),
           const SizedBox(width: 10),
           const Expanded(child: Text('Site rules', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700))),
-          IconButton(tooltip: 'Close', icon: const Icon(Icons.close_rounded), onPressed: () => Navigator.of(context).maybePop()),
+          IconButton(tooltip: tr('Close'), icon: const Icon(Icons.close_rounded), onPressed: () => Navigator.of(context).maybePop()),
         ]),
       ),
       Expanded(
@@ -237,7 +237,7 @@ class _BrowserSitesViewState extends State<BrowserSitesView> {
         subtitle: Text(siteRuleMeaning(s.rule), style: TextStyle(color: AppColors.textMuted, fontSize: 12)),
         trailing: Row(mainAxisSize: MainAxisSize.min, children: [
           PopupMenuButton<String>(
-            tooltip: 'Change rule',
+            tooltip: tr('Change rule'),
             enabled: !_busy,
             onSelected: (r) => _run(() async => widget.save(s.host, r)),
             itemBuilder: (_) => [
@@ -247,7 +247,7 @@ class _BrowserSitesViewState extends State<BrowserSitesView> {
             child: _ruleBadge(s.rule),
           ),
           const SizedBox(width: 8),
-          GlassMoreButton(tooltip: 'More for ${s.host}', enabled: !_busy, items: [
+          GlassMoreButton(tooltip: tr('More for ${s.host}'), enabled: !_busy, items: [
             GlassMenuItem('Remove', Icons.delete_outline_rounded, () => _run(() => widget.remove(s.host)), danger: true),
           ]),
         ]),

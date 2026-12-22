@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:firebase_auth/firebase_auth.dart';
+import '../l10n/speech_choice.dart';
 
 /// A clip ARO Voice made (or is still making). Every clip carries ARO's AudioSeal watermark.
 class VoiceClip {
@@ -69,7 +70,8 @@ class VoiceClient {
   /// Reads [text] (Markdown is cleaned first: code, links and tables are skipped). Waits until the clip is ready;
   /// a cold voice worker can take about half a minute the first time.
   Future<VoiceClip> speak(String text, {String? voice, double speed = 1.0}) async {
-    var clip = VoiceClip.fromMap(await call('speak', {'text': text, if (voice != null) 'voice': voice, 'speed': speed}));
+    final heard = SpeechChoice.current;
+    var clip = VoiceClip.fromMap(await call('speak', {'text': text, if (voice != null) 'voice': voice, 'speed': speed, if (voice == null) ...heard.toVoice}));
     final deadline = DateTime.now().add(const Duration(minutes: 4));
     while (!clip.ready) {
       if (clip.job == null || clip.key == null || DateTime.now().isAfter(deadline)) {

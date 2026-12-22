@@ -1,6 +1,6 @@
-import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../../core/l10n/ui.dart';
 import '../../core/network/connect_client.dart';
 import '../../core/theme/app_theme.dart';
 import '../../domain/entities/aro_connection.dart';

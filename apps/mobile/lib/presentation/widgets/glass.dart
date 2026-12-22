@@ -1,7 +1,7 @@
 import 'dart:ui';
 
-import 'package:flutter/material.dart';
 
+import '../../core/l10n/ui.dart';
 import '../../core/theme/app_theme.dart';
 
 // The 2026 "glass" look shared by screens: a soft background with green light, frosted cards with a white edge and a
@@ -170,7 +170,7 @@ class GlassSearchField extends StatelessWidget {
           ),
           if (controller.text.isNotEmpty)
             IconButton(
-              tooltip: 'Clear',
+              tooltip: tr('Clear'),
               icon: Icon(Icons.close_rounded, size: 18, color: AppColors.textMuted),
               onPressed: () {
                 controller.clear();
@@ -290,7 +290,7 @@ class GlassMoreButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return PopupMenuButton<int>(
-      tooltip: tooltip,
+      tooltip: tr(tooltip),
       enabled: enabled,
       position: PopupMenuPosition.under,
       offset: const Offset(0, 6),

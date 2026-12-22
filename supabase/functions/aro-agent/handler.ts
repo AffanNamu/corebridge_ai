@@ -75,6 +75,7 @@ import { formatStubs, MAX_STUB_ROUNDS } from './stubs.ts';
 import { looksSpoken, readingBlock, readingText, understand } from '../_shared/understand.ts';
 import { type ForeignReading, foreignBlock, LANGUAGE_RULE, looksForeign, readForeign } from '../_shared/message_language.ts';
 import { adlamToLatin, inAdlam, isAdlam } from '../_shared/adlam.ts';
+import { inChosenLanguage } from '../_shared/languages.ts';
 import { APPROVE, approvalQuestion, changesRepo, planFromArgs, fallbackPlan, formatPlan, MAX_PLAN_REFUSALS, needsApproval, planScope } from './plan.ts';
 import { screenshotSaver, type ScreenshotSaver } from '../_shared/screenshots.ts';
 import { ScreenshotGuard } from './preview.ts';
@@ -648,6 +649,7 @@ export async function handleRequest(req: Request, deps: AgentDeps): Promise<Resp
           saveScreenshots: storage ? screenshotSaver(storage, user.uid) : undefined,
           saveInstalls: db ? installSaver(db, user.uid, () => agentState.sessionId) : undefined,
           autoPackages: body.autoPackages === true,
+          spokenIn: inChosenLanguage(body.answer_in),
           autoContinue: body.autoContinue === true,
           otherSource,
           registryFetch: deps.registryFetch ?? deps.fetchImpl,
@@ -746,6 +748,8 @@ interface RunOptions {
   userMessage?: string;
   /** userMessage only says to carry on with the current plan (background builds): the plan stays valid. */
   carryOn?: boolean;
+  /** The language the user set for everything ARO says, ready to put after the instructions. */
+  spokenIn?: string;
   /** Pictures attached to userMessage: for the model itself, or read for it by ARO Vision. Never stored. */
   pictures?: AgentPictures;
   /** Saves the state (Postgres) after each step. */
@@ -1052,7 +1056,7 @@ export async function runAgent(
         for (let attempt = 1; ; attempt++) {
           const started = options.now();
           try {
-            turn = await callWithFallback(endpoints, systemPrompt(state, options.lessons, runner.sandboxEnabled, options.skills, runner.docsEnabled, runner.mcp?.tools, experts, options.capabilities, options.platform, [...(options.services?.promptLines() ?? []), ...(runner.accounts ? [`   ${CONNECT_PROMPT_LINE}`] : [])]), compactTranscript(state.transcript, caps.transcriptChars), tools(), options.fetchImpl, caps.turnTokens);
+            turn = await callWithFallback(endpoints, systemPrompt(state, options.lessons, runner.sandboxEnabled, options.skills, runner.docsEnabled, runner.mcp?.tools, experts, options.capabilities, options.platform, [...(options.services?.promptLines() ?? []), ...(runner.accounts ? [`   ${CONNECT_PROMPT_LINE}`] : [])]) + (options.spokenIn ?? ''), compactTranscript(state.transcript, caps.transcriptChars), tools(), options.fetchImpl, caps.turnTokens);
             const used = turn.usage ?? {
               input: Math.ceil(JSON.stringify(state.transcript).length / 3),
               output: Math.ceil((turn.text.length + JSON.stringify(turn.toolCalls).length) / 3),

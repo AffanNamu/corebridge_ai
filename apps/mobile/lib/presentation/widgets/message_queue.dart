@@ -1,5 +1,5 @@
-import 'package:flutter/material.dart';
 
+import '../../core/l10n/ui.dart';
 import '../../core/theme/app_theme.dart';
 
 /// Messages the user sent while ARO was still working, numbered in the order ARO will take them
@@ -62,7 +62,7 @@ class MessageQueueView extends StatelessWidget {
               ),
               IconButton(
                 icon: Icon(Icons.close_rounded, size: 18, color: AppColors.textMuted),
-                tooltip: 'Remove message ${i + 1}',
+                tooltip: tr('Remove message ${i + 1}'),
                 visualDensity: VisualDensity.compact,
                 onPressed: () => onRemove(i),
               ),

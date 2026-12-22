@@ -1,7 +1,7 @@
 import 'package:file_picker/file_picker.dart';
-import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../core/l10n/ui.dart';
 import '../../core/di/providers.dart';
 import '../../core/theme/app_theme.dart';
 import '../widgets/shell_menu_button.dart';
@@ -144,7 +144,7 @@ class _KnowledgeBaseScreenState extends ConsumerState<KnowledgeBaseScreen> {
     return Scaffold(
       appBar: AppBar(leading: shellMenuButton(context), 
         title: const Text('Knowledge Base'),
-        actions: [IconButton(icon: const Icon(Icons.content_paste_rounded), tooltip: 'Paste text', onPressed: _busy == null ? _paste : null)],
+        actions: [IconButton(icon: const Icon(Icons.content_paste_rounded), tooltip: tr('Paste text'), onPressed: _busy == null ? _paste : null)],
       ),
       floatingActionButton: FloatingActionButton.extended(
         onPressed: _busy == null ? _upload : null,
@@ -185,7 +185,7 @@ class _KnowledgeBaseScreenState extends ConsumerState<KnowledgeBaseScreen> {
                     '${doc['embedded'] == true ? ' · semantic search' : ''}',
                     style: TextStyle(color: AppColors.textMuted, fontSize: 12),
                   ),
-                  trailing: GlassMoreButton(tooltip: 'More for ${doc['title']}', items: [GlassMenuItem('Delete', Icons.delete_outline_rounded, () => _delete(doc), danger: true)]),
+                  trailing: GlassMoreButton(tooltip: tr('More for ${doc['title']}'), items: [GlassMenuItem('Delete', Icons.delete_outline_rounded, () => _delete(doc), danger: true)]),
                 ),
               ),
           ],

@@ -1,5 +1,6 @@
 'use client';
 
+import { SpeechPanel } from '@/components/Speech';
 import { useEffect, useState } from 'react';
 import { ContactCard, DeleteAccountCard } from '@/components/AccountCards';
 import { onAuthStateChanged } from 'firebase/auth';
@@ -140,6 +141,12 @@ export default function SettingsPage() {
               System default follows your device. Your choice is saved and follows your account to the app and your other devices.
             </p>
             <div className="mt-4"><ThemePicker /></div>
+          </section>
+
+          <section className="card mt-6 p-5" aria-labelledby="speech">
+            <h2 id="speech" className="text-lg font-semibold text-text-primary">Language and voice</h2>
+            <p className="mt-1 text-sm text-text-secondary">How ARO talks to you, in the chat and in ARO Live.</p>
+            <SpeechPanel />
           </section>
 
           <section className="card mt-6 p-5" aria-labelledby="legal">

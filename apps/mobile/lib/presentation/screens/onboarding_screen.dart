@@ -1,6 +1,6 @@
-import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../core/l10n/ui.dart';
 import '../../core/studios/studio_catalog.dart';
 import '../../core/theme/app_theme.dart';
 import '../../data/local/local_cache.dart';

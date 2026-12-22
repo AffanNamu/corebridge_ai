@@ -5,9 +5,9 @@
 import 'dart:convert';
 
 import 'package:file_picker/file_picker.dart';
-import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../core/l10n/ui.dart';
 import '../../core/di/providers.dart';
 import '../../core/providers/conversation_provider.dart';
 import '../../core/providers/discussion_provider.dart';
@@ -237,12 +237,12 @@ class DiscussionBar extends StatelessWidget {
                     ]),
                   ),
                   IconButton(
-                    tooltip: 'Correct how ARO read it',
+                    tooltip: tr('Correct how ARO read it'),
                     onPressed: onCorrect,
                     icon: Icon(Icons.rate_review_outlined, size: 20, color: AppColors.textSecondary),
                   ),
                   IconButton(
-                    tooltip: 'End the discussion',
+                    tooltip: tr('End the discussion'),
                     onPressed: onEnd,
                     icon: Icon(Icons.close_rounded, size: 20, color: AppColors.textSecondary),
                   ),
@@ -542,13 +542,13 @@ class _SuggestionCard extends ConsumerWidget {
         children: [
           Text('Your words', style: TextStyle(color: AppColors.textMuted, fontSize: 11, fontWeight: FontWeight.w600)),
           const SizedBox(height: 2),
-          Text(s.original,
+          PlainText(s.original,
               style: TextStyle(
                   color: AppColors.textSecondary, decoration: decision == 'accepted' ? TextDecoration.lineThrough : null, height: 1.4)),
           const SizedBox(height: 8),
           Text('Suggested', style: TextStyle(color: AppColors.accentText, fontSize: 11, fontWeight: FontWeight.w600)),
           const SizedBox(height: 2),
-          Text(s.suggested, style: TextStyle(color: AppColors.textPrimary, height: 1.4)),
+          PlainText(s.suggested, style: TextStyle(color: AppColors.textPrimary, height: 1.4)),
           if (s.why.isNotEmpty) ...[
             const SizedBox(height: 6),
             Text('Why: ${s.why}', style: TextStyle(color: AppColors.textMuted, fontSize: 12, fontStyle: FontStyle.italic)),

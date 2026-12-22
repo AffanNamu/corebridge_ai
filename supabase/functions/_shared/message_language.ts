@@ -15,7 +15,7 @@
 
 import { type AgentMessage, type AssistantTurn, chatWithTools, parseArgs } from './llm/tool_chat.ts';
 import type { Endpoint } from './llm/types.ts';
-import { type LanguageCode, LANGUAGE_NAMES } from './languages.ts';
+import { isPidgin, type LanguageCode, LANGUAGE_NAMES } from './languages.ts';
 import { BIAS, SCALE, WEIGHTS } from './message_language_model.ts';
 
 export const LANGUAGE_RULE =
@@ -185,6 +185,8 @@ export async function readForeign(endpoints: Endpoint[], text: string, options: 
     const read = parseForeign(raw, shown);
     const reading = read && known ? { ...read, language: known } : read;
     if (endpoint.servedBy !== 'aro' || options.allLanguages) return reading;
+    // Pidgin copied back as it is: close enough to English for ARO's tools, and a language ARO writes.
+    if (!reading && isPidgin(text)) return { language: LANGUAGE_NAMES.pcm, english: text };
     const said = raw.match(/"language"\s*:\s*"([^"]{2,40})"/)?.[1]?.trim() ?? '';
     const weak = WEAK.test(said) || (!reading && !!said && !STRONG.test(said) && !/^english\b/i.test(said));
     return weak ? { language: said, english: text, weak: true } : reading;

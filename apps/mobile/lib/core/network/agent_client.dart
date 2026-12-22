@@ -5,6 +5,7 @@ import 'package:firebase_auth/firebase_auth.dart';
 
 import '../../domain/entities/agent_session.dart';
 import '../utils/cancel_token.dart';
+import '../l10n/speech_choice.dart';
 
 /// Streams a run of the aro-agent Edge Function (the GitHub coding agent).
 class AgentClient {
@@ -89,6 +90,7 @@ class AgentClient {
         if (continueRun) 'continue': true,
         // This app starts the next round by itself when `done` says auto (docs/BIG_JOBS.md).
         'autoContinue': true,
+        ...SpeechChoice.current.forServer,
         if (state != null) 'state': state,
         if (state == null && sessionId != null) 'sessionId': sessionId,
         if (resend) 'resend': true,

@@ -2,10 +2,10 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:camera/camera.dart';
-import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../core/l10n/ui.dart';
 import '../../core/di/providers.dart';
 import '../../core/network/visual_client.dart';
 import '../../core/services/live_talk.dart';
@@ -14,6 +14,7 @@ import '../../core/services/voice_input_service.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/utils/scene_watch.dart';
 import '../../core/utils/text_direction.dart';
+import '../widgets/speech_choice_sheet.dart';
 import '../widgets/terms_sheet.dart';
 import '../widgets/visual/camera_eye.dart';
 
@@ -120,6 +121,14 @@ class _LiveScreenState extends ConsumerState<LiveScreen> with WidgetsBindingObse
     _eye.focus(Offset(((at.dx + (w - screen.width) / 2) / w).clamp(0, 1), ((at.dy + (h - screen.height) / 2) / h).clamp(0, 1)));
   }
 
+  Future<void> _voice() async {
+    if (_talk.busy) await _talk.interrupt();
+    _talk.rest();
+    if (!mounted) return;
+    await showSpeechChoice(context);
+    if (mounted) await _talk.listen();
+  }
+
   Future<void> _type() async {
     final text = await showModalBottomSheet<String>(context: context, isScrollControlled: true, backgroundColor: const Color(0xFF17171D), builder: (_) => const _TypeSheet());
     if (text == null || !mounted) return;
@@ -194,6 +203,7 @@ class _LiveScreenState extends ConsumerState<LiveScreen> with WidgetsBindingObse
           const Expanded(child: Text('ARO Live', style: TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.w700))),
           if (video) _small(const ValueKey('live-light'), _eye.torch ? Icons.flashlight_off_rounded : Icons.flashlight_on_rounded, _eye.torch ? 'Turn off the light' : 'Turn on the light', _eye.toggleTorch, on: _eye.torch),
           if (video && _eye.canSwitch) _small(const ValueKey('live-switch'), Icons.cameraswitch_rounded, 'Switch camera', () async { await _eye.switchSide(); await _watch(); }),
+          _small(const ValueKey('live-voice'), Icons.record_voice_over_rounded, 'Language and voice', _voice),
           _small(const ValueKey('live-type'), Icons.keyboard_rounded, 'Type instead', _type),
         ]),
         if (_talk.projectId != null)
@@ -212,7 +222,7 @@ class _LiveScreenState extends ConsumerState<LiveScreen> with WidgetsBindingObse
         child: IconButton.filled(
           key: key,
           style: IconButton.styleFrom(backgroundColor: on ? Colors.white : Colors.black54, foregroundColor: on ? Colors.black : Colors.white),
-          tooltip: label,
+          tooltip: tr(label),
           onPressed: onTap,
           icon: Icon(icon),
         ),
@@ -279,7 +289,7 @@ class _LiveScreenState extends ConsumerState<LiveScreen> with WidgetsBindingObse
         toggled: color == null ? on : null,
         child: IconButton.filled(
           key: key,
-          tooltip: label,
+          tooltip: tr(label),
           onPressed: onTap,
           iconSize: 28,
           style: IconButton.styleFrom(
@@ -335,7 +345,7 @@ class _TypeSheetState extends State<_TypeSheet> {
               ),
             ),
             const SizedBox(width: 8),
-            IconButton.filled(key: const ValueKey('live-typed-send'), tooltip: 'Send', onPressed: _send, icon: const Icon(Icons.send_rounded)),
+            IconButton.filled(key: const ValueKey('live-typed-send'), tooltip: tr('Send'), onPressed: _send, icon: const Icon(Icons.send_rounded)),
           ]),
         ),
       );

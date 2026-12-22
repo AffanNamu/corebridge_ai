@@ -1,8 +1,8 @@
 import 'dart:ui';
-import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../core/l10n/ui.dart';
 import '../../core/di/providers.dart';
 import '../../core/theme/app_theme.dart';
 import '../../domain/entities/artifact_entity.dart';
@@ -102,7 +102,7 @@ class _ArtifactViewerSheetState extends ConsumerState<ArtifactViewerSheet> {
                         const SizedBox(width: 12),
                         Expanded(
                           child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
-                            Text(widget.title,
+                            PlainText(widget.title,
                                 style: TextStyle(color: AppColors.textPrimary, fontSize: 16, fontWeight: FontWeight.w600),
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis),
@@ -112,7 +112,7 @@ class _ArtifactViewerSheetState extends ConsumerState<ArtifactViewerSheet> {
                         ),
                         if (widget.conversationId != null)
                           IconButton(
-                            tooltip: _saved ? 'Saved to Artifacts' : 'Save to Artifacts',
+                            tooltip: tr(_saved ? 'Saved to Artifacts' : 'Save to Artifacts'),
                             onPressed: _saved || _saving ? null : _save,
                             icon: _saving
                                 ? SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2, color: AppColors.accentText))
@@ -122,11 +122,11 @@ class _ArtifactViewerSheetState extends ConsumerState<ArtifactViewerSheet> {
                         IconButton(
                           icon: Icon(Icons.copy_rounded, color: AppColors.textSecondary, size: 20),
                           onPressed: _copyToClipboard,
-                          tooltip: 'Copy',
+                          tooltip: tr('Copy'),
                         ),
                         IconButton(
                           icon: Icon(Icons.close_rounded, color: AppColors.textSecondary, size: 24),
-                          tooltip: 'Close',
+                          tooltip: tr('Close'),
                           onPressed: () => Navigator.pop(context),
                         ),
                       ],

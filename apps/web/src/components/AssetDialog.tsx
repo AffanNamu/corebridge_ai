@@ -1,5 +1,6 @@
 'use client';
 
+import { alert, confirm, prompt } from '@/lib/pidgin';
 import { useEffect, useState } from 'react';
 import { Model3dView } from './Model3dView';
 import { ReadAloud, voiceoverLabel } from '@/components/ReadAloud';

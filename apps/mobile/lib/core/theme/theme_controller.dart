@@ -70,23 +70,30 @@ class ThemeController extends StateNotifier<AroThemeChoice> {
 
 final themeControllerProvider = StateNotifierProvider<ThemeController, AroThemeChoice>((ref) => ThemeController(ref));
 
-/// Sits just under MaterialApp: keeps [AppColors] on the active theme's palette and, when the theme changes, rebuilds
-/// every widget in place (state, scroll positions and the open screen are kept), so the switch needs no restart.
+/// Sits just under MaterialApp: keeps [AppColors] on the active theme's palette and, when the theme or the app's language
+/// changes, rebuilds every widget in place (state, scroll positions and the open screen are kept), so the switch needs no
+/// restart.
 class AroThemeScope extends StatefulWidget {
   final Widget child;
-  const AroThemeScope({super.key, required this.child});
+
+  /// The language of the texts on the screen (core/l10n/tr.dart).
+  final String language;
+  const AroThemeScope({super.key, this.language = '', required this.child});
 
   @override
   State<AroThemeScope> createState() => _AroThemeScopeState();
 }
 
 class _AroThemeScopeState extends State<AroThemeScope> {
+  late String _language = widget.language;
+
   @override
   Widget build(BuildContext context) {
     final palette = AroPalette.of(Theme.of(context).brightness);
-    if (!identical(palette, AppColors.palette)) {
+    if (!identical(palette, AppColors.palette) || _language != widget.language) {
       AppColors.use(palette);
-      // Widgets read AppColors directly, so mark every one below for a rebuild with the new colours.
+      _language = widget.language;
+      // Widgets read AppColors and the language directly, so mark every one below for a rebuild.
       void rebuild(Element e) {
         e.markNeedsBuild();
         e.visitChildren(rebuild);

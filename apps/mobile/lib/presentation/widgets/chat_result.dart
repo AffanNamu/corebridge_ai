@@ -1,7 +1,7 @@
-import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../../core/l10n/ui.dart';
 import '../../core/di/providers.dart';
 import '../../core/theme/app_theme.dart';
 import '../../domain/entities/aro_asset.dart';
@@ -171,19 +171,19 @@ class ChatResultView extends StatelessWidget {
             const SizedBox(width: 6),
             Expanded(
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Text(a.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: AppColors.textPrimary, fontWeight: FontWeight.w600, fontSize: 13)),
+                PlainText(a.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: AppColors.textPrimary, fontWeight: FontWeight.w600, fontSize: 13)),
                 Text('Saved in ${resultHome(a.kind)}', style: TextStyle(color: AppColors.textMuted, fontSize: 11.5)),
               ]),
             ),
             IconButton(
               key: const ValueKey('result-download'),
-              tooltip: 'Download',
+              tooltip: tr('Download'),
               onPressed: busy ? null : onDownload,
               icon: busy
                   ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
                   : Icon(Icons.download_rounded, color: AppColors.accentText),
             ),
-            IconButton(tooltip: 'Open', onPressed: onOpen, icon: Icon(Icons.open_in_full_rounded, color: AppColors.textSecondary, size: 20)),
+            IconButton(tooltip: tr('Open'), onPressed: onOpen, icon: Icon(Icons.open_in_full_rounded, color: AppColors.textSecondary, size: 20)),
           ]),
         ),
       ]),

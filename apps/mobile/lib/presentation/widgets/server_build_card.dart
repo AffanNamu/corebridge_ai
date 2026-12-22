@@ -1,7 +1,7 @@
-import 'package:flutter/material.dart';
 import 'package:flutter_markdown/flutter_markdown.dart';
 import 'package:intl/intl.dart';
 
+import '../../core/l10n/ui.dart';
 import '../../core/theme/app_theme.dart';
 import '../../domain/entities/aro_job.dart';
 
@@ -352,7 +352,7 @@ class _ServerBuildCardState extends State<ServerBuildCard> {
                       ),
                     ),
                     IconButton(
-                      tooltip: 'Send',
+                      tooltip: tr('Send'),
                       icon: const Icon(Icons.send_rounded),
                       onPressed: _sending ? null : () => _answer.text.trim().isEmpty ? null : _reply({'choice': _answer.text.trim()}),
                     ),

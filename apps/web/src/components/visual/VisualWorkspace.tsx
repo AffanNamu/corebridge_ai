@@ -1,5 +1,6 @@
 'use client';
 
+import { confirm, prompt } from '@/lib/pidgin';
 import { ArrowLeft, AudioLines, Camera, Columns2, ImagePlus, MoreVertical, Send, ShieldAlert, Trash2, Video, X } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Markdown } from '@/components/Markdown';

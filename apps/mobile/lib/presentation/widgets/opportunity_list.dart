@@ -2,7 +2,7 @@
 // Apply button that asks ARO in chat to apply (a browser task plan the user approves). Links come only from pages the
 // search found; the server marks passed deadlines closed and flags listings that ask for a fee.
 
-import 'package:flutter/material.dart';
+import '../../core/l10n/ui.dart';
 import '../../core/theme/app_theme.dart';
 import '../../domain/entities/aro_job.dart';
 

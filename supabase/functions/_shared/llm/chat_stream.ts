@@ -225,7 +225,11 @@ async function* streamOpenAI(
       // ARO's server fails a job inside the stream (e.g. an adapter that isn't loaded yet). Before any
       // output, that is safe to retry on the next endpoint (ARO 1.5), so the user still gets an answer.
       const retry = endpoint.provider === 'aro' && !produced;
-      if (endpoint.provider === 'aro') throw new ProviderError(`${label} error: ${errorText(event.error)}`, retry ? 503 : 502, retry);
+      if (endpoint.provider === 'aro') {
+        // What the server says ("Error decoding stream response") is for the log, not for the user.
+        console.error(`${label} error in the stream (${endpoint.model}):`, shortError(errorText(event.error), 300));
+        throw new ProviderError(produced ? 'The answer was cut off. Try again.' : "ARO couldn't answer just now. Try again in a moment.", retry ? 503 : 502, retry);
+      }
       // A user's provider can also fail inside the stream (OpenRouter: the host failed after the call was accepted).
       const code = Number((event.error as any)?.code);
       const status = Number.isInteger(code) && code >= 400 && code < 600 ? code : 502;

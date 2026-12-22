@@ -1,7 +1,7 @@
-import 'package:flutter/material.dart';
 import 'package:flutter_markdown/flutter_markdown.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../core/l10n/ui.dart';
 import '../../core/di/providers.dart';
 import '../../core/network/jobs_client.dart';
 import '../../core/theme/app_theme.dart';
@@ -125,7 +125,7 @@ class _TermsSheetViewState extends State<TermsSheetView> {
           padding: const EdgeInsets.fromLTRB(20, 16, 8, 4),
           child: Row(children: [
             Expanded(child: Text(d.title, style: TextStyle(color: AppColors.textPrimary, fontSize: 19, fontWeight: FontWeight.w700))),
-            if (widget.canClose || widget.readOnly) IconButton(tooltip: 'Close', onPressed: widget.onClose, icon: const Icon(Icons.close_rounded)),
+            if (widget.canClose || widget.readOnly) IconButton(tooltip: tr('Close'), onPressed: widget.onClose, icon: const Icon(Icons.close_rounded)),
           ]),
         ),
         Padding(

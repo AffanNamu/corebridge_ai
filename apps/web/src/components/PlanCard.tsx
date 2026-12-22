@@ -1,5 +1,6 @@
 'use client';
 
+import { alert } from '@/lib/pidgin';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ACTIVE, callFn, type Job, type Plan, TERMINAL } from '@/lib/api';
 import { browserCountry } from '@/lib/model3d';

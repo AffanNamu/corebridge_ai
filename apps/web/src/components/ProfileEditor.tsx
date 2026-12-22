@@ -1,5 +1,6 @@
 'use client';
 
+import { confirm } from '@/lib/pidgin';
 import { useCallback, useEffect, useState } from 'react';
 import { Lock, Plus, X } from 'lucide-react';
 import type { Asset } from '@/lib/api';
@@ -128,7 +129,7 @@ function Editor({ calls }: { calls: ProfileCalls }) {
   };
 
   const removeAll = async () => {
-    if (!window.confirm('Delete your profile? ARO forgets these details. Your Library files stay.')) return;
+    if (!confirm('Delete your profile? ARO forgets these details. Your Library files stay.')) return;
     setBusy(true);
     try {
       await calls.remove();

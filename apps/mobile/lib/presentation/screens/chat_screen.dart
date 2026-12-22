@@ -1,8 +1,8 @@
 import 'dart:async';
 
-import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import '../../core/l10n/ui.dart';
 import '../../core/network/aro_keys_client.dart';
 import '../../core/di/providers.dart';
 import '../../core/providers/conversation_provider.dart';

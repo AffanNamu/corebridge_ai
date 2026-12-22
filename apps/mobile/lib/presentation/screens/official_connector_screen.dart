@@ -1,7 +1,7 @@
-import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../core/l10n/ui.dart';
 import '../../core/di/providers.dart';
 import '../../core/network/tool_servers_client.dart';
 import '../../core/theme/app_theme.dart';
@@ -136,7 +136,7 @@ class _OfficialConnectorScreenState extends ConsumerState<OfficialConnectorScree
         child: ExpansionTile(
           key: ValueKey(keyName),
           title: Text(label, style: const TextStyle(fontSize: 14)),
-          trailing: IconButton(tooltip: 'Copy', icon: const Icon(Icons.copy_rounded, size: 18), onPressed: () => _copy(label.toLowerCase(), text)),
+          trailing: IconButton(tooltip: tr('Copy'), icon: const Icon(Icons.copy_rounded, size: 18), onPressed: () => _copy(label.toLowerCase(), text)),
           children: [
             Padding(
               padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
@@ -180,7 +180,7 @@ class _OfficialConnectorScreenState extends ConsumerState<OfficialConnectorScree
           title: const Text('Your External ID'),
           subtitle: SelectableText(aws.externalId, style: const TextStyle(fontFamily: 'monospace')),
           trailing:
-              IconButton(tooltip: 'Copy', icon: const Icon(Icons.copy_rounded, size: 18), onPressed: () => _copy('External ID', aws.externalId)),
+              IconButton(tooltip: tr('Copy'), icon: const Icon(Icons.copy_rounded, size: 18), onPressed: () => _copy('External ID', aws.externalId)),
         ),
       ),
       _policy('Trust policy', aws.trustPolicy, 'aws-trust'),

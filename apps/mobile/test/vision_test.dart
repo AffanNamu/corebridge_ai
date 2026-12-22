@@ -6,6 +6,7 @@ import 'dart:io';
 import 'dart:math';
 
 import 'package:corebridge_mobile/core/di/providers.dart';
+import 'package:corebridge_mobile/core/l10n/ui.dart' as ui show Text;
 import 'package:corebridge_mobile/core/network/visual_client.dart';
 import 'package:corebridge_mobile/core/theme/app_theme.dart';
 import 'package:corebridge_mobile/core/utils/cancel_token.dart';
@@ -192,7 +193,7 @@ void main() {
       player.at = Duration(milliseconds: ms);
       await t.pump(const Duration(milliseconds: 600));
       await t.pump(const Duration(milliseconds: 600));
-      return t.widget<Text>(find.byKey(const ValueKey('play-caption'))).data!;
+      return t.widget<ui.Text>(find.byKey(const ValueKey('play-caption'))).data!;
     }
 
     expect(await caption(500), 'The whole photo');

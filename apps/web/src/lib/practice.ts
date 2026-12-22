@@ -44,7 +44,7 @@ export const partnerOf = (id: string) => PARTNERS.find((p) => p.id === id) ?? PA
 
 export const LANGUAGES: [string, string][] = [
   ['en', 'English'], ['ar', 'العربية'], ['de', 'Deutsch'], ['es', 'Español'], ['fr', 'Français'], ['ff', 'Fulfulde'], ['ha', 'Hausa'], ['hi', 'हिन्दी'], ['ig', 'Igbo'], ['id', 'Indonesia'],
-  ['it', 'Italiano'], ['ja', '日本語'], ['ko', '한국어'], ['nl', 'Nederlands'], ['pt', 'Português'], ['ru', 'Русский'], ['sw', 'Kiswahili'], ['tr', 'Türkçe'], ['yo', 'Yorùbá'], ['zh', '中文'],
+  ['it', 'Italiano'], ['ja', '日本語'], ['ko', '한국어'], ['nl', 'Nederlands'], ['pcm', 'Naijá (Pidgin)'], ['pt', 'Português'], ['ru', 'Русский'], ['sw', 'Kiswahili'], ['tr', 'Türkçe'], ['yo', 'Yorùbá'], ['zh', '中文'],
 ];
 
 export const practice = <T = { session: Session }>(action: string, payload: Record<string, unknown> = {}) => callFn<T>('aro-practice', action, payload);

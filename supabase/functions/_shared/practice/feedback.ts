@@ -1,6 +1,7 @@
 // Feedback after a practice conversation. The model judges; code makes sure that every judgement belongs to something that
 // was really said: the question comes from the transcript, and a quote has to be in the user's own answer.
 
+import { LANGUAGE_FACTS } from '../languages.ts';
 import { DIFFICULTIES, type Scenario } from './scenarios.ts';
 import { type Answer, type Feedback, type Session, speakingOf, type Turn } from './session.ts';
 import { languageName } from './partner.ts';
@@ -50,6 +51,7 @@ export function feedbackPrompt(s: Session, scenario: Scenario): { system: string
       '- Do not invent what they did not say, and do not promise a result.',
       '- Example sentences use only facts from the conversation and the preparation. Where a fact is missing, put its kind in brackets, for example "I have done [similar work]". Never write an example job, number, place or result as if it were theirs, also not in IMPROVE.',
       `- Write in ${languageName(s.setup.language)}, but keep the line words (SUMMARY, ANSWER, good, SCORE, ...) in English.`,
+      ...(s.setup.language === 'pcm' ? [LANGUAGE_FACTS.pcm] : []),
     ].join('\n'),
     user: [
       s.brief.points.length ? `WHAT THEY HAD PREPARED TO SAY\n${s.brief.points.map((p) => `- ${p}`).join('\n')}` : '',

@@ -1,7 +1,6 @@
 import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
-import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -9,6 +8,7 @@ import 'package:url_launcher/url_launcher.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 import 'package:webview_flutter_android/webview_flutter_android.dart';
 
+import '../../core/l10n/ui.dart';
 import '../../core/di/providers.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/video_studio/video_studio_server.dart';
@@ -176,7 +176,7 @@ class _VideoStudioScreenState extends ConsumerState<VideoStudioScreen> {
               : ListView(
                   children: [
                     for (final a in media)
-                      ListTile(leading: Icon(assetIcon(a.kind)), title: Text(a.title), subtitle: Text(assetSubtitle(a)), onTap: () => Navigator.pop(c, a)),
+                      ListTile(leading: Icon(assetIcon(a.kind)), title: PlainText(a.title), subtitle: Text(assetSubtitle(a)), onTap: () => Navigator.pop(c, a)),
                   ],
                 ),
         ),
@@ -234,7 +234,7 @@ class _VideoStudioScreenState extends ConsumerState<VideoStudioScreen> {
             label: const Text('Make shorts'),
           ),
           IconButton(
-            tooltip: 'About the editor',
+            tooltip: tr('About the editor'),
             icon: const Icon(Icons.info_outline_rounded),
             onPressed: () => showDialog(
               context: context,

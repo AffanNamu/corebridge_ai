@@ -152,6 +152,32 @@ Deno.test({ name: 'chat: a French question is answered in French, and the model 
   assertEquals(meta.language, 'French');
 } });
 
+Deno.test({ name: 'chat: with ARO set to Pidgin, an English question gets the Pidgin rules, and only then', ...pg, fn: async () => {
+  const model = aroModel({});
+  await send('Why is the sky blue in the morning?', model, { answer_in: 'pcm' });
+  assertEquals(model.kinds, ['answer'], 'an English message needs no reading');
+  const system = model.answered().messages[0].content;
+  assertStringIncludes(system, 'has set ARO to Nigerian Pidgin');
+  assertStringIncludes(system, 'Can = "fit"');
+  const wrong = aroModel({});
+  await send('Why is the sky blue in the morning?', wrong, { answer_in: 'klingon' });
+  assert(!wrong.answered().messages[0].content.includes('has set ARO to'));
+} });
+
+Deno.test({ name: 'chat: with ARO set to Pidgin, its own reply is in Pidgin and the picture request stays as it was written', ...pg, fn: async () => {
+  const model = aroModel({}, (t) => Object.fromEntries(Object.entries(t).map(([k, v]) => [k, `PCM ${v}`])));
+  const { text, jobs } = await send('Draw a picture of a lion wearing a crown', model, { answer_in: 'pcm' }, { ARO_IMAGE_ENDPOINT_ID: 'epimg123' });
+  assert(text.startsWith('PCM '), text);
+  assertEquals(jobs[0]?.engine, 'image.generate');
+  assert(!/Pidgin|In English/.test(String(jobs[0].input.prompt)), String(jobs[0].input.prompt));
+} });
+
+Deno.test('Pidgin copied back unread is Pidgin, not a language ARO can\'t read', async () => {
+  const said = 'Abeg help me check wetin dey do my phone, e no dey charge';
+  const read = await readForeign([endpoint], said, { known: 'Nigerian Pidgin', fetchImpl: (async () => completion('{"language": "Nigerian Pidgin", "english": ""}')) as unknown as typeof fetch });
+  assertEquals(read, { language: 'Nigerian Pidgin', english: said });
+});
+
 Deno.test({ name: 'chat: English messages keep one call and gain only the rule', ...pg, fn: async () => {
   const model = aroModel({});
   await send('Why is the sky blue in the morning?', model);

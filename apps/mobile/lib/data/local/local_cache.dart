@@ -61,6 +61,25 @@ class LocalCache {
     }
   }
 
+  /// The voice and language chosen on this device (core/l10n/speech_choice.dart).
+  static Map? get speech {
+    try {
+      if (!Hive.isBoxOpen(_prefsBox)) return null;
+      final v = Hive.box(_prefsBox).get('speech');
+      return v is Map ? v : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  static Future<void> setSpeech(Map<String, dynamic> speech) async {
+    try {
+      if (Hive.isBoxOpen(_prefsBox)) await Hive.box(_prefsBox).put('speech', speech);
+    } catch (_) {
+      // Only means the choice is not remembered on this device; the account copy still is.
+    }
+  }
+
   static Future<void> markOnboardingSeen() async {
     try {
       if (Hive.isBoxOpen(_prefsBox)) await Hive.box(_prefsBox).put('onboardingSeen', true);

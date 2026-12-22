@@ -1,8 +1,8 @@
-import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 
+import '../../core/l10n/ui.dart';
 import '../../core/di/providers.dart';
 import '../../core/network/aro_keys_client.dart';
 import '../../core/theme/app_theme.dart';
@@ -185,7 +185,7 @@ class _AroGitHubScreenState extends ConsumerState<AroGitHubScreen> {
                   title: Text(k.name),
                   subtitle: Text('${k.prefix}…  ·  made ${k.createdAt == null ? '' : date.format(k.createdAt!)}'
                       '${k.lastUsedAt == null ? '  ·  never used' : '  ·  last used ${date.format(k.lastUsedAt!)}'}'),
-                  trailing: GlassMoreButton(tooltip: 'More for ${k.name}', items: [GlassMenuItem('Revoke', Icons.delete_outline_rounded, () => _revoke(k), danger: true)]),
+                  trailing: GlassMoreButton(tooltip: tr('More for ${k.name}'), items: [GlassMenuItem('Revoke', Icons.delete_outline_rounded, () => _revoke(k), danger: true)]),
                 ),
               ),
           Align(

@@ -30,10 +30,21 @@ export function hazardIn(text: string): Hazard {
 /** Only ever goes up by itself. */
 export const worse = (a: Hazard, b: Hazard): Hazard => (RANK[b] > RANK[a] ? b : a);
 
+/** Ordinary things that have no supply: food, plants, animals, clothes, papers, places. */
+const EVERYDAY = /\b(?:foods?|meals?|dish(?:es)?|plates? of|bowls? of|soups?|stews?|rice|bread|meat|chicken|fish|fruits?|vegetables?|salad|cakes?|snacks?|drinks?|sodas?|juice|coffee|tea|restaurant|eatery|plants?|flowers?|lea(?:f|ves)|trees?|crops?|farm|garden|mushrooms?|animals?|dogs?|cats?|birds?|insects?|goats?|cows?|clothes|clothing|shirts?|dress(?:es)?|shoes?|fabric|jewel(?:le)?ry|bags?|furniture|chairs?|sofa|documents?|letters?|receipts?|invoices?|handwrit\w+|books?|paintings?|drawings?|posters?|landscape|streets?|buildings?|beach|mountains?|rivers?|people|person|selfie|toys?)\b/i;
+/** Anything here may have a supply or moving parts, whatever else is in the picture. */
+const MACHINE = /\b(?:machines?|devices?|appliances?|equipment|engines?|motors?|generators?|batter(?:y|ies)|chargers?|adapters?|circuits?|pcb|(?:circuit|control|power|mother|main)[- ]?boards?|wires?|wiring|cables?|plugs?|plugged|sockets?|outlets?|fuses?|switch(?:es)?|electr\w+|power(?:ed)?|volt\w*|amps?|lamps?|bulbs?|fans?|heaters?|kettles?|blenders?|cookers?|stoves?|ovens?|microwaves?|fridges?|refrigerators?|freezers?|air condition\w+|phones?|laptops?|computers?|tablets?|tvs?|televisions?|radios?|speakers?|printers?|pumps?|compressors?|gears?|bearings?|cars?|motorcycles?|vehicles?|trucks?|tools?|drills?|saws?|meters?|instruments?|gauges?|sensors?|robots?|drones?|pipes?|valves?|boilers?|tanks?)\b/i;
+
+/**
+ * Is this only an ordinary thing, such as a plate of food? Then nobody is asked what powers it. Only when the words say so
+ * and nothing hints at a machine: in doubt it is treated as something with a supply.
+ */
+export const everyday = (text: string): boolean => EVERYDAY.test(text) && !MACHINE.test(text) && hazardIn(text) === 'unknown';
+
 export const usedOnPatients = (text: string): boolean => PATIENT.test(text);
 
 /** Shown to the user with the project, in plain words. */
-export function cautions(hazard: Hazard, patients = false): string[] {
+export function cautions(hazard: Hazard, patients = false, plain = false): string[] {
   const out: string[] = [];
   if (hazard === 'mains') {
     out.push('This can have dangerous voltage. Unplug it or switch it off at the breaker, and make sure it can\'t be switched on again, before you open or touch it.',
@@ -44,7 +55,7 @@ export function cautions(hazard: Hazard, patients = false): string[] {
   } else if (hazard === 'other') {
     out.push('Follow the safety sheet and the rules of your lab or workplace, and wear the protection they ask for.',
       'Stop and ask the person responsible when something isn\'t clear.');
-  } else if (hazard === 'unknown') {
+  } else if (hazard === 'unknown' && !plain) {
     out.push('Find out what powers it first: the label, the adapter or the manual says it. Don\'t open anything that plugs into the wall.');
   }
   if (patients) out.push('Never test or repair equipment while it is used on a person. Take it out of use and call your biomedical engineer. ARO doesn\'t give medical diagnoses.');
@@ -52,7 +63,14 @@ export function cautions(hazard: Hazard, patients = false): string[] {
 }
 
 /** For the model's instructions. */
-export function safetyBlock(hazard: Hazard, patients = false): string {
+export function safetyBlock(hazard: Hazard, patients = false, plain = false): string {
+  if (plain && hazard === 'unknown') {
+    return [
+      "SAFETY: This is an ordinary thing, not a machine. Don't ask what powers it and give no electrical advice.",
+      'Food and drink: say what it looks like and what is good about it, and what a photo can\'t show: how fresh it is, how it was kept and cooked, and what is in it (allergies). Then give a simple view, such as "if it is fresh, hot and you have no allergy to it, enjoy it".',
+      'Wild plants, mushrooms and medicines: never say from a photo that they are safe to eat or take. Health problems: say what you see, and who to ask.',
+    ].join('\n');
+  }
   const what = {
     unknown: 'It is NOT known what powers this. Ask for the supply (label, adapter, manual) before any electrical test. Only looking from the outside until then.',
     low: `Low voltage (under ${SAFE_VOLTS} V). Normal bench tests are fine. Say how to set the meter before touching anything.`,

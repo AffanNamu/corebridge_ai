@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import '../../core/l10n/ui.dart';
 
 class NavRailItem extends StatelessWidget {
   final IconData icon;

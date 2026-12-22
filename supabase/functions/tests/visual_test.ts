@@ -18,7 +18,7 @@ import { recallVisual } from '../_shared/visual/recall.ts';
 import { asksToContinue, type VisualProject, type VisualProjectFull } from '../_shared/visual/records.ts';
 import { drawMark, makeReport } from '../_shared/visual/report.ts';
 import { dangerousWork, readHead, saidBefore } from '../_shared/visual/live.ts';
-import { guardStep, hazardIn, worse } from '../_shared/visual/safety.ts';
+import { guardStep, everyday, hazardIn, worse } from '../_shared/visual/safety.ts';
 import { pickSkills, VISUAL_SKILLS } from '../_shared/visual/skills.ts';
 import { checkReply, parseReply, samePlace, saysFixed, SayStream, type TurnInput } from '../_shared/visual/turn.ts';
 import { testDb, type TestDb } from './pg.ts';
@@ -668,6 +668,64 @@ Deno.test({ name: 'live: the camera goes on and ARO speaks first; looks nobody a
   const over = await free.turn({ action: 'live', message: 'And this?', images: [pic()] });
   assertStringIncludes(over.error, "today's 5 looks through the camera");
 } });
+
+Deno.test({ name: 'live and projects speak Pidgin when ARO is set to it', ...opts, fn: async () => {
+  const db = await database();
+  const m = servers({ think: (c) => (c.text.includes('talking live with a person') ? 'TALK pcm\nNa pounded yam and soup be dis. You wan chop am now?' : 'SAY: E be like say di regulator don spoil. Make you no touch am yet.\nNAME: Dead board') });
+  const me = person(db, 'naija', m);
+  const r = await me.turn({ action: 'live', watching: true, first: true, lang: 'en', answer_in: 'pcm', images: [pic()] });
+  assertEquals([r.live, r.said], [{ type: 'live', mode: 'talk', lang: 'pcm' }, 'Na pounded yam and soup be dis. You wan chop am now?']);
+  assertStringIncludes(m.calls[0].text, 'write "pcm" as the language code');
+  const v = await me.turn({ message: 'My board is dead', images: [pic()], answer_in: 'pcm', spoken: true });
+  assertStringIncludes(m.thinking().at(-1)!.text, 'has set ARO to Nigerian Pidgin');
+  assertEquals(v.spoken.lang, 'pcm');
+  await me.turn({ id: v.visual.id, message: 'and now?' });
+  assertFalse(m.thinking().at(-1)!.text.includes('has set ARO to'));
+  assertEquals(readHead('TALK pcm Na kettle be dis.'), { is: { mode: 'talk', lang: 'pcm' }, rest: 'Na kettle be dis.' });
+} });
+
+/** A stream that breaks off with the server's own words, as RunPod sends them. */
+const broken = (text: string) => new Response(
+  `${text ? `data: ${JSON.stringify({ choices: [{ delta: { content: text } }] })}\n\n` : ''}data: ${JSON.stringify({ error: 'Error decoding stream response' })}\n\n`,
+  { headers: { 'content-type': 'text/event-stream' } });
+
+Deno.test({ name: 'live: an answer that breaks off is kept when it is whole, and never ends in the server\'s own words', ...opts, fn: async () => {
+  const db = await database();
+  let out = 'TALK en\nThat is pounded yam with vegetable soup. Are you about to eat?';
+  const me = person(db, 'cut-off', servers({ think: () => broken(out) }));
+  const ask = { action: 'live', message: 'What is this?', images: [pic()] };
+  let r = await me.turn(ask);
+  assertEquals([r.said, r.error, r.frames.at(-1)], ['That is pounded yam with vegetable soup. Are you about to eat?', undefined, { type: 'done' }]);
+  out = 'TALK en\nThat is pounded yam with';
+  r = await me.turn(ask);
+  assertEquals([r.said, r.error], ['That is pounded yam with', 'My answer was cut off. Ask me again.']);
+  for (out of ['', 'TALK en', 'TALK']) {
+    r = await me.turn(ask);
+    assert(r.error, `nothing said for "${out}"`);
+    assertFalse(/decoding|model server/i.test(r.error), r.error);
+  }
+} });
+
+Deno.test({ name: 'food in ARO Vision is food: no question about its power supply, and an ordinary answer', ...opts, fn: async () => {
+  const db = await database();
+  const FOOD = 'KIND: photo of food\nSUMMARY: A blue plastic stool holding a bowl of green vegetable stew and pounded yam, with an orange soda.\nOBJECT [100,100,500,500] sure: bowl of stew';
+  const m = servers({ see: () => FOOD, think: () => 'SAY: That looks like pounded yam with vegetable soup. If it is fresh and hot, enjoy it.\nNAME: Lunch' });
+  const me = person(db, 'eater', m);
+  const r = await me.turn({ message: 'What do you think about this food? Should I eat it or not?', images: [pic()] });
+  assertEquals([r.error, r.cautions, r.visual.cautions], [undefined, [], []]);
+  const asked = m.thinking().at(-1)!.text;
+  assertStringIncludes(asked, 'an ordinary thing, not a machine');
+  assertFalse(asked.includes('NOT known what powers this'));
+  assertEquals((await me.ask({ action: 'get', id: r.visual.id })).visual.cautions, []);
+  // The moment a machine comes into it, the caution is back.
+  const later = await me.turn({ id: r.visual.id, message: 'And the cooker I made it with does not work' });
+  assert(later.cautions.some((c: string) => c.includes('what powers it')));
+} });
+
+Deno.test('ordinary things are told from machines; in doubt it is a machine', () => {
+  for (const t of ['a bowl of jollof rice', 'a plant with yellow leaves', 'a handwritten letter', 'my dog on the sofa']) assert(everyday(t), t);
+  for (const t of ['a toaster', 'rice in an electric cooker', 'a fish pump', 'na lalace', 'the flower lamp', 'fruit next to the wall socket', '']) assertFalse(everyday(t), t);
+});
 
 Deno.test({ name: 'live: when nothing can see, the user is told, and talking without the camera still works', ...opts, fn: async () => {
   const db = await database();

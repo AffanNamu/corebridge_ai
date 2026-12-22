@@ -1,6 +1,6 @@
 import 'package:flutter/gestures.dart';
-import 'package:flutter/material.dart';
 
+import '../../../core/l10n/ui.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../domain/entities/visual_project.dart';
 
@@ -103,7 +103,7 @@ class _AnnotatedPhotoState extends State<AnnotatedPhoto> {
                     child: IconButton.filled(
                       key: const ValueKey('point-to-part'),
                       style: IconButton.styleFrom(backgroundColor: _drawing ? AppColors.accentStrong : Colors.black.withValues(alpha: 0.65), foregroundColor: Colors.white),
-                      tooltip: 'Point to a part',
+                      tooltip: tr('Point to a part'),
                       icon: Icon(_drawing ? Icons.close_rounded : Icons.highlight_alt_rounded),
                       onPressed: () => _drawing ? _stop() : setState(() => _drawing = true),
                     ),
@@ -151,7 +151,7 @@ class _AnnotatedPhotoState extends State<AnnotatedPhoto> {
     final missing = ColoredBox(color: AppColors.surfaceRaised, child: Center(child: Icon(Icons.image_outlined, color: AppColors.textMuted)));
     final image = widget.image ?? (widget.photo.url == null ? null : NetworkImage(widget.photo.url!));
     if (image == null) return missing;
-    return Image(image: image, fit: BoxFit.fill, semanticLabel: widget.photo.caption.isEmpty ? 'Photo ${widget.photo.n}' : widget.photo.caption, errorBuilder: (_, __, ___) => missing);
+    return Image(image: image, fit: BoxFit.fill, semanticLabel: tr(widget.photo.caption.isEmpty ? 'Photo ${widget.photo.n}' : widget.photo.caption), errorBuilder: (_, __, ___) => missing);
   }
 
   static Rect _scaled(Rect r, Size s) => Rect.fromLTRB(r.left / 1000 * s.width, r.top / 1000 * s.height, r.right / 1000 * s.width, r.bottom / 1000 * s.height);
@@ -214,9 +214,9 @@ class _AnnotatedPhotoState extends State<AnnotatedPhoto> {
               if (standing.isNotEmpty) TextSpan(text: ' · $standing', style: TextStyle(color: m.status == 'confirmed' ? AppColors.success : AppColors.textMuted)),
             ])),
           ),
-          IconButton(visualDensity: VisualDensity.compact, iconSize: 18, tooltip: 'Close', icon: const Icon(Icons.close_rounded), onPressed: () => widget.onPick?.call(null)),
+          IconButton(visualDensity: VisualDensity.compact, iconSize: 18, tooltip: tr('Close'), icon: const Icon(Icons.close_rounded), onPressed: () => widget.onPick?.call(null)),
         ]),
-        if (m.explanation.isNotEmpty) Padding(padding: const EdgeInsets.only(right: 8, bottom: 8), child: Text(m.explanation, style: TextStyle(color: AppColors.textSecondary))),
+        if (m.explanation.isNotEmpty) Padding(padding: const EdgeInsets.only(right: 8, bottom: 8), child: PlainText(m.explanation, style: TextStyle(color: AppColors.textSecondary))),
         Wrap(spacing: 8, runSpacing: 4, children: [
           if (widget.onArea != null) OutlinedButton(onPressed: widget.busy ? null : () => widget.onArea!(_box(m.box), null), child: const Text('Look closer')),
           if (widget.onVerdict != null && m.status == 'unverified') OutlinedButton(onPressed: widget.busy ? null : () => widget.onVerdict!(m, 'confirmed'), child: const Text('That’s right')),

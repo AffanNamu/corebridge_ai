@@ -5,6 +5,7 @@ import '../../domain/entities/ai_stream_event.dart';
 import '../../domain/entities/work_step.dart';
 import '../constants/free_models.dart';
 import '../utils/cancel_token.dart';
+import '../l10n/speech_choice.dart';
 
 class AiRouterClient {
   final String supabaseFunctionsBaseUrl;
@@ -52,6 +53,7 @@ class AiRouterClient {
 
       final bodyBytes = utf8.encode(jsonEncode({
         'action': 'complete',
+        ...SpeechChoice.current.forServer,
         'provider': provider,
         'model': model,
         'messages': messages,

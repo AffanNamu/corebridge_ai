@@ -1,9 +1,9 @@
 import 'dart:convert';
 
-import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../core/l10n/ui.dart';
 import '../../core/di/providers.dart';
 import '../../core/theme/app_theme.dart';
 import '../../domain/entities/tool_server.dart';
@@ -260,7 +260,7 @@ class _CustomApiScreenState extends ConsumerState<CustomApiScreen> {
                   key: const ValueKey('custom-bridge-command'), style: const TextStyle(fontFamily: 'monospace', fontSize: 12)),
             ),
             IconButton(
-              tooltip: 'Copy',
+              tooltip: tr('Copy'),
               icon: const Icon(Icons.copy_rounded, size: 18),
               onPressed: () async {
                 await Clipboard.setData(ClipboardData(text: _command));
@@ -409,7 +409,7 @@ class _CustomApiScreenState extends ConsumerState<CustomApiScreen> {
                           Text('ARO rates it: ${opClassLabel(a)}', style: TextStyle(color: AppColors.warning, fontSize: 12)),
                       ]),
                       trailing: IconButton(
-                        tooltip: 'Remove',
+                        tooltip: tr('Remove'),
                         icon: const Icon(Icons.close_rounded, size: 18),
                         onPressed: _busy ? null : () => setState(() => _calls = [..._calls]..removeAt(i)),
                       ),
@@ -539,7 +539,7 @@ class _CustomCallScreenState extends State<CustomCallScreen> {
               child: Checkbox(value: rows[i].required, onChanged: (v) => setState(() => rows[i].required = v ?? false)),
             ),
             IconButton(
-              tooltip: 'Remove',
+              tooltip: tr('Remove'),
               icon: const Icon(Icons.close_rounded, size: 18),
               onPressed: () => setState(() => rows.removeAt(i).name.dispose()),
             ),

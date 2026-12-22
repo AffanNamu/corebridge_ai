@@ -1,6 +1,7 @@
 import 'package:permission_handler/permission_handler.dart';
 import 'package:speech_to_text/speech_to_text.dart' as stt;
 
+import '../l10n/speech_choice.dart';
 import 'dictation_buffer.dart';
 
 /// Continuous dictation. The phone's speech engine ends its own listening session after a few seconds of silence
@@ -26,13 +27,21 @@ class VoiceInputService {
 
   /// The phone's own name for [language], or null for its usual language.
   Future<String?> _localeFor(String language) async {
-    final want = language.toLowerCase().split('-').first;
-    if (want.isEmpty) return null;
+    final asked = language.isEmpty && SpeechChoice.current.pidgin ? 'pcm' : language.toLowerCase().split('-').first;
+    if (asked.isEmpty) return null;
+    // No phone writes down Pidgin as such. Its English of West Africa understands it best.
+    final pidgin = asked == 'pcm', want = pidgin ? 'en' : asked;
     String part(String id, int n) => id.toLowerCase().split(RegExp('[-_]')).elementAtOrNull(n) ?? '';
     try {
       final own = (await _speech.systemLocale())?.localeId ?? '';
-      if (part(own, 0) == want) return null;
+      if (part(own, 0) == want && !pidgin) return null;
       final same = [for (final l in await _speech.locales()) if (part(l.localeId, 0) == want) l.localeId];
+      if (pidgin) {
+        for (final country in const ['ng', 'gh', 'ke']) {
+          if (same.where((l) => part(l, 1) == country).firstOrNull case final l?) return l;
+        }
+        if (part(own, 0) == want) return null;
+      }
       return same.where((l) => part(l, 1) == part(own, 1)).firstOrNull ?? same.firstOrNull;
     } catch (_) {
       return null;
@@ -43,7 +52,7 @@ class VoiceInputService {
   Future<bool> understands(String language) async {
     if (!await _ensureInitialized()) return true;
     final own = (await _speech.systemLocale())?.localeId.toLowerCase().split(RegExp('[-_]')).first;
-    return own == language || await _localeFor(language) != null;
+    return own == (language == 'pcm' ? 'en' : language) || await _localeFor(language) != null;
   }
 
   Future<bool> _ensureInitialized() async {

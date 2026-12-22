@@ -3,6 +3,7 @@
 import { Loader2, Square, Volume2 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { callFn } from '@/lib/api';
+import { toVoice } from '@/lib/speech';
 
 // ARO Voice (docs/ARO_VOICE.md): reads chat answers and documents aloud. Every clip carries ARO's AudioSeal watermark,
 // and the server caches clips per user, so playing an answer again is instant.
@@ -18,7 +19,7 @@ export function voiceEnabled(): Promise<boolean> {
 
 /** Speaks `text` (Markdown is cleaned on the server) and waits for the clip; a cold voice worker can take ~30 s. */
 export async function speak(text: string): Promise<Clip> {
-  let clip = await callFn<Clip>('aro-voice', 'speak', { text });
+  let clip = await callFn<Clip>('aro-voice', 'speak', { text, ...toVoice() });
   const deadline = Date.now() + 4 * 60_000;
   while (!(clip.state === 'ready' && clip.url)) {
     if (!clip.job || !clip.key || Date.now() > deadline) throw new Error('ARO Voice took too long. Try again.');

@@ -179,4 +179,6 @@ user's own Storage folder. Add a line about voice clips to the privacy policy wh
 - Voices for Hausa, Swahili and Arabic, and voice cloning with consent checks. This needs a GPU model (VoxCPM2 or
   similar), a consent recording flow and cloning safeguards.
 - Music and sound effects under voice-overs.
-- A voice picker in the app (the API already accepts `voice`).
+- A Nigerian Pidgin voice of its own: the data and its licence are in [PIDGIN.md](PIDGIN.md). Until then Kokoro's English voice reads it.
+
+Who speaks (woman or man) and a British accent are chosen in Settings → Language and voice.

@@ -1,6 +1,6 @@
-import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import '../../core/l10n/ui.dart';
 import '../../core/di/providers.dart';
 import '../../core/providers/conversation_provider.dart';
 import '../../core/providers/scaffold_key_provider.dart';
@@ -257,7 +257,7 @@ class _AppMenuState extends ConsumerState<AppMenu> {
                     _Avatar(email: email),
                     const SizedBox(width: 10),
                     Expanded(
-                      child: Text(email, style: TextStyle(color: AppColors.textPrimary, fontWeight: FontWeight.w600), overflow: TextOverflow.ellipsis),
+                      child: PlainText(email, style: TextStyle(color: AppColors.textPrimary, fontWeight: FontWeight.w600), overflow: TextOverflow.ellipsis),
                     ),
                     Icon(Icons.keyboard_arrow_down_rounded, color: AppColors.textMuted),
                   ],
@@ -282,7 +282,7 @@ class _Avatar extends StatelessWidget {
       height: 36,
       decoration: BoxDecoration(gradient: AppColors.brandGradient, shape: BoxShape.circle),
       alignment: Alignment.center,
-      child: Text(email.isNotEmpty ? email[0].toUpperCase() : '?', style: TextStyle(color: AppColors.onAccent, fontWeight: FontWeight.w700)),
+      child: PlainText(email.isNotEmpty ? email[0].toUpperCase() : '?', style: TextStyle(color: AppColors.onAccent, fontWeight: FontWeight.w700)),
     );
   }
 }
@@ -305,7 +305,7 @@ class AroTopBar extends ConsumerWidget {
             if (!isWide)
               IconButton(
                 icon: Icon(Icons.menu_rounded, color: AppColors.textPrimary),
-                tooltip: 'Menu',
+                tooltip: tr('Menu'),
                 onPressed: () => ref.read(scaffoldKeyProvider).currentState?.openDrawer(),
               )
             else

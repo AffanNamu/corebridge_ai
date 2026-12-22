@@ -3,6 +3,8 @@
 ARO understands messages in other languages, starts its tools from them, and answers in the user's language. This covers chat, ARO Code
 and the Workspace, with ARO's own models and with the user's own keys.
 
+Nigerian Pidgin can be switched on for the whole app, and the voice can be chosen: [PIDGIN.md](PIDGIN.md).
+
 ## How it works
 
 Code: `supabase/functions/_shared/message_language.ts`.

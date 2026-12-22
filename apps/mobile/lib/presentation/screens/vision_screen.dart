@@ -1,13 +1,13 @@
 import 'dart:convert';
 
 import 'package:file_picker/file_picker.dart';
-import 'package:flutter/material.dart';
 import 'package:flutter_markdown/flutter_markdown.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:uuid/uuid.dart';
 
+import '../../core/l10n/ui.dart';
 import '../../core/di/providers.dart';
 import '../../core/network/jobs_client.dart';
 import '../../core/network/visual_client.dart';
@@ -160,11 +160,11 @@ class _VisionScreenState extends ConsumerState<VisionScreen> {
               padding: const EdgeInsets.fromLTRB(14, 8, 10, 14),
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                 Row(children: [
-                  Expanded(child: Text(p.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: AppColors.textPrimary, fontWeight: FontWeight.w700))),
+                  Expanded(child: PlainText(p.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: AppColors.textPrimary, fontWeight: FontWeight.w700))),
                   const SizedBox(width: 8),
                   Text('${p.status == 'solved' ? 'Solved · ' : p.status == 'archived' ? 'Archived · ' : ''}${_when(p.lastActivity)}', style: TextStyle(color: AppColors.textMuted, fontSize: 12)),
                   const SizedBox(width: 8),
-                  GlassMoreButton(tooltip: 'More for ${p.name}', items: [
+                  GlassMoreButton(tooltip: tr('More for ${p.name}'), items: [
                     GlassMenuItem('Rename', Icons.drive_file_rename_outline_rounded, () async {
                       final name = await showRenameDialog(context, title: 'Rename project', initial: p.name, maxLength: 80);
                       if (name != null) await _do('update', {'id': p.id, 'name': name});
@@ -175,7 +175,7 @@ class _VisionScreenState extends ConsumerState<VisionScreen> {
                     }, danger: true),
                   ]),
                 ]),
-                if (p.problem.isNotEmpty) Text(p.problem, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: AppColors.textSecondary, fontSize: 13)),
+                if (p.problem.isNotEmpty) PlainText(p.problem, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: AppColors.textSecondary, fontSize: 13)),
                 if (p.status == 'active' && p.next.isNotEmpty)
                   Text.rich(TextSpan(children: [TextSpan(text: 'Next: ', style: TextStyle(color: AppColors.accentText, fontWeight: FontWeight.w600)), TextSpan(text: p.next)]), maxLines: 2, overflow: TextOverflow.ellipsis, style: TextStyle(color: AppColors.textPrimary, fontSize: 13)),
                 const SizedBox(height: 2),
@@ -465,7 +465,7 @@ class _VisualWorkspaceScreenState extends ConsumerState<VisualWorkspaceScreen> w
           if (p != null)
             PopupMenuButton<String>(
               key: const ValueKey('visual-menu'),
-              tooltip: 'Project menu',
+              tooltip: tr('Project menu'),
               enabled: !_busy,
               onSelected: _menu,
               itemBuilder: (_) => [
@@ -550,7 +550,7 @@ class _VisualWorkspaceScreenState extends ConsumerState<VisualWorkspaceScreen> w
         onTap: () => _openPhoto(p.id),
         child: ClipRRect(
           borderRadius: BorderRadius.circular(AppRadii.md),
-          child: SizedBox(height: 96, width: (96 * p.aspect).clamp(54, 200), child: p.url == null ? ColoredBox(color: AppColors.surfaceRaised) : Image.network(p.url!, fit: BoxFit.cover, semanticLabel: 'Photo ${p.n}', errorBuilder: (_, __, ___) => ColoredBox(color: AppColors.surfaceRaised))),
+          child: SizedBox(height: 96, width: (96 * p.aspect).clamp(54, 200), child: p.url == null ? ColoredBox(color: AppColors.surfaceRaised) : Image.network(p.url!, fit: BoxFit.cover, semanticLabel: tr('Photo ${p.n}'), errorBuilder: (_, __, ___) => ColoredBox(color: AppColors.surfaceRaised))),
         ),
       );
 
@@ -669,11 +669,11 @@ class _VisualWorkspaceScreenState extends ConsumerState<VisualWorkspaceScreen> w
             ),
             const SizedBox(height: 6),
             Row(children: [
-              IconButton(tooltip: 'Take a photo', icon: Icon(Icons.photo_camera_outlined, color: AppColors.accentText), onPressed: () => _pick(ImageSource.camera)),
-              IconButton(key: const ValueKey('open-live'), tooltip: 'Live camera: show it and talk', icon: Icon(Icons.videocam_outlined, color: AppColors.accentText), onPressed: _busy ? null : () => _talkLive(video: true)),
-              IconButton(tooltip: 'Upload photos', icon: Icon(Icons.add_photo_alternate_outlined, color: AppColors.accentText), onPressed: () => _pick(ImageSource.gallery)),
+              IconButton(tooltip: tr('Take a photo'), icon: Icon(Icons.photo_camera_outlined, color: AppColors.accentText), onPressed: () => _pick(ImageSource.camera)),
+              IconButton(key: const ValueKey('open-live'), tooltip: tr('Live camera: show it and talk'), icon: Icon(Icons.videocam_outlined, color: AppColors.accentText), onPressed: _busy ? null : () => _talkLive(video: true)),
+              IconButton(tooltip: tr('Upload photos'), icon: Icon(Icons.add_photo_alternate_outlined, color: AppColors.accentText), onPressed: () => _pick(ImageSource.gallery)),
               VoiceInputButton(key: _mic, controller: _text),
-              IconButton(key: const ValueKey('workspace-talk'), tooltip: 'Talk without the camera', icon: Icon(Icons.graphic_eq_rounded, color: AppColors.accentText), onPressed: _busy ? null : _talkLive),
+              IconButton(key: const ValueKey('workspace-talk'), tooltip: tr('Talk without the camera'), icon: Icon(Icons.graphic_eq_rounded, color: AppColors.accentText), onPressed: _busy ? null : _talkLive),
               const Spacer(),
               FilledButton.icon(key: const ValueKey('vision-send'), onPressed: _busy ? null : _send, icon: const Icon(Icons.send_rounded, size: 18), label: const Text('Send')),
             ]),
@@ -732,7 +732,7 @@ class _VisualWorkspaceScreenState extends ConsumerState<VisualWorkspaceScreen> w
       Wrap(spacing: 8, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
         if (p.photos.length > 1)
           PopupMenuButton<String>(
-            tooltip: 'Compare with another photo',
+            tooltip: tr('Compare with another photo'),
             onSelected: (id) => setState(() => _beside = id.isEmpty ? null : id),
             itemBuilder: (_) => [if (other != null) const PopupMenuItem(value: '', child: Text('No photo')), for (final i in p.photos) if (i.id != photo.id) PopupMenuItem(value: i.id, child: Text('Photo ${i.n}'))],
             child: Padding(
@@ -751,7 +751,7 @@ class _VisualWorkspaceScreenState extends ConsumerState<VisualWorkspaceScreen> w
                   },
             child: const Text('Ask what changed'),
           ),
-        GlassMoreButton(tooltip: 'More for photo ${photo.n}', enabled: !_busy, items: [
+        GlassMoreButton(tooltip: tr('More for photo ${photo.n}'), enabled: !_busy, items: [
           GlassMenuItem('Delete photo', Icons.delete_outline_rounded, () async { if (await confirmVisual(context, 'Delete photo ${photo.n}?', 'Its marks and what ARO read in it go too.')) await _change('photo_delete', {'id': photo.id}); }, danger: true),
         ]),
       ]),

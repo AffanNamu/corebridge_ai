@@ -1,7 +1,7 @@
-import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
+import '../../core/l10n/ui.dart';
 import '../../core/di/providers.dart';
 import '../../core/providers/conversation_provider.dart';
 import '../../core/providers/scaffold_key_provider.dart';
@@ -172,7 +172,7 @@ class _HistoryScreenState extends ConsumerState<HistoryScreen> {
                   child: IconButton(
                     style: IconButton.styleFrom(backgroundColor: Glass.fill, side: BorderSide(color: Glass.edge)),
                     icon: Icon(Icons.menu_rounded, color: AppColors.textPrimary),
-                    tooltip: 'Menu',
+                    tooltip: tr('Menu'),
                     onPressed: () => ref.read(scaffoldKeyProvider).currentState?.openDrawer(),
                   ),
                 ),
@@ -480,7 +480,7 @@ class _CardText extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.start,
       mainAxisSize: MainAxisSize.min,
       children: [
-        Text(title,
+        PlainText(title,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
             style: TextStyle(color: AppColors.textPrimary, fontSize: 16, fontWeight: FontWeight.w700, letterSpacing: -0.2)),

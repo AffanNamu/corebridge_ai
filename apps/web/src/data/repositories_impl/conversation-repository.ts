@@ -1,3 +1,4 @@
+import { answerIn } from '@/lib/speech';
 import { firebase } from '@/lib/firebase';
 import { functionsUrl } from '@/lib/api';
 import type { KeyProvider } from '@/lib/provider_keys';
@@ -44,6 +45,7 @@ export async function* streamAssistantReply(params: {
       model: params.model,
       messages: params.messages,
       apiKey: sent,
+      ...answerIn(),
     }),
   });
 

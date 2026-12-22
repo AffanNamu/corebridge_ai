@@ -2,6 +2,7 @@
 
 // One AI provider in Settings: connect a key, or see the saved one (last four characters only), replace or remove it.
 
+import { confirm } from '@/lib/pidgin';
 import { useState } from 'react';
 import { isFreeModel, type KeyProvider, removeProviderKey, saveProviderKey, type SavedProviderKey } from '@/lib/provider_keys';
 
@@ -72,7 +73,7 @@ export function ProviderRow({ field, saved, model, disabled, onSaved, onRemoved,
   };
 
   const remove = async () => {
-    if (!window.confirm(`Remove your ${field.label} key? You will need to add it again to use this provider.`)) return;
+    if (!confirm(`Remove your ${field.label} key? You will need to add it again to use this provider.`)) return;
     setBusy(true);
     setError('');
     try {

@@ -70,6 +70,10 @@ import { MAX_PHOTO_BYTES, sniffImage } from '../aro-jobs/model3d_engine.ts';
 import { type Db, dbFromEnv } from '../_shared/db.ts';
 import { serviceTermsNeeded } from '../_shared/terms.ts';
 import {
+  type AnswerLanguage,
+  answerLanguage,
+  chosenLanguageBlock,
+  LANGUAGE_NAMES as SPOKEN_NAMES,
   LANGUAGE_RULES,
   languageGrounding,
   languagesIn,
@@ -373,6 +377,8 @@ export async function handleRequest(req: Request, deps: RouterDeps): Promise<Res
   // Files attached to the message are material, not the user's words.
   const newestRequest = splitDocuments(newestText).request;
   let foreign = null as ForeignReading | null;
+  // The language the user set for everything ARO says (Settings).
+  const chosen: AnswerLanguage | null = answerLanguage(body.answer_in);
   let said = newestText;
   let languageEndpoints: Endpoint[] = [];
   const languageCall = (from: Endpoint[]): LanguageCallOptions => ({
@@ -392,7 +398,7 @@ export async function handleRequest(req: Request, deps: RouterDeps): Promise<Res
     foreign = await readForeign(from, newestRequest, languageCall(from));
     if (foreign) said = foreign.english;
   };
-  if (provider === 'aro' && db && (adlam || looksForeign(newestRequest))) {
+  if (provider === 'aro' && db && (adlam || chosen || looksForeign(newestRequest))) {
     try {
       const funded = await withoutUnfundedRunpod(aroEndpoints('text', 'aro-1.5', env), env, deps.fetchImpl);
       if (funded.endpoints.length) await readLanguage(funded.endpoints);
@@ -402,13 +408,16 @@ export async function handleRequest(req: Request, deps: RouterDeps): Promise<Res
   }
   const script = (text: string) => (adlam ? inAdlam(text) : text);
   /** One of ARO's own replies, in the user's language. */
-  const speak = async (text: string): Promise<string> =>
-    foreign && !foreign.weak ? script((await localize(languageEndpoints, [text], foreign.language, languageCall(languageEndpoints)))[0]!) : text;
+  const speak = async (text: string): Promise<string> => {
+    const language = chosen ? SPOKEN_NAMES[chosen] : foreign && !foreign.weak ? foreign.language : '';
+    return language ? script((await localize(languageEndpoints, [text], language, languageCall(languageEndpoints)))[0]!) : text;
+  };
   /** A plan with the user's own words in it, and its texts in their language. */
   const planFor = async <P extends PlanProposal>(plan: P): Promise<P> => {
-    if (!foreign || foreign.weak) return plan;
-    const own = inOwnWords(plan, newestRequest, foreign);
-    const told = await localizePlan(languageEndpoints, own, foreign.language, languageCall(languageEndpoints));
+    if (!chosen && (!foreign || foreign.weak)) return plan;
+    // A chosen language is for what ARO says, not for what it makes: the work itself stays in the language of the request.
+    const own = foreign && !foreign.weak ? inOwnWords(plan, newestRequest, foreign) : plan;
+    const told = await localizePlan(languageEndpoints, own, chosen ? SPOKEN_NAMES[chosen] : foreign!.language, languageCall(languageEndpoints));
     return adlam
       ? {
         ...told, intro: script(told.intro), summary: script(told.summary), notes: told.notes.map(script),
@@ -609,7 +618,7 @@ export async function handleRequest(req: Request, deps: RouterDeps): Promise<Res
   // Nigerian languages: verified facts + no-invention rules, so ARO doesn't make up
   // words or classifications (see _shared/languages.ts). Translation always gets the rules.
   const spokenCode = foreign ? codeOf(foreign.language) : null;
-  const languages = aro ? [...new Set([...languagesIn(messages), ...languagesIn([{ role: 'user', content: said }]), ...(spokenCode ? [spokenCode] : [])])] : [];
+  const languages = aro ? [...new Set([...languagesIn(messages), ...languagesIn([{ role: 'user', content: said }]), ...(spokenCode ? [spokenCode] : [])])].filter((c) => c !== chosen) : [];
   let grounding = aro
     ? (languages.length ? languageGrounding(languages) : aro.aroModel === 'aro-translate' ? LANGUAGE_RULES : '')
     : '';
@@ -628,7 +637,8 @@ export async function handleRequest(req: Request, deps: RouterDeps): Promise<Res
   // Voice and fast typing leave misheard words ("report" for "repo"): read them by context.
   finalMessages = withSystemBlock(finalMessages, SPOKEN_INPUT_RULE);
   finalMessages = withSystemBlock(finalMessages, LANGUAGE_RULE);
-  if (foreign) finalMessages = withSystemBlock(finalMessages, answerIn(foreign));
+  if (chosen) finalMessages = withSystemBlock(finalMessages, chosenLanguageBlock(chosen));
+  else if (foreign) finalMessages = withSystemBlock(finalMessages, answerIn(foreign));
   // Conversation memory: the part of a long chat already compacted is replaced by its notes, so ARO remembers the
   // start of the conversation with any model (docs/MEMORY_AND_COMPACTION.md).
   const convMemory = await applyMemory(finalMessages, db, user.uid, body.conversationId);

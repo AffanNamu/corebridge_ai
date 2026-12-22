@@ -1,13 +1,13 @@
 import 'dart:async';
 import 'dart:convert';
 
-import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_markdown/flutter_markdown.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:uuid/uuid.dart';
 
+import '../../core/l10n/ui.dart';
 import '../../core/di/providers.dart';
 import '../../core/network/agent_client.dart';
 import '../../core/network/studio_client.dart';
@@ -189,7 +189,7 @@ class _WorkspaceHomeScreenState extends ConsumerState<WorkspaceHomeScreen> {
                       ListTile(
                         contentPadding: EdgeInsets.zero,
                         leading: Icon(Icons.view_in_ar_rounded, color: AppColors.accentText),
-                        title: Text(s.title, maxLines: 1, overflow: TextOverflow.ellipsis),
+                        title: PlainText(s.title, maxLines: 1, overflow: TextOverflow.ellipsis),
                         subtitle: Text(_statusLabel(s.status), style: TextStyle(color: AppColors.textMuted, fontSize: 12)),
                         onTap: () => context.push('/code/workspace/session', extra: s),
                       ),
@@ -241,7 +241,7 @@ class _ToolCard extends StatelessWidget {
               Expanded(child: Text(title, style: const TextStyle(fontWeight: FontWeight.w600))),
             ]),
             const SizedBox(height: 8),
-            SelectableText(body, style: TextStyle(color: AppColors.textSecondary, fontSize: 13)),
+            SelectableText(tr(body), style: TextStyle(color: AppColors.textSecondary, fontSize: 13)),
             if (action != null) Align(alignment: Alignment.centerRight, child: action!),
           ]),
         ),
@@ -267,7 +267,7 @@ class ComputerTile extends StatelessWidget {
             : 'Offline · start aro-bridge on it: node aro-bridge.mjs',
         style: TextStyle(color: AppColors.textMuted, fontSize: 12),
       ),
-      trailing: onRemove == null ? null : GlassMoreButton(tooltip: 'More for ${computer.name}', items: [GlassMenuItem('Remove', Icons.delete_outline_rounded, onRemove!, danger: true)]),
+      trailing: onRemove == null ? null : GlassMoreButton(tooltip: tr('More for ${computer.name}'), items: [GlassMenuItem('Remove', Icons.delete_outline_rounded, onRemove!, danger: true)]),
     );
   }
 }
@@ -302,7 +302,7 @@ class BlenderSetupCard extends StatelessWidget {
                 padding: const EdgeInsets.only(bottom: 6),
                 child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
                   Text('${i + 1}. ', style: TextStyle(color: AppColors.textSecondary, fontSize: 13)),
-                  Expanded(child: SelectableText(s, style: TextStyle(color: AppColors.textSecondary, fontSize: 13))),
+                  Expanded(child: SelectableText(tr(s), style: TextStyle(color: AppColors.textSecondary, fontSize: 13))),
                 ]),
               ),
             Text('ARO asks before running anything in Blender. ARO never models people or characters.',
@@ -787,7 +787,7 @@ class _WorkspaceScreenState extends ConsumerState<WorkspaceScreen> {
               IconButton(
                 key: const ValueKey('workspace-attach'),
                 icon: Icon(Icons.add_circle_outline_rounded, color: AppColors.textSecondary),
-                tooltip: 'Attach files or pictures',
+                tooltip: tr('Attach files or pictures'),
                 visualDensity: VisualDensity.compact,
                 onPressed: () => _attachments.showMenu(context),
               ),
@@ -809,7 +809,7 @@ class _WorkspaceScreenState extends ConsumerState<WorkspaceScreen> {
               IconButton.filled(
                 key: const ValueKey('workspace-send'),
                 icon: const Icon(Icons.arrow_upward_rounded),
-                tooltip: _busy || confirm != null ? 'Send when ARO finishes' : 'Send',
+                tooltip: tr(_busy || confirm != null ? 'Send when ARO finishes' : 'Send'),
                 onPressed: _send,
               ),
             ]),
@@ -894,7 +894,7 @@ class WorkspaceTimelineTile extends StatelessWidget {
             padding: const EdgeInsets.all(12),
             decoration: BoxDecoration(color: AppColors.accent.withValues(alpha: 0.18), borderRadius: BorderRadius.circular(AppRadii.md)),
             child: Column(crossAxisAlignment: CrossAxisAlignment.end, mainAxisSize: MainAxisSize.min, children: [
-              Text(item.text),
+              PlainText(item.text),
               if (item.detail != null && item.detail != item.text) ...[
                 const SizedBox(height: 4),
                 Row(mainAxisSize: MainAxisSize.min, children: [

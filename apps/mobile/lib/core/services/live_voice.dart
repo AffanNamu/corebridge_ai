@@ -4,13 +4,16 @@ import 'dart:ui' show PlatformDispatcher, VoidCallback;
 
 import 'package:flutter_tts/flutter_tts.dart';
 
+import '../l10n/speech_choice.dart';
+
 /// ARO Live's voice: the phone's own speech engine. It starts at once and works in every language the phone has a voice
-/// for. (ARO Voice sounds better but needs seconds to make a clip, too long for a conversation.)
+/// for. (ARO Voice sounds better but needs seconds to make a clip, too long for a conversation.) Who speaks, and with which
+/// accent, is the user's choice ([SpeechChoice]).
 class LiveVoice {
   late final FlutterTts _tts = FlutterTts();
   Completer<void>? _saying;
   bool _ready = false;
-  String _lang = '';
+  String _lang = '', _chosen = '';
 
   Future<void> _prepare() async {
     if (_ready) return;
@@ -32,7 +35,7 @@ class LiveVoice {
     if (words.isEmpty) return true;
     try {
       await _prepare();
-      if (!await _speaks(lang)) return false;
+      if (!await _chosenVoice(lang)) return false;
       final saying = _saying = Completer<void>();
       await _tts.speak(words);
       // An engine that never answers must not hold up the talk.
@@ -42,6 +45,45 @@ class LiveVoice {
       return false;
     }
   }
+
+  /// The voices this phone has, as the phone describes them.
+  Future<List<Map<String, String>>> voices() async {
+    try {
+      return [for (final v in (await _tts.getVoices as List? ?? const [])) {for (final e in (v as Map).entries) '${e.key}': '${e.value}'}];
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  /// The voice the user chose, or the phone's own when nothing was chosen.
+  Future<bool> _chosenVoice(String lang) async {
+    final choice = SpeechChoice.current;
+    if (!choice.picksVoice && lang != 'pcm') {
+      if (_chosen.isNotEmpty) {
+        _chosen = _lang = '';
+        await _tts.setPitch(1);
+      }
+      return _speaks(lang);
+    }
+    final own = PlatformDispatcher.instance.locale;
+    final want = lang.isEmpty ? (choice.pidgin ? 'pcm' : own.languageCode) : lang.split('-').first;
+    final key = '$want ${choice.woman} ${choice.accent}';
+    if (key == _chosen) return true;
+    final voice = pickVoice(await voices(), want, female: choice.woman, accents: choice.accentsFor(want), region: own.countryCode ?? '');
+    if (voice == null) {
+      if (!await _speaks(want == 'pcm' ? 'en' : want)) return false;
+    } else {
+      await _use(voice);
+    }
+    _lang = '';
+    // Only when the phone has no voice of the chosen kind: at least a lower or a higher one.
+    final kind = voice == null ? null : voiceIsFemale(voice);
+    await _tts.setPitch(choice.woman == null || kind == choice.woman ? 1 : choice.woman! ? 1.12 : 0.8);
+    _chosen = key;
+    return true;
+  }
+
+  Future<void> _use(Map<String, String> voice) => _tts.setVoice({for (final k in const ['name', 'locale', 'identifier']) if (voice[k] case final v?) k: v});
 
   Future<bool> _speaks(String lang) async {
     // The phone's own form of the language ("en-GB"), when it is the same language.
@@ -76,14 +118,36 @@ bool? voiceIsFemale(Map<String, String> voice) {
   return _women.split(' ').contains(code) ? true : _men.split(' ').contains(code) ? false : null;
 }
 
-/// The best voice for a language: the right kind, on the phone (a voice from the internet starts late), of good quality.
-Map<String, String>? pickVoice(List<Map<String, String>> all, String lang, {required bool female, String region = ''}) {
-  final want = lang.split('-').first.toLowerCase();
+/// The country of a voice ("NG" of "en-NG"); empty when the phone doesn't say.
+String voiceCountry(Map<String, String> voice) {
+  final parts = (voice['locale'] ?? '').split(RegExp('[-_]'));
+  return parts.length > 1 && parts[1].length == 2 ? parts[1].toUpperCase() : '';
+}
+
+/// The countries of the English voices on this phone, best known first.
+List<String> englishAccents(List<Map<String, String>> all) {
+  final have = {for (final v in all) if ((v['locale'] ?? '').toLowerCase().startsWith('en') && !(v['features'] ?? '').contains('notInstalled')) voiceCountry(v)};
+  return [for (final c in accentNames.keys) if (have.contains(c)) c];
+}
+
+const accentNames = {
+  'NG': 'Nigerian', 'GH': 'Ghanaian', 'KE': 'Kenyan', 'TZ': 'Tanzanian', 'ZA': 'South African', 'GB': 'British', 'US': 'American', 'IE': 'Irish',
+  'AU': 'Australian', 'NZ': 'New Zealand', 'CA': 'Canadian', 'IN': 'Indian', 'SG': 'Singaporean', 'PH': 'Filipino', 'HK': 'Hong Kong',
+};
+
+/// The best voice for a language: the right kind, with the wanted accent ([accents], best first), on the phone (a voice from
+/// the internet starts late), of good quality. Pidgin ("pcm") is read by an English voice: no phone has one of its own.
+Map<String, String>? pickVoice(List<Map<String, String>> all, String lang, {required bool? female, String region = '', List<String> accents = const []}) {
+  final pidgin = lang == 'pcm';
+  final want = pidgin ? 'en' : lang.split('-').first.toLowerCase();
+  final near = pidgin && accents.isEmpty ? const SpeechChoice().accentsFor('pcm') : accents;
   int score(Map<String, String> v) {
     final kind = voiceIsFemale(v), id = v['identifier'] ?? '';
     // The iPhone's old joke and robot voices.
     final odd = id.contains('eloquence') || id.contains('speech.synthesis.voice');
-    return (kind == female ? 100 : kind == null ? 40 : 0) +
+    final accent = near.indexOf(voiceCountry(v));
+    return (female == null || kind == female ? 100 : kind == null ? 40 : 0) +
+        (want == 'en' && accent >= 0 ? 59 - accent * 4 : 0) +
         (v['network_required'] == '1' ? 0 : 30) +
         (odd ? 0 : 50) +
         (region.isNotEmpty && (v['locale'] ?? '').toLowerCase().endsWith('-${region.toLowerCase()}') ? 8 : 0) +
@@ -106,12 +170,11 @@ class PartnerVoice extends LiveVoice {
     await _prepare();
     _tts.setStartHandler(() => _onStart?.call());
     _tts.setProgressHandler((_, start, __, ___) => _onWord?.call(start));
-    final all = [for (final v in (await _tts.getVoices as List? ?? const [])) {for (final e in (v as Map).entries) '${e.key}': '${e.value}'}];
-    final voice = pickVoice(all, lang, female: female, region: PlatformDispatcher.instance.locale.countryCode ?? '');
+    final voice = pickVoice(await voices(), lang, female: female, region: PlatformDispatcher.instance.locale.countryCode ?? '');
     if (voice == null) {
-      if (!await _speaks(lang)) return false;
+      if (!await _speaks(lang == 'pcm' ? 'en' : lang)) return false;
     } else {
-      await _tts.setVoice({for (final k in const ['name', 'locale', 'identifier']) if (voice[k] case final v?) k: v});
+      await _use(voice);
     }
     // No voice of the right kind: at least a lower or a higher one.
     final kind = voice == null ? null : voiceIsFemale(voice);

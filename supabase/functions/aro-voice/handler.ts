@@ -3,7 +3,7 @@
 //
 // POST JSON { action, ... }:
 //   voices                                   → { enabled, voices, languages }
-//   speak  { text, markdown?, voice?, gender?, speed? }
+//   speak  { text, markdown?, voice?, gender?, accent? ('GB'), speed? }
 //          → { state: 'ready', url, voice, language, cached, truncated? }
 //          | { state: 'running', job, key, voice }      (call status until it is ready; a cold worker takes ~20-40 s)
 //   status { job, key }                      → the same answers as speak
@@ -117,7 +117,9 @@ export async function handleRequest(req: Request, deps: VoiceDeps): Promise<Resp
         if (!plain) return errorResponse('There is nothing to read aloud.', 400);
         const { text: written, truncated } = cutText(plain);
         if (body.voice !== undefined && !isVoice(body.voice)) return errorResponse('Unknown voice.', 400);
-        const voice = pickVoice(written, { voice: body.voice, gender: body.gender });
+        const voice = pickVoice(written, { voice: body.voice, gender: body.gender, accent: body.accent })
+          // Pidgin chosen in Settings: the English voice reads it, also where the words alone don't tell the language.
+          ?? (body.answer_in === 'pcm' ? pickVoice(written, { gender: body.gender, accent: body.accent, lang: 'en-us' }) : null);
         if (!voice) {
           return errorResponse(`ARO Voice can't read this language yet. It speaks ${SUPPORTED_LANGUAGES_TEXT}.`, 422);
         }

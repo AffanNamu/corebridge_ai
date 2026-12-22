@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import '../../core/l10n/ui.dart';
 
 class AppCard extends StatelessWidget {
   final String title;

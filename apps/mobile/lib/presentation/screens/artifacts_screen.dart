@@ -1,8 +1,8 @@
-import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 import 'package:go_router/go_router.dart';
+import '../../core/l10n/ui.dart';
 import '../../core/di/providers.dart';
 import '../../core/providers/conversation_provider.dart';
 import '../../core/providers/discussion_provider.dart';
@@ -251,7 +251,7 @@ class _ArtifactsScreenState extends ConsumerState<ArtifactsScreen> {
                 child: IconButton(
                   style: IconButton.styleFrom(backgroundColor: Glass.fill, side: BorderSide(color: Glass.edge)),
                   icon: Icon(Icons.menu_rounded, color: AppColors.textPrimary),
-                  tooltip: 'Menu',
+                  tooltip: tr('Menu'),
                   onPressed: () => ref.read(scaffoldKeyProvider).currentState?.openDrawer(),
                 ),
               ),
@@ -398,7 +398,7 @@ class ArtifactCard extends StatelessWidget {
         const SizedBox(width: 14),
         Expanded(
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
-            Text(a.title,
+            PlainText(a.title,
                 maxLines: 2,
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(color: AppColors.textPrimary, fontSize: 16, fontWeight: FontWeight.w600, height: 1.25)),

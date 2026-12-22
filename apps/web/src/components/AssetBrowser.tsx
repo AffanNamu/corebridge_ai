@@ -1,5 +1,6 @@
 'use client';
 
+import { alert } from '@/lib/pidgin';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { type Asset, callFn, uploadToLibrary } from '@/lib/api';
 import { AssetDialog, AssetRow } from './AssetDialog';

@@ -1,6 +1,7 @@
 // What the person on the screen is told, for every answer. The model only writes the words that are spoken; who they are,
 // what was asked before, how long it has been and when it ends are given to it, so any model can play the part.
 
+import { LANGUAGE_FACTS } from '../languages.ts';
 import { SPOKEN } from '../visual/live.ts';
 import { DIFFICULTIES, PARTNERS, type Scenario, STYLES } from './scenarios.ts';
 import { askedIn, type Session, type Turn } from './session.ts';
@@ -60,6 +61,7 @@ export function partnerPrompt(s: Session, scenario: Scenario, kind: Kind, messag
     ...(scenario.rules ?? []).map((r) => `- ${r}`),
     `- ${SPOKEN}`,
     `- At most 3 short sentences. Speak ${languageName(setup.language)}.`,
+    setup.language === 'pcm' ? LANGUAGE_FACTS.pcm : '',
     '- Write only the words you say: no name in front, no stage directions, no brackets.',
     '',
     'Always:',

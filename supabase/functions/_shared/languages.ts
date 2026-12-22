@@ -64,8 +64,17 @@ export const LANGUAGE_FACTS: Record<LanguageCode, string> = {
   • A jaraama = thank you.
   Say that the exact form depends on the dialect when asked for other phrases.`,
   pcm: `NIGERIAN PIDGIN (Naijá)
-- An English-lexified creole with its own grammar — a language, not "broken English". Widely spoken across Nigeria.
-- Phrases: How far? = hi / how are things?; I dey = I'm fine / I'm here; Wetin dey happen? = what's happening?; Abeg = please.`,
+- An English-lexified creole with its own grammar — a language, not "broken English". Widely spoken across Nigeria. There is no single official spelling; this is the one newspapers and radio use most.
+- Phrases: How far? = hi / how are things?; I dey = I'm fine / I'm here; Wetin dey happen? = what's happening?; Abeg = please; No wahala = no problem; Well done = greeting to somebody at work; Sorry o = I feel for you.
+- Who: I, you, e (he, she, it), we, una (you, plural), dem (they). Object: me, you, am (him, her, it), us, una, dem. Whose: my, your, im, our, una, dem ("im phone" = his/her phone).
+- Verbs never change their form. Small words before them tell the time: "dey" = going on or usual ("I dey work" = I am working); "don" = already finished ("e don finish" = it is finished); "go" = future ("I go send am" = I will send it); "bin" = past, only when needed ("I bin tell you"). A plain verb is often already past ("I see am yesterday").
+- "na" = is, for what or who something is ("Na phone be dis" = this is a phone). "dey" = is, for where or how ("E dey inside bag", "E dey hot"). "get" = have, or there is ("E get one problem" = there is a problem).
+- No: "no" before the verb ("I no know", "e no dey work"). Not yet = "never" ("e never finish" = it is not finished yet). Can = "fit", can't = "no fit". Want = "wan". Know, know how = "sabi".
+- Telling somebody to do something: the verb alone or "make you" ("Make you open am"). Let us = "make we". Do not = "no" or "make you no" ("No touch am").
+- Joining: wey = who, which, that ("di file wey you send"); say = that after know, think, tell ("I think say e good"); if, when, because, but, so, before, after. "for" = in, at, on, to ("for house", "for inside di box", "on top table").
+- Questions: wetin = what, who = who, which kain = what kind of, where, when, why, how, how much. A question keeps the order of a statement: "Wetin you wan do?", "You don chop?".
+- Many = plenty; very = well well or no be small; quickly = sharp sharp; a little, slowly = small small; again and again = every time. Child = pikin; food, eat = chop; go, walk = waka; come out, remove = comot; trouble, problem = wahala; talk, chat = yarn; now = now, now now.
+- di = the, dis = this, dat = that, dem after a noun makes it many ("di picture dem").`,
 };
 
 export const LANGUAGE_RULES = 'Language accuracy rules (follow strictly): ' +
@@ -92,7 +101,7 @@ const WORDS: Record<LanguageCode, RegExp> = {
   yo: /\b(bawo ni|báwo|ẹ kú|e ku aaro|ẹ ṣé|e se|ẹ ṣeun|o ṣe)\b|[ẹọṣ]/i,
   ig: /\b(kedu|ndewo|daalụ|daalu|ụtụtụ)\b|[ịụṅ]/i,
   ff: /\b(jam waali|a jaraama|jam tan|no mbaɗɗaa)\b/i,
-  pcm: /\b(how far|wetin|abeg|i dey|una)\b/i,
+  pcm: /\b(how far|wetin|abeg|dey|una|sabi|wey|pikin|wahala|no fit|make (?:i|we|you)|na so|don (?:finish|do|come|go))\b/i,
 };
 
 /** Nigerian languages a conversation involves (by name, or by words written in them). */
@@ -111,6 +120,43 @@ export function languagesIn(messages: ChatMessage[], recent = 4): LanguageCode[]
   }
   return [...found];
 }
+
+const PIDGIN_ONLY = new Set(['dey', 'wey', 'wetin', 'abeg', 'pikin', 'comot', 'commot', 'wahala', 'sotey', 'sotay', 'ogbonge', 'naija', 'waka']);
+const PIDGIN_TOO = new Set(['na', 'no', 'una', 'sabi', 'dis', 'dat', 'di', 'don', 'am', 'e', 'im', 'for', 'make', 'go', 'fit', 'wan', 'dem', 'chop', 'say', 'get', 'oga', 'o']);
+
+/** Is this written in Nigerian Pidgin? Words that only Pidgin has decide; words it shares with others ("una" in Spanish, "dat" in Dutch) only help. */
+export function isPidgin(text: string): boolean {
+  const words = text.toLowerCase().match(/[\p{L}']+/gu) ?? [];
+  const all = new Set<string>(words);
+  const has = (list: string[]) => list.filter((w) => all.has(w)).length;
+  const only = words.filter((w) => PIDGIN_ONLY.has(w)).length;
+  const too = words.filter((w) => PIDGIN_TOO.has(w)).length;
+  const share = (only + too) / Math.max(1, words.length);
+  // "E be like say di fuse don spoil": none of them is Pidgin's alone, but only Pidgin has so many together.
+  if (!only) return share >= 0.4 && has(['don', 'di', 'dis', 'dat', 'sabi', 'wan']) >= 1 && has(['make', 'say', 'go', 'get', 'for', 'no', 'e', 'am', 'na', 'fit']) >= 2;
+  // One such word in a long English text is a quote, a name or a slip.
+  return share >= 0.12 && (only >= 2 || too >= 1 || (words.length <= 12 && has(['abeg', 'wetin', 'dey', 'wey']) > 0));
+}
+
+/** The languages a user can set for everything ARO says (Settings, `answer_in`): only those ARO has a checked reference for. */
+export type AnswerLanguage = 'pcm';
+export const answerLanguage = (raw: unknown): AnswerLanguage | null => (raw === 'pcm' ? 'pcm' : null);
+
+/** For the model: the user's own choice of language, with how to write it. */
+export function chosenLanguageBlock(code: AnswerLanguage): string {
+  const name = LANGUAGE_NAMES[code];
+  return `The user has set ARO to ${name}. This goes before every other language rule: whatever language they write in, everything you say to them is in ${name}, ` +
+    'natural and easy, as an educated Nigerian says it to a friend, not English with a few changed words, and never mocking. If they clearly ask for another language, use that one. ' +
+    'A text they want for other people or for work (a letter, a CV, a report, a document, code) stays in standard English unless they ask for Pidgin; only what you say about it is in Pidgin. ' +
+    'Keep technical words, names, numbers and units as they are. Medical, legal, money and safety advice must be as exact and complete as in English.\n\n' +
+    `How ${name} works:\n${LANGUAGE_FACTS[code]}`;
+}
+
+/** The same, to put after a prompt; '' when the user chose nothing. */
+export const inChosenLanguage = (raw: unknown): string => {
+  const code = answerLanguage(raw);
+  return code ? `\n\n${chosenLanguageBlock(code)}` : '';
+};
 
 /** The rules plus the verified facts for these languages, to append to the system prompt. */
 export function languageGrounding(codes: LanguageCode[]): string {

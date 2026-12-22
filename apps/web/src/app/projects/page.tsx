@@ -1,5 +1,6 @@
 'use client';
 
+import { alert, prompt } from '@/lib/pidgin';
 import Link from 'next/link';
 import { useCallback, useEffect, useState } from 'react';
 import { Shell } from '@/components/Shell';

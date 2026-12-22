@@ -1,5 +1,6 @@
 'use client';
 
+import { hearIn } from '@/lib/live';
 import { Mic } from 'lucide-react';
 import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from 'react';
 import { DictationBuffer } from '@/lib/dictation';
@@ -49,7 +50,7 @@ export const MicButton = forwardRef<MicHandle, { value: string; onChange: (text:
       if (!r) return;
       r.continuous = true;
       r.interimResults = true;
-      r.lang = navigator.language || 'en-US';
+      r.lang = hearIn('');
       r.onresult = (ev: any) => {
         if (!wanted.current) return; // A late result after stop must not put sent words back in the box.
         // ev.results holds this whole session (finals and the words still being heard), so read all of it.

@@ -26,7 +26,7 @@ PracticePartner partnerOf(String id) => partners.firstWhere((p) => p.id == id, o
 
 const practiceLanguages = {
   'en': 'English', 'ar': 'العربية', 'de': 'Deutsch', 'es': 'Español', 'fr': 'Français', 'ff': 'Fulfulde', 'ha': 'Hausa', 'hi': 'हिन्दी', 'ig': 'Igbo', 'id': 'Indonesia',
-  'it': 'Italiano', 'ja': '日本語', 'ko': '한국어', 'nl': 'Nederlands', 'pt': 'Português', 'ru': 'Русский', 'sw': 'Kiswahili', 'tr': 'Türkçe', 'yo': 'Yorùbá', 'zh': '中文',
+  'it': 'Italiano', 'ja': '日本語', 'ko': '한국어', 'nl': 'Nederlands', 'pcm': 'Naijá (Pidgin)', 'pt': 'Português', 'ru': 'Русский', 'sw': 'Kiswahili', 'tr': 'Türkçe', 'yo': 'Yorùbá', 'zh': '中文',
 };
 
 class PracticeScenario {

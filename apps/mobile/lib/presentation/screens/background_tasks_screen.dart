@@ -1,11 +1,11 @@
 import 'dart:async';
 
-import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../../core/l10n/ui.dart';
 import '../../core/di/providers.dart';
 import '../../core/network/jobs_client.dart' show newRequestId;
 import '../../core/theme/app_theme.dart';
@@ -289,7 +289,7 @@ class _BackgroundTasksScreenState extends ConsumerState<BackgroundTasksScreen> {
       appBar: AppBar(
         title: const Text('Background tasks'),
         actions: [
-          IconButton(tooltip: 'Refresh', onPressed: _place == RunPlace.server ? _refreshBuilds : _refresh, icon: const Icon(Icons.refresh_rounded)),
+          IconButton(tooltip: tr('Refresh'), onPressed: _place == RunPlace.server ? _refreshBuilds : _refresh, icon: const Icon(Icons.refresh_rounded)),
         ],
       ),
       body: RefreshIndicator(
@@ -495,9 +495,9 @@ class _TaskCardState extends State<_TaskCard> {
             Text('#${t.number} · ${DateFormat.MMMd().add_jm().format(t.createdAt)}', style: TextStyle(color: AppColors.textMuted, fontSize: 12)),
           ]),
           const SizedBox(height: 6),
-          Text(t.title, style: const TextStyle(fontWeight: FontWeight.w600)),
+          PlainText(t.title, style: const TextStyle(fontWeight: FontWeight.w600)),
           if (t.summary != null)
-            Padding(padding: const EdgeInsets.only(top: 4), child: Text(t.summary!, style: TextStyle(color: AppColors.textSecondary))),
+            Padding(padding: const EdgeInsets.only(top: 4), child: PlainText(t.summary!, style: TextStyle(color: AppColors.textSecondary))),
           if (t.state == BackgroundTaskState.stalled)
             Padding(
               padding: const EdgeInsets.only(top: 4),
@@ -514,7 +514,7 @@ class _TaskCardState extends State<_TaskCard> {
             const SizedBox(height: 6),
             Row(children: [
               Expanded(child: TextField(controller: _answer, decoration: const InputDecoration(hintText: 'Or write your answer', isDense: true))),
-              IconButton(tooltip: 'Send', icon: const Icon(Icons.send_rounded), onPressed: () => widget.onReply(_answer.text)),
+              IconButton(tooltip: tr('Send'), icon: const Icon(Icons.send_rounded), onPressed: () => widget.onReply(_answer.text)),
             ]),
           ],
           if (t.state == BackgroundTaskState.paused)

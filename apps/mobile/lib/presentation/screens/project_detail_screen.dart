@@ -1,8 +1,8 @@
-import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
 
+import '../../core/l10n/ui.dart';
 import '../../core/di/providers.dart';
 import '../../core/providers/conversation_provider.dart';
 import '../../core/providers/library_providers.dart';
@@ -35,9 +35,9 @@ class ProjectDetailScreen extends ConsumerWidget {
       child: Scaffold(
         appBar: AppBar(
           backgroundColor: Colors.transparent,
-          title: Text(project.name),
+          title: PlainText(project.name),
           actions: [
-            GlassMoreButton(tooltip: 'Project menu', items: [
+            GlassMoreButton(tooltip: tr('Project menu'), items: [
               GlassMenuItem('Edit', Icons.edit_outlined, () => showProjectDialog(context, ref, project: project)),
               GlassMenuItem('Delete', Icons.delete_outline_rounded, () => _delete(context, ref, project), danger: true),
             ]),
@@ -55,7 +55,7 @@ class ProjectDetailScreen extends ConsumerWidget {
             if (project.description.isNotEmpty)
               Padding(
                 padding: const EdgeInsets.fromLTRB(20, 12, 20, 0),
-                child: Align(alignment: Alignment.centerLeft, child: Text(project.description, style: Theme.of(context).textTheme.bodyMedium)),
+                child: Align(alignment: Alignment.centerLeft, child: PlainText(project.description, style: Theme.of(context).textTheme.bodyMedium)),
               ),
             Expanded(
               child: TabBarView(

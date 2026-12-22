@@ -1,5 +1,5 @@
-import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../core/l10n/ui.dart';
 import '../../core/providers/selected_model_provider.dart';
 import '../../core/theme/app_theme.dart';
 
@@ -86,7 +86,7 @@ class ModelPickerChip extends ConsumerWidget {
           icon: Icons.travel_explore_outlined,
           label: 'Web',
           enabled: webEnabled,
-          tooltip: 'Search the web and answer from what is online',
+          tooltip: tr('Search the web and answer from what is online'),
           onTap: () => ref.read(webSearchEnabledProvider.notifier).state = !webEnabled,
         ),
         const SizedBox(width: 6),
@@ -94,7 +94,7 @@ class ModelPickerChip extends ConsumerWidget {
           icon: Icons.menu_book_outlined,
           label: 'Docs only',
           enabled: docsOnly,
-          tooltip: 'Answer only from your Knowledge Base documents, with citations',
+          tooltip: tr('Answer only from your Knowledge Base documents, with citations'),
           onTap: () => ref.read(knowledgeOnlyProvider.notifier).state = !docsOnly,
         ),
         const SizedBox(width: 6),
@@ -102,7 +102,7 @@ class ModelPickerChip extends ConsumerWidget {
           icon: Icons.verified_outlined,
           label: 'Verify',
           enabled: verify,
-          tooltip: 'Fact-check the answer against sources and show how confident ARO is',
+          tooltip: tr('Fact-check the answer against sources and show how confident ARO is'),
           onTap: () => ref.read(verifyAnswersProvider.notifier).state = !verify,
         ),
         if (showChatMode) ...[
@@ -124,7 +124,7 @@ class _ChatModeChip extends ConsumerWidget {
     final active = mode != null && chatModes.containsKey(mode);
     final color = active ? AppColors.accentText : AppColors.textMuted;
     return PopupMenuButton<String>(
-      tooltip: 'How ARO answers',
+      tooltip: tr('How ARO answers'),
       color: AppColors.surfaceRaised,
       offset: const Offset(0, -8),
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(AppRadii.md)),

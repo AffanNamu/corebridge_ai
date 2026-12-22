@@ -2,9 +2,9 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:file_picker/file_picker.dart';
-import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 
+import '../../core/l10n/ui.dart';
 import '../../core/theme/app_theme.dart';
 import '../../domain/entities/chat_attachment.dart';
 
@@ -266,7 +266,7 @@ class ComposerAttachmentsView extends StatelessWidget {
                         Positioned(
                           top: 2,
                           right: 2,
-                          child: _RemoveDot(tooltip: 'Remove picture', onTap: () => attachments.removeImage(i)),
+                          child: _RemoveDot(tooltip: tr('Remove picture'), onTap: () => attachments.removeImage(i)),
                         ),
                       ],
                     ),
@@ -303,7 +303,7 @@ class ComposerAttachmentsView extends StatelessWidget {
                       ),
                       IconButton(
                         icon: Icon(Icons.close_rounded, size: 18, color: AppColors.textMuted),
-                        tooltip: 'Remove',
+                        tooltip: tr('Remove'),
                         visualDensity: VisualDensity.compact,
                         onPressed: () => attachments.removeFile(i),
                       ),

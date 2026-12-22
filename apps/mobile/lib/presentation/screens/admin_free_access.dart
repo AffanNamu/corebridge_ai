@@ -1,5 +1,5 @@
-import 'package:flutter/material.dart';
 
+import '../../core/l10n/ui.dart';
 import '../../core/theme/app_theme.dart';
 
 /// Admin → Free access: people (by email) who use everything in ARO without credits or plan limits, for testing.
@@ -176,7 +176,7 @@ class _FreeAccessTabState extends State<FreeAccessTab> {
                   trailing: admin || p['email'] == null
                       ? null
                       : IconButton(
-                          tooltip: 'Remove',
+                          tooltip: tr('Remove'),
                           icon: const Icon(Icons.remove_circle_outline),
                           onPressed: _busy ? null : () => _remove(p['email'] as String),
                         ),
