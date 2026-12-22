@@ -278,6 +278,11 @@ def test_the_pod_ends_itself_and_a_finished_run_never_starts_again(tmp_path):
     log = (tmp_path / "next" / "run.log").read_text()
     assert "already ended" in log and log.count("1/6 installing") == 1
     assert _pretend_pod(tmp_path, ARO_AUTOSTOP="0")[0] == []
+    # Nothing is left running: the timer of the time limit ends together with the run.
+    (tmp_path / "next" / "finished").unlink()
+    _pretend_pod(tmp_path, ARO_DEADLINE_HOURS="7.7777")
+    left = subprocess.run(["pgrep", "-f", "^sleep 27999$"], capture_output=True, text=True).stdout.split()
+    assert left == []
 
 
 def test_production_stays_on_the_current_base(monkeypatch):

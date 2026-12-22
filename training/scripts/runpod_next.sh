@@ -70,7 +70,9 @@ if [ "${ARO_BOOT:-}" = "1" ] && [ -s "$ROOT/finished" ]; then
   exit 0
 fi
 rm -f "$ROOT/finished"
-( sleep "$(python3 -c "print(int(float('$DEADLINE_HOURS')*3600))")"; echo "$(date -u +%FT%TZ) time limit of $DEADLINE_HOURS hours reached" | tee "$ROOT/finished"; stop_pod ) &
+# The timer's own sleep ends with it: left alone it would hold the output open, and whoever waits for this script would wait for hours.
+LIMIT="$(python3 -c "print(int(float('$DEADLINE_HOURS')*3600))")"
+( nap=""; trap '[ -n "$nap" ] && kill "$nap" 2>/dev/null; exit 0' TERM; sleep "$LIMIT" > /dev/null 2>&1 & nap=$!; wait "$nap"; echo "$(date -u +%FT%TZ) time limit of $DEADLINE_HOURS hours reached" | tee "$ROOT/finished"; stop_pod ) &
 WATCHDOG=$!
 
 # df can show the size of the whole storage cluster instead of this volume, so what is used is counted as well.
