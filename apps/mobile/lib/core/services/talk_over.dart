@@ -55,6 +55,9 @@ bool onlyStop(String heard) {
   return words.any(_stops.contains) && words.every((w) => _stops.contains(w) || _small.contains(w) || _nods.contains(w));
 }
 
+/// How many words there are, as [wordsFrom] counts them.
+int countWords(String heard) => _split(heard).length;
+
 /// Everything from word [from] on.
 String wordsFrom(String heard, int from) => _split(heard).skip(from).join(_packed.hasMatch(heard) ? '' : ' ');
 

@@ -1,99 +1,153 @@
-// Mouth shapes for spoken words, from the letters. The device's voice says which word it is at; between the words the
-// speed is estimated and corrected. The app does the same (apps/mobile/lib/core/avatar/speech.dart), and both are tested
-// with the same words (scripts/avatars/shapes.json). No imports, so the tests can load it anywhere.
+import type { Mouth } from './pack.ts';
 
-export interface Shape { jaw: number; wide: number; round: number; press: number; bite: number }
-const S = (jaw: number, wide = 0, round = 0, press = 0, bite = 0): Shape => ({ jaw, wide, round, press, bite });
-export const REST: Shape = S(0);
+// The mouth of spoken words, from the letters. The device's voice says which word it is at; between the words the speed is
+// estimated and corrected. English is spelled so differently from how it sounds that it has rules of its own; other
+// languages are read letter by letter. The app does the same (apps/mobile/lib/core/avatar/speech.dart), and both are tested
+// with the same sentences (scripts/avatars/shapes.json).
 
-const A = S(0.72, 0.12), E = S(0.42, 0.42), I = S(0.24, 0.62), O = S(0.5, 0, 0.6), U = S(0.22, 0, 0.9);
-const LIPS = S(0, 0, 0, 1), TEETH = S(0.1, 0, 0, 0, 0.9), TONGUE = S(0.2, 0.1), HISS = S(0.1, 0.34), BACK = S(0.3), HUSH = S(0.16, 0, 0.45);
+/** A mouth, how strongly it is made, and how long it lasts (1 is about 80 ms). */
+type Sound = [Mouth | 'rest', number, number];
+const SOUNDS: Record<string, Sound[]> = {
+  // Vowels: cat, day, bed, see, sit, my, hot, go, cup, you, now, boy, a(bout), bird
+  a: [['aa', 0.85, 1.3]], A: [['eh', 0.85, 1], ['ee', 0.6, 0.8]], e: [['eh', 0.75, 1.2]], E: [['ee', 0.8, 1.6]], i: [['ih', 0.85, 1.1]], I: [['aa', 0.9, 1.1], ['ee', 0.55, 0.8]],
+  o: [['oh', 0.8, 1.3]], O: [['oh', 0.9, 1], ['oo', 0.75, 0.8]], u: [['ih', 1, 1.1]], U: [['oo', 0.9, 1.6]], W: [['aa', 0.9, 1], ['oo', 0.75, 0.8]], Y: [['oh', 0.85, 1], ['ee', 0.55, 0.8]],
+  '@': [['ih', 0.55, 0.7]], R: [['oo', 0.45, 1.3]],
+  // Consonants: lips together, lip at the teeth, s, sh, tongue at the teeth, th, back of the mouth, w, r
+  M: [['mm', 1, 0.95]], F: [['ff', 1, 0.95]], S: [['ss', 0.75, 0.95]], H: [['oo', 0.6, 1]], T: [['ih', 0.45, 0.7]], D: [['ih', 0.65, 0.8]], K: [['ih', 0.5, 0.7]], w: [['oo', 0.9, 0.75]], r: [['oo', 0.45, 0.75]],
+  // Silences: after a comma, after a sentence
+  ',': [['rest', 1, 2.4]], '.': [['rest', 1, 4]],
+  // Any other writing (Chinese, Hindi, Amharic ...): the mouth opens and closes with the syllables.
+  0: [['aa', 0.7, 2.4]], 1: [['ee', 0.6, 2.4]], 2: [['oh', 0.75, 2.4]], 3: [['ih', 0.8, 2.4]],
+};
 
-const PAIRS: Record<string, Shape> = { oo: U, ou: U, ow: O, oa: O, ee: I, ea: I, ie: I, ei: E, ai: E, ay: E, au: O, aw: O, sh: HUSH, ch: HUSH, zh: HUSH, th: TONGUE, ph: TEETH, wh: U, qu: U, ck: BACK, ng: BACK, gh: BACK };
-const ONE: [string, Shape][] = [
+// English: the first pattern that fits at a letter gives the sounds.
+const RULES: [RegExp, string][] = ([
+  ['^kn', 'T'], ['^wr', 'r'], ['^wh', 'w'], ['^ps', 'S'], ['tion|sion|cian', 'H@T'], ['ture', 'HR'], ['igh', 'I'], ['ought', 'oT'], ['ough', 'O'], ['augh', 'o'], ['eigh', 'A'], ['gh', ''],
+  ['tch|ch|sh|dge', 'H'], ['th', 'D'], ['ph', 'F'], ['ck|ng', 'K'], ['qu', 'Kw'], ['mb$', 'M'], ['mm|bb|pp', 'M'], ['ff', 'F'], ['ss|zz', 'S'], ['ll|tt|dd|nn', 'T'], ['rr', 'r'], ['ould', 'uT'],
+  ['ear', 'ER'], ['ee|ea|ie|ei|ey$', 'E'], ['ai|ay|ey', 'A'], ['oo|ew|ue|ui|eu', 'U'], ['ow$', 'O'], ['ou|ow', 'W'], ['oa', 'O'], ['oi|oy', 'Y'], ['au|aw|a(?=ll)', 'o'], ['er|ir|ur', 'R'],
+  ['a(?=[^aeiouywx]e[sd]?$)', 'A'], ['i(?=[^aeiouywx]e[sd]?$|nd$|ld$)', 'I'], ['o(?=[^aeiouywx]e[sd]?$|ld)', 'O'], ['u(?=[^aeiouywx]e[sd]?$)', 'U'], ['e(?=[sd]?$)', ''], ['^y', 'T'], ['y$', 'E'],
+  ['a', 'a'], ['e', 'e'], ['i|y', 'i'], ['o', 'o'], ['u', 'u'], ['[mbp]', 'M'], ['[fv]', 'F'], ['c(?=[eiy])', 'S'], ['[szx]', 'S'], ['j|g(?=[ey])', 'H'], ['[tdnl]', 'T'], ['[kgcq]', 'K'], ['w', 'w'], ['r', 'r'],
+] as [string, string][]).map(([p, s]) => [new RegExp(p, 'y'), s]);
+/** Common words that follow no rule. */
+const WORDS = new Map('enough iTuF|rough ruF|tough TuF|laugh TaF|cough KoF|the D@|a @|i I|i\'m IM|i\'ll IT|you TU|your Tor|you\'re Tor|are ar|one wuT|once wuTS|to TU|do TU|two TU|who U|of uF|what wuT|was wuS|have aF|some SuM|come KuM|me ME|we wE|he E|she HE|be ME|been MiT|my MI|by MI|why wI|try TrI|they DA|so SO|go KO|no TO|how W|now TW|said SeT|does TuS|love TuF|give KiF|live TiF|hello eTO|there Der|their Der|where wer|were wR|work wRK|world wRTT|word wRT|people MEMT|know TO|own OT|other uDR|because MiKoS|today TUTA|great KrAT|want woTT|talk ToK|walk woK|okay OKA|hi I|any eTE|many MeTE|good KuT|look TuK|book MuK|don\'t TOT|won\'t wOT|yes TeS'.split('|').map((w) => w.split(' ') as [string, string]));
+/** Small words are said lightly. */
+const LIGHT = new Set('the a an of to and in is it for on at as or be was are with that this from but if'.split(' '));
+
+const PAIRS: Record<string, string> = { oo: 'U', ou: 'U', ow: 'o', oa: 'o', ee: 'E', ea: 'E', ie: 'E', ei: 'e', ai: 'e', ay: 'e', au: 'o', aw: 'o', sh: 'H', ch: 'H', zh: 'H', th: 'T', ph: 'F', wh: 'w', qu: 'w', ck: 'K', ng: 'K', gh: 'K' };
+const ONE: [string, string][] = [
   // Latin
-  ['a', A], ['e', E], ['iy', I], ['o', O], ['uw', U], ['mbp', LIPS], ['fv', TEETH], ['tdnl', TONGUE], ['szcx', HISS], ['jr', HUSH], ['kgqh', BACK],
+  ['a', 'a'], ['e', 'e'], ['iy', 'E'], ['o', 'o'], ['uw', 'U'], ['mbp', 'M'], ['fv', 'F'], ['tdnl', 'T'], ['szcx', 'S'], ['jr', 'H'], ['kgqh', 'K'],
   // Cyrillic and Greek
-  ['аяα', A], ['еэєεη', E], ['иіїыйιυ', I], ['оёоωό', O], ['уюў', U], ['мбпμβπ', LIPS], ['вфφ', TEETH], ['тднлτδνλθ', TONGUE], ['сзцσςζξ', HISS], ['шщжчрρ', HUSH], ['кгхґκγχ', BACK],
+  ['аяα', 'a'], ['еэєεη', 'e'], ['иіїыйιυ', 'E'], ['оёоωό', 'o'], ['уюў', 'U'], ['мбпμβπ', 'M'], ['вфφ', 'F'], ['тднлτδνλθ', 'T'], ['сзцσςζξ', 'S'], ['шщжчрρ', 'H'], ['кгхґκγχ', 'K'],
   // Arabic letters (also Hausa Ajami, Persian, Urdu)
-  ['اآأعىة', A], ['إيیېئ', I], ['وؤۆۇ', U], ['مبپ', LIPS], ['فڤ', TEETH], ['تدنلطضظثذ', TONGUE], ['سزصژ', HISS], ['شجچر', HUSH], ['كکقگغخحهء', BACK],
+  ['اآأعىة', 'a'], ['إيیېئ', 'E'], ['وؤۆۇ', 'U'], ['مبپ', 'M'], ['فڤ', 'F'], ['تدنلطضظثذ', 'T'], ['سزصژ', 'S'], ['شجچر', 'H'], ['كکقگغخحهء', 'K'],
   // Adlam (Fulfulde): small letters, as after toLowerCase
-  ['𞤢', A], ['𞤫', E], ['𞤭𞤴', I], ['𞤮', O], ['𞤵𞤱', U], ['𞤥𞤦𞤨𞤩', LIPS], ['𞤬', TEETH], ['𞤣𞤤𞤲𞤼𞤯', TONGUE], ['𞤧', HISS], ['𞤪𞤶𞤷', HUSH], ['𞤳𞤺𞤸𞤹𞤻', BACK],
+  ['𞤢', 'a'], ['𞤫', 'e'], ['𞤭𞤴', 'E'], ['𞤮', 'o'], ['𞤵𞤱', 'U'], ['𞤥𞤦𞤨𞤩', 'M'], ['𞤬', 'F'], ['𞤣𞤤𞤲𞤼𞤯', 'T'], ['𞤧', 'S'], ['𞤪𞤶𞤷', 'H'], ['𞤳𞤺𞤸𞤹𞤻', 'K'],
   // Letters of Hausa, Fulfulde, Yoruba and Igbo that are not a plain letter with a mark
-  ['ɗ', TONGUE], ['ɓ', LIPS], ['ƙɣŋ', BACK], ['ƴ', I], ['ɔ', O], ['ɛə', E],
+  ['ɗ', 'T'], ['ɓ', 'M'], ['ƙɣŋ', 'K'], ['ƴ', 'E'], ['ɔ', 'o'], ['ɛə', 'e'],
 ];
-const LETTERS = new Map<string, Shape>(ONE.flatMap(([all, shape]) => [...all].map((c) => [c, shape] as const)));
-/** Any other writing (Chinese, Hindi, Amharic ...): the mouth opens and closes with the syllables. */
-const OTHER = [S(0.6, 0.15), S(0.2, 0.3), S(0.42, 0, 0.5), S(0.12, 0.1)];
+const LETTERS = new Map<string, string>(ONE.flatMap(([all, sound]) => [...all].map((c) => [c, sound] as const)));
 
-export interface Beat { at: number; shape: Shape }
+/** `at` counts characters (as string positions). */
+export interface Beat { at: number; mouth: Mouth | 'rest'; size: number; long: number }
 
-/** The mouth's shapes over a text; `at` counts characters (as string positions). */
-export function beatsOf(text: string): Beat[] {
+/** The mouths over a text. */
+export function beatsOf(text: string, lang = ''): Beat[] {
   const beats: Beat[] = [];
-  const add = (at: number, shape: Shape) => { if (beats[beats.length - 1]?.shape !== shape) beats.push({ at, shape }); };
+  let before = '';
+  const add = (at: number, sound: string, light = 1) => {
+    if (sound === before) return;
+    before = sound;
+    for (const [mouth, size, long] of SOUNDS[sound]!) beats.push({ at, mouth, size: Math.round(size * light * 100) / 100, long });
+  };
   const low = text.toLowerCase();
   // A letter whose small form has another length would shift everything behind it.
   const t = low.length === text.length ? low : text;
+  const english = /^en\b/.test(lang);
   for (let at = 0; at < t.length;) {
+    if (english && /[a-z]/.test(t[at]!)) {
+      const word = /^[a-z]+(['’][a-z]+)?/.exec(t.slice(at))![0], plain = word.replace('’', "'");
+      const light = LIGHT.has(plain) ? 0.8 : 1, known = WORDS.get(plain);
+      if (known) [...known].forEach((sound, k) => add(at + Math.floor((k * word.length) / known.length), sound, light));
+      else for (let k = 0; k < plain.length;) {
+        let step = 1;
+        for (const [rule, sounds] of RULES) {
+          rule.lastIndex = k;
+          const hit = rule.exec(plain);
+          if (!hit) continue;
+          for (const sound of sounds) add(at + k, sound, light);
+          step = hit[0].length;
+          break;
+        }
+        k += step;
+      }
+      at += word.length;
+      continue;
+    }
     const c = String.fromCodePoint(t.codePointAt(at)!);
     const pair = PAIRS[t.slice(at, at + 2)];
     if (pair) { add(at, pair); at += 2; continue; }
     const base = c.normalize('NFD')[0]!;
     const known = LETTERS.get(c) ?? LETTERS.get(base) ?? LETTERS.get(String.fromCodePoint(base.codePointAt(0)!));
     if (known) add(at, known);
-    else if (/\p{L}|\p{N}/u.test(c)) add(at, OTHER[c.codePointAt(0)! % OTHER.length]!);
+    else if (/\p{L}|\p{N}/u.test(c)) add(at, String(c.codePointAt(0)! % 4));
     // Between words the mouth stays nearly as it is; only a stop closes it.
-    else if (/[.,;:!?…。，、？！؟،؛।]/u.test(c)) add(at, REST);
+    else if (/[,;:，、،؛]/u.test(c)) add(at, ',');
+    else if (/[.!?…。！？؟।]/u.test(c)) add(at, '.');
     at += c.length;
   }
   return beats;
 }
 
-/** Characters a second of a usual voice. One character of Chinese or Korean is a whole syllable. */
-export function usualSpeed(text: string): number {
-  const dense = text.match(/[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]/g)?.length ?? 0;
-  return dense > text.length / 3 ? 4.6 : 14.5;
-}
-
-const mix = (a: Shape, b: Shape, k: number): Shape => {
-  const m = (x: number, y: number) => x + (y - x) * k;
-  return S(m(a.jaw, b.jaw), m(a.wide, b.wide), m(a.round, b.round), m(a.press, b.press), m(a.bite, b.bite));
-};
+/** How much of every mouth is seen. What is missing to 1 is the resting mouth. */
+export type Mouths = Partial<Record<Mouth, number>>;
+const soft = (x: number) => (x <= 0 ? 0 : x >= 1 ? 1 : x * x * (3 - 2 * x));
+/** Sounds a second of a usual voice, and half the time the mouth takes from one to the next. */
+const USUAL = 12.5, HALF = 0.38;
 
 /** Where the voice is in one sentence, and the mouth that belongs to it. Times are in milliseconds. */
 export class Track {
   readonly beats: Beat[];
+  /** When each sound begins, in sounds; and the end. */
+  private starts: number[] = [];
+  readonly length: number;
   private from: number;
   private at = 0;
 
-  constructor(readonly text: string, now: number, public speed = usualSpeed(text)) {
-    this.beats = beatsOf(text);
+  constructor(readonly text: string, now: number, public speed = USUAL, lang = '') {
+    this.beats = beatsOf(text, lang);
+    let sum = 0;
+    for (const b of this.beats) { this.starts.push(sum); sum += b.long; }
+    this.length = sum;
     this.from = now;
   }
 
-  position(now: number): number { return Math.max(0, Math.min(this.text.length, this.at + ((now - this.from) / 1000) * this.speed)); }
+  position(now: number): number { return Math.max(0, Math.min(this.length, this.at + ((now - this.from) / 1000) * this.speed)); }
+  /** 0 at the beginning, 1 at the end. */
+  part(now: number): number { return this.length ? this.position(now) / this.length : 1; }
 
   /** The voice begins the word at this character. */
   word(char: number, now: number): void {
+    const k = this.beats.findIndex((b) => b.at >= char), at = k < 0 ? this.length : this.starts[k]!;
     const passed = (now - this.from) / 1000;
-    if (char > this.at && passed > 0.15) this.speed += (Math.min(40, Math.max(2, (char - this.at) / passed)) - this.speed) * 0.35;
-    this.at = char;
+    if (at > this.at && passed > 0.15) this.speed += (Math.min(26, Math.max(5, (at - this.at) / passed)) - this.speed) * 0.35;
+    this.at = at;
     this.from = now;
   }
 
-  done(now: number): boolean { return this.position(now) >= this.text.length; }
+  done(now: number): boolean { return this.position(now) >= this.length; }
 
-  shape(now: number): Shape {
+  mouths(now: number): Mouths {
     // The lips are a little ahead of the sound, as in people.
-    const p = this.position(now + 40);
-    if (p >= this.text.length) return REST;
-    let k = 0;
-    while (k + 1 < this.beats.length && this.beats[k + 1]!.at <= p) k++;
-    const here = this.beats[k], next = this.beats[k + 1];
-    if (!here || here.at > p) return REST;
-    if (!next) return here.shape;
-    const part = (p - here.at) / Math.max(1, next.at - here.at);
-    return part < 0.5 ? here.shape : mix(here.shape, next.shape, (part - 0.5) * 2);
+    const p = this.position(now + 45), out: Mouths = {};
+    if (p >= this.length) return out;
+    for (let k = 0; k < this.beats.length; k++) {
+      const { mouth, size, long } = this.beats[k]!, from = this.starts[k]!;
+      if (from - HALF > p) break;
+      if (mouth === 'rest' || from + long + HALF <= p) continue;
+      const w = soft((p - from + HALF) / (2 * HALF)) * (1 - soft((p - from - long + HALF) / (2 * HALF))) * size;
+      if (w > 0) out[mouth] = (out[mouth] ?? 0) + w;
+    }
+    return out;
   }
 }

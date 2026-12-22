@@ -19,8 +19,8 @@ class LiveVoice {
   bool _ready = false;
   String _lang = '', _chosen = '';
 
-  /// Where the voice is in the text, and when it got there.
-  int _at = 0;
+  /// Where the voice is in the text (counted from [_base]), and when it got there.
+  int _at = 0, _base = 0;
   final _since = Stopwatch();
 
   Future<void> _prepare() async {
@@ -57,31 +57,35 @@ class LiveVoice {
     try {
       await _prepare();
       if (!await _chosenVoice(lang)) return false;
-      final saying = _saying = Completer<void>();
-      _at = 0;
-      _since..reset()..start();
-      await _tts.speak(words);
-      final stuck = call && Platform.isIOS ? _keepGoing(words, saying) : null;
-      // An engine that never answers must not hold up the talk.
-      await saying.future.timeout(Duration(seconds: 6 + words.length ~/ 5), onTimeout: () => _tts.stop());
-      stuck?.cancel();
+      await _aloud(words);
       return true;
     } catch (_) {
       return false;
     }
   }
 
+  Future<void> _aloud(String words) async {
+    final saying = _saying = Completer<void>();
+    _at = _base = 0;
+    _since..reset()..start();
+    await _tts.speak(words);
+    final stuck = call && Platform.isIOS ? _keepGoing(words, saying) : null;
+    // An engine that never answers must not hold up the talk.
+    await saying.future.timeout(Duration(seconds: 6 + words.length ~/ 5), onTimeout: () => _tts.stop());
+    stuck?.cancel();
+  }
+
   /// On the iPhone a new listening session can stop the voice in the middle of a word without a sign. Then it goes on from there.
   Timer _keepGoing(String words, Completer<void> saying) {
-    var from = 0, tries = 0;
+    var tries = 0;
     return Timer.periodic(const Duration(milliseconds: 500), (t) {
       if (saying.isCompleted || tries >= 2) return t.cancel();
       if (_since.elapsedMilliseconds < 2500) return;
       tries++;
-      from = (from + _at).clamp(0, words.length);
+      _base = (_base + _at).clamp(0, words.length);
       _at = 0;
       _since.reset();
-      final rest = words.substring(from).trim();
+      final rest = words.substring(_base).trimRight();
       if (rest.isEmpty) return saying.complete();
       _tts.speak(rest);
     });
@@ -202,22 +206,36 @@ Map<String, String>? pickVoice(List<Map<String, String>> all, String lang, {requ
   return same.reduce((a, b) => score(b) > score(a) ? b : a);
 }
 
-/// The voice of somebody in Live Practice: one fixed voice for the whole conversation, and it says which word it is at, so
-/// the lips can follow.
+/// The voice of somebody in Live Practice. The person on the screen decides whether it is a woman's or a man's; the accent is
+/// the user's choice, also when they change it during the conversation. It says which word it is at, so the lips can follow.
 class PartnerVoice extends LiveVoice {
-  bool? _can;
+  PartnerVoice() : super(call: true);
+  String _key = '';
+  bool _can = false;
   VoidCallback? _onStart;
   void Function(int char)? _onWord;
+
+  @override
+  Future<void> warm() async {
+    try {
+      await _prepare();
+    } catch (_) {/* speak() tells whether there is a voice */}
+  }
 
   Future<bool> _choose(String lang, bool female, double rate) async {
     await _prepare();
     _tts.setStartHandler(() => _onStart?.call());
-    _tts.setProgressHandler((_, start, __, ___) => _onWord?.call(start));
-    final voice = pickVoice(await voices(), lang, female: female, region: PlatformDispatcher.instance.locale.countryCode ?? '');
+    _tts.setProgressHandler((_, start, __, ___) {
+      _at = start;
+      _since.reset();
+      _onWord?.call(_base + start);
+    });
+    final voice = pickVoice(await voices(), lang, female: female, accents: SpeechChoice.current.accentsFor(lang), region: PlatformDispatcher.instance.locale.countryCode ?? '');
     if (voice == null) {
       if (!await _speaks(lang == 'pcm' ? 'en' : lang)) return false;
     } else {
       await _use(voice);
+      _lang = '';
     }
     // No voice of the right kind: at least a lower or a higher one.
     final kind = voice == null ? null : voiceIsFemale(voice);
@@ -229,13 +247,15 @@ class PartnerVoice extends LiveVoice {
   /// Says [text] and returns when it has been said or stopped. False when the phone has no voice for [lang].
   Future<bool> speak(String text, {required String lang, required bool female, double rate = 1, VoidCallback? onStart, void Function(int char)? onWord}) async {
     try {
-      if (!(_can ??= await _choose(lang, female, rate))) return false;
+      final key = '$lang $female $rate ${SpeechChoice.current.accent}';
+      if (key != _key) {
+        _can = await _choose(lang, female, rate);
+        _key = key;
+      }
+      if (!_can) return false;
       _onStart = onStart;
       _onWord = onWord;
-      final saying = _saying = Completer<void>();
-      await _tts.speak(text);
-      // An engine that never answers must not hold up the talk.
-      await saying.future.timeout(Duration(seconds: 6 + text.length ~/ 5), onTimeout: () => _tts.stop());
+      await _aloud(text);
       return true;
     } catch (_) {
       return false;

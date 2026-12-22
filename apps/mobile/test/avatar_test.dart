@@ -1,6 +1,7 @@
 // The avatars of Live Practice: the same mouth shapes as on the website, whole packs, and a figure that is never still.
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
@@ -15,28 +16,34 @@ import 'package:flutter_test/flutter_test.dart';
 Map<String, dynamic> _json(String id) => jsonDecode(File('assets/avatars/$id.json').readAsStringSync()) as Map<String, dynamic>;
 
 void main() {
-  test('the mouth shapes of words, as on the website', () {
-    final words = jsonDecode(File('../../scripts/avatars/shapes.json').readAsStringSync()) as Map<String, dynamic>;
-    expect(words, isNotEmpty);
-    for (final MapEntry(key: w, value: want) in words.entries) {
-      expect([for (final b in beatsOf(w)) [b.at, ...b.shape.values]], want, reason: w);
+  test('the mouths of whole sentences, as on the website', () {
+    final sentences = jsonDecode(File('../../scripts/avatars/shapes.json').readAsStringSync()) as List;
+    expect(sentences.length, greaterThan(10));
+    for (final row in sentences) {
+      final [String lang, String text, List want] = row as List;
+      expect([for (final b in beatsOf(text, lang)) [b.at, b.mouth, b.size, b.long]], want, reason: text);
     }
+    // The lips close for m, b and p in every writing we know.
     for (final w in ['mama', 'мама', 'ماما', '𞤥𞤢𞤥𞤢', '𞤃𞤢𞤥𞤢', 'ɓaɓa', 'mámà']) {
-      expect([for (final b in beatsOf(w)) b.shape.press], [1, 0, 1, 0], reason: w);
+      expect([for (final b in beatsOf(w)) b.mouth], ['mm', 'aa', 'mm', 'aa'], reason: w);
     }
     for (final w in ['你好', 'नमस्ते', 'ሰላም', '1984']) {
-      expect(beatsOf(w).any((b) => b.shape.jaw > 0.15), isTrue, reason: w);
+      expect(beatsOf(w).any((b) => b.mouth != 'rest' && b.size > 0.5), isTrue, reason: w);
     }
   });
 
   test('the track follows the voice: word marks correct the place and the speed', () {
-    final t = SpeechTrack('Good morning, please sit down.', 0);
-    t.word(5, 700); // slower than expected
-    expect(t.position(700), 5);
-    expect(t.speed, lessThan(14.5));
-    expect(t.done(900), isFalse);
+    final t = SpeechTrack('Good morning, please sit down.', 0, null, 'en'), before = t.position(1100);
+    t.word(5, 1100); // slower than expected
+    expect(t.position(1100), lessThan(before));
+    expect(t.speed, lessThan(12.5));
+    expect(t.done(1300), isFalse);
     expect(t.done(9000), isTrue);
-    expect(t.shape(9000).jaw, 0);
+    expect(t.mouths(9000), isEmpty);
+    // Never more mouth than there is.
+    for (var now = 1100.0; now < 5000; now += 16) {
+      expect(t.mouths(now).values.fold(0.0, (a, b) => a + b), lessThan(1.05));
+    }
   });
 
   test('every partner has a whole avatar and a face that is never cut off', () {
@@ -45,7 +52,13 @@ void main() {
     for (final p in partners) {
       final pack = AvatarPack.fromJson(_json(p.id));
       expect(pack.moves.toSet(), AvatarLife().pose(0).keys.toSet(), reason: p.id);
-      expect(pack.triangles.every((i) => i < pack.rest.length / 2), isTrue);
+      final n = pack.rest.length / 2;
+      expect([...pack.triangles, ...pack.holePoints].every((i) => i < n), isTrue);
+      expect(pack.layers.map((l) => l.name).toSet(), {...avatarMouths, 'smile', 'shut', 'brow', 'frown'});
+      for (final l in pack.layers) {
+        expect(l.points.every((i) => i < n) && l.triangles.every((i) => i < l.points.length) && l.cover.length == l.points.length && l.texture.length == l.points.length * 2, isTrue, reason: '${p.id} ${l.name}');
+        if (l.hole case final h?) expect(h.length, pack.holePoints.length * 2);
+      }
       for (final s in const [Size(390, 700), Size(1200, 700), Size(500, 500)]) {
         final f = pack.frame(s);
         expect(f.left >= 0 && f.top >= 0 && f.right <= pack.size.width + 0.01 && f.bottom <= pack.size.height + 0.01, isTrue);
@@ -58,12 +71,14 @@ void main() {
     var seed = 7;
     final life = AvatarLife(style: 'friendly', random: () => (seed = (seed * 16807) % 2147483647) / 2147483647)..doing = Doing.listening;
     AvatarPose? before;
+    double open(AvatarPose p) => p['aa']! + p['ih']! + p['eh']! + p['oh']!;
+    double turn(AvatarPose p) => p['left']! - p['right']!;
     void run(double from, double to, void Function(double now, AvatarPose p) each) {
       for (var now = from; now < to; now += 16) {
         final p = life.pose(now);
         p.forEach((k, v) {
           expect(v.isFinite && v.abs() <= 1.01, isTrue, reason: '$k = $v');
-          if (before != null && !k.startsWith('blink')) expect((v - before![k]!).abs(), lessThan(0.4), reason: '$k jumps at $now');
+          if (before != null && k != 'shut') expect((v - before![k]!).abs(), lessThan(0.4), reason: '$k jumps at $now');
         });
         before = p;
         each(now, p);
@@ -72,25 +87,25 @@ void main() {
 
     var blinks = 0, shut = false, nod = 0.0, left = 0.0, right = 0.0;
     run(0, 30000, (now, p) {
-      if (p['blinkL']! > 0.95 && !shut) blinks++;
-      shut = p['blinkL']! > 0.95;
+      if (p['shut']! > 0.95 && !shut) blinks++;
+      shut = p['shut']! > 0.95;
       if (now % 800 < 16) life.heard(now);
-      nod = nod > p['pitch']! ? nod : p['pitch']!;
-      left = left < p['yaw']! ? left : p['yaw']!;
-      right = right > p['yaw']! ? right : p['yaw']!;
-      expect(p['jaw'], lessThan(0.01));
+      nod = nod > p['down']! ? nod : p['down']!;
+      left = left < turn(p) ? left : turn(p);
+      right = right > turn(p) ? right : turn(p);
+      expect(open(p), lessThan(0.01));
     });
     expect(blinks, inInclusiveRange(4, 16));
     expect(nod, greaterThan(0.2));
     expect(right - left, greaterThan(0.08));
-    life.speak('Can you tell me about yourself?', 30000);
+    life.speak('Can you tell me about yourself?', 30000, 'en');
     var jaw = 0.0, brow = 0.0;
-    run(30000, 32000, (_, p) { jaw = jaw > p['jaw']! ? jaw : p['jaw']!; brow = brow > p['brow']! ? brow : p['brow']!; });
+    run(30000, 32000, (_, p) { jaw = math.max(jaw, open(p)); brow = brow > p['brow']! ? brow : p['brow']!; });
     expect(jaw, greaterThan(0.3));
     expect(brow, greaterThan(0.4));
     life.quiet();
     life.doing = Doing.listening;
-    run(32000, 33000, (now, p) { if (now > 32500) expect(p['jaw'], lessThan(0.02)); });
+    run(32000, 33000, (now, p) { if (now > 32500) expect(open(p), lessThan(0.02)); });
   });
 
   testWidgets('the portrait is drawn, and an open mouth changes the picture', (tester) async {
@@ -105,7 +120,7 @@ void main() {
         return (await image.toByteData())!.buffer.asUint8List();
       }
 
-      final shut = await draw(const {}), open = await draw(const {'jaw': 0.8}), watch = Stopwatch()..start();
+      final shut = await draw(const {}), open = await draw(const {'aa': 1, 'smile': 0.4}), watch = Stopwatch()..start();
       expect(shut.toSet().length, greaterThan(100)); // a photograph, not one colour
       var changed = 0;
       for (var i = 0; i < shut.length; i++) {
@@ -115,6 +130,7 @@ void main() {
       final life = AvatarLife();
       for (var i = 0; i < 120; i++) {
         figure.pack.pointsAt(life.pose(i * 16.0));
+        figure.pack.passes(life.pose(i * 16.0));
       }
       debugPrint('one pose: ${watch.elapsedMicroseconds / 120} µs');
       figure.dispose();

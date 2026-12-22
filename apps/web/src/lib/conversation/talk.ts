@@ -2,11 +2,15 @@
 
 import { Ears, Mouth, pauseFor, sentenceEnd } from '../live';
 import { askPartner, type Session, type TurnKind } from '../practice';
+import { afterwards, countWords, onlyNods, onlyStop, talkedOver, wordsFrom } from '../talk-over';
 import type { AvatarLife } from './life';
 
 // A practice conversation: listen until the user has finished, get the partner's words, say them while they arrive, listen
-// again. Same rules as the app (apps/mobile/lib/core/services/practice_talk.dart). It never listens while the partner speaks,
-// so the partner doesn't hear itself; a click interrupts.
+// again. Same rules as the app (apps/mobile/lib/core/services/practice_talk.dart). The microphone stays on meanwhile, as in a
+// call: when the user talks, the partner is quiet at once and hears them out. The partner's own voice in the microphone is
+// told apart by the words (talk-over.ts).
+
+const WHOLE = /[.?!؟।。？！]$/;
 
 export type TalkState = 'ready' | 'listening' | 'thinking' | 'speaking' | 'paused' | 'quiet' | 'ended';
 export interface Line { who: 'user' | 'partner'; text: string; cut?: boolean }
@@ -16,6 +20,8 @@ export interface TalkView {
   retry: boolean;
   /** This device has no voice for the language: the words are shown and must be read. */
   silent: boolean;
+  /** The user can just talk while the partner thinks or speaks. */
+  hearsYou: boolean;
 }
 
 export interface TalkOptions { voice: 'female' | 'male'; life?: AvatarLife | null; ears?: Ears; mouth?: Mouth; run: (request: () => Promise<void>) => Promise<void>; pauseMs?: number; silenceMs?: number; idleMs?: number }
@@ -48,12 +54,24 @@ export class PracticeTalk {
   private idleTimer?: ReturnType<typeof setTimeout>;
   private clock?: ReturnType<typeof setInterval>;
 
+  /** This device hears the partner too badly to tell the voices apart: the microphone goes off while the partner speaks. */
+  private deaf = false;
+  private misheard = 0;
+  /** The user's words begin at this one; before it the browser heard the partner. And words that don't count at all. */
+  private from: number | null = null;
+  private skip = 0;
+  private lastHeard = '';
+  /** Everything the partner has said or is saying in this turn. */
+  private aloud = '';
+  /** The partner stopped in the middle of a sentence, because somebody may be talking. */
+  private held: { free: Promise<void>; release: () => void; words: number; timer?: ReturnType<typeof setTimeout> } | null = null;
+
   constructor(private session: Session, private onChange: (v: TalkView) => void, private o: TalkOptions) {
     this.life = o.life ?? null;
     this.ears = o.ears ?? new Ears();
     this.mouth = o.mouth ?? new Mouth();
     this.view = {
-      state: 'ready', mic: false, heard: '', caption: '', notice: '', seconds: session.seconds, retry: false, silent: false,
+      state: 'ready', mic: false, heard: '', caption: '', notice: '', seconds: session.seconds, retry: false, silent: false, hearsYou: false,
       lines: session.turns.filter((t) => t.text).map((t) => ({ who: t.role, text: t.text, ...(t.data.cut ? { cut: true } : {}) })),
     };
   }
@@ -61,8 +79,90 @@ export class PracticeTalk {
   private set(change: Partial<TalkView>): void {
     if (this.closed) return;
     this.view = { ...this.view, ...change };
+    this.view.hearsYou = this.hearsYou;
     if (this.life && change.state) this.life.doing = change.state === 'listening' || change.state === 'thinking' || change.state === 'speaking' ? change.state : 'idle';
     this.onChange(this.view);
+  }
+
+  private get busy(): boolean { return this.view.state === 'thinking' || this.view.state === 'speaking'; }
+  private get hearsYou(): boolean { return Ears.supported && this.view.mic && !this.muted && !this.deaf && !this.ended; }
+
+  /** A new listening session. */
+  private open(): void {
+    this.from = null;
+    this.skip = 0;
+    this.lastHeard = '';
+    this.ears.start((text) => this.words(text), () => {
+      clearTimeout(this.silenceTimer); clearTimeout(this.idleTimer);
+      this.muted = true;
+      this.set({ ...(this.busy ? {} : { state: 'quiet' as const }), mic: false, notice: 'The microphone is blocked. Allow it for this site, or type your answers.' });
+    }, this.session.setup.language);
+  }
+  private shut(): void { this.ears.stop(); }
+
+  /** The browser has heard something: `text` is everything since this listening session began. */
+  private words(text: string): void {
+    this.lastHeard = text;
+    if (this.view.state === 'listening') {
+      const mine = this.from == null ? text : wordsFrom(text, this.from);
+      if (!mine) return;
+      const now = performance.now();
+      this.firstWord ||= now;
+      this.lastWord = now;
+      this.set({ heard: [this.before, mine].filter(Boolean).join(' '), notice: '' });
+      this.life?.heard(now);
+      this.waitForEnd();
+      return;
+    }
+    if (!this.busy || !this.hearsYou) return;
+    const fresh = wordsFrom(text, this.skip);
+    if (!this.aloud) {
+      // Nothing was said yet. After an answer the user goes on with it; before the partner's first words it means nothing.
+      if (this.view.lines[this.view.lines.length - 1]?.who === 'user' && !onlyNods(fresh)) this.giveWay(this.skip); else this.skip = countWords(text);
+      return;
+    }
+    const over = talkedOver(fresh, this.aloud);
+    if (!over) return;
+    if (over.sure || (this.held && over.own > this.held.words)) this.giveWay(this.skip + over.from);
+    else if (!this.held) this.hold(over.own);
+  }
+
+  /** Two strange words may be the user, or a mistake of the browser: the partner is quiet for a moment and listens. */
+  private hold(words: number): void {
+    let release = () => {};
+    const free = new Promise<void>((r) => { release = r; });
+    this.held = { free, release, words };
+    this.held.timer = setTimeout(() => {
+      const over = talkedOver(wordsFrom(this.lastHeard, this.skip), this.aloud);
+      if (over?.last) return this.giveWay(this.skip + over.from);
+      // It was the partner's own voice. When that happens again, the microphone goes off while the partner speaks.
+      if (++this.misheard >= 2) { this.deaf = true; this.shut(); }
+      this.letGo();
+    }, 800);
+    this.mouth.stop();
+    this.life?.quiet();
+  }
+  private letGo(): void {
+    const held = this.held;
+    this.held = null;
+    if (held) { clearTimeout(held.timer); held.release(); }
+  }
+
+  /** The user talks: the partner stops at once and hears them out. */
+  private giveWay(from: number): void {
+    this.cutOff();
+    const mine = wordsFrom(this.lastHeard, from), stop = onlyStop(mine);
+    // "Wait a moment" is not an answer.
+    this.from = stop ? countWords(this.lastHeard) : from;
+    this.firstWord = this.lastWord = stop ? 0 : performance.now();
+    this.set({ state: 'listening', notice: '', heard: stop ? '' : mine });
+    if (stop) this.wait(); else this.waitForEnd();
+  }
+
+  private waitForEnd(): void {
+    clearTimeout(this.silenceTimer); clearTimeout(this.idleTimer); clearTimeout(this.pauseTimer);
+    const { heard } = this.view, normal = this.o.pauseMs ?? 1_200;
+    this.pauseTimer = setTimeout(() => this.finishAnswer(), WHOLE.test(heard) ? normal * 0.75 : pauseFor(heard, normal));
   }
 
   /** Begins, or goes on where an open conversation stopped. */
@@ -73,7 +173,16 @@ export class PracticeTalk {
   }
 
   /** After the partner's words: listen, unless the user turned the microphone off. */
-  private next(): void { if (this.muted) this.set({ state: 'quiet', mic: false, heard: this.before }); else this.listen(); }
+  private next(): void {
+    if (this.muted) return this.set({ state: 'quiet', mic: false, heard: this.before });
+    // "Shall we begin?" - "Yes": the answer may have come before the last word was over.
+    const quick = this.hearsYou && this.aloud.trim().endsWith('?') ? afterwards(wordsFrom(this.lastHeard, this.skip), this.aloud) : null;
+    if (!quick?.text) return this.listen();
+    this.from = this.skip + quick.from;
+    this.firstWord = this.lastWord = performance.now();
+    this.set({ state: 'listening', heard: quick.text });
+    this.waitForEnd();
+  }
 
   listen(): void {
     if (this.closed || this.ended) return;
@@ -82,19 +191,7 @@ export class PracticeTalk {
     if (!Ears.supported) return;
     this.firstWord = 0;
     this.wait();
-    this.ears.start((text) => {
-      if (this.view.state !== 'listening') return;
-      const now = performance.now();
-      this.firstWord ||= now;
-      this.lastWord = now;
-      const heard = [this.before, text].filter(Boolean).join(' ');
-      this.set({ heard, notice: '' });
-      this.life?.heard(now);
-      clearTimeout(this.silenceTimer);
-      clearTimeout(this.idleTimer);
-      clearTimeout(this.pauseTimer);
-      this.pauseTimer = setTimeout(() => this.finishAnswer(), pauseFor(heard, this.o.pauseMs));
-    }, () => this.set({ state: 'quiet', mic: false, notice: 'The microphone is blocked. Allow it for this site, or type your answers.' }), this.session.setup.language);
+    this.open();
   }
 
   /** Nobody says anything: the partner helps once, and after a longer time the conversation pauses. */
@@ -114,7 +211,13 @@ export class PracticeTalk {
 
   /** The user takes the word: while the partner speaks, or before it began ("I wasn't finished"). */
   interrupt(): void {
-    if (this.view.state !== 'thinking' && this.view.state !== 'speaking') return;
+    if (!this.busy) return;
+    this.cutOff();
+    this.listen();
+  }
+
+  /** Ends the partner's turn; only what was heard of it stays. */
+  private cutOff(): void {
     const early = this.view.state === 'thinking';
     this.dropped.add(this.turn);
     this.turn++;
@@ -127,7 +230,7 @@ export class PracticeTalk {
       // Their words go back into the answer they are still giving; they were sent already, so only the new ones are sent.
       this.set({ caption: '' });
     } else if (last?.who === 'partner') { lines[lines.length - 1] = { ...last, text: this.cut, cut: true }; this.set({ lines }); }
-    this.listen();
+    this.letGo();
   }
   private said = '';
   private now = { text: '', at: 0 };
@@ -138,9 +241,12 @@ export class PracticeTalk {
     if (!['listening', 'quiet'].includes(this.view.state)) return;
     const last = [...this.view.lines].reverse().find((l) => l.who === 'partner');
     if (!last) return;
-    this.ears.stop();
+    clearTimeout(this.pauseTimer); clearTimeout(this.silenceTimer); clearTimeout(this.idleTimer);
     if (this.repeats++ || last.cut) { void this.say('repeat'); return; }
     const mine = ++this.turn;
+    this.aloud = '';
+    this.set({ state: 'thinking', heard: '' });
+    if (this.hearsYou) this.open(); else this.shut();
     void (async () => {
       let rest = last.text;
       while (rest.trim() && mine === this.turn && !this.closed) {
@@ -176,7 +282,7 @@ export class PracticeTalk {
     this.set({ mic: false, ...(this.view.state === 'listening' ? { state: 'quiet' as const } : {}) });
   }
   toggleMic(): void {
-    if (this.view.mic) this.mute(); else if (this.view.state === 'quiet' || this.view.state === 'listening') this.listen(); else { this.muted = false; this.set({ mic: true }); }
+    if (this.view.mic) this.mute(); else if (this.view.state === 'quiet' || this.view.state === 'listening') this.listen(); else { this.muted = false; this.set({ mic: true }); if (this.busy && this.hearsYou) this.open(); }
   }
 
   retry(): void { const f = this.failed; this.failed = null; this.set({ retry: false, notice: '' }); f?.(); }
@@ -186,6 +292,7 @@ export class PracticeTalk {
     this.ears.stop();
     this.mouth.stop();
     this.life?.quiet();
+    this.letGo();
   }
 
   /** Says one sentence with the lips moving. */
@@ -193,18 +300,25 @@ export class PracticeTalk {
     const text = sentence.replace(/\s+/g, ' ').trim();
     if (!text || mine !== this.turn || this.closed) return;
     this.now = { text, at: 0 };
+    this.aloud += `${text} `;
     const start = () => {
       if (mine !== this.turn) return;
       const now = performance.now();
       if (this.lastWord) { this.delay = Math.round(now - this.lastWord); this.delays.push(this.delay); this.lastWord = 0; }
-      this.life?.speak(text, now);
+      this.life?.speak(text, now, this.session.setup.language);
       this.set({ state: 'speaking', caption: text });
     };
     let begun = false;
-    const spoke = this.view.silent ? false : await this.mouth.say(text, this.session.setup.language, {
-      voice: this.o.voice, rate: this.session.setup.difficulty === 'beginner' ? 0.92 : 1,
-      onStart: () => { begun = true; start(); }, onWord: (char) => { this.now.at = char; this.life?.word(char, performance.now()); },
-    });
+    let spoke = false;
+    do {
+      await this.held?.free;
+      if (mine !== this.turn || this.closed) return;
+      this.now.at = 0;
+      spoke = this.view.silent ? false : await this.mouth.say(text, this.session.setup.language, {
+        voice: this.o.voice, rate: this.session.setup.difficulty === 'beginner' ? 0.92 : 1,
+        onStart: () => { begun = true; start(); }, onWord: (char) => { if (this.held || mine !== this.turn) return; this.now.at = char; this.life?.word(char, performance.now()); },
+      });
+    } while (this.held); // it was quiet for a moment: the same sentence again
     if (mine !== this.turn || this.closed) return;
     if (!spoke) {
       // Read instead of heard: the words stay long enough.
@@ -222,7 +336,6 @@ export class PracticeTalk {
     const mine = ++this.turn;
     const gone = () => this.closed || mine !== this.turn;
     clearTimeout(this.pauseTimer); clearTimeout(this.silenceTimer); clearTimeout(this.idleTimer);
-    this.ears.stop();
     if (kind === 'answer') { this.prompted = false; this.repeats = 0; }
     this.before = '';
     const speech = this.firstWord && kind === 'answer' ? Math.round(this.lastWord - this.firstWord) : undefined;
@@ -230,6 +343,8 @@ export class PracticeTalk {
     this.set({ state: 'thinking', heard: '', notice: '', retry: false, ...(text ? { lines: [...this.view.lines, { who: 'user' as const, text }] } : {}) });
     const ask = { id: this.session.id, turnId: crypto.randomUUID(), kind, text, cut: this.cut || undefined, speechMs: speech, heardMs: this.delay || undefined, seconds: this.view.seconds };
     this.cut = '';
+    this.aloud = '';
+    if (this.hearsYou) this.open(); else this.shut();
     return this.send(ask, mine, gone, 0);
   }
 
@@ -268,7 +383,7 @@ export class PracticeTalk {
       // Nothing was said yet: once more by itself, then the user decides.
       if (!all && tries < 1 && !/limit|terms|sign|ended/i.test((e as Error).message)) { await new Promise((r) => setTimeout(r, 1_200)); return this.send(ask, mine, gone, tries + 1); }
       this.stopAll();
-      this.failed = () => { const again = ++this.turn; this.set({ state: 'thinking' }); void this.send(ask, again, () => this.closed || again !== this.turn, 0); };
+      this.failed = () => { const again = ++this.turn; this.aloud = ''; this.set({ state: 'thinking', mic: Ears.supported && !this.muted }); if (this.hearsYou) this.open(); void this.send(ask, again, () => this.closed || again !== this.turn, 0); };
       this.set({ state: 'quiet', mic: false, notice: (e as Error).message, retry: true, ...(line >= 0 ? { lines: this.view.lines.slice(0, line) } : {}) });
       return;
     }

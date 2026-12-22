@@ -5,13 +5,16 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../../../core/l10n/speech_choice.dart';
 import '../../../core/l10n/ui.dart';
 import '../../../core/di/providers.dart';
 import '../../../core/providers/library_providers.dart';
+import '../../../core/services/live_voice.dart' show accentNames;
 import '../../../core/theme/app_theme.dart';
 import '../../../core/utils/text_direction.dart';
 import '../../../domain/entities/aro_asset.dart';
 import '../../../domain/entities/practice.dart';
+import '../speech_choice_sheet.dart';
 import '../terms_sheet.dart';
 
 /// The choices of last time, while the app is open.
@@ -49,7 +52,10 @@ class _PracticeSetUpState extends ConsumerState<PracticeSetUp> {
   void initState() {
     super.initState();
     final last = ref.read(practiceChoicesProvider), own = PlatformDispatcher.instance.locale.languageCode;
-    _language = last?.language ?? (practiceLanguages.containsKey(own) ? own : 'en');
+    // Who speaks and in which language was perhaps chosen before, for the whole app.
+    final speech = ref.read(speechChoiceProvider);
+    _language = last?.language ?? (speech.pidgin ? 'pcm' : practiceLanguages.containsKey(own) ? own : 'en');
+    if (speech.woman case final woman?) _partner = partners.firstWhere((p) => p.female == woman).id;
     if (last != null) {
       _partner = last.partner;
       _style = last.style;
@@ -337,6 +343,20 @@ class _PracticeSetUpState extends ConsumerState<PracticeSetUp> {
                   _select('Level', _difficulty, o.difficulties, (v) => _difficulty = v),
                   _select('Manner', _style, o.styles, (v) => _style = v),
                   _select('Language', _language, practiceLanguages, (v) => _language = v),
+                  // Phones have English with many accents; Pidgin is spoken by the nearest one.
+                  if (_language == 'en' || _language == 'pcm')
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 12),
+                      child: ListTile(
+                        key: const ValueKey('practice-accent'),
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(AppRadii.lg), side: BorderSide(color: AppColors.border)),
+                        leading: Icon(Icons.record_voice_over_outlined, color: AppColors.textSecondary),
+                        title: const Text('Accent'),
+                        subtitle: Text(accentNames[ref.watch(speechChoiceProvider).accent] ?? 'The phone’s own'),
+                        trailing: const Icon(Icons.chevron_right_rounded),
+                        onTap: () => showSpeechChoice(context, partner: (name: partnerOf(_partner).name, female: partnerOf(_partner).female, lang: _language)),
+                      ),
+                    ),
                   _select('Length', length, {for (final m in ({5, 10, 15, 20, 30, length}.toList()..sort())) m: 'About $m minutes'}, (v) => _minutes = v),
                   SwitchListTile(
                     contentPadding: EdgeInsets.zero,

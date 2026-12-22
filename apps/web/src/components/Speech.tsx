@@ -65,40 +65,43 @@ function Choice<T extends string>({ label, value, options, onPick }: { label: st
   );
 }
 
-/** Which language ARO uses, who speaks, and with which accent: in Settings and in ARO Live. */
-export function SpeechPanel() {
+/** Which language ARO uses, who speaks, and with which accent: in Settings and in ARO Live. For a partner in Live Practice only
+ *  the accent: whether it is a woman's or a man's voice is decided by who is on the screen. */
+export function SpeechPanel({ partner }: { partner?: { name: string; voice: 'female' | 'male'; lang: string } }) {
   const { choice, choose } = useSpeech();
   const [accents, setAccents] = useState<string[]>([]);
   const [limits, setLimits] = useState<string[]>([]);
   const [speaking, setSpeaking] = useState(false);
   const [silent, setSilent] = useState(false);
   const mouth = useRef<Mouth | null>(null);
-  const pidgin = choice.language === 'pcm';
+  const pidgin = partner ? partner.lang === 'pcm' : choice.language === 'pcm';
+  const who = partner ? (partner.voice === 'female' ? 'woman' : 'man') : choice.who;
 
   useEffect(() => { mouth.current = new Mouth(); return () => mouth.current?.stop(); }, []);
   useEffect(() => { void englishAccents().then(setAccents); }, []);
   // Said plainly when this device can't do what was chosen.
   useEffect(() => {
     let live = true;
-    void chosenVoice(pidgin ? 'pcm' : 'en').then((v) => {
+    void chosenVoice(pidgin ? 'pcm' : 'en', partner?.voice).then((v) => {
       if (!live) return;
       const country = v ? countryOf(v) : '', kind = v ? kindOf(v.name) : null;
       setLimits(!v ? [] : [
         ...(pidgin && country !== 'NG' && ACCENTS[country] ? [`This device has no Nigerian voice, so ARO speaks Pidgin with a voice that is ${ACCENTS[country]}.`] : []),
         ...(!pidgin && choice.accent && !accentsFor('en', choice.accent).includes(country)
           ? [`This device has no ${ACCENTS[choice.accent]} voice${ACCENTS[country] ? `, so ARO speaks with one that is ${ACCENTS[country]}` : ''}.`] : []),
-        ...(choice.who !== 'auto' && kind && kind !== (choice.who === 'woman' ? 'female' : 'male')
-          ? [choice.who === 'woman' ? 'This device has no woman’s voice with this accent, so ARO makes the voice higher.' : 'This device has no man’s voice with this accent, so ARO makes the voice lower.'] : []),
+        ...(who !== 'auto' && kind && kind !== (who === 'woman' ? 'female' : 'male')
+          ? [who === 'woman' ? 'This device has no woman’s voice with this accent, so ARO makes the voice higher.' : 'This device has no man’s voice with this accent, so ARO makes the voice lower.'] : []),
       ]);
     });
     return () => { live = false; };
-  }, [choice, pidgin]);
+  }, [choice, pidgin, who, partner?.voice]);
 
   const pick = (more: Partial<SpeechChoice>) => { mouth.current?.stop(); choose({ ...choice, ...more }); };
   const hear = async () => {
     if (speaking) { mouth.current?.stop(); return; }
     setSpeaking(true);
-    setSilent(!(await mouth.current!.say(pidgin ? 'How far! I be ARO. Wetin you want make we do today?' : 'Hello! I am ARO. What would you like to do today?', pidgin ? 'pcm' : 'en')));
+    if (partner) setSilent(!(await mouth.current!.say(pidgin ? `How far! I be ${partner.name}. Oya, tell me about yourself.` : `Good morning, I am ${partner.name}. Please tell me about yourself.`, partner.lang, { voice: partner.voice })));
+    else setSilent(!(await mouth.current!.say(pidgin ? 'How far! I be ARO. Wetin you want make we do today?' : 'Hello! I am ARO. What would you like to do today?', pidgin ? 'pcm' : 'en')));
     setSpeaking(false);
   };
   const small = 'mt-2 text-xs text-text-muted';
@@ -106,11 +109,13 @@ export function SpeechPanel() {
 
   return (
     <div data-testid="speech-panel">
+      {!partner && <>
       <Choice label="Language" value={choice.language} options={[['auto', 'Automatic'], ['pcm', 'Naijá (Pidgin)']]} onPick={(language) => pick({ language })} />
       <p className={small}>{pidgin
         ? 'ARO answers, speaks and shows this website in Nigerian Pidgin. Letters, CVs and other documents stay in standard English unless you ask for Pidgin. This is new: tell us when a word is wrong.'
         : 'This website is in English, and ARO answers in the language you write or speak.'}</p>
-      <Choice label="Who speaks" value={choice.who} options={[['auto', 'Automatic'], ['woman', 'Woman'], ['man', 'Man']]} onPick={(who) => pick({ who })} />
+      <Choice label="Who speaks" value={choice.who} options={[['auto', 'Automatic'], ['woman', 'Woman'], ['man', 'Man']]} onPick={(v) => pick({ who: v })} />
+      </>}
       {accents.length > 0 && <>
         <Choice label="Accent in English" value={choice.accent} options={[['', 'Automatic'], ...list.map((c): [string, string] => [c, ACCENTS[c] ?? c])]} onPick={(accent) => pick({ accent })} />
         <p className={small}>These are the voices this browser has. Microsoft Edge has the most: Nigerian, Kenyan, Tanzanian, South African, Indian, Singaporean, Filipino, Hong Kong and more.</p>

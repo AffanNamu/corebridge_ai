@@ -28,7 +28,7 @@ import { streamChat } from '../_shared/llm/chat_stream.ts';
 import { talkStream } from '../_shared/llm/talk_stream.ts';
 import { type ChatMessage, ProviderError, type StreamEvent } from '../_shared/llm/types.ts';
 import { feedbackPrompt, hardQuestions, readFeedback, tooShort, withoutWords } from '../_shared/practice/feedback.ts';
-import { heardOf, type Kind, partnerPrompt, SpokenStream } from '../_shared/practice/partner.ts';
+import { heardOf, type Kind, mayEnd, partnerPrompt, SpokenStream } from '../_shared/practice/partner.ts';
 import { hasMaterial, materialOf, preparePrompt, PROJECT_TEXTS, type ProjectMaterial, readPreparation } from '../_shared/practice/prepare.ts';
 import { earlierOf, type PracticeCard, progressOf } from '../_shared/practice/progress.ts';
 import { DIFFICULTIES, type Difficulty, PARTNERS, SCENARIOS, scenarioOf, STYLES } from '../_shared/practice/scenarios.ts';
@@ -353,7 +353,7 @@ async function turn(body: any, deps: Deps): Promise<Response> {
     }
     const spoken = words.text.replace(/\s+/g, ' ').trim();
     if (!spoken) throw new ProviderError(`${name} didn't find words. Say it once more.`, 502, true);
-    const ended = kind === 'close' || (words.ended && kind !== 'start');
+    const ended = kind === 'close' || (words.ended && mayEnd(kind, text, seconds / 60, s.setup.minutes));
     const total = Date.now() - arrived;
     await call(db, 'aro_practice_turn', {
       p_user: uid, p_id: s.id,

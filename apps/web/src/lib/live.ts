@@ -78,13 +78,14 @@ export class Mouth {
 
   static get supported(): boolean { return typeof window !== 'undefined' && 'speechSynthesis' in window; }
 
-  /** Says it and returns when it has been said or stopped; false when there is no voice for the language. */
+  /** Says it and returns when it has been said or stopped; false when there is no voice for the language. The accent is always
+   *  the user's choice, also for somebody else's voice. */
   async say(text: string, lang: string, how: Voicing = {}): Promise<boolean> {
     const words = text.replace(/[*_#`]/g, '').trim();
     if (!words) return true;
     if (!Mouth.supported) return false;
     const who = how.voice ?? chosenKind();
-    const voice = await pickVoice(lang, who, how.voice ? [] : accentsFor(lang));
+    const voice = await pickVoice(lang, who, accentsFor(lang));
     if (voice === false) return false;
     return new Promise((resolve) => {
       const u = new SpeechSynthesisUtterance(words);
@@ -118,8 +119,8 @@ const chosenKind = (): 'female' | 'male' | undefined => ({ auto: undefined, woma
 export const countryOf = (v: { lang: string }): string => /[-_]([A-Za-z]{2})$/.exec(v.lang)?.[1]?.toUpperCase() ?? '';
 
 /** The voice the user's choice gives for a language; null when the browser decides or has none. */
-export async function chosenVoice(lang: string): Promise<SpeechSynthesisVoice | null> {
-  return Mouth.supported ? (await pickVoice(lang, chosenKind(), accentsFor(lang))) || null : null;
+export async function chosenVoice(lang: string, kind = chosenKind()): Promise<SpeechSynthesisVoice | null> {
+  return Mouth.supported ? (await pickVoice(lang, kind, accentsFor(lang))) || null : null;
 }
 
 /** The countries of the English voices here, best known first. */

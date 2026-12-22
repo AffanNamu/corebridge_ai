@@ -43,7 +43,7 @@ export function Avatar({ id, name, life, className = '' }: { id: string; name: s
     <div className={`relative overflow-hidden bg-[#15151b] ${className}`} role="img" aria-label={`${name}, an AI character`}>
       {/* On a wide screen the room goes on, out of focus, beside the portrait. */}
       {/* eslint-disable-next-line @next/next/no-img-element */}
-      <img src={`/avatars/${id}.jpg`} alt="" aria-hidden className="absolute inset-0 h-full w-full scale-150 object-cover object-top opacity-60 blur-2xl" />
+      <img src={`/avatars/${id}_small.jpg`} alt="" aria-hidden className="absolute inset-0 h-full w-full scale-150 object-cover object-top opacity-60 blur-2xl" />
       <div className="absolute inset-0 grid place-items-center" style={{ containerType: 'size' }}>
         <canvas ref={canvas} data-testid="avatar" style={{ width: 'min(100cqw, 118cqh)', ...SOFT }} className={`h-full transition-opacity duration-500 ${ready && !still ? 'opacity-100' : 'opacity-0'}`} />
       </div>

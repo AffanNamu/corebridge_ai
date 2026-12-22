@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
-"""Makes an avatar pack (docs/LIVE_CONVERSATIONS.md) from a portrait of an AI-made person.
+"""Makes an avatar pack (docs/LIVE_CONVERSATIONS.md) from pictures of an AI-made person: the portrait, and the same person
+with other mouths, eyes and expressions (expressions.py).
 
-A pack is one picture (the portrait, with the inside of the mouth below it) and one JSON file: a mesh over the picture
-and, for every movement ("jaw", "blinkL", "yaw", ...), how far each point of the mesh moves when it is done fully.
-The app and the website draw  points = rest + sum(amount * movement)  on the phone's own graphics chip: no video is made.
+A pack is one picture file (the portrait, and pieces of the other pictures) and one JSON file: a mesh over the portrait; for
+every movement ("aa", "shut", "right", ...) how far each point goes; and layers, the pieces that are faded in over the mesh.
+The app and the website draw it on the device's own graphics chip: no video is made.
 
   python3 build.py people.json <folder with pictures and models> <output folder> [<output folder> ...]
 
-Only for portraits of people who do not exist, with a licence that allows it (README.md).
+Only for people who do not exist, with a licence that allows it (README.md).
 """
 import json
 import os
@@ -21,7 +22,7 @@ from mediapipe.tasks.python import vision
 from scipy.spatial import Delaunay
 
 SIZE = 768            # the portrait
-CELL = 192            # height of the strip below it, with the inside of the mouth
+WIDE = 1536           # the picture file: the portrait on the left, the pieces beside and below it
 UNIT = 0.1            # movements are stored as whole tenths of a pixel
 
 OVAL = [10, 338, 297, 332, 284, 251, 389, 356, 454, 323, 361, 288, 397, 365, 379, 378, 400, 377, 152, 148, 176, 149, 150, 136, 172, 58, 132, 93, 234, 127, 162, 21, 54, 103, 67, 109]
@@ -69,44 +70,7 @@ class Finder:
         return np.isin(m, [1, 3]).astype(np.uint8), (m > 0).astype(np.uint8)
 
 
-def mouth_inside(photo, L, width):
-    """Teeth and tongue from a laughing picture of the same person, for a mouth `width` pixels wide."""
-    left, right = L[78][:2], L[308][:2]
-    s = width / np.linalg.norm(right - left)
-    a = np.arctan2(*(right - left)[::-1])
-    c, n = np.cos(-a) * s, np.sin(-a) * s
-    mid = (left + right) / 2
-    H = CELL
-    W = CELL * 2
-    M = np.array([[c, -n, 0], [n, c, 0]], float)
-    top = M[:, :2] @ L[13][:2]
-    M[:, 2] = [W / 2 - (M[:, :2] @ mid)[0], 40 - top[1]]
-    im = cv2.warpAffine(photo, M, (W, H), flags=cv2.INTER_AREA if s < 1 else cv2.INTER_CUBIC, borderMode=cv2.BORDER_REPLICATE)
-    ring = np.array([L[i][:2] for i in LIP_TOP + LIP_LOW[-2:0:-1]])
-    ring = (M[:, :2] @ ring.T).T + M[:, 2]
-    mask = np.zeros((H, W), np.uint8)
-    cv2.fillPoly(mask, [np.round(ring).astype(np.int32)], 255)
-    mask = cv2.erode(mask, np.ones((3, 3), np.uint8), iterations=1)
-    # Coloured light in the photo must not colour the teeth.
-    lab = cv2.cvtColor(im, cv2.COLOR_BGR2LAB).astype(np.float32)
-    lit = (mask > 0) & (lab[..., 0] > 150)
-    if lit.sum() > 50:
-        much = np.clip(lab[..., 0] / np.median(lab[..., 0][lit]), 0, 1) ** 1.5   # dark parts have little colour to correct
-        for ch, want in ((1, 130), (2, 141)):
-            lab[..., ch] += (want - np.median(lab[..., ch][lit])) * much
-        teeth = smooth(120, 170, lab[..., 0])
-        for ch, want in ((1, 130), (2, 141)):                                    # an even, natural tooth colour
-            lab[..., ch] = lab[..., ch] * (1 - 0.7 * teeth) + want * 0.7 * teeth
-        dim = (1 - teeth) * 0.6
-        lab[..., 1] = lab[..., 1] * (1 - dim) + 142 * dim
-        lab[..., 2] = lab[..., 2] * (1 - dim) + 134 * dim
-    im = cv2.cvtColor(np.clip(lab, 0, 255).astype(np.uint8), cv2.COLOR_LAB2BGR)
-    dark = np.full_like(im, (18, 14, 34))
-    soft = cv2.GaussianBlur(mask, (0, 0), 1.6).astype(np.float32)[..., None] / 255
-    return (im * soft + dark * (1 - soft)).astype(np.uint8), ring
-
-
-def build(finder, rest, laugh):
+def build(finder, rest, made):
     im = cv2.resize(rest, (SIZE, SIZE), interpolation=cv2.INTER_AREA) if rest.shape[0] != SIZE else rest.copy()
     L = finder.points(im)
     head, person = finder.head(im)
@@ -116,11 +80,6 @@ def build(finder, rest, laugh):
     mouth_w = np.linalg.norm(L[308][:2] - L[78][:2])
     mx, my = (L[78][:2] + L[308][:2]) / 2
     chin = L[152][1]
-
-    # Lids: the finder puts them a little inside the lashes; the lashes must move with the lid.
-    for e in EYES.values():
-        for i in e['up'][1:-1]:
-            P3[i, 1] -= 0.012 * face_h
 
     # The lips' seam: one line, so nothing is lost or doubled when the mouth is closed.
     for t, l in zip(LIP_TOP, LIP_LOW):
@@ -220,214 +179,227 @@ def build(finder, rest, laugh):
     X, Y, Z = V.T
     n = len(V)
 
-    # --- movements ------------------------------------------------------------------------------------------------
-    lower = np.zeros(n, bool)   # below the mouth's opening
-    seam_x = np.array([P3[i][0] for i in LIP_TOP])
-    seam_y = np.array([P3[i][1] for i in LIP_TOP])
-    line = np.interp(X, seam_x, seam_y)
-    lower = Y > line + 0.01
-    low_ids = set(LIP_LOW[1:-1])
-    top_ids = set(LIP_TOP[1:-1])
-    lip_low = set(LIP_LOW)
-    for i in range(n):
-        k = kind[i]
-        if i in low_ids:
-            lower[i] = True
-        elif i in top_ids:
-            lower[i] = False
-        elif isinstance(k, tuple) and k[1] in lip_low and k[2] in lip_low and (k[1] in low_ids or k[2] in low_ids):
-            lower[i] = True
-        elif isinstance(k, tuple) and k[1] in set(LIP_TOP) and k[2] in set(LIP_TOP):
-            lower[i] = False
+    V = np.array(pts)
+    n = len(V)
+    face = [i for i in range(n) if kind[i] != 'out' and kind[i] != 'iris']
+    outer = [i for i in range(n) if kind[i] == 'out']
+    X, Y = V[:, 0], V[:, 1]
+    back = np.linalg.inv(np.vstack([made['M'], [0, 0, 1]]))[:2]           # from the made pictures to the portrait
+    k = back[0, 0]
+    small = lambda p: (np.asarray(p, float) - back[:, 2]) / k             # from the portrait to the made pictures
+    base = made['pictures']['rest']
+    L0 = finder.points(base)[:, :2]
+    grey0 = cv2.cvtColor(base, cv2.COLOR_BGR2GRAY)
+    dis = cv2.DISOpticalFlow_create(cv2.DISOPTICAL_FLOW_PRESET_MEDIUM)
+    seam = {i for i in LIP_TOP + LIP_LOW}
+    twin = dict(zip(LIP_TOP, LIP_LOW)) | dict(zip(LIP_LOW, LIP_TOP))
+    ring = {i for e in EYES.values() for i in e['up'] + e['low']}
+    is_ring = lambda i: i in ring or (isinstance(kind[i], tuple) and kind[i][1] in ring and kind[i][2] in ring)
+
+    iris = {i for e in EYES.values() for i in e['iris']}
+    in_eye = lambda i: i in iris or (isinstance(kind[i], tuple) and (kind[i][1] in iris or kind[i][2] in iris))
+
+    def shifts(picture, closed, head=False):
+        """How far every point of the mesh goes from the portrait to this picture."""
+        L = finder.points(picture)[:, :2]
+        m = np.zeros((n, 2))
+        for i in range(468):
+            m[i] = (L[i] - L0[i]) * k
+        for i in seam:
+            t = twin[i]
+            now = (L[i] + L[t]) / 2 if closed else L[i]
+            m[i] = (now - (L0[i] + L0[t]) / 2) * k
+        # The eyes themselves stay in the head; only the lids close over them.
+        for e in EYES.values():
+            m[e['iris']] = m[e['up'] + e['low']].mean(0) if head else 0
+        for i in range(478, n):
+            if isinstance(kind[i], tuple) and (head or not in_eye(i)):
+                m[i] = (m[kind[i][1]] + m[kind[i][2]]) / 2
+        flow = dis.calc(grey0, cv2.cvtColor(picture, cv2.COLOR_BGR2GRAY), None)
+        flow = np.dstack([cv2.medianBlur(cv2.GaussianBlur(flow[..., c], (0, 0), 5).astype(np.float32), 5) for c in (0, 1)])
+        q = small(V[outer, :2])
+        ok = (q > 3).all(1) & (q < 508).all(1)
+        at = np.clip(q, 0, 511).astype(int)
+        m[outer] = flow[at[:, 1], at[:, 0]] * k * ok[:, None]
+        return m
+
+    def near(cx, cy, left, right, up, down, soft=0.3):
+        """1 in an ellipse, softly 0 outside it."""
+        d = np.hypot((X - cx) / np.where(X < cx, left, right), (Y - cy) / np.where(Y < cy, up, down))
+        return 1 - smooth(1 - soft, 1, d)
+
     half = mouth_w / 2
-    dx = X - mx
-    ax = np.abs(dx)
-    below = np.clip((Y - my) / (chin - my), 0, None)
-    zero = lambda: np.zeros((n, 2))
-    moves = {}
+    eyes = {side: P3[e['iris'][0]][:2] for side, e in EYES.items()}
+    ey = (eyes['L'][1] + eyes['R'][1]) / 2
+    ex = (eyes['L'][0] + eyes['R'][0]) / 2
+    nose = P3[2][1]
+    whole = near(oval[:, 0].mean(), oval[:, 1].mean(), 0.56 * face_w, 0.56 * face_w, 0.56 * face_h, 0.62 * face_h, 0.25)
+    mouth = near(mx, my, 0.47 * face_w, 0.47 * face_w, (my - nose) * 1.25, (chin - my) * 1.55, 0.42)
+    lids = np.maximum(*[near(*c, 0.21 * face_w, 0.21 * face_w, 0.115 * face_h, 0.085 * face_h, 0.4) for c in eyes.values()])
+    front = near(ex, ey - 0.12 * face_h, 0.52 * face_w, 0.52 * face_w, 0.27 * face_h, 0.17 * face_h, 0.35)
+    moves, layers = {}, {}
+    MOUTH = ('aa', 'ih', 'eh', 'ee', 'oh', 'oo', 'ss', 'mm', 'ff')
+    for name in MOUTH:
+        m = shifts(made['pictures'][name], name in ('mm', 'ff'))
+        moves[name], layers[name] = m * np.minimum(1, mouth * 1.6)[:, None], mouth
+    for name, where in (('smile', whole), ('shut', lids), ('brow', front), ('frown', front)):
+        m = shifts(made['pictures'][name], True)
+        moves[name], layers[name] = m * np.minimum(1, where * 1.6)[:, None], where
+    rim = smooth(0, 60, np.minimum.reduce([X, SIZE - X, Y]))
+    for name in ('right', 'left', 'up', 'down'):
+        moves[name] = shifts(made['pictures'][name], True, True) * (rim * (1 - smooth(chin + 0.25 * face_h, chin + 0.75 * face_h, Y)))[:, None]
+    # Looking around: the iris goes, the rim of the eye stays.
+    gx, gy = np.zeros((n, 2)), np.zeros((n, 2))
+    for e in EYES.values():
+        r = np.linalg.norm(P3[e['iris'][1]][:2] - P3[e['iris'][0]][:2])
+        gx[e['iris'], 0] = r * 0.55
+        gy[e['iris'], 1] = r * 0.35
+    moves['gazeX'], moves['gazeY'] = gx, gy
 
-    def bump(cx, cy, rx, ry):
-        return np.exp(-(((X - cx) / rx) ** 2 + ((Y - cy) / ry) ** 2))
-
-    # Jaw: the lower lip and the chin go down, the corners follow a little and come in, the upper lip lifts slightly.
-    reach = half * (1.05 + 1.5 * np.clip(below, 0, 1.2))
-    jaw = (1 - smooth(0.30, 1.04, ax / reach)) * lower * (1 - smooth(1.02, 1.75, below))
-    open_by = 0.115 * face_h
-    m = zero()
-    m[:, 1] += jaw * open_by * (1 - 0.18 * smooth(0.5, 1.0, below))
-    corner = bump(mx - half, my, half * 0.55, half * 0.6) + bump(mx + half, my, half * 0.55, half * 0.6)
-    m[:, 1] += corner * open_by * 0.16 * (1 - jaw)
-    m[:, 0] -= np.sign(dx) * corner * half * 0.10
-    m[:, 1] -= bump(mx, my - half * 0.12, half * 0.75, half * 0.45) * ~lower * open_by * 0.11
-    moves['jaw'] = m
-    lips = np.exp(-((np.maximum(0, ax - half * 0.6) / (half * 0.65)) ** 2 + ((Y - my) / (half * 0.62)) ** 2))
-    # Wide ("ee"): corners out and lips thinner.  Round ("oo"): corners in, lips fuller.
-    m = zero()
-    m[:, 0] += dx * lips * 0.17
-    m[:, 1] -= (Y - my) * lips * 0.10
-    moves['wide'] = m
-    m = zero()
-    m[:, 0] -= dx * lips * 0.34
-    m[:, 1] += (Y - my) * lips * 0.20
-    m[:, 1] += lips * lower * open_by * 0.10 * (1 - smooth(0.0, 0.8, ax / half))
-    m[:, 1] -= lips * ~lower * open_by * 0.05 * (1 - smooth(0.0, 0.8, ax / half))
-    moves['round'] = m
-    # Press ("m", "b", "p"): the lips roll in.
-    m = zero()
-    m[:, 1] -= (Y - line) * lips * 0.20
-    moves['press'] = m
-    # Lower lip to the teeth ("f", "v").
-    m = zero()
-    m[:, 1] -= bump(mx, my + half * 0.25, half * 0.7, half * 0.4) * lower * half * 0.10 * smooth(0, half * 0.2, Y - line)
-    moves['bite'] = m
-    # Smile: corners up and out, cheeks up, lower lids up a little.
-    m = zero()
-    m[:, 0] += np.sign(dx) * corner * half * 0.15
-    m[:, 1] -= corner * half * 0.19
-    for s in (-1, 1):
-        cheek = bump(mx + s * half * 1.35, my - half * 1.05, half * 0.8, half * 0.75)
-        m[:, 1] -= cheek * half * 0.10
-    m[:, 1] += bump(mx, my, half * 0.5, half * 0.5) * half * 0.03
-    moves['smile'] = m
-    # Brows.
-    up, frown = zero(), zero()
-    for k, e in EYES.items():
-        b = P3[e['brow']][:, :2]
-        cx, cy = b.mean(0)
-        g = bump(cx, cy - 0.01 * face_h, 0.17 * face_w, 0.06 * face_h) * (1 - smooth(cy, P3[e['up'][4]][1], Y))
-        up[:, 1] -= g * 0.030 * face_h
-        inner_end = P3[e['brow'][4]]
-        g2 = bump(inner_end[0], inner_end[1], 0.09 * face_w, 0.05 * face_h) * (1 - smooth(cy, P3[e['up'][4]][1], Y))
-        frown[:, 1] += g2 * 0.014 * face_h
-        frown[:, 0] += g2 * np.sign(mx - inner_end[0]) * 0.012 * face_w
-    moves['brow'] = up
-    moves['frown'] = frown
-    # Blinks: the upper lid comes down to the lower lid, which rises a little; the skin above follows.
-    gx, gy = zero(), zero()
-    for k, e in EYES.items():
-        U = P3[e['up']][:, :2]
-        W = P3[e['low']][:, :2]
-        o = np.argsort(U[:, 0])
-        U, W = U[o], W[np.argsort(W[:, 0])]
-        lo, hi = U[0, 0], U[-1, 0]
-        top = np.interp(X, U[:, 0], U[:, 1])
-        bot = np.interp(X, W[:, 0], W[:, 1])
-        gap = np.where((X >= lo) & (X <= hi), np.maximum(bot - top, 0), 0)
-        tall = (W[:, 1] - np.interp(W[:, 0], U[:, 0], U[:, 1])).max()
-        shut = top + gap * 0.86
-        m = zero()
-        inside = (X >= lo) & (X <= hi) & (Y >= top - 0.6) & (Y <= bot + 0.6)
-        tv = np.where(gap > 0.5, np.clip((Y - top) / np.maximum(gap, 1), 0, 1), 0)
-        # Inside the eye everything ends up on the closed line; the last sliver is where the lashes meet.
-        m[:, 1] += np.where(inside, shut + (tv - 0.5) * 1.6 - Y, 0)
-        brow_y = P3[e['brow']][:, 1].mean()
-        above = (~inside) & (Y < top) & (X >= lo) & (X <= hi)
-        fall = 1 - smooth(0, 1, (top - Y) / np.maximum(top - brow_y, 8) * 1.05)
-        m[:, 1] += np.where(above, gap * 0.86 * fall, 0)
-        under = (~inside) & (Y > bot) & (X >= lo) & (X <= hi)
-        m[:, 1] -= np.where(under, gap * 0.14 * (1 - smooth(0, tall * 1.6, Y - bot)), 0)
-        moves['blink' + k] = m
-        ic = P3[e['iris'][0]]
-        r = np.linalg.norm(P3[e['iris'][1]][:2] - ic[:2])
-        near = np.exp(-(((X - ic[0]) / (r * 1.25)) ** 2 + ((Y - ic[1]) / (r * 1.25)) ** 2))
-        ringpts = [i for i in range(n) if i in eye_ring[k] or (isinstance(kind[i], tuple) and kind[i][1] in eye_ring[k] and kind[i][2] in eye_ring[k])]
-        near = np.where(inside, near, 0)
-        near[ringpts] = 0
-        near[e['iris']] = 1
-        gx[:, 0] += near * r * 0.55
-        gy[:, 1] += near * r * 0.35
-    moves['gazeX'] = gx
-    moves['gazeY'] = gy
-
-    # Head: a small turn, nod and tilt. The head moves; the room and the shoulders stay.
+    # Leaning and breathing. The head moves; the room stays.
     mask = cv2.morphologyEx(np.maximum(head, cv2.fillPoly(np.zeros((SIZE, SIZE), np.uint8), [oval.astype(np.int32)], 1)), cv2.MORPH_CLOSE, np.ones((9, 9), np.uint8))
-    n_l, lab, st, _ = cv2.connectedComponentsWithStats(mask)
+    lab = cv2.connectedComponents(mask)[1]
     mask = (lab == lab[int(oval.mean(0)[1]), int(oval.mean(0)[0])]).astype(np.uint8)
     away = cv2.distanceTransform(1 - mask, cv2.DIST_L2, 5)
     at = lambda f: f[np.clip(Y, 0, SIZE - 1).astype(int), np.clip(X, 0, SIZE - 1).astype(int)]
-    hold = 1 - smooth(0, 0.42 * face_w, at(away))
-    neck = 1 - smooth(chin - 0.05 * face_h, chin + 0.42 * face_h, Y)   # long hair and neck: less towards the shoulders
-    rim = smooth(0, 60, np.minimum.reduce([X, SIZE - X, Y]))
-    w = hold * neck * rim
-    depth = np.clip(P3[234:235, 2].mean() * 0.5 + P3[454, 2] * 0.5 - Z, -0.12 * face_w, None) + 0.10 * face_w
-    a = np.deg2rad(6)                                                    # a full turn
-    cx, cy = L[10][0] * 0.5 + L[152][0] * 0.5, chin + 0.10 * face_h
-    m = zero(); m[:, 0] = w * depth * a * 1.6
-    moves['yaw'] = m
-    m = zero(); m[:, 1] = w * depth * a * 1.5
-    moves['pitch'] = m
-    m = zero(); r = np.deg2rad(4)
-    m[:, 0] = -w * (Y - cy) * r; m[:, 1] = w * (X - cx) * r
-    moves['roll'] = m
-    m = zero(); m[:, 0] = w * 0.03 * face_w
-    moves['sway'] = m
+    w = (1 - smooth(0, 0.42 * face_w, at(away))) * (1 - smooth(chin - 0.05 * face_h, chin + 0.42 * face_h, Y)) * rim
+    cx, cy = (L[10][0] + L[152][0]) / 2, chin + 0.10 * face_h
+    r = np.deg2rad(4)
+    moves['roll'] = np.stack([-w * (Y - cy) * r, w * (X - cx) * r], 1)
+    moves['sway'] = np.stack([w * 0.03 * face_w, 0 * w], 1)
     body = at(cv2.GaussianBlur(person.astype(np.float32), (0, 0), 14)) * smooth(chin - 0.2 * face_h, chin + 0.5 * face_h, Y) * smooth(0, 70, SIZE - Y)
-    m = zero(); m[:, 1] = -(body * 3.2 + w * 1.6)
-    moves['breath'] = m
+    moves['breath'] = np.stack([0 * w, -(body * 3.2 + w * 1.6)], 1)
 
-    # --- inside of the mouth ------------------------------------------------------------------------------------
-    LL = finder.points(laugh)
-    inside_im, ring = mouth_inside(laugh, LL, mouth_w)
-    strip = np.full((CELL, SIZE, 3), (18, 14, 34), np.uint8)
-    ox = SIZE // 2 - CELL
-    strip[:, ox:ox + 2 * CELL] = inside_im
-    # The laugh shows the teeth up to the gums; talking shows only their lower part, so the picture sits higher.
-    shown = 0.34 * (ring[:, 1].max() - 40) * 0.5
-    start = n
-    cols, rows = 9, 7
-    y0, y1 = -14.0, open_by * 1.5 + 6
-    extra, uv, itris = [], [], []
-    for r_ in range(rows):
-        for c_ in range(cols):
-            u = (c_ / (cols - 1) - 0.5) * (mouth_w * 1.06)
-            v = y0 + (y1 - y0) * r_ / (rows - 1)
-            extra.append((mx + u, np.interp(mx + u, seam_x, seam_y) * 0.35 + my * 0.65 + v))
-            uv.append((ox + CELL + u, SIZE + 40 + shown + v))
-    for r_ in range(rows - 1):
-        for c_ in range(cols - 1):
-            i = start + r_ * cols + c_
-            itris += [[i, i + 1, i + cols], [i + 1, i + cols + 1, i + cols]]
-    # In the shadow of the upper lip and towards the corners it is darker.
-    yy, xx = np.mgrid[0:CELL, 0:SIZE].astype(np.float32)
-    shade = (0.50 + 0.45 * smooth(0, 16, yy - (40 + shown) + 1)) * (1 - 0.65 * smooth(0.45, 1.02, np.abs(xx - (ox + CELL)) / half))
-    strip = (strip * shade[..., None]).astype(np.uint8)
-    m_n = len(extra)
-    near_mouth = int(np.argmin(np.hypot(X - mx, Y - my + 2) + lower * 99))
-    for name in moves:
-        moves[name] = np.vstack([moves[name], np.zeros((m_n, 2))])
-        if name in ('yaw', 'pitch', 'roll', 'sway', 'breath'):
-            moves[name][start:] = moves[name][near_mouth] * (0.9 if name in ('yaw', 'pitch') else 1)
-            if name == 'roll':
-                e = np.array(extra)
-                moves[name][start:, 0] = -(e[:, 1] - cy) * r * w[near_mouth]
-                moves[name][start:, 1] = (e[:, 0] - cx) * r * w[near_mouth]
-    # The tongue and the lower teeth go down with the jaw.
-    ev = np.array([p[1] for p in extra]) - my
-    moves['jaw'][start:, 1] = open_by * 0.40 * smooth(open_by * 0.35, open_by * 1.2, ev)
-    moves['round'][start:, 0] = -(np.array([p[0] for p in extra]) - mx) * 0.18
+    # --- order of drawing: eyes and the inside of the mouth first, then the skin over them ----------------------------
+    copies, points = {}, [tuple(p) for p in V[:, :2]]
 
-    XY = np.vstack([V[:, :2], np.array(extra)])
-    UV = np.vstack([V[:, :2], np.array(uv)])
-    tris = itris + [list(map(int, t)) for t in tris]
-    # Same winding everywhere.
-    fixed = []
-    for a_, b_, c_ in tris:
-        ar = cross(UV[b_] - UV[a_], UV[c_] - UV[a_])
-        fixed.append([a_, b_, c_] if ar > 0 else [a_, c_, b_])
-    atlas = np.vstack([im, strip])
+    def copy(i, by=(0, 0), leave=()):
+        key = (i, by)
+        if key not in copies:
+            copies[key] = len(points)
+            points.append((V[i][0] + by[0], V[i][1] + by[1]))
+            for name in moves:
+                moves[name] = np.vstack([moves[name], [[0, 0]] if name in leave else moves[name][i:i + 1]])
+        return copies[key]
+
+    balls, skin = [], []
+    for t in tris:
+        c = V[t][:, :2].mean(0)
+        inside = any(cv2.pointPolygonTest(np.array([P3[i][:2] for i in e['up'] + e['low'][-2:0:-1]], np.float32), (float(c[0]), float(c[1])), False) > 0 for e in EYES.values())
+        if not inside:
+            skin.append(list(map(int, t)))
+            continue
+        out_ = []
+        for i in t:
+            if i in iris:
+                out_.append(int(i))
+            else:
+                mid_ = min(eyes.values(), key=lambda q: np.hypot(*(q - V[i][:2])))
+                d = V[i][:2] - mid_
+                d = d / max(np.hypot(*d), 1) * 1.2                          # a little under the lids
+                out_.append(copy(int(i), (float(round(d[0], 2)), float(round(d[1], 2))), ('shut',)))
+        balls.append(out_)
+    tops = [copy(i, (0.0, -1.5 if 0 < j < 10 else 0.0)) for j, i in enumerate(LIP_TOP)]
+    lows = [copy(i, (0.0, 1.5 if 0 < j < 10 else 0.01)) for j, i in enumerate(LIP_LOW)]
+    hole = [t for j in range(10) for t in ([tops[j], tops[j + 1], lows[j]], [tops[j + 1], lows[j + 1], lows[j]])]
+    R = np.array(points)
+
+    # --- the pieces of the other pictures ---------------------------------------------------------------------------
+    # The made pictures are a little softer than the portrait: its fine detail is added, moved along with the skin.
+    fine_ = im.astype(np.float32) - cv2.warpAffine(base, back, (SIZE, SIZE), flags=cv2.INTER_CUBIC, borderMode=cv2.BORDER_REPLICATE).astype(np.float32)
+    # Not at the lips, lids and brows: there the two pictures differ in more than detail.
+    lines = np.zeros((SIZE, SIZE), np.uint8)
+    for ids_ in (LIP_TOP, EYES['R']['up'], EYES['R']['low'], EYES['L']['up'], EYES['L']['low'], EYES['R']['brow'][:5], EYES['L']['brow'][:5]):
+        cv2.polylines(lines, [np.round(P3[ids_][:, :2]).astype(np.int32)], False, 255, int(0.055 * face_h))
+    fine_ = np.clip(fine_, -14, 14) * (1 - cv2.GaussianBlur(lines, (0, 0), 4).astype(np.float32)[..., None] / 255)
+    tall = 0
+
+    def moved(name):
+        """The portrait's detail where this movement puts it."""
+        to = R[:n] + moves[name][:n]
+        mapx, mapy = np.full((SIZE, SIZE), -9, np.float32), np.full((SIZE, SIZE), -9, np.float32)
+        for t in skin:
+            if np.abs(moves[name][t]).max() < 0.05 and layers[name][t].max() == 0:
+                continue
+            q = to[t]
+            lo, hi = np.floor(q.min(0)).astype(int), np.ceil(q.max(0)).astype(int) + 1
+            lo, hi = np.maximum(lo, 0), np.minimum(hi, SIZE)
+            if (hi <= lo).any() or abs(cross(q[1] - q[0], q[2] - q[0])) < 0.3:
+                continue
+            A = cv2.getAffineTransform(q.astype(np.float32), R[t].astype(np.float32))
+            yy, xx = np.mgrid[lo[1]:hi[1], lo[0]:hi[0]]
+            area = np.zeros(yy.shape, np.uint8)
+            cv2.fillConvexPoly(area, np.round((q - lo) * 16).astype(np.int32), 1, shift=4)
+            area = area > 0
+            mapx[lo[1]:hi[1], lo[0]:hi[0]][area] = (A[0, 0] * xx + A[0, 1] * yy + A[0, 2])[area]
+            mapy[lo[1]:hi[1], lo[0]:hi[0]][area] = (A[1, 0] * xx + A[1, 1] * yy + A[1, 2])[area]
+        return cv2.remap(fine_, mapx, mapy, cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT, borderValue=0)
+
+    atlas = np.zeros((SIZE * 2, WIDE, 3), np.uint8)
+    atlas[:SIZE, :SIZE] = im
+    pen = dict(x=SIZE, y=0, row=0, left=SIZE)
+    pack_layers = []
+    for name, where in layers.items():
+        t_ = [t for t in skin if where[t].max() > 0]
+        ids = sorted({i for t in t_ for i in t})
+        to = R + moves[name]
+        used = np.vstack([to[ids], to[tops + lows]]) if name in MOUTH else to[ids]
+        x0, y0 = np.floor(used.min(0)).astype(int) - 3
+        x1, y1 = np.ceil(used.max(0)).astype(int) + 4
+        x0, y0, x1, y1 = max(x0, 0), max(y0, 0), min(x1, SIZE), min(y1, SIZE)
+        whole_pic = cv2.warpAffine(made['pictures'][name], back, (SIZE, SIZE), flags=cv2.INTER_CUBIC, borderMode=cv2.BORDER_REPLICATE).astype(np.float32)
+        piece = np.clip(whole_pic + moved(name), 0, 255).astype(np.uint8)[y0:y1, x0:x1]
+        scale = min(1, 254 / piece.shape[1]) if name in MOUTH else 1
+        if scale < 1:
+            piece = cv2.resize(piece, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
+        h, w_ = piece.shape[:2]
+        if pen['x'] + w_ > WIDE:
+            pen['y'] += pen['row'] + 2; pen['row'] = 0
+            pen['left'] = SIZE if pen['y'] + h <= SIZE else 0
+            if pen['left'] == 0 and pen['y'] < SIZE:
+                pen['y'] = SIZE + 2
+            pen['x'] = pen['left']
+        atlas[pen['y']:pen['y'] + h, pen['x']:pen['x'] + w_] = piece
+        uv = lambda q: (np.asarray(q) - [x0, y0]) * scale + [pen['x'], pen['y']]
+        local = {i: j for j, i in enumerate(ids)}
+        entry = dict(name=name, v=ids, uv=uv(to[ids]), a=where[ids], t=[[local[i] for i in t] for t in t_])
+        if name in MOUTH:
+            gap = np.array([to[LIP_LOW[j]][1] - to[LIP_TOP[j]][1] for j in range(11)]).max()
+            entry['open'] = round(float(gap), 1)
+            if gap > 3 and name not in ('mm', 'ff'):
+                entry['hole'] = uv(to[tops + lows])
+        pack_layers.append(entry)
+        pen['x'] += w_ + 2
+        pen['row'] = max(pen['row'], h)
+        tall = max(tall, pen['y'] + h)
+    atlas = atlas[:int(np.ceil(max(tall, SIZE) / 8) * 8)]
+
+    def turned(list_, uv):
+        """The same winding everywhere."""
+        return [i for a_, b_, c_ in list_ for i in ([a_, b_, c_] if cross(uv[b_] - uv[a_], uv[c_] - uv[a_]) > 0 else [a_, c_, b_])]
+
+    whole_ = lambda list_: [int(round(v / UNIT)) for p in list_ for v in p]
     pack = dict(
-        version=1, size=[SIZE, SIZE], picture=[SIZE, SIZE + CELL], unit=UNIT,
+        version=2, size=[SIZE, SIZE], picture=[WIDE, atlas.shape[0]], unit=UNIT,
         # Where the face is, for cropping to a tall or a wide screen.
         face=[round(float(v)) for v in (oval[:, 0].min(), oval[:, 1].min(), oval[:, 0].max(), oval[:, 1].max())],
-        points=[int(round(v / UNIT)) for p in XY for v in p],
-        texture=[int(round(v / UNIT)) for p in UV for v in p],
-        triangles=[i for t in fixed for i in t],
+        points=whole_(R), triangles=turned(balls, R) + turned(skin, R),
+        hole=dict(v=tops + lows, t=[i for t in hole for i in ([tops + lows].copy()[0].index(j) for j in t)]),
+        layers=[dict(name=e['name'], v=e['v'], uv=whole_(e['uv']), a=[int(round(v * 255)) for v in e['a']], t=turned(e['t'], e['uv']),
+                     **({'open': e['open']} if 'open' in e else {}), **({'hole': whole_(e['hole'])} if 'hole' in e else {})) for e in pack_layers],
         moves={},
     )
     for name, m in moves.items():
-        i = np.where(np.abs(m).max(1) >= 0.12)[0]
-        pack['moves'][name] = dict(i=i.tolist(), d=[int(round(v / UNIT)) for k in i for v in m[k]])
+        i = np.where(np.abs(m).max(1) >= 0.25)[0]
+        pack['moves'][name] = dict(i=i.tolist(), d=[int(round(v / UNIT)) for j in i for v in m[j]])
     return atlas, pack
+
+
+def without_dark_edges(im, n=28):
+    """One portrait has a black frame with round corners; the picture just inside it takes its place."""
+    if np.mean(im[0]) > 0.6 * np.mean(im[n]):
+        return im
+    return cv2.copyMakeBorder(im[n:-n, n:-n], n, n, n, n, cv2.BORDER_REFLECT)
 
 
 def main():
@@ -435,7 +407,10 @@ def main():
     people = json.load(open(people))
     finder = Finder(pics)
     for p in people['people']:
-        atlas, pack = build(finder, cv2.imread(os.path.join(pics, p['portrait'])), cv2.imread(os.path.join(pics, p['laugh'])))
+        made = os.path.join(pics, 'made', p['id'])
+        about = json.load(open(os.path.join(made, 'about.json')))
+        about['pictures'] = {f[:-4]: cv2.imread(os.path.join(made, f)) for f in os.listdir(made) if f.endswith('.png')}
+        atlas, pack = build(finder, without_dark_edges(cv2.imread(os.path.join(pics, p['portrait']))), about)
         for out in outs:
             os.makedirs(out, exist_ok=True)
             cv2.imwrite(os.path.join(out, p['id'] + '.jpg'), atlas, [cv2.IMWRITE_JPEG_QUALITY, 88, cv2.IMWRITE_JPEG_OPTIMIZE, 1])
@@ -447,7 +422,7 @@ def main():
             half = min(half, cx, cy, SIZE - cx, SIZE - cy)
             still = cv2.resize(atlas[cy - half:cy + half, cx - half:cx + half], (192, 192), interpolation=cv2.INTER_AREA)
             cv2.imwrite(os.path.join(out, p['id'] + '_small.jpg'), still, [cv2.IMWRITE_JPEG_QUALITY, 84])
-        print(p['id'], len(pack['points']) // 2, 'points', len(pack['triangles']) // 3, 'triangles', os.path.getsize(os.path.join(outs[0], p['id'] + '.json')) // 1024, 'KB', os.path.getsize(os.path.join(outs[0], p['id'] + '.jpg')) // 1024, 'KB')
+        print(p['id'], len(pack['points']) // 2, 'points', len(pack['triangles']) // 3, 'triangles', pack['picture'], {l['name']: l['open'] for l in pack['layers'] if 'open' in l}, os.path.getsize(os.path.join(outs[0], p['id'] + '.json')) // 1024, 'KB', os.path.getsize(os.path.join(outs[0], p['id'] + '.jpg')) // 1024, 'KB')
     for out in outs:
         listed = [{k: p[k] for k in ('id', 'name', 'voice', 'look')} for p in people['people']]
         json.dump(listed, open(os.path.join(out, 'people.json'), 'w'), ensure_ascii=False, indent=1)

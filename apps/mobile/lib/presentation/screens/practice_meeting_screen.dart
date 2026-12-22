@@ -13,6 +13,7 @@ import '../../core/theme/app_theme.dart';
 import '../../core/utils/text_direction.dart';
 import '../../domain/entities/practice.dart';
 import '../widgets/practice/avatar_view.dart';
+import '../widgets/speech_choice_sheet.dart';
 import '../widgets/terms_sheet.dart';
 import '../widgets/visual/camera_eye.dart';
 
@@ -89,6 +90,14 @@ class _PracticeMeetingScreenState extends ConsumerState<PracticeMeetingScreen> w
     setState(() => _leaving = true);
   }
 
+  /// The accent, during the conversation: it is heard from the next sentence on.
+  Future<void> _voice() async {
+    final t = _talk!, open = t.state != TalkState.paused && t.state != TalkState.ended;
+    if (open) t.pause();
+    await showSpeechChoice(context, partner: (name: _partner.name, female: _partner.female, lang: widget.session.setup.language));
+    if (mounted && open) await t.resume();
+  }
+
   void _send() {
     if (!_talk!.mayType || _typed.text.trim().isEmpty) return;
     _talk!.type(_typed.text);
@@ -148,6 +157,7 @@ class _PracticeMeetingScreenState extends ConsumerState<PracticeMeetingScreen> w
             Text('${_clock(t.seconds)} of about ${_clock(widget.session.setup.minutes * 60)}${widget.session.setup.mode == 'spontaneous' ? ' · Surprise questions' : ''}', style: const TextStyle(color: Colors.white70, fontSize: 12)),
           ]),
         ),
+        IconButton(key: const ValueKey('practice-voice'), tooltip: tr('Accent'), onPressed: t.state == TalkState.ended ? null : _voice, style: IconButton.styleFrom(foregroundColor: Colors.white), icon: const Icon(Icons.record_voice_over_outlined)),
         _toggle(const ValueKey('practice-captions'), 'Captions', _captions ? Icons.closed_caption_rounded : Icons.closed_caption_disabled_rounded, _captions, () => setState(() => _captions = !_captions)),
         _toggle(const ValueKey('practice-words'), 'Transcript', Icons.chat_outlined, _words, () => setState(() => _words = !_words)),
       ]);
@@ -291,7 +301,7 @@ class _PracticeMeetingScreenState extends ConsumerState<PracticeMeetingScreen> w
           Container(width: 10, height: 10, decoration: BoxDecoration(color: dot, shape: BoxShape.circle)),
           const SizedBox(width: 8),
           Flexible(child: Semantics(liveRegion: true, child: Text(label, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w600)))),
-          if (t.state == TalkState.speaking) small('Interrupt', t.interrupt),
+          if (t.state == TalkState.speaking) small(t.hearsYou ? 'Just talk, or tap to stop' : 'Interrupt', t.interrupt),
           if (t.state == TalkState.thinking && t.lines.isNotEmpty && t.lines.last.user) small('I wasn’t finished', t.interrupt),
           if (t.state == TalkState.listening && t.heard.isNotEmpty) small('Done', t.finishAnswer),
           if (t.canRetry) small('Try again', t.retry, strong: true),

@@ -25,19 +25,48 @@ class PortraitFigure implements AvatarFigure {
   late final _points = Float32List(pack.rest.length);
   PortraitFigure(this.pack);
 
+  void _draw(Canvas canvas, Float32List at, Float32List texture, Uint16List triangles, [Int32List? colors]) {
+    final vertices = ui.Vertices.raw(ui.VertexMode.triangles, at, textureCoordinates: texture, indices: triangles, colors: colors);
+    // A colour only makes the picture see-through.
+    canvas.drawVertices(vertices, colors == null ? BlendMode.srcOver : BlendMode.modulate, _paint);
+    vertices.dispose();
+  }
+
+  Float32List _at(Uint16List points) {
+    final out = Float32List(points.length * 2);
+    for (var k = 0; k < points.length; k++) {
+      out[k * 2] = _points[points[k] * 2];
+      out[k * 2 + 1] = _points[points[k] * 2 + 1];
+    }
+    return out;
+  }
+
   @override
   void paint(Canvas canvas, Size size, AvatarPose pose) {
-    final f = pack.frame(size);
-    final vertices = ui.Vertices.raw(ui.VertexMode.triangles, pack.pointsAt(pose, _points), textureCoordinates: pack.texture, indices: pack.triangles);
+    final f = pack.frame(size), passes = pack.passes(pose);
+    pack.pointsAt(pose, _points);
     canvas
       ..save()
       ..clipRect(Offset.zero & size)
       ..scale(size.width / f.width, size.height / f.height)
-      ..translate(-f.left, -f.top)
-      ..drawVertices(vertices, BlendMode.srcOver, _paint)
-      ..restore();
-    vertices.dispose();
+      ..translate(-f.left, -f.top);
+    for (final (l, alpha) in passes.holes) {
+      final at = _at(pack.holePoints);
+      _draw(canvas, at, l.hole!, pack.holeTriangles, Int32List(at.length ~/ 2)..fillRange(0, at.length ~/ 2, _see(alpha * 255)));
+    }
+    _draw(canvas, _points, pack.rest, pack.triangles);
+    for (final (l, alpha) in passes.over) {
+      final colors = Int32List(l.cover.length);
+      for (var k = 0; k < colors.length; k++) {
+        colors[k] = _see(l.cover[k] * alpha);
+      }
+      _draw(canvas, _at(l.points), l.texture, l.triangles, colors);
+    }
+    canvas.restore();
   }
+
+  /// White that covers this much (0–255).
+  static int _see(double cover) => (cover.round() << 24 | 0xFFFFFF).toSigned(32);
 
   @override
   void dispose() => pack.dispose();
@@ -84,7 +113,7 @@ class _AvatarViewState extends State<AvatarView> with SingleTickerProviderStateM
 
   @override
   Widget build(BuildContext context) {
-    final picture = 'assets/avatars/${widget.id}.jpg';
+    final picture = 'assets/avatars/${widget.id}_small.jpg';
     return Semantics(
       image: true,
       label: '${widget.name}, an AI character',
@@ -97,7 +126,7 @@ class _AvatarViewState extends State<AvatarView> with SingleTickerProviderStateM
             width: wide,
             height: box.maxHeight,
             child: figure == null
-                ? Image.asset('assets/avatars/${widget.id}_small.jpg', fit: BoxFit.cover, excludeFromSemantics: true)
+                ? Image.asset(picture, fit: BoxFit.cover, excludeFromSemantics: true)
                 : RepaintBoundary(child: CustomPaint(key: const ValueKey('avatar'), painter: _Painter(figure, widget.life, _frame))),
           );
           if (side < 2) return person;

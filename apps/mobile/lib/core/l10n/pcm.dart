@@ -1950,4 +1950,6 @@ const pcm = <String, String>{
   'Just talk, or tap to stop': 'Just talk, or tap to stop am',
   'ARO took too long to answer. Say it again.': 'ARO take too long to answer. Talk am again.',
   'These are the voices this browser has. Microsoft Edge has the most: Nigerian, Kenyan, Tanzanian, South African, Indian, Singaporean, Filipino, Hong Kong and more.': 'Na di voices wey dis browser get be dis. Microsoft Edge get pass: Nigerian, Kenyan, Tanzanian, South African, Indian, Singaporean, Filipino, Hong Kong and more.',
+  'The phone’s own': 'Di one wey dey di phone',
+  'Just talk, or click to stop': 'Just talk, or click to stop am',
 };

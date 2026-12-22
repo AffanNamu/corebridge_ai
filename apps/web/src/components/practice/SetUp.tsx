@@ -1,11 +1,13 @@
 'use client';
 
-import { FileText, Folder, MessageSquare, Paperclip, Sparkles, X } from 'lucide-react';
+import { AudioLines, FileText, Folder, MessageSquare, Paperclip, Sparkles, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
+import { SpeechPanel, useSpeech } from '@/components/Speech';
 import { useTermsGate } from '@/components/TermsDialog';
 import { callFn, type Project } from '@/lib/api';
 import { readAttachment } from '@/lib/attachments';
 import { type Brief, type FromChat, LANGUAGES, type Options, PARTNERS, practice, type Session, type Setup } from '@/lib/practice';
+import { ACCENTS } from '@/lib/speech';
 
 const EMPTY: Brief = { background: '', facts: [], points: [], questions: [], challenges: [], topics: [], focus: [], last_time: [], sources: [] };
 const PARTS: [keyof Brief, string][] = [['facts', 'What is true about you'], ['points', 'What you want to say'], ['questions', 'Questions you expect'], ['challenges', 'Points they may press on'], ['topics', 'Topics']];
@@ -14,6 +16,8 @@ const KEEP = 'aro-practice-choices';
 /** What to practise, with whom, and what ARO should know. Everything but the first choice may stay empty. */
 export function SetUp({ options, from, onStart }: { options: Options; from: FromChat | null; onStart: (s: Session) => void }) {
   const { gate, dialog } = useTermsGate();
+  const { choice } = useSpeech();
+  const [accent, setAccent] = useState(false);
   const [scenario, setScenario] = useState(from?.scenario ?? '');
   const [details, setDetails] = useState<Record<string, string>>({});
   const [role, setRole] = useState('');
@@ -34,17 +38,20 @@ export function SetUp({ options, from, onStart }: { options: Options; from: From
   const [error, setError] = useState('');
   const files = useRef<HTMLInputElement>(null);
 
-  // The choices of last time.
+  // The choices of last time; before the first time, what was chosen for the whole of ARO.
   useEffect(() => {
+    if (choice.who !== 'auto') setPartner(PARTNERS.find((p) => (p.voice === 'female') === (choice.who === 'woman'))!.id);
     try {
       const last = JSON.parse(localStorage.getItem(KEEP) ?? '{}') as Record<string, unknown>;
       const own = (navigator.language || 'en').split('-')[0]!;
-      setLanguage(typeof last.language === 'string' ? last.language : LANGUAGES.some(([l]) => l === own) ? own : 'en');
+      setLanguage(typeof last.language === 'string' ? last.language : choice.language === 'pcm' ? 'pcm' : LANGUAGES.some(([l]) => l === own) ? own : 'en');
       if (PARTNERS.some((p) => p.id === last.partner)) setPartner(last.partner as string);
       if (options.styles.some((s) => s.id === last.style)) setStyle(last.style as string);
       if (options.difficulties.some((s) => s.id === last.difficulty)) setDifficulty(last.difficulty as string);
       if (typeof last.keep === 'boolean') setKeep(last.keep);
     } catch { /* the usual choices */ }
+    // Only when the page opens: a change of the accent below must not undo the choices here.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [options]);
 
   // Without projects (or when they can't be read) the choice isn't shown.
@@ -174,6 +181,12 @@ export function SetUp({ options, from, onStart }: { options: Options; from: From
           {select('Language', language, setLanguage, LANGUAGES)}
           {select('Length', String(minutes || chosen?.minutes || 10), (v) => setMinutes(Number(v)), [...new Set([5, 10, 15, 20, 30, minutes || chosen?.minutes || 10])].sort((a, b) => a - b).map((m) => [String(m), `About ${m} minutes`]))}
         </div>
+        {(language === 'en' || language === 'pcm') && (
+          <div className="mt-3">
+            <button type="button" className="btn-ghost" aria-expanded={accent} onClick={() => setAccent(!accent)}><AudioLines size={16} aria-hidden /><span>Accent</span><span className="text-text-muted">{ACCENTS[choice.accent] ?? 'Automatic'}</span></button>
+            {accent && <div className="card mt-2 p-4"><SpeechPanel key={`${partner}${language}`} partner={{ ...PARTNERS.find((p) => p.id === partner)!, lang: language }} /></div>}
+          </div>
+        )}
         <label className="mt-4 flex items-start gap-3 text-sm"><input type="checkbox" className="mt-0.5 h-4 w-4" checked={keep} onChange={(e) => setKeep(e.target.checked)} /><span>Keep the words of the conversation<span className="block text-text-muted">So you can read them again. Off: the words are deleted after the feedback. Sound and camera are never recorded.</span></span></label>
       </section>
 

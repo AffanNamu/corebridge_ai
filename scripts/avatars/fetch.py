@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
-"""Downloads what build.py needs into a folder: the portraits named in people.json (rows of the openly licensed dataset
-named there, checked against the hashes below) and Google's face models (MediaPipe, Apache-2.0).
+"""Downloads what expressions.py and build.py need into a folder: the portraits named in people.json (rows of the openly
+licensed dataset named there), Google's face models (MediaPipe, Apache-2.0) and LivePortrait (MIT, Kuaishou Technology) in
+ONNX form. Everything is checked against sha256.json.
 
   python3 fetch.py people.json <folder>          needs: pip install pyarrow
 """
@@ -19,6 +20,8 @@ MODELS = {
     'seg.tflite': 'https://storage.googleapis.com/mediapipe-models/image_segmenter/selfie_multiclass_256x256/float32/latest/selfie_multiclass_256x256.tflite',
     'face.obj': 'https://raw.githubusercontent.com/google-ai-edge/mediapipe/master/mediapipe/modules/face_geometry/data/canonical_face_model.obj',
 }
+MODELS.update({f + '.onnx': 'https://huggingface.co/warmshao/FasterLivePortrait/resolve/main/liveportrait_onnx/' + f + '.onnx' for f in (
+    'appearance_feature_extractor', 'motion_extractor', 'stitching', 'stitching_eye', 'stitching_lip', 'warping_spade-fix')})
 FILES = ['validation-0000%d-of-00002' % i for i in range(2)] + ['test-0000%d-of-00003' % i for i in range(3)]
 SHA256 = json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'sha256.json')))
 
@@ -54,7 +57,7 @@ def main():
     people = json.load(open(sys.argv[1]))
     folder = sys.argv[2]
     os.makedirs(folder, exist_ok=True)
-    want = {p[k] for p in people['people'] for k in ('portrait', 'laugh')}
+    want = {p['portrait'] for p in people['people']}
     have = lambda f: os.path.exists(os.path.join(folder, f)) and hashlib.sha256(open(os.path.join(folder, f), 'rb').read()).hexdigest() == SHA256[f]
 
     def part(name):

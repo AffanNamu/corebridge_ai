@@ -9,23 +9,26 @@ version `ee3af7a4c93987f58db492149715ed6236c10729`, licence
 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Its author made every face from a written description, without a
 photograph of a real person, and screened them for likeness to public figures.
 
-**Changes by ARO:** new names; cut to size and compressed; a mesh laid over the picture; the inside of the mouth taken from a
-second picture of the same person; moved while speaking.
+**Changes by ARO:** new names; cut to size and compressed; a mesh laid over the picture; further pictures of the same face
+(open mouths, closed eyes, a smile, the head turned) made with LivePortrait; moved while speaking.
 
 The licence asks for this credit, so it stays visible where the people are chosen, in the app and on the website.
 
-The face models used to build the packs (MediaPipe, Apache-2.0) are not part of the app.
+The models used to build the packs are not part of the app: MediaPipe (Apache-2.0) finds the face, and
+[LivePortrait](https://github.com/KlingTeam/LivePortrait) (MIT, © 2024 Kuaishou Visual Generation and Interaction Center) makes
+the further pictures. LivePortrait's own face finder, InsightFace, is not for commercial use, so it is **not** used here.
 
 ## Build
 
 ```
-pip install pyarrow mediapipe opencv-python scipy numpy
+pip install pyarrow mediapipe opencv-python scipy numpy onnx onnxruntime
 python3 fetch.py people.json work/            # pictures and models, checked against sha256.json
+python3 expressions.py people.json work/      # 18 pictures of each person, about 2 minutes a person without a graphics card
 python3 build.py people.json work/ ../../apps/web/public/avatars ../../apps/mobile/assets/avatars
 ```
 
-`shapes.json` holds the mouth shapes; `supabase/functions/tests/avatar_test.ts` checks the packs. `fetch.py` has not been run
-from start to end yet: the pictures of the present packs were downloaded with an earlier version of it.
+`shapes.json` holds the mouths of 15 sentences, so that the app and the website read them alike; `supabase/functions/tests/avatar_test.ts` checks the packs. `fetch.py` has not been run
+from start to end yet: the files of the present packs were downloaded by hand and have the same hashes.
 
 ## Another person
 

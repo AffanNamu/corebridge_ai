@@ -1,7 +1,8 @@
 'use client';
 
-import { Captions, CaptionsOff, Keyboard, MessageSquareText, Mic, MicOff, Pause, PhoneOff, Play, RotateCcw, Send, Video, VideoOff, X } from 'lucide-react';
+import { AudioLines, Captions, CaptionsOff, Keyboard, MessageSquareText, Mic, MicOff, Pause, PhoneOff, Play, RotateCcw, Send, Video, VideoOff, X } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { SpeechPanel } from '@/components/Speech';
 import { useTermsGate } from '@/components/TermsDialog';
 import { AvatarLife } from '@/lib/conversation/life';
 import { PracticeTalk, type TalkView } from '@/lib/conversation/talk';
@@ -26,6 +27,8 @@ export function Meeting({ session, onEnd }: { session: Session; onEnd: (seconds:
   const [camera, setCamera] = useState(false);
   const [problem, setProblem] = useState('');
   const [leaving, setLeaving] = useState(false);
+  const [accent, setAccent] = useState(false);
+  const goOn = useRef(false);
   const talk = useRef<PracticeTalk | null>(null);
   const self = useRef<HTMLVideoElement>(null);
   const stream = useRef<MediaStream | null>(null);
@@ -82,6 +85,7 @@ export function Meeting({ session, onEnd }: { session: Session; onEnd: (seconds:
           <p className="truncate font-semibold">{session.title}</p>
           <p className="text-xs text-white/65">{clock(view.seconds)} of about {clock(planned)}{session.setup.mode === 'spontaneous' ? ' · Surprise questions' : ''}</p>
         </div>
+        <button className={`rounded-full p-3 ${accent ? 'bg-white/20' : 'bg-white/5'}`} aria-pressed={accent} aria-label="Accent" title="Accent" disabled={state === 'ended' || leaving} onClick={() => { goOn.current = state !== 'paused'; talk.current?.pause(); setAccent(true); }}><AudioLines size={20} aria-hidden /></button>
         <button className={`rounded-full p-3 ${captions ? 'bg-white/20' : 'bg-white/5'}`} aria-pressed={captions} aria-label="Captions" title="Captions" onClick={() => setCaptions(!captions)}>{captions ? <Captions size={20} aria-hidden /> : <CaptionsOff size={20} aria-hidden />}</button>
         <button className={`rounded-full p-3 ${words ? 'bg-white/20' : 'bg-white/5'}`} aria-pressed={words} aria-label="Transcript" title="Transcript" onClick={() => setWords(!words)}><MessageSquareText size={20} aria-hidden /></button>
       </header>
@@ -102,7 +106,16 @@ export function Meeting({ session, onEnd }: { session: Session; onEnd: (seconds:
               <span className="mr-2 text-sm font-semibold text-accent">{mine ? 'You' : partner.name}</span>{caption}
             </p>
           )}
-          {state === 'paused' && <button className="absolute inset-0 grid place-items-center" onClick={() => void talk.current?.resume()}><span className="rounded-full bg-white px-6 py-3 font-semibold text-black">Continue</span></button>}
+          {accent && (
+            <div className="absolute inset-0 z-10 grid place-items-center overflow-y-auto bg-black/60 p-4">
+              <div role="dialog" aria-label="Voice" className="max-h-full w-full max-w-md overflow-y-auto rounded-3xl bg-surface p-5 text-text-primary">
+                <h2 className="mb-2 text-lg font-semibold">Voice</h2>
+                <SpeechPanel partner={{ name: partner.name, voice: partner.voice, lang: session.setup.language }} />
+                <button className="btn-primary mt-4 w-full" onClick={() => { setAccent(false); if (goOn.current) void talk.current?.resume(); }}>Done</button>
+              </div>
+            </div>
+          )}
+          {state === 'paused' && !accent && <button className="absolute inset-0 grid place-items-center" onClick={() => void talk.current?.resume()}><span className="rounded-full bg-white px-6 py-3 font-semibold text-black">Continue</span></button>}
           {(state === 'ended' || leaving) && (
             <div className="absolute inset-0 grid place-items-center bg-black/60 p-5">
               <div className="w-full max-w-sm rounded-3xl bg-[#17171e] p-6 text-center">
@@ -130,7 +143,7 @@ export function Meeting({ session, onEnd }: { session: Session; onEnd: (seconds:
         <div className="mx-auto flex max-w-2xl flex-col items-center">
           <div className="flex min-h-[2.25rem] items-center gap-3">
             <p role="status" className="flex items-center gap-2 text-sm font-semibold text-white/80"><span className={`h-2.5 w-2.5 rounded-full ${state === 'listening' ? 'bg-accent motion-safe:animate-pulse' : state === 'thinking' ? 'bg-[#ffd08a] motion-safe:animate-pulse' : state === 'speaking' ? 'bg-accent' : 'bg-white/35'}`} />{label}</p>
-            {state === 'speaking' && <button className="rounded-full bg-white/10 px-4 py-1.5 text-sm" onClick={() => talk.current?.interrupt()}>Interrupt</button>}
+            {state === 'speaking' && <button className="rounded-full bg-white/10 px-4 py-1.5 text-sm" onClick={() => talk.current?.interrupt()}>{view.hearsYou ? 'Just talk, or click to stop' : 'Interrupt'}</button>}
             {state === 'thinking' && view.lines.length > 0 && !view.heard && <button className="rounded-full bg-white/10 px-4 py-1.5 text-sm" onClick={() => talk.current?.interrupt()}>I wasn’t finished</button>}
             {state === 'listening' && view.heard && <button className="rounded-full bg-white/10 px-4 py-1.5 text-sm" onClick={() => talk.current?.finishAnswer()}>Done</button>}
             {view.retry && <button className="rounded-full bg-white px-4 py-1.5 text-sm font-semibold text-black" onClick={() => talk.current?.retry()}>Try again</button>}

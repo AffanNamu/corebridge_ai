@@ -42,11 +42,21 @@ website read the list from the server, so they need no new version.
 
 ## 3. The conversation
 
-- **Turns.** The microphone listens after the character has finished. An answer ends after 1.5 s of silence, or 3 s when it
-  stops at a word like "and" or "because" (known in English, French, Spanish, Portuguese, German and Hausa). A tap on *Done* ends it at once; *Interrupt* stops the
-  character.
+- **Turns.** An answer ends after 1.2 s of silence, 0.9 s after a finished sentence, or 2.4 s when it stops at a word like
+  "and" or "because" (known in English, French, Spanish, Portuguese, German and Hausa). A tap on *Done* ends it at once.
+- **Talking over the character.** The microphone stays on while the character thinks and speaks. When the user talks, the
+  character is quiet at once and hears them out; "wait" alone only makes it quiet. Going on after an answer was sent takes the
+  answer back. The button does the same with a tap.
 - **Interruption.** Only the words that were heard stay in the conversation, on the screen and on the server.
-- **It never hears itself:** speaking and listening never happen at the same time.
+- **Its own voice in the microphone** is told apart by the words, as in ARO Live (`talk_over.dart`, `talk-over.ts`). Two strange
+  words can be a mistake of the phone: the character stops for 0.8 s, and says the sentence again when nobody goes on. After
+  two such mistakes the microphone is off while it speaks, and the button says *Interrupt*. Headphones work best.
+- **Voice.** Who is on the screen decides whether it is a woman's or a man's voice. The accent is the user's choice (African,
+  Asian, or a country), before and during the call; it is used from the next sentence on. The first time, the voice and the
+  language chosen in ARO's settings pick the character and the language, Pidgin included. Accents depend on the voices the
+  phone or browser has (`docs/PIDGIN.md`).
+- **The end.** Models like to say goodbye after a few short answers. The character may only end the call when three quarters of
+  the planned time are over or the user wants to stop (`mayEnd` in `_shared/practice/partner.ts`).
 - **Silence.** After 16 s the character helps once. After 90 s more the call pauses. A pause doesn't count as time, and
   leaving the app pauses too.
 - **Questions follow the answers.** The model gets the brief, the last 40 turns and the questions asked before. *With my
@@ -57,14 +67,22 @@ website read the list from the server, so they need no new version.
 
 ## 4. The avatar
 
-A pack is one picture (about 75 kB) and one mesh file (about 225 kB): some 2,000 points and, for each of 17 movements (jaw,
-lips, smile, blink, look, brows, turn, tilt, nod, breath ...), how far every point moves. The phone's own graphics chip draws
-`points = rest + sum(amount × movement)`. **No video is generated and no server draws anything**, so the picture costs
-nothing per minute.
+A pack is one picture file (about 200 kB) and one mesh file (about 700 kB, a quarter of that when sent compressed). The
+picture holds the portrait and pieces of 13 more pictures of the same face: nine mouths, a smile, closed eyes, raised and
+lowered brows. The mesh has some 2,000 points and, for each of 22 movements (the mouths, smile, brows, eyes, turning, nodding, breath ...), how
+far every point moves. The device's own graphics chip moves the portrait to the right place and fades the right pieces in:
+real lips, teeth and eyelids instead of a stretched photograph. **No video is generated and no server draws anything**, so
+the picture costs nothing per minute.
 
-- **Lips:** mouth shapes come from the letters of the words, timed by the voice's own word events and an adapted speed.
-- **Life:** breathing, blinking, small head movement, looking away, nodding while listening, brows with a question. It never
-  stands still. With *reduce motion* switched on, the movements are much smaller.
+- **How the pictures were made:** once, on a normal computer, with LivePortrait (`scripts/avatars/README.md`). Only for these
+  six AI-made people.
+- **Lips:** nine mouths. English is read by its sounds ("enough" ends with the lip at the teeth), other languages letter by
+  letter. The voice's own word events and an adapted speed give the time; the lips are 45 ms ahead of the sound, as in people.
+- **Life:** eyes jump and the head follows; the eyes stay on the user while the head turns; blinks come every few seconds and
+  with big looks; the head beats with long words; friendly words bring a smile, "unfortunately" a serious face; brows rise with a
+  question; nodding, sometimes twice, while listening; breathing. With *reduce motion* switched on, the movements are much smaller.
+- **Limits:** the lips follow the words, not the sound itself, so they can be a little early or late, most in voices without
+  word events. The head turns about 10° each way. Hands are not seen.
 - **A 3D avatar later:** the conversation only knows `AvatarFigure` (app) and `AvatarRenderer` (web): load, draw a pose, close. A new
   kind of figure needs no change in the conversation.
 
@@ -132,12 +150,12 @@ Measured by the app and the website for each answer, from the last word heard to
 
 | Part | Time | How it is known |
 |---|---|---|
-| Noticing that the answer is over | 1.5 s (3 s in mid-sentence) | set |
+| Noticing that the answer is over | 1.2 s (0.9 s after a finished sentence, 2.4 s in mid-sentence) | set |
 | Everything on the device and the way there and back | 0.03–0.07 s | measured in a browser with a model that answers at once |
 | The language model's whole answer (30 words) | 1.3–1.6 s | measured on 2026-12-22 with three real answers from the hosted model, not in pieces; the first sentence comes sooner |
 | Sign-in, limits and the database for each answer | **not measured yet** | the server stores `first_ms` and `total_ms` with each turn |
 
-So the character should start about 3 s after the last word. The feedback after a short talk took 7 s.
+So the character should start about 2.7 s after the last word. The feedback after a short talk took 7 s.
 
 The first sentence is spoken as soon as it is complete, while the rest is still being written.
 
@@ -163,7 +181,7 @@ limit; 260 tokens for an answer; 200 kept sessions for each person; the call pau
 | 6 For schools and companies | Not started |
 
 **Limits known today.** Phone voices differ in quality, and few phones have a Hausa voice. A phone voice of the wrong gender
-is used when a language has only one. The character can't hear tone or be interrupted by speaking; it is a tap.
+is used when a language has only one. The character can't hear tone.
 
 ## 11. Tests
 

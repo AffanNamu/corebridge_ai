@@ -5,7 +5,7 @@ import { assert, assertEquals, assertFalse, assertStringIncludes } from 'jsr:@st
 import { handleRequest } from '../aro-practice/handler.ts';
 import { readSseData } from '../_shared/http.ts';
 import { exchanges, feedbackPrompt, hardQuestions, readFeedback } from '../_shared/practice/feedback.ts';
-import { END, heardOf, partnerPrompt, SpokenStream } from '../_shared/practice/partner.ts';
+import { END, heardOf, mayEnd, partnerPrompt, SpokenStream } from '../_shared/practice/partner.ts';
 import { materialOf, preparePrompt, readPreparation } from '../_shared/practice/prepare.ts';
 import { PARTNERS, SCENARIOS, scenarioOf } from '../_shared/practice/scenarios.ts';
 import { askedIn, briefOf, EMPTY_BRIEF, type Session, setupOf, speakingOf, type Turn } from '../_shared/practice/session.ts';
@@ -36,10 +36,10 @@ Deno.test('a set-up is cleaned: unknown choices become the usual ones, long text
 
 Deno.test('the partner knows the part, the preparation and what was asked, in both modes', () => {
   const s = session([T('partner', 'Good morning. Why this job?'), T('user', 'I like bridges.')], { brief: briefOf({ background: 'A surveyor.', points: ['I led a team of 4'], questions: ['Why you?'], focus: ['What is your weak point?'] }) });
-  const p = partnerPrompt(s, scenarioOf('job_interview')!, 'answer', 'I like bridges.', 3);
+  const p = partnerPrompt(s, scenarioOf('job_interview')!, 'answer', 'I like bridges.', 12);
   for (const x of ['You are Lena', 'hiring manager', 'civil engineer', 'I led a team of 4', 'never say them for the person', 'Why you?', 'What is your weak point?', 'You are an AI character', END, 'not allowed in a fair interview', 'Speak English']) assertStringIncludes(p.system, x);
   assertStringIncludes(p.user, 'You: Good morning. Why this job?');
-  assertStringIncludes(p.user, 'About 12 of 15 minutes are left.');
+  assertStringIncludes(p.user, 'About 3 of 15 minutes are left.');
   s.setup.mode = 'spontaneous';
   const q = partnerPrompt(s, scenarioOf('job_interview')!, 'answer', 'x', 20);
   assertStringIncludes(q.system, 'Nothing about your questions is announced');
@@ -51,6 +51,15 @@ Deno.test('the partner knows the part, the preparation and what was asked, in bo
   assertStringIncludes(l, 'ASKED EARLIER (do not ask again)\n- What about point number 0?');
   assertFalse(l.includes('Answer 1.'));
   assertEquals(askedIn(long.turns).length, 30);
+});
+
+Deno.test('a conversation is not over after a few short answers; it ends when it is time or when the user wants to stop', () => {
+  const early = partnerPrompt(session(), scenarioOf('job_interview')!, 'answer', 'Yes.', 1.8).system;
+  assertFalse(early.includes(END));
+  assertStringIncludes(early, 'much too early to end');
+  assertEquals([mayEnd('answer', 'Yes.', 1.8, 15), mayEnd('silence', '', 14, 15), mayEnd('answer', 'Yes.', 12, 15), mayEnd('close', '', 0, 15)], [false, false, true, true]);
+  for (const x of ['Okay goodbye', 'Can we stop here?', 'I want to end the interview', 'That’s all for today.', 'I have to go now', 'Make we stop']) assert(mayEnd('answer', x, 1, 15), x);
+  for (const x of ['I stopped the leak in the bridge', 'My job ended in May', 'We had to go around the river']) assertFalse(mayEnd('answer', x, 1, 15), x);
 });
 
 Deno.test('only spoken words come through, however they are cut into pieces', () => {
@@ -206,8 +215,9 @@ Deno.test({ name: 'a whole interview: prepare from a chat, talk, interrupt, end,
 
   // Interrupted after "What was the hardest part".
   reply = 'Good. Thank you for your time. Goodbye. [[END]]';
+  // Too early: the model says goodbye after a few words, but the conversation stays open.
   const c = await me.turn({ id: s.id, text: 'It was okay.', cut: 'I see. What was the hardest part', heard_ms: 900, seconds: 70 });
-  assertEquals([c.said, c.ended], ['Good. Thank you for your time. Goodbye.', true]);
+  assertEquals([c.said, c.ended], ['Good. Thank you for your time. Goodbye.', false]);
   assertStringIncludes(m.calls.at(-1)!.text, 'You: I see. What was the hardest part (they interrupted you here)');
   const got = (await me.ask({ action: 'get', id: s.id })).session;
   assertEquals(got.turns.map((t: any) => [t.role, t.text]), [

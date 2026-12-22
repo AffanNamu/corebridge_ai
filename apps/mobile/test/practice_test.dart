@@ -5,6 +5,7 @@ import 'dart:io';
 
 import 'package:corebridge_mobile/core/avatar/avatar_life.dart';
 import 'package:corebridge_mobile/core/di/providers.dart';
+import 'package:corebridge_mobile/core/l10n/speech_choice.dart';
 import 'package:corebridge_mobile/core/network/practice_client.dart';
 import 'package:corebridge_mobile/core/providers/conversation_provider.dart';
 import 'package:corebridge_mobile/core/services/live_voice.dart';
@@ -18,6 +19,7 @@ import 'package:corebridge_mobile/domain/entities/practice.dart';
 import 'package:corebridge_mobile/presentation/screens/practice_meeting_screen.dart';
 import 'package:corebridge_mobile/presentation/screens/practice_screen.dart';
 import 'package:corebridge_mobile/presentation/widgets/practice/avatar_view.dart';
+import 'package:corebridge_mobile/presentation/widgets/speech_choice_sheet.dart';
 import 'package:corebridge_mobile/presentation/widgets/studio_card.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -85,16 +87,13 @@ class _Ears extends VoiceInputService {
 }
 
 class _Voice extends PartnerVoice {
-  final _Ears ears;
-  _Voice(this.ears);
   final said = <String>[], female = <bool>{};
-  bool can = true, heardItself = false, released = false;
+  bool can = true, released = false;
   Completer<void>? hold;
   void Function(int)? word;
   @override
   Future<bool> speak(String text, {required String lang, required bool female, double rate = 1, void Function()? onStart, void Function(int char)? onWord}) async {
     if (!can) return false;
-    if (ears.on) heardItself = true;
     this.female.add(female);
     said.add(text);
     word = onWord;
@@ -109,7 +108,15 @@ class _Voice extends PartnerVoice {
   }
 
   @override
+  Future<void> warm() async {}
+  @override
   Future<void> release() async => released = true;
+}
+
+class _Speech extends StateNotifier<SpeechChoice> implements SpeechChoiceController {
+  _Speech(super.choice);
+  @override
+  Future<void> choose(SpeechChoice choice) async => state = choice;
 }
 
 void main() {
@@ -119,7 +126,7 @@ void main() {
   setUp(() {
     client = _Client();
     ears = _Ears();
-    voice = _Voice(ears);
+    voice = _Voice();
   });
   PracticeTalk talk([PracticeSession? s]) {
     final watch = Stopwatch()..start();
@@ -146,7 +153,7 @@ void main() {
     expect([voiceIsFemale({'name': 'en-us-x-tpd-network'}), voiceIsFemale({'name': 'en-gb-x-gba-local'}), voiceIsFemale({'name': 'something'})], [false, true, null]);
   });
 
-  testWidgets('starts, says whole sentences while they arrive, listens, waits for the end of the answer, and never hears itself', (tester) async {
+  testWidgets('starts, says whole sentences while they arrive, listens, and waits for the end of the answer', (tester) async {
     client.answers.add(['Good morning, I am Le', 'na. Tell me about', ' yourself.']);
     final t = talk()..begin();
     await tester.pump();
@@ -164,7 +171,6 @@ void main() {
     expect((client.asked.last.kind, client.asked.last.text), ('answer', 'I worked on roads and bridges'));
     expect([for (final l in t.lines) l.text], ['Good morning, I am Lena. Tell me about yourself.', 'I worked on roads and bridges', 'I see. What did you do next?']);
     expect(t.delays, hasLength(1));
-    expect(voice.heardItself, isFalse);
     t.dispose();
     expect(voice.released, isTrue);
   });
@@ -209,6 +215,98 @@ void main() {
     t.dispose();
   });
 
+  // The partner is saying this, and the microphone is on.
+  const line = 'Good morning and welcome to our company.';
+  Future<PracticeTalk> speaking(WidgetTester tester, [String words = line]) async {
+    voice.hold = Completer();
+    client.answers.add([words]);
+    final t = talk()..begin();
+    await tester.pump();
+    await tester.pump();
+    expect((t.state, t.hearsYou, ears.on), (TalkState.speaking, true, true));
+    return t;
+  }
+
+  testWidgets('talking over the partner: it is quiet at once, and only the user\'s words are the answer', (tester) async {
+    final t = await speaking(tester);
+    ears.hear!('good morning and', false); // its own voice
+    ears.hear!('good morning and mm-hmm', false); // somebody listening
+    await tester.pump();
+    expect(t.state, TalkState.speaking);
+    voice.word!(13);
+    ears.hear!('good morning and sorry can I ask you something first', false);
+    voice.hold = null;
+    await tester.pump();
+    expect((t.state, t.heard), (TalkState.listening, 'sorry can I ask you something first'));
+    expect((t.lines.single.text, t.lines.single.cut), ('Good morning', true));
+    await tester.pump(const Duration(milliseconds: 1300));
+    await tester.pump();
+    expect((client.asked.last.text, client.asked.last.cut), ('sorry can I ask you something first', 'Good morning'));
+    t.dispose();
+  });
+
+  testWidgets('two strange words: a moment of silence, then the same sentence again when nobody goes on', (tester) async {
+    final t = await speaking(tester);
+    ears.hear!('good morning and welkom', false);
+    ears.hear!('good morning and welkom too', false); // the phone understood its own voice badly
+    final hold = voice.hold!;
+    await tester.pump();
+    expect(hold.isCompleted, isTrue); // quiet
+    voice.hold = Completer();
+    ears.hear!('good morning and welkom too our company', false);
+    await tester.pump(const Duration(milliseconds: 900));
+    await tester.pump();
+    expect(voice.said, [line, line]);
+    expect(t.state, TalkState.speaking);
+    t.dispose();
+  });
+
+  testWidgets('"wait" makes the partner quiet and is not an answer; a quick "yes" is one', (tester) async {
+    final t = await speaking(tester);
+    ears.hear!('good morning and welcome wait stop', false);
+    await tester.pump(const Duration(milliseconds: 900));
+    voice.hold = null;
+    await tester.pump();
+    expect((t.state, t.heard, client.asked.length), (TalkState.listening, '', 1));
+    await tester.pump(const Duration(seconds: 3));
+    expect(client.asked.length, 1);
+    voice.hold = Completer();
+    client.answers.add(['Shall we begin?']);
+    t.type('I am ready');
+    await tester.pump();
+    await tester.pump();
+    expect(t.state, TalkState.speaking);
+    ears.hear!('shall we begin yes', false);
+    expect(t.state, TalkState.speaking); // "yes" alone doesn't cut anybody off
+    voice.hold!.complete();
+    voice.hold = null;
+    await tester.pump();
+    await tester.pump();
+    expect((t.state, t.heard), (TalkState.listening, 'yes'));
+    await tester.pump(const Duration(milliseconds: 1300));
+    expect(client.asked.last.text, 'yes');
+    t.dispose();
+  });
+
+  testWidgets('going on after the answer was sent: "I was not finished", without a tap', (tester) async {
+    final t = talk()..begin();
+    await tester.pump();
+    await tester.pump();
+    client.hold = Completer();
+    ears.hear!('I led the team.', false);
+    await tester.pump(const Duration(milliseconds: 1000)); // a finished sentence is answered sooner
+    expect((t.state, client.asked.last.text), (TalkState.thinking, 'I led the team.'));
+    await tester.pump();
+    ears.hear!('and we finished two months early', false);
+    expect((t.state, t.heard), (TalkState.listening, 'and we finished two months early'));
+    client.hold!.complete();
+    client.hold = null;
+    await tester.pump(const Duration(milliseconds: 1300));
+    await tester.pump();
+    expect(client.asked.last.text, 'and we finished two months early');
+    t.dispose();
+  });
+
   testWidgets('silence: the partner helps once, then the conversation pauses; going on says the question again', (tester) async {
     final t = talk()..begin();
     await tester.pump();
@@ -238,11 +336,12 @@ void main() {
     await tester.pump();
     await tester.pump();
     t.toggleMic();
+    await tester.pump();
     expect((t.state, ears.on, t.mic), (TalkState.quiet, false, false));
     t.type('An answer');
     await tester.pump();
     await tester.pump();
-    expect((t.state, ears.on), (TalkState.quiet, false)); // it stays off
+    expect((t.state, ears.on), (TalkState.quiet, false)); // it stays off, also while the partner spoke
     t.toggleMic();
     await tester.pump();
     expect((t.state, ears.on), (TalkState.listening, true));
@@ -271,7 +370,7 @@ void main() {
     addTearDown(tester.view.reset);
     await tester.pumpWidget(ProviderScope(
       overrides: [
-        practiceClientProvider.overrideWithValue(client), practiceEarsProvider.overrideWithValue(ears), practiceVoiceProvider.overrideWithValue(voice), practiceFromChatProvider.overrideWith((ref) => from),
+        practiceClientProvider.overrideWithValue(client), practiceEarsProvider.overrideWithValue(ears), practiceVoiceProvider.overrideWithValue(voice), speechChoiceProvider.overrideWith((_) => _Speech(const SpeechChoice())), practiceFromChatProvider.overrideWith((ref) => from),
       ],
       child: MaterialApp(theme: AppTheme.dark(), home: screen),
     ));
@@ -350,6 +449,38 @@ void main() {
       expect(tester.takeException(), isNull, reason: '$size');
     }
     expect(find.byType(AvatarView), findsNothing); // the transcript is open on the small phone
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('the voice during the conversation: a pause, the accent for this partner, and on it goes', (tester) async {
+    await show(tester, PracticeMeetingScreen(session: _session()));
+    await tester.pump();
+    await tester.tap(find.byKey(const ValueKey('practice-voice')));
+    await tester.pumpAndSettle();
+    expect(find.byType(SpeechChoicePanel), findsOneWidget);
+    expect(find.byKey(const ValueKey('speech-who')), findsNothing); // who speaks is on the screen
+    expect(ears.on, isFalse);
+    await tester.tapAt(const Offset(10, 10));
+    await tester.pump(const Duration(milliseconds: 500));
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(ears.on, isTrue);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('the first time, the voice chosen for the whole app decides who is on the screen and the language', (tester) async {
+    await tester.pumpWidget(ProviderScope(
+      overrides: [practiceClientProvider.overrideWithValue(client), practiceEarsProvider.overrideWithValue(ears), practiceVoiceProvider.overrideWithValue(voice), speechChoiceProvider.overrideWith((_) => _Speech(const SpeechChoice(woman: false, accent: 'NG', pidgin: true)))],
+      child: MaterialApp(theme: AppTheme.dark(), home: const PracticeScreen()),
+    ));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.tap(find.text('Job interview'));
+    await tester.pump();
+    await tester.tap(find.byKey(const ValueKey('practice-start')));
+    await tester.pump(const Duration(milliseconds: 300));
+    final setup = client.calls.firstWhere((c) => c.$1 == 'start').$2['setup'] as Map;
+    expect((setup['language'], partnerOf(setup['partner'] as String).female), ('pcm', false));
+    await tester.pump(const Duration(milliseconds: 300));
     await tester.pumpWidget(const SizedBox());
   });
 

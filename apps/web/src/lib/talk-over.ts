@@ -46,6 +46,8 @@ export function onlyStop(heard: string): boolean {
   return words.some((w) => STOPS.has(w)) && words.every((w) => STOPS.has(w) || SMALL.has(w) || NODS.has(w));
 }
 
+/** How many words there are, as wordsFrom counts them. */
+export const countWords = (heard: string): number => split(heard).length;
 /** Everything from word `from` on. */
 export const wordsFrom = (heard: string, from: number): string => split(heard).slice(from).join(PACKED.test(heard) ? '' : ' ');
 
