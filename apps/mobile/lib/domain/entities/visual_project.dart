@@ -1,3 +1,4 @@
+import 'dart:math';
 import 'dart:ui';
 
 // ARO Vision's projects (supabase/functions/aro-visual, docs/VISUAL_INTELLIGENCE.md), as the app sees them.
@@ -82,6 +83,21 @@ class VisualRecord {
   ];
 }
 
+/// The part of a photo to show for a close-up of [box] (thousandths): with some room around it, in the shape of the window it is
+/// shown in, and inside the photo where it fits. In parts (0 to 1) of the photo.
+Rect closeUp(Rect box, double photoAspect, double windowAspect) {
+  // In units of the photo's height, where both directions have the same scale.
+  final l = box.left / 1000 * photoAspect, r = box.right / 1000 * photoAspect, t = box.top / 1000, b = box.bottom / 1000;
+  var w = max((r - l) * 1.6, 0.22), h = max((b - t) * 1.6, 0.22);
+  if (w / h < windowAspect) {
+    w = h * windowAspect;
+  } else {
+    h = w / windowAspect;
+  }
+  double place(double middle, double size, double whole) => size >= whole ? (whole - size) / 2 : (middle - size / 2).clamp(0.0, whole - size);
+  return Rect.fromLTWH(place((l + r) / 2, w, photoAspect) / photoAspect, place((t + b) / 2, h, 1), w / photoAspect, h);
+}
+
 /// A mark on a photo, placed in thousandths of it so it stays right at any size.
 class VisualMark {
   final String id, imageId, kind, label, confidence, explanation, source, status;
@@ -118,10 +134,13 @@ class VisualTurn {
   final bool user;
   final String text;
   final List<String> imageIds, notes;
-  const VisualTurn({required this.user, required this.text, this.imageIds = const [], this.notes = const []});
+
+  /// The marks this answer names, and where in the spoken text (thousandths).
+  final List<({String mark, int at})> parts;
+  const VisualTurn({required this.user, required this.text, this.imageIds = const [], this.notes = const [], this.parts = const []});
 
   factory VisualTurn.fromMap(Map<String, dynamic> m) =>
-      VisualTurn(user: m['role'] == 'user', text: _s(m['text']), imageIds: _strings(m['image_ids']), notes: _strings(_map(m['data'])['notes']));
+      VisualTurn(user: m['role'] == 'user', text: _s(m['text']), imageIds: _strings(m['image_ids']), notes: _strings(_map(m['data'])['notes']), parts: [for (final p in _maps(m['parts'])) (mark: _s(p['mark']), at: _i(p['at']))]);
 }
 
 /// A project as the list shows it.

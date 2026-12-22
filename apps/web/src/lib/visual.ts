@@ -25,12 +25,29 @@ export interface VisualPhoto {
   id: string; n: number; asset_id: string; width: number; height: number; taken: string; caption: string; created_at: string; url?: string;
   report: { kind: string; summary: string; text: string[]; unsure: string[] } | null;
 }
-export interface VisualTurn { role: 'user' | 'aro'; text: string; image_ids: string[]; data: { notes?: string[]; from?: string }; created_at: string }
+export interface VisualTurn {
+  role: 'user' | 'aro'; text: string; image_ids: string[]; data: { notes?: string[]; from?: string }; created_at: string;
+  /** The marks this answer names, and where in the spoken text (thousandths). */
+  parts?: { mark: string; at: number }[];
+}
 export interface VisualCard {
   id: string; project_id: string; name: string; category: string; equipment: string; problem: string; hazard: string; status: 'active' | 'solved' | 'archived';
   state: { task?: string; last_done?: string; next?: string; next_ref?: string; waiting_for?: string; cause?: string }; summary: string; created_at: string; last_activity: string; photos: number; measurements: number;
 }
 export interface Visual extends VisualCard { images: VisualPhoto[]; annotations: VisualMark[]; records: VisualRecord[]; turns: VisualTurn[]; resume: string; cautions: string[] }
+
+/**
+ * The part of a photo to show for a close-up of `box`: with some room around it, in the shape of the window it is shown in, and
+ * inside the photo where it fits. Left, top, width and height as parts (0 to 1) of the photo.
+ */
+export function closeUp(box: Box, photoAspect: number, windowAspect: number): { x: number; y: number; w: number; h: number } {
+  // In units of the photo's height, where both directions have the same scale.
+  const [l, t, r, b] = [box[0] / 1000 * photoAspect, box[1] / 1000, box[2] / 1000 * photoAspect, box[3] / 1000];
+  let w = Math.max((r - l) * 1.6, 0.22), h = Math.max((b - t) * 1.6, 0.22);
+  if (w / h < windowAspect) w = h * windowAspect; else h = w / windowAspect;
+  const place = (middle: number, size: number, whole: number) => (size >= whole ? (whole - size) / 2 : Math.min(Math.max(middle - size / 2, 0), whole - size));
+  return { x: place((l + r) / 2, w, photoAspect) / photoAspect, y: place((t + b) / 2, h, 1), w: w / photoAspect, h };
+}
 
 export type VisualEvent =
   | { type: 'status'; text: string }

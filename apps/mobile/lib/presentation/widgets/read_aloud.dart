@@ -13,7 +13,13 @@ class ReadAloudButton extends ConsumerStatefulWidget {
   /// An icon only (chat answers) or an icon with a label (documents).
   final bool compact;
 
-  const ReadAloudButton({super.key, required this.text, this.compact = true});
+  /// A button that says Play and Stop (ARO Vision's answers).
+  final bool play;
+
+  /// How far the voice is, in thousandths of the text, while it speaks; null when it stops.
+  final ValueChanged<int?>? onProgress;
+
+  const ReadAloudButton({super.key, required this.text, this.compact = true, this.play = false, this.onProgress});
 
   @override
   ConsumerState<ReadAloudButton> createState() => _ReadAloudButtonState();
@@ -25,6 +31,7 @@ _ReadAloudButtonState? _speaking;
 class _ReadAloudButtonState extends ConsumerState<ReadAloudButton> {
   VideoPlayerController? _player; // plays the .m4a clip (audio only)
   bool _loading = false;
+  bool _cut = false; // a long text is cut: how far the voice is then says nothing about the whole text
 
   bool get _playing => _player?.value.isPlaying ?? false;
 
@@ -43,6 +50,8 @@ class _ReadAloudButtonState extends ConsumerState<ReadAloudButton> {
       _stop();
     } else {
       setState(() {});
+      final whole = p.value.duration.inMilliseconds;
+      if (p.value.isPlaying && whole > 0) widget.onProgress?.call(_cut ? 0 : (p.value.position.inMilliseconds / whole * 1000).round());
     }
   }
 
@@ -50,12 +59,16 @@ class _ReadAloudButtonState extends ConsumerState<ReadAloudButton> {
     final p = _player;
     _player = null;
     if (_speaking == this) _speaking = null;
+    p?.removeListener(_onTick);
+    // The screen follows at once; closing the player can take a moment.
+    if (mounted) {
+      setState(() {});
+      widget.onProgress?.call(null);
+    }
     if (p != null) {
-      p.removeListener(_onTick);
       await p.pause();
       await p.dispose();
     }
-    if (mounted) setState(() {});
   }
 
   Future<void> _start() async {
@@ -74,6 +87,7 @@ class _ReadAloudButtonState extends ConsumerState<ReadAloudButton> {
         await player.dispose();
         return;
       }
+      _cut = clip.truncated;
       player.addListener(_onTick);
       setState(() => _player = player);
       await player.play();
@@ -98,6 +112,13 @@ class _ReadAloudButtonState extends ConsumerState<ReadAloudButton> {
         : Icon(_playing ? Icons.stop_rounded : Icons.volume_up_outlined, size: 16, color: _playing ? AppColors.accentText : AppColors.textMuted);
     final label = _loading ? 'Preparing voice…' : (_playing ? 'Stop reading' : 'Read aloud');
     final onTap = _loading ? null : (_playing ? _stop : _start);
+    if (widget.play) {
+      return OutlinedButton.icon(
+        onPressed: onTap,
+        icon: _loading ? icon : Icon(_playing ? Icons.stop_rounded : Icons.play_arrow_rounded, size: 20),
+        label: Text(_loading ? label : (_playing ? 'Stop' : 'Play')),
+      );
+    }
     if (widget.compact) {
       return Tooltip(
         message: label,

@@ -74,6 +74,8 @@ Read aloud is handled by `supabase/functions/aro-voice`.
 
 - **`speak { text }`**
   - The text is cleaned for speech (`speechText`): code blocks, links, tables and Markdown symbols are skipped.
+  - With an English voice, units and signs are said as words (`unitsAloud`): "1.2 V" is "1.2 volts", "±5%" is "plus or minus 5
+    percent".
   - The text is cut at 6,000 characters, at a sentence end where possible.
   - The voice is chosen by language (or the user's pick).
   - If the clip is not ready within 25 s, the answer is `{state: 'running', job, key}`. The client then calls `status`
@@ -86,6 +88,7 @@ Read aloud is handled by `supabase/functions/aro-voice`.
   - App: `lib/core/network/voice_client.dart` and `lib/presentation/widgets/read_aloud.dart`. It plays the m4a through
     `video_player`, which the app already uses.
   - Web: `src/components/ReadAloud.tsx`, using an HTML `<audio>` element.
+  - ARO Vision's **Play** button uses the same voice and moves the photo along with it (`docs/VISUAL_INTELLIGENCE.md`).
   - Only one answer plays at a time.
   - The button is hidden while ARO Voice is off.
 

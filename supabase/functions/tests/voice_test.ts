@@ -9,6 +9,7 @@ import {
   pickVoice,
   speechLanguage,
   speechText,
+  unitsAloud,
   VOICES,
   voiceHints,
   voicePlan,
@@ -69,6 +70,13 @@ Deno.test('voice: chat answers become speakable text (no markdown, code or raw l
   assertEquals(t, 'Solar power. It is cheap and clean. Panels. Batteries. (Code block skipped.) See the guide or a link. ' +
     'Item, Price. Panel, 100. Quote here.');
   assertEquals(speechText('<think>hidden</think>Hi 👋 there'), 'Hi there.');
+});
+
+Deno.test('voice: English says units and signs in words', () => {
+  assertEquals(unitsAloud('The rail reads 1.2 V, not 5 V ±5%. You should read 1 kΩ to 1 MΩ, at -5 °C and 20mA.'),
+    'The rail reads 1.2 volts, not 5 volts plus or minus 5 percent. You should read 1 kilo-ohms to 1 mega-ohms, at minus 5 degrees Celsius and 20 milliamps.');
+  // Not units: names, codes and ranges.
+  assertEquals(unitsAloud('5 Volts, 3 Apples, V2 rocket, pages 3-5, USB 3 bars'), '5 Volts, 3 Apples, V2 rocket, pages 3-5, USB 3 bars');
 });
 
 Deno.test('voice: scripts fit the video length at a sentence boundary; invented figures are removed', () => {

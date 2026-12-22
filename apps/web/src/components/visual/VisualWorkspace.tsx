@@ -4,11 +4,13 @@ import { ArrowLeft, Camera, Columns2, ImagePlus, MoreVertical, Send, ShieldAlert
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Markdown } from '@/components/Markdown';
 import { MicButton } from '@/components/MicButton';
+import { ReadAloud } from '@/components/ReadAloud';
 import { useTermsGate } from '@/components/TermsDialog';
 import { type ImageAttachment, IMAGE_ACCEPT, MAX_IMAGES, readAttachment } from '@/lib/attachments';
 import { TermsRequiredError } from '@/lib/api';
 import { askVisual, type Box, expects, PHOTO_CARE, type Visual, visual as call, type VisualAsk, type VisualTurn } from '@/lib/visual';
 import { AnnotatedPhoto } from './AnnotatedPhoto';
+import { AnswerParts } from './AnswerParts';
 import { LiveCamera } from './LiveCamera';
 import { VisualMemory } from './VisualMemory';
 
@@ -152,10 +154,12 @@ export function VisualWorkspace({ id, start, prefill, onId, onLeave }: { id: str
             <button key={x} onClick={() => { setPhoto(x); setMark(null); setTab('photos'); }} aria-label={`Open photo ${im.n}`}><img src={im.url} alt={`Photo ${im.n}`} className="h-24 rounded-xl object-cover" /></button>
           ) : null; })}</div>}
           {t.text && <p className="whitespace-pre-wrap break-words">{t.text}</p>}
+          {t.text.length > 20 && <div className="-mb-1 mt-1 flex justify-end"><ReadAloud text={t.text} /></div>}
         </>
       ) : (
         <>
           <Markdown text={t.text} />
+          <AnswerParts turn={t} v={v!} onOpen={(m) => { setPhoto(m.image_id); setMark(m.id); setTab('photos'); }} />
           {t.data.notes?.length ? <ul className="mt-2 space-y-1 border-l-2 border-warning pl-3 text-sm text-text-secondary">{t.data.notes.map((n) => <li key={n}>{n}</li>)}</ul> : null}
         </>
       )}

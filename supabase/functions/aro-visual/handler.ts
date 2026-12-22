@@ -40,6 +40,7 @@ import { base64Of, bytesOf, inspectPicture } from '../_shared/vision/image_info.
 import { type Box, canDecode, cropPicture, decodePicture, widen } from '../_shared/vision/pixels.ts';
 import { unitOf } from '../_shared/visual/measure.ts';
 import { photoQuality, partsOf, reportInPicture, validBox } from '../_shared/visual/marks.ts';
+import { spokenParts } from '../_shared/visual/play.ts';
 import { asksToContinue, resumeText, stateOf, summaryOf, type VisualImage, type VisualProject, type VisualProjectFull } from '../_shared/visual/records.ts';
 import { cautions, usedOnPatients } from '../_shared/visual/safety.ts';
 import { pickSkills, VISUAL_SKILLS } from '../_shared/visual/skills.ts';
@@ -109,8 +110,10 @@ async function photoLinks(db: Db, storage: StorageApi | null, user: string, imag
 /** What the apps get: no hashes, and the reports only in short. */
 async function forApp(db: Db, storage: StorageApi | null, user: string, v: VisualProjectFull) {
   const urls = await photoLinks(db, storage, user, v.images.slice(-24));
+  const parts = spokenParts(v.turns, v.annotations);
   return {
     ...v,
+    turns: v.turns.map((t, i) => (parts[i].length ? { ...t, parts: parts[i] } : t)),
     images: v.images.map(({ hash: _h, report, ...i }) => ({
       ...i, ...(urls[i.id] ? { url: urls[i.id] } : {}),
       report: report ? { kind: report.kind, summary: report.summary, text: report.text.map((t) => t.text).slice(0, 60), unsure: report.unsure.slice(0, 10) } : null,

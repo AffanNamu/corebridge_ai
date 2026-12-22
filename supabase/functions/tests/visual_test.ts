@@ -1,3 +1,4 @@
+import { spokenParts } from '../_shared/visual/play.ts';
 // ARO Vision's projects (docs/VISUAL_INTELLIGENCE.md): readings, safety, places in photos, what may be remembered, and
 // whole pieces of work through the real handler and a real database. The model servers are imitated.
 // deno-lint-ignore-file no-explicit-any
@@ -600,6 +601,19 @@ const card = (id: string, name: string, over: Partial<VisualProject> = {}): Visu
   id, project_id: id, name, category: 'electronics', equipment: '', problem: '', hazard: 'low', status: 'active', state: {}, summary: `Problem: ${name}`,
   created_at: '2026-12-01T00:00:00Z', last_activity: '2026-12-20T00:00:00Z', photos: 1, measurements: 1, cover: null, ...over,
 });
+Deno.test('play mode: every answer knows its parts, in the order they are spoken', () => {
+  const mark = (id: string, image_id: string, label: string, status = 'unverified') => ({ id, image_id, label, status });
+  const marks = [mark('a', 'p1', 'Voltage regulator U1'), mark('b', 'p1', 'Burnt capacitor C3'), mark('c', 'p1', 'Test point TP1'), mark('d', 'p1', 'Resistor R4'),
+    mark('e', 'p1', 'Resistor R5'), mark('x', 'p1', 'Connector J1', 'rejected'), mark('m', 'p2', 'Meter display')];
+  const user = (...image_ids: string[]) => ({ role: 'user', text: '', image_ids });
+  const aro = (text: string) => ({ role: 'aro', text, image_ids: [] });
+  const turns = [user('p1'), aro('This is a small board. The **capacitor** (C3) next to the regulator looks burnt. J1 is fine.'), user(), aro('Black probe on GND, red probe on TP1.'),
+    user('p2'), aro('The meter shows 1.2 V.'), user(), aro('C3 na iya lalacewa.'), user(), aro('Check the resistor.'), aro('')];
+  const out = spokenParts(turns, marks);
+  assertEquals(out.map((p) => p.map((x) => x.mark).join()), ['', 'b,a', '', 'c', '', 'm', '', 'b', '', '', '']);
+  assert(out[1][0].at > 200 && out[1][0].at < out[1][1].at && out[1][1].at < 1000);
+});
+
 Deno.test('the chat finds the project a message is about, and none when it isn\'t clear', () => {
   const now = Date.parse('2026-12-22T00:00:00Z');
   const all = [card('a', 'Sensor board', { equipment: 'ESP32' }), card('b', 'Water pump', { last_activity: '2026-12-21T00:00:00Z' }), card('c', 'Old radio', { last_activity: '2026-01-01T00:00:00Z' })];

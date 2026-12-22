@@ -167,6 +167,20 @@ export function speechText(markdown: string): string {
   return t.replace(/\s+/g, ' ').replace(/\.\s*\./g, '.').trim();
 }
 
+const UNITS_ALOUD: Record<string, string> = {
+  V: 'volts', kV: 'kilovolts', mV: 'millivolts', A: 'amps', mA: 'milliamps', 'µA': 'microamps', 'Ω': 'ohms', 'kΩ': 'kilo-ohms', 'MΩ': 'mega-ohms', W: 'watts', kW: 'kilowatts',
+  mW: 'milliwatts', Hz: 'hertz', kHz: 'kilohertz', MHz: 'megahertz', GHz: 'gigahertz', 'µF': 'microfarads', nF: 'nanofarads', pF: 'picofarads', '°C': 'degrees Celsius', '°F': 'degrees Fahrenheit',
+  mm: 'millimetres', cm: 'centimetres', kg: 'kilograms', Nm: 'newton metres', psi: 'P S I', bar: 'bar',
+};
+const UNIT_AFTER_NUMBER = new RegExp(`(\\d)\\s?(${Object.keys(UNITS_ALOUD).sort((a, b) => b.length - a.length).join('|')})(?![\\p{L}\\p{N}])`, 'gu');
+
+/** English: "1.2 V" as "1.2 volts" and "±5%" as "plus or minus 5 percent". Kokoro spells the signs or skips them. */
+export function unitsAloud(text: string): string {
+  return text.replace(/\u2126/g, 'Ω').replace(/\u03bc/g, 'µ')
+    .replace(UNIT_AFTER_NUMBER, (_, n: string, u: string) => `${n} ${UNITS_ALOUD[u]}`)
+    .replace(/\s?±\s?/g, ' plus or minus ').replace(/(\d)\s?%/g, '$1 percent').replace(/(^|[\s(])[-−](?=\d)/g, '$1minus ');
+}
+
 /** How many words (characters for Chinese) a voice-over can have to fit `seconds` of video at a natural pace. */
 export function wordBudget(seconds: number, lang: VoiceLang): number {
   const usable = Math.max(1, seconds - 0.9); // it starts 0.3 s in and stops before the end

@@ -21,7 +21,7 @@ compares your readings with the specification, and goes on another day where the
 ## 2. Map of the parts
 
 ```
-App  screens/vision_screen.dart, widgets/visual/{live_camera,annotated_photo,visual_memory}.dart, network/visual_client.dart
+App  screens/vision_screen.dart, widgets/visual/{live_camera,annotated_photo,visual_memory,answer_parts}.dart, network/visual_client.dart
 Web  app/vision/page.tsx, components/visual/*, lib/visual.ts
           │  one request per message, answered in pieces (server-sent events)
           ▼
@@ -31,6 +31,7 @@ aro-visual/handler.ts ── looks ──► _shared/vision/ (gateway) ──►
           │   skills.ts   which of the 15 skills this message needs
           │   safety.ts   dangers, cautions, steps that are never given
           │   turn.ts     the prompt, reading the reply, checking every claim in it
+          │   play.ts     where in an answer each part is named (Play mode)
           │   measure.ts  numbers, units, tolerances, in range or not
           │   records.ts  memory: state, summary, "let's continue"
           │   report.ts   PDF, Word, text
@@ -56,6 +57,12 @@ and the numbered parts of the newest photo. It answers in short lines. Code, not
 
 **Positions.** Marks are stored in thousandths of the upright photo, so they stay right when the picture is resized, zoomed or
 turned. For a closer look only that part is sent, and the marks are moved back to the whole photo.
+
+**Close-ups and Play mode.** Under each of ARO's answers the photo is cut into close-ups of the parts that answer names. **Play**
+reads the answer aloud (ARO Voice); while it speaks, the photo moves to each part as it is named and frames it. Tap a close-up
+to open the part on the whole photo. `play.ts` finds the parts from the finished text (at most 6), so it uses no model
+and costs nothing; the picture is cut on the device. The moment of each part is worked out from its place in the text, so it can be a second or so early or late.
+Your own longer messages can be read aloud too.
 
 **Safety.** Mains, high voltage, microwave and picture-tube equipment, gas, big batteries, hot, moving and chemical dangers are
 recognised in the message, the photo's report and the equipment. The project then keeps a caution, steps that need live
@@ -96,7 +103,9 @@ model, a real phone and real users are a different test.
 | Reading an instrument's display | Implemented, not fully verified with real photos |
 | Using a datasheet or service manual | Partially implemented: the user gives the value and ARO keeps it as their word. ARO doesn't search the manual itself: planned |
 | 15 skills | Implemented as preview skills in the registry |
-| Voice | The normal dictation button. Talking while the camera is on: planned |
+| Close-ups of the parts in an answer | Implemented, tested here |
+| Play mode: the answer read aloud, the photo following | Implemented, tested here with a stand-in voice; not yet with the live voice or on a real phone. Only in ARO Voice's languages: not Hausa, Yoruba, Igbo, Swahili or Arabic yet |
+| Voice input | The normal dictation button. Talking while the camera is on: planned |
 | Measuring voltage, current, temperature or size from a photo | Not supported, on purpose |
 | Diagnosis of people | Not supported, on purpose |
 
@@ -111,7 +120,7 @@ model, a real phone and real users are a different test.
 
 1. Apply `supabase/migrations/20270119000000_aro_visual_projects.sql` (only adds tables and functions).
 2. Deploy `aro-visual` and `ai-router`, and the other functions that bundle the changed gateway or registry: `aro-agent`,
-   `aro-studio`, `aro-jobs`, `aro-github`.
+   `aro-studio`, `aro-jobs`, `aro-github`. For Play mode, also `aro-voice` (it says "1.2 volts" for "1.2 V").
 3. Nothing to set: no new secret, no new GPU.
 4. Check: a signed-out call to `aro-visual` answers 401; then one photo and one "let's continue" with a test account.
 

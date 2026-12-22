@@ -26,6 +26,7 @@ import {
   LANGUAGE_NAMES,
   pickVoice,
   speechText,
+  unitsAloud,
   SUPPORTED_LANGUAGES_TEXT,
   voiceEnabled,
   voiceLang,
@@ -114,12 +115,13 @@ export async function handleRequest(req: Request, deps: VoiceDeps): Promise<Resp
         const raw = typeof body.text === 'string' ? body.text : '';
         const plain = body.markdown === false ? raw.replace(/\s+/g, ' ').trim() : speechText(raw);
         if (!plain) return errorResponse('There is nothing to read aloud.', 400);
-        const { text, truncated } = cutText(plain);
+        const { text: written, truncated } = cutText(plain);
         if (body.voice !== undefined && !isVoice(body.voice)) return errorResponse('Unknown voice.', 400);
-        const voice = pickVoice(text, { voice: body.voice, gender: body.gender });
+        const voice = pickVoice(written, { voice: body.voice, gender: body.gender });
         if (!voice) {
           return errorResponse(`ARO Voice can't read this language yet. It speaks ${SUPPORTED_LANGUAGES_TEXT}.`, 422);
         }
+        const text = voiceLang(voice).startsWith('en') ? unitsAloud(written) : written;
         const speed = Math.min(1.3, Math.max(0.7, Number(body.speed) || 1));
         const key = await sha256Hex(`${voice}|${speed.toFixed(2)}|${text}`);
         const extra = truncated ? { truncated: true } : {};

@@ -20,6 +20,9 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:plugin_platform_interface/plugin_platform_interface.dart';
+import 'package:video_player_platform_interface/video_player_platform_interface.dart';
+import 'package:corebridge_mobile/core/network/voice_client.dart';
+import 'package:corebridge_mobile/presentation/widgets/visual/answer_parts.dart';
 
 Map<String, dynamic> _fixture() => jsonDecode(File('test/fixtures/visual_project.json').readAsStringSync()) as Map<String, dynamic>;
 
@@ -103,6 +106,47 @@ class _Camera extends CameraPlatform with MockPlatformInterfaceMixin {
   Future<void> dispose(int id) async => log.add('off');
 }
 
+class _Voice extends VoiceClient {
+  _Voice() : super('https://test');
+  final said = <String>[];
+  @override
+  Future<Map<String, dynamic>> call(String action, [Map<String, dynamic> body = const {}]) async {
+    if (action == 'voices') return {'enabled': true};
+    said.add(body['text'] as String);
+    return {'state': 'ready', 'url': 'https://test/say.m4a'};
+  }
+}
+
+/// Plays nothing; the test says how far it is.
+class _Player extends VideoPlayerPlatform {
+  Duration at = Duration.zero;
+  final events = StreamController<VideoEvent>(); // keeps the first event until someone listens
+  @override
+  Future<void> init() async {}
+  @override
+  Future<int?> createWithOptions(VideoCreationOptions options) async {
+    events.add(VideoEvent(eventType: VideoEventType.initialized, duration: const Duration(seconds: 10), size: Size.zero));
+    return 1;
+  }
+
+  @override
+  Stream<VideoEvent> videoEventsFor(int playerId) => events.stream;
+  @override
+  Future<Duration> getPosition(int playerId) async => at;
+  @override
+  Future<void> play(int playerId) async {}
+  @override
+  Future<void> pause(int playerId) async {}
+  @override
+  Future<void> dispose(int playerId) async {}
+  @override
+  Future<void> setLooping(int playerId, bool looping) async {}
+  @override
+  Future<void> setVolume(int playerId, double volume) async {}
+  @override
+  Future<void> setPlaybackSpeed(int playerId, double speed) async {}
+}
+
 Widget _app(_Client client, Widget child) => ProviderScope(overrides: [visualClientProvider.overrideWithValue(client)], child: MaterialApp(theme: AppTheme.dark(), home: child));
 
 void _phone(WidgetTester t, [Size size = const Size(390, 844)]) {
@@ -165,6 +209,59 @@ void main() {
     expect(StudioHint.fromMap({'studio': 'vision', 'label': 'Continue: Board', 'visual': id})!.visual, id);
     expect(StudioHint.fromMap({'studio': 'vision', 'label': 'x', 'visual': '../admin'})!.visual, isNull);
     expect(StudioHint.fromMap({'studio': 'image', 'label': 'x', 'visual': id})!.visual, isNull);
+  });
+
+  test('a close-up has the shape of its window and stays inside the photo', () {
+    for (final box in const [Rect.fromLTRB(0, 0, 40, 40), Rect.fromLTRB(400, 300, 500, 380), Rect.fromLTRB(960, 940, 1000, 1000)]) {
+      final c = closeUp(box, 1.5, 1.6);
+      expect(c.width * 1.5 / c.height, closeTo(1.6, 0.001));
+      expect(c.left >= 0 && c.top >= 0 && c.right <= 1.0001 && c.bottom <= 1.0001, isTrue);
+      expect(c.left * 1000 <= box.left && c.right * 1000 >= box.right - 0.1 && c.top * 1000 <= box.top && c.bottom * 1000 >= box.bottom - 0.1, isTrue);
+    }
+    // A tall photo in a wide window: all of it, in the middle.
+    final whole = closeUp(const Rect.fromLTRB(0, 0, 1000, 1000), 0.5, 1.6);
+    expect(whole.center.dx, closeTo(0.5, 0.001));
+    expect(whole.width, greaterThan(1));
+  });
+
+  testWidgets('play: the photo moves to each part while ARO speaks; a close-up opens its mark', (t) async {
+    _phone(t);
+    final player = _Player(), voice = _Voice();
+    VideoPlayerPlatform.instance = player;
+    final data = _fixture();
+    (data['images'] as List).first['url'] = 'https://test/board.jpg';
+    final marks = data['annotations'] as List, turns = data['turns'] as List;
+    turns[1]['parts'] = [{'mark': marks[0]['id'], 'at': 200}, {'mark': marks[1]['id'], 'at': 600}, {'mark': 'gone', 'at': 700}];
+    final turn = VisualTurn.fromMap(Map<String, dynamic>.from(turns[1] as Map));
+    VisualMark? opened;
+    await t.pumpWidget(ProviderScope(
+      overrides: [voiceClientProvider.overrideWithValue(voice)],
+      child: MaterialApp(theme: AppTheme.dark(), home: Scaffold(body: SingleChildScrollView(child: AnswerParts(turn: turn, project: VisualProject.fromMap(data), onOpen: (m) => opened = m)))),
+    ));
+    await t.pumpAndSettle();
+    expect(find.byType(CloseUp), findsNWidgets(2));
+    expect(find.byKey(const ValueKey('play-stage')), findsNothing);
+    await t.tap(find.byKey(const ValueKey('part-2')));
+    expect(opened?.label, 'Voltage regulator U1');
+
+    await t.tap(find.text('Play'));
+    await t.pump();
+    await t.pump(const Duration(milliseconds: 50));
+    expect(voice.said.single, startsWith('This is a small sensor board'));
+    Future<String> caption(int ms) async {
+      player.at = Duration(milliseconds: ms);
+      await t.pump(const Duration(milliseconds: 600));
+      await t.pump(const Duration(milliseconds: 600));
+      return t.widget<Text>(find.byKey(const ValueKey('play-caption'))).data!;
+    }
+
+    expect(await caption(500), 'The whole photo');
+    expect(await caption(2500), '1. Burnt capacitor C3');
+    expect(await caption(7000), '2. Voltage regulator U1');
+    await t.tap(find.text('Stop'));
+    await t.pumpAndSettle();
+    expect(find.byKey(const ValueKey('play-stage')), findsNothing);
+    expect(find.text('Play'), findsOneWidget);
   });
 
   testWidgets('a project opens from the list where the work stopped; a reading goes in with its unit', (t) async {

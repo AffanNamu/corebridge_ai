@@ -31,10 +31,12 @@ export async function speak(text: string): Promise<Clip> {
 /** The clip playing now: starting another stops it. */
 let current: { audio: HTMLAudioElement; stop: () => void } | null = null;
 
-export function ReadAloud({ text, label = false }: { text: string; label?: boolean }) {
+/** Reads one text aloud. `at` is how far it is, in thousandths, while it plays. */
+export function useReadAloud(text: string) {
   const [enabled, setEnabled] = useState(false);
   const [state, setState] = useState<'idle' | 'loading' | 'playing'>('idle');
   const [note, setNote] = useState<string | null>(null);
+  const [at, setAt] = useState(0);
   const audio = useRef<HTMLAudioElement | null>(null);
 
   useEffect(() => {
@@ -55,6 +57,7 @@ export function ReadAloud({ text, label = false }: { text: string; label?: boole
   async function start() {
     current?.stop();
     setNote(null);
+    setAt(0);
     setState('loading');
     const me = { audio: new Audio(), stop };
     current = me;
@@ -63,6 +66,8 @@ export function ReadAloud({ text, label = false }: { text: string; label?: boole
       if (current !== me) return;
       me.audio.src = clip.url!;
       me.audio.onended = stop;
+      // A long text is cut: how far it is then says nothing about the whole text.
+      me.audio.ontimeupdate = () => { if (me.audio.duration > 0 && !clip.truncated) setAt(Math.round(me.audio.currentTime / me.audio.duration * 1000)); };
       audio.current = me.audio;
       await me.audio.play();
       setState('playing');
@@ -74,7 +79,12 @@ export function ReadAloud({ text, label = false }: { text: string; label?: boole
     }
   }
 
-  if (!enabled || !text.trim()) return null;
+  return { enabled: enabled && !!text.trim(), state, note, at, start: () => void start(), stop };
+}
+
+export function ReadAloud({ text, label = false }: { text: string; label?: boolean }) {
+  const { enabled, state, note, start, stop } = useReadAloud(text);
+  if (!enabled) return null;
   const title = state === 'loading' ? 'Preparing voice…' : state === 'playing' ? 'Stop reading' : 'Read aloud';
   const Icon = state === 'loading' ? Loader2 : state === 'playing' ? Square : Volume2;
   return (

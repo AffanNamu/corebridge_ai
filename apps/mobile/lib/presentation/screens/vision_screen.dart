@@ -20,7 +20,9 @@ import '../../domain/entities/visual_project.dart';
 import '../widgets/aro_ui.dart';
 import '../widgets/shell_menu_button.dart';
 import '../widgets/terms_sheet.dart';
+import '../widgets/read_aloud.dart';
 import '../widgets/visual/annotated_photo.dart';
+import '../widgets/visual/answer_parts.dart';
 import '../widgets/visual/live_camera.dart';
 import '../widgets/visual/visual_memory.dart';
 import '../widgets/voice_input_button.dart';
@@ -468,7 +470,7 @@ class _VisualWorkspaceScreenState extends ConsumerState<VisualWorkspaceScreen> w
               ]),
             ),
           if (p == null && _id != null && _pending == null && _message.isEmpty) const Padding(padding: EdgeInsets.all(32), child: Center(child: CircularProgressIndicator())),
-          for (final t in p?.turns ?? const <VisualTurn>[]) t.user ? _mine(t.text, [for (final id in t.imageIds) if (p!.photos.where((i) => i.id == id).firstOrNull case final photo?) _thumb(photo)]) : _answer(t.text, t.notes),
+          for (final t in p?.turns ?? const <VisualTurn>[]) t.user ? _mine(t.text, [for (final id in t.imageIds) if (p!.photos.where((i) => i.id == id).firstOrNull case final photo?) _thumb(photo)]) : _answer(t.text, t.notes, turn: t),
           if (_pending != null) ...[
             _mine(_pending!.message, [for (final i in _pending!.pictures) ClipRRect(borderRadius: BorderRadius.circular(AppRadii.md), child: Image.memory(i.bytes, height: 96, fit: BoxFit.cover))]),
             _say.isEmpty ? Padding(padding: const EdgeInsets.symmetric(vertical: 8), child: Text(_status, style: TextStyle(color: AppColors.textMuted))) : _answer(_say, const []),
@@ -519,14 +521,16 @@ class _VisualWorkspaceScreenState extends ConsumerState<VisualWorkspaceScreen> w
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
             if (pictures.isNotEmpty) Padding(padding: EdgeInsets.only(bottom: text.isEmpty ? 0 : 8), child: Wrap(spacing: 8, runSpacing: 8, children: pictures)),
             if (text.isNotEmpty) Text(text, textDirection: directionOf(text), style: TextStyle(color: AppColors.textPrimary)),
+            if (text.length > 20 && _pending?.message != text) ReadAloudButton(text: text),
           ]),
         ),
       );
 
-  Widget _answer(String text, List<String> notes) => Padding(
+  Widget _answer(String text, List<String> notes, {VisualTurn? turn}) => Padding(
         padding: const EdgeInsets.symmetric(vertical: 8),
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Directionality(textDirection: directionOf(text), child: MarkdownBody(data: text, selectable: true, styleSheet: MarkdownStyleSheet.fromTheme(Theme.of(context)).copyWith(p: TextStyle(color: AppColors.textPrimary, fontSize: 15, height: 1.4)))),
+          if (turn != null) AnswerParts(turn: turn, project: _project!, onOpen: (m) { _openPhoto(m.imageId); setState(() => _mark = m.id); }),
           if (notes.isNotEmpty)
             Container(
               margin: const EdgeInsets.only(top: 8),
