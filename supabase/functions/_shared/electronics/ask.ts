@@ -1,0 +1,53 @@
+// Electronics and chips in a message (docs/ELECTRONICS_AND_CHIPS.md): is this message about them, and is it a design ARO
+// can make and test with real tools? Decided for each message by itself, so the next question about cooking is just a
+// question about cooking.
+
+export type DesignKind = 'logic' | 'circuit';
+
+/** Words of chip design, whatever is around them. */
+const CHIP = /\b(?:(?:system)?verilog|vhdl|hdl|rtl|fpgas?|asics?|test ?bench(?:es)?|netlists?|flip[- ]?flops?|finite state machine|logic gates?|(?:logic |physical )?synthesis (?:of|for) (?:the |a )?(?:chip|design|rtl|module)|gdsii?|tape-?out|yosys|verilator|icarus verilog|openroad|klayout|risc-?v (?:core|cpu|processor)|place[- ]and[- ]route|static timing|(?:semiconductor|chip|processor|vlsi) design|cmos (?:inverter|gate|process|circuit))\b/i;
+/** Words of circuits. */
+const CIRCUIT = /\b(?:(?:ng|lt|p|h)?spice|kicad|pcbs?|schematics?|bread ?boards?|op-?amps?|operational amplifiers?|mosfets?|bjts?|transistors?|resistors?|capacitors?|inductors?|zener|schottky|rectifiers?|voltage (?:regulators?|dividers?)|(?:buck|boost|flyback|sepic|dc-?dc|switching) (?:converters?|regulators?)|ldo|h-?bridge|555 timer|(?:low|high|band)[- ]?pass (?:filter)?|rc filter|(?:sine|square|relaxation|wien|astable|crystal|colpitts) ?\w* oscillators?|multivibrator|decoupling|(?:led|motor|gate|relay) drivers?|power suppl(?:y|ies)|snubber|bode plot|usb-?c (?:power|pd)|electronic circuits?|circuit (?:design|diagram|board|simulation)|the circuit|a circuit)\b/i;
+/** The same words in another sense. */
+const NOT_ELECTRONICS = /\b(?:racing|race|grand prix|f1|circuit training|workout|potato|poker|tortilla|chocolate) (?:circuit|chips?)\b|\bcircuit (?:training|workout|breaker lockdown|court|judge)\b|\b(?:spice|spices) (?:mix|rack|girls?)\b/i;
+
+/** Is the message about electronics or chips? */
+export function aboutElectronics(text: string): DesignKind | null {
+  const t = text.slice(0, 6000);
+  if (CHIP.test(t)) return 'logic';
+  // "spice" alone is food; the simulator has a name, or stands next to a circuit word.
+  if (CIRCUIT.test(t) && !NOT_ELECTRONICS.test(t) && !(/\bspice\b/i.test(t) && !CIRCUIT.test(t.replace(/\bspice\b/gi, ' ')))) return 'circuit';
+  return null;
+}
+
+const DO = /\b(?:design|make|create|build|simulate|write|develop|generate|draw|model|test|verify|check|synthesi[sz]e|calculate|size|i need|i want|give me)\b/i;
+const ASKING = /^\s*(?:how|why|what|when|where|which|who|is|are|does|do|should|explain|tell me|compare)\b/i;
+/** Something ARO can write as Verilog and simulate. */
+const LOGIC_THING = /\b(?:counters?|timers?|pwm|uart|spi|i2c|fifos?|alus?|adders?|multipliers?|dividers?|encoders?|decoders?|multiplexers?|mux|shift registers?|registers?|state machines?|fsm|debounc\w+|clock dividers?|traffic lights?|arbiters?|memory controller|crc|lfsr|filters?|cpu|processor|core|modules?|controllers?|vending machine|elevator|seven[- ]segment|testbench|test bench|logic|circuit|design|chip)\b/i;
+/** Something ARO can write for ngspice and simulate. */
+const CIRCUIT_THING = /\b(?:filters?|amplifiers?|pre-?amps?|regulators?|converters?|rectifiers?|oscillators?|dividers?|power suppl(?:y|ies)|h-?bridge|drivers?|multivibrators?|timers?|comparators?|buffers?|integrators?|differentiators?|current (?:sources?|mirrors?|limiters?|sense)|protection|chargers?|inverters?|circuits?|schematics?|netlists?|mixers?|detectors?|sensors? (?:interface|circuit)|attenuators?|snubbers?|soft[- ]?start|level shifters?|pcbs?|boards?)\b/i;
+/** Work on something real in front of the user, or on a repository: other parts of ARO do that. */
+const ELSEWHERE = /\b(?:my|the|this) (?:repo(?:sitory)?|codebase|pull request)\b|\b(?:repair|fix|broken|dead|burnt|not working|stopped working|isn'?t working|won'?t (?:turn|power|start|charge))\b/i;
+/** Only the parts of the work that no tool here can do. */
+const VHDL_ONLY = /\bvhdl\b/i;
+
+/** A design to make and test: which kind, or null when the chat should answer. */
+export function designRequest(text: string): DesignKind | null {
+  const t = text.trim();
+  if (t.length < 12 || t.length > 8000 || ASKING.test(t) || ELSEWHERE.test(t) || !DO.test(t)) return null;
+  const about = aboutElectronics(t);
+  if (about === 'logic') return !VHDL_ONLY.test(t) && LOGIC_THING.test(t) ? 'logic' : null;
+  return about === 'circuit' && CIRCUIT_THING.test(t) ? 'circuit' : null;
+}
+
+/** For the chat model, when the message is about electronics: how to answer, and what ARO's tools can really do. */
+export function electronicsBlock(kind: DesignKind, canDesign: boolean): string {
+  return [
+    'This message is about ' + (kind === 'logic' ? 'digital or chip design' : 'electronics') + '. Answer as an experienced engineer: give values with units, the formula they come from, and say what you assumed.',
+    'Nothing was simulated, measured or synthesised for this answer, so never say or suggest that it was. Call your own numbers calculated or typical. Check part ratings (voltage, current, power) and say which figure to look up in the data sheet; never invent a part number or a data sheet value.',
+    canDesign
+      ? 'ARO can also design and test in the background, with real tools: Verilog designs (Verilator, Icarus Verilog, Yosys) and circuits (ngspice). When a tested design would help, say in one sentence that they can ask for it, for example "design and simulate a 1 kHz low-pass filter".'
+      : 'ARO can\'t run a circuit or chip simulator here. When a simulation is needed, say so and name a free tool they can use (LTspice, ngspice, KiCad, Verilator).',
+    'ARO can\'t make board layouts, Gerber or GDSII files, run VHDL, or check timing in a real chip. Say so plainly when it is asked for, then help with the part you can do.',
+  ].join('\n');
+}

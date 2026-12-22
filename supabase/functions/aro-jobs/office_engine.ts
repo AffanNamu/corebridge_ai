@@ -40,7 +40,7 @@ async function sha256(bytes: Uint8Array): Promise<string> {
   return [...new Uint8Array(d)].map((b) => b.toString(16).padStart(2, '0')).join('');
 }
 
-function validateBrief(input: Record<string, any>): string | null {
+export function validateBrief(input: Record<string, any>): string | null {
   const brief = typeof input.brief === 'string' ? input.brief.trim() : '';
   if (brief.length < 5) return 'Say what the file should contain.';
   if (brief.length > 4000) return 'Keep the brief under 4,000 characters.';
@@ -199,7 +199,7 @@ export function argsFrom(turn: { text: string; toolCalls: ToolCall[] }, tool: To
  * Asks the model for one tool call. A turn without a usable call gets one more turn: the exact problems with its
  * call, or a reminder to call the tool. Never more, so a job step stays within its time.
  */
-async function ask(ctx: JobContext, system: string, user: string, tool: ToolDefinition, maxTokens: number): Promise<Asked> {
+export async function ask(ctx: JobContext, system: string, user: string, tool: ToolDefinition, maxTokens: number): Promise<Asked> {
   const transcript: AgentMessage[] = [{ role: 'user', text: user }];
   let why = 'it gave no answer';
   for (let round = 0; round < 2; round++) {

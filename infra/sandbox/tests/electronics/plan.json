@@ -1,0 +1,27 @@
+{
+  "title": "4 × 4 int8 matrix multiplier (systolic array)",
+  "summary": "Multiplies two 4 × 4 matrices of signed 8-bit numbers, the central operation of a neural network. Sixteen processing elements each multiply and add; the values move through the array by one element in each clock cycle, so every element only talks to its neighbours.",
+  "requirements": [
+    { "text": "C = A × B exactly, for 4 × 4 matrices of signed int8 numbers", "source": "user" },
+    { "text": "No overflow, not even when every number is -128", "source": "user" },
+    { "text": "A column of A and a row of B are taken with a ready/valid handshake, with pauses allowed, and none is lost or doubled", "source": "aro" },
+    { "text": "After reset every result is zero and nothing is ready or done", "source": "aro" },
+    { "text": "done comes exactly 9 clock cycles after the last column was taken, for one cycle", "source": "aro" }
+  ],
+  "blocks": [
+    {
+      "name": "mac_pe", "purpose": "One processing element: multiplies two numbers, adds the product to its sum and passes both numbers on.",
+      "behaviour": "At each rising edge: rst_n low sets everything to 0. Otherwise a_out, b_out and valid_out take a_in, b_in and valid_in (one cycle later). acc becomes 0 when clear is high; else, when valid_in is high, acc + a_in * b_in (signed, exact); else it stays.",
+      "header": "module mac_pe #(\n  parameter int DATA_W = 8,\n  parameter int ACC_W  = 24\n) (\n  input  logic                     clk,\n  input  logic                     rst_n,\n  input  logic                     clear,\n  input  logic                     valid_in,\n  input  logic signed [DATA_W-1:0] a_in,\n  input  logic signed [DATA_W-1:0] b_in,\n  output logic                     valid_out,\n  output logic signed [DATA_W-1:0] a_out,\n  output logic signed [DATA_W-1:0] b_out,\n  output logic signed [ACC_W-1:0]  acc\n);",
+      "uses": []
+    },
+    {
+      "name": "systolic", "purpose": "The whole array: takes the matrices, delays them into the right pattern and says when the result is ready.",
+      "behaviour": "start in the idle state clears the sums. While in_ready is high, each cycle with in_valid takes column k of A (a_col, row 0 lowest) and row k of B (b_row, column 0 lowest), four times. Exactly 9 cycles after the last one done is high for one cycle and c_flat holds C, row by row, 24 bits each, until the next start.",
+      "header": "module systolic #(\n  parameter int N      = 4,\n  parameter int DATA_W = 8,\n  parameter int ACC_W  = 24\n) (\n  input  logic                              clk,\n  input  logic                              rst_n,\n  input  logic                              start,\n  input  logic                              in_valid,\n  input  logic [N*DATA_W-1:0]               a_col,\n  input  logic [N*DATA_W-1:0]               b_row,\n  output logic                              in_ready,\n  output logic                              done,\n  output logic [N*N*ACC_W-1:0]              c_flat\n);",
+      "uses": ["mac_pe"]
+    }
+  ],
+  "clock_mhz": 100,
+  "assumptions": ["The matrices arrive one column and one row in each clock cycle."]
+}

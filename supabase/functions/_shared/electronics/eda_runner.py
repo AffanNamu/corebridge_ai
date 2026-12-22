@@ -1,0 +1,870 @@
+"""ARO's electronics checker (docs/ELECTRONICS_AND_CHIPS.md). Runs in the sandbox, next to one design, as the unprivileged user.
+
+It reads design.json, runs the real tools and writes result.json: what each tool said, with its version. Whether a design meets
+its requirements is worked out here and in design.ts from those numbers; a model's opinion plays no part in it.
+
+  logic    code check (Verilator), simulation (Icarus Verilog), the same tests in a second simulator (Verilator) and on the
+           finished gates (Yosys), proofs for every input (SymbiYosys), deliberate faults that tests and proofs must notice,
+           and place and route on a real chip type for the speed (nextpnr).
+  circuit  ngspice: every analysis and measurement, at the temperature limits, and 100 builds with random part tolerances.
+
+supabase/functions/_shared/electronics/runner.ts holds a copy of this file (scripts/build_eda_runner.ts; a test compares them).
+"""
+import base64
+import hashlib
+import json
+import math
+import os
+import random
+import re
+import subprocess
+import time
+
+START = time.time()
+BUDGET = float(os.environ.get("ARO_EDA_SECONDS") or 200)
+FAULTS = 16
+BUILDS = 100
+MAX_TEXT = 6000
+NUM = re.compile(r"^\s*([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)(t|g|meg|k|mil|m|u|n|p|f)?", re.I)
+SCALE = {"t": 1e12, "g": 1e9, "meg": 1e6, "k": 1e3, "mil": 25.4e-6, "m": 1e-3, "u": 1e-6, "n": 1e-9, "p": 1e-12, "f": 1e-15}
+
+
+def left(most: float) -> float:
+    return max(1.0, min(most, BUDGET - (time.time() - START)))
+
+
+def run(args: list, seconds: float, cwd: str = ".") -> dict:
+    began = time.time()
+    try:
+        p = subprocess.run(args, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, timeout=left(seconds))
+        code, out = p.returncode, p.stdout.decode("utf-8", "replace")
+    except subprocess.TimeoutExpired as e:
+        code, out = 124, (e.stdout or b"").decode("utf-8", "replace") + "\n(stopped: it took too long)"
+    except FileNotFoundError:
+        return {"code": 127, "out": args[0] + " is not installed", "ms": 0}
+    return {"code": code, "out": out, "ms": int((time.time() - began) * 1000)}
+
+
+def short(text: str, most: int = MAX_TEXT) -> str:
+    text = text.strip()
+    return text if len(text) <= most else text[: most * 2 // 3] + "\n[...]\n" + text[-most // 3:]
+
+
+def version(args: list, pattern: str) -> str:
+    m = re.search(pattern, run(args, 20)["out"])
+    return m.group(1) if m else ""
+
+
+# -------------------------------------------------------------------------------------------------------------------- logic
+
+CHECK = re.compile(r"^ARO_CHECK\s+(PASS|FAIL)\s+(.+?)\s*$", re.M)
+SLANG = "plugin -i slang; read_slang --top %s %s; "
+
+
+def verdict(ran: dict) -> dict:
+    """A test bench passed when it reached its end, made checks, and every one of them passed."""
+    checks = [{"ok": a == "PASS", "name": b[:200]} for a, b in CHECK.findall(ran["out"])]
+    ended = "ARO_END" in ran["out"]
+    return {"compiled": True, "log": short(ran["out"]), "checks": checks[:300], "ended": ended, "timed_out": ran["code"] == 124,
+            "passed": ended and bool(checks) and all(c["ok"] for c in checks) and ran["code"] == 0}
+
+
+def simulate(sources: list, bench: str, out: str, seconds: float, extra: list = ()) -> dict:
+    """Icarus Verilog: knows 0, 1, unknown and unconnected, so a register that was never reset shows up."""
+    made = run(["iverilog", "-g2012", "-o", out, "-s", bench, *extra, *sources], 60)
+    if made["code"] != 0:
+        return {"compiled": False, "passed": False, "log": short(made["out"]), "checks": [], "ended": False, "timed_out": False}
+    return verdict(run(["vvp", "-N", out], seconds))
+
+
+def second_simulator(d: dict, rtl: list) -> dict:
+    """Verilator: another simulator by other people. The same tests must give the same answers; it also counts the lines they reach."""
+    made = run(["verilator", "--binary", "--timing", "--coverage-line", "-Wno-fatal", "-Wno-lint", "-O1", "-j", "2", "--top-module", d["bench"],
+                "--Mdir", "second", *rtl, d["bench_file"]], 120)
+    if made["code"] != 0:
+        return {"compiled": False, "passed": False, "log": short(made["out"], 1500)}
+    got = verdict(run(["./second/V" + d["bench"]], 60))
+    out = {"compiled": True, "passed": got["passed"], "log": "" if got["passed"] else got["log"][-1500:],
+           "checks": len(got["checks"]), "failed": [c["name"] for c in got["checks"] if not c["ok"]][:10]}
+    if run(["verilator_coverage", "--write-info", "lines.info", "coverage.dat"], 30)["code"] == 0:
+        file, hit, all_lines, missed = "", 0, 0, []
+        for line in open("lines.info"):
+            if line.startswith("SF:"):
+                file = os.path.basename(line[3:].strip())
+            elif line.startswith("DA:") and file in rtl:
+                number_, times = line[3:].strip().split(",")[:2]
+                all_lines += 1
+                hit += int(times) > 0
+                if int(times) == 0:
+                    missed.append("%s:%s" % (file, number_))
+        if all_lines:
+            out["coverage"] = {"lines": all_lines, "reached": hit, "missed": missed[:15]}
+    return out
+
+
+def clocks(top: str, sources: list, tag: str = "design") -> int:
+    """How many different clock edges the registers really use. The proof tool treats all of them as one unless it is told otherwise,
+    and then it can call something proven that is false."""
+    name = "%s_clocks.json" % tag
+    if run(["yosys", "-q", "-p", SLANG % (top, " ".join(sources)) + "hierarchy -top %s; proc; flatten; opt_clean; write_json %s" % (top, name)], 60)["code"] != 0:
+        return 1
+    edges = set()
+    for m in json.load(open(name))["modules"].values():
+        for c in m["cells"].values():
+            for port, value in c["connections"].items():
+                if port in ("CLK", "WR_CLK", "RD_CLK") and value:
+                    polarity = str(c["parameters"].get(port.replace("CLK", "CLK_POLARITY"), "1"))
+                    if port != "RD_CLK" or "1" in str(c["parameters"].get("RD_CLK_ENABLE", "0")):
+                        edges |= {(str(b), polarity[-1:]) for b in value}
+    return max(1, len(edges))
+
+
+def ports(top: str, sources: list, tag: str) -> dict:
+    name = "%s_ports.json" % tag
+    if run(["yosys", "-q", "-p", SLANG % (top, " ".join(sources)) + "write_json " + name], 60)["code"] != 0:
+        return {}
+    return json.load(open(name))["modules"].get(top, {}).get("ports", {})
+
+
+def prove(d: dict, rtl: list, folder: str, seconds: float, full: bool = True) -> dict:
+    """SymbiYosys: a proof looks at every input and every state, not at examples.
+    proven = always true. bounded = true for the first cycles after start, for all inputs. failed = a counterexample exists.
+    idle = the assumptions leave no way for the design to run, so a proof under them says nothing."""
+    top, sources = d["formal"], [*rtl, d["formal_file"]]
+
+    def sby(name: str, options: str, engine: str, limit: float, files: list = (), module: str = "") -> tuple:
+        everything = [*sources, *files]
+        with open("%s_%s.sby" % (folder, name), "w") as f:
+            f.write("[options]\n%s\ntimeout %d\n%s[engines]\n%s\n[script]\nplugin -i slang\nread_slang --top %s %s\nprep -top %s\n[files]\n%s\n" % (
+                options, int(left(limit)), "multiclock on\n" if many else "", engine, module or top, " ".join(everything), module or top, "\n".join(everything)))
+        out = run(["sby", "-f", "-d", "%s_%s" % (folder, name), "%s_%s.sby" % (folder, name)], limit + 10)["out"]
+        m = re.search(r"DONE \((\w+)", out)
+        return (m.group(1) if m else "ERROR"), out
+
+    many = d.get("clock_edges")
+    if many is None:
+        many = clocks(top, sources, folder)
+    many = many > 1
+    # Two methods side by side: the first is good at control logic, the second at arithmetic. The first to settle it decides.
+    status, log = sby("prove", "mode prove\ndepth 20", "abc pdr\nsmtbmc yices", seconds)
+    r = {"status": "proven" if status == "PASS" else "failed" if status == "FAIL" else "error", "log": "", "many_clocks": many}
+    if status in ("UNKNOWN", "TIMEOUT"):
+        depth = 20
+        status, log = sby("bounded", "mode bmc\ndepth %d" % depth, "smtbmc yices", seconds)
+        r.update({"status": "bounded" if status == "PASS" else "failed" if status == "FAIL" else "unknown", "cycles": depth})
+    if r["status"] == "failed" and full:
+        if "counterexample trace" not in log:
+            log += sby("trace", "mode bmc\ndepth 40", "smtbmc yices", seconds)[1]
+        # A step the second method could not take is no counterexample.
+        parts = [x for x in re.split(r"(?=counterexample trace)", log)[1:] if not x.startswith("counterexample trace [induction]")]
+        r["broken"] = sorted({x.split(".")[-1] for p in parts for x in re.findall(r"failed assertion (\S+)", p)})[:10]
+        trace = re.search(r"counterexample trace[^:]*: (\S+\.vcd)", "".join(parts))
+        if trace and os.path.exists(trace.group(1)):
+            r["trace"] = table(trace.group(1), None)
+    if r["status"] in ("error", "failed", "unknown"):
+        r["log"] = short("\n".join(re.sub(r"^SBY [\d:]+ ", "", x) for x in log.splitlines() if re.search(r"error|assert|failed|unsupported", x, re.I)), 2000)
+    if full and r["status"] in ("proven", "bounded"):
+        # Can the design run at all under the assumptions? Twelve clock cycles must be possible.
+        p = ports(top, sources, folder)
+        inputs = [(n, len(x["bits"])) for n, x in p.items() if x["direction"] == "input"]
+        clock = next((n for n, w in inputs if w == 1 and re.search(r"cl(?:oc)?k", n, re.I)), None)
+        with open(folder + "_alive.sv", "w") as f:
+            count = "logic [4:0] n = 0;\n  always_ff @(posedge %s) if (n != 12) n <= n + 1'b1;" % clock if clock else "logic [4:0] n;\n  assign n = 12;"
+            f.write("module aro_alive(%s);\n  %s aro_u(%s);\n  %s\n  always_comb aro_c: cover (n == 12);\nendmodule\n" % (
+                ", ".join("input logic [%d:0] %s" % (w - 1, n) for n, w in inputs), top, ", ".join(".%s(%s)" % (n, n) for n, _ in inputs), count))
+        _, log = sby("alive", "mode cover\ndepth %d" % (40 if many else 16), "smtbmc yices", seconds, [folder + "_alive.sv"], "aro_alive")
+        # The proof counts only when the tool says that these twelve cycles are possible.
+        r["idle"] = not re.search(r"summary:\s+reached cover statement aro_alive\.aro_c\b", log)
+        if d.get("covers"):
+            status, log = sby("cover", "mode cover\ndepth %d" % (80 if many else 40), "smtbmc yices", seconds)
+            r["reached"] = status == "PASS"
+            if status != "PASS":
+                r["unreached"] = sorted({x.split(".")[-1] for x in re.findall(r"Unreached cover statement at \S+ (\S+)", log)})[:10]
+    return r
+
+
+def implement(d: dict, rtl: list) -> dict:
+    """Yosys and nextpnr: placed and routed on a real chip type, so the speed includes the real distances between the parts."""
+    made = run(["yosys", "-q", "-p", SLANG % (d["top"], " ".join(rtl)) + "synth_ecp5 -top %s -json chip.json" % d["top"]], 150)
+    if made["code"] != 0:
+        return {"ok": False, "log": short(made["out"][-2500:], 2000)}
+    ran = run(["nextpnr-ecp5", "--85k", "--speed", "6", "--package", "CABGA756", "--json", "chip.json", "--freq", str(d.get("mhz") or 50), "--seed", "1",
+               "--out-of-context", "--lpf-allow-unconstrained", "--timing-allow-fail", "--report", "chip_report.json"], 170)
+    if ran["code"] != 0 or not os.path.exists("chip_report.json"):
+        errors = "\n".join(re.findall(r"^ERROR.*$", ran["out"], re.M)) or ran["out"][-800:]
+        return {"ok": False, "stopped": ran["code"] == 124, "log": short(errors, 1500)}
+    rep = json.load(open("chip_report.json"))
+    used = {k: rep["utilization"].get(v, {}) for k, v in (("logic cells", "TRELLIS_COMB"), ("flip-flops", "TRELLIS_FF"), ("multipliers", "MULT18X18D"), ("memory blocks", "DP16KD"))}
+    clocks = {k: round(v["achieved"], 1) for k, v in rep.get("fmax", {}).items()}
+    return {"ok": True, "device": "Lattice ECP5 LFE5U-85F, speed grade 6", "mhz": min(clocks.values()) if clocks else None,
+            "used": {k: [v.get("used", 0), v.get("available", 0)] for k, v in used.items()}}
+
+
+def logic(d: dict) -> dict:
+    from concurrent.futures import ThreadPoolExecutor
+    top, bench, rtl = d["top"], d["bench"], d["files"]
+    r = {"tools": {"Verilator": version(["verilator", "--version"], r"Verilator (\S+)"), "Icarus Verilog": version(["iverilog", "-V"], r"version (\S+)"),
+                   "Yosys": version(["yosys", "-V"], r"Yosys (\S+)"), "SymbiYosys": version(["sby", "--version"], r"SBY v?(\S+)"),
+                   "nextpnr": version(["nextpnr-ecp5", "--version"], r"Version (?:nextpnr-)?([\w.]+)")}}
+    with open("aro_dump.v", "w") as f:
+        f.write("`timescale 1ns/1ps\nmodule aro_dump;\n  initial begin $dumpfile(\"wave.vcd\"); $dumpvars(2, %s); end\nendmodule\n" % bench)
+    pool = ThreadPoolExecutor(max_workers=max(2, min(4, os.cpu_count() or 2)))
+    linting = pool.submit(run, ["verilator", "--lint-only", "-Wall", "--timing", "--top-module", top, *rtl], 60)
+    r["simulation"] = simulate([*rtl, d["bench_file"], "aro_dump.v"], bench, "sim.vvp", 60, ["-s", "aro_dump"])
+    lint = linting.result()
+    r["lint"] = {"errors": len(re.findall(r"^%Error(?!: Exiting)", lint["out"], re.M)), "log": short(lint["out"], 4000),
+                 "warnings": sorted(set(re.findall(r"^%Warning-(\w+)", lint["out"], re.M)))}
+
+    synth = run(["yosys", "-p", SLANG % (top, " ".join(rtl)) + "synth -flatten -top " + top + "; check; tee -q -o stat.txt stat; write_verilog -noattr gates.v"], 90)
+    s = {"ok": synth["code"] == 0, "latches": len(set(re.findall(r"^Latch inferred.*$|\$_DLATCH\w*_", synth["out"], re.M))), "problems": [], "gates": 0, "flipflops": 0}
+    if s["ok"]:
+        s["problems"] = sorted(set(re.findall(r"^Warning: (.+)$", synth["out"], re.M)))[:20]
+        cells = {}
+        for a, b in re.findall(r"^\s+(\$_\w+_|\d+)\s+(?:[\d.e+-]+\s+)?(\$_\w+_|\d+)\s*$", open("stat.txt").read(), re.M):
+            name, n = (a, b) if a.startswith("$") else (b, a)
+            if name.startswith("$") and n.isdigit():
+                cells[name] = int(n)
+        s["flipflops"] = sum(n for c, n in cells.items() if "DFF" in c or "_FF_" in c)
+        s["gates"] = sum(cells.values()) - s["flipflops"]
+    else:
+        s["log"] = short(synth["out"][-3000:], 2500)
+    r["synthesis"] = s
+    if not r["simulation"]["passed"]:
+        first = re.search(r"^ARO_CHECK FAIL .*?\bat (\d+)", r["simulation"]["log"], re.M)
+        r["simulation"]["trace"] = table("wave.vcd", int(first.group(1)) if first else None)
+    if not r["simulation"]["compiled"] or not s["ok"]:
+        return r
+
+    # The proofs are told even when the simulation failed: a counterexample often names the cause.
+    if d.get("formal"):
+        d["clock_edges"] = clocks(d["formal"], [*rtl, d["formal_file"]])
+    r["clocks"] = d.get("clock_edges") or clocks(top, rtl)
+    jobs = {"proof": pool.submit(prove, d, rtl, "proof", 60)} if d.get("formal") else {}
+    if r["simulation"]["passed"]:
+        jobs["second"] = pool.submit(second_simulator, d, rtl)
+        jobs["after"] = pool.submit(simulate, ["gates.v", d["bench_file"]], bench, "gates.vvp", 60)
+        if d.get("implement", True):
+            jobs["chip"] = pool.submit(implement, d, rtl)
+    again_ = [(b["top"], pool.submit(block_again, b)) for b in d.get("blocks", [])] if r["simulation"]["passed"] else []
+    done = {k: j.result() for k, j in jobs.items()}
+    if again_:
+        r["blocks"] = {name: j.result() for name, j in again_}
+    if "proof" in done:
+        r["proof"] = done["proof"]
+    if "second" in done:
+        r["second_simulation"] = done["second"]
+    if "chip" in done:
+        r["chip"] = done["chip"]
+    if "after" in done:
+        after = done["after"]
+        r["gates_simulation"] = {**{k: after[k] for k in ("compiled", "passed", "timed_out")}, "log": "" if after["passed"] else after["log"][-1500:]}
+        if after["passed"] and r.get("proof", {}).get("status") != "failed":
+            r["faults"] = faults(d, rtl, pool)
+    return r
+
+
+def block_again(b: dict) -> dict:
+    """One block of a larger design: its own tests and proofs, on the files as they are in the end."""
+    sim = simulate([*b["files"], b["bench_file"]], b["bench"], "again_%s.vvp" % b["top"], 60)
+    out = {"passed": sim["passed"], "checks": len(sim["checks"]), "log": "" if sim["passed"] else sim["log"][-1200:]}
+    if b.get("formal"):
+        p = prove(b, b["files"], "again_" + b["top"], 40, False)
+        out["proof"] = p["status"]
+    return out
+
+
+def faults(d: dict, rtl: list, pool) -> dict:
+    """One wrong gate or connection at a time is put into the design. Good tests and proofs notice; what nobody notices was not looked at."""
+    read = SLANG % (d["top"], " ".join(rtl)) + "hierarchy -top " + d["top"] + "; proc; flatten; opt; "
+    listed = run(["yosys", "-q", "-p", read + "mutate -list %d -seed 7 -o faults.txt; write_rtlil base.il" % FAULTS], 60)
+    if listed["code"] != 0:
+        return {"tried": 0, "noticed": 0, "by_proof": 0, "missed": []}
+
+    def one(n: int, line: str):
+        if time.time() - START > BUDGET * 0.85:
+            return None
+        name = "fault%d" % n
+        if run(["yosys", "-q", "-p", "read_rtlil base.il; %s; opt_clean; write_verilog -noattr %s.v" % (line, name)], 30)["code"] != 0:
+            return None
+        sim = simulate([name + ".v", d["bench_file"]], d["bench"], name + ".vvp", 20)
+        if not sim["compiled"]:
+            return None
+        if not sim["passed"]:
+            return ("test", "")
+        if d.get("formal") and prove(d, [name + ".v"], name, 20, False)["status"] == "failed":
+            return ("proof", "")
+        where = re.search(r"-src (\S+)", line)
+        return ("missed", where.group(1)[:120] if where else "")
+    got = [x for x in pool.map(lambda x: one(*x), enumerate(open("faults.txt").read().splitlines())) if x]
+    return {"tried": len(got), "noticed": sum(k != "missed" for k, _ in got), "by_proof": sum(k == "proof" for k, _ in got),
+            "missed": sorted({w for k, w in got if k == "missed" and w})}
+
+
+def recording(name: str, deep: bool) -> list:
+    """The signals of a recording: {name, bits, at: [(time, value)]}, the test bench's own first."""
+    if not os.path.exists(name) or os.path.getsize(name) > 60_000_000:
+        return []
+    names, order, scope, now = {}, [], [], 0
+    for line in open(name, errors="replace"):
+        w = line.split()
+        if not w:
+            continue
+        if w[0] == "$scope":
+            scope.append(w[2])
+        elif w[0] == "$upscope":
+            scope.pop()
+        elif w[0] == "$var":
+            if w[1] in ("reg", "wire", "logic", "integer") and w[3] not in names and len(scope) <= (2 if deep else 1) and len(order) < 40 and int(w[2]) <= 128 and w[4][0] not in "\\$_":
+                names[w[3]] = {"name": ".".join([*scope[1:], w[4]]), "bits": int(w[2]), "at": [], "depth": len(scope), "kind": w[1]}
+                order.append(w[3])
+        elif w[0][0] == "#":
+            now = int(w[0][1:])
+        elif w[0][0] in "01xzXZ" and w[0][1:] in names:
+            names[w[0][1:]]["at"].append((now, w[0][0].lower()))
+        elif w[0][0] in "bB" and len(w) == 2 and w[1] in names:
+            names[w[1]]["at"].append((now, w[0][1:].lower()))
+    return sorted((names[k] for k in order if names[k]["at"]), key=lambda x: x["depth"])
+
+
+def shown_value(x: dict, v: str) -> str:
+    return v if x["bits"] == 1 else "x" if set(v) & {"x", "z"} else "%x" % int(v, 2)
+
+
+def table(name: str, end) -> str:
+    """The last clock cycles before the fault, one line for each, for whoever has to find the cause."""
+    try:
+        signals = recording(name, True)
+    except (OSError, ValueError, IndexError):
+        return ""
+    clock = next((x for x in signals if x["bits"] == 1 and re.search(r"cl(?:oc)?k", x["name"], re.I)), None)
+    signals = [x for x in signals if x is not clock][:16]
+    if not signals:
+        return ""
+    if clock:
+        edges = [t for t, v in clock["at"] if v == "1"]
+    else:
+        edges = sorted({t for x in signals for t, _ in x["at"]})
+    edges = [t for t in edges if end is None or t <= end][-14:]
+    out = ["time  " + "  ".join(x["name"] for x in signals)]
+    for t in edges:
+        row = []
+        for x in signals:
+            before = [v for at, v in x["at"] if at < t or (at == 0 and t == 0)]
+            row.append(shown_value(x, before[-1]) if before else "x")
+        out.append("%d  %s" % (t, "  ".join(row)))
+    return "\n".join(out)[:3500]
+
+
+# ------------------------------------------------------------------------------------------------------------------ circuit
+
+def number(text: str):
+    m = NUM.match(text)
+    return float(m.group(1)) * SCALE.get((m.group(2) or "").lower(), 1.0) if m else None
+
+
+def deck(d: dict, netlist: list, plots: bool) -> str:
+    out = ["* ARO", *netlist, ".control", "set noaskquit", "set wr_singlescale", "set numdgt=8"]
+    for n, a in enumerate(d["analyses"]):
+        kind = a["command"].split()[0].lower()
+        out += ["echo ARO_ANALYSIS %d" % n, a["command"]]
+        out += ["meas %s %s %s" % (kind, m["name"], m["what"]) for m in a.get("measures", [])] if kind != "op" else \
+               ["let %s = %s\nprint %s" % (m["name"], m["what"], m["name"]) for m in a.get("measures", [])]
+        if plots and a.get("plot") and kind != "op":
+            out.append("wrdata plot%d.txt %s" % (n, " ".join(a["plot"])))
+    return "\n".join([*out, "quit 0", ".endc", ".end", ""])
+
+
+def spice(d: dict, netlist: list, name: str, plots: bool, seconds: float) -> dict:
+    with open(name + ".cir", "w") as f:
+        f.write(deck(d, netlist, plots))
+    ran = run(["ngspice", "-b", name + ".cir"], seconds)
+    values = {}
+    for a in d["analyses"]:
+        for m in a.get("measures", []):
+            hit = re.findall(r"^\s*%s\s*=\s*([+-]?[\d.]+(?:e[+-]?\d+)?)" % re.escape(m["name"]), ran["out"], re.M | re.I)
+            values[m["name"]] = float(hit[-1]) if hit and math.isfinite(float(hit[-1])) else None
+    return {"values": values, "log": ran["out"], "code": ran["code"]}
+
+
+def vary(netlist: list, tolerance: dict, dice: random.Random) -> list:
+    """The same circuit built once from real parts: every resistor, capacitor and coil somewhere inside its tolerance."""
+    out = []
+    for line in netlist:
+        w = line.split()
+        t = tolerance.get(w[0][0].upper()) if w and w[0][0].upper() in "RCL" and len(w) >= 4 else None
+        v = number(w[3]) if t else None
+        if v is not None:
+            w[3] = "%.6g" % (v * (1 + dice.uniform(-t, t) / 100))
+        out.append(" ".join(w) if v is not None else line)
+    return out
+
+
+def meets(values: dict, needs: list) -> list:
+    return [q["measure"] for q in needs if values.get(q["measure"]) is None
+            or ("min" in q and values[q["measure"]] < q["min"]) or ("max" in q and values[q["measure"]] > q["max"])]
+
+
+PINS = {"R": (1, 2), "C": (1, 2), "L": (1, 2), "D": (2, 1), "Q": (1, 3), "M": (1, 3)}
+FLOWS = {"D": "@%s[id]", "Q": "@%s[ic]", "M": "@%s[id]", "L": "%s#branch"}
+
+
+def stress(d: dict, netlist: list) -> list:
+    """The voltage, current and heat each rated part sees over time, against its rating. Currents and heat are averages,
+    over the whole run or its second half (after start-up), whichever is worse; a coil's current and every voltage are the highest moment."""
+    lines = {line.split()[0].lower(): line.split() for line in netlist if line[0].isalpha()}
+    parts = [(p, lines[p["ref"].lower()]) for p in d.get("parts", []) if p["ref"].lower() in lines and p["ref"][0].upper() in PINS]
+    runs = [a["command"] for a in d["analyses"] if a["command"].split()[0].lower() in ("tran", "op")]
+    worst = {}
+    for n, command in enumerate(runs[:3]):
+        vectors, save = [], []
+        for p, w in parts:
+            kind = w[0][0].upper()
+            nodes = [w[k].lower() for k in PINS[kind]] + ([w[2].lower()] if kind == "M" else [])
+            vectors += ["v(%s)" % x for x in nodes if x not in ("0", "gnd")]
+            if kind in FLOWS:
+                vectors.append(FLOWS[kind] % w[0].lower())
+                if kind != "L":
+                    save.append(FLOWS[kind] % w[0].lower())
+        vectors = sorted(set(vectors))
+        if not vectors:
+            continue
+        with open("stress%d.cir" % n, "w") as f:
+            f.write("\n".join(["* ARO", *netlist, ".control", "set noaskquit", "set wr_singlescale", "set numdgt=8", "save all " + " ".join(save), command,
+                               "wrdata stress%d.txt %s" % (n, " ".join(vectors)), "quit 0", ".endc", ".end", ""]))
+        run(["ngspice", "-b", "stress%d.cir" % n], 60)
+        if not os.path.exists("stress%d.txt" % n):
+            continue
+        rows = [[float(x) for x in line.split()] for line in open("stress%d.txt" % n) if line.strip()]
+        rows = [x for x in rows if len(x) == len(vectors) + 1]
+        if not rows:
+            continue
+        at = {v: k + 1 for k, v in enumerate(vectors)}
+        time_ = [x[0] for x in rows]
+        half = (time_[0] + time_[-1]) / 2
+
+        def series(v):
+            return [x[at[v]] for x in rows] if v in at else [0.0] * len(rows)
+
+        def mean(values):
+            steps = [(time_[k], time_[k + 1] - time_[k], (values[k] + values[k + 1]) / 2) for k in range(len(rows) - 1)]
+            both = []
+            for since in (time_[0], half):
+                total = sum(t for at_, t, _ in steps if at_ >= since)
+                if total > 0:
+                    both.append(sum(t * v for at_, t, v in steps if at_ >= since) / total)
+            return max(both, key=abs) if both else values[-1]
+        for p, w in parts:
+            kind = w[0][0].upper()
+            a, b = ("v(%s)" % w[k].lower() for k in PINS[kind])
+            across = [x - y for x, y in zip(series(a), series(b))]
+            seen = {}
+            if kind == "R":
+                ohms = number(w[3]) if len(w) > 3 else None
+                if ohms:
+                    seen["watts"] = mean([v * v / ohms for v in across])
+                seen["volts"] = max(map(abs, across))
+            else:
+                # A diode's rating is for the blocking direction: cathode above anode.
+                seen["volts"] = max(0.0, max(across)) if kind == "D" else max(map(abs, across))
+            if kind in FLOWS:
+                flow = series(FLOWS[kind] % w[0].lower())
+                seen["amps"] = max(map(abs, flow)) if kind == "L" else abs(mean(flow)) if kind == "D" else math.sqrt(max(0.0, mean([x * x for x in flow])))
+                if kind != "L":
+                    seen["watts"] = abs(mean([x * y for x, y in zip(across, flow)]))
+            if kind == "M":
+                gate = [x - y for x, y in zip(series("v(%s)" % w[2].lower()), series(b))]
+                seen["gate_volts"] = max(map(abs, gate))
+            for what, value in seen.items():
+                if p.get(what) and value > worst.get((p["ref"], what), (-1,))[0]:
+                    worst[(p["ref"], what)] = (value, p[what])
+    return [{"ref": ref, "what": what, "value": float("%.4g" % v), "limit": top, "percent": round(100 * v / top, 1)} for (ref, what), (v, top) in worst.items()]
+
+
+def circuit(d: dict) -> dict:
+    from concurrent.futures import ThreadPoolExecutor
+    netlist = [x.rstrip() for x in d["netlist"].splitlines() if x.strip()]
+    r = {"tools": {"ngspice": version(["ngspice", "--version"], r"ngspice-(\S+)")}}
+    first = spice(d, netlist, "nominal", True, 90)
+    errors = [x.strip() for x in first["log"].splitlines() if re.search(r"error|singular|no such|unknown|can't|cannot|failed|too small|aborted", x, re.I)]
+    r["simulation"] = {"values": first["values"], "errors": errors[:20], "log": short(first["log"], 3000), "code": first["code"]}
+    needs = d.get("needs") or []
+    if not needs or meets(first["values"], needs):
+        return r
+    r["stress"] = stress(d, netlist)
+    pool = ThreadPoolExecutor(max_workers=max(2, min(4, os.cpu_count() or 2)))
+    own = any(re.match(r"\.(?:temp|options?\b.*\btemp)\b", x, re.I) for x in netlist)
+    hot = [] if own else list(pool.map(lambda t: (t, spice(d, [*netlist, ".options temp=%g" % t], "temp%d" % int(t), False, 60)["values"]), d.get("temperatures") or []))
+    r["temperatures"] = [{"celsius": t, "values": v, "failed": meets(v, needs)} for t, v in hot]
+
+    def build(n: int):
+        if time.time() - START > BUDGET * 0.85:
+            return None
+        return spice(d, vary(netlist, d.get("tolerance") or {}, random.Random(1000 + n)), "build%d" % n, False, 30)["values"]
+    good, bad, low, high = 0, {}, {}, {}
+    got = [v for v in pool.map(build, range(BUILDS)) if v]
+    for values in got:
+        fails = meets(values, needs)
+        good += not fails
+        for m in fails:
+            bad[m] = bad.get(m, 0) + 1
+        for k, v in values.items():
+            if v is not None:
+                low[k], high[k] = min(v, low.get(k, v)), max(v, high.get(k, v))
+    r["builds"] = {"tried": len(got), "good": good, "failed": bad, "low": low, "high": high}
+    return r
+
+
+# ------------------------------------------------------------------------------------------------------------------- picture
+# One sheet for each design, like the first page of a data sheet: the measured figures, the blocks as they really are in the
+# design, and the signals. Every number and line on it comes from the tools' files, none from the model.
+
+INK, SOFT, EDGE, GRID, PAPER, GREEN, RED = "#102414", "#5B6D5F", "#DCE8DE", "#EDF3EE", "#FFFFFF", "#006B24", "#C62828"
+LINES = ["#0072B2", "#D55E00", "#009E73", "#CC79A7"]  # Okabe and Ito: told apart by colour-blind readers too
+FONTS = "/usr/share/fonts/truetype/noto/Noto%s.ttf"
+W, M = 1200, 40
+
+
+def nice(v: float, unit: str = "") -> str:
+    if v == 0:
+        return "0" + (" " + unit if unit else "")
+    for size, name in ((1e9, "G"), (1e6, "M"), (1e3, "k"), (1, ""), (1e-3, "m"), (1e-6, "µ"), (1e-9, "n"), (1e-12, "p")):
+        if abs(v) >= size * 0.9995:
+            break
+    return ("%.3g" % (v / size)) + (" " + name + unit if name or unit else "")
+
+
+class Sheet:
+    """Drawn at twice the size, so it stays sharp on a phone."""
+    def __init__(self, h: int):
+        from PIL import Image, ImageDraw, ImageFont
+        self.Image, self.Font, self.cache = Image, ImageFont, {}
+        self.im = Image.new("RGB", (W * 2, int(h) * 2), PAPER)
+        self.d = ImageDraw.Draw(self.im)
+
+    def font(self, size: float, kind: str = "Sans-Regular"):
+        key = (size, kind)
+        if key not in self.cache:
+            self.cache[key] = self.Font.truetype(FONTS % kind, int(size * 2))
+        return self.cache[key]
+
+    def width(self, s: str, size: float, kind: str = "Sans-Regular") -> float:
+        return self.d.textlength(s, font=self.font(size, kind)) / 2
+
+    def text(self, s: str, x: float, y: float, c: str = INK, size: float = 13, kind: str = "Sans-Regular", anchor: str = "ls", most: float = 0):
+        if most:
+            while len(s) > 1 and self.width(s, size, kind) > most:
+                s = s[:-2].rstrip() + "…"
+        self.d.text((x * 2, y * 2), s, fill=c, font=self.font(size, kind), anchor=anchor)
+
+    def line(self, pts: list, c: str, t: float = 1.0):
+        self.d.line([(x * 2, y * 2) for x, y in pts], fill=c, width=max(1, round(t * 2)), joint="curve")
+
+    def box(self, x0, y0, x1, y1, fill=None, edge=None, r=6):
+        self.d.rounded_rectangle((x0 * 2, y0 * 2, x1 * 2, y1 * 2), r * 2, fill=fill, outline=edge, width=2)
+
+    def save(self, name: str):
+        import io
+        out = io.BytesIO()
+        self.im.save(out, "PNG", optimize=True)
+        with open(name, "w") as f:
+            f.write(base64.b64encode(out.getvalue()).decode())
+
+
+def ticks(lo: float, hi: float, n: int = 5) -> list:
+    step = 10 ** math.floor(math.log10((hi - lo) / n))
+    step *= next(m for m in (1, 2, 5, 10) if (hi - lo) / (step * m) <= n)
+    first = math.ceil(lo / step - 1e-9)
+    return [k * step for k in range(first, int(math.floor(hi / step + 1e-9)) + 1)]
+
+
+def facts(d: dict, r: dict) -> list:
+    """The figures at the top: (value, what it is, good). good is None when it is only a size."""
+    sim, out = r.get("simulation", {}), []
+    if d["kind"] == "logic":
+        checks = sim.get("checks", [])
+        out.append(("%d / %d" % (sum(c["ok"] for c in checks), len(checks)), "checks passed", bool(sim.get("passed"))))
+        p = r.get("proof")
+        if p:
+            word = {"proven": "Proven", "bounded": "First %s cycles" % p.get("cycles"), "failed": "Disproved"}.get(p["status"], "Not settled")
+            sure = p["status"] == "proven" and not p.get("idle", True)
+            out.append((word if sure or p["status"] != "proven" else "Not valid", "rules, for every input", sure if p["status"] != "bounded" else None))
+        f = r.get("faults")
+        if f and f["tried"]:
+            out.append(("%d / %d" % (f["noticed"], f["tried"]), "planted faults caught", f["noticed"] >= 0.8 * f["tried"]))
+        c = r.get("chip")
+        if c and c.get("ok"):
+            goal = d.get("mhz")
+            out.append(("%g MHz" % c["mhz"] if c.get("mhz") else "Fits", "on " + c["device"].split(",")[0], None if not goal or not c.get("mhz") else c["mhz"] >= goal))
+        s = r.get("synthesis", {})
+        if s.get("ok"):
+            out.append(("{:,}".format(s["gates"]), "gates, {:,} flip-flops".format(s["flipflops"]), None))
+        return out
+    needs, values = d.get("needs") or [], sim.get("values", {})
+    bad = meets(values, needs)
+    out.append(("%d / %d" % (len(needs) - len(bad), len(needs)), "requirements met", not bad))
+    b = r.get("builds")
+    if b and b["tried"]:
+        out.append(("%d / %d" % (b["good"], b["tried"]), "simulated builds pass", b["good"] >= 0.95 * b["tried"]))
+    t = r.get("temperatures")
+    if t:
+        out.append(("%g to %g °C" % (min(x["celsius"] for x in t), max(x["celsius"] for x in t)), "temperature range", not any(x["failed"] for x in t)))
+    if r.get("stress"):
+        x = max(r["stress"], key=lambda q: q["percent"])
+        out.append(("%g %%" % x["percent"], "of its limit: %s, the hardest worked part" % x["ref"], x["percent"] <= 80))
+    return out
+
+
+def header(s: Sheet, d: dict, r: dict) -> float:
+    s.box(M, 34, M + 5, 80, fill=GREEN, r=2)
+    s.text(d.get("title") or d.get("top") or "Circuit", M + 18, 58, INK, 23, "Sans-Bold", most=W - 2 * M - 18)
+    kind = "Digital design" if d["kind"] == "logic" else "Circuit"
+    s.text("%s  ·  every figure on this sheet comes from the tools named below" % kind, M + 18, 79, SOFT, 12.5)
+    shown = facts(d, r)[:5]
+    y, w = 100, (W - 2 * M - 12 * (len(shown) - 1)) / max(1, len(shown))
+    for k, (value, what, good) in enumerate(shown):
+        x = M + k * (w + 12)
+        s.box(x, y, x + w, y + 74, edge=EDGE, r=8)
+        c = INK if good is None else GREEN if good else RED
+        s.text(value, x + 14, y + 35, c, 20, "Sans-Bold", most=w - 24)
+        s.text(what, x + 14, y + 57, SOFT, 11.5, most=w - 24)
+    return y + 74 + 34
+
+
+def footer(s: Sheet, y: float, r: dict):
+    s.line([(M, y), (W - M, y)], EDGE)
+    s.text("Checked with " + ", ".join("%s %s" % x for x in r["tools"].items() if x[1]), M, y + 22, SOFT, 11, most=W - 2 * M - 250)
+    s.text("ARO  ·  tested in software, not yet built", W - M, y + 22, SOFT, 11, anchor="rs")
+
+
+def charts(d: dict) -> list:
+    out = []
+    for n, a in enumerate(d["analyses"]):
+        kind = a["command"].split()[0].lower()
+        if not a.get("plot") or kind == "op" or not os.path.exists("plot%d.txt" % n):
+            continue
+        rows = [[float(x) for x in line.split()] for line in open("plot%d.txt" % n) if line.strip()]
+        k = len(a["plot"])
+        rows = [r for r in rows if len(r) >= k + 1 and all(map(math.isfinite, r))]
+        if len(rows) >= 2:
+            out.append((a, kind, rows[:: max(1, len(rows) // 4000)]))
+    return out[:4]
+
+
+def quantity(names: list) -> str:
+    kinds = {"dB" if re.match(r"vdb\(", n, re.I) else "V" if re.match(r"v\([^)]*\)$", n, re.I) else "A" if re.match(r"i\(|@|.*#branch$", n, re.I) else "deg" if re.match(r"vp\(", n, re.I) else "" for n in names}
+    return kinds.pop() if len(kinds) == 1 else ""
+
+
+def draw_circuit(d: dict, r: dict) -> bool:
+    shown = charts(d)
+    if not shown:
+        return False
+    each = 300
+    s = Sheet(208 + each * len(shown) + 50)
+    top = header(s, d, r)
+    for i, (a, kind, rows) in enumerate(shown):
+        y = top + i * each
+        x0, x1, y0, y1 = M + 62, W - M - 10, y + 34, y + each - 62
+        log = kind == "ac" and rows[0][0] > 0
+        xs = [math.log10(q[0]) if log else q[0] for q in rows]
+        ys = [v for q in rows for v in q[1:len(a["plot"]) + 1]]
+        lo, hi = min(ys), max(ys)
+        pad = (hi - lo) * 0.08 or abs(hi) * 0.1 or 1
+        lo, hi, xa, xb = lo - pad, hi + pad, min(xs), max(xs)
+        if xb <= xa:
+            continue
+        px, py = lambda v: x0 + (v - xa) / (xb - xa) * (x1 - x0), lambda v: y1 - (v - lo) / (hi - lo) * (y1 - y0)
+        unit = quantity(a["plot"][:4])
+        s.text(a.get("title") or a["command"], M, y + 12, INK, 14.5, "Sans-Bold")
+        for v in ticks(lo, hi):
+            s.line([(x0, py(v)), (x1, py(v))], GRID)
+            s.text("%g dB" % round(v, 6) if unit == "dB" else nice(v, unit), x0 - 10, py(v) + 4, SOFT, 11, anchor="rs")
+        for v in ([float(e) for e in range(math.ceil(xa), math.floor(xb) + 1)] if log else ticks(xa, xb, 8)):
+            s.line([(px(v), y0), (px(v), y1)], GRID)
+            s.text(nice(10 ** v if log else v, "Hz" if log else "s" if kind == "tran" else ""), px(v), y1 + 18, SOFT, 11, anchor="ms")
+        s.line([(x0, y1), (x1, y1)], "#A9B8AC")
+        x = x1
+        for j in reversed(range(len(a["plot"][:4]))):
+            name = a["plot"][j]
+            x -= s.width(name, 12, "SansMono-Regular")
+            s.text(name, x, y + 12, INK, 12, "SansMono-Regular")
+            s.line([(x - 24, y + 8), (x - 7, y + 8)], LINES[j], 2.5)
+            x -= 46
+        for j in range(len(a["plot"][:4])):
+            s.line([(px(xs[q]), py(v[j + 1])) for q, v in enumerate(rows)], LINES[j], 2)
+    footer(s, top + each * len(shown), r)
+    s.save("aro-plot.txt")
+    return True
+
+
+def blocks_picture(d: dict):
+    """The blocks and the wires between them, read from the synthesised design. Copies of the same block are one box."""
+    from PIL import Image
+    top = d["top"]
+    if run(["yosys", "-q", "-p", "plugin -i slang; read_slang --keep-hierarchy --top %s %s; hierarchy -top %s; opt_clean; write_json blocks.json" % (top, " ".join(d["files"]), top)], 60)["code"] != 0:
+        return None
+    m = json.load(open("blocks.json"))["modules"]
+    main_ = m.get(top)
+    if not main_:
+        return None
+    kind = lambda t: t.lstrip("\\").split("$")[0]
+    count, out, into = {}, {}, {}
+    for c in main_["cells"].values():
+        block = "" if c["type"].startswith("$") else kind(c["type"])
+        if block:
+            count[block] = count.get(block, 0) + 1
+        for port, bits in c["connections"].items():
+            way = c.get("port_directions", {}).get(port, "")
+            for b in bits:
+                if isinstance(b, int):
+                    (out if way == "output" else into).setdefault(b, set()).add(block)
+    if not count or len(count) > 14:
+        return None
+    for port, x in main_["ports"].items():
+        for b in x["bits"]:
+            if isinstance(b, int):
+                (out if x["direction"] == "input" else into).setdefault(b, set()).add("in " if x["direction"] == "input" else "out ")
+    wires = {}
+    clock = {b for n, x in main_["ports"].items() if re.search(r"cl(?:oc)?k|rst|reset", n, re.I) for b in x["bits"] if isinstance(b, int)}
+    for b in out:
+        if b not in clock:
+            for a in out[b]:
+                for z in into.get(b, ()):
+                    if a != z or count.get(a, 0) > 1:
+                        wires[(a, z)] = wires.get((a, z), 0) + 1
+    names = {n for w in wires for n in w} | set(count)
+    label = {"": "control and\\nconnecting logic", "in ": "inputs", "out ": "outputs"}
+    q = lambda n: '"%s"' % n
+    g = ["digraph{rankdir=LR;bgcolor=white;nodesep=0.35;ranksep=0.9;node[fontname=\"Noto Sans\",fontsize=13,fontcolor=\"%s\",color=\"%s\",shape=box,style=\"rounded\",penwidth=1.3,margin=\"0.22,0.13\"];"
+         "edge[fontname=\"Noto Sans\",fontsize=11,fontcolor=\"%s\",color=\"#7D8F80\",arrowsize=0.7];" % (INK, GREEN, SOFT)]
+    for n in sorted(names):
+        text = label.get(n, n + ("\\n× %d" % count[n] if count.get(n, 1) > 1 else ""))
+        extra = ',color="%s",fontcolor="%s"' % (EDGE if n in ("in ", "out ") else "#A9B8AC", SOFT) if n in label else ',style="rounded,filled",fillcolor="#EAF6EC"'
+        g.append('%s[label="%s"%s];' % (q(n), text, extra))
+    if "in " in names:
+        g.append('{rank=source;"in "}')
+    if "out " in names:
+        g.append('{rank=sink;"out "}')
+    for (a, z), bits in sorted(wires.items()):
+        g.append('%s->%s[label=" %d %s ",penwidth=%.1f];' % (q(a), q(z), bits, "bit" if bits == 1 else "bits", min(3, 1 + bits / 128)))
+    with open("blocks.dot", "w") as f:
+        f.write("\n".join(g) + "}")
+    if run(["dot", "-Tpng", "-Gdpi=144", "-o", "blocks.png", "blocks.dot"], 30)["code"] != 0:
+        return None
+    im = Image.open("blocks.png").convert("RGB")
+    most = ((W - 2 * M) * 2, 760)
+    k = min(1.0, most[0] / im.width, most[1] / im.height)
+    return im.resize((int(im.width * k), int(im.height * k)), Image.LANCZOS) if k < 1 else im
+
+
+def draw_logic(d: dict, r: dict) -> bool:
+    """The figures, the blocks, and the test bench's own signals from the simulator's recording."""
+    shown = [x for x in recording("wave.vcd", False) if x["kind"] != "integer"][:14]
+    try:
+        picture = blocks_picture(d)
+    except (OSError, ValueError, KeyError):
+        picture = None
+    if not shown and not picture:
+        return False
+    row, high_ = 32, (picture.height / 2 + 62 if picture else 0)
+    s = Sheet(208 + high_ + (row * len(shown) + 62 if shown else 0) + 50)
+    y = header(s, d, r)
+    if picture:
+        s.text("Blocks", M, y + 12, INK, 14.5, "Sans-Bold")
+        s.text("the wires between them, without clock and reset", M + 62, y + 12, SOFT, 11.5)
+        s.im.paste(picture, (int(W - picture.width / 2), int((y + 26) * 2)))
+        y += high_
+    if shown:
+        waves(s, shown, y, row)
+        y += row * len(shown) + 62
+    footer(s, y, r)
+    s.save("aro-plot.txt")
+    return True
+
+
+def waves(s: Sheet, shown: list, top: float, row: int):
+    changes = sorted({t for x in shown for t, _ in x["at"]})
+    # A long simulation shows its liveliest stretch: where signals other than the clock change most.
+    clock = max(shown, key=lambda x: len(x["at"]))
+    busy = sorted(t for x in shown if x is not clock or len(shown) == 1 for t, _ in x["at"])
+    span, begin = min(len(changes) - 1, 60), 0
+    if len(changes) > 61:
+        import bisect
+        begin = max(range(0, len(changes) - 60, 10), key=lambda k: bisect.bisect(busy, changes[k + 60]) - bisect.bisect(busy, changes[k]))
+    start, end = changes[begin], max(changes[begin + span], changes[begin] + 1)
+    shown.sort(key=lambda x: (x is not clock, x["bits"] > 1))
+    x0, x1 = M + 170, W - M
+    px = lambda t: x0 + max(0, min(1, (t - start) / (end - start))) * (x1 - x0)
+    s.text("Signals", M, top + 12, INK, 14.5, "Sans-Bold")
+    s.text("one part of the simulation" if begin or end < changes[-1] else "the whole simulation", M + 66, top + 12, SOFT, 11.5)
+    top += 30
+    for v in ticks(start, end, 8):
+        s.line([(px(v), top), (px(v), top + row * len(shown))], GRID)
+    for i, x in enumerate(shown):
+        low, high = top + i * row + 25, top + i * row + 7
+        mid = (low + high) / 2
+        s.text(x["name"], M, low - 4, INK, 12, "SansMono-Regular", most=130)
+        if x["bits"] > 1:
+            s.text("[%d]" % x["bits"], M + 158, low - 4, SOFT, 10, anchor="rs")
+        steps = [p for k, p in enumerate(x["at"]) if p[0] <= end and (k + 1 == len(x["at"]) or x["at"][k + 1][0] != p[0])]
+        while len(steps) > 1 and steps[1][0] <= start:
+            steps.pop(0)
+        if x["bits"] == 1:
+            level = {"0": low, "1": high}
+            pts, before = [], None
+            for k, (t, v) in enumerate(steps):
+                a, b, at = px(t), px(steps[k + 1][0] if k + 1 < len(steps) else end), level.get(v)
+                if at is None:
+                    s.d.rectangle((a * 2, high * 2, b * 2, low * 2), fill="#FBE3E3")
+                    s.line([(a, mid), (b, mid)], RED, 1.5)
+                    if pts:
+                        s.line(pts, LINES[0], 1.7)
+                    pts = []
+                else:
+                    pts += [(a, at), (b, at)]
+                before = v
+            if len(pts) > 1:
+                s.line(pts, LINES[0], 1.7)
+            continue
+        for k, (t, v) in enumerate(steps):
+            a, b = px(t), px(steps[k + 1][0] if k + 1 < len(steps) else end)
+            unknown = bool(set(v) & {"x", "z"})
+            slope = min(3.0, (b - a) / 2)
+            left_ = a if k == 0 else a + slope
+            right_ = b if k + 1 == len(steps) else b - slope
+            shape = [(left_, high), (right_, high), *([(b, mid)] if k + 1 < len(steps) else []), (right_, low), (left_, low), *([(a, mid)] if k else [])]
+            if b - a >= 1:
+                s.d.polygon([(p * 2, q * 2) for p, q in shape], fill="#FBE3E3" if unknown else "#EAF3F9", outline=RED if unknown else LINES[0], width=2)
+            value = shown_value(x, v)
+            if b - a > s.width(value, 11, "SansMono-Regular") + 10:
+                s.text(value, (a + b) / 2, low - 5, INK, 11, "SansMono-Regular", anchor="ms")
+    for v in ticks(start, end, 8):
+        s.text(nice(v * tick_seconds(), "s"), px(v), top + row * len(shown) + 16, SOFT, 10.5, anchor="ms")
+
+
+def tick_seconds() -> float:
+    with open("wave.vcd", errors="replace") as f:
+        m = re.search(r"\$timescale\s+(\d+)\s*([munpf]?s)", f.read(2000))
+    return int(m.group(1)) * {"s": 1, "ms": 1e-3, "us": 1e-6, "ns": 1e-9, "ps": 1e-12, "fs": 1e-15}[m.group(2)] if m else 1.0
+
+
+def main() -> None:
+    with open("design.json") as f:
+        d = json.load(f)
+    if d["kind"] == "logic":
+        result = logic(d)
+    else:
+        result = circuit(d)
+    try:
+        result["picture"] = draw_logic(d, result) if d["kind"] == "logic" else draw_circuit(d, result)
+    except Exception as e:  # noqa: BLE001 - a missing picture never spoils a checked result
+        result["picture"], result["picture_problem"] = False, "%s: %s" % (type(e).__name__, str(e)[:200])
+    result["sha256"] = {n: hashlib.sha256(open(n, "rb").read()).hexdigest() for n in d.get("record", [])}
+    result["seconds"] = round(time.time() - START, 1)
+    with open("aro-result.json", "w") as f:
+        json.dump(result, f)
+    print("checked in %.1f s" % result["seconds"])
+
+
+if __name__ == "__main__":
+    main()
