@@ -27,7 +27,9 @@
 import { ONE_ASSISTANT_RULE } from '../_shared/one_assistant.ts';
 import { SPOKEN_INPUT_RULE } from '../_shared/spoken.ts';
 import { studioBlock, studioHint } from '../_shared/studio_hint.ts';
-import { aboutElectronics, electronicsBlock } from '../_shared/electronics/ask.ts';
+import { aboutElectronics, designFromPicture, type DesignKind, electronicsBlock } from '../_shared/electronics/ask.ts';
+import { readBack } from '../_shared/electronics/picture.ts';
+import { aroThinkers } from '../_shared/aro_thinkers.ts';
 import type { VisualProject } from '../_shared/visual/records.ts';
 import { mayRecall, recallBlock, recallHint, recallVisual } from '../_shared/visual/recall.ts';
 import { practiceBlock, practiceHint, practiceMemory } from '../_shared/practice/recall.ts';
@@ -59,7 +61,7 @@ import { extractMemories, hasMemoryCue, kindOf, memoryBlock, MEMORY_OFF_NOTE, pa
 import { condenseConversation } from '../_shared/summary.ts';
 import { helpBlock, matchHelp, type Overview } from '../_shared/aro_help.ts';
 import { verificationMarkdown, verifyAnswer, worthVerifying } from '../_shared/verify.ts';
-import { browserTaskRequest, type LibraryModel, matchLibraryFiles, namedFiles, planBlock, type PlanProposal, propose3d, followUpEdit, proposeBrowserTask, proposeImage, proposePlan, splitDocuments, stripPlanBlocks } from '../_shared/orchestrator.ts';
+import { browserTaskRequest, type LibraryModel, matchLibraryFiles, namedFiles, planBlock, type PlanProposal, propose3d, followUpEdit, proposeBrowserTask, proposeElectronics, proposeImage, proposePlan, splitDocuments, stripPlanBlocks } from '../_shared/orchestrator.ts';
 import { type EarlierPicture, earlierPictures, namesOwnPhoto, whichPicture } from '../_shared/photo_edits.ts';
 import { BridgeRegistry } from '../_shared/bridge.ts';
 import { imageEnabled, MAX_REFERENCES } from '../aro-jobs/image_engine.ts';
@@ -190,6 +192,70 @@ function orchestratorStream(text: string, meta: Record<string, unknown>, plan?: 
       controller.enqueue(sseFrame({ delta: plan ? text + planBlock(plan.id, kind) : text }));
       controller.enqueue(SSE_DONE);
       controller.close();
+    },
+  });
+  return new Response(stream, { headers: SSE_HEADERS });
+}
+
+/** A design from pictures in the chat: what was read is shown, and it starts by itself only when nothing was unclear. */
+function designFromPictures(p: {
+  db: Db; uid: string; admin: boolean; env: (name: string) => string | undefined; fetchImpl?: typeof fetch; pictures: Picture[]; kind: DesignKind; said: string; conversationId: unknown;
+  planFor: (plan: PlanProposal) => Promise<PlanProposal>; speak: (text: string) => Promise<string>;
+}): Response {
+  const { db, uid, admin, env, fetchImpl } = p;
+  const traceId = crypto.randomUUID();
+  const log = (e: { provider: string; model: string; servedBy: string }, usage: Usage | undefined, latencyMs: number, status: 'ok' | 'error' = 'ok') =>
+    logUsage(db, { traceId, userId: uid, surface: 'chat', provider: 'aro', aroModel: 'aro-vision', model: e.model, servedBy: e.servedBy, usage, latencyMs, status }, env, fetchImpl);
+  const stream = new ReadableStream<Uint8Array>({
+    async start(controller) {
+      const stopPings = keepAlive(controller);
+      const steps = new StepTracker((f) => controller.enqueue(f));
+      const paid: { model: string; via?: string }[] = [];
+      try {
+        controller.enqueue(sseFrame({ meta: { servedBy: 'aro', model: 'orchestrator', traceId, routed: 'aro-electronics' } }));
+        const looking = steps.start('read', p.pictures.length === 1 ? 'Reading the picture' : `Reading ${p.pictures.length} pictures`);
+        const onStatus = (status: string) => controller.enqueue(sseFrame({ status }));
+        const gateway = new VisionGateway({ provider: 'aro', kind: 'openai', baseUrl: '', apiKey: '', model: 'aro-1.5', servedBy: 'aro' }, {
+          db, user: uid, admin, env, fetchImpl, conversationId: p.conversationId, surface: 'chat', traceId, onStatus, log: (c) => log(c.endpoint, c.usage, c.latencyMs, c.status),
+        });
+        const { readForDesign } = await import('../_shared/electronics/read_picture.ts');
+        const got = await readForDesign({
+          gateway, pictures: p.pictures, words: p.said, onStatus, fetchImpl, budgetMs: 120_000, endpoints: () => aroThinkers(db, uid, admin, env, fetchImpl, true, true, p.said, paid),
+          onUsage: (u) => void log({ provider: 'aro', model: u.model, servedBy: u.servedBy }, { input: u.input ?? 0, output: u.output ?? 0 }, u.latencyMs),
+        });
+        if (!got.seen) {
+          steps.done(looking, { title: 'Looked at the picture: no circuit found' });
+          controller.enqueue(sseFrame({ delta: await p.speak(`I can't see a circuit or a chip in this picture. ${got.summary}`.trim()) }));
+        } else {
+          const { seen } = got;
+          steps.done(looking, { title: `Read the picture · ${plural(seen.parts.length, 'part')}`, items: seen.parts.slice(0, 20).map((x) => ({ title: `${x.ref} ${x.value || 'value not readable'}` })) });
+          const kind = got.design ?? p.kind;
+          const clear = !seen.unclear.length && !seen.parts.some((x) => x.sure === 'guess');
+          const base = proposeElectronics(p.said, [], kind)!;
+          const plan = await p.planFor({
+            ...base, title: `${kind === 'logic' ? 'Chip design' : 'Circuit'}: ${seen.title}`, autoStart: clear, notes: [...seen.unclear.slice(0, 5).map((u) => `Not clear in the picture: ${u}`), ...base.notes],
+            jobs: base.jobs.map((j) => ({ ...j, input: { ...j.input, brief: [p.said.trim(), got.brief].filter(Boolean).join('\n\n'), seen } })), intro: readBack(seen, clear),
+          });
+          const made = await db.rpc<{ plan?: { id: string }; error?: string }>('aro_job_plan_create', {
+            p_user: uid,
+            p_plan: { title: plan.title, summary: plan.summary, notes: plan.notes, jobs: plan.jobs, conversation_id: typeof p.conversationId === 'string' ? p.conversationId.slice(0, 128) : null },
+            p_approve: clear,
+          }).catch((e) => (console.warn('plan creation failed', e), null));
+          if (made?.plan) {
+            controller.enqueue(sseFrame({ meta: { servedBy: 'aro', model: 'orchestrator', traceId, routed: 'aro-electronics', plan: made.plan.id } }));
+            controller.enqueue(sseFrame({ plan: made.plan }));
+            controller.enqueue(sseFrame({ delta: plan.intro + planBlock(made.plan.id) }));
+          } else controller.enqueue(sseFrame({ delta: await p.speak(made?.error ?? 'I could not start the design just now. Try again in a moment.') }));
+        }
+      } catch (err) {
+        for (const x of paid) await refund(db, uid, x.model, x.via).catch(() => {});
+        console.error('ai-router: a design from a picture failed', err instanceof Error ? err.message : err);
+        steps.failOpen();
+        controller.enqueue(sseFrame({ error: err instanceof ProviderError ? err.message : 'The picture could not be read just now. Try again in a moment.' }));
+      } finally {
+        stopPings();
+        try { controller.enqueue(SSE_DONE); controller.close(); } catch { /* the reader left */ }
+      }
     },
   });
   return new Response(stream, { headers: SSE_HEADERS });
@@ -513,6 +579,15 @@ export async function handleRequest(req: Request, deps: RouterDeps): Promise<Res
         if (!created?.plan) return reply(created?.error ?? 'I could not prepare the browser plan just now. Try again in a moment.', meta);
         return orchestratorStream(task.intro, { ...meta, plan: created.plan.id }, created.plan);
       }
+    }
+
+    // "Simulate this circuit" with a picture: ARO Vision reads it, code checks the reading, and the design begins from that.
+    const circuitPhotos = last && Array.isArray(last.content) ? last.content.filter((p) => p.type === 'image') : [];
+    const drawn = circuitPhotos.length ? designFromPicture(said) : null;
+    if (drawn && await db.rpc<{ id: string }[]>('aro_engine_list', {}).then((l) => !!l?.some((e) => e.id === 'electronics.design'), () => false)) {
+      const circuit = await preparePictures(circuitPhotos);
+      if (typeof circuit === 'string') return jsonResponse({ error: circuit }, 400);
+      return designFromPictures({ db, uid: user.uid, admin: limits.admin === true, env, fetchImpl: deps.fetchImpl, pictures: circuit, kind: drawn, said, conversationId: body.conversationId, planFor, speak });
     }
 
     // ARO Image: "draw…", "make a logo…", or a photo with "remove the background" starts a plan at once (the price is in

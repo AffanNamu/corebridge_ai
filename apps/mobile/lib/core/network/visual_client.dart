@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import '../../domain/entities/circuit_reading.dart';
 import '../../domain/entities/visual_project.dart';
 import '../utils/cancel_token.dart';
 import '../utils/photo_privacy.dart';
@@ -87,16 +88,33 @@ class VisualClient {
   ///
   /// [watching]: nobody asked, so [id] only says what the work is about and nothing is stored. [first]: the camera has just
   /// gone on and ARO speaks first, in the phone's language [lang] when nothing was said yet.
-  Stream<VisualEvent> live(VisualAsk ask, {String? id, List<({bool user, String text})> said = const [], bool watching = false, bool first = false, String lang = '', CancelToken? cancel}) => _events({
+  Stream<VisualEvent> live(VisualAsk ask, {String? id, List<({bool user, String text})> said = const [], bool watching = false, bool first = false, String lang = '', String? studio, CancelToken? cancel}) => _events({
         'action': 'live',
+        if (studio != null) 'studio': studio,
         ...SpeechChoice.current.forServer,
         ...ask.toMap(watching ? null : id),
         if (watching) ...{'watching': true, if (first) 'first': true, if (lang.isNotEmpty) 'lang': lang, if (id != null) 'about': id},
         if ((id == null || watching) && said.isNotEmpty) 'said': [for (final s in said) {'role': s.user ? 'user' : 'aro', 'text': s.text}],
       }, cancel, _open());
 
-  /// [kept]: a connection that stays open for the next request.
+  /// Electronics Studio: the parts, connections and figures in up to four pictures. Nothing is saved but ARO's notes on them.
+  Future<PictureReading> readCircuit(List<VisualPicture> pictures, {String message = '', void Function(String text)? onStatus, CancelToken? cancel}) async {
+    await for (final m in _frames({'action': 'circuit_read', ...SpeechChoice.current.forServer, ...VisualAsk(turnId: '', message: message, pictures: pictures).toMap(null)}, cancel)) {
+      if (m['type'] == 'status') onStatus?.call(m['text'] as String? ?? '');
+      if (m['type'] == 'reading') return PictureReading.fromMap(m);
+    }
+    throw const HttpException('The picture could not be read just now. Try again in a moment.');
+  }
+
   Stream<VisualEvent> _events(Map<String, dynamic> body, CancelToken? cancel, [HttpClient? kept]) async* {
+    await for (final m in _frames(body, cancel, kept)) {
+      final event = VisualEvent.fromMap(m);
+      if (event != null) yield event;
+    }
+  }
+
+  /// [kept]: a connection that stays open for the next request.
+  Stream<Map<String, dynamic>> _frames(Map<String, dynamic> body, CancelToken? cancel, [HttpClient? kept]) async* {
     final client = kept ?? HttpClient();
     var whole = false;
     cancel?.onCancel(() { if (!whole) _drop(client); });
@@ -106,8 +124,7 @@ class VisualClient {
         if (!line.startsWith('data: {')) continue;
         final m = jsonDecode(line.substring(6)) as Map<String, dynamic>;
         if (m['type'] == 'error') throw HttpException(m['message'] as String? ?? 'ARO could not answer.');
-        final event = VisualEvent.fromMap(m);
-        if (event != null) yield event;
+        yield m;
       }
       whole = true;
     } catch (_) {

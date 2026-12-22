@@ -329,6 +329,19 @@ export function seenBlock(s: Seen | undefined): string {
     '\nKeep the names, values and connections of the picture. When one has to change, change it and say why in assumptions, with its name. For everything that is not clear or only likely, say in assumptions what you took.';
 }
 
+/** For the chat: what ARO read, so that a mistake is seen before the design is used. */
+export function readBack(s: Seen, starts: boolean): string {
+  const parts = s.parts.slice(0, 15).map((p) => `- **${p.ref}** ${p.what}: ${p.value ? `${p.value}${doubt(p.sure)}` : 'value not readable'}`);
+  return [
+    `This is what I read in your picture (${s.title}):`, '', ...parts, ...(s.parts.length > 15 ? [`- and ${s.parts.length - 15} more parts`] : []),
+    ...s.figures.slice(0, 8).map((f) => `- ${f.name}: ${f.value}${doubt(f.sure)}`), '',
+    ...(s.unclear.length ? ['Not clear in the picture:', ...s.unclear.slice(0, 6).map((u) => `- ${u}`), ''] : []),
+    starts
+      ? 'I am designing and testing it now with real tools, and the report will be in your Library. If a value is wrong, cancel it and send the picture again with the right one.'
+      : 'Send the picture again with the missing values, or open Electronics Studio to correct them one by one. If you start it like this, ARO chooses what is missing and says so in the report.',
+  ].join('\n');
+}
+
 /** The figures of the picture count as the user's own requirements; the values of parts don't. */
 export const seenFigures = (s: Seen | undefined): string => (s ? s.figures.filter((f) => f.sure === 'sure').map((f) => `${f.name}: ${f.value}`).join('. ') : '');
 

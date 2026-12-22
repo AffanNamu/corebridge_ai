@@ -179,6 +179,8 @@ export class LiveTalk {
   view: LiveView;
   /** A still picture from the camera, or null when it is off. */
   picture: (() => ImageAttachment | null) | null = null;
+  /** The studio the talk belongs to: ARO then leads it to what that studio makes. */
+  studio?: 'electronics';
   private said: { role: 'user' | 'aro'; text: string }[] = [];
   private turn = 0;
   private closed = false;
@@ -356,6 +358,9 @@ export class LiveTalk {
   }
 
   private next(): void { if (this.view.mic) this.listen(); else this.set({ state: 'quiet', heard: '' }); }
+  /** What the user has said so far, for the studio that takes the talk over. */
+  get userWords(): string { return this.said.filter((s) => s.role === 'user').map((s) => s.text).join('\n'); }
+
   private remember(role: 'user' | 'aro', text: string): void { this.said = [...this.said, { role, text }].slice(-12); }
 
   ask(text: string): Promise<void> { return this.request(text, false); }
@@ -410,7 +415,7 @@ export class LiveTalk {
       const photo = this.picture?.() ?? null;
       if (watching && !photo) return;
       waitAgain();
-      const ask = { id: this.view.projectId ?? undefined, turnId, message: text, images: photo ? [photo] : [], taken: 'live' as const, signal: abort.signal, said: this.said, watching, first, lang: navigator.language };
+      const ask = { id: this.view.projectId ?? undefined, turnId, message: text, images: photo ? [photo] : [], taken: 'live' as const, signal: abort.signal, said: this.said, watching, first, lang: navigator.language, studio: this.studio };
       for await (const e of askLive(ask)) {
         if (gone()) return;
         if (e.type === 'live') {

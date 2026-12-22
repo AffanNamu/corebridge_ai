@@ -7,9 +7,11 @@ import '../../core/studios/electronics.dart';
 import '../../core/studios/studio_catalog.dart';
 import '../../core/theme/app_theme.dart';
 import '../../domain/entities/aro_asset.dart';
+import '../../domain/entities/circuit_reading.dart';
 import '../widgets/aro_ui.dart';
 import '../widgets/asset_widgets.dart';
 import '../widgets/chat_result.dart' show electronicsSummary;
+import '../widgets/electronics/circuit_pictures.dart';
 import '../widgets/plan_card.dart';
 import '../widgets/shell_menu_button.dart';
 
@@ -38,6 +40,8 @@ class _ElectronicsStudioScreenState extends ConsumerState<ElectronicsStudioScree
   // What the user already asked for in the chat (docs/STUDIO_HINTS.md).
   late final _brief = TextEditingController(text: takeStudioPrefill(ref));
   DesignKind _kind = DesignKind.circuit;
+  CircuitSeen? _seen;
+  bool _reading = false;
   String? _planId;
   bool _starting = false;
 
@@ -55,7 +59,7 @@ class _ElectronicsStudioScreenState extends ConsumerState<ElectronicsStudioScree
     FocusScope.of(context).unfocus();
     setState(() => _starting = true);
     try {
-      final plan = await ref.read(jobsClientProvider).submit(engine: 'electronics.design', input: {'brief': brief, 'kind': _kind.name}, title: _kind.title);
+      final plan = await ref.read(jobsClientProvider).submit(engine: 'electronics.design', input: {'brief': brief, 'kind': _kind.name, if (_seen != null) 'seen': _seen!.toMap()}, title: _kind.title);
       if (mounted) setState(() => _planId = plan.id);
     } catch (e) {
       if (mounted) _say(e.toString().replaceFirst(RegExp(r'^\w+Exception: '), ''));
@@ -124,6 +128,18 @@ class _ElectronicsStudioScreenState extends ConsumerState<ElectronicsStudioScree
           ]),
           const SizedBox(height: 10),
           TextField(controller: _brief, minLines: 4, maxLines: 9, maxLength: 4000, decoration: InputDecoration(hintText: _kind.hint, hintMaxLines: 4)),
+          CircuitPictures(
+            words: () => _brief.text.trim(),
+            seen: _seen,
+            onSeen: (s) => setState(() => _seen = s),
+            onBusy: (b) => setState(() => _reading = b),
+            onWords: (t) { final all = [_brief.text.trim(), t].where((x) => x.isNotEmpty).join('\n'); _brief.text = all.length > 4000 ? all.substring(0, 4000) : all; },
+            onRead: (r) => setState(() {
+              _kind = switch (r.design) { 'logic' => DesignKind.logic, 'circuit' => DesignKind.circuit, _ => _kind };
+              if (_brief.text.trim().isEmpty) _brief.text = r.brief;
+            }),
+          ),
+          const SizedBox(height: 8),
           Wrap(spacing: 4, crossAxisAlignment: WrapCrossAlignment.center, children: [
             Text('Examples:', style: TextStyle(color: AppColors.textMuted, fontSize: 13)),
             for (final (name, brief) in _kind.examples)
@@ -142,7 +158,7 @@ class _ElectronicsStudioScreenState extends ConsumerState<ElectronicsStudioScree
           Align(
             alignment: AlignmentDirectional.centerEnd,
             child: FilledButton.icon(
-              onPressed: _starting || off ? null : _start,
+              onPressed: _starting || _reading || off ? null : _start,
               icon: _starting ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)) : const Icon(Icons.play_arrow_rounded),
               label: const Text('Design and test'),
             ),

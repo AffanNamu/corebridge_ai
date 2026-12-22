@@ -1,6 +1,44 @@
 // Electronics Studio (docs/ELECTRONICS_AND_CHIPS.md). The app has the same: apps/mobile/lib/core/studios/electronics.dart.
 
+import type { ImageAttachment } from './attachments';
+import { events } from './visual';
+
 export type DesignKind = 'circuit' | 'logic';
+
+export type Sure = 'sure' | 'likely' | 'guess';
+export interface SeenPart { ref: string; type: string; what: string; value: string; sure: Sure; basis: 'read' | 'worked_out' | 'user'; from?: string; named?: true }
+/** What a design may take from the user's pictures, as the server checked it (_shared/electronics/picture.ts). */
+export interface Seen {
+  kind: string; title: string; parts: SeenPart[]; nets: { name: string; pins: string[]; sure: Sure }[]; links: string[];
+  figures: { name: string; value: string; sure: Sure; basis: 'read' | 'user' }[]; unclear: string[];
+}
+/** `seen` is null when the picture has nothing to do with electronics. */
+export interface PictureReading { type: 'reading'; seen: Seen | null; design: DesignKind | null; brief: string; summary: string; cautions: string[] }
+
+/** ARO reads the parts, connections and figures in up to four pictures. Nothing is saved but its notes on them. */
+export async function readCircuit(images: ImageAttachment[], message: string, onStatus: (text: string) => void, signal: AbortSignal): Promise<PictureReading> {
+  for await (const e of events<PictureReading | { type: 'status'; text: string }>({ turnId: crypto.randomUUID(), message, images, signal }, { action: 'circuit_read' })) {
+    if (e.type === 'reading') return e;
+    onStatus(e.text);
+  }
+  throw new Error('The picture could not be read just now. Try again in a moment.');
+}
+
+const names = (text: string, ref: string) => new RegExp(`(?<![A-Za-z0-9])${ref.replace(/[^A-Za-z0-9]/g, '\\$&')}(?![A-Za-z0-9])`, 'i').test(text);
+
+/** The user corrects a part. ARO's question about its value is answered with that. */
+export const corrected = (s: Seen, ref: string, value: string): Seen => ({
+  ...s, parts: s.parts.map((p) => (p.ref === ref ? { ...p, value, sure: 'sure', basis: 'user', from: undefined } : p)),
+  unclear: value ? s.unclear.filter((u) => !(names(u, ref) && /value|marking|read/i.test(u))) : s.unclear,
+});
+
+/** A new reading of more pictures keeps what the user corrected. */
+export const keepCorrections = (before: Seen | null, now: Seen): Seen =>
+  (before?.parts ?? []).filter((p) => p.basis === 'user').reduce((s, p) => (s.parts.some((x) => x.ref === p.ref) ? corrected(s, p.ref, p.value) : s), now);
+
+/** How sure ARO is of a value, in words. */
+export const basisOf = (p: SeenPart): string =>
+  p.basis === 'user' ? 'Yours' : !p.value ? 'Not readable' : p.basis === 'worked_out' ? 'From its marking' : { sure: 'Read clearly', likely: 'Likely', guess: 'A guess' }[p.sure];
 
 export const DESIGN_KINDS: Record<DesignKind, { label: string; hint: string; examples: [name: string, brief: string][]; checks: [what: string, how: string][] }> = {
   circuit: {

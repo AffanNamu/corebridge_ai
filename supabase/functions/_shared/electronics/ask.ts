@@ -50,6 +50,27 @@ export function designRequest(text: string): DesignKind | null {
   return about === 'circuit' && CIRCUIT_THING.test(t) ? 'circuit' : null;
 }
 
+const SHOWN = /\b(?:circuits?|schematics?|breadboards?|(?:circuit |pcb )?boards?|pcbs?|(?:block|state|timing|wiring|circuit) diagrams?|diagrams?|waveforms?|amplifiers?|filters?|regulators?|power suppl(?:y|ies)|converters?|oscillators?|chips?|state machines?|fsm)\b/i;
+const FROM_IT = /\b(?:design|simulate|test|verify|build|rebuild|recreate|redesign|improve|optimi[sz]e|make|turn|convert|develop)\b/i;
+/** Work on the picture itself, which is ARO Image's. */
+const ON_THE_PICTURE = /\b(?:back ?grounds?|colou?rs?|redraw|photo|sharp(?:er|en)?|blur\w*|crop|logo|poster|frame|neater|clean(?:er| ?up)?|remove|erase|bright\w*|look like|add (?:a |the )?(?:text|labels?|title)|3 ?d|video|animat\w+|cartoon|realistic)\b/i;
+
+/** The same for a message that comes with a picture: "simulate this circuit" says enough then. */
+export function designFromPicture(text: string): DesignKind | null {
+  const t = text.trim();
+  if (t.length > 8000 || ASKING.test(t) || ELSEWHERE.test(t) || ON_THE_PICTURE.test(t) || NOT_ELECTRONICS.test(t) || aboutOther(t)) return null;
+  const known = designRequest(t);
+  if (known) return known;
+  if (!FROM_IT.test(t) || !SHOWN.test(t.replace(NOT_CHIPS, ' ')) || VHDL_ONLY.test(t)) return null;
+  // "Test this diagram" may be any diagram: something of electronics has to be named.
+  if (!/\b(?:circuits?|schematics?|breadboards?|pcbs?|amplifiers?|regulators?|oscillators?|converters?|power suppl(?:y|ies)|state machines?|fsm|waveforms?|timing diagrams?|chips?)\b/i.test(t) && !aboutElectronics(t)) return null;
+  return aboutElectronics(t) === 'logic' || /\b(?:chips?|state machines?|fsm|timing diagrams?)\b/i.test(t) ? 'logic' : 'circuit';
+}
+const aboutOther = (t: string) => {
+  const verb = t.match(FROM_IT);
+  return !!verb && OTHER_PRODUCT.test(t.slice(verb.index! + verb[0].length).split(/[.!?\n]/)[0].slice(0, 25));
+};
+
 /** For the chat model, when the message is about electronics: how to answer, and what ARO's tools can really do. */
 export function electronicsBlock(kind: DesignKind, canDesign: boolean): string {
   return [

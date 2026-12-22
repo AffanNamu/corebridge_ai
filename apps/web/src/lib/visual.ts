@@ -71,7 +71,7 @@ export interface VisualAsk {
 }
 
 /** One message to ARO Vision, answered in pieces. The same turnId sent again changes the memory only once. */
-export const askVisual = (p: VisualAsk): AsyncGenerator<VisualEvent> => events(p, { action: 'turn' });
+export const askVisual = (p: VisualAsk): AsyncGenerator<VisualEvent> => events<VisualEvent>(p, { action: 'turn' });
 
 /** Somebody is about to talk: the connection is made, and the server reads what the first answer needs. Only a head start. */
 export async function liveReady(): Promise<void> {
@@ -82,13 +82,14 @@ export async function liveReady(): Promise<void> {
 
 /** ARO Live: talk, or a turn in a project when there is real work to do. `watching`: nobody asked, the picture changed. */
 /** `watching`: nobody asked, so the project only says what the work is about and nothing is stored. */
-export const askLive = ({ watching, first, lang, said, ...p }: VisualAsk & { said?: { role: 'user' | 'aro'; text: string }[]; watching?: boolean; first?: boolean; lang?: string }): AsyncGenerator<VisualEvent> =>
-  events(watching ? { ...p, id: undefined } : p, {
-    action: 'live', ...(watching ? { watching: true, ...(first ? { first: true } : {}), ...(lang ? { lang } : {}), ...(p.id ? { about: p.id } : {}) } : {}),
+export const askLive = ({ watching, first, lang, said, studio, ...p }: VisualAsk & { studio?: 'electronics'; said?: { role: 'user' | 'aro'; text: string }[]; watching?: boolean; first?: boolean; lang?: string }): AsyncGenerator<VisualEvent> =>
+  events<VisualEvent>(watching ? { ...p, id: undefined } : p, {
+    action: 'live', ...(studio ? { studio } : {}), ...(watching ? { watching: true, ...(first ? { first: true } : {}), ...(lang ? { lang } : {}), ...(p.id ? { about: p.id } : {}) } : {}),
     ...((!p.id || watching) && said?.length ? { said } : {}),
   });
 
-async function* events(p: VisualAsk, more: Record<string, unknown>): AsyncGenerator<VisualEvent> {
+/** One request to aro-visual, answered in pieces. */
+export async function* events<E extends { type: string }>(p: VisualAsk, more: Record<string, unknown>): AsyncGenerator<E> {
   const res = await fetch(`${functionsUrl()}/aro-visual`, {
     method: 'POST', signal: p.signal, headers: { Authorization: `Bearer ${await idToken()}`, 'content-type': 'application/json' },
     body: JSON.stringify({
@@ -112,9 +113,9 @@ async function* events(p: VisualAsk, more: Record<string, unknown>): AsyncGenera
     buffer = lines.pop() ?? '';
     for (const line of lines) {
       if (!line.startsWith('data: {')) continue;
-      const event = JSON.parse(line.slice(6)) as VisualEvent | { type: 'error'; message: string };
-      if (event.type === 'error') throw new Error(event.message);
-      yield event;
+      const event = JSON.parse(line.slice(6)) as E | { type: 'error'; message: string };
+      if (event.type === 'error') throw new Error((event as { message: string }).message);
+      yield event as E;
     }
   }
 }

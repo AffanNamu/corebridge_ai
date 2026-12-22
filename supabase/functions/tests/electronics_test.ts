@@ -3,6 +3,7 @@
 
 import { assert, assertEquals, assertFalse, assertStringIncludes } from 'jsr:@std/assert@1';
 import { handleRequest as chatRequest } from '../ai-router/handler.ts';
+import { designFromPicture } from '../_shared/electronics/ask.ts';
 import { electronicsDesign } from '../aro-jobs/electronics_engine.ts';
 import { LIVE_ENGINES } from '../aro-jobs/engines.ts';
 import { runJob } from '../aro-jobs/runner.ts';
@@ -234,3 +235,12 @@ Deno.test({ name: 'chat: electronics knowledge comes with an electronics questio
   const off = await chat([FILTER_BRIEF]);
   assertStringIncludes(off.prompt, "ARO can't run a circuit or chip simulator here");
 } });
+
+Deno.test('with a picture, "simulate this circuit" says enough; work on the picture stays with ARO Image', () => {
+  for (const [t, want] of [
+    ['Simulate this circuit', 'circuit'], ['Make this circuit better', 'circuit'], ['Turn this drawing into a tested circuit', 'circuit'], ['Improve this amplifier', 'circuit'], ['Rebuild this schematic for 12 V', 'circuit'],
+    ['Build a chip from this block diagram', 'logic'], ['Turn this state machine into Verilog', 'logic'],
+    ['Redraw this circuit', null], ['Remove the background of this circuit photo', null], ['What is wrong with this circuit?', null], ['Fix my broken circuit board', null], ['Make this for me', null],
+    ['Test this diagram', null], ['Make a video about this circuit', null], ['Make this circuit board look realistic', null], ['Make this Formula 1 race circuit bigger', null], ['Design a poster with these chips', null], ['Make a website for this circuit shop', null],
+  ] as const) assertEquals(designFromPicture(t), want, t);
+});

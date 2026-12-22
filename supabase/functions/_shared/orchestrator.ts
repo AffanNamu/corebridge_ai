@@ -32,7 +32,7 @@ export interface OrchestratorReply {
   reply: string;
 }
 
-import { designRequest } from './electronics/ask.ts';
+import { type DesignKind, designRequest } from './electronics/ask.ts';
 import { LANGUAGE_NAMES, pickVoice, SUPPORTED_LANGUAGES_TEXT, VOICES, voiceHints, wantsVoiceover } from './voice.ts';
 import { APPLICATION_SKILLS, ASKS_FOR_PROFILE, detectSkill } from './profile/skills.ts';
 import { releaseKit } from './kits.ts';
@@ -496,9 +496,10 @@ export function proposeOffice(text: string, documents: AttachedDocument[] = []):
 // ------------------------------------------------------------------ electronics and chips
 
 /** "Design and simulate a 5 V regulator", "write an SPI master in Verilog": aro-jobs/electronics_engine.ts designs it and real tools judge it. */
-export function proposeElectronics(text: string, documents: AttachedDocument[] = []): PlanProposal | null {
+/** `shown`: the kind of design a picture in the message asks for. */
+export function proposeElectronics(text: string, documents: AttachedDocument[] = [], shown: DesignKind | null = null): PlanProposal | null {
   const t = text.trim();
-  const kind = designRequest(t);
+  const kind = shown ?? designRequest(t);
   if (!kind) return null;
   const { material, cut } = jobMaterial(documents);
   const input = { brief: t, kind, ...(material.length ? { material } : {}) };

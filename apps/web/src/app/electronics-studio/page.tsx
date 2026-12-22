@@ -3,12 +3,13 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Check } from 'lucide-react';
 import { AssetDialog } from '@/components/AssetDialog';
+import { CircuitPictures } from '@/components/electronics/CircuitPictures';
 import { StudioGlyph } from '@/components/Icons';
 import { PlanCard } from '@/components/PlanCard';
 import { Shell } from '@/components/Shell';
 import { type Asset, callFn, type Plan } from '@/lib/api';
 import { RequireAuth } from '@/lib/auth';
-import { DESIGN_KINDS, type DesignKind } from '@/lib/electronics';
+import { DESIGN_KINDS, type DesignKind, type Seen } from '@/lib/electronics';
 import { electronicsSummary, hasThumbnail } from '@/lib/office';
 import { alert } from '@/lib/pidgin';
 import { takeStudioPrefill } from '@/lib/studio_hint';
@@ -17,6 +18,8 @@ export default function ElectronicsStudioPage() {
   const [kind, setKind] = useState<DesignKind>('circuit');
   const [brief, setBrief] = useState('');
   const [planId, setPlanId] = useState<string | null>(null);
+  const [seen, setSeen] = useState<Seen | null>(null);
+  const [reading, setReading] = useState(false);
   const [busy, setBusy] = useState(false);
   /** null: not known yet. */
   const [ready, setReady] = useState<boolean | null>(null);
@@ -43,7 +46,7 @@ export default function ElectronicsStudioPage() {
     if (text.length < 10) return alert('Say in a sentence or two what it should do.');
     setBusy(true);
     try {
-      const r = await callFn<{ plan: Plan }>('aro-jobs', 'job_submit', { engine: 'electronics.design', title: kind === 'logic' ? 'Design and test the chip' : 'Design and test the circuit', input: { brief: text, kind } });
+      const r = await callFn<{ plan: Plan }>('aro-jobs', 'job_submit', { engine: 'electronics.design', title: kind === 'logic' ? 'Design and test the chip' : 'Design and test the circuit', input: { brief: text, kind, ...(seen ? { seen } : {}) } });
       setPlanId(r.plan.id);
     } catch (e) {
       alert(e instanceof Error ? e.message : String(e));
@@ -67,13 +70,17 @@ export default function ElectronicsStudioPage() {
                 ))}
               </div>
               <textarea className="input mt-3 min-h-[130px]" maxLength={4000} aria-label="Brief" placeholder={of.hint} value={brief} onChange={(e) => setBrief(e.target.value)} />
-              <div className="mt-2 flex flex-wrap items-center gap-2 text-sm">
+              <CircuitPictures
+                words={brief} seen={seen} onSeen={setSeen} onBusy={setReading} onWords={(t) => setBrief((b) => [b.trim(), t].filter(Boolean).join('\n').slice(0, 4000))}
+                onRead={(r) => { if (r.design) setKind(r.design); if (r.brief) setBrief((b) => b.trim() || r.brief); }}
+              />
+              <div className="mt-3 flex flex-wrap items-center gap-2 text-sm">
                 <span className="text-text-muted">Examples:</span>
                 {of.examples.map(([name, text]) => <button key={name} type="button" className="text-accent-text underline-offset-2 hover:underline" onClick={() => setBrief(text)}>{name}</button>)}
               </div>
               <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
                 <p className="text-sm text-text-muted">{ready === false ? 'Not switched on yet. ARO already answers electronics questions in the chat.' : 'Runs in the background. A larger design takes longer.'}</p>
-                <button className="btn-primary" disabled={busy || ready === false} onClick={start}>Design and test</button>
+                <button className="btn-primary" disabled={busy || reading || ready === false} onClick={start}>Design and test</button>
               </div>
               {planId && <PlanCard key={planId} planId={planId} onOpenAsset={(id) => { setOpen(id); load(); }} />}
             </section>

@@ -1,6 +1,6 @@
 'use client';
 
-import { AudioLines, AudioWaveform, Flashlight, Keyboard, Mic, MicOff, Send, SwitchCamera, Video, VideoOff, X } from 'lucide-react';
+import { AudioLines, AudioWaveform, Check, Flashlight, Keyboard, Mic, MicOff, Send, SwitchCamera, Video, VideoOff, X } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { SpeechPanel } from '@/components/Speech';
 import { useTermsGate } from '@/components/TermsDialog';
@@ -14,8 +14,11 @@ const WHY: Record<string, string> = {
   NotReadableError: 'Another program is using the camera. Close it and try again.',
 };
 
-/** Talking with ARO: the microphone, the camera, and a way out. Always dark, like a call. `onClose` gets the project the work went into. */
-export function LiveScreen({ projectId = null, video: withVideo = false, onClose }: { projectId?: string | null; video?: boolean; onClose: (projectId: string | null) => void }) {
+/** Talking with ARO: the microphone, the camera, and a way out. Always dark, like a call. `onClose` gets the project the work went into.
+ *  `use`: the talk belongs to a studio, which takes the picture and the user's words over. */
+export function LiveScreen({ projectId = null, video: withVideo = false, use, onClose }: {
+  projectId?: string | null; video?: boolean; use?: { studio: 'electronics'; label: string; hint: string; onUse: (picture: ImageAttachment | null, words: string) => void }; onClose: (projectId: string | null) => void;
+}) {
   const { gate, dialog } = useTermsGate();
   const [view, setView] = useState<LiveView | null>(null);
   const [video, setVideo] = useState(false);
@@ -94,6 +97,7 @@ export function LiveScreen({ projectId = null, video: withVideo = false, onClose
     const t = new LiveTalk(setView, async (request) => { await terms.current(request); }, projectId);
     talk.current = t;
     t.picture = picture;
+    t.studio = use?.studio;
     setView(t.view);
     setHears(Ears.supported);
     void (async () => { if (withVideo) await on('environment'); t.listen(); await firstLook(); })();
@@ -128,7 +132,7 @@ export function LiveScreen({ projectId = null, video: withVideo = false, onClose
   const said = v.state === 'listening' && !v.heard && !v.firstLook;
   const text = { listening: v.heard || (said ? v.answer : ''), thinking: v.answer || v.heard, speaking: v.answer, quiet: hears ? '' : v.answer }[v.state];
   const notice = v.notice || problem;
-  const hint = video ? v.firstLook ? 'ARO is looking. You can already talk.' : 'Just talk. ARO sees what your camera shows, and speaks when you show it something new.' : v.projectId ? 'Say what you measured, what you see, or ask for the next step.' : 'Talk about anything, or turn on the video and show ARO something.';
+  const hint = video ? v.firstLook ? 'ARO is looking. You can already talk.' : use ? use.hint : 'Just talk. ARO sees what your camera shows, and speaks when you show it something new.' : v.projectId ? 'Say what you measured, what you see, or ask for the next step.' : 'Talk about anything, or turn on the video and show ARO something.';
   const tap = () => (v.state === 'quiet' ? talk.current?.listen() : talk.current?.interrupt());
   const round = 'grid h-16 w-16 place-items-center rounded-full transition';
 
@@ -180,6 +184,7 @@ export function LiveScreen({ projectId = null, video: withVideo = false, onClose
         )}
       </div>
       <footer className="relative p-5">
+        {use && <button className="btn-primary mx-auto mb-4 flex w-fit" disabled={!video && !talk.current?.userWords} onClick={() => use.onUse(picture(), talk.current?.userWords ?? '')}><Check size={18} aria-hidden />{use.label}</button>}
         <div className="mx-auto flex max-w-md justify-evenly">
           {hears && <button className={`${round} ${v.mic ? 'bg-white text-black' : 'bg-[#2a2a33]'}`} aria-pressed={v.mic} aria-label={v.mic ? 'Turn off the microphone' : 'Turn on the microphone'} title="Voice" onClick={() => talk.current?.toggleMic()}>{v.mic ? <Mic size={26} aria-hidden /> : <MicOff size={26} aria-hidden />}</button>}
           <button className={`${round} ${video ? 'bg-white text-black' : 'bg-[#2a2a33]'}`} aria-pressed={video} aria-label={video ? 'Turn off the video' : 'Turn on the video'} title="Video" onClick={() => { if (video) off(); else void on(side).then(firstLook); }}>{video ? <Video size={26} aria-hidden /> : <VideoOff size={26} aria-hidden />}</button>

@@ -28,6 +28,7 @@ class _Client extends VisualClient {
   _Client() : super('https://test');
   final asked = <({String? id, String text, int pictures, bool watching, int said})>[];
   final firsts = <({bool first, String lang})>[];
+  String? studio;
   List<VisualEvent> next = const [VisualEvent('live', text: 'talk', lang: 'en'), VisualEvent('say', text: 'That is a kettle. It holds 1.7 li'), VisualEvent('say', text: 'tres. '), VisualEvent('say', text: 'Shall I go on?')];
   Object? fail;
   Completer<void>? wait;
@@ -36,8 +37,9 @@ class _Client extends VisualClient {
   Future<void> ready() async => readies++;
 
   @override
-  Stream<VisualEvent> live(VisualAsk ask, {String? id, List<({bool user, String text})> said = const [], bool watching = false, bool first = false, String lang = '', CancelToken? cancel}) async* {
+  Stream<VisualEvent> live(VisualAsk ask, {String? id, List<({bool user, String text})> said = const [], bool watching = false, bool first = false, String lang = '', String? studio, CancelToken? cancel}) async* {
     firsts.add((first: first, lang: lang));
+    this.studio = studio;
     asked.add((id: id, text: ask.message, pictures: ask.pictures.length, watching: watching, said: said.length));
     if (wait != null) await Future.any([wait!.future, _gone(cancel)]);
     if (cancel?.isCancelled == true) return;
@@ -447,6 +449,31 @@ void main() {
     expect(t.takeException(), isNull);
     await t.pumpWidget(const SizedBox());
     expect(camera.log.last, 'off');
+  });
+
+  testWidgets('a studio takes over the picture and the words of the user', (t) async {
+    t.view.physicalSize = const Size(390 * 3, 780 * 3);
+    t.view.devicePixelRatio = 3;
+    addTearDown(t.view.reset);
+    CameraPlatform.instance = _Camera();
+    ({VisualPicture? picture, String words})? got;
+    await t.pumpWidget(ProviderScope(
+      overrides: [visualClientProvider.overrideWithValue(client), liveEarsProvider.overrideWith((_) => ears), liveVoiceProvider.overrideWith((_) => voice)],
+      child: MaterialApp(theme: AppTheme.light(), home: Builder(builder: (context) => TextButton(onPressed: () async => got = await openLiveFor(context, const LiveUse(studio: 'electronics', label: 'Use for the design', hint: 'Show it.')), child: const Text('go')))),
+    ));
+    await t.tap(find.text('go'));
+    for (var i = 0; i < 12; i++) {
+      await t.pump(const Duration(milliseconds: 200));
+    }
+    expect(client.studio, 'electronics');
+    await say(t, 'make it for twelve volts');
+    await t.tap(find.byKey(const ValueKey('live-use')));
+    for (var i = 0; i < 6; i++) {
+      await t.pump(const Duration(milliseconds: 200));
+    }
+    expect((got?.picture?.mimeType, got?.words), ('image/jpeg', 'make it for twelve volts'));
+    expect(find.text('go'), findsOneWidget);
+    expect(t.takeException(), isNull);
   });
 
   testWidgets('without camera permission it says what to do and the talk still works', (t) async {

@@ -46,6 +46,26 @@ What makes a proof worth something here:
 
 Tool: ngspice. Resistor and capacitor values must be ones that shops sell (E24, for resistors also E96).
 
+### From a picture
+
+A schematic, a hand drawing, a board, a breadboard, or a block, state or timing diagram can start a design: in Electronics Studio
+(up to four pictures, or the live camera), or in the chat with a message such as "simulate this circuit".
+
+1. ARO Vision reports what is there, part by part, with what it is sure of (docs/VISION_GATEWAY.md).
+2. A model sorts that report into parts, connections and figures (`_shared/electronics/read_picture.ts`).
+3. Code decides what may be used (`_shared/electronics/picture.ts`). A value that neither the report nor the user holds is removed and
+   asked for. A model can lower how sure a value is, never raise it. Colour bands and codes such as 103 are worked out by rule, only
+   for pictures of real parts, and only when the result is a value that is made.
+4. The user sees the list, corrects values, and starts the design. In the chat it starts by itself only when nothing was unclear.
+5. Before the first simulation the netlist is compared with the picture. A part that changed or is missing, or parts that are no longer
+   joined, go back to the model until the design keeps them or names the change in its assumptions. The report shows both, part by part.
+
+ARO Live opened from the studio leads the talk to the design; "Use for the design" hands over the present picture and the user's own
+words. Nothing is designed or tested during the talk, and ARO is told to say so.
+
+Not proven yet: how well ARO Vision reads real photos of dense boards. Tracks under parts or on the other side can't be followed from a
+photo, and ARO asks instead of guessing. A correct reading of a hand-drawn page needs a sharp picture.
+
 ### Measured on examples
 
 These two designs were written by hand to test the tools. They are **not** evidence of how well ARO's model designs.
@@ -94,6 +114,8 @@ contradicting assumptions, overloaded parts, a diode that fails when hot.
 - Designs run as the sandbox's unprivileged user, like all other code there. The tools need no network: the image is tested with
   the network off. Verilog that reads or writes files or calls the system
   (`$system`, `$fopen`, `$readmemh`, ...) and ngspice lines outside a short list are refused before that.
+- A picture for a design is not stored. ARO Vision keeps its written report on it for the user (docs/VISION_GATEWAY.md), and the checked
+  reading is stored with the job.
 - A design is private to its owner and stored in their Library; deleting it deletes its picture.
 - The report names the version of every tool. The sources (code, tests, rules, netlist) are in the report itself.
 

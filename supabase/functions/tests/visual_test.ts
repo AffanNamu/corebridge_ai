@@ -884,3 +884,31 @@ Deno.test({ name: 'ARO Live in Electronics Studio leads to a design', ...opts, f
   await me.turn({ action: 'live', message: 'I want to rebuild this circuit', images: [pic()] });
   assertFalse(m.calls.at(-1)!.text.includes('They are in Electronics Studio'));
 } });
+
+Deno.test({ name: 'chat: a picture with "simulate this circuit" becomes a design from what was read', ...opts, fn: async () => {
+  const db = await database();
+  const engines = (list: unknown[]) => ({ ...db, rpc: (name: string, args: any) => (name === 'aro_engine_list' ? Promise.resolve(list) : db.rpc(name, args)) }) as any;
+  const on = engines([{ id: 'electronics.design' }]);
+  const chat = async (said: string, args: unknown, data: any = on) => {
+    const m = servers({ see: () => SCHEMATIC, think: () => sorted(args) });
+    const r = await chatRequest(new Request('http://x/ai-router', { method: 'POST', headers: { 'content-type': 'application/json', Authorization: 'Bearer t' }, body: JSON.stringify({
+      provider: 'aro', model: 'aro-1.5', messages: [{ role: 'user', content: [{ type: 'text', text: said }, { type: 'image', mimeType: 'image/jpeg', data: jpegBase64(440, 220) }] }],
+    }) }), { verify: () => Promise.resolve({ uid: 'chatter' }), db: data, env: (n) => RUNPOD[n], fetchImpl: m.fetchImpl });
+    const frames: any[] = [];
+    for await (const p of readSseData(r.body!)) if (p !== '[DONE]') frames.push(JSON.parse(p));
+    return { frames, text: frames.map((f) => f.delta ?? '').join(''), plan: frames.find((f) => f.plan)?.plan, error: frames.find((f) => f.error)?.error };
+  };
+  const clear = await chat('Simulate this circuit', { ...SORTED, parts: SORTED.parts.slice(0, 2) });
+  assertEquals(clear.error, undefined);
+  assertStringIncludes(clear.text, '**C1** to ground: 160n (likely, not certain)');
+  const input = clear.plan.jobs[0].input;
+  assertEquals([clear.plan.jobs[0].engine, input?.seen?.parts?.length ?? 2, clear.plan.state], ['electronics.design', 2, 'approved']);
+  // A chip that can't be named is asked about, and nothing starts by itself.
+  const open = await chat('Rebuild this circuit', { ...SORTED, unclear: ['Which amplifier is U1?'] });
+  assertStringIncludes(open.text, 'Which amplifier is U1?');
+  assertEquals(open.plan.state, 'proposed');
+  const none = await chat('Test this circuit', { ...SORTED, design: 'none', parts: [], nets: [], figures: [], brief: '' });
+  assertEquals([none.plan, none.text.startsWith("I can't see a circuit")], [undefined, true]);
+  // Switched off: an ordinary answer.
+  assertFalse((await chat('Simulate this circuit', SORTED, engines([]))).frames.some((f) => f.meta?.routed === 'aro-electronics'));
+} });

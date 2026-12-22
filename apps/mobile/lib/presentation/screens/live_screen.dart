@@ -33,6 +33,16 @@ Future<void> openLive(BuildContext context, {bool video = false}) async {
   if (project != null && context.mounted) context.push('/vision?id=$project');
 }
 
+/// A studio that takes over what was shown and said.
+class LiveUse {
+  final String studio, label, hint;
+  const LiveUse({required this.studio, required this.label, required this.hint});
+}
+
+/// Opens ARO Live for a studio: the picture and the user's words, or null when they only closed it.
+Future<({VisualPicture? picture, String words})?> openLiveFor(BuildContext context, LiveUse use) =>
+    Navigator.of(context, rootNavigator: true).push<({VisualPicture? picture, String words})>(MaterialPageRoute(fullscreenDialog: true, builder: (_) => LiveScreen(video: true, use: use)));
+
 /// Talking with ARO: the microphone, the camera, and a way out. Always dark, like a call.
 class LiveScreen extends ConsumerStatefulWidget {
   /// Goes on in this ARO Vision project.
@@ -40,7 +50,10 @@ class LiveScreen extends ConsumerStatefulWidget {
 
   /// The camera is on from the start.
   final bool video;
-  const LiveScreen({super.key, this.projectId, this.video = false});
+
+  /// The talk belongs to this studio, which takes the picture and the user's words over.
+  final LiveUse? use;
+  const LiveScreen({super.key, this.projectId, this.video = false, this.use});
 
   @override
   ConsumerState<LiveScreen> createState() => _LiveScreenState();
@@ -61,6 +74,7 @@ class _LiveScreenState extends ConsumerState<LiveScreen> with WidgetsBindingObse
       run: (request) => runWithTerms(context, ref, request),
     )
       ..picture = _picture
+      ..studio = widget.use?.studio
       ..addListener(_changed);
     _eye.addListener(_changed);
     WidgetsBinding.instance.addPostFrameCallback((_) async {
@@ -140,7 +154,14 @@ class _LiveScreenState extends ConsumerState<LiveScreen> with WidgetsBindingObse
     if (_eye.on) await _eye.watch(() => unawaited(_talk.look()), may: () => _talk.mayLook);
   }
 
-  void _close() => Navigator.of(context).pop(_talk.projectId);
+  void _close() => widget.use != null ? Navigator.of(context).pop() : Navigator.of(context).pop(_talk.projectId);
+
+  bool _using = false;
+  Future<void> _use() async {
+    setState(() => _using = true);
+    final picture = await _picture();
+    if (mounted) Navigator.of(context).pop((picture: picture, words: _talk.userWords));
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -241,7 +262,7 @@ class _LiveScreenState extends ConsumerState<LiveScreen> with WidgetsBindingObse
     final hint = text.isNotEmpty || notice.isNotEmpty
         ? ''
         : video
-            ? t.firstLook ? 'ARO is looking. You can already talk.' : 'Just talk. ARO sees what your camera shows, and speaks when you show it something new.'
+            ? t.firstLook ? 'ARO is looking. You can already talk.' : widget.use != null ? widget.use!.hint : 'Just talk. ARO sees what your camera shows, and speaks when you show it something new.'
             : t.projectId != null
                 ? 'Say what you measured, what you see, or ask for the next step.'
                 : 'Talk about anything, or turn on the video and show ARO something.';
@@ -272,6 +293,11 @@ class _LiveScreenState extends ConsumerState<LiveScreen> with WidgetsBindingObse
   }
 
   Widget _buttons(bool video) => Column(children: [
+        if (widget.use case final use?)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 16),
+            child: FilledButton.icon(key: const ValueKey('live-use'), onPressed: _using || (!video && _talk.userWords.isEmpty) ? null : _use, icon: const Icon(Icons.check_rounded), label: Text(use.label)),
+          ),
         Row(mainAxisAlignment: MainAxisAlignment.spaceEvenly, children: [
           _round(const ValueKey('live-mic'), _talk.micOn ? Icons.mic_rounded : Icons.mic_off_rounded, _talk.micOn ? 'Turn off the microphone' : 'Turn on the microphone', _talk.micOn, _talk.toggleMic),
           _round(const ValueKey('live-video'), video ? Icons.videocam_rounded : Icons.videocam_off_rounded, video ? 'Turn off the video' : 'Turn on the video', video, _eye.starting ? null : _video),

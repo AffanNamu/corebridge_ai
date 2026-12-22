@@ -57,7 +57,13 @@ class LiveTalk extends ChangeNotifier {
   String category = '';
   VisualProject? project;
 
+  /// The studio the talk belongs to: ARO then leads it to what that studio makes.
+  String? studio;
+
   final _said = <({bool user, String text})>[];
+
+  /// What the user has said so far, for the studio that takes the talk over.
+  String get userWords => [for (final s in _said) if (s.user) s.text].join('\n');
   bool _mic = false, _closed = false, _looking = false, _first = false;
   int _turn = 0;
   Timer? _pauseTimer, _idleTimer, _shotTimer, _lateTimer;
@@ -365,7 +371,7 @@ class LiveTalk extends ChangeNotifier {
       final ask = VisualAsk(turnId: const Uuid().v4(), message: text, pictures: [if (photo != null) photo], taken: 'live');
       await run(() async {
         waitAgain();
-        await for (final e in client.live(ask, id: projectId, said: List.of(_said), watching: watching, first: first, lang: _phoneLanguage, cancel: cancel)) {
+        await for (final e in client.live(ask, id: projectId, said: List.of(_said), watching: watching, first: first, lang: _phoneLanguage, studio: studio, cancel: cancel)) {
           if (gone()) return;
           switch (e.type) {
             case 'live':
