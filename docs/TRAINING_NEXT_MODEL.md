@@ -158,8 +158,9 @@ Each step needs its own yes. `aro-models` is the endpoint of the live ARO.
   conversation becomes is not known until the test.
 - **The training text for the languages is mostly translated sentences**, so everyday spoken style will be weaker than correct written style.
 - **Maths:** on six school problems per language, today's ARO solved 6 in English, 1 in Swahili and none in Hausa, Yoruba or Igbo. The new
-  base solved 5 in English (one of them counted by hand, because it named the time last). English maths must therefore be watched: the
-  training data holds 1,500 maths problems, and the go/no-go rules refuse a model that got clearly worse. Six problems can't show more than that.
+  base solved 5 in English (one of them counted by hand, because it named the time last), 3 in Hausa, and 4 each in Yoruba, Swahili and Igbo:
+  15 of 24 in the African languages against 1 of 24. English maths must still be watched: the training data holds 1,500 maths problems, and
+  the go/no-go rules refuse a model that got clearly worse. Six problems per language can't show more than that.
 - Pictures stay with the vision service; the new model reads only text.
 - The name stays **ARO 1.5** unless the owner chooses another one.
 
