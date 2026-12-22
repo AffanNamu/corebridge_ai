@@ -30,6 +30,7 @@ import { looksSpoken, readingBlock, understand } from '../_shared/understand.ts'
 import {
   answerIn, codeOf, type ForeignReading, inOwnWords, LANGUAGE_RULE, type LanguageCallOptions, localize, localizePlan, looksForeign, readForeign, WEAK_NOTE,
 } from '../_shared/message_language.ts';
+import { adlamToLatin, AdlamStream, inAdlam, isAdlam } from '../_shared/adlam.ts';
 import { warmAro } from '../_shared/warm.ts';
 import { voiceEnabled } from '../_shared/voice.ts';
 import { aroEndpoints, type AroResolution, canTryNext, resolveAro } from '../_shared/aro.ts';
@@ -344,9 +345,15 @@ export async function handleRequest(req: Request, deps: RouterDeps): Promise<Res
   const parsed = parseMessages(body.messages);
   if (typeof parsed === 'string') return errorResponse(parsed, 400);
   // Plan cards from earlier turns are app widgets, not words: the model sees a short note instead.
+  // Fulfulde in Adlam goes to the model in Latin letters, and the answer comes back in Adlam (_shared/adlam.ts).
+  const latin = (t: string) => (isAdlam(t) ? adlamToLatin(t) : t);
   const messages: ChatMessage[] = parsed.map((m) =>
     m.role === 'assistant' && typeof m.content === 'string' && m.content.includes('```aro-plan') ? { ...m, content: stripPlanBlocks(m.content) } : m
+  ).map((m) =>
+    m.role === 'system' ? m : { ...m, content: typeof m.content === 'string' ? latin(m.content) : m.content.map((p) => (p.type === 'text' ? { ...p, text: latin(p.text) } : p)) }
   );
+  const lastSent = [...parsed].reverse().find((m) => m.role === 'user');
+  const adlam = !!lastSent && isAdlam(splitDocuments(textOf(lastSent.content)).request);
 
   // Rate limits for every provider; the GPU budget only for ARO's own models.
   let limits: GateResult;
@@ -368,6 +375,7 @@ export async function handleRequest(req: Request, deps: RouterDeps): Promise<Res
   const languageCall = (from: Endpoint[]): LanguageCallOptions => ({
     fetchImpl: deps.fetchImpl,
     allLanguages: !limitedLanguages(env).size,
+    ...(adlam ? { known: 'Fulfulde' } : {}),
     onUsage: (t, endpoint, ms) => {
       logUsage(db, {
         traceId: crypto.randomUUID(), userId: user.uid, surface: 'chat', provider: endpoint.provider, aroModel: provider === 'aro' ? 'aro-1.5' : undefined,
@@ -381,7 +389,7 @@ export async function handleRequest(req: Request, deps: RouterDeps): Promise<Res
     foreign = await readForeign(from, newestRequest, languageCall(from));
     if (foreign) said = foreign.english;
   };
-  if (provider === 'aro' && db && looksForeign(newestRequest)) {
+  if (provider === 'aro' && db && (adlam || looksForeign(newestRequest))) {
     try {
       const funded = await withoutUnfundedRunpod(aroEndpoints('text', 'aro-1.5', env), env, deps.fetchImpl);
       if (funded.endpoints.length) await readLanguage(funded.endpoints);
@@ -389,14 +397,21 @@ export async function handleRequest(req: Request, deps: RouterDeps): Promise<Res
       console.warn('ai-router: the message could not be read into English', err instanceof Error ? err.message : err);
     }
   }
+  const script = (text: string) => (adlam ? inAdlam(text) : text);
   /** One of ARO's own replies, in the user's language. */
   const speak = async (text: string): Promise<string> =>
-    foreign && !foreign.weak ? (await localize(languageEndpoints, [text], foreign.language, languageCall(languageEndpoints)))[0]! : text;
+    foreign && !foreign.weak ? script((await localize(languageEndpoints, [text], foreign.language, languageCall(languageEndpoints)))[0]!) : text;
   /** A plan with the user's own words in it, and its texts in their language. */
   const planFor = async <P extends PlanProposal>(plan: P): Promise<P> => {
     if (!foreign || foreign.weak) return plan;
     const own = inOwnWords(plan, newestRequest, foreign);
-    return await localizePlan(languageEndpoints, own, foreign.language, languageCall(languageEndpoints));
+    const told = await localizePlan(languageEndpoints, own, foreign.language, languageCall(languageEndpoints));
+    return adlam
+      ? {
+        ...told, intro: script(told.intro), summary: script(told.summary), notes: told.notes.map(script),
+        jobs: told.jobs.map((j) => ({ ...j, title: script(j.title) })),
+      }
+      : told;
   };
   const reply = async (text: string, meta: Record<string, unknown>) => orchestratorStream(await speak(text), meta);
 
@@ -873,7 +888,7 @@ export async function handleRequest(req: Request, deps: RouterDeps): Promise<Res
           answered = true;
           served = endpoints[0];
           controller.enqueue(sseFrame({ meta: { servedBy: 'aro', model: served.model, ...metaExtra, cached: true } }));
-          controller.enqueue(sseFrame({ delta: hit }));
+          controller.enqueue(sseFrame({ delta: script(hit) }));
           await logUsage(db, { ...logBase, model: served.model, servedBy: 'aro', latencyMs: Date.now() - started, status: 'cache_hit' }, env, deps.fetchImpl);
           return;
         }
@@ -1060,6 +1075,7 @@ export async function handleRequest(req: Request, deps: RouterDeps): Promise<Res
           controller.enqueue(frame);
         };
         const streamOptions: StreamOptions = {
+          adlam: adlam && !foreign?.weak,
           maxTokens,
           onText: (text) => { if (answer.length <= MAX_REVIEWED_ANSWER_CHARS) answer += text; },
           // Long answers continue automatically instead of stopping mid-sentence ("Short answers" mode stays short).
@@ -1282,7 +1298,9 @@ export function isRepeating(text: string): boolean {
 
 export interface StreamOptions {
   maxTokens?: number;
-  /** Called with each piece of answer text (not thinking). */
+  /** The user writes in Adlam: the model's Fulfulde is sent in that script. */
+  adlam?: boolean;
+  /** Called with each piece of answer text (not thinking), as the model wrote it. */
   onText?: (text: string) => void;
   /**
    * Extra rounds when an answer is cut by the max-tokens cap: the model continues from its last word,
@@ -1343,6 +1361,12 @@ export async function streamWithFallback(
       let answer = '';
       let round = 0;
       let request = messages;
+      const adlam = options.adlam ? new AdlamStream() : null;
+      /** What the converter still holds back, before anything else is sent. */
+      const rest = () => {
+        const text = adlam?.end();
+        if (text) emit(sseFrame({ delta: text }));
+      };
       while (true) {
         let stop: string | undefined;
         try {
@@ -1363,23 +1387,27 @@ export async function streamWithFallback(
               tail = (tail + event.text).slice(-REPEAT_WINDOW);
               if (isRepeating(tail)) {
                 // The model is stuck repeating itself: stop and say so instead of streaming filler.
+                rest();
                 emit(sseFrame({ delta: REPEAT_NOTICE }));
                 return { endpoint, usage, continued: round };
               }
               answer += event.text;
               options.onText?.(event.text);
             }
-            emit(sseFrame(event.type === 'thinking' ? { thinking: event.text } : { delta: event.text }));
+            const text = event.type === 'content' && adlam ? adlam.push(event.text) : event.text;
+            if (text) emit(sseFrame(event.type === 'thinking' ? { thinking: text } : { delta: text }));
           }
         } catch (err) {
           // A continuation that fails keeps what was already written and says how to get the rest.
           if (round === 0) throw err;
           console.warn(`ai-router: continuation ${round} failed: ${(err as Error).message}`);
+          rest();
           emit(sseFrame({ delta: MORE_NOTICE }));
           return { endpoint, usage, continued: round - 1, cut: true };
         }
         if (stop !== 'length' || !answer.trim() || !options.continueRounds) break;
         if (round >= options.continueRounds || (options.deadline && now() > options.deadline)) {
+          rest();
           emit(sseFrame({ delta: MORE_NOTICE }));
           return { endpoint, usage, continued: round, cut: true };
         }
@@ -1394,6 +1422,7 @@ export async function streamWithFallback(
         if (options.fit) request = options.fit(request);
       }
       if (!started) emit(meta());
+      rest();
       return { endpoint, usage, continued: round };
     } catch (err) {
       lastError = err;

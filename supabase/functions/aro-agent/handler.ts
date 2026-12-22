@@ -74,6 +74,7 @@ import { helperTasks, MIN_HELPER_MS, runHelpers } from './helpers.ts';
 import { formatStubs, MAX_STUB_ROUNDS } from './stubs.ts';
 import { looksSpoken, readingBlock, readingText, understand } from '../_shared/understand.ts';
 import { type ForeignReading, foreignBlock, LANGUAGE_RULE, looksForeign, readForeign } from '../_shared/message_language.ts';
+import { adlamToLatin, inAdlam, isAdlam } from '../_shared/adlam.ts';
 import { APPROVE, approvalQuestion, changesRepo, planFromArgs, fallbackPlan, formatPlan, MAX_PLAN_REFUSALS, needsApproval, planScope } from './plan.ts';
 import { screenshotSaver, type ScreenshotSaver } from '../_shared/screenshots.ts';
 import { ScreenshotGuard } from './preview.ts';
@@ -853,8 +854,12 @@ export async function runAgent(
   const record = (kind: EpisodeKind, lesson: string) =>
     options.record?.(kind, lesson).catch((e) => console.error('aro-agent: episode log failed', e));
   let tokens = 0;
+  /** ARO's own words, in the script the user writes in. */
+  const say = (text: string) => (state.adlam ? inAdlam(text) : text);
   const addUserMessage = async (text: string) => {
     const asked = text;
+    if (!options.carryOn) state.adlam = isAdlam(text) || undefined;
+    if (state.adlam) text = adlamToLatin(text);
     // A long spoken message is read once on its own first: what the user wants, as a list (docs/UNDERSTANDING_MESSAGES.md).
     let reading: Awaited<ReturnType<typeof understand>> = null;
     const count = (t: AssistantTurn, endpoint: Endpoint, ms: number) => {
@@ -863,9 +868,9 @@ export async function runAgent(
     };
     // Another language: read into English once, for the checks below that look at the words (docs/LANGUAGES.md).
     let foreign: ForeignReading | null = null;
-    if (!options.carryOn && !state.ci && looksForeign(text)) {
+    if (!options.carryOn && !state.ci && (state.adlam || looksForeign(text))) {
       send({ type: 'status', text: 'Reading your message…' });
-      foreign = await readForeign(endpoints, text, { fetchImpl: options.fetchImpl, onUsage: count });
+      foreign = await readForeign(endpoints, text, { fetchImpl: options.fetchImpl, onUsage: count, known: state.adlam ? 'Fulfulde' : undefined });
     }
     const said = foreign?.english ?? text;
     if (foreign && options.skills) options.skills = skillsForRun(state, said);
@@ -876,7 +881,7 @@ export async function runAgent(
         context: userTexts(state.transcript).slice(-3).map((t) => t.slice(0, 800)).join('\n---\n') || undefined,
         onUsage: count,
       });
-      if (reading) send({ type: 'text', text: readingText(reading) });
+      if (reading) send({ type: 'text', text: say(readingText(reading)) });
     }
     if (!options.carryOn) {
       state.nonStop = nonStopSays(said) ?? state.nonStop;
@@ -1073,7 +1078,7 @@ export async function runAgent(
           options.progress.tokens = tokens;
         }
         state.transcript.push({ role: 'assistant', text: turn!.text, toolCalls: turn!.toolCalls, raw: turn!.raw, rawKind: turn!.rawKind });
-        if (turn!.text) send({ type: 'text', text: turn!.text });
+        if (turn!.text) send({ type: 'text', text: say(turn!.text) });
         nudge = silence.observe(turn!.text ?? '', turn!.toolCalls.length);
         // How full the model's working memory is (older steps get shortened past this).
         send({ type: 'context', used: JSON.stringify(state.transcript).length, limit: Math.min(caps.transcriptChars ?? MAX_TRANSCRIPT_CHARS, MAX_TRANSCRIPT_CHARS) });

@@ -10,6 +10,7 @@ import { readSseData } from '../_shared/http.ts';
 import {
   answerIn, codeOf, faithful, foreignBlock, inOwnWords, LANGUAGE_RULE, localize, looksForeign, parseForeign, readForeign, WEAK_NOTE,
 } from '../_shared/message_language.ts';
+import { latinToAdlam } from '../_shared/adlam.ts';
 import { proposePlan } from '../_shared/orchestrator.ts';
 import type { Endpoint } from '../_shared/llm/types.ts';
 import { testDb } from './pg.ts';
@@ -109,7 +110,7 @@ Deno.test('a plan made from the English carries the user\'s own words to the job
 });
 
 /** ARO's server: answers the reading, the translations and the chat itself. */
-function aroModel(reading: unknown, translate: (t: Record<string, string>) => unknown = () => ({})) {
+function aroModel(reading: unknown, translate: (t: Record<string, string>) => unknown = () => ({}), pieces: string[] = ['Voilà.']) {
   const kinds: string[] = [];
   let answered: any;
   const fetchImpl = (async (_u: string, init: RequestInit) => {
@@ -119,7 +120,7 @@ function aroModel(reading: unknown, translate: (t: Record<string, string>) => un
     if (system.startsWith('Translate these texts')) return kinds.push('translate'), completion(JSON.stringify(translate(JSON.parse(body.messages[1].content))));
     kinds.push('answer');
     answered = body;
-    return new Response(`data: ${JSON.stringify({ choices: [{ delta: { content: 'Voilà.' } }] })}\n\ndata: [DONE]\n\n`);
+    return new Response(`${pieces.map((content) => `data: ${JSON.stringify({ choices: [{ delta: { content } }] })}\n\n`).join('')}data: [DONE]\n\n`);
   }) as typeof fetch;
   return { fetchImpl, kinds, answered: () => answered };
 }
@@ -210,6 +211,25 @@ Deno.test({ name: 'chat: Hausa on ARO\'s small model starts nothing by a guess, 
   assertEquals(out.text, 'Voilà.');
 } });
 
+Deno.test({ name: 'chat: Fulfulde in Adlam reaches the model in Latin letters, and its answer comes back in Adlam', ...pg, fn: async () => {
+  const question = 'Mi yiɗi sippude comcol am, noy mi waɗata?';
+  const answer = ['Jaraama! Sippu ', 'comcol maa e luumo ', 'walla e https://aro.ai/x.\n', 'ARO wallete e ɗum.'];
+  const model = aroModel({ language: 'Fula', english: 'I want to sell my shirt, how do I do it?' }, undefined, answer);
+  const { text } = await send(latinToAdlam(question), model, {}, { ARO_SENTENCE_TRANSLATION_LIMITED: '' });
+  assertEquals(model.kinds, ['read', 'answer']);
+  assertEquals(model.answered().messages.at(-1).content, question);
+  assertStringIncludes(model.answered().messages[0].content, 'Answer in Fulfulde, unless');
+  assertEquals(text, latinToAdlam(answer.join('')));
+  assertStringIncludes(text, 'https://aro.ai/x');
+
+  // ARO's small model can't read Fulfulde yet: no call is spent on a reading, and its English stays English.
+  const small = aroModel({}, undefined, ["I'm not sure what you mean. Please write it in English or French."]);
+  const out = await send(latinToAdlam(question), small);
+  assertEquals(small.kinds, ['answer']);
+  assertStringIncludes(small.answered().messages[0].content, "a language you don't know well enough");
+  assertEquals(out.text, "I'm not sure what you mean. Please write it in English or French." + WEAK_NOTE);
+} });
+
 Deno.test({ name: 'chat: when the reading fails, the question is still answered', ...pg, fn: async () => {
   const model = aroModel({ nothing: true });
   const { text } = await send('¿Cuál es la capital de Perú y qué idioma se habla?', model);
@@ -241,4 +261,27 @@ Deno.test({ name: 'Workspace: the agent gets the English next to the user\'s wor
   assertStringIncludes(last, 'اصنع كرسيا');
   assertStringIncludes(last, 'Make a simple wooden chair');
   assertStringIncludes(last, 'Talk to the user in Arabic');
+} });
+
+Deno.test({ name: 'Workspace: a message in Adlam is worked on in Latin letters and answered in Adlam', ...pg, fn: async () => {
+  const seen: any[] = [];
+  const res = await studio(new Request('http://x/aro-studio', {
+    method: 'POST', body: JSON.stringify({ provider: 'openai', model: 'gpt-test', apiKey: 'sk-test', message: latinToAdlam('Waɗan am joodorgal leggal ngam suudu') }),
+  }), {
+    verify: () => Promise.resolve({ uid: 'u1' } as any), db: await testDb(), env: (n: string) => ({ SUPABASE_URL: 'https://proj.supabase.co' } as Record<string, string>)[n],
+    fetchImpl: (async (_u: string, init: RequestInit) => {
+      const body = JSON.parse(String(init.body));
+      seen.push(body);
+      return completion(seen.length === 1 ? '{"language":"Fula","english":"Make me a wooden chair for the room"}' : 'Awa, mi waɗi joodorgal maa.');
+    }) as typeof fetch,
+  });
+  const texts: string[] = [];
+  for await (const p of readSseData(res.body!)) {
+    const f = p === '[DONE]' ? {} : JSON.parse(p);
+    if (f.type === 'text') texts.push(f.text);
+  }
+  const last = JSON.stringify(seen.at(-1).messages);
+  assertStringIncludes(last, 'Waɗan am joodorgal');
+  assertStringIncludes(last, 'Talk to the user in Fulfulde');
+  assert(texts.includes(latinToAdlam('Awa, mi waɗi joodorgal maa.')), texts.join('|'));
 } });

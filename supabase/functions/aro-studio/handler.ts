@@ -75,6 +75,7 @@ import { SPOKEN_INPUT_RULE } from '../_shared/spoken.ts';
 import { carriesOn, type PauseReason } from '../aro-agent/big_jobs.ts';
 import { looksSpoken, readingBlock, readingText, understand } from '../_shared/understand.ts';
 import { type ForeignReading, foreignBlock, LANGUAGE_RULE, looksForeign, readForeign } from '../_shared/message_language.ts';
+import { adlamToLatin, inAdlam, isAdlam } from '../_shared/adlam.ts';
 import { checkConnection, CONNECT_PROMPT_LINE, CONNECT_TOOL } from '../_shared/integrations/connect_check.ts';
 import { githubAppConfig } from '../_shared/integrations/github_app.ts';
 
@@ -556,9 +557,12 @@ async function runStudioInner(
   // Rounds that follow each other without a word from the user are counted, so a run can never go on forever.
   state.autoRounds = input.message || input.confirm ? 0 : (state.autoRounds ?? 0) + 1;
   let tokens = 0;
+  /** ARO's own words, in the script the user writes in. */
+  const say = (text: string) => (state.adlam ? inAdlam(text) : text);
   if (input.message) {
     const asked = input.message;
-    let text = asked;
+    state.adlam = isAdlam(asked) || undefined;
+    let text = state.adlam ? adlamToLatin(asked) : asked;
     let reading: Awaited<ReturnType<typeof understand>> = null;
     const count = (t: AssistantTurn, endpoint: Endpoint, ms: number) => {
       if (t.usage) tokens += t.usage.input + t.usage.output;
@@ -566,9 +570,9 @@ async function runStudioInner(
     };
     // Another language: read into English once, for the checks that look at the words (docs/LANGUAGES.md).
     let foreign: ForeignReading | null = null;
-    if (looksForeign(text)) {
+    if (state.adlam || looksForeign(text)) {
       send({ type: 'status', text: 'Reading your message…' });
-      foreign = await readForeign(run.endpoints, text, { fetchImpl: run.fetchImpl, onUsage: count });
+      foreign = await readForeign(run.endpoints, text, { fetchImpl: run.fetchImpl, onUsage: count, known: state.adlam ? 'Fulfulde' : undefined });
     }
     const said = foreign?.english ?? text;
     if (!foreign?.weak && (looksSpoken(text) || looksSpoken(said))) {
@@ -578,7 +582,7 @@ async function runStudioInner(
         context: userTexts(state.transcript).slice(-3).map((t) => t.slice(0, 800)).join('\n---\n') || undefined,
         onUsage: count,
       });
-      if (reading) send({ type: 'text', text: readingText(reading) });
+      if (reading) send({ type: 'text', text: say(readingText(reading)) });
     }
     if (asksToCompact(said)) {
       const out = compactSession(state.transcript);
@@ -629,7 +633,7 @@ async function runStudioInner(
     tokens += used.input + used.output;
     run.progress.tokens += used.input + used.output;
     await run.log?.({ model: turn.endpoint.model, servedBy: turn.endpoint.servedBy, usage: turn.usage, latencyMs: run.now() - started });
-    if (turn.text.trim()) send({ type: 'text', text: turn.text });
+    if (turn.text.trim()) send({ type: 'text', text: say(turn.text) });
     nudge = silence.observe(turn.text, turn.toolCalls.length);
     dropImages(state.transcript); // the model has seen the pictures; only the newest results ever carry them
     state.transcript.push({ role: 'assistant', text: turn.text, toolCalls: turn.toolCalls, raw: turn.raw, rawKind: turn.rawKind });

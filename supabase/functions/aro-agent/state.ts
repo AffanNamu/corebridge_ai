@@ -62,6 +62,8 @@ export interface AgentState {
   manual?: ManualStep[];
   /** Rounds that followed each other without a word from the user (big_jobs.ts MAX_AUTO_ROUNDS). */
   autoRounds?: number;
+  /** The user's last message was in Adlam: ARO's Fulfulde is sent in that script (_shared/adlam.ts). */
+  adlam?: boolean;
   /** The staged changes whose tests passed (hash), or a test job still running for them. */
   verified?: { hash: string; jobId?: string; passed: boolean };
   /** Tools chosen with provision_tool (catalogue id and version, at most 4): installed in every sandbox job after. */

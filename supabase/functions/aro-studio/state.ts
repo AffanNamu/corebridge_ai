@@ -19,6 +19,8 @@ export interface WorkspaceState {
   checkpoint: number;
   /** Rounds that followed each other without a word from the user (aro-agent/big_jobs.ts). */
   autoRounds?: number;
+  /** The user's last message was in Adlam: ARO's Fulfulde is sent in that script (_shared/adlam.ts). */
+  adlam?: boolean;
   /** Set while a tool that changes something waits for the user's approval. */
   run?: PendingTools;
   /** Cloud Blender builds still running (collected with cloud_blender_result). */

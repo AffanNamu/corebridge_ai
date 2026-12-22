@@ -58,7 +58,7 @@ export const LANGUAGE_FACTS: Record<LanguageCode, string> = {
 - Family: Niger-Congo → Atlantic branch. Not related to Hausa.
 - Where: across the Sahel from Senegal to Cameroon and Sudan; in Nigeria mainly in the north and north-east (e.g. Adamawa Fulfulde).
 - Grammar: many noun classes and consonant changes at the start of words.
-- Writing: Latin script with ɓ, ɗ, ŋ, ƴ; also Ajami.
+- Writing: Latin script with ɓ, ɗ, ŋ, ƴ; Ajami (Arabic letters); and Adlam (𞤀𞤣𞤤𞤢𞤥), an alphabet of its own written from right to left, made by the brothers Ibrahima and Abdoulaye Barry in Guinea around 1989 and in Unicode since 2016. It is the same language in every script.
 - Greetings vary a lot by dialect. Widely used in Nigeria/Cameroon varieties:
   • Jam waali? = morning greeting, "did you spend the night in peace?". Reply: Jam tan = "peace only".
   • A jaraama = thank you.

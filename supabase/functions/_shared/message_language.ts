@@ -140,6 +140,8 @@ export function parseForeign(raw: string, text: string): ForeignReading | null {
 export interface LanguageCallOptions {
   /** The server says its model writes every language well (ARO_SENTENCE_TRANSLATION_LIMITED is empty). */
   allLanguages?: boolean;
+  /** The language, when the script already says it (Adlam is Fulfulde). */
+  known?: string;
   fetchImpl?: typeof fetch;
   timeoutMs?: number;
   onUsage?: (turn: AssistantTurn, endpoint: Endpoint, ms: number) => void;
@@ -173,11 +175,15 @@ async function ask<T>(endpoints: Endpoint[], system: string, content: string, ma
 
 /** Reads a message in another language; null when it is English or no model answered in time. */
 export async function readForeign(endpoints: Endpoint[], text: string, options: LanguageCallOptions = {}): Promise<ForeignReading | null> {
-  if (!looksForeign(text)) return null;
+  const known = options.known;
+  if (!known && !looksForeign(text)) return null;
+  // No need to ask ARO's small model to read a language it can't.
+  if (known && WEAK.test(known) && endpoints[0]?.servedBy === 'aro' && !options.allLanguages) return { language: known, english: text, weak: true };
   const t = text.trim();
   const shown = t.length > HEAD + TAIL + 200 ? `${t.slice(0, HEAD)}\n[… ${t.length - HEAD - TAIL} more characters of pasted material …]\n${t.slice(-TAIL)}` : t;
-  return await ask(endpoints, PROMPT, `The message:\n${shown}`, 900, options, (raw, endpoint) => {
-    const reading = parseForeign(raw, shown);
+  return await ask(endpoints, PROMPT, `${known ? `The message is in ${known}.\n\n` : ''}The message:\n${shown}`, 900, options, (raw, endpoint) => {
+    const read = parseForeign(raw, shown);
+    const reading = read && known ? { ...read, language: known } : read;
     if (endpoint.servedBy !== 'aro' || options.allLanguages) return reading;
     const said = raw.match(/"language"\s*:\s*"([^"]{2,40})"/)?.[1]?.trim() ?? '';
     const weak = WEAK.test(said) || (!reading && !!said && !STRONG.test(said) && !/^english\b/i.test(said));

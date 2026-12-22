@@ -22,7 +22,31 @@ Code: `supabase/functions/_shared/message_language.ts`.
 If the reading is late (12 seconds, 8 with the user's own key), the message goes on as it is: ARO still answers, in the user's language,
 but a tool may not start by itself.
 
-Arabic, Hebrew, Persian, Urdu and other right-to-left messages start from the right in the app and on the web. Code stays left to right.
+Arabic, Hebrew, Persian, Urdu, Fulfulde in Adlam and other right-to-left messages start from the right in the app and on the web. Code stays left to right.
+
+## Fulfulde in Adlam (𞤀𞤣𞤤𞤢𞤥)
+
+Adlam and the Latin alphabet write the same language. The models get Fulfulde in Latin letters, and the user gets the answer in the script
+they wrote in. Code: `supabase/functions/_shared/adlam.ts`, used by chat, ARO Code and the Workspace.
+
+Why not let the model read Adlam itself? Measured on 100 sentences of Google SMOL:
+
+| Pieces (tokens) the model has to read | Qwen3-4B (ARO 1.5) | AfriqueQwen3.5-4B |
+|---|---|---|
+| English | 1,771 | 1,771 |
+| Fulfulde in Latin letters | 3,939 | 4,155 |
+| The same in Adlam | 31,140 | 31,139 |
+
+So Adlam costs about eight times as much time and money, and there is hardly any Adlam text a model could have learned from.
+
+- All 862 Fulfulde sentences of SMOL come back the same from Latin → Adlam → Latin (Ɲ and Ñ, two ways to write one letter, become Ñ).
+- Code, links, file names and "ARO" stay in Latin letters. An English line inside an answer stays English.
+- An Adlam message is known to be Fulfulde, so ARO's small model isn't asked to guess the language.
+- Plan texts are turned too; the user's own words in a plan or a job are kept in Latin letters.
+- This is only the script. **How well ARO knows Fulfulde depends on the model**, and ARO 1.5 doesn't know it yet (below).
+- Not covered: Adlam inside an otherwise English message ("what does … mean?") goes to the model as it is, and so does "write my name in Adlam".
+  Fulfulde in Arabic letters (Ajami) isn't converted.
+- Phones and browsers draw Adlam with their own fonts; ARO brings none.
 
 ## What was tested
 
