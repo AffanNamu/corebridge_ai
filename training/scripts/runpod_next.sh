@@ -7,22 +7,26 @@
 # What it never does: touch the live model. Everything is written to $ARO_NEXT_DIR (default /workspace/aro/next); a model that
 # passes is only left there with its report. Putting it live is a separate step with its own yes.
 #
+# Disk: the results (about 10 GB) go to $ARO_NEXT_DIR on the storage volume. Programs, downloads and the base models (about 50 GB)
+# go to $ARO_CACHE_DIR on the pod's own disk, so give the pod a container disk of 80 GB; they are gone when the pod stops.
+#
 # Limits on the cost:
 #   ARO_DEADLINE_HOURS  the pod stops itself after this many hours whatever happens (default 9)
 #   ARO_MAX_HOURS       training stops after its first 30 steps when it would take longer than this (default 6)
 # Rehearsal without a GPU: ARO_REHEARSAL=1 ARO_REPO=<checkout> ARO_BASE_DIR=<tiny model>, with a stand-in `vllm` on the PATH and
-# ready-made $ARO_NEXT_DIR/train/bin/python and data. It goes through every step in order (docs/TRAINING_NEXT_MODEL.md).
+# ready-made $ARO_CACHE_DIR/train/bin/python and $ARO_NEXT_DIR/data. It goes through every step in order (docs/TRAINING_NEXT_MODEL.md).
 #
 # A run that was cut off continues from its last checkpoint when the script is started again.
 set -uo pipefail
 
 ROOT="${ARO_NEXT_DIR:-/workspace/aro/next}"
-REPO="${ARO_REPO:-$ROOT/corebridge_ai}"
+CACHE="${ARO_CACHE_DIR:-/root/aro-next}"
+REPO="${ARO_REPO:-$CACHE/corebridge_ai}"
 LOG="$ROOT/run.log"
 DEADLINE_HOURS="${ARO_DEADLINE_HOURS:-9}"
-export ARO_FOUNDATION="${ARO_FOUNDATION:-afrique-4b}" ARO_MAX_HOURS="${ARO_MAX_HOURS:-6}" ARO_RAW_DIR="$ROOT/raw"
-export HF_HOME="$ROOT/hf" UV_CACHE_DIR="$ROOT/uv-cache" GIT_TERMINAL_PROMPT=0 PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True
-mkdir -p "$ROOT"
+export ARO_FOUNDATION="${ARO_FOUNDATION:-afrique-4b}" ARO_MAX_HOURS="${ARO_MAX_HOURS:-6}" ARO_RAW_DIR="$CACHE/raw"
+export HF_HOME="$CACHE/hf" UV_CACHE_DIR="$CACHE/uv-cache" GIT_TERMINAL_PROMPT=0 PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True
+mkdir -p "$ROOT" "$CACHE"
 
 if [ -z "${ARO_DETACHED:-}" ]; then
   if [ -s "$ROOT/run.pid" ] && grep -qs runpod_next "/proc/$(cat "$ROOT/run.pid")/cmdline"; then echo "Already running. Watch: tail -f $LOG"; exit 0; fi
@@ -42,20 +46,28 @@ finish() { say "$1"; kill "$WATCHDOG" 2>/dev/null; stop_pod; exit "${2:-1}"; }
 ( sleep "$(python3 -c "print(int(float('$DEADLINE_HOURS')*3600))")"; echo "Time limit of $DEADLINE_HOURS hours reached: stopping the pod."; stop_pod ) &
 WATCHDOG=$!
 
+# df can show the size of the whole storage cluster instead of this volume, so what is used is counted as well.
+room() {
+  local volume=/workspace; [ -d "$volume" ] || volume="$ROOT"
+  local used; used=$(du -sm "$volume" 2>/dev/null | cut -f1)
+  echo "storage volume: $((used / 1024)) of ${ARO_VOLUME_GB:-80} GB used"
+  [ $((${ARO_VOLUME_GB:-80} * 1024 - used)) -ge 12288 ] && [ "$(df -Pm "$volume" | awk 'NR==2 {print $4}')" -ge 12288 ]
+}
 say "1/6 installing"
 if [ "${ARO_REHEARSAL:-}" = "1" ]; then say "rehearsal: nothing is installed"
+elif ! room; then finish "less than 12 GB is free on the storage volume"
 elif [ -d "$REPO/.git" ]; then git -C "$REPO" pull --ff-only || say "using the code already here"
 else git clone --depth 1 -b aro-ai-v1 https://github.com/AffanNamu/corebridge_ai "$REPO" || finish "could not get the code"; fi
 cd "$REPO/training" || finish "the code is incomplete"
-PY="$ROOT/train/bin/python"
+PY="$CACHE/train/bin/python"
 install() {
   command -v uv > /dev/null || python3 -m pip install -q uv || finish "could not install uv"
   venv() { local dir="$1"; shift; [ -x "$dir/bin/python" ] || uv venv -q --python 3.12 "$dir"; uv pip install -q --python "$dir/bin/python" "$@"; }
   # The versions of transformers, peft and accelerate are the ones the test run on a small model used.
-  venv "$ROOT/train" "torch>=2.7" transformers==5.27.1 peft==0.22.0 accelerate==1.16.0 safetensors datasets pyarrow huggingface_hub httpx -e . || finish "could not install the training libraries"
+  venv "$CACHE/train" "torch>=2.7" transformers==5.27.1 peft==0.22.0 accelerate==1.16.0 safetensors datasets pyarrow huggingface_hub httpx -e . || finish "could not install the training libraries"
   # Without this one the model still trains, but many times slower, so the run stops here if it doesn't work.
-  venv "$ROOT/train" "flash-linear-attention[cuda]" || finish "could not install flash-linear-attention"
-  venv "$ROOT/serve" "vllm>=0.17" httpx -e . || finish "could not install vLLM"
+  venv "$CACHE/train" "flash-linear-attention[cuda]" || finish "could not install flash-linear-attention"
+  venv "$CACHE/serve" "vllm>=0.17" httpx -e . || finish "could not install vLLM"
 }
 [ "${ARO_REHEARSAL:-}" = "1" ] || install
 [ "${ARO_REHEARSAL:-}" = "1" ] || "$PY" - <<'EOF' || finish "the GPU or its fast library doesn't work"
@@ -76,7 +88,7 @@ BASE_DIR="${ARO_BASE_DIR:-}"
 ask() {  # ask <foundation> <model or folder> <name>: serves one model, asks the benchmark, stops the server
   [ -f "$ROOT/answers/$3.done" ] && return 0
   local cmd; cmd=$("$PY" -m aro_training.foundations --foundation "$1" --serve "$2" --name "$3")
-  PATH="$ROOT/serve/bin:$PATH" setsid bash -c "exec $cmd" > "$ROOT/vllm-$3.log" 2>&1 &
+  PATH="$CACHE/serve/bin:$PATH" setsid bash -c "exec $cmd" > "$ROOT/vllm-$3.log" 2>&1 &
   local server=$! ready=""
   for _ in $(seq 1 180); do
     curl -sf http://127.0.0.1:8000/v1/models | grep -q "\"$3\"" && { ready=1; break; }

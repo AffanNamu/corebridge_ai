@@ -96,16 +96,17 @@ It writes only to its own folder (`/workspace/aro/next`). **It never changes the
 
 | | |
 |---|---|
-| GPU | RTX 4090 24 GB, $0.89 an hour when last checked (22 December) |
+| GPU | RTX PRO 4000 24 GB, **$0.57 an hour**, well in stock on 22 December in the data centre of the live ARO's storage. Second choice: RTX PRO 4500 32 GB, $0.72, low stock. The RTX 4090 isn't offered there |
 | Training | 3,545 steps, 28 million tokens. **The speed is not measured yet.** Between 1,500 and 6,000 tokens a second that is 1.3 to 5.2 hours |
 | Installing, downloading, testing | about 1 to 2 hours (estimate) |
-| Likely total | **$2 to $7** |
-| Most it can cost | **about $8**: the pod stops itself after 9 hours, whatever happens |
-| Suggested top-up | **$20**: one full run, a second one if the first is a no-go, and the live test afterwards |
+| Likely total | **$1.50 to $5** |
+| Most it can cost | **about $6.50**: the pod stops itself after 9 hours, whatever happens |
+| Suggested top-up | **$20**: one full run, a second one if the first is a no-go, the live test afterwards, and ARO's normal use meanwhile |
 
 The run times its first 30 steps, prints the expected hours and price, and **stops by itself if training would take more than 6 hours**.
 
-It needs about 60 GB of disk. RunPod also bills storage while a pod is stopped, so the pod is deleted once its result is kept.
+About 50 GB of programs and downloads go on the pod's own disk (80 GB container disk) and about 10 GB of results on the storage volume.
+That volume holds 80 GB in all; the script stops at the start if less than 12 GB is free. The pod is deleted once its result is kept.
 
 ### Before it starts: what the owner says yes to
 
