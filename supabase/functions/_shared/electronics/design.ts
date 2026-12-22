@@ -388,6 +388,7 @@ export function readBlock(a: Record<string, any>, plan: LogicPlan, block: BlockP
   if (all.some((c) => /`include\b/.test(noComments(c)))) problems.push('Don\'t use `include: each block is one file.');
   // The rules may limit the inputs. Switching off a part of the design from outside would prove something else.
   if (/\b(?:force|bind|defparam)\b/.test(bare + noComments(bench))) problems.push('Don\'t use force, bind or defparam.');
+  if (/\b(?:lint_off|translate_off|synthesis\s+(?:full|parallel)_case)\b/i.test(code)) problems.push('Don\'t switch off warnings or parts of the code with comments (lint_off, translate_off, full_case): correct what they point at.');
   if (problems.length) return { problems: unique(problems) };
   return { design: { kind: 'logic', block: block.name, code, bench, rules, rule_list, notes: String(a.notes).trim(), corrected } };
 }
@@ -557,6 +558,12 @@ export function evidence(q: Requirement, d: LogicDesign, r: EdaResult): { checks
   };
 }
 
+/** Verilator warnings that mean the hardware may not do what the code seems to say. LATCH is counted with the gates. */
+export const REAL_FAULTS = new Set([
+  'WIDTHTRUNC', 'WIDTHCONCAT', 'UNDRIVEN', 'MULTIDRIVEN', 'UNOPTFLAT', 'BLKSEQ', 'BLKANDNBLK', 'COMBDLY', 'CASEINCOMPLETE', 'CASEOVERLAP', 'CASEX',
+  'SELRANGE', 'PINMISSING', 'PINCONNECTEMPTY', 'IMPLICIT', 'INFINITELOOP', 'CMPCONST', 'UNSIGNED', 'SYNCASYNCNET', 'INITIALDLY', 'ALWCOMBORDER',
+]);
+
 /** Whether the design does what it should, from the tools' results only. */
 export function judge(d: Design, r: EdaResult, plan?: LogicPlan): Verdict {
   const problems: string[] = [], weak: string[] = [];
@@ -569,6 +576,8 @@ function judgeLogic(d: LogicDesign, r: EdaResult, plan: LogicPlan, problems: str
   const sim = r.simulation, s = r.synthesis, p = r.proof;
   const whole = d.block === plan.blocks[plan.blocks.length - 1].name;
   if (r.lint?.errors) problems.push(`Verilator found errors:\n${r.lint.log}`);
+  const faults = r.lint?.warnings.filter((w) => REAL_FAULTS.has(w)) ?? [];
+  if (faults.length && !r.lint?.errors) problems.push(`Verilator's warnings ${faults.join(', ')} are faults, not style. Correct each one in the code (don't switch the warning off):\n${r.lint!.log}`);
   if (!sim?.compiled) problems.push(`Icarus Verilog can't compile it:\n${sim?.log ?? ''}`);
   else if (!sim.passed) {
     const before = problems.length;

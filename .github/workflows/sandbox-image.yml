@@ -13,6 +13,7 @@ on:
       - infra/sandbox/**
       - supabase/functions/_shared/video/compose.ts
       - supabase/functions/_shared/video/storyboard.ts
+      - supabase/functions/_shared/electronics/eda_runner.py
       - .github/workflows/sandbox-image.yml
   workflow_dispatch:
 
@@ -60,8 +61,10 @@ jobs:
             -t "$IMAGE:$TAG" infra/sandbox/image
           docker image ls "$IMAGE"
 
-      - name: Unit tests in the image, offline (ARO Sound, captions, the frame check)
-        run: docker run --rm --network none -v "$PWD/infra/sandbox:/t:ro" "$IMAGE:$TAG" python -B -m unittest discover -s /t/tests -v
+      - name: Unit tests in the image, offline (ARO Sound, captions, the frame check, good and bad chip and circuit designs)
+        run: |
+          docker run --rm --network none -v "$PWD/infra/sandbox:/t:ro" -v "$PWD/supabase/functions/_shared/electronics/eda_runner.py:/eda_runner.py:ro" \
+            -e ARO_EDA_RUNNER=/eda_runner.py "$IMAGE:$TAG" python -B -m unittest discover -s /t/tests -v
 
       - name: Self-test, offline (renders a real ARO Video composition through handler.py)
         run: |

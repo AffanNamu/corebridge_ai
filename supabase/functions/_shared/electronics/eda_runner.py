@@ -20,6 +20,8 @@ import re
 import subprocess
 import time
 
+# The chip tools of the sandbox image (infra/sandbox/image/fetch_eda.py).
+os.environ["PATH"] = (os.environ.get("ARO_EDA_BIN") or "/opt/aro-eda/bin") + os.pathsep + os.environ.get("PATH", "/usr/bin:/bin")
 START = time.time()
 BUDGET = float(os.environ.get("ARO_EDA_SECONDS") or 200)
 FAULTS = 16
@@ -216,7 +218,9 @@ def logic(d: dict) -> dict:
                  "warnings": sorted(set(re.findall(r"^%Warning-(\w+)", lint["out"], re.M)))}
 
     synth = run(["yosys", "-p", SLANG % (top, " ".join(rtl)) + "synth -flatten -top " + top + "; check; tee -q -o stat.txt stat; write_verilog -noattr gates.v"], 90)
-    s = {"ok": synth["code"] == 0, "latches": len(set(re.findall(r"^Latch inferred.*$|\$_DLATCH\w*_", synth["out"], re.M))), "problems": [], "gates": 0, "flipflops": 0}
+    s = {"ok": synth["code"] == 0, "problems": [], "gates": 0, "flipflops": 0,
+         # read_slang takes a forgotten case for "don't care", so the gates don't show it; Verilator names the signal.
+         "latches": len(set(re.findall(r"^%Warning-LATCH: .*?signal '([^']+)'", lint["out"], re.M)))}
     if s["ok"]:
         s["problems"] = sorted(set(re.findall(r"^Warning: (.+)$", synth["out"], re.M)))[:20]
         cells = {}
@@ -226,6 +230,8 @@ def logic(d: dict) -> dict:
                 cells[name] = int(n)
         s["flipflops"] = sum(n for c, n in cells.items() if "DFF" in c or "_FF_" in c)
         s["gates"] = sum(cells.values()) - s["flipflops"]
+        if not any(re.search(r"\balways_latch\b", open(f, encoding="utf-8").read()) for f in rtl):
+            s["latches"] += sum(n for c, n in cells.items() if "LATCH" in c)
     else:
         s["log"] = short(synth["out"][-3000:], 2500)
     r["synthesis"] = s
@@ -337,7 +343,8 @@ def table(name: str, end) -> str:
     except (OSError, ValueError, IndexError):
         return ""
     clock = next((x for x in signals if x["bits"] == 1 and re.search(r"cl(?:oc)?k", x["name"], re.I)), None)
-    signals = [x for x in signals if x is not clock][:16]
+    # The proof tool adds signals of its own to a recording.
+    signals = [x for x in signals if x is not clock and "_witness_" not in x["name"] and x["name"] != "smt_step"][:16]
     if not signals:
         return ""
     if clock:

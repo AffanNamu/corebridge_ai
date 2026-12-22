@@ -31,6 +31,9 @@
 #   * ARO Clips             /opt/aro-clips: faster-whisper 1.2.1 (MIT) with OpenAI's Whisper small (MIT, Systran's
 #                           CTranslate2 conversion) for words with times, and OpenCV 4.14 headless (Apache-2.0) with the
 #                           YuNet face detector (MIT); fetch_clips.py pins both models' revisions and SHA-256s. ~0.6 GB.
+#   * Chip and circuit tools /opt/aro-eda: Yosys, SymbiYosys, Icarus Verilog, Verilator, nextpnr-ecp5 and the proof engines from
+#                           one pinned OSS CAD Suite release (fetch_eda.py, SHA-256 checked, licence texts kept), and ngspice
+#                           (BSD) from bookworm-backports. For electronics designs (_shared/electronics/eda_runner.py). ~0.6 GB.
 
 # Stage 1: export AudioSeal (PyTorch) to ONNX. Only the two .onnx files leave this stage.
 FROM python:3.12-bookworm@sha256:d1f53c761efb83cc3c238a8ee02e85384c7482f2b282fcbc817e5a38e3d55cd7 AS watermark
@@ -148,3 +151,12 @@ COPY fetch_clips.py /opt/aro-clips-build.py
 RUN set -eux; python /opt/aro-clips-build.py /opt/aro-clips; rm -f /opt/aro-clips-build.py; chmod -R a+rX /opt/aro-clips; \
     python -c "import faster_whisper, cv2; print(faster_whisper.__version__, cv2.__version__, hasattr(cv2, 'FaceDetectorYN'))"; \
     du -sh /opt/aro-clips
+
+# Electronics and chips (supabase/functions/_shared/electronics/eda_runner.py): the real tools that check a design. Verilator
+# compiles its simulation with the g++ of the base image. tests/test_electronics.py judges good and bad designs with them.
+COPY fetch_eda.py /opt/aro-eda-build.py
+RUN set -eux; python /opt/aro-eda-build.py /opt/aro-eda; rm -f /opt/aro-eda-build.py; chmod -R a+rX /opt/aro-eda; \
+    apt-get update; apt-get install -y --no-install-recommends -t bookworm-backports ngspice; rm -rf /var/lib/apt/lists/*; \
+    pip install --root-user-action=ignore --no-cache-dir pillow==13.0.0; \
+    for t in "yosys -V" "sby --version" "iverilog -V" "verilator --version" "nextpnr-ecp5 --version" "ngspice --version" "g++ --version"; do \
+      PATH=/opt/aro-eda/bin:$PATH $t 2>&1 | grep -v '^\**$' | head -1; done; du -sh /opt/aro-eda
