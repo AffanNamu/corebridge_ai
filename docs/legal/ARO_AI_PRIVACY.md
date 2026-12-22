@@ -29,7 +29,7 @@
 > | ARO Live: the device turns speech into text; still pictures only; plain talk is not stored | `core/services/live_talk.dart`, `lib/live.ts`, action `live` in `aro-visual/handler.ts` (stores nothing unless it becomes a project) |
 > | Live Practice: text only, no sound or camera picture; words deleted after the feedback if the user wants | `aro-practice/handler.ts`, `aro_practice_*` tables, `docs/LIVE_CONVERSATIONS.md` |
 > | The chat uses the feedback of a past practice; projects can be the preparation | `_shared/practice/recall.ts`, `aro-practice/handler.ts` (`projectMaterial`) |
-> | ARO Vision projects: photos, marks, readings and steps kept until deleted; place and time taken out of photos; live camera sends single pictures only | `aro-visual`, `aro_visual_*` tables, `withoutCameraData`, `widgets/visual/live_camera.dart`, `components/visual/LiveCamera.tsx`, `docs/VISUAL_INTELLIGENCE.md` |
+> | ARO Vision projects: photos, marks, readings and steps kept until deleted; place and time taken out of photos; live camera sends single pictures only | `aro-visual`, `aro_visual_*` tables, `withoutCameraData`, `presentation/screens/live_screen.dart`, `components/visual/LiveScreen.tsx`, `docs/VISUAL_INTELLIGENCE.md` |
 > | No ads, no analytics or tracking SDKs | `apps/mobile/pubspec.yaml`, `apps/web/package.json` |
 
 <!-- published:start -->
@@ -81,16 +81,16 @@ description.
 
 **ARO Vision projects.** When you work on a real thing with ARO Vision, we keep your photos, the marks on them, the
 readings, steps and findings, and your messages about them, so that you can go on another day. We take the place, the time
-and the camera details out of JPEG photos before they are stored or looked at. The live camera has no sound and records
-nothing: one still picture is sent when you ask something, or when the picture clearly changes if you switch that on. You
-can see, correct, download and delete all of it in the project. Please don't photograph people, patient names, passwords or
-confidential papers, and ask first at work.
+and the camera details out of JPEG photos before they are stored or looked at. The live camera is ARO Live
+with the video on, described below. You can see, correct, download and delete all of it in the project. Please don't
+photograph people, patient names, passwords or confidential papers, and ask first at work.
 
 **ARO Live.** When you talk with ARO, your phone's or browser's own speech service (for example from Google, Apple or
 Microsoft) turns your voice into text. Depending on your settings it may send the sound to its maker, under that company's
 own privacy policy. ARO gets the text, never the sound. With the video on, ARO gets single still pictures, not the video:
-one with each thing you say, and one when the picture clearly changes. Talk and pictures are not kept, unless the talk
-becomes work on a real thing: then it goes on in an ARO Vision project, the screen shows it, and you can delete it there.
+one when the camera goes on, one with each thing you say, and one when the picture clearly changes. Nothing is recorded.
+Talk and pictures are not kept, unless the talk becomes work on a real thing: then it goes on in an ARO Vision project, the
+screen shows it, and you can delete it there. Pictures that ARO takes by itself are never kept.
 
 **Live Practice.** When you practise a conversation, we keep your set-up, what ARO took from the preparation you gave it,
 the words that were said and the feedback, so that you can read them and practise again. If you turn off *Keep the words of

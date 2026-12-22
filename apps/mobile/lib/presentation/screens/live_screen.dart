@@ -48,7 +48,8 @@ class LiveScreen extends ConsumerStatefulWidget {
 class _LiveScreenState extends ConsumerState<LiveScreen> with WidgetsBindingObserver {
   late final LiveTalk _talk;
   // A look costs about as much as a question, so not more often than this.
-  final _eye = CameraEye(newWatch: () => SceneWatch(limit: 12, gap: const Duration(seconds: 20)));
+  final _eye = CameraEye(newWatch: () => SceneWatch(limit: 20, gap: const Duration(seconds: 12)));
+  double _zoomFrom = 1;
 
   @override
   void initState() {
@@ -62,8 +63,9 @@ class _LiveScreenState extends ConsumerState<LiveScreen> with WidgetsBindingObse
       ..addListener(_changed);
     _eye.addListener(_changed);
     WidgetsBinding.instance.addPostFrameCallback((_) async {
-      if (widget.video) await _video();
+      if (widget.video) await _camera();
       if (mounted) await _talk.listen();
+      if (mounted) await _firstLook();
     });
   }
 
@@ -95,8 +97,34 @@ class _LiveScreenState extends ConsumerState<LiveScreen> with WidgetsBindingObse
 
   Future<void> _video() async {
     if (_eye.on) return _eye.off();
+    await _camera();
+    await _firstLook();
+  }
+
+  Future<void> _camera() async {
     await _eye.start();
     await _watch();
+  }
+
+  /// As in a call: the camera goes on, and ARO says what it sees without being asked.
+  Future<void> _firstLook() async {
+    if (!_eye.on) return;
+    await Future<void>.delayed(const Duration(milliseconds: 700)); // the camera needs a moment to get the light right
+    if (mounted && _eye.on) await _talk.look(first: true);
+  }
+
+  void _focus(Offset at) {
+    final screen = MediaQuery.sizeOf(context), tall = _tall(context);
+    // The picture fills the screen, so its edges are cut off.
+    final w = math.max(screen.width, screen.height / tall), h = w * tall;
+    _eye.focus(Offset(((at.dx + (w - screen.width) / 2) / w).clamp(0, 1), ((at.dy + (h - screen.height) / 2) / h).clamp(0, 1)));
+  }
+
+  Future<void> _type() async {
+    final text = await showModalBottomSheet<String>(context: context, isScrollControlled: true, backgroundColor: const Color(0xFF17171D), builder: (_) => const _TypeSheet());
+    if (text == null || !mounted) return;
+    if (_talk.busy) await _talk.interrupt();
+    if (mounted) await _talk.ask(text);
   }
 
   Future<void> _watch() async {
@@ -130,7 +158,17 @@ class _LiveScreenState extends ConsumerState<LiveScreen> with WidgetsBindingObse
                 padding: const EdgeInsets.fromLTRB(20, 12, 20, 20),
                 child: Column(children: [
                   _top(video),
-                  Expanded(child: video ? const SizedBox.shrink() : Center(child: _Orb(state: _talk.state, onTap: _tap))),
+                  Expanded(
+                    child: video
+                        ? GestureDetector(
+                            key: const ValueKey('live-picture'),
+                            behavior: HitTestBehavior.opaque,
+                            onTapUp: (d) => _focus(d.globalPosition),
+                            onScaleStart: (_) => _zoomFrom = _eye.zoom,
+                            onScaleUpdate: (d) { if (d.pointerCount > 1) _eye.setZoom((_zoomFrom * d.scale).clamp(_eye.minZoom, _eye.maxZoom)); },
+                          )
+                        : Center(child: _Orb(state: _talk.state, onTap: _tap)),
+                  ),
                   _words(video),
                   const SizedBox(height: 20),
                   _buttons(video),
@@ -151,31 +189,40 @@ class _LiveScreenState extends ConsumerState<LiveScreen> with WidgetsBindingObse
 
   void _tap() => _talk.state == LiveState.quiet ? _talk.listen() : _talk.interrupt();
 
-  Widget _top(bool video) => Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Expanded(
-          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            const Text('ARO Live', style: TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.w700)),
-            if (_talk.projectId != null)
-              Padding(
-                padding: const EdgeInsets.only(top: 8),
-                child: ActionChip(
-                  key: const ValueKey('live-project'),
-                  backgroundColor: Colors.black.withValues(alpha: 0.55),
-                  side: BorderSide(color: AppColors.accent),
-                  avatar: const Icon(Icons.center_focus_strong_rounded, size: 18, color: Colors.white),
-                  label: Text(['ARO Vision', if (visualFields[_talk.category] case final field?) field, 'Open'].join(' · '), style: const TextStyle(color: Colors.white)),
-                  onPressed: _close,
-                ),
-              ),
-          ]),
-        ),
-        if (video && _eye.canSwitch) IconButton.filled(style: IconButton.styleFrom(backgroundColor: Colors.black54, foregroundColor: Colors.white), tooltip: 'Switch camera', onPressed: () async { await _eye.switchSide(); await _watch(); }, icon: const Icon(Icons.cameraswitch_rounded)),
+  Widget _top(bool video) => Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Row(children: [
+          const Expanded(child: Text('ARO Live', style: TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.w700))),
+          if (video) _small(const ValueKey('live-light'), _eye.torch ? Icons.flashlight_off_rounded : Icons.flashlight_on_rounded, _eye.torch ? 'Turn off the light' : 'Turn on the light', _eye.toggleTorch, on: _eye.torch),
+          if (video && _eye.canSwitch) _small(const ValueKey('live-switch'), Icons.cameraswitch_rounded, 'Switch camera', () async { await _eye.switchSide(); await _watch(); }),
+          _small(const ValueKey('live-type'), Icons.keyboard_rounded, 'Type instead', _type),
+        ]),
+        if (_talk.projectId != null)
+          ActionChip(
+            key: const ValueKey('live-project'),
+            backgroundColor: Colors.black.withValues(alpha: 0.55),
+            side: BorderSide(color: AppColors.accent),
+            avatar: const Icon(Icons.center_focus_strong_rounded, size: 18, color: Colors.white),
+            label: Text(['ARO Vision', if (visualFields[_talk.category] case final field?) field, 'Open'].join(' · '), style: const TextStyle(color: Colors.white)),
+            onPressed: _close,
+          ),
       ]);
+
+  Widget _small(Key key, IconData icon, String label, VoidCallback onTap, {bool on = false}) => Padding(
+        padding: const EdgeInsets.only(left: 8),
+        child: IconButton.filled(
+          key: key,
+          style: IconButton.styleFrom(backgroundColor: on ? Colors.white : Colors.black54, foregroundColor: on ? Colors.black : Colors.white),
+          tooltip: label,
+          onPressed: onTap,
+          icon: Icon(icon),
+        ),
+      );
 
   Widget _words(bool video) {
     final t = _talk;
     final (label, text) = switch (t.state) {
-      LiveState.listening => (t.heard.isEmpty ? 'Listening' : 'You', t.heard.isEmpty ? '' : t.heard),
+      // ARO's last words stay until the user answers.
+      LiveState.listening => (t.heard.isNotEmpty ? 'You' : t.firstLook ? 'Looking' : 'Listening', t.heard.isNotEmpty ? t.heard : t.firstLook ? '' : t.answer),
       LiveState.thinking => (video ? 'Looking' : 'Thinking', t.answer.isNotEmpty ? t.answer : t.heard),
       LiveState.speaking => ('ARO', t.answer),
       LiveState.quiet => ('Microphone off', ''),
@@ -184,7 +231,7 @@ class _LiveScreenState extends ConsumerState<LiveScreen> with WidgetsBindingObse
     final hint = text.isNotEmpty || notice.isNotEmpty
         ? ''
         : video
-            ? 'Ask about what you see. ARO also speaks when you show it something new.'
+            ? t.firstLook ? 'ARO is looking. You can already talk.' : 'Just talk. ARO sees what your camera shows, and speaks when you show it something new.'
             : t.projectId != null
                 ? 'Say what you measured, what you see, or ask for the next step.'
                 : 'Talk about anything, or turn on the video and show ARO something.';
@@ -203,7 +250,7 @@ class _LiveScreenState extends ConsumerState<LiveScreen> with WidgetsBindingObse
           Flexible(
             child: SingleChildScrollView(
               reverse: true,
-              child: Text(text.replaceAll('**', ''), textAlign: TextAlign.center, textDirection: directionOf(text), style: const TextStyle(color: Colors.white, fontSize: 19, height: 1.4)),
+              child: Text(text.replaceAll('**', ''), textAlign: TextAlign.center, textDirection: directionOf(text), style: TextStyle(color: t.state == LiveState.listening && t.heard.isEmpty ? Colors.white70 : Colors.white, fontSize: 19, height: 1.4)),
             ),
           ),
         if (hint.isNotEmpty) Text(hint, textAlign: TextAlign.center, style: const TextStyle(color: Colors.white70, fontSize: 15)),
@@ -222,7 +269,7 @@ class _LiveScreenState extends ConsumerState<LiveScreen> with WidgetsBindingObse
         ]),
         const SizedBox(height: 14),
         Text(
-          video && _talk.projectId != null ? 'ARO gets still pictures, not the video. They are saved in your ARO Vision project, and you can delete them there.' : video ? 'ARO gets still pictures, not the video. Nothing is recorded. Don’t show patient names, passwords or private papers.' : 'Your phone turns speech into text. ARO gets the text; no sound is recorded.',
+          video && _talk.projectId != null ? 'ARO gets still pictures, not the video. Those you talk about are saved in your ARO Vision project, and you can delete them there.' : video ? 'ARO gets still pictures, not the video. Nothing is recorded. Don’t show patient names, passwords or private papers.' : 'Your phone turns speech into text. ARO gets the text; no sound is recorded.',
           textAlign: TextAlign.center,
           style: const TextStyle(color: Colors.white60, fontSize: 12),
         ),
@@ -242,6 +289,54 @@ class _LiveScreenState extends ConsumerState<LiveScreen> with WidgetsBindingObse
             disabledBackgroundColor: const Color(0xFF2A2A33),
           ),
           icon: Icon(icon),
+        ),
+      );
+}
+
+/// For a loud place, or when talking isn't possible: write, and ARO still answers aloud.
+class _TypeSheet extends StatefulWidget {
+  const _TypeSheet();
+
+  @override
+  State<_TypeSheet> createState() => _TypeSheetState();
+}
+
+class _TypeSheetState extends State<_TypeSheet> {
+  final _text = TextEditingController();
+
+  @override
+  void dispose() {
+    _text.dispose();
+    super.dispose();
+  }
+
+  void _send() {
+    final t = _text.text.trim();
+    if (t.isNotEmpty) Navigator.of(context).pop(t);
+  }
+
+  @override
+  Widget build(BuildContext context) => Padding(
+        padding: EdgeInsets.fromLTRB(16, 16, 16, 16 + MediaQuery.viewInsetsOf(context).bottom),
+        child: SafeArea(
+          top: false,
+          child: Row(children: [
+            Expanded(
+              child: TextField(
+                key: const ValueKey('live-typed'),
+                controller: _text,
+                autofocus: true,
+                minLines: 1,
+                maxLines: 4,
+                style: const TextStyle(color: Colors.white),
+                textInputAction: TextInputAction.send,
+                onSubmitted: (_) => _send(),
+                decoration: InputDecoration(hintText: 'Write to ARO', hintStyle: const TextStyle(color: Colors.white60), filled: true, fillColor: Colors.white.withValues(alpha: 0.12)),
+              ),
+            ),
+            const SizedBox(width: 8),
+            IconButton.filled(key: const ValueKey('live-typed-send'), tooltip: 'Send', onPressed: _send, icon: const Icon(Icons.send_rounded)),
+          ]),
         ),
       );
 }

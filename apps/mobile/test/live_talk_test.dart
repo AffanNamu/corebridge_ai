@@ -2,6 +2,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' show Point;
 import 'dart:typed_data';
 
 import 'package:camera_platform_interface/camera_platform_interface.dart';
@@ -15,6 +16,7 @@ import 'package:corebridge_mobile/core/utils/cancel_token.dart';
 import 'package:corebridge_mobile/domain/entities/visual_project.dart';
 import 'package:corebridge_mobile/presentation/screens/live_screen.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show PlatformException;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
@@ -25,11 +27,13 @@ VisualProject _project() => VisualProject.fromMap(jsonDecode(File('test/fixtures
 class _Client extends VisualClient {
   _Client() : super('https://test');
   final asked = <({String? id, String text, int pictures, bool watching, int said})>[];
+  final firsts = <({bool first, String lang})>[];
   List<VisualEvent> next = const [VisualEvent('live', text: 'talk', lang: 'en'), VisualEvent('say', text: 'That is a kettle. It holds 1.7 li'), VisualEvent('say', text: 'tres. '), VisualEvent('say', text: 'Shall I go on?')];
   Object? fail;
 
   @override
-  Stream<VisualEvent> live(VisualAsk ask, {String? id, List<({bool user, String text})> said = const [], bool watching = false, CancelToken? cancel}) async* {
+  Stream<VisualEvent> live(VisualAsk ask, {String? id, List<({bool user, String text})> said = const [], bool watching = false, bool first = false, String lang = '', CancelToken? cancel}) async* {
+    firsts.add((first: first, lang: lang));
     asked.add((id: id, text: ask.message, pictures: ask.pictures.length, watching: watching, said: said.length));
     if (fail != null) throw fail!;
     for (final e in next) {
@@ -78,11 +82,16 @@ class _Voice extends LiveVoice {
 
 class _Camera extends CameraPlatform with MockPlatformInterfaceMixin {
   final log = <String>[];
+  final frames = StreamController<CameraImageData>.broadcast();
+  final zooms = <double>[];
+  final focused = <Point<double>>[];
+  PlatformException? deny;
   int open = 0;
   @override
   Future<List<CameraDescription>> availableCameras() async => const [CameraDescription(name: 'back', lensDirection: CameraLensDirection.back, sensorOrientation: 0)];
   @override
   Future<int> createCameraWithSettings(CameraDescription d, MediaSettings s) async {
+    if (deny != null) throw deny!;
     expect(s.enableAudio, isFalse);
     log.add('on');
     return ++open;
@@ -99,15 +108,24 @@ class _Camera extends CameraPlatform with MockPlatformInterfaceMixin {
   @override
   Stream<DeviceOrientationChangedEvent> onDeviceOrientationChanged() => const Stream.empty();
   @override
-  Future<void> setFlashMode(int id, FlashMode mode) async {}
+  Future<void> setFlashMode(int id, FlashMode mode) async {
+    if (mode == FlashMode.torch) log.add('light');
+  }
+
+  @override
+  Future<void> setZoomLevel(int id, double zoom) async => zooms.add(zoom);
+  @override
+  Future<void> setFocusPoint(int id, Point<double>? point) async => focused.add(point!);
+  @override
+  Future<void> setExposurePoint(int id, Point<double>? point) async {}
   @override
   Future<double> getMinZoomLevel(int id) async => 1;
   @override
-  Future<double> getMaxZoomLevel(int id) async => 1;
+  Future<double> getMaxZoomLevel(int id) async => 8;
   @override
   bool supportsImageStreaming() => true;
   @override
-  Stream<CameraImageData> onStreamedFrameAvailable(int id, {CameraImageStreamOptions? options}) => const Stream.empty();
+  Stream<CameraImageData> onStreamedFrameAvailable(int id, {CameraImageStreamOptions? options}) => frames.stream;
   @override
   Future<XFile> takePicture(int id) async {
     log.add('picture');
@@ -175,9 +193,16 @@ void main() {
     await say(t, 'my board is dead');
     expect((talk.projectId, talk.category), ('p1', 'electronics'));
     expect(voice.said, ['Measure 3.3 volts.']);
-    expect(talk.mayLook, isFalse, reason: 'looking by itself would fill the memory of the project');
     await say(t, 'I measured 3.2 volts');
     expect(client.asked.last.id, 'p1');
+    talk.picture = () async => VisualPicture(Uint8List(3), 'image/jpeg');
+    // It goes on looking by itself, knows the project, and the work on the screen stays.
+    client.next = const [VisualEvent('live', text: 'talk', lang: 'en'), VisualEvent('say', text: 'Now I see the fuse.')];
+    await talk.look();
+    await t.pump();
+    expect((client.asked.last.id, client.asked.last.watching), ('p1', true));
+    expect(voice.said.last, 'Now I see the fuse.');
+    expect((talk.projectId, talk.category), ('p1', 'electronics'));
     talk.dispose();
   });
 
@@ -198,6 +223,31 @@ void main() {
     talk.dispose();
   });
 
+  testWidgets('the camera goes on and ARO speaks first; it can be answered or talked over', (t) async {
+    talk.picture = () async => VisualPicture(Uint8List(3), 'image/jpeg');
+    await talk.listen();
+    client.next = const [VisualEvent('live', text: 'talk', lang: 'en'), VisualEvent('say', text: 'I see a green board. What is wrong with it?')];
+    await talk.look(first: true);
+    await t.pump();
+    expect(client.asked.single.watching, isTrue);
+    expect(client.firsts.single.first, isTrue);
+    expect(client.firsts.single.lang, isNotEmpty);
+    expect(voice.said, ['I see a green board.', 'What is wrong with it?']);
+    expect((talk.state, talk.firstLook), (LiveState.listening, false));
+    client.next = const [VisualEvent('live', text: 'talk', lang: 'en'), VisualEvent('say', text: 'Is the fuse whole?')];
+    await say(t, 'it is dead');
+    expect((client.asked.last.said, client.asked.last.watching), (1, false), reason: 'ARO knows what it said first');
+    // Without a microphone it still looks and speaks, and says why it can't hear.
+    ears.allowed = false;
+    await talk.listen();
+    await talk.look(first: true);
+    expect(talk.notice, contains('Allow the microphone'));
+    client.fail = const HttpException('Busy.');
+    await talk.look(first: true);
+    expect(talk.notice, 'Busy.', reason: 'silence after a tap would look broken');
+    talk.dispose();
+  });
+
   testWidgets('problems are said in plain words and the talk goes on', (t) async {
     client.fail = const HttpException('The model is busy.');
     await talk.listen();
@@ -214,6 +264,71 @@ void main() {
     await talk.listen();
     expect(talk.notice, contains('Allow the microphone'));
     talk.dispose();
+  });
+
+  testWidgets('live camera: one tap, and ARO looks, speaks and listens; zoom, focus, light and typing are there', (t) async {
+    t.view.physicalSize = const Size(390 * 3, 780 * 3);
+    t.view.devicePixelRatio = 3;
+    addTearDown(t.view.reset);
+    final camera = _Camera();
+    CameraPlatform.instance = camera;
+    client.next = const [VisualEvent('live', text: 'talk', lang: 'en'), VisualEvent('say', text: 'I see a kettle. Does it leak?')];
+    Future<void> settle() async {
+      for (var i = 0; i < 10; i++) {
+        await t.pump(const Duration(milliseconds: 200));
+      }
+    }
+    await t.pumpWidget(ProviderScope(
+      overrides: [visualClientProvider.overrideWithValue(client), liveEarsProvider.overrideWith((_) => ears), liveVoiceProvider.overrideWith((_) => voice)],
+      child: MaterialApp(theme: AppTheme.light(), home: const LiveScreen(video: true)),
+    ));
+    await settle();
+    expect(camera.log, ['on', 'picture']);
+    expect((client.asked.single.watching, client.asked.single.pictures, client.firsts.single.first), (true, 1, true));
+    expect(voice.said, ['I see a kettle.', 'Does it leak?']);
+    expect(ears.on, isTrue, reason: 'the user just answers');
+    expect(find.text('Listening'), findsOneWidget);
+    expect(find.text('I see a kettle. Does it leak?'), findsOneWidget, reason: 'the question stays until it is answered');
+    expect(camera.frames.hasListener, isTrue, reason: 'it goes on noticing what is new');
+    expect(find.byType(TextField), findsNothing);
+
+    await t.tapAt(const Offset(195, 300));
+    await settle();
+    expect(camera.focused.single.x, closeTo(0.5, 0.01));
+    final a = await t.startGesture(const Offset(150, 300)), b = await t.startGesture(const Offset(230, 300));
+    await a.moveBy(const Offset(-60, 0));
+    await b.moveBy(const Offset(60, 0));
+    await a.up();
+    await b.up();
+    expect(camera.zooms.last, greaterThan(1.2));
+    await t.tap(find.byKey(const ValueKey('live-light')));
+    await settle();
+    expect(camera.log, contains('light'));
+
+    await t.tap(find.byKey(const ValueKey('live-type')));
+    await settle();
+    await t.enterText(find.byKey(const ValueKey('live-typed')), 'how much does it hold');
+    await t.tap(find.byKey(const ValueKey('live-typed-send')));
+    await settle();
+    expect((client.asked.last.text, client.asked.last.pictures), ('how much does it hold', 1));
+    expect(t.takeException(), isNull);
+    await t.pumpWidget(const SizedBox());
+    expect(camera.log.last, 'off');
+  });
+
+  testWidgets('without camera permission it says what to do and the talk still works', (t) async {
+    CameraPlatform.instance = _Camera()..deny = PlatformException(code: 'CameraAccessDenied');
+    await t.pumpWidget(ProviderScope(
+      overrides: [visualClientProvider.overrideWithValue(client), liveEarsProvider.overrideWith((_) => ears), liveVoiceProvider.overrideWith((_) => voice)],
+      child: MaterialApp(theme: AppTheme.light(), home: const LiveScreen(video: true)),
+    ));
+    for (var i = 0; i < 6; i++) {
+      await t.pump(const Duration(milliseconds: 200));
+    }
+    expect(find.textContaining('ARO may not use the camera'), findsOneWidget);
+    expect(client.asked, isEmpty);
+    expect(ears.on, isTrue);
+    await t.pumpWidget(const SizedBox());
   });
 
   testWidgets('the screen: voice, video and end; work done by voice opens in ARO Vision', (t) async {
@@ -244,7 +359,10 @@ void main() {
 
     await t.tap(find.byKey(const ValueKey('live-video')));
     await t.pump();
-    await t.pump(const Duration(milliseconds: 300));
+    for (var i = 0; i < 8; i++) {
+      await t.pump(const Duration(milliseconds: 200));
+    }
+    expect(client.firsts.last.first, isTrue, reason: 'turning the video on is enough');
     expect(find.textContaining('still pictures, not the video'), findsOneWidget);
     client.next = [const VisualEvent('live', text: 'work', category: 'electronics', lang: 'en'), const VisualEvent('project', text: 'p1'), VisualEvent('result', text: 'Look at the fuse.', project: _project())];
     await say(t, 'why is it dead');

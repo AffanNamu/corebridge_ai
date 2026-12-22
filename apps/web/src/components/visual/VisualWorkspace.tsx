@@ -12,7 +12,6 @@ import { TermsRequiredError } from '@/lib/api';
 import { askVisual, type Box, expects, PHOTO_CARE, type Visual, visual as call, type VisualAsk, type VisualTurn } from '@/lib/visual';
 import { AnnotatedPhoto } from './AnnotatedPhoto';
 import { AnswerParts } from './AnswerParts';
-import { LiveCamera } from './LiveCamera';
 import { LiveScreen } from './LiveScreen';
 import { VisualMemory } from './VisualMemory';
 
@@ -26,7 +25,6 @@ export function VisualWorkspace({ id, start, prefill, onId, onLeave }: { id: str
   const [text, setText] = useState(prefill);
   const [pics, setPics] = useState<ImageAttachment[]>([]);
   const [taken, setTaken] = useState<'camera' | 'upload'>('upload');
-  const [live, setLive] = useState(start === 'live');
   const [busy, setBusy] = useState(false);
   const [say, setSay] = useState('');
   const [status, setStatus] = useState('');
@@ -39,7 +37,7 @@ export function VisualWorkspace({ id, start, prefill, onId, onLeave }: { id: str
   const [mark, setMark] = useState<string | null>(null);
   const [reading, setReading] = useState('');
   const [menu, setMenu] = useState(false);
-  const [talking, setTalking] = useState(false);
+  const [talking, setTalking] = useState<'voice' | 'video' | null>(start === 'live' ? 'video' : null);
   const { gate, dialog } = useTermsGate();
   const cameraInput = useRef<HTMLInputElement>(null);
   const uploadInput = useRef<HTMLInputElement>(null);
@@ -61,8 +59,8 @@ export function VisualWorkspace({ id, start, prefill, onId, onLeave }: { id: str
     if (!current.current) { current.current = p; onId(p); }
     call('get', { id: p }).then((r) => show(r.visual)).catch((e) => setError((e as Error).message));
   };
-  /** Phones open their own camera; on a computer the live camera takes the picture. */
-  const takePhoto = () => { if (matchMedia('(pointer: coarse)').matches) cameraInput.current?.click(); else setLive(true); };
+  /** Phones open their own camera; a computer shows its camera live, or takes a file. */
+  const takePhoto = () => { if (matchMedia('(pointer: coarse)').matches) cameraInput.current?.click(); else setTalking('video'); };
   // The button on the start page was the user's tap: open the camera or the file list right away where the browser allows it.
   useEffect(() => { if (start === 'camera') takePhoto(); if (start === 'upload') uploadInput.current?.click(); }, [start]);
   useEffect(() => { end.current?.scrollIntoView({ block: 'nearest' }); }, [say, v?.turns.length, pending]);
@@ -239,10 +237,10 @@ export function VisualWorkspace({ id, start, prefill, onId, onLeave }: { id: str
           onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); if (!busy) send(); } }} />
         <div className="mt-2 flex items-center gap-1">
           <button type="button" className="rounded-xl p-2.5 text-accent-text hover:bg-raised" aria-label="Take a photo" title="Take a photo" onClick={takePhoto}><Camera size={20} aria-hidden /></button>
-          <button type="button" className={`rounded-xl p-2.5 text-accent-text hover:bg-raised ${live ? 'bg-raised' : ''}`} aria-pressed={live} aria-label="Live camera" title="Live camera" onClick={() => setLive(!live)}><Video size={20} aria-hidden /></button>
+          <button type="button" className="rounded-xl p-2.5 text-accent-text hover:bg-raised" aria-label="Live camera" title="Live camera: show it and talk" disabled={busy} onClick={() => setTalking('video')}><Video size={20} aria-hidden /></button>
           <button type="button" className="rounded-xl p-2.5 text-accent-text hover:bg-raised" aria-label="Upload photos" title="Upload photos" onClick={() => uploadInput.current?.click()}><ImagePlus size={20} aria-hidden /></button>
           <MicButton value={text} onChange={setText} />
-          <button type="button" className="rounded-xl p-2.5 text-accent-text hover:bg-raised" aria-label="Talk with ARO Live" title="Talk with ARO Live" disabled={busy} onClick={() => setTalking(true)}><AudioLines size={20} aria-hidden /></button>
+          <button type="button" className="rounded-xl p-2.5 text-accent-text hover:bg-raised" aria-label="Talk without the camera" title="Talk without the camera" disabled={busy} onClick={() => setTalking('voice')}><AudioLines size={20} aria-hidden /></button>
           <span className="flex-1" />
           <button className="btn-primary inline-flex items-center gap-2" disabled={busy || (!text.trim() && !pics.length)}><Send size={16} aria-hidden />Send</button>
         </div>
@@ -292,7 +290,7 @@ export function VisualWorkspace({ id, start, prefill, onId, onLeave }: { id: str
   return (
     <div className="flex h-[calc(100dvh-57px)] flex-col lg:h-dvh" data-testid="visual-workspace">
       {dialog}
-      {talking && <LiveScreen projectId={v?.id ?? null} onClose={(p) => { setTalking(false); if (p) afterTalk(p); }} />}
+      {talking && <LiveScreen projectId={v?.id ?? null} video={talking === 'video'} onClose={(p) => { setTalking(null); if (p) afterTalk(p); }} />}
       <header className="relative flex items-center gap-3 border-b border-border px-4 py-3">
         <button className="p-1" aria-label="All visual projects" onClick={onLeave}><ArrowLeft size={20} aria-hidden /></button>
         <div className="min-w-0 flex-1">
@@ -320,7 +318,6 @@ export function VisualWorkspace({ id, start, prefill, onId, onLeave }: { id: str
       </nav>
       <div className="flex min-h-0 flex-1">
         <div className={`min-w-0 flex-1 flex-col lg:flex lg:max-w-[46%] lg:border-r lg:border-border ${tab === 'talk' ? 'flex' : 'hidden'}`}>
-          {live && <div className="shrink-0 p-3 pb-0"><LiveCamera busy={busy} reply={busy ? say : v?.turns.at(-1)?.role === 'aro' ? v.turns.at(-1)!.text : ''} onAsk={(p, t) => void ask({ turnId: crypto.randomUUID(), message: t, images: [p], taken: 'live' })} onClose={() => setLive(false)} /></div>}
           {talk}
         </div>
         <div className={`min-w-0 flex-1 overflow-y-auto p-4 lg:block ${tab === 'talk' ? 'hidden' : 'block'}`}>

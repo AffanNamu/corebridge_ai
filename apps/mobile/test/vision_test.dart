@@ -5,7 +5,6 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
 
-import 'package:camera_platform_interface/camera_platform_interface.dart';
 import 'package:corebridge_mobile/core/di/providers.dart';
 import 'package:corebridge_mobile/core/network/visual_client.dart';
 import 'package:corebridge_mobile/core/theme/app_theme.dart';
@@ -19,7 +18,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:plugin_platform_interface/plugin_platform_interface.dart';
 import 'package:video_player_platform_interface/video_player_platform_interface.dart';
 import 'package:corebridge_mobile/core/network/voice_client.dart';
 import 'package:corebridge_mobile/presentation/widgets/visual/answer_parts.dart';
@@ -46,64 +44,6 @@ class _Client extends VisualClient {
     yield const VisualEvent('say', text: 'I see **a board**.');
     yield VisualEvent('result', project: VisualProject.fromMap(_fixture()), suggestSolved: true);
   }
-}
-
-class _Camera extends CameraPlatform with MockPlatformInterfaceMixin {
-  final log = <String>[];
-  final frames = StreamController<CameraImageData>.broadcast();
-  int open = 0;
-  bool? audio;
-  Object? deny;
-
-  @override
-  Future<List<CameraDescription>> availableCameras() async => const [
-        CameraDescription(name: 'back', lensDirection: CameraLensDirection.back, sensorOrientation: 0),
-        CameraDescription(name: 'front', lensDirection: CameraLensDirection.front, sensorOrientation: 0),
-      ];
-  @override
-  Future<int> createCameraWithSettings(CameraDescription d, MediaSettings s) async {
-    if (deny != null) throw deny!;
-    audio = s.enableAudio;
-    log.add('open ${d.name}');
-    return ++open;
-  }
-
-  @override
-  Future<void> initializeCamera(int id, {ImageFormatGroup imageFormatGroup = ImageFormatGroup.unknown}) async {}
-  @override
-  Stream<CameraInitializedEvent> onCameraInitialized(int id) => Stream.value(CameraInitializedEvent(id, 400, 300, ExposureMode.auto, true, FocusMode.auto, true));
-  @override
-  Stream<CameraErrorEvent> onCameraError(int id) => StreamController<CameraErrorEvent>().stream;
-  @override
-  Stream<CameraClosingEvent> onCameraClosing(int id) => StreamController<CameraClosingEvent>().stream;
-  @override
-  Stream<DeviceOrientationChangedEvent> onDeviceOrientationChanged() => StreamController<DeviceOrientationChangedEvent>.broadcast().stream;
-  @override
-  Future<double> getMinZoomLevel(int id) async => 1;
-  @override
-  Future<double> getMaxZoomLevel(int id) async => 5;
-  @override
-  Future<void> setZoomLevel(int id, double zoom) async => log.add('zoom');
-  @override
-  Future<void> setFlashMode(int id, FlashMode mode) async => log.add('flash ${mode.name}');
-  @override
-  Future<void> setFocusPoint(int id, Point<double>? p) async => log.add('focus');
-  @override
-  Future<void> setExposurePoint(int id, Point<double>? p) async {}
-  @override
-  Widget buildPreview(int id) => const ColoredBox(color: Colors.teal);
-  @override
-  Future<XFile> takePicture(int id) async {
-    log.add('picture');
-    return XFile.fromData(Uint8List.fromList([0xff, 0xd8, 0xff, 0xd9]), name: 'a.jpg');
-  }
-
-  @override
-  bool supportsImageStreaming() => true;
-  @override
-  Stream<CameraImageData> onStreamedFrameAvailable(int id, {CameraImageStreamOptions? options}) => frames.stream;
-  @override
-  Future<void> dispose(int id) async => log.add('off');
 }
 
 class _Voice extends VoiceClient {
@@ -369,79 +309,6 @@ void main() {
     await t.pumpAndSettle();
     expect(client.asked.map((a) => a.$2.turnId).toSet(), hasLength(1));
     expect(client.asked.last.$1, isNotNull, reason: 'the project made by the first try is used');
-  });
-
-  group('live camera', () {
-    late _Camera camera;
-    setUp(() {
-      camera = _Camera();
-      CameraPlatform.instance = camera;
-    });
-
-    testWidgets('one still picture when the user asks; no sound, no flash; off in pause, in the background and when closed', (t) async {
-      _phone(t);
-      final client = _Client();
-      await t.pumpWidget(_app(client, const VisualWorkspaceScreen(start: VisionStart.live)));
-      await t.pumpAndSettle();
-      expect(find.text('Camera on'), findsOneWidget);
-      expect(camera.audio, isFalse);
-      expect(camera.log, ['open back', 'flash off']);
-      await t.enterText(find.byType(TextField), 'What is this?');
-      await t.tap(find.byKey(const ValueKey('camera-ask')));
-      await t.pumpAndSettle();
-      expect(client.asked.single.$2.taken, 'live');
-      expect(client.asked.single.$2.pictures, hasLength(1));
-      expect(camera.log.where((l) => l == 'picture'), hasLength(1));
-      expect(find.text('Camera on'), findsOneWidget, reason: 'the camera stays while ARO answers');
-
-      await t.tap(find.text('Pause'));
-      await t.pumpAndSettle();
-      expect(find.text('Camera paused'), findsOneWidget);
-      expect(camera.log.last, 'off');
-      await t.tap(find.text('Resume'));
-      await t.pumpAndSettle();
-      await t.tap(find.text('Switch'));
-      await t.pumpAndSettle();
-      expect(camera.log, contains('open front'));
-
-      t.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
-      t.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
-      await t.pumpAndSettle();
-      expect(camera.log.last, 'off');
-      t.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
-      t.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
-      await t.pumpAndSettle();
-      expect(find.textContaining('switched off while you were away'), findsOneWidget);
-      await t.tap(find.byTooltip('Turn off the camera'));
-      await t.pumpAndSettle();
-      expect(find.byKey(const ValueKey('live-camera')), findsNothing);
-      expect(find.byKey(const ValueKey('vision-message')), findsOneWidget);
-    });
-
-    testWidgets('it looks by itself only after the user switches that on', (t) async {
-      _phone(t);
-      final client = _Client();
-      await t.pumpWidget(_app(client, const VisualWorkspaceScreen(start: VisionStart.live)));
-      await t.pumpAndSettle();
-      expect(camera.frames.hasListener, isFalse);
-      await t.ensureVisible(find.byKey(const ValueKey('camera-auto')));
-      await t.tap(find.byKey(const ValueKey('camera-auto')));
-      await t.pumpAndSettle();
-      expect(camera.frames.hasListener, isTrue);
-      await t.tap(find.byKey(const ValueKey('camera-auto')));
-      await t.pumpAndSettle();
-      expect(camera.frames.hasListener, isFalse);
-      expect(client.asked, isEmpty);
-    });
-
-    testWidgets('without permission it says what to do', (t) async {
-      _phone(t);
-      camera.deny = PlatformException(code: 'CameraAccessDenied');
-      await t.pumpWidget(_app(_Client(), const VisualWorkspaceScreen(start: VisionStart.live)));
-      await t.pumpAndSettle();
-      expect(find.textContaining('ARO may not use the camera'), findsOneWidget);
-      expect(find.text('Turn on the camera'), findsOneWidget);
-    });
   });
 
   testWidgets('a tablet shows the talk and the photos side by side', (t) async {

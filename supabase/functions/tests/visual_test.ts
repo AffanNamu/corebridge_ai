@@ -636,6 +636,39 @@ Deno.test({ name: 'live: dangerous work goes to a project whatever the model say
   assertEquals((await me.turn({ action: 'live', watching: true })).status, 400);
 } });
 
+Deno.test({ name: 'live: the camera goes on and ARO speaks first; looks nobody asked for are never stored and leave the last ones to the user', ...opts, fn: async () => {
+  const db = await database();
+  let words = 'TALK fr\nJe vois une carte. Elle est en panne ?';
+  const m = servers({ think: (c) => (c.text.includes('talking live with a person') ? words : 'SAY: Measure the output.\nNAME: Dead board') });
+  const me = person(db, 'call', m);
+  const look = { action: 'live', watching: true, images: [pic()] };
+  const r = await me.turn({ ...look, first: true, lang: 'fr-CA' });
+  assertEquals([r.live, r.said], [{ type: 'live', mode: 'talk', lang: 'fr' }, 'Je vois une carte. Elle est en panne ?']);
+  const asked = m.thinking().at(-1)!.text;
+  assertStringIncludes(asked, 'waits for you to speak first');
+  assertStringIncludes(asked, 'their device is set to "fr"');
+  assertFalse(asked.includes('write only QUIET'), 'the first look always gets an answer');
+  // In a project: ARO knows the work, and the project stays as it was.
+  const v = (await me.turn({ message: 'My board is dead, 5 V is missing', images: [pic()] })).visual;
+  words = 'TALK en\nThat is the regulator of your dead board.';
+  const before = JSON.stringify((await me.ask({ action: 'get', id: v.id })).visual);
+  assertEquals((await me.turn({ ...look, first: true, about: v.id })).said, 'That is the regulator of your dead board.');
+  assertStringIncludes(m.thinking().at(-1)!.text, 'THE WORK THEY ARE DOING');
+  // An older app that sends the project as "id" stores nothing either.
+  assertEquals((await me.turn({ ...look, id: v.id })).said, 'That is the regulator of your dead board.');
+  assertEquals(JSON.stringify((await me.ask({ action: 'get', id: v.id })).visual), before);
+  assertEquals((await person(db, 'stranger', m).turn({ ...look, about: v.id })).status, 404);
+  // With 5 looks a day, ARO's own looks stop early, a question still gets an answer, and then it says why not.
+  const free = person(db, 'free-look', m, new Files(), { ARO_VISION_DAILY: '5' });
+  const seen: string[] = [];
+  for (let i = 0; i < 4; i++) seen.push((await free.turn(look)).live.mode);
+  assertEquals(seen, ['talk', 'talk', 'talk', 'quiet']);
+  for (let i = 0; i < 2; i++) assertEquals((await free.turn({ action: 'live', message: 'What is this?', images: [pic()] })).status, 200);
+  await db.sql('delete from aro_rate_counters');
+  const over = await free.turn({ action: 'live', message: 'And this?', images: [pic()] });
+  assertStringIncludes(over.error, "today's 5 looks through the camera");
+} });
+
 Deno.test({ name: 'live: when nothing can see, the user is told, and talking without the camera still works', ...opts, fn: async () => {
   const db = await database();
   const m = servers({ think: (c) => (c.host === 'aro-vision' ? new Response('{"error":{"message":"busy"}}', { status: 503 }) : 'TALK en\nHello.') });

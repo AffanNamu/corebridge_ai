@@ -11,6 +11,12 @@ import 'voice_input_service.dart';
 
 enum LiveState { quiet, listening, thinking, speaking }
 
+/// Somebody who stops at such a word is still thinking.
+final _unfinished = RegExp(
+    r'(?:^|\s)(?:and|or|but|so|because|then|also|the|a|an|to|of|with|for|like|um+|uh+|er+|hmm+|well|et|ou|mais|donc|parce que|euh|y|o|pero|porque|und|oder|aber|weil|äh|e|mas|da|ko|amma|saboda|kuma)[,.…]?$',
+    caseSensitive: false);
+Duration pauseFor(String heard, Duration normal) => _unfinished.hasMatch(heard.trim()) ? normal * 2 : normal;
+
 /// A conversation with ARO by voice: it listens until the user stops talking, asks ARO (with one still picture when the
 /// camera is on), says the answer, and listens again. It never listens while it speaks, so ARO doesn't hear itself.
 class LiveTalk extends ChangeNotifier {
@@ -30,7 +36,7 @@ class LiveTalk extends ChangeNotifier {
   /// The microphone goes off after this long without a word.
   final Duration idle;
 
-  LiveTalk({required this.client, required this.ears, required this.voice, required this.run, this.projectId, this.pause = const Duration(milliseconds: 1600), this.idle = const Duration(minutes: 2)});
+  LiveTalk({required this.client, required this.ears, required this.voice, required this.run, this.projectId, this.pause = const Duration(milliseconds: 1200), this.idle = const Duration(minutes: 2)});
 
   LiveState state = LiveState.quiet;
 
@@ -46,7 +52,7 @@ class LiveTalk extends ChangeNotifier {
   VisualProject? project;
 
   final _said = <({bool user, String text})>[];
-  bool _mic = false, _closed = false, _looking = false;
+  bool _mic = false, _closed = false, _looking = false, _first = false;
   int _turn = 0;
   Timer? _pauseTimer, _idleTimer;
   CancelToken? _cancel;
@@ -54,8 +60,11 @@ class LiveTalk extends ChangeNotifier {
   bool get micOn => _mic;
   bool get busy => state == LiveState.thinking || state == LiveState.speaking;
 
-  /// ARO may look by itself now: nobody is talking, and there is no project whose memory a look would fill.
-  bool get mayLook => !busy && !_looking && heard.isEmpty && projectId == null && !_closed;
+  /// ARO may look by itself now: nobody is talking.
+  bool get mayLook => !busy && !_looking && heard.isEmpty && !_closed;
+
+  /// The camera has just gone on, and ARO is about to say what it sees.
+  bool get firstLook => _first;
 
   void _set(VoidCallback change) {
     if (_closed) return;
@@ -73,7 +82,7 @@ class LiveTalk extends ChangeNotifier {
       _set(() { heard = text; notice = ''; });
       _idleTimer?.cancel();
       _pauseTimer?.cancel();
-      _pauseTimer = Timer(pause, finish);
+      _pauseTimer = Timer(pauseFor(text, pause), finish);
     });
     if (!ok) {
       _mic = false;
@@ -131,19 +140,20 @@ class LiveTalk extends ChangeNotifier {
 
   Future<void> ask(String text) => _request(text, watching: false);
 
-  /// The camera shows something else now; ARO says what it is, or nothing when there is nothing new.
-  Future<void> look() async {
-    if (mayLook) await _request('', watching: true);
+  /// The camera shows something else now; ARO says what it is, or nothing when there is nothing new. [first]: the camera
+  /// has just gone on, so ARO speaks first, as in a call. The user can talk at any time, and then they go first.
+  Future<void> look({bool first = false}) async {
+    if (mayLook) await _request('', watching: true, first: first);
   }
 
-  Future<void> _request(String text, {required bool watching}) async {
+  Future<void> _request(String text, {required bool watching, bool first = false}) async {
     if (_closed || busy || (watching && _looking)) return;
     final mine = ++_turn;
     bool gone() => _closed || mine != _turn;
     _pauseTimer?.cancel();
     _idleTimer?.cancel();
     if (watching) {
-      _looking = true; // it goes on listening: the user may be about to say something
+      _set(() { _looking = true; _first = first; }); // it goes on listening: the user may be about to say something
     } else {
       _set(() { heard = text; answer = ''; notice = ''; state = LiveState.thinking; });
       await ears.stopListening();
@@ -164,8 +174,8 @@ class LiveTalk extends ChangeNotifier {
       if (gone() || (watching && photo == null)) return;
       final ask = VisualAsk(turnId: const Uuid().v4(), message: text, pictures: [if (photo != null) photo], taken: 'live');
       await run(() async {
-        var work = projectId != null;
-        await for (final e in client.live(ask, id: projectId, said: List.of(_said), watching: watching, cancel: cancel)) {
+        var work = projectId != null && !watching;
+        await for (final e in client.live(ask, id: projectId, said: List.of(_said), watching: watching, first: first, lang: PlatformDispatcher.instance.locale.languageCode, cancel: cancel)) {
           if (gone()) return;
           switch (e.type) {
             case 'live':
@@ -207,10 +217,10 @@ class LiveTalk extends ChangeNotifier {
       if (dumb) _set(() => notice = 'Your phone has no voice for this language, so ARO writes. You can add one in your phone’s settings.');
     } catch (e) {
       await speech;
-      if (gone() || watching) return;
+      if (gone() || (watching && !first)) return;
       _set(() => notice = e.toString().replaceFirst(RegExp(r'^\w*(Exception|Error): |^Bad state: '), ''));
     } finally {
-      if (watching) _looking = false;
+      if (watching) _set(() => _looking = _first = false);
       if (!gone()) {
         if (busy) {
           final keep = notice;
@@ -233,7 +243,7 @@ class LiveTalk extends ChangeNotifier {
     _turn++;
     _cancel?.cancel();
     _mic = false;
-    _looking = false;
+    _looking = _first = false;
     _pauseTimer?.cancel();
     _idleTimer?.cancel();
     _set(() { state = LiveState.quiet; heard = ''; });

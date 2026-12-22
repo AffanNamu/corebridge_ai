@@ -24,12 +24,13 @@ import '../widgets/terms_sheet.dart';
 import '../widgets/read_aloud.dart';
 import '../widgets/visual/annotated_photo.dart';
 import '../widgets/visual/answer_parts.dart';
-import '../widgets/visual/live_camera.dart';
 import '../widgets/visual/visual_memory.dart';
 import '../widgets/voice_input_button.dart';
 import 'live_screen.dart';
 
-/// How a new visual project starts.
+const visualPhotoCare = 'Don’t photograph people, patient names, passwords or confidential papers. At work, ask if photos are allowed.';
+
+/// How a new visual project starts. [live]: a call with ARO, with the camera on.
 enum VisionStart { none, camera, live, upload }
 
 /// The user's visual projects, the latest first.
@@ -56,8 +57,13 @@ class _VisionScreenState extends ConsumerState<VisionScreen> {
   void initState() {
     super.initState();
     if (widget.projectId != null || widget.start != VisionStart.none) {
-      WidgetsBinding.instance.addPostFrameCallback((_) => _open(widget.projectId, widget.start));
+      WidgetsBinding.instance.addPostFrameCallback((_) => widget.projectId == null && widget.start == VisionStart.live ? _live() : _open(widget.projectId, widget.start));
     }
+  }
+
+  Future<void> _live() async {
+    await openLive(context, video: true);
+    if (mounted) ref.invalidate(visualProjectsProvider);
   }
 
   Future<void> _open(String? id, [VisionStart start = VisionStart.none]) async {
@@ -87,17 +93,17 @@ class _VisionScreenState extends ConsumerState<VisionScreen> {
             child: FilledButton.icon(
               key: const ValueKey('vision-talk'),
               style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(52)),
-              onPressed: () async {
-                await openLive(context, video: true);
-                if (mounted) ref.invalidate(visualProjectsProvider);
-              },
-              icon: const Icon(Icons.graphic_eq_rounded),
-              label: const Text('Talk with ARO Live'),
+              onPressed: _live,
+              icon: const Icon(Icons.videocam_rounded),
+              label: const Text('Start live camera'),
             ),
+          ),
+          Padding(
+            padding: const EdgeInsets.only(bottom: 14),
+            child: Text('Like a video call: ARO looks, tells you what it sees, and you talk.', textAlign: TextAlign.center, style: TextStyle(color: AppColors.textMuted, fontSize: 13)),
           ),
           for (final (start, icon, label) in const [
             (VisionStart.camera, Icons.photo_camera_outlined, 'Take a photo'),
-            (VisionStart.live, Icons.videocam_outlined, 'Live camera'),
             (VisionStart.upload, Icons.add_photo_alternate_outlined, 'Upload photos'),
           ])
             Padding(
@@ -202,7 +208,6 @@ class _VisualWorkspaceScreenState extends ConsumerState<VisualWorkspaceScreen> w
   String _taken = 'upload';
   late String? _id = widget.projectId;
   VisualProject? _project;
-  late bool _live = widget.start == VisionStart.live;
   bool _busy = false, _solved = false;
   String _say = '', _status = '', _message = '';
   VisualAsk? _pending, _retry;
@@ -219,6 +224,7 @@ class _VisualWorkspaceScreenState extends ConsumerState<VisualWorkspaceScreen> w
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (widget.start == VisionStart.camera) _pick(ImageSource.camera);
       if (widget.start == VisionStart.upload) _pick(ImageSource.gallery);
+      if (widget.start == VisionStart.live) _talkLive(video: true);
     });
   }
 
@@ -321,10 +327,10 @@ class _VisualWorkspaceScreenState extends ConsumerState<VisualWorkspaceScreen> w
   }
 
   /// Goes on by voice in this project; what was said and seen is here afterwards.
-  Future<void> _talkLive() async {
+  Future<void> _talkLive({bool video = false}) async {
     await _mic.currentState?.stop();
     if (!mounted) return;
-    final id = await Navigator.of(context, rootNavigator: true).push<String>(MaterialPageRoute(fullscreenDialog: true, builder: (_) => LiveScreen(projectId: _id)));
+    final id = await Navigator.of(context, rootNavigator: true).push<String>(MaterialPageRoute(fullscreenDialog: true, builder: (_) => LiveScreen(projectId: _id, video: video)));
     if (id == null || !mounted) return;
     _id = id;
     await _load();
@@ -444,16 +450,7 @@ class _VisualWorkspaceScreenState extends ConsumerState<VisualWorkspaceScreen> w
   Widget build(BuildContext context) {
     final p = _project;
     final wide = MediaQuery.sizeOf(context).width >= 900;
-    final lastAnswer = p?.turns.lastOrNull;
-    final talk = _live
-        ? LiveCamera(
-            startNow: widget.start == VisionStart.live && p == null,
-            busy: _busy,
-            reply: _busy ? _say : lastAnswer != null && !lastAnswer.user ? lastAnswer.text : _message,
-            onAsk: (jpeg, text) => _ask(VisualAsk(turnId: _turn, message: text, pictures: [VisualPicture(jpeg, 'image/jpeg')], taken: 'live')),
-            onClose: () { if (mounted) setState(() => _live = false); },
-          )
-        : _talk();
+    final talk = _talk();
     Widget page(Widget child) => SingleChildScrollView(padding: const EdgeInsets.all(16), child: child);
     return Scaffold(
       appBar: AppBar(
@@ -491,7 +488,7 @@ class _VisualWorkspaceScreenState extends ConsumerState<VisualWorkspaceScreen> w
               VerticalDivider(width: 1, color: AppColors.border),
               Expanded(child: page(Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [_photos(), const SizedBox(height: 20), Text('What ARO remembers', style: Theme.of(context).textTheme.titleMedium), _memory()]))),
             ])
-          // Not swiped: a swipe on the photo or the camera belongs to them. The camera goes off when its tab is left.
+          // Not swiped: a swipe on the photo belongs to it.
           : TabBarView(controller: _tabs, physics: const NeverScrollableScrollPhysics(), children: [talk, page(_photos()), page(_memory())]),
     );
   }
@@ -673,10 +670,10 @@ class _VisualWorkspaceScreenState extends ConsumerState<VisualWorkspaceScreen> w
             const SizedBox(height: 6),
             Row(children: [
               IconButton(tooltip: 'Take a photo', icon: Icon(Icons.photo_camera_outlined, color: AppColors.accentText), onPressed: () => _pick(ImageSource.camera)),
-              IconButton(key: const ValueKey('open-live'), tooltip: 'Live camera', icon: Icon(Icons.videocam_outlined, color: AppColors.accentText), onPressed: () => setState(() => _live = true)),
+              IconButton(key: const ValueKey('open-live'), tooltip: 'Live camera: show it and talk', icon: Icon(Icons.videocam_outlined, color: AppColors.accentText), onPressed: _busy ? null : () => _talkLive(video: true)),
               IconButton(tooltip: 'Upload photos', icon: Icon(Icons.add_photo_alternate_outlined, color: AppColors.accentText), onPressed: () => _pick(ImageSource.gallery)),
               VoiceInputButton(key: _mic, controller: _text),
-              IconButton(key: const ValueKey('workspace-talk'), tooltip: 'Talk with ARO Live', icon: Icon(Icons.graphic_eq_rounded, color: AppColors.accentText), onPressed: _busy ? null : _talkLive),
+              IconButton(key: const ValueKey('workspace-talk'), tooltip: 'Talk without the camera', icon: Icon(Icons.graphic_eq_rounded, color: AppColors.accentText), onPressed: _busy ? null : _talkLive),
               const Spacer(),
               FilledButton.icon(key: const ValueKey('vision-send'), onPressed: _busy ? null : _send, icon: const Icon(Icons.send_rounded, size: 18), label: const Text('Send')),
             ]),

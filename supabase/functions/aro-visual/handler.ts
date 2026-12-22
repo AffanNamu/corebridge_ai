@@ -9,6 +9,8 @@
 //                   focus?: { image_id, box }, compare_with?: [image ids], provider?, model?, apiKey? }  → SSE:
 //                     status | project { id, name } | say (more words) | result { visual, notes, cautions, suggest_solved } | error
 //   live          { id?, turn_id, message, images?: [one], watching?, said?: [{ role: user|aro, text }] }  → SSE: a spoken answer.
+//                     watching: nobody asked. first: the camera has just gone on, ARO speaks first; lang: the device's language;
+//                     about: the project it is about (read only: a look nobody asked for is never stored).
 //                     Just talk: live { mode: talk, lang } | say | done. Nothing of it is stored.
 //                     Real work: live { mode: work, category, lang }, then the events of a turn in a new project. With an id: a turn.
 //   photo_urls    { ids }                                → { urls }        (≤ 50)
@@ -24,7 +26,7 @@
 // remembered is decided in _shared/visual/turn.ts and by the database, never by a model.
 
 import { canTryNext } from '../_shared/aro.ts';
-import { aroThinkers } from '../_shared/aro_thinkers.ts';
+import { aroThinkers, looksToday } from '../_shared/aro_thinkers.ts';
 import { gate, GateError, type GateResult, logUsage } from '../_shared/cost.ts';
 import { type Db, dbFromEnv } from '../_shared/db.ts';
 import { refund } from '../_shared/entitlements.ts';
@@ -44,7 +46,7 @@ import { base64Of, bytesOf, inspectPicture } from '../_shared/vision/image_info.
 import { type Box, canDecode, cropPicture, decodePicture, widen } from '../_shared/vision/pixels.ts';
 import { unitOf } from '../_shared/visual/measure.ts';
 import { photoQuality, partsOf, reportInPicture, validBox } from '../_shared/visual/marks.ts';
-import { dangerousWork, type LiveMode, livePrompt, readHead, saidBefore, SPOKEN } from '../_shared/visual/live.ts';
+import { dangerousWork, deviceLanguage, type LiveMode, livePrompt, type Look, readHead, saidBefore, SPOKEN } from '../_shared/visual/live.ts';
 import { spokenParts } from '../_shared/visual/play.ts';
 import { asksToContinue, resumeText, stateOf, summaryOf, type VisualImage, type VisualProject, type VisualProjectFull } from '../_shared/visual/records.ts';
 import { speechLanguage, speechText, unitsAloud } from '../_shared/voice.ts';
@@ -69,6 +71,8 @@ const isId = (v: unknown): v is string => typeof v === 'string' && UUID.test(v);
 const MAX_MESSAGE = 8_000;
 const ANSWER_TOKENS = 1_400;
 const LIVE_TOKENS = 600;
+/** Looks through the camera that ARO leaves for the user's own questions, each day. */
+const KEEP_LOOKS = 3;
 const ANSWER_TIMEOUT_MS = 70_000;
 const EXT: Record<string, string> = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp', 'image/gif': 'gif' };
 
@@ -505,8 +509,8 @@ function aloud(lines: string[]): { text: string; lang?: string } {
 async function live(body: any, deps: TurnDeps): Promise<Response> {
   const { env, db, user } = deps;
   const uid = user.uid;
-  if (isId(body.id)) return await turn({ ...body, spoken: true, taken: 'live' }, deps);
   const watching = body.watching === true;
+  if (isId(body.id) && !watching) return await turn({ ...body, spoken: true, taken: 'live' }, deps);
   const message = typeof body.message === 'string' ? body.message.trim() : '';
   if (message.length > 2_000) throw new Refused('That was very long. Say it in parts.');
   const images = parseUserImages(body.images);
@@ -531,6 +535,15 @@ async function live(body: any, deps: TurnDeps): Promise<Response> {
   if (!watching && dangerousWork(message)) return await intoProject({ category: categoryOf(message) });
   const admin = limits.admin === true;
   const seeing = prepared.length > 0;
+  const look: Look | null = watching ? { first: body.first === true, lang: deviceLanguage(body.lang) } : null;
+  if (look) {
+    const about = isId(body.about) ? body.about : isId(body.id) ? body.id : null;
+    if (about) look.project = summaryOf(await loadVisual(db, uid, about, 0)).slice(0, 1_500);
+    // The last looks of the day are for the user's own questions.
+    if (!look.first && !admin && (await looksToday(db, uid, env)).left < KEEP_LOOKS) {
+      return stream(async (send) => { send({ type: 'live', mode: 'quiet' }); send({ type: 'done' }); });
+    }
+  }
   const paid: { model: string; via?: string }[] = [];
   const giveBack = async () => { for (const p of paid.splice(0)) await refund(db, uid, p.model, p.via).catch(() => {}); };
   const endpoints = (await aroThinkers(db, uid, admin, env, deps.fetchImpl, seeing, false, message, paid)).filter((e) => !seeing || seesImages(e));
@@ -542,9 +555,11 @@ async function live(body: any, deps: TurnDeps): Promise<Response> {
   }
   if (!endpoints.length) {
     await giveBack();
+    const day = seeing && !admin ? await looksToday(db, uid, env).catch(() => null) : null;
+    if (day?.left === 0) throw new ProviderError(`You have used today's ${day.limit} looks through the camera. Turn the video off to go on talking.`, 429, false);
     throw new ProviderError("ARO can't see through the camera right now. Turn the video off to go on talking, or try again later.", 503, true);
   }
-  const prompt = livePrompt(saidBefore(body.said), message, seeing, watching);
+  const prompt = livePrompt(saidBefore(body.said), message, seeing, look);
   const traceId = crypto.randomUUID();
   const answer = async function* (): AsyncGenerator<string> {
     for (const [i, e] of endpoints.entries()) {

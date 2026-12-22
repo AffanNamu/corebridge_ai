@@ -10,13 +10,9 @@ import 'live_talk.dart';
 import 'live_voice.dart';
 import 'voice_input_service.dart';
 
-enum TalkState { ready, listening, thinking, speaking, paused, quiet, ended }
+export 'live_talk.dart' show pauseFor;
 
-/// Somebody who stops at such a word is still thinking.
-final _unfinished = RegExp(
-    r'(?:^|\s)(?:and|or|but|so|because|then|also|the|a|an|to|of|with|for|like|um+|uh+|er+|hmm+|well|et|ou|mais|donc|parce que|euh|y|o|pero|porque|und|oder|aber|weil|äh|e|mas|da|ko|amma|saboda|kuma)[,.…]?$',
-    caseSensitive: false);
-Duration pauseFor(String heard, Duration normal) => _unfinished.hasMatch(heard.trim()) ? normal * 2 : normal;
+enum TalkState { ready, listening, thinking, speaking, paused, quiet, ended }
 
 /// A practice conversation: listen until the user has finished, get the partner's words, say them while they arrive, listen
 /// again. Same rules as the website (apps/web/src/lib/conversation/talk.ts). It never listens while the partner speaks, so

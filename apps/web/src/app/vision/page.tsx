@@ -1,6 +1,6 @@
 'use client';
 
-import { Archive, AudioLines, Camera, ImagePlus, Pencil, Trash2, Video } from 'lucide-react';
+import { Archive, Camera, ImagePlus, Pencil, Trash2, Video } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import { StudioGlyph } from '@/components/Icons';
 import { MoreMenu } from '@/components/HistoryView';
@@ -52,9 +52,10 @@ export default function VisionPage() {
             {talking && <LiveScreen video onClose={(id) => { setTalking(false); if (id) open(id); }} />}
             <h1 className="flex items-center gap-3 text-3xl font-bold"><StudioGlyph id="vision" size={30} />ARO Vision</h1>
             <p className="mt-1 text-text-secondary">Show ARO a circuit, a machine or an instrument. It points at the parts on your photo, helps you test one step at a time, and remembers the work.</p>
-            <button className="btn-primary mt-5 flex w-full items-center justify-center gap-3 py-4 text-base" onClick={() => setTalking(true)}><AudioLines size={22} aria-hidden />Talk with ARO Live</button>
-            <div className="mt-3 grid gap-3 sm:grid-cols-3">
-              {([['camera', 'Take a photo', Camera], ['live', 'Live camera', Video], ['upload', 'Upload photos', ImagePlus]] as const).map(([start, label, Icon]) => (
+            <button className="btn-primary mt-5 flex w-full items-center justify-center gap-3 py-4 text-base" onClick={() => setTalking(true)}><Video size={22} aria-hidden />Start live camera</button>
+            <p className="mt-2 text-center text-sm text-text-muted">Like a video call: ARO looks, tells you what it sees, and you talk.</p>
+            <div className="mt-3 grid gap-3 sm:grid-cols-2">
+              {([['camera', 'Take a photo', Camera], ['upload', 'Upload photos', ImagePlus]] as const).map(([start, label, Icon]) => (
                 <button key={start} className="flex items-center gap-3 rounded-card border border-border bg-surface p-4 text-left font-semibold hover:border-accent" onClick={() => open(null, start)}><Icon size={22} aria-hidden className="text-accent-text" />{label}</button>
               ))}
             </div>

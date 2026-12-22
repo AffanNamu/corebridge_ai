@@ -7,6 +7,15 @@ import { withoutUnfundedRunpod } from './gpu_status.ts';
 import type { Endpoint } from './llm/types.ts';
 import { DEFAULT_DAILY } from './vision/gateway.ts';
 
+const dailyLooks = (env: (name: string) => string | undefined): number => Number(env('ARO_VISION_DAILY') ?? '') || DEFAULT_DAILY;
+
+/** How many looks through ARO Vision's model the user has today, and how many are left. */
+export async function looksToday(db: Db, uid: string, env: (name: string) => string | undefined): Promise<{ limit: number; left: number }> {
+  const a = await authorize(db, uid, 'aro-vision', false);
+  const limit = a.limit ?? dailyLooks(env);
+  return { limit, left: Math.max(0, limit - (a.used ?? 0)) };
+}
+
 /**
  * ARO's own models for this turn. The stronger one (ARO Vision's model, which also reasons in text) only when the work
  * needs it, inside the user's ARO Vision allowance; a message whose photo it has just read isn't counted twice.
@@ -21,7 +30,7 @@ export async function aroThinkers(
       let ok = counted || admin;
       let served = 'aro-vision';
       if (!ok) {
-        const cap = Number(env('ARO_VISION_DAILY') ?? '') || DEFAULT_DAILY;
+        const cap = dailyLooks(env);
         const look = await authorize(db, uid, 'aro-vision', false);
         served = look.model?.served_name ?? served;
         if (look.allowed && look.via !== 'credits' && !(look.limit == null && (look.used ?? 0) >= cap)) {

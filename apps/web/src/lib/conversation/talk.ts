@@ -1,6 +1,6 @@
 'use client';
 
-import { Ears, Mouth, sentenceEnd } from '../live';
+import { Ears, Mouth, pauseFor, sentenceEnd } from '../live';
 import { askPartner, type Session, type TurnKind } from '../practice';
 import type { AvatarLife } from './life';
 
@@ -17,10 +17,6 @@ export interface TalkView {
   /** This device has no voice for the language: the words are shown and must be read. */
   silent: boolean;
 }
-
-/** Somebody who stops at such a word is still thinking. */
-const UNFINISHED = /(?:^|\s)(?:and|or|but|so|because|then|also|the|a|an|to|of|with|for|like|um+|uh+|er+|hmm+|well|et|ou|mais|donc|parce que|euh|y|o|pero|porque|und|oder|aber|weil|äh|e|mas|da|ko|amma|saboda|kuma)[,.…]?$/i;
-export const pauseFor = (heard: string, normal = 1_500) => (UNFINISHED.test(heard.trim()) ? normal * 2 : normal);
 
 export interface TalkOptions { voice: 'female' | 'male'; life?: AvatarLife | null; ears?: Ears; mouth?: Mouth; run: (request: () => Promise<void>) => Promise<void>; pauseMs?: number; silenceMs?: number; idleMs?: number }
 

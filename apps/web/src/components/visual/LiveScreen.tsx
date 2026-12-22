@@ -1,6 +1,6 @@
 'use client';
 
-import { AudioLines, Mic, MicOff, Send, SwitchCamera, Video, VideoOff, X } from 'lucide-react';
+import { AudioLines, Flashlight, Keyboard, Mic, MicOff, Send, SwitchCamera, Video, VideoOff, X } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTermsGate } from '@/components/TermsDialog';
 import { MAX_IMAGE_SIDE, type ImageAttachment } from '@/lib/attachments';
@@ -23,6 +23,9 @@ export function LiveScreen({ projectId = null, video: withVideo = false, onClose
   const [problem, setProblem] = useState('');
   const [typed, setTyped] = useState('');
   const [hears, setHears] = useState(true);
+  const [typing, setTyping] = useState(false);
+  /** The camera's lamp: null when it has none. */
+  const [light, setLight] = useState<boolean | null>(null);
   const talk = useRef<LiveTalk | null>(null);
   const screen = useRef<HTMLVideoElement>(null);
   const stream = useRef<MediaStream | null>(null);
@@ -47,13 +50,21 @@ export function LiveScreen({ projectId = null, video: withVideo = false, onClose
       screen.current.srcObject = s;
       await screen.current.play().catch(() => {});
       // A look costs about as much as a question, so not more often than this.
-      watch.current = new SceneWatch(12, 20_000);
+      watch.current = new SceneWatch(20, 12_000);
+      setLight((s.getVideoTracks()[0]!.getCapabilities?.() as { torch?: boolean } | undefined)?.torch ? false : null);
       setVideo(true);
       setCameras((await navigator.mediaDevices.enumerateDevices().catch(() => [])).filter((d) => d.kind === 'videoinput').length);
     } catch (e) {
       setProblem(WHY[(e as Error).name] ?? 'The camera could not be started.');
     }
   }, [off]);
+
+  /** As in a call: the camera goes on, and ARO says what it sees without being asked. */
+  const firstLook = useCallback(async () => {
+    if (!stream.current) return;
+    await new Promise((r) => setTimeout(r, 700)); // the camera needs a moment to get the light right
+    if (stream.current) await talk.current?.look(true);
+  }, []);
 
   const small = useCallback((): Uint8Array | null => {
     const v = screen.current;
@@ -83,7 +94,7 @@ export function LiveScreen({ projectId = null, video: withVideo = false, onClose
     t.picture = picture;
     setView(t.view);
     setHears(Ears.supported);
-    void (async () => { if (withVideo) await on('environment'); t.listen(); })();
+    void (async () => { if (withVideo) await on('environment'); t.listen(); await firstLook(); })();
     const hidden = () => { if (document.hidden) { t.sleep(); if (stream.current) { off(); setProblem('The camera was switched off while you were away.'); } } };
     document.addEventListener('visibilitychange', hidden);
     return () => { document.removeEventListener('visibilitychange', hidden); t.close(); off(); };
@@ -108,12 +119,14 @@ export function LiveScreen({ projectId = null, video: withVideo = false, onClose
     return () => document.removeEventListener('keydown', esc);
   }, [close]);
 
-  const v = view ?? { state: 'quiet', heard: '', answer: '', notice: '', mic: false, projectId, category: '', visual: null } as LiveView;
+  const v = view ?? { state: 'quiet', heard: '', answer: '', notice: '', mic: false, projectId, category: '', visual: null, firstLook: false } as LiveView;
   const busy = v.state === 'thinking' || v.state === 'speaking';
-  const label = { listening: v.heard ? 'You' : 'Listening', thinking: video ? 'Looking' : 'Thinking', speaking: 'ARO', quiet: hears ? 'Microphone off' : 'Type to talk' }[v.state];
-  const text = { listening: v.heard, thinking: v.answer || v.heard, speaking: v.answer, quiet: hears ? '' : v.answer }[v.state];
+  const label = { listening: v.heard ? 'You' : v.firstLook ? 'Looking' : 'Listening', thinking: video ? 'Looking' : 'Thinking', speaking: 'ARO', quiet: v.firstLook ? 'Looking' : hears ? 'Microphone off' : 'Type to talk' }[v.state];
+  // ARO's last words stay until the user answers.
+  const said = v.state === 'listening' && !v.heard && !v.firstLook;
+  const text = { listening: v.heard || (said ? v.answer : ''), thinking: v.answer || v.heard, speaking: v.answer, quiet: hears ? '' : v.answer }[v.state];
   const notice = v.notice || problem;
-  const hint = video ? 'Ask about what you see. ARO also speaks when you show it something new.' : v.projectId ? 'Say what you measured, what you see, or ask for the next step.' : 'Talk about anything, or turn on the video and show ARO something.';
+  const hint = video ? v.firstLook ? 'ARO is looking. You can already talk.' : 'Just talk. ARO sees what your camera shows, and speaks when you show it something new.' : v.projectId ? 'Say what you measured, what you see, or ask for the next step.' : 'Talk about anything, or turn on the video and show ARO something.';
   const tap = () => (v.state === 'quiet' ? talk.current?.listen() : talk.current?.interrupt());
   const round = 'grid h-16 w-16 place-items-center rounded-full transition';
 
@@ -127,6 +140,8 @@ export function LiveScreen({ projectId = null, video: withVideo = false, onClose
           <p className="text-lg font-bold">ARO Live</p>
           {v.projectId && <button className="mt-2 rounded-full border border-accent bg-black/60 px-4 py-2 text-sm" onClick={close}>{['ARO Vision', FIELDS[v.category], 'Open'].filter(Boolean).join(' · ')}</button>}
         </div>
+        {video && light !== null && <button className={`rounded-full p-3 ${light ? 'bg-white text-black' : 'bg-black/60'}`} aria-pressed={light} aria-label={light ? 'Turn off the light' : 'Turn on the light'} onClick={() => { void stream.current?.getVideoTracks()[0]?.applyConstraints({ advanced: [{ torch: !light } as MediaTrackConstraintSet] }).then(() => setLight(!light)).catch(() => {}); }}><Flashlight size={20} aria-hidden /></button>}
+        {hears && <button className="rounded-full bg-black/60 p-3" aria-pressed={typing} aria-label="Type instead" onClick={() => setTyping(!typing)}><Keyboard size={20} aria-hidden /></button>}
         {video && cameras > 1 && <button className="rounded-full bg-black/60 p-3" aria-label="Switch camera" onClick={() => { const n = side === 'environment' ? 'user' : 'environment'; setSide(n); void on(n); }}><SwitchCamera size={20} aria-hidden /></button>}
       </header>
       <div className="relative grid min-h-0 flex-1 place-items-center">
@@ -141,25 +156,25 @@ export function LiveScreen({ projectId = null, video: withVideo = false, onClose
       <div className={`relative pt-4 ${video ? 'bg-black/70 backdrop-blur-md' : ''}`}>
       <div className="mx-auto flex max-h-[38vh] w-full max-w-xl flex-col items-center px-5 text-center">
         <p role="status" className="flex items-center gap-2 text-sm font-semibold text-white/75">{video && <span className={`h-3 w-3 rounded-full ${v.state === 'quiet' ? 'bg-white/40' : 'bg-accent motion-safe:animate-pulse'}`} />}{label}</p>
-        {text && <p dir="auto" className="mt-2 min-h-0 overflow-y-auto text-xl leading-relaxed">{text.replaceAll('**', '')}</p>}
+        {text && <p dir="auto" className={`mt-2 min-h-0 overflow-y-auto text-xl leading-relaxed ${said ? 'text-white/70' : ''}`}>{text.replaceAll('**', '')}</p>}
         {!text && !notice && <p className="mt-2 text-white/75">{hint}</p>}
         {notice && <p role="alert" className="mt-2 text-sm text-[#ffd08a]">{notice}</p>}
         {busy && <button className="mt-2 px-3 py-2 text-sm underline" onClick={() => talk.current?.interrupt()}>{v.state === 'speaking' ? 'Tap to speak' : 'Stop'}</button>}
-        {!hears && (
-          <form className="mt-3 flex w-full gap-2" onSubmit={(e) => { e.preventDefault(); const t = typed.trim(); if (t && !busy) { setTyped(''); void talk.current?.ask(t); } }}>
-            <input className="min-w-0 flex-1 rounded-full bg-white/15 px-4 py-3 placeholder:text-white/60" placeholder="This browser can’t listen. Type here, ARO still speaks." aria-label="Message" value={typed} onChange={(e) => setTyped(e.target.value)} />
-            <button className="btn-primary h-12 w-12 shrink-0 p-0" aria-label="Send" disabled={busy || !typed.trim()}><Send size={18} aria-hidden className="mx-auto" /></button>
+        {(!hears || typing) && (
+          <form className="mt-3 flex w-full gap-2" onSubmit={(e) => { e.preventDefault(); const t = typed.trim(); if (!t) return; if (busy) talk.current?.interrupt(); setTyped(''); void talk.current?.ask(t); }}>
+            <input className="min-w-0 flex-1 rounded-full bg-white/15 px-4 py-3 placeholder:text-white/60" placeholder={hears ? 'Write to ARO' : 'This browser can’t listen. Type here, ARO still speaks.'} aria-label="Message" value={typed} onChange={(e) => setTyped(e.target.value)} />
+            <button className="btn-primary h-12 w-12 shrink-0 p-0" aria-label="Send" disabled={!typed.trim()}><Send size={18} aria-hidden className="mx-auto" /></button>
           </form>
         )}
       </div>
       <footer className="relative p-5">
         <div className="mx-auto flex max-w-md justify-evenly">
           {hears && <button className={`${round} ${v.mic ? 'bg-white text-black' : 'bg-[#2a2a33]'}`} aria-pressed={v.mic} aria-label={v.mic ? 'Turn off the microphone' : 'Turn on the microphone'} title="Voice" onClick={() => talk.current?.toggleMic()}>{v.mic ? <Mic size={26} aria-hidden /> : <MicOff size={26} aria-hidden />}</button>}
-          <button className={`${round} ${video ? 'bg-white text-black' : 'bg-[#2a2a33]'}`} aria-pressed={video} aria-label={video ? 'Turn off the video' : 'Turn on the video'} title="Video" onClick={() => (video ? off() : void on(side))}>{video ? <Video size={26} aria-hidden /> : <VideoOff size={26} aria-hidden />}</button>
+          <button className={`${round} ${video ? 'bg-white text-black' : 'bg-[#2a2a33]'}`} aria-pressed={video} aria-label={video ? 'Turn off the video' : 'Turn on the video'} title="Video" onClick={() => { if (video) off(); else void on(side).then(firstLook); }}>{video ? <Video size={26} aria-hidden /> : <VideoOff size={26} aria-hidden />}</button>
           <button className={`${round} bg-[#d92d20]`} aria-label="End" title="End" onClick={close}><X size={28} aria-hidden /></button>
         </div>
         <p className="mx-auto mt-4 max-w-md text-center text-xs text-white/60">
-          {video && v.projectId ? 'ARO gets still pictures, not the video. They are saved in your ARO Vision project, and you can delete them there.' : video ? 'ARO gets still pictures, not the video. Nothing is recorded. Don’t show patient names, passwords or private papers.' : 'Your browser turns speech into text. ARO gets the text; no sound is recorded.'}
+          {video && v.projectId ? 'ARO gets still pictures, not the video. Those you talk about are saved in your ARO Vision project, and you can delete them there.' : video ? 'ARO gets still pictures, not the video. Nothing is recorded. Don’t show patient names, passwords or private papers.' : 'Your browser turns speech into text. ARO gets the text; no sound is recorded.'}
         </p>
       </footer>
       </div>

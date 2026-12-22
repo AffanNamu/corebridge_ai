@@ -68,11 +68,14 @@ class VisualClient {
   Stream<VisualEvent> ask(VisualAsk ask, {String? id, CancelToken? cancel}) => _events({'action': 'turn', ...ask.toMap(id)}, cancel);
 
   /// ARO Live: just talk, or a turn in a project when there is real work to do. [watching]: nobody asked, the picture changed.
-  Stream<VisualEvent> live(VisualAsk ask, {String? id, List<({bool user, String text})> said = const [], bool watching = false, CancelToken? cancel}) => _events({
+  ///
+  /// [watching]: nobody asked, so [id] only says what the work is about and nothing is stored. [first]: the camera has just
+  /// gone on and ARO speaks first, in the phone's language [lang] when nothing was said yet.
+  Stream<VisualEvent> live(VisualAsk ask, {String? id, List<({bool user, String text})> said = const [], bool watching = false, bool first = false, String lang = '', CancelToken? cancel}) => _events({
         'action': 'live',
-        ...ask.toMap(id),
-        if (watching) 'watching': true,
-        if (id == null && said.isNotEmpty) 'said': [for (final s in said) {'role': s.user ? 'user' : 'aro', 'text': s.text}],
+        ...ask.toMap(watching ? null : id),
+        if (watching) ...{'watching': true, if (first) 'first': true, if (lang.isNotEmpty) 'lang': lang, if (id != null) 'about': id},
+        if ((id == null || watching) && said.isNotEmpty) 'said': [for (final s in said) {'role': s.user ? 'user' : 'aro', 'text': s.text}],
       }, cancel);
 
   Stream<VisualEvent> _events(Map<String, dynamic> body, CancelToken? cancel) async* {

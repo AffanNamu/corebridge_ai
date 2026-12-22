@@ -73,8 +73,12 @@ export interface VisualAsk {
 export const askVisual = (p: VisualAsk): AsyncGenerator<VisualEvent> => events(p, { action: 'turn' });
 
 /** ARO Live: talk, or a turn in a project when there is real work to do. `watching`: nobody asked, the picture changed. */
-export const askLive = (p: VisualAsk & { said?: { role: 'user' | 'aro'; text: string }[]; watching?: boolean }): AsyncGenerator<VisualEvent> =>
-  events(p, { action: 'live', ...(p.watching ? { watching: true } : {}), ...(!p.id && p.said?.length ? { said: p.said } : {}) });
+/** `watching`: nobody asked, so the project only says what the work is about and nothing is stored. */
+export const askLive = ({ watching, first, lang, said, ...p }: VisualAsk & { said?: { role: 'user' | 'aro'; text: string }[]; watching?: boolean; first?: boolean; lang?: string }): AsyncGenerator<VisualEvent> =>
+  events(watching ? { ...p, id: undefined } : p, {
+    action: 'live', ...(watching ? { watching: true, ...(first ? { first: true } : {}), ...(lang ? { lang } : {}), ...(p.id ? { about: p.id } : {}) } : {}),
+    ...((!p.id || watching) && said?.length ? { said } : {}),
+  });
 
 async function* events(p: VisualAsk, more: Record<string, unknown>): AsyncGenerator<VisualEvent> {
   const res = await fetch(`${functionsUrl()}/aro-visual`, {

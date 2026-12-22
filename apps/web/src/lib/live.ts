@@ -11,6 +11,8 @@ import { askLive, type Visual } from './visual';
 export type LiveState = 'quiet' | 'listening' | 'thinking' | 'speaking';
 export interface LiveView {
   state: LiveState; heard: string; answer: string; notice: string; mic: boolean; projectId: string | null; category: string; visual: Visual | null;
+  /** The camera has just gone on, and ARO is about to say what it sees. */
+  firstLook: boolean;
 }
 
 /** The browser's speech recognition (Chrome, Edge, Safari); it starts again by itself after its own pauses. */
@@ -130,6 +132,10 @@ export function sentenceEnd(s: string): number {
   return m ? m.index + m[0].length : 0;
 }
 
+/** Somebody who stops at such a word is still thinking. */
+const UNFINISHED = /(?:^|\s)(?:and|or|but|so|because|then|also|the|a|an|to|of|with|for|like|um+|uh+|er+|hmm+|well|et|ou|mais|donc|parce que|euh|y|o|pero|porque|und|oder|aber|weil|äh|e|mas|da|ko|amma|saboda|kuma)[,.…]?$/i;
+export const pauseFor = (heard: string, normal = 1_500) => (UNFINISHED.test(heard.trim()) ? normal * 2 : normal);
+
 export class LiveTalk {
   view: LiveView;
   /** A still picture from the camera, or null when it is off. */
@@ -146,9 +152,9 @@ export class LiveTalk {
     private onChange: (v: LiveView) => void,
     /** Runs a request; the page shows the terms first when they have not been accepted. */
     private run: (request: () => Promise<void>) => Promise<void>, projectId: string | null = null,
-    private ears = new Ears(), private mouth = new Mouth(), private pauseMs = 1_600, private idleMs = 120_000,
+    private ears = new Ears(), private mouth = new Mouth(), private pauseMs = 1_200, private idleMs = 120_000,
   ) {
-    this.view = { state: 'quiet', heard: '', answer: '', notice: '', mic: false, projectId, category: '', visual: null };
+    this.view = { state: 'quiet', heard: '', answer: '', notice: '', mic: false, projectId, category: '', visual: null, firstLook: false };
   }
 
   private set(change: Partial<LiveView>): void {
@@ -158,8 +164,8 @@ export class LiveTalk {
   }
 
   get busy(): boolean { return this.view.state === 'thinking' || this.view.state === 'speaking'; }
-  /** Nobody is talking, and there is no project whose memory a look would fill. */
-  get mayLook(): boolean { return !this.busy && !this.looking && !this.view.heard && !this.view.projectId && !this.closed; }
+  /** Nobody is talking. */
+  get mayLook(): boolean { return !this.busy && !this.looking && !this.view.heard && !this.closed; }
 
   listen(): void {
     if (this.closed) return;
@@ -171,7 +177,7 @@ export class LiveTalk {
       this.set({ heard: text, notice: '' });
       clearTimeout(this.idleTimer);
       clearTimeout(this.pauseTimer);
-      this.pauseTimer = setTimeout(() => this.finish(), this.pauseMs);
+      this.pauseTimer = setTimeout(() => this.finish(), pauseFor(text, this.pauseMs));
     }, () => this.set({ state: 'quiet', mic: false, notice: 'ARO can’t hear you. Allow the microphone for this site.' }));
   }
 
@@ -211,18 +217,20 @@ export class LiveTalk {
   private remember(role: 'user' | 'aro', text: string): void { this.said = [...this.said, { role, text }].slice(-12); }
 
   ask(text: string): Promise<void> { return this.request(text, false); }
-  look(): Promise<void> { return this.mayLook ? this.request('', true) : Promise.resolve(); }
+  /** `first`: the camera has just gone on, so ARO speaks first, as in a call. The user can talk at any time, and then they go first. */
+  look(first = false): Promise<void> { return this.mayLook ? this.request('', true, first) : Promise.resolve(); }
 
-  private async request(text: string, watching: boolean): Promise<void> {
+  private async request(text: string, watching: boolean, first = false): Promise<void> {
     if (this.closed || this.busy || (watching && this.looking)) return;
     const mine = ++this.turn;
     const gone = () => this.closed || mine !== this.turn;
     clearTimeout(this.pauseTimer);
     clearTimeout(this.idleTimer);
-    if (watching) this.looking = true; // it goes on listening: the user may be about to say something
+    // While it looks it goes on listening: the user may be about to say something.
+    if (watching) { this.looking = true; if (first) this.set({ firstLook: true }); }
     else { this.set({ heard: text, answer: '', notice: '', state: 'thinking' }); this.ears.stop(); }
     const abort = this.abort = new AbortController();
-    let lang = '', written = '', unsaid = '', dumb = false, work = !!this.view.projectId;
+    let lang = '', written = '', unsaid = '', dumb = false, work = !!this.view.projectId && !watching;
     let speech: Promise<void> = Promise.resolve();
     const say = (sentence: string) => {
       speech = speech.then(async () => {
@@ -235,7 +243,7 @@ export class LiveTalk {
     const request = async () => {
       const photo = this.picture?.() ?? null;
       if (watching && !photo) return;
-      const ask = { id: this.view.projectId ?? undefined, turnId, message: text, images: photo ? [photo] : [], taken: 'live' as const, signal: abort.signal, said: this.said, watching };
+      const ask = { id: this.view.projectId ?? undefined, turnId, message: text, images: photo ? [photo] : [], taken: 'live' as const, signal: abort.signal, said: this.said, watching, first, lang: navigator.language };
       for await (const e of askLive(ask)) {
         if (gone()) return;
         if (e.type === 'live') {
@@ -271,9 +279,9 @@ export class LiveTalk {
       if (dumb) this.set({ notice: 'This device has no voice for this language, so ARO writes.' });
     } catch (e) {
       await speech;
-      if (!gone() && !watching) this.set({ notice: (e as Error).message });
+      if (!gone() && (!watching || first)) this.set({ notice: (e as Error).message });
     } finally {
-      if (watching) this.looking = false;
+      if (watching) { this.looking = false; if (first) this.set({ firstLook: false }); }
       if (!gone()) {
         if (this.busy) {
           const { notice } = this.view;
@@ -293,7 +301,7 @@ export class LiveTalk {
     clearTimeout(this.idleTimer);
     this.ears.stop();
     this.mouth.stop();
-    this.set({ mic: false, state: 'quiet', heard: '' });
+    this.set({ mic: false, state: 'quiet', heard: '', firstLook: false });
   }
 
   close(): void { this.sleep(); this.closed = true; }
