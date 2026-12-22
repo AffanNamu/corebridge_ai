@@ -156,7 +156,8 @@ RUN set -eux; python /opt/aro-clips-build.py /opt/aro-clips; rm -f /opt/aro-clip
 # compiles its simulation with the g++ of the base image. tests/test_electronics.py judges good and bad designs with them.
 COPY fetch_eda.py /opt/aro-eda-build.py
 RUN set -eux; python /opt/aro-eda-build.py /opt/aro-eda; rm -f /opt/aro-eda-build.py; chmod -R a+rX /opt/aro-eda; \
-    apt-get update; apt-get install -y --no-install-recommends -t bookworm-backports ngspice; rm -rf /var/lib/apt/lists/*; \
+    apt-get update; apt-get install -y --no-install-recommends -t bookworm-backports ngspice; \
+    apt-get install -y --no-install-recommends fonts-noto-mono; ls /usr/share/fonts/truetype/noto/NotoSansMono-Regular.ttf; rm -rf /var/lib/apt/lists/*; \
     pip install --root-user-action=ignore --no-cache-dir pillow==13.0.0; \
     for t in "yosys -V" "sby --version" "iverilog -V" "verilator --version" "nextpnr-ecp5 --version" "ngspice --version" "g++ --version"; do \
       PATH=/opt/aro-eda/bin:$PATH $t 2>&1 | grep -v '^\**$' | head -1; done; du -sh /opt/aro-eda

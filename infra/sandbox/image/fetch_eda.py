@@ -17,6 +17,7 @@ import re
 import sys
 import tarfile
 import tempfile
+import time
 import urllib.request
 
 RELEASE = "2026-12-22"
@@ -38,11 +39,21 @@ DROP = re.compile(r"^lib/(?:libLLVM|libgallium|libghdl|libclang|libboost_python|
 def main(folder: str) -> None:
     os.makedirs(folder, exist_ok=True)
     with tempfile.NamedTemporaryFile(suffix=".tgz") as f:
-        seen = hashlib.sha256()
-        with urllib.request.urlopen(URL, timeout=300) as r:
-            while block := r.read(1 << 20):
-                seen.update(block)
-                f.write(block)
+        for wait in (5, 20, 60, 0):  # GitHub is sometimes out of reach for a moment
+            seen = hashlib.sha256()
+            f.seek(0)
+            f.truncate()
+            try:
+                with urllib.request.urlopen(URL, timeout=300) as r:
+                    while block := r.read(1 << 20):
+                        seen.update(block)
+                        f.write(block)
+                break
+            except OSError as err:
+                if not wait:
+                    raise
+                print("%s; trying again in %d s" % (err, wait), flush=True)
+                time.sleep(wait)
         f.flush()
         if seen.hexdigest() != SHA256:
             raise SystemExit("the download is not the pinned release: " + seen.hexdigest())

@@ -8,7 +8,7 @@ Each download is checked against its SHA-256, so the image always holds exactly 
 
 Run: python3 fetch_assets.py [dest]   (dest defaults to /opt/aro-assets)
 """
-import hashlib, io, os, sys, urllib.request, zipfile
+import hashlib, io, os, sys, time, urllib.request, zipfile
 
 PH = "https://dl.polyhaven.org/file/ph-assets"
 AMBIENT = "https://ambientcg.com/get?file="
@@ -51,8 +51,16 @@ AMBIENT_MAPS = {"color": "Color", "roughness": "Roughness", "normal": "NormalGL"
 
 def fetch(url: str, want: str, label: str) -> bytes:
     req = urllib.request.Request(url, headers={"User-Agent": "aro-sandbox-image-build"})
-    with urllib.request.urlopen(req, timeout=300) as r:
-        data = r.read()
+    for wait in (5, 20, 60, 0):  # the servers are sometimes out of reach for a moment
+        try:
+            with urllib.request.urlopen(req, timeout=300) as r:
+                data = r.read()
+            break
+        except OSError as err:
+            if not wait:
+                raise
+            print(f"{label}: {err}; trying again in {wait} s", flush=True)
+            time.sleep(wait)
     if want != "-":
         check(data, want, label)
     return data
