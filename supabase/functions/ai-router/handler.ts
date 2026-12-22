@@ -28,7 +28,7 @@ import { SPOKEN_INPUT_RULE } from '../_shared/spoken.ts';
 import { studioBlock, studioHint } from '../_shared/studio_hint.ts';
 import { looksSpoken, readingBlock, understand } from '../_shared/understand.ts';
 import {
-  answerIn, codeOf, type ForeignReading, inOwnWords, LANGUAGE_RULE, type LanguageCallOptions, localize, localizePlan, looksForeign, readForeign,
+  answerIn, codeOf, type ForeignReading, inOwnWords, LANGUAGE_RULE, type LanguageCallOptions, localize, localizePlan, looksForeign, readForeign, WEAK_NOTE,
 } from '../_shared/message_language.ts';
 import { warmAro } from '../_shared/warm.ts';
 import { voiceEnabled } from '../_shared/voice.ts';
@@ -367,6 +367,7 @@ export async function handleRequest(req: Request, deps: RouterDeps): Promise<Res
   let languageEndpoints: Endpoint[] = [];
   const languageCall = (from: Endpoint[]): LanguageCallOptions => ({
     fetchImpl: deps.fetchImpl,
+    allLanguages: !limitedLanguages(env).size,
     onUsage: (t, endpoint, ms) => {
       logUsage(db, {
         traceId: crypto.randomUUID(), userId: user.uid, surface: 'chat', provider: endpoint.provider, aroModel: provider === 'aro' ? 'aro-1.5' : undefined,
@@ -388,19 +389,14 @@ export async function handleRequest(req: Request, deps: RouterDeps): Promise<Res
       console.warn('ai-router: the message could not be read into English', err instanceof Error ? err.message : err);
     }
   }
-  /** ARO writes this user's language with mistakes (small model): its fixed texts stay in correct English. */
-  const limitedTongue = () => {
-    const code = foreign ? codeOf(foreign.language) : null;
-    return !!code && languageEndpoints[0]?.servedBy === 'aro' && limitedLanguages(env).has(code);
-  };
   /** One of ARO's own replies, in the user's language. */
   const speak = async (text: string): Promise<string> =>
-    foreign && !limitedTongue() ? (await localize(languageEndpoints, [text], foreign.language, languageCall(languageEndpoints)))[0]! : text;
+    foreign && !foreign.weak ? (await localize(languageEndpoints, [text], foreign.language, languageCall(languageEndpoints)))[0]! : text;
   /** A plan with the user's own words in it, and its texts in their language. */
   const planFor = async <P extends PlanProposal>(plan: P): Promise<P> => {
-    if (!foreign) return plan;
+    if (!foreign || foreign.weak) return plan;
     const own = inOwnWords(plan, newestRequest, foreign);
-    return limitedTongue() ? own : await localizePlan(languageEndpoints, own, foreign.language, languageCall(languageEndpoints));
+    return await localizePlan(languageEndpoints, own, foreign.language, languageCall(languageEndpoints));
   };
   const reply = async (text: string, meta: Record<string, unknown>) => orchestratorStream(await speak(text), meta);
 
@@ -614,7 +610,7 @@ export async function handleRequest(req: Request, deps: RouterDeps): Promise<Res
   // Voice and fast typing leave misheard words ("report" for "repo"): read them by context.
   finalMessages = withSystemBlock(finalMessages, SPOKEN_INPUT_RULE);
   finalMessages = withSystemBlock(finalMessages, LANGUAGE_RULE);
-  if (foreign) finalMessages = withSystemBlock(finalMessages, answerIn(foreign, limitedTongue()));
+  if (foreign) finalMessages = withSystemBlock(finalMessages, answerIn(foreign));
   // Conversation memory: the part of a long chat already compacted is replaced by its notes, so ARO remembers the
   // start of the conversation with any model (docs/MEMORY_AND_COMPACTION.md).
   const convMemory = await applyMemory(finalMessages, db, user.uid, body.conversationId);
@@ -1116,6 +1112,7 @@ export async function handleRequest(req: Request, deps: RouterDeps): Promise<Res
         served = result!.endpoint; // every failure above has thrown
         usage = result!.usage;
         if (pictureNote) controller.enqueue(sseFrame({ delta: pictureNote }));
+        if (foreign?.weak) controller.enqueue(sseFrame({ delta: WEAK_NOTE }));
         if (sources.length) controller.enqueue(sseFrame({ delta: sourcesMarkdown(sources) }));
         await logUsage(db, { ...logBase, model: served.model, servedBy: served.servedBy, usage, latencyMs: Date.now() - started }, env, deps.fetchImpl);
 

@@ -571,7 +571,7 @@ async function runStudioInner(
       foreign = await readForeign(run.endpoints, text, { fetchImpl: run.fetchImpl, onUsage: count });
     }
     const said = foreign?.english ?? text;
-    if (looksSpoken(text) || looksSpoken(said)) {
+    if (!foreign?.weak && (looksSpoken(text) || looksSpoken(said))) {
       send({ type: 'status', text: 'Working out what you mean…' });
       reading = await understand(run.endpoints, text, {
         fetchImpl: run.fetchImpl,

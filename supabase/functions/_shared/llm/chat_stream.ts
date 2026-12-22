@@ -176,7 +176,7 @@ export function toOpenAIContent(content: string | ContentPart[]): unknown {
   );
 }
 
-function openAIThinkingFields(endpoint: Endpoint, thinking: boolean): Record<string, unknown> {
+export function openAIThinkingFields(endpoint: Endpoint, thinking: boolean): Record<string, unknown> {
   if (endpoint.provider === 'qwen') return { enable_thinking: thinking };
   // ARO runs Qwen3 under vLLM; its chat template takes enable_thinking. Not when ARO's cloud accounts (OpenRouter, Felo, Bedrock) serve it.
   if (endpoint.provider === 'aro' && endpoint.servedBy !== 'runpod' && !isHubProvider(endpoint.servedBy)) return { chat_template_kwargs: { enable_thinking: thinking } };

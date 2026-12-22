@@ -96,9 +96,19 @@ export function looksForeign(text: string): boolean {
 export interface ForeignReading {
   /** The language's English name ("French", "Hausa"). */
   language: string;
-  /** What the user said, in English. */
+  /** What the user said, in English. For a `weak` language: the user's own words, unread. */
   english: string;
+  /** ARO's own small model can't read this language: nothing may be started or claimed from a guess. */
+  weak?: boolean;
 }
+
+/**
+ * Languages ARO 1.5 can't read or write well enough. In the live test of 22 December 2026 it copied Swahili and Hausa back
+ * untranslated and made up a meaning for a Yoruba message; the other African languages have less training data still.
+ */
+const WEAK = /\b(hausa|yoruba|igbo|ibo|fula|fulani|fulfulde|fulah|pulaar|pular|peul|(ki)?swahili|amharic|tigrinya|(isi)?zulu|(isi)?xhosa|(chi)?shona|somali|oromo|(kinya)?rwanda|kinyarwanda|(ki)?rundi|lingala|(lu)?ganda|ewe|twi|akan|wolof|(se)?sotho|(se)?tswana|bambara|chichewa|nyanja|malagasy|kikuyu|luo|bemba|tsonga|venda|kanuri|tiv|edo|ibibio|efik)\b/i;
+/** Read and answered correctly in that test: a copied-back text is a slip there, not a language ARO can't read. */
+const STRONG = /^(french|spanish|german|portuguese|arabic|hindi|chinese|mandarin)\b/i;
 
 const HEAD = 1_500;
 const TAIL = 700;
@@ -128,13 +138,15 @@ export function parseForeign(raw: string, text: string): ForeignReading | null {
 }
 
 export interface LanguageCallOptions {
+  /** The server says its model writes every language well (ARO_SENTENCE_TRANSLATION_LIMITED is empty). */
+  allLanguages?: boolean;
   fetchImpl?: typeof fetch;
   timeoutMs?: number;
   onUsage?: (turn: AssistantTurn, endpoint: Endpoint, ms: number) => void;
 }
 
 /** One short call with a time limit; the next endpoint is tried when the first fails early. Null when none answered. */
-async function ask<T>(endpoints: Endpoint[], system: string, content: string, maxTokens: number, options: LanguageCallOptions, parse: (raw: string) => T | null): Promise<T | null> {
+async function ask<T>(endpoints: Endpoint[], system: string, content: string, maxTokens: number, options: LanguageCallOptions, parse: (raw: string, endpoint: Endpoint) => T | null): Promise<T | null> {
   const deadline = Date.now() + (options.timeoutMs ?? 12_000);
   const transcript: AgentMessage[] = [{ role: 'user', text: content }];
   for (const endpoint of endpoints.filter((e) => e.kind === 'openai' || e.kind === 'anthropic').slice(0, 2)) {
@@ -144,11 +156,11 @@ async function ask<T>(endpoints: Endpoint[], system: string, content: string, ma
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
       const turn = await Promise.race([
-        chatWithTools(endpoint, system, transcript, [], { fetchImpl: options.fetchImpl, maxTokens }),
+        chatWithTools(endpoint, system, transcript, [], { fetchImpl: options.fetchImpl, maxTokens, quick: true }),
         new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error('it took too long')), left); }),
       ]);
       options.onUsage?.(turn, endpoint, Date.now() - started);
-      const out = parse(turn.text ?? '');
+      const out = parse(turn.text ?? '', endpoint);
       if (out) return out;
     } catch (err) {
       console.warn('message_language: skipped:', err instanceof Error ? err.message.slice(0, 200) : err);
@@ -164,7 +176,13 @@ export async function readForeign(endpoints: Endpoint[], text: string, options: 
   if (!looksForeign(text)) return null;
   const t = text.trim();
   const shown = t.length > HEAD + TAIL + 200 ? `${t.slice(0, HEAD)}\n[… ${t.length - HEAD - TAIL} more characters of pasted material …]\n${t.slice(-TAIL)}` : t;
-  return await ask(endpoints, PROMPT, `The message:\n${shown}`, 900, options, (raw) => parseForeign(raw, shown));
+  return await ask(endpoints, PROMPT, `The message:\n${shown}`, 900, options, (raw, endpoint) => {
+    const reading = parseForeign(raw, shown);
+    if (endpoint.servedBy !== 'aro' || options.allLanguages) return reading;
+    const said = raw.match(/"language"\s*:\s*"([^"]{2,40})"/)?.[1]?.trim() ?? '';
+    const weak = WEAK.test(said) || (!reading && !!said && !STRONG.test(said) && !/^english\b/i.test(said));
+    return weak ? { language: said, english: text, weak: true } : reading;
+  });
 }
 
 /** ARO's code for a language it has verified facts about ("Hausa" → ha), from the reading. */
@@ -174,17 +192,26 @@ export function codeOf(language: string): LanguageCode | null {
   return (Object.keys(LANGUAGE_NAMES) as LanguageCode[]).find((c) => l === LANGUAGE_NAMES[c].toLowerCase()) ?? (l.includes('pidgin') ? 'pcm' : null);
 }
 
-/** Told to the model that answers. `limited`: a language its model writes with mistakes, so English goes along. */
-export function answerIn(r: ForeignReading, limited = false): string {
-  return limited
-    ? `The user's latest message is in ${r.language}. Answer in ${r.language} with short, simple sentences and only words you are sure of. ` +
-      `Then add the same answer in English under a line "English:", because your ${r.language} can contain mistakes. ` +
-      `In English the message says: ${r.english}`
-    : `The user's latest message is in ${r.language}. Answer in ${r.language}, unless they asked for another language.`;
+/** Told to the model that answers. */
+export function answerIn(r: ForeignReading): string {
+  if (r.weak) {
+    return "The user's latest message is in a language you don't know well enough. Reply in short, simple English, and never write in that " +
+      'language beyond words from the verified facts, if you were given any. Do not guess: answer only what you are sure they ask, and otherwise ' +
+      'say that you did not understand and ask them to write it in English, French, Arabic or another language you know well.';
+  }
+  return `The user's latest message is in ${r.language}. Answer in ${r.language}, unless they asked for another language.`;
 }
+
+/** Under an answer to a language ARO's small model doesn't know well. */
+export const WEAK_NOTE = "\n\n_ARO's own model doesn't know this language well yet, so this answer is in English and may miss what you meant. " +
+  'For a better answer, write in English, French or Arabic, or pick a larger model with your own key._';
 
 /** For the agents: the English next to the user's own words, in the message itself. */
 export function foreignBlock(r: ForeignReading): string {
+  if (r.weak) {
+    return "[This message is in a language you don't know well enough. Do not guess and do not change anything on a guess: say in simple English " +
+      'what you are sure of, and ask the user to write the request in English, French, Arabic or another language you know well.]';
+  }
   return `[ARO read this ${r.language} message in English, to help. The user's own words win where they differ. Talk to the user in ` +
     `${r.language}, unless they ask for another language; code, commits and file names stay in the project's language.\n${r.english}]`;
 }

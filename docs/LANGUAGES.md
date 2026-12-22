@@ -19,8 +19,8 @@ Code: `supabase/functions/_shared/message_language.ts`.
 5. **ARO's own replies and plans** are translated too. A translation is used only if it kept every number, link, file name and
    "ARO"; otherwise the English text stays. So a price on a card you approve can't change in translation.
 
-If the reading is late (12 seconds, 8 with the user's own key) or unusable, the message goes on as it is: ARO still answers, in the
-user's language, but a tool may not start by itself.
+If the reading is late (12 seconds, 8 with the user's own key), the message goes on as it is: ARO still answers, in the user's language,
+but a tool may not start by itself.
 
 Arabic, Hebrew, Persian, Urdu and other right-to-left messages start from the right in the app and on the web. Code stays left to right.
 
@@ -40,19 +40,39 @@ messages ("Buy milk") were often misjudged. ARO still answers them in the user's
 `tests/message_language_test.ts` repeats this with 690 of those sentences, and runs the whole path with a stand-in model: a
 question, a picture request, a user's own key, the Workspace, and a reading that fails.
 
-**Not measured yet:** how good the *answers* are in each language. That depends on the model that answers and needs live runs. So
-these numbers must not be read as "ARO speaks 63 languages well".
+### Real answers from ARO 1.5
 
-## Hausa, Yoruba, Igbo and Fulfulde
+One live run on 22 December 2026: the same small question ("I sell 3 shirts at 2,500 each. How much do I get? Give me a tip to sell more")
+in ten languages, with ARO's instructions slightly shortened. One question per language shows whether it works at all, not how good it is.
 
-ARO 1.5 on ARO's own GPU made up words in these languages in earlier tests. Until a better model passes:
+| Language | Message read into English | Answer |
+|---|---|---|
+| French, Spanish, German, Portuguese, Arabic, Hindi, Chinese | correct | right sum, in the user's language (small slips: a misspelt word in German, "I" for "you" in Spanish, an odd tip in Hindi) |
+| Swahili | copied back unread | wrong sum, confused text |
+| Hausa | copied back unread, taken for Fula | right sum when given the English, but answered in English |
+| Yoruba | **an invented meaning** | right sum when given the English, then made-up words |
 
-- it answers in short, simple sentences and adds the same answer in English;
-- it still declines to translate whole sentences *into* them;
-- ARO's own fixed replies and plan cards stay in English.
+Every other language is not measured. The numbers above only say that ARO *notices* 63 languages, not that it speaks them well.
+A larger model (the user's own key, or a cloud account for ARO) has not been measured here either.
 
-A larger cloud model (OpenRouter, Felo, Bedrock) has no such limit on whole-sentence translation, but is still told to warn when
-unsure. The setting `ARO_SENTENCE_TRANSLATION_LIMITED` (codes, default `ha,yo,ig,ff`; empty = no limit) lifts it after testing.
+The run also showed that ARO 1.5 "thought" before each reading, which costs time it doesn't have. Readings and translations now switch
+that off, as chat answers already did.
+
+## Languages ARO 1.5 can't read yet
+
+Swahili, Hausa, Yoruba, Igbo, Fulfulde and other African languages, and any language it copies back untranslated. With ARO's own small model:
+
+- the reading is thrown away, so no tool, plan or job can start from a guess;
+- ARO answers in simple English, asks when it isn't sure, and a line under the answer says so and offers what helps (English, French or
+  Arabic, or a larger model with the user's own key);
+- ARO Code and the Workspace are told to change nothing on a guess;
+- translating whole sentences *into* Hausa, Yoruba, Igbo and Fulfulde is still declined.
+
+If the model server is only just starting, the reading can be late and this check doesn't run; then only the general rule applies
+(never make up words).
+
+A larger cloud model (OpenRouter, Felo, Bedrock) has none of these limits, but is still told to warn when unsure. An empty
+`ARO_SENTENCE_TRANSLATION_LIMITED` lifts them for ARO's own model in chat, once a better one has been tested.
 
 ## Not covered
 

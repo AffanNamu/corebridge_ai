@@ -84,7 +84,7 @@ export async function understand(endpoints: Endpoint[], text: string, options: U
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
       const turn = await Promise.race([
-        chatWithTools(endpoint, READING_PROMPT, transcript, [], { fetchImpl: options.fetchImpl, maxTokens: 900 }),
+        chatWithTools(endpoint, READING_PROMPT, transcript, [], { fetchImpl: options.fetchImpl, maxTokens: 900, quick: true }),
         new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error('reading the message took too long')), left); }),
       ]);
       options.onUsage?.(turn, endpoint, Date.now() - started);

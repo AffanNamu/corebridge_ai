@@ -8,7 +8,7 @@ import { handleRequest as chat } from '../ai-router/handler.ts';
 import { handleRequest as studio } from '../aro-studio/handler.ts';
 import { readSseData } from '../_shared/http.ts';
 import {
-  answerIn, codeOf, faithful, foreignBlock, inOwnWords, LANGUAGE_RULE, localize, looksForeign, parseForeign, readForeign,
+  answerIn, codeOf, faithful, foreignBlock, inOwnWords, LANGUAGE_RULE, localize, looksForeign, parseForeign, readForeign, WEAK_NOTE,
 } from '../_shared/message_language.ts';
 import { proposePlan } from '../_shared/orchestrator.ts';
 import type { Endpoint } from '../_shared/llm/types.ts';
@@ -89,6 +89,13 @@ Deno.test('English never costs a call; a slow or broken model leaves the message
   assertEquals(await localize([endpoint], ['Hello', '5 credits'], 'French', { fetchImpl: half }), ['Bonjour', '5 credits'], 'the wrong price stays English');
 });
 
+Deno.test("ARO's own model reads a message without thinking first; other models get no such field", async () => {
+  const sent: any[] = [];
+  const fetchImpl = (async (_u: string, init: RequestInit) => (sent.push(JSON.parse(String(init.body))), completion('{"language":"French","english":"Make a logo"}'))) as unknown as typeof fetch;
+  for (const e of [endpoint, { ...endpoint, provider: 'openai', servedBy: undefined }] as Endpoint[]) assert(await readForeign([e], 'fais un logo pour ma boutique', { fetchImpl }));
+  assertEquals(sent.map((b) => b.chat_template_kwargs), [{ enable_thinking: false }, undefined]);
+});
+
 Deno.test('a plan made from the English carries the user\'s own words to the job', () => {
   const said = 'Research the electric car market in Morocco and write a report';
   const own = 'Fais une recherche sur le marché des voitures électriques au Maroc et écris un rapport';
@@ -99,7 +106,6 @@ Deno.test('a plan made from the English carries the user\'s own words to the job
   assertStringIncludes(q, `[In English: ${said}]`);
   assertStringIncludes(q, 'in French');
   assertStringIncludes(foreignBlock({ language: 'French', english: said }), 'Talk to the user in French');
-  assertStringIncludes(answerIn({ language: 'Hausa', english: 'Hi' }, true), 'English:');
 });
 
 /** ARO's server: answers the reading, the translations and the chat itself. */
@@ -166,22 +172,42 @@ Deno.test({ name: 'chat: "dessine un lion" starts ARO Image, and the reply is in
   assert(!String(jobs[0].input.prompt).includes('French'), 'nothing about languages can end up in the picture');
 } });
 
-Deno.test({ name: 'chat: Hausa on ARO\'s small model gets simple Hausa plus English, and ARO\'s own texts stay exact', ...pg, fn: async () => {
-  const model = aroModel({ language: 'Hausa', english: 'What is the capital of Niger, and how many people live there?' });
-  await send('Menene babban birnin Nijar, kuma mutane nawa ne ke zaune a can?', model);
-  const system = model.answered().messages[0].content;
-  assertStringIncludes(system, 'under a line "English:"');
-  assertStringIncludes(system, 'HAUSA');
+Deno.test('a language ARO\'s own model can\'t read is never read by a guess; other models may read it', async () => {
+  const answer = (raw: string) => (async () => completion(raw)) as unknown as typeof fetch;
+  const yoruba = 'Mo ń ta ẹ̀wù 3, ọ̀kọ̀ọ̀kan jẹ́ 2500 náírà. Èló ni màá rí lápapọ̀?';
+  // What ARO 1.5 really answered in the live test: an invented meaning, and two messages copied back.
+  const invented = answer('{"language": "Yoruba", "english": "On Monday, March 3, there were 2500 cases. Does God have a plan?"}');
+  assertEquals(await readForeign([endpoint], yoruba, { fetchImpl: invented }), { language: 'Yoruba', english: yoruba, weak: true });
+  const swahili = 'Ninauza mashati 3 kwa shilingi 2500 kila moja. Nitapata jumla ya kiasi gani?';
+  assert((await readForeign([endpoint], swahili, { fetchImpl: answer(`{"language": "Kiswahili", "english": "${swahili}"}`) }))?.weak);
+  const unknown = 'Kuv muag 3 lub tsho rau 2500 ib lub. Kuv yuav tau npaum li cas?';
+  assert((await readForeign([endpoint], unknown, { fetchImpl: answer(`{"language": "Hmong", "english": "${unknown}"}`) }))?.weak, 'copied back');
+  const french = 'Je vends 3 chemises à 2500 francs chacune';
+  assertEquals(await readForeign([endpoint], french, { fetchImpl: answer(`{"language": "French", "english": "${french}"}`) }), null, 'a slip, not a weak language');
 
-  const draw = aroModel({ language: 'Hausa', english: 'Draw a picture of a lion' });
-  const { meta, text } = await send('Zana mini hoton zaki', draw, {}, { ARO_IMAGE_ENDPOINT_ID: 'epimg123' });
-  assertEquals(meta.routed, 'aro-image', text);
-  assertEquals(draw.kinds, ['read'], 'no made-up Hausa in a plan');
+  const right = answer('{"language": "Yoruba", "english": "I sell 3 shirts at 2500 naira each. How much will I get?"}');
+  const large = { ...endpoint, provider: 'openai', servedBy: undefined } as unknown as Endpoint;
+  assertEquals((await readForeign([large], yoruba, { fetchImpl: right }))?.english, 'I sell 3 shirts at 2500 naira each. How much will I get?');
+  assertEquals((await readForeign([endpoint], yoruba, { fetchImpl: right, allLanguages: true }))?.weak, undefined);
+  assertStringIncludes(foreignBlock({ language: 'Yoruba', english: yoruba, weak: true }), 'do not change anything on a guess');
+});
+
+Deno.test({ name: 'chat: Hausa on ARO\'s small model starts nothing by a guess, answers in English and says so', ...pg, fn: async () => {
+  const model = aroModel({ language: 'Hausa', english: 'Draw a picture of a lion' });
+  const { text, jobs } = await send('Menene babban birnin Nijar, kuma mutane nawa ne ke zaune a can?', model, {}, { ARO_IMAGE_ENDPOINT_ID: 'epimg123' });
+  const system = model.answered().messages[0].content;
+  assertStringIncludes(system, "a language you don't know well enough");
+  assertStringIncludes(system, 'HAUSA');
+  assert(!system.includes('lion'), 'the guess goes nowhere');
+  assertEquals(jobs, []);
+  assertEquals(text, 'Voilà.' + WEAK_NOTE);
+  assertEquals(model.kinds, ['read', 'answer']);
 
   // Once a better model or a tested adapter serves it, the limit is lifted by the setting.
   const lifted = aroModel({ language: 'Hausa', english: 'What is the capital of Niger?' });
-  await send('Menene babban birnin Nijar?', lifted, {}, { ARO_SENTENCE_TRANSLATION_LIMITED: '' });
-  assert(!lifted.answered().messages[0].content.includes('under a line "English:"'));
+  const out = await send('Menene babban birnin Nijar?', lifted, {}, { ARO_SENTENCE_TRANSLATION_LIMITED: '' });
+  assertStringIncludes(lifted.answered().messages[0].content, 'Answer in Hausa, unless');
+  assertEquals(out.text, 'Voilà.');
 } });
 
 Deno.test({ name: 'chat: when the reading fails, the question is still answered', ...pg, fn: async () => {

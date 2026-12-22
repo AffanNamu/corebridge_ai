@@ -3,6 +3,7 @@
 // surface) and ARO (vLLM) speak Chat Completions.
 
 import { shortError } from '../http.ts';
+import { openAIThinkingFields } from './chat_stream.ts';
 import { hubMaxTokens, problemFromLabel } from './openrouter.ts';
 import { HUB_PROVIDERS } from './catalog.ts';
 import { callCost, type Endpoint, isHubProvider, isRetryableStatus, ProviderError } from './types.ts';
@@ -109,6 +110,8 @@ export interface AssistantTurn {
 
 export interface ToolChatOptions {
   maxTokens?: number;
+  /** A short call with a time limit: ARO's own model answers without thinking first. */
+  quick?: boolean;
   fetchImpl?: typeof fetch;
   signal?: AbortSignal;
 }
@@ -327,7 +330,7 @@ async function openAITurn(
     ...(options.maxTokens ? { max_tokens: options.maxTokens } : {}),
     ...(!options.maxTokens && hubMaxTokens(endpoint.provider, false) ? { max_tokens: hubMaxTokens(endpoint.provider, false) } : {}),
     // DashScope rejects thinking on non-streaming calls.
-    ...(endpoint.provider === 'qwen' ? { enable_thinking: false } : {}),
+    ...(endpoint.provider === 'qwen' || options.quick ? openAIThinkingFields(endpoint, false) : {}),
     ...(endpoint.extraBody ?? {}),
   };
 

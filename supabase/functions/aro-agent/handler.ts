@@ -869,7 +869,7 @@ export async function runAgent(
     }
     const said = foreign?.english ?? text;
     if (foreign && options.skills) options.skills = skillsForRun(state, said);
-    if (!options.carryOn && !state.ci && (looksSpoken(text) || looksSpoken(said))) {
+    if (!options.carryOn && !state.ci && !foreign?.weak && (looksSpoken(text) || looksSpoken(said))) {
       send({ type: 'status', text: 'Working out what you mean…' });
       reading = await understand(endpoints, text, {
         fetchImpl: options.fetchImpl,
