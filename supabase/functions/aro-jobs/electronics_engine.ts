@@ -17,6 +17,7 @@ import {
 } from '../_shared/electronics/design.ts';
 import { circuitReport, logicReport } from '../_shared/electronics/report.ts';
 import type { JobContext, JobEngine, JobInput, StepResult } from './engines.ts';
+import { awayFromPicture, readSeen, type Seen, seenBlock, seenFigures } from '../_shared/electronics/picture.ts';
 import { ask, materialBlock, validateBrief } from './office_engine.ts';
 import { sourcesBlock } from './sources.ts';
 
@@ -135,6 +136,9 @@ export const electronicsDesign: JobEngine = {
   aroModel: 'aro-code',
   validate(input) {
     if (input.kind !== undefined && input.kind !== 'logic' && input.kind !== 'circuit') return 'The kind must be logic or circuit.';
+    const seen = readSeen(input.seen);
+    if (typeof seen === 'string') return seen;
+    if (seen) input.seen = seen;
     return validateBrief(input);
   },
   async step(job, ctx): Promise<StepResult> {
@@ -146,7 +150,10 @@ export const electronicsDesign: JobEngine = {
   },
 };
 
-const about = (job: JobInput) => `Brief:\n${String(job.input.brief).trim()}${sourcesBlock(job.sources)}${materialBlock(job.input.material)}`;
+const seenIn = (job: JobInput): Seen | undefined => { const s = readSeen(job.input.seen); return typeof s === 'string' ? undefined : s; };
+const about = (job: JobInput) => `Brief:\n${String(job.input.brief).trim()}${seenBlock(seenIn(job))}${sourcesBlock(job.sources)}${materialBlock(job.input.material)}`;
+/** The user's own words and the figures they confirmed in a picture. */
+const wishes = (job: JobInput) => [String(job.input.brief).trim(), seenFigures(seenIn(job))].filter(Boolean).join('\n');
 const toFix = (fix: string[] | undefined, intro: string) => (fix?.length ? `\n\n${intro}\n${fix.map((x) => `- ${x}`).join('\n').slice(0, 14_000)}` : '');
 
 const again = (s: State, stage: string): StepResult => ({
@@ -156,7 +163,7 @@ const again = (s: State, stage: string): StepResult => ({
 async function architecture(job: JobInput, s: State, ctx: JobContext): Promise<StepResult> {
   const { args, why } = await ask(ctx, PLAN_SYSTEM, about(job) + toFix(s.fix, 'Your last architecture was not accepted. Correct this and submit all of it again:'), PLAN_TOOL, 9_000);
   if (!args) return { kind: 'retry', message: `The model did not submit an architecture (${why}).` };
-  const read = readPlan(args, String(job.input.brief));
+  const read = readPlan(args, wishes(job));
   const round = s.round + 1;
   if ('problems' in read) {
     if (round >= MAX_ROUNDS) return { kind: 'fail', message: `The model's architecture could not be used: ${clip(read.problems[0], 300)}` };
@@ -177,7 +184,7 @@ function blockBrief(plan: LogicPlan, block: BlockPlan, done: DoneBlock[], withCo
 }
 
 async function design(job: JobInput, s: State, ctx: JobContext): Promise<StepResult> {
-  const brief = String(job.input.brief).trim();
+  const brief = wishes(job);
   const block = s.plan?.blocks[s.done.length];
   const user = about(job) + (block ? blockBrief(s.plan!, block, s.done, !!s.fix?.length) : '') +
     (s.design ? `\n\nYour version so far:\n${shown(s.design)}` : '') +
@@ -190,6 +197,8 @@ async function design(job: JobInput, s: State, ctx: JobContext): Promise<StepRes
     if (round >= MAX_ROUNDS) return s.best || s.done.length ? await finish(job, s, brief) : { kind: 'fail', message: `The model's design could not be tested: ${clip(read.problems[0], 300)}` };
     return again({ ...s, round, rounds, fix: [...read.problems, ...(s.design ? s.fix ?? [] : [])] }, 'Correcting the design');
   }
+  const away = read.design.kind === 'circuit' ? awayFromPicture(seenIn(job), read.design) : [];
+  if (away.length && round < MAX_ROUNDS) return again({ ...s, round, rounds, design: read.design, fix: away }, 'Comparing with your picture');
   const changed = s.first ? loosened(s.first, read.design) : [];
   if (changed.length && round < MAX_ROUNDS) return again({ ...s, round, rounds, fix: [...changed, ...(s.fix ?? [])] }, 'Keeping your requirements');
   if (changed.length) return s.best || s.done.length ? await finish(job, s, brief) : { kind: 'fail', message: 'The model could not keep to your requirements.' };
@@ -227,7 +236,7 @@ async function check(job: JobInput, s: State, ctx: JobContext): Promise<StepResu
   }
   if (missingTools(d, r).length) return { kind: 'fail', message: NOT_SET_UP };
 
-  const brief = String(job.input.brief).trim();
+  const brief = wishes(job);
   const checks = r.simulation?.checks?.length ?? 0;
   const v = judge(d, r, s.plan);
   if (d.kind === 'logic' && s.first_checks) v.problems.push(...loosened(s.first!, d, s.first_checks, checks));
@@ -264,7 +273,7 @@ async function finish(job: JobInput, s: State, brief: string): Promise<StepResul
   const whole = d.kind === 'circuit' || (!stopped && s.done.length === s.plan!.blocks.length - 1);
   for (const b of done) v.weak.push(...judge(b.design, b.result, s.plan).weak.map((w) => `${b.design.block}: ${w}`));
   const passed = v.passed && whole;
-  let text = d.kind === 'logic' ? logicReport(s.plan!, d, r, v, done, brief, s.rounds, stoppedAt) : circuitReport(d, r, v, brief, s.rounds);
+  let text = d.kind === 'logic' ? logicReport(s.plan!, d, r, v, done, brief, s.rounds, stoppedAt, seenIn(job)) : circuitReport(d, r, v, brief, s.rounds, seenIn(job));
   if (text.length > MAX_REPORT) text = `${text.slice(0, MAX_REPORT)}\n\nThe rest was cut off: the design is too long for one page.\n`;
   const values = r.simulation?.values ?? {};
   const unmet = d.kind === 'circuit' ? d.needs.filter((n) => typeof values[n.measure] !== 'number' || v.problems.some((p) => p.startsWith(`"${n.text}" is not met`))).length : 0;

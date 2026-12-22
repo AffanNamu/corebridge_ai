@@ -32,8 +32,15 @@ export const deviceLanguage = (raw: unknown): string => (typeof raw === 'string'
 /** A look nobody asked for. `first`: the camera has just been turned on, and ARO speaks first, as in a call. */
 export interface Look { first: boolean; lang?: string; project?: string }
 
+/** In Electronics Studio the talk leads to a design that real tools test. */
+const ELECTRONICS = [
+  'They are in Electronics Studio: they show a circuit, a board, a drawing or a diagram to have a design made from it. Name the parts, the values and the markings you can really read, and say which one to show closer or sharper.',
+  'Ask one short question at a time for what a design still needs: what it should do, the supply voltage, the current, the frequency, the limits. Designing, rebuilding, simulating or improving a circuit or a chip is TALK here; WORK is only for repairing or measuring a real device.',
+  'Nothing is designed, simulated or tested during this talk, so never say that it was. When they are ready, tell them to add the picture and start the design.',
+];
+
 /** `look`: nobody asked anything; the camera went on, or shows something else now. */
-export function livePrompt(said: Said[], message: string, picture: boolean, look: Look | null, chosen: AnswerLanguage | null = null): { system: string; user: string } {
+export function livePrompt(said: Said[], message: string, picture: boolean, look: Look | null, chosen: AnswerLanguage | null = null, studio: 'electronics' | null = null): { system: string; user: string } {
   const watching = !!look;
   const head = look?.first
     ? 'First line, alone: TALK and the language code you speak, for example "TALK en".'
@@ -55,6 +62,7 @@ export function livePrompt(said: Said[], message: string, picture: boolean, look
       look?.first
         ? 'The person has just turned on the camera, as in a video call, and waits for you to speak first. In 1 or 2 short sentences say what you see, the most useful thing first, then ask one short question that fits it. No greeting, and do not describe the picture as a picture. If it is too dark, blurred or shows nothing special, say that simply and ask what they want to show you.'
         : watching ? 'At most 2 short sentences about what is new: what it is and what it is used for. Do not repeat what you said before.' : 'In 1 to 3 short sentences. Go longer only when they ask for more.',
+      ...(studio === 'electronics' ? ELECTRONICS : []),
       'Start with a very short first sentence, so that your voice begins at once.',
       SPOKEN,
       chosen ? `Speak ${LANGUAGE_NAMES[chosen]}, whatever language they speak, and write "${chosen}" as the language code.` : `Answer in the person's language.${look?.lang && !said.some((s) => s.role === 'user') ? ` They have not spoken yet; their device is set to "${look.lang}", so use that language.` : ''}`,

@@ -13,6 +13,8 @@
 //                     about: the project it is about (read only: a look nobody asked for is never stored).
 //                     Just talk: live { mode: talk, lang } | say | done. Nothing of it is stored.
 //                     Real work: live { mode: work, category, lang }, then the events of a turn in a new project. With an id: a turn.
+//   circuit_read  { images: [1 to 4], message?, said? }  → SSE: status | reading { seen, design, brief, summary, cautions } | error
+//                     Electronics Studio: what a design may take from pictures. Nothing is stored but ARO Vision's report.
 //   ready         {}                                     → { ready }       (sent before the first words: the next answer starts sooner)
 //   photo_urls    { ids }                                → { urls }        (≤ 50)
 //   photo_delete  { id }                                 → { deleted }     (with its marks and its Library file)
@@ -52,7 +54,7 @@ import { dangerousWork, deviceLanguage, type LiveMode, livePrompt, type Look, mo
 import { spokenParts } from '../_shared/visual/play.ts';
 import { asksToContinue, resumeText, stateOf, summaryOf, type VisualImage, type VisualProject, type VisualProjectFull } from '../_shared/visual/records.ts';
 import { speechLanguage, speechText, unitsAloud } from '../_shared/voice.ts';
-import { cautions, usedOnPatients } from '../_shared/visual/safety.ts';
+import { cautions, hazardIn, usedOnPatients } from '../_shared/visual/safety.ts';
 import { categoryOf, pickSkills, VISUAL_SKILLS } from '../_shared/visual/skills.ts';
 import { answerLanguage, inChosenLanguage, isPidgin } from '../_shared/languages.ts';
 import { checkReply, corrected, everydayProject, hazardOf, needsStrongModel, SayStream, type TurnInput, type TurnPhoto, turnPrompt } from '../_shared/visual/turn.ts';
@@ -270,6 +272,8 @@ export async function handleRequest(req: Request, deps: VisualDeps): Promise<Res
       }
       case 'turn':
         return await turn(body, { ...deps, env, db, storage, user });
+      case 'circuit_read':
+        return await circuitRead(body, { ...deps, env, db, storage, user });
       case 'live':
         return await live(body, { ...deps, env, db, storage, user });
       default:
@@ -579,7 +583,7 @@ async function live(body: any, deps: TurnDeps): Promise<Response> {
     if (day?.left === 0) throw new ProviderError(`You have used today's ${day.limit} looks through the camera. Turn the video off to go on talking.`, 429, false);
     throw new ProviderError("ARO can't see through the camera right now. Turn the video off to go on talking, or try again later.", 503, true);
   }
-  const prompt = livePrompt(saidBefore(body.said), message, seeing, look, answerLanguage(body.answer_in));
+  const prompt = livePrompt(saidBefore(body.said), message, seeing, look, answerLanguage(body.answer_in), body.studio === 'electronics' ? 'electronics' : null);
   const traceId = crypto.randomUUID();
   const gone = new AbortController();
   const words = talkStream(endpoints, [
@@ -625,6 +629,56 @@ async function live(body: any, deps: TurnDeps): Promise<Response> {
     else if (!ended) for await (const t of words) send({ type: 'say', text: t });
     send({ type: 'done', first_ms: firstMs });
   }, () => gone.abort());
+}
+
+/** Electronics Studio: the parts, connections and figures in the user's pictures, for a design. The user checks them first. */
+async function circuitRead(body: any, deps: TurnDeps): Promise<Response> {
+  const { env, db, user } = deps;
+  const uid = user.uid;
+  const images = parseUserImages(body.images);
+  if (typeof images === 'string') throw new Refused(images);
+  if (!images.length) throw new Refused('Add a picture first.');
+  const message = typeof body.message === 'string' ? body.message.trim().slice(0, 4_000) : '';
+  // Only the user's own words count as theirs.
+  const words = [message, ...saidBefore(body.said).filter((s) => s.role === 'user').map((s) => s.text)].filter(Boolean).join('\n');
+  const prepared = await preparePictures(images);
+  if (typeof prepared === 'string') throw new Refused(prepared);
+  if (deps.requireTerms) {
+    const needed = await serviceTermsNeeded(db, uid);
+    if (needed) return jsonResponse(needed, 403);
+  }
+  let limits: GateResult;
+  try {
+    limits = await gate(db, uid, true, await hasFreeAccess(db, user, env));
+  } catch (err) {
+    if (err instanceof GateError) return errorResponse(err.message, 429);
+    throw err;
+  }
+  return stream(async (send) => {
+    const admin = limits.admin === true;
+    const traceId = crypto.randomUUID();
+    const log = (c: { endpoint: Pick<Endpoint, 'provider' | 'model' | 'servedBy'>; usage?: any; latencyMs: number; status: 'ok' | 'error' }) => logUsage(db, {
+      traceId, userId: uid, surface: 'chat', provider: 'aro', aroModel: 'aro-vision', model: c.endpoint.model, servedBy: c.endpoint.servedBy, usage: c.usage, latencyMs: c.latencyMs, status: c.status,
+    }, env, deps.fetchImpl);
+    const onStatus = (text: string) => send({ type: 'status', text });
+    const gateway = new VisionGateway({ provider: 'aro', kind: 'openai', baseUrl: '', apiKey: '', model: 'aro-1.5', servedBy: 'aro' }, {
+      db, user: uid, admin, env, fetchImpl: deps.fetchImpl, surface: 'visual', traceId, onStatus, log: (c) => log(c as any),
+    });
+    const paid: { model: string; via?: string }[] = [];
+    try {
+      const { readForDesign } = await import('../_shared/electronics/read_picture.ts');
+      const { seen, design, brief, summary } = await readForDesign({
+        gateway, pictures: prepared, words, onStatus, fetchImpl: deps.fetchImpl,
+        endpoints: () => aroThinkers(db, uid, admin, env, deps.fetchImpl, true, true, words, paid),
+        onUsage: (u) => void log({ endpoint: { provider: 'aro', model: u.model, servedBy: u.servedBy }, usage: { input: u.input, output: u.output }, latencyMs: u.latencyMs, status: 'ok' }),
+      });
+      const about = `${words}\n${summary}\n${seen?.figures.map((f) => `${f.name} ${f.value}`).join('\n') ?? ''}`;
+      send({ type: 'reading', seen, design, brief, summary, cautions: seen ? cautions(hazardIn(about), usedOnPatients(about), true) : [] });
+    } catch (err) {
+      for (const p of paid) await refund(db, uid, p.model, p.via).catch(() => {});
+      throw err;
+    }
+  });
 }
 
 function stream(run: (send: (payload: Record<string, unknown>) => void) => Promise<void>, onGone?: () => void): Response {

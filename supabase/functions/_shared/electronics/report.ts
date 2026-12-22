@@ -5,6 +5,7 @@ import { cautions, hazardIn, usedOnPatients } from '../visual/safety.ts';
 import {
   amount, assumed, type CircuitDesign, type DoneBlock, type EdaResult, evidence, inside, type LogicDesign, type LogicPlan, proven, range, sources, STRESS_UNIT, type Verdict,
 } from './design.ts';
+import { comparedWithPicture, PICTURE_KINDS, type Seen } from './picture.ts';
 
 const list = (xs: string[]) => xs.map((x) => `- ${x}`).join('\n');
 const cell = (s: string) => s.replace(/\|/g, '\\|').replace(/\s+/g, ' ');
@@ -36,6 +37,24 @@ export function limits(kind: 'logic' | 'circuit', r: EdaResult, brief: string): 
   return out;
 }
 
+const SURE = { sure: 'Read clearly', likely: 'Likely', guess: 'A guess' };
+const STATE = { same: 'Same', changed: '**Changed**', 'left out': '**Left out**', 'not compared': 'Not compared' };
+/** What the design took from the user's picture, and where it differs. */
+function fromPicture(s: Seen, d?: CircuitDesign): string[] {
+  const out = ['## From your picture', '', `${PICTURE_KINDS[s.kind]}: ${s.title}. ARO read this from the picture, and you could correct it before the design began.`, ''];
+  const now = new Map((d ? comparedWithPicture(s, d) : []).map((k) => [k.ref, k]));
+  const how = (p: Seen['parts'][number]) => (p.basis === 'user' ? 'You' : p.basis === 'worked_out' ? `From ${p.from ?? 'its marking'}` : p.value ? SURE[p.sure] : '');
+  if (s.parts.length) {
+    out.push(...table(d ? ['Part', 'In the picture', 'How sure', 'In the design', ''] : ['Part', 'In the picture', 'How sure'], s.parts.map((p) => {
+      const k = now.get(p.ref);
+      return [p.ref, p.value || `${p.what} (value not readable)`, how(p), ...(d ? [k?.now ?? '', k ? STATE[k.state] : ''] : [])];
+    })), '');
+  }
+  if (s.figures.length) out.push(...table(['Figure', 'Value', 'How sure'], s.figures.map((f) => [f.name, f.value, f.basis === 'user' ? 'You' : SURE[f.sure]])), '');
+  if (s.unclear.length) out.push('Not clear in the picture:', '', list(s.unclear), '');
+  return out;
+}
+
 const steps = (v: string) => v.split('\n').slice(0, 14).join('\n  ');
 const open = (v: Verdict) => (v.passed && !v.weak.length ? [] : ['## Still open', '', ...[...v.problems, ...v.weak].map((p) => `- ${steps(p)}`), '']);
 
@@ -46,7 +65,7 @@ const PROOF = {
 const proofWords = (r: EdaResult) => (!r.proof ? 'Not done' : r.proof.idle ? '**Not valid**: the assumptions contradict each other' : PROOF[r.proof.status](r));
 
 /** The report of a digital design. `d` is the last block that was tested, `done` the ones before it; `stoppedAt` is a later block that never got to a test. */
-export function logicReport(plan: LogicPlan, d: LogicDesign, r: EdaResult, v: Verdict, done: DoneBlock[], brief: string, rounds: number, stoppedAt = d.block): string {
+export function logicReport(plan: LogicPlan, d: LogicDesign, r: EdaResult, v: Verdict, done: DoneBlock[], brief: string, rounds: number, stoppedAt = d.block, seen?: Seen): string {
   const whole = d.block === plan.blocks[plan.blocks.length - 1].name;
   const good = v.passed && whole;
   const sim = r.simulation, s = r.synthesis, checks = sim?.checks ?? [], passed = checks.filter((c) => c.ok).length;
@@ -63,6 +82,7 @@ export function logicReport(plan: LogicPlan, d: LogicDesign, r: EdaResult, v: Ve
     return [q.id, q.text, who(q.source), shown || 'Nothing yet', failed ? '**Failed**' : e.rules.length ? (e.checks.length ? 'Proven and tested' : 'Proven') : e.checks.length ? 'Tested' : '**Open**'];
   })), '', 'Proven means true for every possible input. Tested means true for the cases that were run.', '');
 
+  if (seen) out.push(...fromPicture(seen));
   if (whole) {
     const c = r.chip, two = r.second_simulation, f = r.faults;
     out.push('## How sure is it', '', ...table(['Step', 'Result', 'Tool'], [
@@ -111,7 +131,7 @@ export function logicReport(plan: LogicPlan, d: LogicDesign, r: EdaResult, v: Ve
   return out.join('\n');
 }
 
-export function circuitReport(d: CircuitDesign, r: EdaResult, v: Verdict, brief: string, rounds: number): string {
+export function circuitReport(d: CircuitDesign, r: EdaResult, v: Verdict, brief: string, rounds: number, seen?: Seen): string {
   const values = r.simulation?.values ?? {};
   const out = [`# ${d.title}`, '', v.passed ? '**Result: every requirement is met in the simulation.**' : '**Result: not finished. It does not meet everything yet, see "Still open".**', '', d.summary, ''];
   const danger = cautions(hazardIn(brief), usedOnPatients(brief), true);
@@ -120,6 +140,7 @@ export function circuitReport(d: CircuitDesign, r: EdaResult, v: Verdict, brief:
     const x = values[n.measure];
     return [n.text, who(n.source), range(n), typeof x === 'number' ? amount(x, n.unit) : 'no value', inside(n, x) ? 'Met' : '**Not met**'];
   })), '');
+  if (seen) out.push(...fromPicture(seen, d));
   const b = r.builds, t = r.temperatures ?? [];
   const sure: string[][] = [];
   if (b?.tried) sure.push([`${b.tried} simulated builds with random part values (resistors ±${d.tolerance.R}%, capacitors ±${d.tolerance.C}%, coils ±${d.tolerance.L}%)`, `${b.good} of ${b.tried} met every requirement`]);

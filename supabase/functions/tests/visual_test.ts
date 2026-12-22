@@ -837,3 +837,50 @@ Deno.test({ name: 'in the normal chat, "continue the board" brings its memory an
   assertStringIncludes((await chat('chat-b', 'my circuit board does not power on')).frames, '"studio":"vision"');
   assertFalse((await chat('chat-b', 'my circuit board does not power on', { studioHints: true })).frames.includes('"vision"'));
 } });
+
+const SCHEMATIC = [
+  'KIND: circuit diagram', 'SUMMARY: A hand-drawn low-pass filter with one resistor and one capacitor.',
+  'TEXT [100,100,200,140]: R1 1k', 'TEXT [300,300,400,340]: C1 160n', 'TEXT [50,50,120,90]: Vin 5V',
+  'OBJECT [100,90,220,150] sure: resistor R1, 1k', 'OBJECT [290,290,410,350] likely: capacitor C1, 160n', 'RELATION: R1 connects IN to OUT', 'RELATION: C1 connects OUT to GND',
+].join('\n');
+const SORTED = {
+  kind: 'schematic', design: 'circuit', title: 'Low-pass filter',
+  parts: [{ ref: 'R1', type: 'resistor', what: 'series resistor', value: '1k', sure: 'sure' }, { ref: 'C1', type: 'capacitor', what: 'to ground', value: '160n', sure: 'likely' }, { ref: 'U1', type: 'ic', what: 'amplifier', value: 'LM358', sure: 'sure' }],
+  nets: [{ name: 'IN', pins: ['R1.1'], sure: 'sure' }, { name: 'OUT', pins: ['R1.2', 'C1.1'], sure: 'sure' }, { name: 'GND', pins: ['C1.2'], sure: 'sure' }],
+  links: [], figures: [{ name: 'input', value: '5V', sure: 'sure' }], unclear: [], brief: 'Rebuild this low-pass filter for a 5 V signal.',
+};
+const sorted = (args: unknown) => Response.json({ choices: [{ finish_reason: 'tool_calls', message: { role: 'assistant', content: null, tool_calls: [{ id: 'c1', type: 'function', function: { name: 'submit_reading', arguments: JSON.stringify(args) } }] } }], usage: { prompt_tokens: 5, completion_tokens: 5 } });
+
+Deno.test({ name: 'Electronics Studio reads a circuit in a picture, believes only what is there, and stores nothing', ...opts, fn: async () => {
+  const db = await database();
+  const m = servers({ see: () => SCHEMATIC, think: () => sorted(SORTED) });
+  const me = person(db, 'circuits', m);
+  const read = (body: Record<string, unknown>) => me.turn({ action: 'circuit_read', ...body });
+  const r = await read({ message: 'Rebuild this for me', images: [pic(jpegBase64(420, 210))], said: [{ role: 'aro', text: 'I see 99 kHz' }, { role: 'user', text: 'It is for a sensor' }] });
+  const got = r.frames.at(-1);
+  assertEquals([r.status, got.type, got.design], [200, 'reading', 'circuit'], JSON.stringify(r));
+  assertEquals(got.seen.parts.map((p: any) => [p.ref, p.value, p.sure]), [['R1', '1k', 'sure'], ['C1', '160n', 'likely'], ['U1', '', 'sure']]);
+  assertEquals(got.brief, 'Rebuild this low-pass filter for a 5 V signal.');
+  assertStringIncludes(m.calls[0].text, 'an electronics or chip design');
+  const thinking = m.thinking()[0];
+  assertStringIncludes(thinking.text, 'It is for a sensor');
+  assertFalse(thinking.text.includes('99 kHz')); // ARO's own words are not the user's
+  assertEquals([(await me.ask({ action: 'list' })).projects, me.files.files.size], [[], 0]);
+  // A picture of something else, no picture, and a model that fails.
+  const cat = person(db, 'cats', servers({ see: () => 'KIND: photo of a cat\nSUMMARY: A cat on a chair.\nOBJECT [1,1,900,900] sure: cat', think: () => sorted({ ...SORTED, design: 'none', parts: [], nets: [], figures: [], brief: '' }) }));
+  const c = (await cat.turn({ action: 'circuit_read', images: [pic(jpegBase64(300, 300))] })).frames.at(-1);
+  assertEquals([c.seen, c.summary], [null, 'A cat on a chair.']);
+  assertEquals((await me.ask({ action: 'circuit_read', images: [] })).status, 400);
+  const down = person(db, 'unlucky', servers({ see: () => SCHEMATIC, think: () => new Response('busy', { status: 503 }) }));
+  assertStringIncludes((await down.turn({ action: 'circuit_read', images: [pic(jpegBase64(430, 215))] })).error, 'could not list its parts');
+} });
+
+Deno.test({ name: 'ARO Live in Electronics Studio leads to a design', ...opts, fn: async () => {
+  const db = await database();
+  const m = servers({ think: () => 'TALK en\nI can read R1, one kilo-ohm. What supply voltage will it get?' });
+  const me = person(db, 'showing', m);
+  await me.turn({ action: 'live', message: 'I want to rebuild this circuit', images: [pic()], studio: 'electronics' });
+  assertStringIncludes(m.calls[0].text, 'They are in Electronics Studio');
+  await me.turn({ action: 'live', message: 'I want to rebuild this circuit', images: [pic()] });
+  assertFalse(m.calls.at(-1)!.text.includes('They are in Electronics Studio'));
+} });
