@@ -70,6 +70,18 @@ export function designRequest(text: string): DesignKind | null {
   return about === 'circuit' && CIRCUIT_THING.test(t) ? 'circuit' : null;
 }
 
+/** A board to be made: the thing itself has to be named, not only a circuit that will sit on one some day. */
+const BOARD = /\b(?:pcbs?|(?:printed )?circuit boards?|gerbers?|(?:breakout|sensor|driver|development|dev|controller|control|power|carrier|expansion|charger|adapter|amplifier|relay|arduino|esp32[\w-]*|stm32\w*|rp2040|raspberry pi) (?:boards?|shields?|hats?)|board layouts?|kicad (?:project|board|files?))\b/i;
+
+/** "Design a PCB for…": a board from parts to factory files. */
+export function boardRequest(text: string): boolean {
+  const t = text.trim(), head = t.length > SPECIFICATION ? t.slice(0, 900) : t;
+  if (t.length < 12 || t.length > MAX_BRIEF || ASKING.test(t) || ELSEWHERE.test(t) || !DO.test(head) || !BOARD.test(head)) return false;
+  const verb = head.match(DO)!, first = head.slice(verb.index! + verb[0].length).split(/[.!?\n]/)[0].slice(0, 120);
+  const other = first.search(OTHER_PRODUCT), own = first.search(BOARD);
+  return own >= 0 ? other < 0 || own < other : other < 0;
+}
+
 const SHOWN = /\b(?:circuits?|schematics?|breadboards?|(?:circuit |pcb )?boards?|pcbs?|(?:block|state|timing|wiring|circuit) diagrams?|diagrams?|waveforms?|amplifiers?|filters?|regulators?|power suppl(?:y|ies)|converters?|oscillators?|chips?|state machines?|fsm)\b/i;
 const FROM_IT = /\b(?:design|simulate|test|verify|build|rebuild|recreate|redesign|improve|optimi[sz]e|make|turn|convert|develop)\b/i;
 /** Work on the picture itself, which is ARO Image's. */
@@ -92,13 +104,14 @@ const aboutOther = (t: string) => {
 };
 
 /** For the chat model, when the message is about electronics: how to answer, and what ARO's tools can really do. */
-export function electronicsBlock(kind: DesignKind, canDesign: boolean): string {
+export function electronicsBlock(kind: DesignKind, canDesign: boolean, canBoard = false): string {
   return [
     'This message is about ' + (kind === 'logic' ? 'digital or chip design' : 'electronics') + '. Answer as an experienced engineer: give values with units, the formula they come from, and say what you assumed.',
     'Nothing was simulated, measured or synthesised for this answer, so never say or suggest that it was. Call your own numbers calculated or typical. Check part ratings (voltage, current, power) and say which figure to look up in the data sheet; never invent a part number or a data sheet value. ARO has a library of 20,900 real parts with their pins and data sheets: when a part named in this message is in it, what it says is given to you separately. Without that, tell them they can name the exact part and ARO will look it up.',
     canDesign
       ? 'ARO can also design and test in the background, with real tools: SystemVerilog designs (simulation, gates, formal proof of rules, and the clock rate on a Lattice ECP5 FPGA) and circuits (ngspice, with tolerances, temperatures and the load on the parts). When a tested design would help, say in one sentence that they can ask for it, for example "design and simulate a 1 kHz low-pass filter".'
       : 'ARO can\'t run a circuit or chip simulator here. When a simulation is needed, say so and name a free tool they can use (LTspice, ngspice, KiCad, Verilator).',
-    'ARO can\'t make board layouts, Gerber or GDSII files, run VHDL, or check the timing of a chip of their own (ASIC). Say so plainly when it is asked for, then help with the part you can do.',
+    ...(canBoard ? ['ARO can also make a circuit board in the background: two layers, up to 60 V, from parts and connections to a KiCad project and Gerber files, checked by KiCad\'s rules, for the current in its copper and for its heat. They can ask for it with "design a circuit board for …". No board has been built or measured, and it is not for mains voltage.'] : []),
+    'ARO can\'t make ' + (canBoard ? 'boards of four or more layers, GDSII files' : 'board layouts, Gerber or GDSII files') + ', run VHDL, or check the timing of a chip of their own (ASIC). Say so plainly when it is asked for, then help with the part you can do.',
   ].join('\n');
 }

@@ -304,7 +304,7 @@ Deno.test({ name: 'through the job runner: the report is saved, shows its pictur
   for (const bad of ['u2/electronics/00000000-0000-4000-8000-000000000001/plot.png', 'u1/electronics/../../u2/plot.png', 'u1/electronics/x/plot.png']) {
     assertEquals((await db.sql<any>('select aro_electronics_picture($1, $2::jsonb) as p', ['u1', JSON.stringify({ poster_path: bad })]))[0].p, null, bad);
   }
-  assertEquals(await db.rpc('aro_asset_delete', { p_user: 'u1', p_id: asset.id }), { deleted: true, files: [{ bucket: 'aro-assets', path: picture }] });
+  assertEquals(await db.rpc('aro_asset_delete', { p_user: 'u1', p_id: asset.id }), { deleted: true, files: [{ bucket: 'aro-assets', path: picture.replace('plot.png', 'board.zip') }, { bucket: 'aro-assets', path: picture }] });
 } });
 
 Deno.test({ name: 'chat: electronics knowledge comes with an electronics question and goes with the next subject', ...pg, fn: async () => {

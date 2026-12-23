@@ -121,9 +121,9 @@ export function world(turns: Turn[], tools: (files: Record<string, string>, comm
 }
 
 /** Runs an engine to its end, saving and loading its state between the steps as the job runner does. */
-export async function runEngine(engine: { step(job: any, ctx: any): Promise<any> }, ctx: any, input: Record<string, unknown>) {
+export async function runEngine(engine: { step(job: any, ctx: any): Promise<any> }, ctx: any, input: Record<string, unknown>, step = 'design') {
   const stages: string[] = [];
-  let job: any = { id: '00000000-0000-4000-8000-000000000001', userId: 'u1', step: 'design', stepState: {}, input, sources: [], attempt: 1, maxAttempts: 4 };
+  let job: any = { id: '00000000-0000-4000-8000-000000000001', userId: 'u1', step, stepState: {}, input, sources: [], attempt: 1, maxAttempts: 4 };
   for (let i = 0; i < 60; i++) {
     const r = await engine.step(job, ctx);
     if (r.kind !== 'continue') return { end: r, stages, fixes: job.stepState };

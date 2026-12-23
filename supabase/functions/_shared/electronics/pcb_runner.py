@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """ARO's board tool (docs/BOARDS.md): from parts, pins and currents to a checked circuit board, with KiCad's own tools.
 
-    python3 pcb_runner.py design.json out/ [seconds]
+    python3 pcb_runner.py design.json out/ [seconds] [--pack]
+
+--pack also writes sheet.0.b64 (the pictures on one page) and files.0.b64, files.1.b64 ... (the KiCad project and the factory files as a zip), as texts.
 
 The model gives the design (parts, nets, currents). It does not draw, place or route, and it never says that a board is
 right: the schematic is checked by KiCad's ERC, KiCad's netlist is compared with the design pin by pin, the finished board goes
@@ -10,6 +12,7 @@ found; factory files are only written for a board without a fault.
 
 Runs with the Python that has KiCad's pcbnew. Freerouting (a separate program) routes. The order of work and several checks
 follow the lessons of hminhphi/kicad-pcb-workflow (MIT, THIRD_PARTY_NOTICES.md)."""
+import base64
 import csv
 import difflib
 import glob
@@ -25,6 +28,7 @@ import subprocess
 import sys
 import time
 import uuid
+import zipfile
 
 import pcbnew
 
@@ -38,6 +42,7 @@ OZ_MM = 0.035
 TRACK_WARM = 10  # degrees the copper may warm up at the full current, for the widths
 WIDEST = 3.0     # mm: above that a pour is needed
 MARGIN = 0.25    # mm around each courtyard
+FREE = {"bidirectional", "output", "tri_state", "open_collector", "open_emitter", "free"}
 REF = re.compile(r"^[A-Z]{1,4}\d{1,4}$")
 NET = re.compile(r"^[A-Za-z0-9_+\-./~]{1,40}$")
 
@@ -185,7 +190,13 @@ def check(d: dict) -> dict:
             faults.append('Reference "%s" is used twice or not a letter code with a number (R1, U2).' % ref[:20])
             continue
         try:
-            sym, foot = symbol(str(p.get("symbol", ""))), footprint(str(p.get("footprint", "")))
+            sym = symbol(str(p.get("symbol", "")))
+            if not p.get("footprint"):
+                # The package that KiCad's library gives this very part.
+                p["footprint"] = next((x[2] for x in kids(sym, "property") if x[1] == "Footprint"), "")
+                if ":" not in p["footprint"]:
+                    raise Wrong("KiCad names no footprint for %s. Give one that fits its package, or choose another part." % p["symbol"])
+            foot = footprint(str(p["footprint"]))
         except Wrong as e:
             faults.append("%s: %s" % (ref, e))
             continue
@@ -223,6 +234,15 @@ def check(d: dict) -> dict:
             faults.append("Pin %s is listed as unused and is on net %s." % (place, owner[place]))
         if len(why) < 4:
             faults.append("unused %s: say why it may stay open." % place)
+    left = {}
+    if d.get("free_io"):
+        # Free pins of a microcontroller need no word each. Supplies, inputs and everything passive do.
+        for ref, p in parts.items():
+            for n, row in p["pins"].items():
+                place = "%s.%s" % (ref, n)
+                if row[2] in FREE and place not in owner and place not in unused:
+                    unused[place] = "not used on this board"
+                    left.setdefault(ref, []).append(n)
     for ref, p in parts.items():
         open_ = [(n, r) for n, r in p["pins"].items() if "%s.%s" % (ref, n) not in owner and "%s.%s" % (ref, n) not in unused and r[2] != "no_connect"]
         # Pads drawn on top of each other are one connection.
@@ -256,7 +276,7 @@ def check(d: dict) -> dict:
     faults += voltages(d, parts, owner)
     if faults:
         raise Wrong("\n".join(faults[:30]))
-    return {"parts": parts, "owner": owner, "unused": unused}
+    return {"parts": parts, "owner": owner, "unused": unused, "left": left}
 
 
 def rated(text: str):
@@ -1592,18 +1612,94 @@ def pictures(folder: str, name: str) -> list:
     return made + [x for x in ("heat.png",) if os.path.exists("%s/%s" % (folder, x))]
 
 
+def sheet(folder: str) -> None:
+    """The pictures of a board on one page: from above, from below, and how warm it gets."""
+    from PIL import Image
+    pics = []
+    for file in ("top.png", "bottom.png", "heat.png"):
+        if os.path.exists("%s/%s" % (folder, file)):
+            one = Image.open("%s/%s" % (folder, file)).convert("RGBA")
+            if file != "heat.png":  # without the shadow that KiCad draws around the board
+                one.putalpha(one.getchannel("A").point(lambda a: 255 if a > 200 else 0))
+            box = one.getchannel("A").getbbox()
+            pics.append(one.crop(box) if box else one)
+    if not pics:
+        return
+    wide, gap = 1800, 45
+    room, views = wide - 2 * gap, [x for x in pics if x is not pics[-1] or len(pics) < 3]
+    # Both sides of the board beside each other, or below each other when it is long and narrow; the temperatures below them.
+    rows = ([[x] for x in views] if views[0].width > 2.4 * views[0].height else [views]) + ([pics[2:]] if len(pics) > 2 else [])
+    drawn = []
+    for row in rows:
+        high = min(950, (room - gap * (len(row) - 1)) / sum(x.width / x.height for x in row))
+        drawn.append([x.resize((max(1, round(x.width / x.height * high)), max(1, round(high))), Image.LANCZOS) for x in row])
+    page = Image.new("RGB", (wide, sum(row[0].height for row in drawn) + gap * (len(drawn) + 1)), "white")
+    y = gap
+    for row in drawn:
+        x = (wide - sum(i.width for i in row) - gap * (len(row) - 1)) // 2
+        for i in row:
+            page.paste(i, (x, y), i)
+            x += i.width + gap
+        y += row[0].height + gap
+    page.save(folder + "/sheet.png", optimize=True)
+
+
+README = """This board was designed by ARO and checked by software (KiCad's rules, the current in its copper, its heat).
+It was NOT built or measured. Have an engineer look at it before money is spent on it. Not for mains voltage.
+
+board.kicad_pro     open this with KiCad 10
+schematic.pdf       the schematic
+sheet.png           the board from above and below, and its temperatures at full load
+result.json         everything the tools found
+factory/gerbers.zip what a board factory needs: two layers, 1.6 mm, 35 um copper
+factory/parts.csv   the parts to buy
+factory/positions.csv  where a machine places them
+{}
+KiCad's symbols and footprints: CC BY-SA 4.0, with an exception that leaves your own board free of that licence.
+"""
+
+
+def pack(folder: str) -> None:
+    """The two files for the user, as texts: the way back from the machine carries nothing else."""
+    try:
+        sheet(folder)
+    except Exception as e:  # noqa: BLE001 - a board without its picture is still a board
+        print("no sheet: %s" % e)
+    ready = os.path.exists(folder + "/factory/gerbers.zip")
+    names = ["board.kicad_pro", "board.kicad_pcb", "board.kicad_sch", "sym-lib-table", "fp-lib-table", "schematic.pdf", "sheet.png", "result.json", "design.json"]
+    with zipfile.ZipFile(folder + "/files.zip", "w", zipfile.ZIP_DEFLATED, compresslevel=9) as z:
+        z.writestr("READ ME.txt", README.format("" if ready else "\nNOT FINISHED: the tools found faults (see result.json), so there are no factory files.\n"))
+        for f in names + ["factory/gerbers.zip", "factory/parts.csv", "factory/positions.csv"]:
+            if os.path.exists("%s/%s" % (folder, f)):
+                z.write("%s/%s" % (folder, f), f)
+    for f in ("sheet.png", "files.zip"):
+        if os.path.exists("%s/%s" % (folder, f)):
+            # The machine gives back texts of up to 1 MB each.
+            text = base64.b64encode(pathlib.Path("%s/%s" % (folder, f)).read_bytes()).decode()
+            for i in range(0, len(text), 900_000):
+                pathlib.Path("%s/%s.%d.b64" % (folder, f.split(".")[0], i // 900_000)).write_text(text[i:i + 900_000])
+
+
 # ---------------------------------------------------------------------------------------------------------------- the whole job
+def router_version() -> str:
+    try:
+        return pathlib.Path(ROUTER).with_name("freerouting.version").read_text().strip()
+    except OSError:
+        return ""
+
+
 def main(source: str, folder: str, budget: float) -> dict:
     folder = os.path.abspath(folder)
     os.makedirs(folder, exist_ok=True)
     shutil.rmtree(folder + "/factory", ignore_errors=True)  # of an earlier run: factory files only ever belong to a board that passed
     pathlib.Path(folder + "/heat.png").unlink(missing_ok=True)
     d, name = json.load(open(source)), "board"
-    r = {"tools": {"KiCad": pcbnew.Version(), "Freerouting": os.environ.get("ARO_FREEROUTING_VERSION", "")}, "stage": "design", "passed": False, "problems": []}
+    r = {"tools": {"KiCad": pcbnew.Version(), "Freerouting": os.environ.get("ARO_FREEROUTING_VERSION") or router_version()}, "stage": "design", "passed": False, "problems": []}
     left = lambda: budget - (time.time() - START)  # noqa: E731
     try:
         c = check(d)
-        r["design"] = {"parts": len(c["parts"]), "nets": len(d["nets"]), "volts_stated": len(d.get("volts") or {}), "limits_stated": len(d.get("limits") or [])}
+        r["footprints"] = {ref: p["footprint"] for ref, p in c["parts"].items()}
+        r["design"] = {"left_open": c["left"], "parts": len(c["parts"]), "nets": len(d["nets"]), "volts_stated": len(d.get("volts") or {}), "limits_stated": len(d.get("limits") or [])}
         r["stage"] = "schematic"
         project(folder, name, d)
         schematic(d, c, folder, name)
@@ -1699,5 +1795,9 @@ def main(source: str, folder: str, budget: float) -> dict:
 
 
 if __name__ == "__main__":
-    done = main(sys.argv[1], sys.argv[2], float(sys.argv[3]) if len(sys.argv) > 3 else 280)
+    args = [x for x in sys.argv[1:] if x != "--pack"]
+    done = main(args[0], args[1], float(args[2]) if len(args) > 2 else 280)
+    if "--pack" in sys.argv:
+        shutil.copy(args[0], args[1] + "/design.json")
+        pack(os.path.abspath(args[1]))
     print(json.dumps({k: done[k] for k in ("passed", "stage", "problems", "seconds") if k in done}))

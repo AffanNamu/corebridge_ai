@@ -4,16 +4,20 @@ pass, wrong designs are refused in words, a damaged board is noticed, and the cu
   ARO_JAVA=... ARO_FREEROUTING=... python3 -B infra/board/tests/test_board.py       (needs KiCad 10, numpy, scipy, Pillow)
 """
 
+import base64
 import copy
+import io
 import json
 import math
 import os
 import pathlib
+import re
 import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
+import zipfile
 from concurrent.futures import ThreadPoolExecutor
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -239,6 +243,60 @@ class Design(unittest.TestCase):
         self.assertIn("+3V3", faults(too_high))
         self.assertIn("C1", faults(weak_capacitor))
 
+    def test_free_pins_of_a_chip_need_no_word_but_its_inputs_do(self):
+        def few_words(d):
+            d["unused"] = [u for u in d["unused"] if u["pin"].startswith("J")]
+
+        def free(d):
+            few_words(d)
+            d["free_io"] = True
+
+        def no_reset(d):
+            free(d)
+            d["nets"]["EN"].remove("U1.3")
+        self.assertIn("nothing is said about pin", faults(few_words))
+        self.assertEqual(faults(free), "")
+        self.assertIn("U1: nothing is said about pin 3 (EN).", faults(no_reset))
+        d = example("sensor")
+        free(d)
+        self.assertEqual(len(r.check(d)["left"]["U1"]), 27)
+
+    def test_a_part_brings_its_own_footprint(self):
+        d = example("sensor")
+        for p in d["parts"]:
+            if p["ref"][0] == "U":
+                p["was"], p["footprint"] = p["footprint"], ""
+        r.check(d)
+        self.assertEqual([p["footprint"] for p in d["parts"] if "was" in p], [p["was"] for p in d["parts"] if "was" in p])
+        self.assertIn("names no footprint", faults(lambda d: d["parts"][5].update(footprint="")))
+
+    def test_every_ordinary_part_fits(self):
+        """The table the model chooses from (board_parts.ts): symbol and footprint exist, and every pin has its pad."""
+        text = pathlib.Path(RUNNER).with_name("board_parts.ts").read_text()
+        rows = re.findall(r"^  (\w+): \['([^']+)', '([^']+)', '([^']+)'\],$", text, re.M)
+        self.assertEqual(len(rows), 45)
+        jobs = [(k, s, f) for k, s, f, _ in rows]
+        jobs += [("HEADER_%d" % n, "Connector_Generic:Conn_01x%02d" % n, "Connector_PinHeader_2.54mm:PinHeader_1x%02d_P2.54mm_Vertical" % n) for n in range(1, 21)]
+        jobs += [("HEADER_2x%d" % n, "Connector_Generic:Conn_02x%02d_Odd_Even" % n, "Connector_PinHeader_2.54mm:PinHeader_2x%02d_P2.54mm_Vertical" % n) for n in range(2, 21)]
+        jobs += [("SCREW_%d" % n, "Connector:Screw_Terminal_01x%02d" % n, "TerminalBlock_Phoenix:TerminalBlock_Phoenix_MKDS-1,5-%d-5.08_1x%02d_P5.08mm_Horizontal" % (n, n)) for n in range(2, 7)]
+        jobs += [("JST_PH_%d" % n, "Connector_Generic:Conn_01x%02d" % n, "Connector_JST:JST_PH_S%dB-PH-K_1x%02d_P2.00mm_Horizontal" % (n, n)) for n in range(2, 9)]
+        for name, sym, foot in jobs:
+            with self.subTest(name):
+                pins = {x[0]: x[1] for rows in r.units(r.symbol(sym)).values() for x in rows}
+                self.assertFalse(set(pins) - {p.GetNumber() for p in r.footprint(foot).Pads()})
+        say = {k: (s, w) for k, s, _, w in rows}
+
+        def named(key):
+            return {x[0]: x[1] for rows in r.units(r.symbol(say[key][0])).values() for x in rows}
+        # What the table says about the pins is what KiCad has.
+        for key in say:
+            if "cathode, 2 the anode" in say[key][1]:
+                self.assertEqual(named(key), {"1": "K", "2": "A"}, key)
+        usb = named("USB_C")
+        self.assertEqual({usb[x] for x in ("A4", "A9", "B4", "B9")}, {"VBUS"})
+        self.assertEqual({usb[x] for x in ("A1", "A12", "B1", "B12")}, {"GND"})
+        self.assertEqual([usb[x] for x in ("A5", "B5", "A6", "B6", "A7", "B7", "SH")], ["CC1", "CC2", "D+", "D+", "D-", "D-", "SHIELD"])
+
 
 class Boards(unittest.TestCase):
     """The whole way, two boards at once."""
@@ -293,6 +351,20 @@ class Boards(unittest.TestCase):
         self.assertFalse(x["passed"])
         self.assertIn("degrees", " ".join(x["problems"]), x)
         self.assertNotIn("factory", x)
+
+    def test_the_files_go_through_as_text(self):
+        for name, ready in (("supply", True), ("warm", False)):
+            folder = "%s/packed_%s" % (self.root, name)
+            shutil.copytree("%s/%s" % (self.root, name), folder)
+            shutil.copy("%s/%s.json" % (self.root, name), folder + "/design.json")
+            r.pack(folder)
+            whole = b"".join([base64.b64decode("".join(p.read_text() for p in sorted(pathlib.Path(folder).glob("files.*.b64"))))])
+            z = zipfile.ZipFile(io.BytesIO(whole))
+            self.assertEqual("factory/gerbers.zip" in z.namelist(), ready)
+            self.assertEqual("NOT FINISHED" in z.read("READ ME.txt").decode(), not ready)
+            self.assertIn("board.kicad_pro", z.namelist())
+            self.assertTrue(all(p.stat().st_size <= 900_000 for p in pathlib.Path(folder).glob("*.b64")))
+            self.assertTrue(pathlib.Path(folder + "/sheet.0.b64").exists())
 
     def test_a_damaged_board_is_noticed(self):
         folder = self.root + "/hurt"

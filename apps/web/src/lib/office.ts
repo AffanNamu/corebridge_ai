@@ -14,8 +14,8 @@ export const hasThumbnail = (a: Pick<Asset, 'kind' | 'meta'>): boolean =>
 /** "Tested in software: 24 of 24 checks passed · rules proven · 110.4 MHz", for a circuit or chip ARO designed; null for others. */
 export function electronicsSummary(a: Pick<Asset, 'meta'>): string | null {
   const c = a.meta?.checks as Record<string, unknown> | undefined;
-  if (!c || (c.kind !== 'logic' && c.kind !== 'circuit')) return null;
-  return [`${c.passed === true ? 'Tested in software' : 'Not finished'}: ${c.met}`, c.proven === true && 'rules proven', c.mhz && `${c.mhz} MHz`].filter(Boolean).join(' · ');
+  if (!c || (c.kind !== 'logic' && c.kind !== 'circuit' && c.kind !== 'board')) return null;
+  return [`${c.passed === true ? (c.kind === 'board' ? 'Checked in software' : 'Tested in software') : 'Not finished'}: ${c.met}`, c.proven === true && 'rules proven', c.mhz && `${c.mhz} MHz`].filter(Boolean).join(' · ');
 }
 
 /** "2 sheets · 14 formulas checked · 1 chart" or "9 slides · every slide fits", from the saved details; null for other files. */

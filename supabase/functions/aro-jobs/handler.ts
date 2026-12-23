@@ -72,7 +72,7 @@ import { imageFromEnv } from './image_engine.ts';
 import { requestCountry, territoryProblem } from '../_shared/territory.ts';
 import { ACCEPTABLE, legalDoc, serviceTermsNeeded, termsNeeded } from '../_shared/terms.ts';
 import { pauseService, serviceProblem } from '../_shared/gpu_status.ts';
-import { sandboxConfigured } from '../_shared/sandbox.ts';
+import { boardsFrom, sandboxConfigured } from '../_shared/sandbox.ts';
 import { storageFromEnv } from '../_shared/storage.ts';
 import { releaseKit, validateReleaseKit } from '../_shared/kits.ts';
 import { clipsEnabled, clipsPlan } from '../_shared/clips.ts';
@@ -246,6 +246,7 @@ export async function handleRequest(req: Request, deps: JobsDeps): Promise<Respo
         web: { env, fetchImpl: deps.fetchImpl },
         fetchImpl: deps.fetchImpl,
         sandbox: env('SANDBOX_URL')?.trim() && sandboxConfigured(env) ? { env, fetchImpl: deps.fetchImpl } : undefined,
+        boards: boardsFrom(env, deps.fetchImpl),
         storage: deps.storage !== undefined ? deps.storage ?? undefined : storageFromEnv(env, deps.fetchImpl) ?? undefined,
         model3d: model3dDeps,
         image: imageDeps,

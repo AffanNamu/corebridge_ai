@@ -1,16 +1,23 @@
 name: Board tool
 
 # ARO's board tool with the real KiCad and the real router (docs/BOARDS.md): builds its image and makes, checks and damages
-# whole boards in it, without a network. Nothing is published: that comes with the board machine itself.
+# whole boards in it, without a network. Published only when somebody starts this workflow by hand with "publish".
 
 on:
   push:
     branches: [aro-ai-v1, master]
     paths:
       - infra/board/**
+      - infra/sandbox/handler.py
+      - supabase/functions/_shared/electronics/board_parts.ts
       - supabase/functions/_shared/electronics/pcb_runner.py
       - .github/workflows/board-image.yml
   workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish ghcr.io/<owner>/aro-board after the tests
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -24,22 +31,30 @@ jobs:
     name: Build · make and check boards offline
     runs-on: ubuntu-latest
     timeout-minutes: 40
+    permissions:
+      contents: read
+      packages: write  # only used by the step "Publish"
     steps:
       - uses: actions/checkout@v4
 
       - name: Build
-        run: docker build -t aro-board infra/board/image && docker image ls aro-board
+        run: docker build -t aro-board -f infra/board/image/Dockerfile infra && docker image ls aro-board
 
       - name: Boards, wrong designs, a damaged board and the current calculation, offline
         run: |
-          docker run --rm --network none -v "$PWD/infra/board:/t:ro" -v "$PWD/supabase/functions/_shared/electronics/pcb_runner.py:/r/pcb_runner.py:ro" \
+          docker run --rm --network none --user sandbox -v "$PWD/infra/board:/t:ro" -v "$PWD/supabase/functions/_shared/electronics:/r:ro" \
             -e ARO_BOARD_RUNNER=/r/pcb_runner.py aro-board python3 -W ignore -B /t/tests/test_board.py
+
+      - name: A board made through the job handler, as RunPod calls it, offline
+        run: |
+          docker run --rm --network none -v "$PWD/infra/board:/t:ro" -v "$PWD/supabase/functions/_shared/electronics:/r:ro" \
+            aro-board python3 -B /t/tests/machine.py /r/pcb_runner.py /t/examples/supply.json
 
       - name: The two example boards, to look at
         run: |
           mkdir -p boards && chmod 777 boards
           for b in sensor supply; do
-            docker run --rm --network none -v "$PWD/infra/board:/t:ro" -v "$PWD/supabase/functions/_shared/electronics/pcb_runner.py:/r/pcb_runner.py:ro" -v "$PWD/boards:/out" \
+            docker run --rm --network none --user sandbox -v "$PWD/infra/board:/t:ro" -v "$PWD/supabase/functions/_shared/electronics:/r:ro" -v "$PWD/boards:/out" \
               aro-board python3 -B /r/pcb_runner.py /t/examples/$b.json /out/$b 280
           done
 
@@ -49,3 +64,15 @@ jobs:
           name: boards
           path: boards/
           if-no-files-found: ignore
+
+      - name: Publish
+        if: github.event_name == 'workflow_dispatch' && inputs.publish
+        run: |
+          image="ghcr.io/$(echo "${{ github.repository_owner }}" | tr '[:upper:]' '[:lower:]')/aro-board:sha-${GITHUB_SHA::12}"
+          docker build -t "$image" -f infra/board/image/Dockerfile \
+            --label "org.opencontainers.image.source=https://github.com/${{ github.repository }}" --label "org.opencontainers.image.revision=${GITHUB_SHA}" \
+            --label "org.opencontainers.image.description=ARO circuit board worker (KiCad, Freerouting)" --label "org.opencontainers.image.licenses=GPL-3.0-or-later AND CC-BY-SA-4.0 AND MIT AND BSD-3-Clause" infra
+          echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+          docker push "$image"
+          docker logout ghcr.io
+          echo "- **pin this in RunPod:** \`$(docker inspect --format '{{index .RepoDigests 0}}' "$image")\`" >> "$GITHUB_STEP_SUMMARY"

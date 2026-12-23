@@ -1,0 +1,362 @@
+{
+ "source": "Parts: KiCad symbol library 10.0.9, CC BY-SA 4.0 with exception (THIRD_PARTY_NOTICES.md)",
+ "parts": [
+  {
+   "name": "LM2596S-5",
+   "lib": "Regulator_Switching",
+   "about": "5V 3A Step-Down Voltage Regulator, TO-263",
+   "words": "Step-Down Voltage Regulator 5V 3A",
+   "sheet": "http://www.ti.com/lit/ds/symlink/lm2596.pdf",
+   "package": "TO-263-5_TabPin3",
+   "pins": [
+    [
+     "1",
+     "VIN",
+     "power in"
+    ],
+    [
+     "2",
+     "OUT",
+     "out"
+    ],
+    [
+     "3",
+     "GND",
+     "power in"
+    ],
+    [
+     "4",
+     "FB",
+     "in"
+    ],
+    [
+     "5",
+     "~{ON}/OFF",
+     "in"
+    ]
+   ],
+   "key": "LM2596S5",
+   "stem": "LM2596S5"
+  },
+  {
+   "name": "ESP32-S3-WROOM-1",
+   "lib": "RF_Module",
+   "about": "RF Module, ESP32-S3 SoC, Wi-Fi 802.11b/g/n, Bluetooth, BLE, 32-bit, 3.3V, onboard antenna, SMD",
+   "words": "RF Radio BT ESP ESP32-S3 Espressif onboard PCB antenna",
+   "sheet": "https://www.espressif.com/sites/default/files/documentation/esp32-s3-wroom-1_wroom-1u_datasheet_en.pdf",
+   "package": "ESP32-S3-WROOM-1",
+   "pins": [
+    [
+     "1",
+     "GND",
+     "power in"
+    ],
+    [
+     "2",
+     "3V3",
+     "power in"
+    ],
+    [
+     "3",
+     "EN",
+     "in"
+    ],
+    [
+     "4",
+     "IO4",
+     "in/out"
+    ],
+    [
+     "5",
+     "IO5",
+     "in/out"
+    ],
+    [
+     "6",
+     "IO6",
+     "in/out"
+    ],
+    [
+     "7",
+     "IO7",
+     "in/out"
+    ],
+    [
+     "8",
+     "IO15",
+     "in/out"
+    ],
+    [
+     "9",
+     "IO16",
+     "in/out"
+    ],
+    [
+     "10",
+     "IO17",
+     "in/out"
+    ],
+    [
+     "11",
+     "IO18",
+     "in/out"
+    ],
+    [
+     "12",
+     "IO8",
+     "in/out"
+    ],
+    [
+     "13",
+     "USB_D-",
+     "in/out",
+     [
+      "IO19"
+     ]
+    ],
+    [
+     "14",
+     "USB_D+",
+     "in/out",
+     [
+      "IO20"
+     ]
+    ],
+    [
+     "15",
+     "IO3",
+     "in/out"
+    ],
+    [
+     "16",
+     "IO46",
+     "in/out"
+    ],
+    [
+     "17",
+     "IO9",
+     "in/out"
+    ],
+    [
+     "18",
+     "IO10",
+     "in/out"
+    ],
+    [
+     "19",
+     "IO11",
+     "in/out"
+    ],
+    [
+     "20",
+     "IO12",
+     "in/out"
+    ],
+    [
+     "21",
+     "IO13",
+     "in/out"
+    ],
+    [
+     "22",
+     "IO14",
+     "in/out"
+    ],
+    [
+     "23",
+     "IO21",
+     "in/out"
+    ],
+    [
+     "24",
+     "IO47",
+     "in/out"
+    ],
+    [
+     "25",
+     "IO48",
+     "in/out"
+    ],
+    [
+     "26",
+     "IO45",
+     "in/out"
+    ],
+    [
+     "27",
+     "IO0",
+     "in/out"
+    ],
+    [
+     "28",
+     "IO35",
+     "in/out"
+    ],
+    [
+     "29",
+     "IO36",
+     "in/out"
+    ],
+    [
+     "30",
+     "IO37",
+     "in/out"
+    ],
+    [
+     "31",
+     "IO38",
+     "in/out"
+    ],
+    [
+     "32",
+     "IO39",
+     "in/out"
+    ],
+    [
+     "33",
+     "IO40",
+     "in/out"
+    ],
+    [
+     "34",
+     "IO41",
+     "in/out"
+    ],
+    [
+     "35",
+     "IO42",
+     "in/out"
+    ],
+    [
+     "36",
+     "RXD0",
+     "in/out"
+    ],
+    [
+     "37",
+     "TXD0",
+     "in/out"
+    ],
+    [
+     "38",
+     "IO2",
+     "in/out"
+    ],
+    [
+     "39",
+     "IO1",
+     "in/out"
+    ],
+    [
+     "40",
+     "GND",
+     "passive"
+    ],
+    [
+     "41",
+     "GND",
+     "passive"
+    ]
+   ],
+   "key": "ESP32S3WROOM1",
+   "stem": "ESP32S3WROOM1"
+  },
+  {
+   "name": "AMS1117-3.3",
+   "lib": "Regulator_Linear",
+   "about": "1A Low Dropout regulator, positive, 3.3V fixed output, SOT-223",
+   "words": "linear regulator ldo fixed positive",
+   "sheet": "http://www.advanced-monolithic.com/pdf/ds1117.pdf",
+   "package": "SOT-223-3_TabPin2",
+   "pins": [
+    [
+     "1",
+     "GND",
+     "power in"
+    ],
+    [
+     "2",
+     "VO",
+     "power out"
+    ],
+    [
+     "3",
+     "VI",
+     "power in"
+    ]
+   ],
+   "key": "AMS111733",
+   "stem": "AMS111733"
+  },
+  {
+   "name": "BME280",
+   "lib": "Sensor",
+   "about": "3-in-1 sensor, humidity, pressure, temperature, I2C and SPI interface, 1.71-3.6V, LGA-8",
+   "words": "Bosch pressure humidity temperature environment environmental measurement digital",
+   "sheet": "https://www.bosch-sensortec.com/media/boschsensortec/downloads/datasheets/bst-bme280-ds002.pdf",
+   "package": "Bosch_LGA-8_2.5x2.5mm_P0.65mm_ClockwisePinNumbering",
+   "pins": [
+    [
+     "1",
+     "GND",
+     "power in"
+    ],
+    [
+     "2",
+     "CSB",
+     "in"
+    ],
+    [
+     "3",
+     "SDI",
+     "in/out"
+    ],
+    [
+     "4",
+     "SCK",
+     "in"
+    ],
+    [
+     "5",
+     "SDO",
+     "in/out"
+    ],
+    [
+     "6",
+     "VDDIO",
+     "power in"
+    ],
+    [
+     "7",
+     "GND",
+     "power in"
+    ],
+    [
+     "8",
+     "VDD",
+     "power in"
+    ]
+   ],
+   "key": "BME280",
+   "stem": "BME280"
+  }
+ ],
+ "supply": [
+  {
+   "board/files.0.b64": "UEsDBGZpbGVz",
+   "board/result.json": "{\n \"tools\": {\n  \"KiCad\": \"10.0.9\",\n  \"Freerouting\": \"2.6.0\"\n },\n \"stage\": \"design\",\n \"passed\": false,\n \"problems\": [\n  \"U1: nothing is said about pin 5 (~{ON}/OFF). Connect each one, or list it under unused if the data sheet allows it to stay open.\"\n ],\n \"seconds\": 0.4\n}"
+  },
+  {
+   "board/files.0.b64": "UEsDBGZpbGVz",
+   "board/result.json": "{\n \"tools\": {\n  \"KiCad\": \"10.0.9\",\n  \"Freerouting\": \"2.6.0\"\n },\n \"stage\": \"done\",\n \"passed\": true,\n \"problems\": [],\n \"footprints\": {\n  \"J1\": \"TerminalBlock_Phoenix:TerminalBlock_Phoenix_MKDS-1,5-2-5.08_1x02_P5.08mm_Horizontal\",\n  \"J2\": \"TerminalBlock_Phoenix:TerminalBlock_Phoenix_MKDS-1,5-2-5.08_1x02_P5.08mm_Horizontal\",\n  \"U1\": \"Package_TO_SOT_SMD:TO-263-5_TabPin3\",\n  \"C1\": \"Capacitor_SMD:CP_Elec_10x10.5\",\n  \"C2\": \"Capacitor_SMD:C_0805_2012Metric\",\n  \"D1\": \"Diode_SMD:D_SMC\",\n  \"L1\": \"Inductor_SMD:L_12x12mm_H8mm\",\n  \"C3\": \"Capacitor_SMD:CP_Elec_8x10.5\",\n  \"C4\": \"Capacitor_SMD:C_0805_2012Metric\",\n  \"R1\": \"Resistor_SMD:R_0805_2012Metric\",\n  \"D2\": \"LED_SMD:LED_0805_2012Metric\"\n },\n \"design\": {\n  \"left_open\": {},\n  \"parts\": 11,\n  \"nets\": 5,\n  \"volts_stated\": 3,\n  \"limits_stated\": 1\n },\n \"erc\": {\n  \"errors\": [],\n  \"warnings\": []\n },\n \"netlist\": {\n  \"designed\": 25,\n  \"same\": 25,\n  \"different\": []\n },\n \"tries\": [\n  {\n   \"size\": [\n    65.0,\n    48.0\n   ],\n   \"placed\": true,\n   \"wire_mm\": 808.2,\n   \"router_seconds\": 8.4,\n   \"ground_ties\": 105,\n   \"errors\": 0,\n   \"open\": 0,\n   \"hottest\": 96.5\n  }\n ],\n \"drc\": {\n  \"errors\": [],\n  \"open\": [],\n  \"warnings\": {\n   \"silk_edge_clearance\": 4\n  },\n  \"parity\": 0\n },\n \"parity\": [],\n \"board\": {\n  \"size\": [\n   65.0,\n   48.0\n  ],\n  \"layers\": 2,\n  \"vias\": 105,\n  \"track_mm\": 86,\n  \"names_left_out\": 0,\n  \"narrowest\": 0.2\n },\n \"current\": [\n  {\n   \"net\": \"VIN\",\n   \"from\": \"J1.1\",\n   \"amps\": 0.9,\n   \"drop_mv\": 17.4,\n   \"loss_mw\": 15.7,\n   \"worst\": {\n    \"what\": \"track\",\n    \"width\": 0.5,\n    \"amps\": 0.9,\n    \"percent\": 45.9,\n    \"at\": [\n     114.2,\n     87.2\n    ],\n    \"layer\": \"F.Cu\"\n   },\n   \"left_over\": 2.5e-11\n  },\n  {\n   \"net\": \"SW\",\n   \"from\": \"U1.2\",\n   \"amps\": 3.0,\n   \"drop_mv\": 2.9,\n   \"loss_mw\": 8.8,\n   \"worst\": {\n    \"percent\": 0.0\n   },\n   \"left_over\": 8.1e-12\n  },\n  {\n   \"net\": \"+5V\",\n   \"from\": \"L1.2\",\n   \"amps\": 3.0,\n   \"drop_mv\": 12.5,\n   \"loss_mw\": 37.6,\n   \"worst\": {\n    \"what\": \"track\",\n    \"width\": 1.4,\n    \"amps\": 3.0,\n    \"percent\": 72.5,\n    \"at\": [\n     157.1,\n     88.2\n    ],\n    \"layer\": \"F.Cu\"\n   },\n   \"left_over\": 6.8e-12\n  },\n  {\n   \"net\": \"GND\",\n   \"from\": \"J2.2\",\n   \"amps\": 3.0,\n   \"drop_mv\": 1.9,\n   \"loss_mw\": 5.3,\n   \"worst\": {\n    \"what\": \"via\",\n    \"width\": 0.3,\n    \"amps\": 0.29,\n    \"percent\": 11.8,\n    \"at\": [\n     128.1,\n     94.3\n    ],\n    \"layer\": \"F.Cu to B.Cu\"\n   },\n   \"left_over\": 1.3e-10\n  }\n ],\n \"layout\": {\n  \"near\": [\n   {\n    \"ref\": \"C1\",\n    \"pin\": \"U1.1\",\n    \"mm\": 2.4\n   },\n   {\n    \"ref\": \"C2\",\n    \"pin\": \"U1.1\",\n    \"mm\": 2.4\n   },\n   {\n    \"ref\": \"C3\",\n    \"pin\": \"L1.2\",\n    \"mm\": 4.2\n   },\n   {\n    \"ref\": \"C4\",\n    \"pin\": \"J2.1\",\n    \"mm\": 2.5\n   }\n  ],\n  \"fast\": [\n   {\n    \"net\": \"SW\",\n    \"mm\": 13.2,\n    \"vias\": 0,\n    \"over_ground\": 100\n   }\n  ],\n  \"loops\": [\n   {\n    \"name\": \"input loop of the switcher\",\n    \"mm2\": 51.9\n   }\n  ],\n  \"notes\": []\n },\n \"heat\": {\n  \"watts\": 2.7,\n  \"ambient\": 25.0,\n  \"air\": 10.0,\n  \"hottest\": 96.5,\n  \"at\": [\n   130.7,\n   139.9\n  ],\n  \"side\": \"front\",\n  \"mean\": 68.3,\n  \"parts\": [\n   {\n    \"ref\": \"U1\",\n    \"watts\": 1.2,\n    \"pads\": 89.0,\n    \"chip\": 91.4,\n    \"max\": 125.0\n   },\n   {\n    \"ref\": \"D1\",\n    \"watts\": 1.1,\n    \"pads\": 96.5\n   },\n   {\n    \"ref\": \"L1\",\n    \"watts\": 0.4,\n    \"pads\": 87.0\n   }\n  ],\n  \"balance\": 5.2e-12\n },\n \"pictures\": [\n  \"schematic.pdf\",\n  \"top.png\",\n  \"bottom.png\",\n  \"copper.svg\",\n  \"heat.png\"\n ],\n \"factory\": [\n  \"factory/gerber/board-B_Cu.gbl\",\n  \"factory/gerber/board-B_Mask.gbs\",\n  \"factory/gerber/board-B_Paste.gbp\",\n  \"factory/gerber/board-B_Silkscreen.gbo\",\n  \"factory/gerber/board-Edge_Cuts.gm1\",\n  \"factory/gerber/board-F_Cu.gtl\",\n  \"factory/gerber/board-F_Mask.gts\",\n  \"factory/gerber/board-F_Paste.gtp\",\n  \"factory/gerber/board-F_Silkscreen.gto\",\n  \"factory/gerber/board-NPTH.drl\",\n  \"factory/gerber/board-PTH.drl\",\n  \"factory/gerber/board-job.gbrjob\",\n  \"factory/gerbers.zip\",\n  \"factory/parts.csv\",\n  \"factory/positions.csv\"\n ],\n \"seconds\": 83.9\n}",
+   "board/sheet.0.b64": "iVBORw0KGgpzaGVldA=="
+  }
+ ],
+ "sensor": [
+  {
+   "board/files.0.b64": "UEsDBGZpbGVz",
+   "board/result.json": "{\n \"tools\": {\n  \"KiCad\": \"10.0.9\",\n  \"Freerouting\": \"2.6.0\"\n },\n \"stage\": \"done\",\n \"passed\": true,\n \"problems\": [],\n \"footprints\": {\n  \"J1\": \"Connector_USB:USB_C_Receptacle_HRO_TYPE-C-31-M-12\",\n  \"U1\": \"RF_Module:ESP32-S3-WROOM-1\",\n  \"U2\": \"Package_TO_SOT_SMD:SOT-223-3_TabPin2\",\n  \"U3\": \"Package_LGA:Bosch_LGA-8_2.5x2.5mm_P0.65mm_ClockwisePinNumbering\",\n  \"F1\": \"Fuse:Fuse_1206_3216Metric\",\n  \"C1\": \"Capacitor_SMD:C_0805_2012Metric\",\n  \"C2\": \"Capacitor_SMD:C_0805_2012Metric\",\n  \"C3\": \"Capacitor_SMD:C_0805_2012Metric\",\n  \"C4\": \"Capacitor_SMD:C_0402_1005Metric\",\n  \"C5\": \"Capacitor_SMD:C_0402_1005Metric\",\n  \"C6\": \"Capacitor_SMD:C_0402_1005Metric\",\n  \"R1\": \"Resistor_SMD:R_0402_1005Metric\",\n  \"R2\": \"Resistor_SMD:R_0402_1005Metric\",\n  \"R3\": \"Resistor_SMD:R_0402_1005Metric\",\n  \"R4\": \"Resistor_SMD:R_0402_1005Metric\",\n  \"R5\": \"Resistor_SMD:R_0402_1005Metric\",\n  \"R6\": \"Resistor_SMD:R_0402_1005Metric\",\n  \"D1\": \"LED_SMD:LED_0603_1608Metric\",\n  \"SW1\": \"Button_Switch_SMD:SW_SPST_TL3342\",\n  \"SW2\": \"Button_Switch_SMD:SW_SPST_TL3342\",\n  \"J2\": \"Connector_PinHeader_2.54mm:PinHeader_1x06_P2.54mm_Vertical\"\n },\n \"design\": {\n  \"left_open\": {\n   \"U1\": [\n    \"8\",\n    \"9\",\n    \"10\",\n    \"11\",\n    \"15\",\n    \"16\",\n    \"18\",\n    \"19\",\n    \"20\",\n    \"21\",\n    \"22\",\n    \"23\",\n    \"24\",\n    \"25\",\n    \"26\",\n    \"28\",\n    \"29\",\n    \"30\",\n    \"31\",\n    \"32\",\n    \"33\",\n    \"34\",\n    \"35\",\n    \"36\",\n    \"37\",\n    \"38\",\n    \"39\"\n   ]\n  },\n  \"parts\": 21,\n  \"nets\": 17,\n  \"volts_stated\": 4,\n  \"limits_stated\": 3\n },\n \"erc\": {\n  \"errors\": [],\n  \"warnings\": [\n   \"Pins of type Bidirectional and Power output are connected: Symbol U3 Pin 5 [SDO, Bidirectional, Line] / Symbol #FLG02 Pin 1 [Power output, Line]\"\n  ]\n },\n \"netlist\": {\n  \"designed\": 78,\n  \"same\": 78,\n  \"different\": []\n },\n \"tries\": [\n  {\n   \"size\": [\n    63.0,\n    31.0\n   ],\n   \"placed\": true,\n   \"wire_mm\": 574.5,\n   \"router_seconds\": 81.5,\n   \"ground_ties\": 20,\n   \"errors\": 0,\n   \"open\": 1\n  },\n  {\n   \"size\": [\n    63.0,\n    32.0\n   ],\n   \"placed\": true,\n   \"wire_mm\": 486.6,\n   \"router_seconds\": 25.8,\n   \"ground_ties\": 29,\n   \"errors\": 0,\n   \"open\": 0,\n   \"hottest\": 92.7\n  }\n ],\n \"drc\": {\n  \"errors\": [],\n  \"open\": [],\n  \"warnings\": {\n   \"silk_edge_clearance\": 4\n  },\n  \"parity\": 0\n },\n \"parity\": [],\n \"board\": {\n  \"size\": [\n   63.0,\n   32.0\n  ],\n  \"layers\": 2,\n  \"vias\": 45,\n  \"track_mm\": 507,\n  \"names_left_out\": 3,\n  \"narrowest\": 0.15\n },\n \"current\": [\n  {\n   \"net\": \"+5V\",\n   \"from\": \"F1.2\",\n   \"amps\": 0.6,\n   \"drop_mv\": 2.1,\n   \"loss_mw\": 1.3,\n   \"worst\": {\n    \"what\": \"track\",\n    \"width\": 0.5,\n    \"amps\": 0.59,\n    \"percent\": 30.1,\n    \"at\": [\n     149.2,\n     75.8\n    ],\n    \"layer\": \"F.Cu\"\n   },\n   \"left_over\": 1.1e-12\n  },\n  {\n   \"net\": \"+3V3\",\n   \"from\": \"U2.2\",\n   \"amps\": 0.6,\n   \"drop_mv\": 33.9,\n   \"loss_mw\": 18.4,\n   \"worst\": {\n    \"what\": \"track\",\n    \"width\": 0.5,\n    \"amps\": 0.6,\n    \"percent\": 30.6,\n    \"at\": [\n     161.7,\n     82.7\n    ],\n    \"layer\": \"F.Cu\"\n   },\n   \"left_over\": 2e-10\n  },\n  {\n   \"net\": \"VBUS\",\n   \"from\": \"J1.A4\",\n   \"amps\": 0.6,\n   \"drop_mv\": 3.1,\n   \"loss_mw\": 1.9,\n   \"worst\": {\n    \"what\": \"track\",\n    \"width\": 0.5,\n    \"amps\": 0.6,\n    \"percent\": 30.6,\n    \"at\": [\n     144.8,\n     83.2\n    ],\n    \"layer\": \"F.Cu\"\n   },\n   \"left_over\": 1.5e-12\n  },\n  {\n   \"net\": \"GND\",\n   \"from\": \"J1.A1\",\n   \"amps\": 0.6,\n   \"drop_mv\": 2.6,\n   \"loss_mw\": 1.4,\n   \"worst\": {\n    \"what\": \"via\",\n    \"width\": 0.3,\n    \"amps\": 0.29,\n    \"percent\": 11.8,\n    \"at\": [\n     143.8,\n     83.1\n    ],\n    \"layer\": \"F.Cu to B.Cu\"\n   },\n   \"left_over\": 2.7e-10\n  }\n ],\n \"layout\": {\n  \"near\": [\n   {\n    \"ref\": \"C1\",\n    \"pin\": \"U2.3\",\n    \"mm\": 1.3\n   },\n   {\n    \"ref\": \"C2\",\n    \"pin\": \"U2.2\",\n    \"mm\": 1.0\n   },\n   {\n    \"ref\": \"C3\",\n    \"pin\": \"U1.2\",\n    \"mm\": 2.4\n   },\n   {\n    \"ref\": \"C4\",\n    \"pin\": \"U1.2\",\n    \"mm\": 0.9\n   },\n   {\n    \"ref\": \"C5\",\n    \"pin\": \"U3.8\",\n    \"mm\": 0.9\n   },\n   {\n    \"ref\": \"C6\",\n    \"pin\": \"U1.3\",\n    \"mm\": 1.8\n   }\n  ],\n  \"fast\": [\n   {\n    \"net\": \"USB_DP\",\n    \"mm\": 29.9,\n    \"vias\": 0,\n    \"over_ground\": 100\n   },\n   {\n    \"net\": \"USB_DM\",\n    \"mm\": 38.6,\n    \"vias\": 4,\n    \"over_ground\": 66\n   }\n  ],\n  \"loops\": [],\n  \"notes\": [\n   \"USB_DM runs only 66% of its 38.6 mm over ground. Its current returns by a detour there, which radiates.\"\n  ]\n },\n \"heat\": {\n  \"watts\": 1.02,\n  \"ambient\": 25.0,\n  \"air\": 10.0,\n  \"hottest\": 92.7,\n  \"at\": [\n   150.2,\n   139.9\n  ],\n  \"side\": \"front\",\n  \"mean\": 50.3,\n  \"parts\": [\n   {\n    \"ref\": \"U2\",\n    \"watts\": 1.02,\n    \"pads\": 92.7,\n    \"chip\": 108.0,\n    \"max\": 125.0\n   }\n  ],\n  \"balance\": 3.4e-12\n },\n \"pictures\": [\n  \"schematic.pdf\",\n  \"top.png\",\n  \"bottom.png\",\n  \"copper.svg\",\n  \"heat.png\"\n ],\n \"factory\": [\n  \"factory/gerber/board-B_Cu.gbl\",\n  \"factory/gerber/board-B_Mask.gbs\",\n  \"factory/gerber/board-B_Paste.gbp\",\n  \"factory/gerber/board-B_Silkscreen.gbo\",\n  \"factory/gerber/board-Edge_Cuts.gm1\",\n  \"factory/gerber/board-F_Cu.gtl\",\n  \"factory/gerber/board-F_Mask.gts\",\n  \"factory/gerber/board-F_Paste.gtp\",\n  \"factory/gerber/board-F_Silkscreen.gto\",\n  \"factory/gerber/board-NPTH.drl\",\n  \"factory/gerber/board-PTH.drl\",\n  \"factory/gerber/board-job.gbrjob\",\n  \"factory/gerbers.zip\",\n  \"factory/parts.csv\",\n  \"factory/positions.csv\"\n ],\n \"seconds\": 192.1\n}",
+   "board/sheet.0.b64": "iVBORw0KGgpzaGVldA=="
+  }
+ ]
+}

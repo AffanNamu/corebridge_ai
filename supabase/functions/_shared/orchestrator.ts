@@ -32,7 +32,7 @@ export interface OrchestratorReply {
   reply: string;
 }
 
-import { type DesignKind, designRequest, SPECIFICATION } from './electronics/ask.ts';
+import { boardRequest, type DesignKind, designRequest, SPECIFICATION } from './electronics/ask.ts';
 import { filmRequest } from './explain/ask.ts';
 import { lessonFor } from './explain/library.ts';
 import { subjectOf } from './explain/look.ts';
@@ -75,6 +75,8 @@ const RESEARCH = new RegExp(
 );
 const IDEA = /\b(should i (build|make|start|launch|create)|is (this|it|my idea) a good (idea|business)|validate my (\w+ )?idea|is there a market for|worth building|good business idea|check my idea)\b/i;
 const SONG = /\b(make|create|compose|produce|generate|record)\b[^.?!\n]{0,40}\b(song|track|beat|nasheed|anthem|jingle)\b/i;
+/** Engines whose report carries its own film. */
+const DESIGNS = ['electronics.design', 'electronics.board'];
 const VIDEO = /\b(make|create|produce|generate|shoot|edit|render|animate)\b[^.?!]{0,40}\b(video|film|movie|animation|commercial|music video|short|explainer|promo|reel)\b/i;
 /** A 3D animated video ("a 3D animation of a rocket launch", "Blender animation of …", "3D flythrough of a house"). */
 const ANIMATION_3D = new RegExp(
@@ -531,6 +533,26 @@ export function proposeElectronics(text: string, documents: AttachedDocument[] =
     };
 }
 
+/** "Design a circuit board for…": aro-jobs/board_engine.ts (docs/BOARDS.md). */
+export function proposeBoard(text: string, documents: AttachedDocument[] = [], seen?: unknown): PlanProposal | null {
+  const t = text.trim();
+  if (!seen && !boardRequest(t)) return null;
+  const { material, cut } = jobMaterial(documents);
+  return {
+    title: `Circuit board: ${topic(t)}`,
+    summary: 'ARO takes real parts from its library, connects them, and draws the schematic. KiCad and a router then make the board. ARO checks it with KiCad\'s own rules, works out the current in every track and the heat, and corrects what is wrong until the factory files can be written.',
+    notes: [
+      ...(material.length ? [`Built from ${material.map((d) => `"${d.name}"`).join(', ')}.`] : []),
+      ...(cut.length ? [`Only the first part of ${cut.map((n) => `"${n}"`).join(', ')} is used: the files are long.`] : []),
+      'Two layers, up to 60 V. Not for mains voltage.',
+      'Everything is checked in software. No board is built, measured or ordered; have an engineer look at it before you order it.',
+    ],
+    jobs: [{ engine: 'electronics.board', title: 'Design, route and check the board', input: { brief: t, ...(seen ? { seen } : {}), ...(material.length ? { material } : {}) } }],
+    intro: "On it: I'm designing the board now. KiCad's own checks decide whether it is right, and I correct what they find. It usually takes several minutes; you can keep chatting or leave the app. The board and its files will be in your Library.",
+    autoStart: true,
+  };
+}
+
 // ------------------------------------------------------------------ explanation films
 
 /** "Show me how an 8-bit processor works": aro-jobs/explain_engine.ts (docs/DESIGN_VISUALIZATION.md). */
@@ -557,9 +579,9 @@ export interface LastMade { engine: string; state: string; asset_id?: string | n
 /** "Make the background white" after a film: the same film, changed. After its video, the video is made again too. */
 export function proposeFilmChange(text: string, last: LastMade | undefined): PlanProposal | null {
   if (!last || last.state !== 'completed') return null;
-  const video = last.engine === 'explain.video', film = video ? last.input?.from_assets?.[0] : last.engine === 'explain.film' || last.engine === 'electronics.design' ? last.asset_id : null;
+  const video = last.engine === 'explain.video', film = video ? last.input?.from_assets?.[0] : last.engine === 'explain.film' || DESIGNS.includes(last.engine) ? last.asset_id : null;
   if (!film) return null;
-  const change = text.trim(), copy = last.engine === 'electronics.design';
+  const change = text.trim(), copy = DESIGNS.includes(last.engine);
   return {
     title: `Change the film: ${topic(change)}`,
     summary: 'ARO changes the film as you asked and keeps the rest.',
@@ -720,19 +742,19 @@ export function proposeOpportunities(text: string): PlanProposal | null {
 
 export function proposePlan(
   text: string,
-  opts: { /** Explanation films are switched on (aro_engines). */ films?: boolean; animation3d?: boolean; voice?: boolean; showcase?: boolean; models?: LibraryModel[]; songs?: LibraryModel[] } = {},
+  opts: { /** Explanation films are switched on (aro_engines). */ films?: boolean; /** Circuit boards too. */ boards?: boolean; animation3d?: boolean; voice?: boolean; showcase?: boolean; models?: LibraryModel[]; songs?: LibraryModel[] } = {},
 ): PlanProposal | null {
   const t = text.trim();
   // Files attached to the message are material, not the request: an Office file is chosen from the user's own words
   // (a document that mentions slides doesn't start a deck), and a long attachment no longer stops the file being made.
   const { request, documents } = splitDocuments(t);
   if (documents.length) {
-    const made = proposeOffice(request, documents) ?? proposeElectronics(request, documents);
+    const made = proposeOffice(request, documents) ?? (opts.boards ? proposeBoard(request, documents) : null) ?? proposeElectronics(request, documents);
     if (made) return made;
   }
   // A whole specification of a chip or a circuit is longer than any other request, and its last pages may well ask for slides or
   // an animation: its beginning decides.
-  const specified = t.length > SPECIFICATION && !documents.length ? proposeElectronics(t) : null;
+  const specified = t.length > SPECIFICATION && !documents.length ? (opts.boards ? proposeBoard(t) : null) ?? proposeElectronics(t) : null;
   if (specified || t.length > 4_000) return specified;
   if (t.length < 12) return null;
   // "Should I build…?" is a question, but one worth a researched answer.
@@ -765,7 +787,7 @@ export function proposePlan(
   }
   const office = documents.length ? null : proposeOffice(t);
   if (office) return office;
-  const electronics = documents.length || VIDEO.test(t.slice(0, 900)) ? null : proposeElectronics(t);
+  const electronics = documents.length || VIDEO.test(t.slice(0, 900)) ? null : (opts.boards ? proposeBoard(t) : null) ?? proposeElectronics(t);
   if (electronics) return electronics;
   // Which video pipeline: a vehicle or the user's own 3D model is filmed (fastest and most real), other 3D scenes are
   // built in Blender, and everything else (stories, explainers, words and numbers) is motion design.

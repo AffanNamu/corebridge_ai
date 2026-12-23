@@ -34,6 +34,29 @@ enum DesignKind {
     ],
   ),
 
+  /// A circuit board with its factory files (docs/BOARDS.md).
+  board(
+    'Circuit board',
+    'What should the board do? Name the chips you want, the supply, the plugs, and what each output has to deliver.',
+    'Design, route and check the board',
+    [
+      ('Sensor board', 'A board with an ESP32-S3 and a BME280 sensor, powered from USB-C, with reset and boot buttons and four free pins on a header.'),
+      ('5 V supply', 'A supply board that turns 24 V into 5 V at 3 A, with screw terminals and a light that shows it is on.'),
+      ('Relay driver', 'A board that switches a 12 V relay from a 3.3 V signal, with screw terminals and protection against the voltage spike of the coil.'),
+    ],
+    [
+      ('Real parts', "with the pins and packages of ARO's parts library"),
+      ('Schematic and board', "checked by KiCad's own rules, and compared with each other"),
+      ('Current and heat', 'worked out for every track and every warm part'),
+      ('Factory files', 'Gerber, drill, parts list and positions, only when all checks pass'),
+      ('KiCad project', 'yours to open and change'),
+    ],
+    engine: 'electronics.board',
+    action: 'Design the board',
+    list: 'What you get',
+    note: 'Checked in software, never built. Two layers, up to 60 V, not for mains voltage. Have an engineer look at it before you order it.',
+  ),
+
   /// An explanation that moves (docs/DESIGN_VISUALIZATION.md).
   explain(
     'How it works',

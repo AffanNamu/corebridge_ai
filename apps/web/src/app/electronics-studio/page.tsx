@@ -76,7 +76,7 @@ export default function ElectronicsStudioPage() {
               <textarea className="input mt-3 min-h-[130px]" maxLength={explain ? 4000 : MAX_BRIEF} aria-label="Brief" placeholder={of.hint} value={brief} onChange={(e) => setBrief(e.target.value)} />
               {!explain && <CircuitPictures
                 words={brief} seen={seen} onSeen={setSeen} onBusy={setReading} onWords={(t) => setBrief((b) => [b.trim(), t].filter(Boolean).join('\n').slice(0, MAX_BRIEF))}
-                onRead={(r) => { if (r.design) setKind(r.design); if (r.brief) setBrief((b) => b.trim() || r.brief); }}
+                onRead={(r) => { if (r.design) setKind((k) => (k === 'board' ? k : r.design!)); if (r.brief) setBrief((b) => b.trim() || r.brief); }}
               />}
               <div className="mt-3 flex flex-wrap items-center gap-2 text-sm">
                 <span className="text-text-muted">Examples:</span>

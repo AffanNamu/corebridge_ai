@@ -104,9 +104,9 @@ String _count(int n, String one) => n == 1 ? '1 $one' : '$n ${one}s';
 /// What the tools found in a circuit or chip ARO designed ("Tested in software: 24 of 24 checks passed · rules proven").
 String? electronicsSummary(AroAsset a) {
   final checks = a.meta['checks'];
-  if (checks is! Map || (checks['kind'] != 'logic' && checks['kind'] != 'circuit')) return null;
+  if (checks is! Map || !const {'logic', 'circuit', 'board'}.contains(checks['kind'])) return null;
   return [
-    '${checks['passed'] == true ? 'Tested in software' : 'Not finished'}: ${checks['met']}',
+    '${checks['passed'] == true ? (checks['kind'] == 'board' ? 'Checked in software' : 'Tested in software') : 'Not finished'}: ${checks['met']}',
     if (checks['proven'] == true) 'rules proven',
     if (checks['mhz'] != null) '${checks['mhz']} MHz',
   ].join(' · ');

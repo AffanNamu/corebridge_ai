@@ -39,7 +39,7 @@ $$;
 revoke all on function public.aro_asset_posters(text, jsonb) from public, anon, authenticated;
 grant execute on function public.aro_asset_posters(text, jsonb) to service_role;
 
--- Deleting an asset, as in 20261201000000, and now the result sheet goes with its report.
+-- Deleting an asset, as in 20261201000000, and now the result sheet and the files of a board go with their report.
 create or replace function public.aro_asset_delete(p_user text, p_id uuid)
 returns jsonb language plpgsql set search_path = public as $$
 declare v_files jsonb;
@@ -52,8 +52,10 @@ begin
        and not exists (select 1 from aro_asset_versions o join aro_assets oa on oa.id = o.asset_id
                         where o.storage_path = v.storage_path and oa.id <> p_id)
     union
-    select 'aro-assets', aro_electronics_picture(p_user, v.meta)
+    -- The sheet, and beside it the files of a circuit board. A path without a file is no error for the storage.
+    select 'aro-assets', f.path
       from aro_asset_versions v join aro_assets a on a.id = v.asset_id
+      cross join lateral (values (aro_electronics_picture(p_user, v.meta)), (regexp_replace(aro_electronics_picture(p_user, v.meta), 'plot\.png$', 'board.zip'))) f(path)
      where a.id = p_id and a.user_id = p_user and a.kind = 'text' and aro_electronics_picture(p_user, v.meta) is not null
        and not exists (select 1 from aro_asset_versions o where o.asset_id <> p_id and o.meta->>'poster_path' = v.meta->>'poster_path')
   ) x;

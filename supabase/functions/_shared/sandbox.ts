@@ -332,6 +332,16 @@ export async function runWorkspace(input: WorkspaceRun, deps: SandboxDeps, waitM
   return { state: 'done', jobId: 'workspace', result: data as SandboxResult };
 }
 
+/**
+ * The machine with the circuit board tools (infra/board/image, docs/BOARDS.md): another endpoint with the same handler, so it is
+ * the sandbox with another address. Without BOARD_SANDBOX_URL there are no boards.
+ */
+export function boardsFrom(env: (name: string) => string | undefined, fetchImpl?: typeof fetch): SandboxDeps | undefined {
+  const url = env('BOARD_SANDBOX_URL')?.trim();
+  if (!url) return undefined;
+  return { env: (n) => (n === 'SANDBOX_URL' ? url : n === 'SANDBOX_API_KEY' ? env('BOARD_SANDBOX_API_KEY') ?? env(n) : n.startsWith('WORKSPACE_') ? undefined : env(n)), fetchImpl };
+}
+
 function config(deps: SandboxDeps) {
   const base = deps.env('SANDBOX_URL')?.trim().replace(/\/+$/, '');
   if (!base) throw new SandboxError('Code execution is not set up on this server.');

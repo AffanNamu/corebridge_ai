@@ -62,7 +62,13 @@ Deno.test({ name: '5, 7, 8, 10, 11: chip, dinner, and back to the chip in one ch
   const one = await chat(chip.slice(0, 1));
   assertStringIncludes(one.system, 'This message is about digital or chip design.');
   assertStringIncludes(one.system, 'Nothing was simulated, measured or synthesised for this answer');
-  assertStringIncludes(one.system, "ARO can't make board layouts, Gerber or GDSII files, run VHDL"); // 10: what no tool here does is said
+  // 10: what no tool here does is said, and it follows what is switched on.
+  assertStringIncludes(one.system, 'ARO can also make a circuit board in the background');
+  assertStringIncludes(one.system, "ARO can't make boards of four or more layers, GDSII files, run VHDL");
+  await db.sql("update aro_engines set status = 'off' where id = 'electronics.board'");
+  const off = await chat(['Explain hold violations in my Verilog pipeline']); // another question: the same one is answered from the cache
+  assertStringIncludes(off.system, "ARO can't make board layouts, Gerber or GDSII files, run VHDL");
+  assertFalse(off.system.includes('ARO can also make a circuit board'));
   // Dinner: no engineer's instructions, and the rule against "that is off topic".
   const dinner = [...chip, 'What can I cook with yam and eggs?'];
   const two = await chat(dinner);

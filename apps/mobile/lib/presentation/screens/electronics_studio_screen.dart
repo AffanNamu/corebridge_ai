@@ -152,7 +152,7 @@ class _ElectronicsStudioScreenState extends ConsumerState<ElectronicsStudioScree
             onBusy: (b) => setState(() => _reading = b),
             onWords: (t) { final all = [_brief.text.trim(), t].where((x) => x.isNotEmpty).join('\n'); _brief.text = all.length > maxBrief ? all.substring(0, maxBrief) : all; },
             onRead: (r) => setState(() {
-              _kind = switch (r.design) { 'logic' => DesignKind.logic, 'circuit' => DesignKind.circuit, _ => _kind };
+              if (_kind != DesignKind.board) _kind = switch (r.design) { 'logic' => DesignKind.logic, 'circuit' => DesignKind.circuit, _ => _kind };
               if (_brief.text.trim().isEmpty) _brief.text = r.brief;
             }),
           ),

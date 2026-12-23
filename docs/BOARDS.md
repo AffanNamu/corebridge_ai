@@ -1,11 +1,14 @@
 # Circuit boards
 
 ARO's board tool turns parts, pins and currents into a circuit board that KiCad's own checks accept, and writes the files a
-factory needs. **Status: the tool works and is tested. ARO's model does not use it yet, and it is not live.**
+factory needs. **Status: built and tested from the request to the files. Not switched on: the board machine has to run first ("Going live").**
 
 - Tool: `supabase/functions/_shared/electronics/pcb_runner.py`
-- Machine: `infra/board/image/Dockerfile` (KiCad 10.0.9, Freerouting 2.6.0, Java 25)
-- Tests: `infra/board/tests/test_board.py`, run by `.github/workflows/board-image.yml` without a network
+- Job: `supabase/functions/aro-jobs/board_engine.ts` (engine `electronics.board`), with `_shared/electronics/board_design.ts` (form for the
+  model, checks, verdict, report) and `board_parts.ts` (ordinary parts)
+- Machine: `infra/board/image/Dockerfile` (KiCad 10.0.9, Freerouting 2.6.0, Java 25), with the job handler of the code sandbox
+- Tests: `supabase/functions/tests/board_engine_test.ts` with recorded answers of KiCad (`scripts/record_boards.ts` makes them);
+  `infra/board/tests/test_board.py` and `machine.py` (a job through the handler), run by `.github/workflows/board-image.yml` without a network
 - Example designs: `infra/board/examples/`
 
 ## Who decides what
@@ -31,6 +34,33 @@ A fault in the design goes back in words, such as "U1.2 takes 3 to 3.6 V, but ne
 a connection stays open, the tool tries again with a larger board, unless the user fixed the size. When the board gets too warm, it is made larger too, because the copper of the board is the heat sink of its parts.
 Large pads of warm parts get 4 mm more copper around them.
 
+## From a request to a board
+
+1. **Parts.** The model names the chips it wants. ARO looks each one up in its parts library (docs/PARTS_LIBRARY.md) and gives back the real pins, the package
+   and passages of the data sheet. For a part the library does not have, it offers the nearest ones it does have. Some fifty kinds of ordinary parts
+   (resistors, capacitors, plugs, buttons) have short names; a test checks every one with KiCad.
+2. **Design.** The model submits parts, connections, voltages, limits, currents, heat, requirements and assumptions. Refused before a machine starts: a part that was not
+   looked up, more than 60 V, a chip whose supply has no voltage or no limit, a regulator without its heat, no currents.
+3. **Check.** The board machine does everything in the table above. Faults go back to the model, up to 5 rounds. It may not make the examination easier: the limits of the same part,
+   the load of an output and the temperature of the air stay as they were first given.
+4. **Result.** A report, a picture sheet, a short film, and one package: KiCad project, schematic as PDF, Gerber and drill files, parts list, positions. A board with a
+   fault is saved as "Not finished" and has no factory files.
+
+The verdict is worked out again from the single results; the word "passed" of the tool is not enough. Free pins of a chip (in/out and outputs) may stay open
+without a word, and the report lists them. Supply pins and inputs never may.
+
+Asked for in the chat ("design a circuit board for …") or in Electronics Studio, "Circuit board". While the engine is off, the chat offers a tested circuit and
+says that it can't make the board.
+
+## Going live
+
+1. Publish the image: start the workflow "Board tool" by hand with `publish` (a public package `aro-board`).
+2. RunPod: a serverless **CPU** endpoint with 4 cores from that image, 0 to 1 workers, so nothing is paid while idle.
+3. Supabase secret `BOARD_SANDBOX_URL` (the address of that endpoint). The key is `SANDBOX_API_KEY`, or `BOARD_SANDBOX_API_KEY` when it has its own.
+4. Deploy `aro-jobs`, `ai-router`, `export-artifact`; then apply `20270125000000_aro_boards.sql`, which switches it on.
+
+Off again: `update public.aro_engines set status = 'off' where id = 'electronics.board';`
+
 ## The design file
 
 ```json
@@ -44,7 +74,7 @@ Large pads of warm parts get 4 mm more copper around them.
  "fast": ["USB_DP"], "loops": [{"name": "input loop", "pins": ["C2.1", "U1.1", "D1.1", "C2.2"]}]}
 ```
 
-`size` can be left out: ARO then works it out from the parts and their heat. `inside` is the data sheet's thermal resistance from the chip to
+`footprint` can be left out: the one that KiCad's library names for the part is taken. With `"free_io": true`, free in/out and output pins need no entry in `unused`. `size` can be left out: ARO then works it out from the parts and their heat. `inside` is the data sheet's thermal resistance from the chip to
 its pad in °C per watt, `max` the highest temperature allowed in the chip.
 
 ## What was measured
@@ -89,9 +119,7 @@ gets too warm gives none either, and that a track taken out of a finished board 
 
 ## Next
 
-1. The engine `electronics.board` in `aro-jobs`: ARO picks parts from its library with their real pins, submits the design, corrects what
-   the tool finds, and saves the board with its pictures, schematic, KiCad project and factory files.
-2. A board machine on RunPod that costs nothing while idle, from the image above (needs the owner's approval).
-3. Electronics Studio in the app and on the website: the board, its checks, downloads.
-4. Films: `_shared/explain/from_board.ts` makes one from the design and `result.json`; the engine has to save it with the board.
-5. USB and other fast lines as pairs, four layers, 3D models of the parts.
+1. Going live, as above (needs the owner's approval), then a measurement: how many of ARO's own designs pass, and after how many rounds.
+2. Simulation of the circuit before the board (docs/ELECTRONICS_AND_CHIPS.md), so that both come from one request.
+3. USB and other fast lines as pairs, four layers, 3D models of the parts.
+4. A change of a finished board in words. Today a change means a new design.

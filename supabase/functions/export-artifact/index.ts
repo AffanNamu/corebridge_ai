@@ -38,12 +38,17 @@ async function buildMarkdown(content: string): Promise<Uint8Array> {
   return new TextEncoder().encode(content);
 }
 
-/** The result sheet beside an electronics report (aro_asset_posters gives only the caller's own). */
-async function sheetOf(uid: string, assetId: string): Promise<Picture | undefined> {
+/** Where the result sheet of an electronics report is (aro_asset_posters gives only the caller's own). */
+async function sheetPath(uid: string, assetId: string): Promise<string | undefined> {
   if (!/^[0-9a-f-]{36}$/i.test(assetId)) return undefined;
   const { data } = await supabaseAdmin.rpc('aro_asset_posters', { p_user: uid, p_ids: [assetId] });
   const path = (data as Record<string, string> | null)?.[assetId];
-  if (!path || !/\/electronics\/[0-9a-f-]{36}\/plot\.png$/.test(path)) return undefined;
+  return path && /\/electronics\/[0-9a-f-]{36}\/plot\.png$/.test(path) ? path : undefined;
+}
+
+async function sheetOf(uid: string, assetId: string): Promise<Picture | undefined> {
+  const path = await sheetPath(uid, assetId);
+  if (!path) return undefined;
   const file = await supabaseAdmin.storage.from('aro-assets').download(path);
   if (!file.data) return undefined;
   const bytes = new Uint8Array(await file.data.arrayBuffer());
@@ -67,6 +72,12 @@ async function buildZip(uid: string, artifactId: string, title: string, content:
   if (files) {
     const sheet = await sheetOf(uid, artifactId).catch(() => undefined);
     return zipSync({ ...Object.fromEntries(Object.entries(files).map(([name, text]) => [name, strToU8(text)])), ...(sheet ? { 'result-sheet.png': sheet.bytes } : {}) });
+  }
+  // A circuit board: the KiCad project and the factory files, as the tools wrote them (docs/BOARDS.md).
+  const sheet = await sheetPath(uid, artifactId).catch(() => undefined);
+  if (sheet) {
+    const board = await supabaseAdmin.storage.from('aro-assets').download(sheet.replace(/plot\.png$/, 'board.zip'));
+    if (board.data) return new Uint8Array(await board.data.arrayBuffer());
   }
   const zipWriter = new ZipWriter(new BlobWriter('application/zip'));
   await zipWriter.add(`${title}.md`, new BlobReader(new Blob([content])));

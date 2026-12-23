@@ -132,7 +132,7 @@ contradicting assumptions, overloaded parts, a diode that fails when hot.
 ## Limits
 
 - The FPGA speed is for the ECP5 only. For a chip of one's own (ASIC) there is no timing, layout, DRC, LVS or GDSII yet.
-- No VHDL and no LTspice files. Board layouts, Gerber and KiCad files: the tool exists (docs/BOARDS.md), ARO does not use it yet. ARO says so when asked.
+- No VHDL and no LTspice files. Circuit boards with Gerber and KiCad files are made by another engine (docs/BOARDS.md), once it is switched on.
 - A design must fit an ECP5-85F: about 83,000 logic cells, 156 multipliers, 3.7 Mbit of memory. A chip that runs a whole AI model is
   larger; ARO then designs its core (an int8 matrix unit) and says what the rest needs.
 - Part models are typical figures written into the netlist, not the maker's models. The report says that the data sheet decides.

@@ -89,6 +89,7 @@ const ENGINES: Record<string, [title: string, description: string, category: Ski
   'sheet.xlsx': ['Excel workbook', 'An Excel workbook with working formulas and charts, checked before it is saved.', 'data', 'none', 'preview'],
   'slides.pptx': ['Slide deck', 'A PowerPoint deck, with charts where the numbers call for one, whose text is measured to fit every slide.', 'presentation', 'none', 'preview'],
   'electronics.design': ['Electronics design', 'A circuit simulated in ngspice, or a digital design in SystemVerilog that is simulated, turned into gates, proven and placed on an FPGA type. Needs the tools of the sandbox image.', 'science', 'sandbox', 'preview'],
+  'electronics.board': ['Circuit board', 'A two-layer circuit board from real parts to a KiCad project and factory files, checked with KiCad, for the current in its copper and for its heat. Needs the board machine.', 'science', 'sandbox', 'preview'],
   'explain.film': ['Step-by-step explanation', 'Shows how something technical works as a short moving drawing: parts, connections and what happens in each step. Says on every step whether it is a concept drawing or comes from a tested design.', 'science', 'none', 'preview'],
   'explain.video': ['Explanation as a video', 'Turns a step-by-step explanation into an MP4, rendering only the steps that changed.', 'video', 'sandbox', 'preview'],
   'browser.task': ['Browser task', "Works a website in the browser on the user's computer, step by step, asking before it sends anything.", 'computer', 'bridge', 'preview'],

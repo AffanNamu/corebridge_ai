@@ -42,7 +42,7 @@ export const basisOf = (p: SeenPart): string =>
 
 const TESTED = 'Tested in software, never built. Have an engineer review it before you make it.';
 /** What the studio makes: a tested circuit or chip, or an explanation that moves (docs/DESIGN_VISUALIZATION.md). */
-export type StudioKind = DesignKind | 'explain';
+export type StudioKind = DesignKind | 'board' | 'explain';
 export const DESIGN_KINDS: Record<StudioKind, { label: string; engine: string; title: string; action: string; list: string; note: string; hint: string; examples: [name: string, brief: string][]; checks: [what: string, how: string][] }> = {
   circuit: {
     label: 'Circuit', engine: 'electronics.design', title: 'Design and test the circuit', action: 'Design and test', list: 'What is tested', note: TESTED,
@@ -73,6 +73,23 @@ export const DESIGN_KINDS: Record<StudioKind, { label: string; engine: string; t
       ['Rules proven', 'for every input, not only for examples'],
       ['Faults planted', 'up to 16 wrong gates that the tests must notice'],
       ['Speed', 'placed on a Lattice ECP5 FPGA with its real distances'],
+    ],
+  },
+  board: {
+    label: 'Circuit board', engine: 'electronics.board', title: 'Design, route and check the board', action: 'Design the board', list: 'What you get',
+    note: 'Checked in software, never built. Two layers, up to 60 V, not for mains voltage. Have an engineer look at it before you order it.',
+    hint: 'What should the board do? Name the chips you want, the supply, the plugs, and what each output has to deliver.',
+    examples: [
+      ['Sensor board', 'A board with an ESP32-S3 and a BME280 sensor, powered from USB-C, with reset and boot buttons and four free pins on a header.'],
+      ['5 V supply', 'A supply board that turns 24 V into 5 V at 3 A, with screw terminals and a light that shows it is on.'],
+      ['Relay driver', 'A board that switches a 12 V relay from a 3.3 V signal, with screw terminals and protection against the voltage spike of the coil.'],
+    ],
+    checks: [
+      ['Real parts', 'with the pins and packages of ARO\'s parts library'],
+      ['Schematic and board', 'checked by KiCad\'s own rules, and compared with each other'],
+      ['Current and heat', 'worked out for every track and every warm part'],
+      ['Factory files', 'Gerber, drill, parts list and positions, only when all checks pass'],
+      ['KiCad project', 'yours to open and change'],
     ],
   },
   explain: {
