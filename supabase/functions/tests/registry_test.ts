@@ -15,13 +15,14 @@ import { CONNECT_TOOL } from '../_shared/integrations/connect_check.ts';
 import { FIND_TOOLS } from '../_shared/mcp.ts';
 import { CLOUD_ANIMATION_TOOL, CLOUD_BLENDER_RESULT_TOOL, CLOUD_BLENDER_TOOL } from '../aro-studio/cloud_blender.ts';
 import { CHECK_CALL_TOOL } from '../aro-studio/handler.ts';
+import { PART_TOOL } from '../_shared/parts/help.ts';
 import { LIVE_ENGINES } from '../aro-jobs/engines.ts';
 import { SKILLS } from '../_shared/skills/index.ts';
 import { GitHubSource } from '../_shared/integrations/source/github.ts';
 import { fakeRepo, githubFetch } from './agent_harness.ts';
 
-const CODE_TOOLS = [...TOOL_DEFINITIONS, ...SANDBOX_TOOLS, DOCS_TOOL, READ_SKILL_TOOL, PLAN_TOOL, ASK_TOOL, ...CALC_TOOLS, ...SUPABASE_TOOLS, ...FIREBASE_TOOLS, CONNECT_TOOL, FIND_TOOLS, PARALLEL_TOOL, OTHER_REPO_TOOL];
-const STUDIO_TOOLS = [CLOUD_BLENDER_TOOL, CLOUD_ANIMATION_TOOL, CLOUD_BLENDER_RESULT_TOOL, CHECK_CALL_TOOL, CONNECT_TOOL, FIND_TOOLS];
+const CODE_TOOLS = [...TOOL_DEFINITIONS, ...SANDBOX_TOOLS, DOCS_TOOL, READ_SKILL_TOOL, PLAN_TOOL, ASK_TOOL, ...CALC_TOOLS, ...SUPABASE_TOOLS, ...FIREBASE_TOOLS, CONNECT_TOOL, FIND_TOOLS, PARALLEL_TOOL, OTHER_REPO_TOOL, PART_TOOL];
+const STUDIO_TOOLS = [CLOUD_BLENDER_TOOL, CLOUD_ANIMATION_TOOL, CLOUD_BLENDER_RESULT_TOOL, CHECK_CALL_TOOL, CONNECT_TOOL, FIND_TOOLS, PART_TOOL];
 
 Deno.test('every tool ARO Code and Workspace define has a live entry for its surface', () => {
   for (const t of CODE_TOOLS) {

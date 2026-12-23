@@ -36,6 +36,7 @@ export function activity(call: ToolCall): string | null {
     case 'web_search': return `Searching the web${quoted(a.query)}`;
     case 'read_webpage': return `Reading ${text(a.url)}`;
     case 'lookup_docs': return `Reading the ${text(a.library, 30)} docs`.replace('  ', ' ');
+    case 'look_up_part': return a.part ? `Looking up ${text(a.part, 40)}` : `Looking for a part${quoted(a.search)}`;
     default: return null;
   }
 }

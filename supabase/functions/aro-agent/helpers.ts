@@ -56,7 +56,7 @@ export interface HelperTask {
   files: string[];
 }
 
-const HELPER_READS = new Set(['read_file', 'list_files', 'grep', 'find_files', 'other_repo', 'read_webpage', 'lookup_docs']);
+const HELPER_READS = new Set(['read_file', 'list_files', 'grep', 'find_files', 'other_repo', 'read_webpage', 'lookup_docs', 'look_up_part']);
 const HELPER_WRITES = new Set(['write_file', 'edit_file']);
 
 const norm = (p: string) => p.trim().replace(/^\.?\/+/, '').replace(/\/{2,}/g, '/');

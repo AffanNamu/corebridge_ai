@@ -227,3 +227,18 @@ website. They come from **OSS CAD Suite** (https://github.com/YosysHQ/oss-cad-su
 **Noto Sans Mono** (SIL Open Font License 1.1), from Debian.
 
 If the sandbox image is ever distributed, the source of the GPL and LGPL programs must be offered with it.
+
+## ARO's parts library (docs/PARTS_LIBRARY.md)
+
+The part names, descriptions, packages, pins and data sheet addresses come from the **KiCad symbol library**
+(https://gitlab.com/kicad/libraries/kicad-symbols), release 10.0.9, © the KiCad Library authors and contributors, licensed under
+**CC BY-SA 4.0** (https://creativecommons.org/licenses/by-sa/4.0/legalcode) with this exception from the KiCad Library Team: designs
+made with the library, and files made from such designs, are free of the licence's conditions.
+
+Changes made here: the drawings were left out, the rest was sorted into database tables and search words were added
+(`scripts/build_parts.py`). The collection, as changed, stays under CC BY-SA 4.0 with the same exception; anyone who is given it as a
+collection gets it under those terms. ARO shows this source wherever the library can be browsed. A few of its rows are used as test
+data in `supabase/functions/tests/fixtures/parts.json`.
+
+The makers' data sheets are not part of the library and are not stored. ARO opens them at the maker's address when a question needs
+one, and quotes single figures with the page.

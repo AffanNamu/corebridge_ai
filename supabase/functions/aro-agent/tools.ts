@@ -12,6 +12,7 @@ import { INVALID_JSON_NOTE, type ToolCall, type ToolDefinition, type ToolResult 
 import { CALC_TOOLS, runCalcTool } from '../_shared/calc.ts';
 import { type JsonSchema, validate } from '../_shared/schema.ts';
 import { readPage, type WebDeps, webSearch } from '../_shared/web.ts';
+import { lookUpPart, PART_TOOL } from '../_shared/parts/help.ts';
 import { DocsError, docsLookupConfigured, lookupDocs } from '../_shared/docs_lookup.ts';
 import { FIND_TOOLS, isMcpToolName, type McpRegistry } from '../_shared/mcp.ts';
 import { classLine, decide } from '../_shared/connect/classes.ts';
@@ -443,11 +444,11 @@ export const OTHER_REPO_TOOL: ToolDefinition = {
   },
 };
 
-export function toolDefinitions(options: { sandbox: boolean; docs?: boolean; helpers?: boolean; otherRepos?: boolean }): ToolDefinition[] {
-  return [...TOOL_DEFINITIONS, ...(options.helpers ? [PARALLEL_TOOL] : []), ...(options.otherRepos ? [OTHER_REPO_TOOL] : []), ...(options.docs ? [DOCS_TOOL] : []), ...(options.sandbox ? SANDBOX_TOOLS : [])];
+export function toolDefinitions(options: { sandbox: boolean; docs?: boolean; helpers?: boolean; otherRepos?: boolean; parts?: boolean }): ToolDefinition[] {
+  return [...TOOL_DEFINITIONS, ...(options.helpers ? [PARALLEL_TOOL] : []), ...(options.otherRepos ? [OTHER_REPO_TOOL] : []), ...(options.docs ? [DOCS_TOOL] : []), ...(options.parts ? [PART_TOOL] : []), ...(options.sandbox ? SANDBOX_TOOLS : [])];
 }
 
-const TOOLS_BY_NAME = new Map([...TOOL_DEFINITIONS, PARALLEL_TOOL, OTHER_REPO_TOOL, DOCS_TOOL, ...SANDBOX_TOOLS].map((t) => [t.name, t]));
+const TOOLS_BY_NAME = new Map([...TOOL_DEFINITIONS, PARALLEL_TOOL, OTHER_REPO_TOOL, DOCS_TOOL, PART_TOOL, ...SANDBOX_TOOLS].map((t) => [t.name, t]));
 /** Sandbox jobs per request (each one is billed CPU time). */
 export const MAX_SANDBOX_RUNS = 6;
 const MAX_SANDBOX_FILE_BYTES = 6 * 1024 * 1024;
@@ -476,10 +477,10 @@ export interface SandboxSetup extends SandboxDeps {
 }
 
 /** Tools that only read: safe to retry automatically on a transient GitHub/network error. */
-const READ_ONLY = new Set(['list_files', 'read_file', 'search_code', 'get_ci_status', 'web_search', 'read_webpage', 'grep', 'find_files', 'git_history', 'show_changes', 'other_repo']);
+const READ_ONLY = new Set(['list_files', 'read_file', 'search_code', 'get_ci_status', 'web_search', 'read_webpage', 'grep', 'find_files', 'git_history', 'show_changes', 'other_repo', 'look_up_part']);
 
 /** Reads that don't change anything or wait for each other: several in one reply run at the same time. */
-export const PARALLEL_READS = new Set(['list_files', 'read_file', 'search_code', 'web_search', 'read_webpage', 'grep', 'find_files', 'git_history', 'other_repo']);
+export const PARALLEL_READS = new Set(['list_files', 'read_file', 'search_code', 'web_search', 'read_webpage', 'grep', 'find_files', 'git_history', 'other_repo', 'look_up_part']);
 
 const MAX_SHOW_CHARS = 60_000;
 
@@ -623,6 +624,9 @@ export class ToolRunner {
   services?: ServiceTools;
   /** check_connection (live sessions only): the user's connected accounts. */
   accounts?: { db: Db; user: string; githubApp: boolean };
+
+  /** ARO's parts library, when the work is about hardware (none: the tool isn't offered). */
+  parts?: Db;
 
   /** Stores browser-check screenshots and returns links for the app (none: not stored). */
   saveScreenshots?: ScreenshotSaver;
@@ -928,6 +932,8 @@ export class ToolRunner {
         return await this.readWebpage(requireString(args, 'url'));
       case 'lookup_docs':
         return await this.lookupDocs(requireString(args, 'library'), requireString(args, 'question'), optionalString(args.version));
+      case 'look_up_part':
+        return await lookUpPart(this.parts, args, { fetchImpl: this.web?.fetchImpl });
       case 'calculate':
       case 'date_math':
         return runCalcTool(call.name, args);

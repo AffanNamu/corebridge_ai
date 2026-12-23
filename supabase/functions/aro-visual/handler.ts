@@ -32,6 +32,8 @@ import { canTryNext } from '../_shared/aro.ts';
 import { aroIsFunded, aroThinkers, looksToday } from '../_shared/aro_thinkers.ts';
 import { gate, GateError, type GateResult, logUsage } from '../_shared/cost.ts';
 import { type Db, dbFromEnv } from '../_shared/db.ts';
+import { aboutElectronics } from '../_shared/electronics/ask.ts';
+import { partsInMessage, partsNote } from '../_shared/parts/help.ts';
 import { refund } from '../_shared/entitlements.ts';
 import type { VerifiedUser } from '../_shared/firebase-auth.ts';
 import { hasFreeAccess } from '../_shared/free_access.ts';
@@ -451,6 +453,12 @@ async function turn(body: any, deps: TurnDeps, from?: { limits: GateResult; cate
     };
     const hazard = hazardOf(input);
     const prompt = turnPrompt(input, hazard);
+    // The parts they name, or whose marking was read in the photo: their real pins, and the data sheet when there is time for it.
+    const marked = photos.flatMap((p) => (p.report ? [p.report.summary, ...p.report.details.filter((d) => d.basis !== 'inferred').map((d) => d.text)] : [])).join('\n');
+    const known = await partsInMessage(db, `${message}\n${marked}`.slice(0, 6_000), project.turns.filter((t) => t.role === 'user').map((t) => t.text), project.category === 'electronics' || !!aboutElectronics(message), {
+      fetchImpl: deps.fetchImpl, timeoutMs: 7_000, sheets: body.spoken === true ? 0 : 1,
+    }).catch((e) => (console.warn('aro-visual: parts lookup failed', e instanceof Error ? e.message : e), null));
+    if (known) prompt.user += `\n\n${partsNote(known)}`;
     prompt.system += inChosenLanguage(body.answer_in);
     if (body.spoken === true) prompt.system += `\n\nThe user is talking with you live. In SAY: at most 50 words. ${SPOKEN}`;
     send({ type: 'status', text: 'Thinking it through…' });
@@ -584,6 +592,9 @@ async function live(body: any, deps: TurnDeps): Promise<Response> {
     throw new ProviderError("ARO can't see through the camera right now. Turn the video off to go on talking, or try again later.", 503, true);
   }
   const prompt = livePrompt(saidBefore(body.said), message, seeing, look, answerLanguage(body.answer_in), body.studio === 'electronics' ? 'electronics' : null);
+  // A part they name: its real pins from the library, without waiting for a data sheet.
+  const named = message ? await partsInMessage(db, message, saidBefore(body.said).filter((s) => s.role === 'user').map((s) => s.text), body.studio === 'electronics' || !!aboutElectronics(message), { sheets: 0 }).catch(() => null) : null;
+  if (named) prompt.user += `\n\n${partsNote(named)}`;
   const traceId = crypto.randomUUID();
   const gone = new AbortController();
   const words = talkStream(endpoints, [

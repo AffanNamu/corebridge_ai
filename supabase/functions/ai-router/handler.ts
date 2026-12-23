@@ -29,6 +29,8 @@ import { SPOKEN_INPUT_RULE } from '../_shared/spoken.ts';
 import { studioBlock, studioHint } from '../_shared/studio_hint.ts';
 import { aboutElectronics, designFromPicture, type DesignKind, electronicsBlock } from '../_shared/electronics/ask.ts';
 import { readBack } from '../_shared/electronics/picture.ts';
+import { type Help as PartHelp, partsBlock, partsInMessage, quoteNote, sheetLinks } from '../_shared/parts/help.ts';
+import { wrongQuotes } from '../_shared/parts/sheet.ts';
 import { filmRequest } from '../_shared/explain/ask.ts';
 import { aroThinkers } from '../_shared/aro_thinkers.ts';
 import type { VisualProject } from '../_shared/visual/records.ts';
@@ -765,7 +767,14 @@ export async function handleRequest(req: Request, deps: RouterDeps): Promise<Res
     ? practiceMemory(db, user.uid, [...saidBefore, said], typeof body.conversationId === 'string' ? body.conversationId : null)
       .catch((e) => (console.warn('practice recall failed', e), null))
     : Promise.resolve(null);
-  const [kbDone, connsDone, memoryDone, openAsk, seenBefore, visuals, practised] = await Promise.all([kbRead, connsRead, memoryRead, openRead, seenRead, visualRead, practiceRead]);
+  // "Can I run a BME280 from 5 V?": the real part, its pins and what the maker's data sheet says (docs/PARTS_LIBRARY.md).
+  const partsStarted = Date.now();
+  const partsRead: Promise<{ help: PartHelp | null; ms: number }> = db && knowledgeMode !== 'strict' && !body.discussion
+    ? partsInMessage(db, said, saidBefore, !!aboutElectronics(said), { fetchImpl: deps.fetchImpl, timeoutMs: 8_000 })
+      .catch((e) => (console.warn('parts lookup failed', e instanceof Error ? e.message : e), null)).then((help) => ({ help, ms: Date.now() - partsStarted }))
+    : Promise.resolve({ help: null, ms: 0 });
+  const [kbDone, connsDone, memoryDone, openAsk, seenBefore, visuals, practised, partsDone] = await Promise.all([kbRead, connsRead, memoryRead, openRead, seenRead, visualRead, practiceRead, partsRead]);
+  const parts = partsDone.help;
   if (seenBefore.length) finalMessages = withSystemBlock(finalMessages, earlierBlock(seenBefore, asksAboutPicture(said)));
   kb = kbDone.r;
   const kbMs = kbDone.ms;
@@ -902,11 +911,11 @@ export async function handleRequest(req: Request, deps: RouterDeps): Promise<Res
   if (help.length) metaExtra.help = help.map((a) => a.id);
 
   // Date answers depend on today's date: never cached.
-  // Answers built from the user's own documents or memories are personal: never cached.
+  // Answers built from the user's own documents or memories are personal: never cached. Those with a data sheet are checked against it each time.
   // ARO Verified: the user asked for the answer to be fact-checked.
   const verify = body.verify === true;
   if (verify) metaExtra.verify = true;
-  const useCache = aro !== undefined && !asked && !seenBefore.length && !discussion && !web && !verify && !toolServers.length && !missing.length && !mentionsDate(said) && !passages.length && !remembered.length && !command && !liveHelp &&
+  const useCache = aro !== undefined && !asked && !parts && !seenBefore.length && !discussion && !web && !verify && !toolServers.length && !missing.length && !mentionsDate(said) && !passages.length && !remembered.length && !command && !liveHelp &&
     body.cache !== false && cacheable(finalMessages, thinking);
   const key = useCache ? await cacheKey(`${aro!.aroModel}\n${aro!.systemPrompt}`, finalMessages) : '';
   const logBase = {
@@ -1087,10 +1096,17 @@ export async function handleRequest(req: Request, deps: RouterDeps): Promise<Res
         }
         // Electronics: for this message only, so the next question about something else gets an ordinary answer. The
         // tools are named only when they are switched on (aro_engines).
-        const electronics = strict || discussion ? null : aboutElectronics(said);
+        const electronics = strict || discussion ? null : aboutElectronics(said) ?? (parts ? 'circuit' : null);
         if (electronics) {
           const engines = db && body.orchestrate !== false ? await db.rpc<{ id: string }[]>('aro_engine_list', {}).catch(() => []) : [];
           finalMessages = withSystemBlock(finalMessages, electronicsBlock(electronics, !!engines?.some((e) => e.id === 'electronics.design')));
+        }
+        if (parts) {
+          finalMessages = withSystemBlock(finalMessages, partsBlock(parts));
+          const known = parts.found.filter((f) => f.parts.length).map((f) => f.asked).join(', ');
+          steps.record('docs', parts.sheets.length ? `Read the data sheet${parts.sheets.length > 1 ? 's' : ''} of ${parts.sheets.map((s) => s.name).join(' and ')}` : `Looked up ${known} in the parts library`, {
+            ms: partsDone.ms, items: [...parts.sheets.map((s) => ({ title: `${s.name} data sheet`, url: s.url })), ...parts.closed.map((c) => ({ title: `${c.name}: ${c.why}`, url: c.url }))],
+          });
         }
         // They want something a studio does (an app, a song, a video) or talk about it: a button takes them there.
         // Only for apps that show the button (studioHints), and not when this message already offers a repository.
@@ -1272,6 +1288,12 @@ export async function handleRequest(req: Request, deps: RouterDeps): Promise<Res
           const check = verifyCitations(answer, passages, strict);
           controller.enqueue(sseFrame({ citations: check }));
           const extra = citationNote(check) + knowledgeSources(passages, check.cited);
+          if (extra) controller.enqueue(sseFrame({ delta: extra }));
+        }
+
+        // Figures quoted from a data sheet have to stand on the page that was named.
+        if (parts?.sheets.length) {
+          const extra = sheetLinks(parts, answer) + quoteNote(wrongQuotes(answer, parts.sheets));
           if (extra) controller.enqueue(sseFrame({ delta: extra }));
         }
 

@@ -29,8 +29,11 @@ export async function testDb(): Promise<TestDb> {
     async rpc(fn, args) {
       const names = Object.keys(args);
       const call = `select public.${fn}(${names.map((n, i) => `${n} => $${i + 1}`).join(', ')}) as r`;
+      // Lists go to a text[] argument as they are, as PostgREST does, and to jsonb as text.
+      const lists = names.some((n) => Array.isArray(args[n])) ? String(((await pg.query('select pg_get_function_arguments(oid) a from pg_proc where proname = $1', [fn])).rows[0] as { a: string })?.a) : '';
       const values = names.map((n) => {
         const v = args[n];
+        if (Array.isArray(v) && lists.includes(`${n} text[]`)) return v;
         return v !== null && typeof v === 'object' ? JSON.stringify(v) : v;
       });
       const rows = (await pg.query(call, values)).rows as { r: unknown }[];

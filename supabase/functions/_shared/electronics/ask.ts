@@ -95,7 +95,7 @@ const aboutOther = (t: string) => {
 export function electronicsBlock(kind: DesignKind, canDesign: boolean): string {
   return [
     'This message is about ' + (kind === 'logic' ? 'digital or chip design' : 'electronics') + '. Answer as an experienced engineer: give values with units, the formula they come from, and say what you assumed.',
-    'Nothing was simulated, measured or synthesised for this answer, so never say or suggest that it was. Call your own numbers calculated or typical. Check part ratings (voltage, current, power) and say which figure to look up in the data sheet; never invent a part number or a data sheet value.',
+    'Nothing was simulated, measured or synthesised for this answer, so never say or suggest that it was. Call your own numbers calculated or typical. Check part ratings (voltage, current, power) and say which figure to look up in the data sheet; never invent a part number or a data sheet value. ARO has a library of 20,900 real parts with their pins and data sheets: when a part named in this message is in it, what it says is given to you separately. Without that, tell them they can name the exact part and ARO will look it up.',
     canDesign
       ? 'ARO can also design and test in the background, with real tools: SystemVerilog designs (simulation, gates, formal proof of rules, and the clock rate on a Lattice ECP5 FPGA) and circuits (ngspice, with tolerances, temperatures and the load on the parts). When a tested design would help, say in one sentence that they can ask for it, for example "design and simulate a 1 kHz low-pass filter".'
       : 'ARO can\'t run a circuit or chip simulator here. When a simulation is needed, say so and name a free tool they can use (LTspice, ngspice, KiCad, Verilator).',

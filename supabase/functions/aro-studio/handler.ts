@@ -70,6 +70,7 @@ import { createWorkspace, MAX_TRUSTED, parseWorkspace, type WorkspaceState } fro
 import { runTool, type ToolMeterEvent } from '../_shared/registry/executor.ts';
 import { MeterSink } from '../_shared/metering.ts';
 import { FINAL_REPORT_RULE } from '../_shared/final_report.ts';
+import { lookUpPart, PART_TOOL, wantsParts } from '../_shared/parts/help.ts';
 import { FollowThrough, PROGRESS_NOTES_RULE, SilenceCounter, userSaidGoOn, userTexts, withNudge } from '../_shared/progress_notes.ts';
 import { ONE_ASSISTANT_RULE, SIDE_QUESTION_RULE } from '../_shared/one_assistant.ts';
 import { SPOKEN_INPUT_RULE } from '../_shared/spoken.ts';
@@ -352,6 +353,7 @@ async function runStudioInner(
     ...(run.mcp?.definitions() ?? []), ...(run.bridge?.definitions() ?? []), ...(run.bridge?.tools.length ? [CHECK_CALL_TOOL] : []),
     ...(run.cloud ? [CLOUD_BLENDER_TOOL, CLOUD_ANIMATION_TOOL, CLOUD_BLENDER_RESULT_TOOL] : []),
     ...(run.accounts ? [CONNECT_TOOL] : []),
+    ...(run.accounts && wantsParts(userTexts(state.transcript).join('\n').slice(-8_000)) ? [PART_TOOL] : []),
   ];
   const system = systemPrompt(allTools, run.bridge?.bridges.map((b) => b.name) ?? [], !!run.cloud, !!run.vision, !!run.accounts, !!run.mcp?.searchable) + (run.spokenIn ?? '');
   let cloudBuilds = 0;
@@ -437,6 +439,8 @@ async function runStudioInner(
         const out = await checkConnection(run.accounts.db, run.accounts.user, call.args, { githubApp: run.accounts.githubApp });
         if (out.event) send({ ...out.event });
         result = { id: call.id, name: call.name, content: out.content };
+      } else if (call.name === PART_TOOL.name && run.accounts) {
+        result = { id: call.id, name: call.name, content: await lookUpPart(run.accounts.db, call.args) };
       } else if (call.name === FIND_TOOLS.name && run.mcp?.searchable) {
         result = { id: call.id, name: call.name, content: run.mcp.findTools(call.args) };
       } else if (call.name === CHECK_CALL_TOOL.name) {

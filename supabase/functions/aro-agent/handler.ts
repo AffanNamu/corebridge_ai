@@ -105,6 +105,7 @@ import {
 } from './state.ts';
 import { changesPackages, ciDecision, type InstallSaver, PACKAGE_CHECKED_TOOLS, PARALLEL_READS, type SandboxRun, SETUP_FAILED_EXIT, toolDefinitions, ToolRunner } from './tools.ts';
 import { FINAL_REPORT_RULE, stepsText, untoldSteps } from '../_shared/final_report.ts';
+import { wantsParts } from '../_shared/parts/help.ts';
 import { PROGRESS_NOTES_RULE, FollowThrough, isAroNote, nonStopSays, SilenceCounter, userSaidGoOn, userTexts, withNudge } from '../_shared/progress_notes.ts';
 import { ONE_ASSISTANT_RULE, SIDE_QUESTION_RULE } from '../_shared/one_assistant.ts';
 import { SPOKEN_INPUT_CODE_RULE, SPOKEN_INPUT_RULE } from '../_shared/spoken.ts';
@@ -845,8 +846,11 @@ export async function runAgent(
   if (!state.ci) runner.otherSource = options.otherSource;
   // Found tools stay offered: the ones already used in this session, and those find_tools returns.
   options.mcp?.activateUsed(state.transcript);
+  runner.parts = options.accounts?.db;
+  // The parts library is offered for work on hardware only.
+  const hardware = () => !!runner.parts && wantsParts(userTexts(state.transcript).join('\n').slice(-8_000));
   const tools = () => [
-    ...toolsAllowed(toolDefinitions({ sandbox: runner.sandboxEnabled, docs: runner.docsEnabled, helpers: true, otherRepos: !!runner.otherSource }), options.capabilities),
+    ...toolsAllowed(toolDefinitions({ sandbox: runner.sandboxEnabled, docs: runner.docsEnabled, helpers: true, otherRepos: !!runner.otherSource, parts: hardware() }), options.capabilities),
     ...(options.mcp?.definitions() ?? []),
     ...(state.ci ? [] : options.services?.definitions() ?? []),
     ...(runner.accounts ? [CONNECT_TOOL] : []),

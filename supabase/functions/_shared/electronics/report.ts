@@ -1,6 +1,7 @@
 // The written result of an electronics or chip design (docs/ELECTRONICS_AND_CHIPS.md), in Markdown: the result first, then what
 // shows it, then what nobody has checked yet, then the design itself. Every figure is one the tools gave.
 
+import { type Checked, limitSource } from '../parts/ratings.ts';
 import { filmOfDesign } from '../explain/from_design.ts';
 import { problems } from '../explain/scene.ts';
 import { cautions, hazardIn, usedOnPatients } from '../visual/safety.ts';
@@ -19,7 +20,7 @@ const count = (n: number, one: string, more = `${one}s`) => `${n.toLocaleString(
 const LAYOUT = /\b(?:pcbs?|gerbers?|board layouts?|(?:pcb|board|mask|physical|chip) (?:layout|design|routing)|gds(?:ii)?|oasis file|place and route|tape-?out)\b/i;
 
 /** What was not checked, in plain words. */
-export function limits(kind: 'logic' | 'circuit', r: EdaResult, brief: string): string[] {
+export function limits(kind: 'logic' | 'circuit', r: EdaResult, brief: string, compared = false): string[] {
   const out = kind === 'logic'
     ? [
       'The proof covers the rules in this report and nothing else. A behaviour that no rule and no requirement mentions was not looked at.',
@@ -31,7 +32,9 @@ export function limits(kind: 'logic' | 'circuit', r: EdaResult, brief: string): 
     ]
     : [
       'Simulated, not built or measured. Parts use general models, not the makers\' own, so compare important figures with the data sheets.',
-      'The part limits are the ones on the parts list above. Take the real ones from the data sheet of the part you buy.',
+      compared
+        ? 'Only the limits that name a data sheet above come from the maker, for the temperature and cooling given there; the others are typical. Compare them with the data sheet of the part you buy.'
+        : 'The part limits are the ones on the parts list above. Take the real ones from the data sheet of the part you buy.',
       'Board layout, interference, and how parts heat each other were not simulated.',
     ];
   if (LAYOUT.test(brief)) out.push('No board or chip layout was made: ARO can\'t do that yet, so there are no Gerber or GDSII files.');
@@ -199,7 +202,7 @@ export function logicReport(plan: LogicPlan, d: LogicDesign, r: EdaResult, v: Ve
   return out.join('\n');
 }
 
-export function circuitReport(d: CircuitDesign, r: EdaResult, v: Verdict, brief: string, rounds: number, seen?: Seen, mistakes: string[] = []): string {
+export function circuitReport(d: CircuitDesign, r: EdaResult, v: Verdict, brief: string, rounds: number, seen?: Seen, mistakes: string[] = [], checked: Checked[] = []): string {
   const values = r.simulation?.values ?? {};
   const out = [`# ${d.title}`, '', v.passed ? '**Result: every requirement is met in the simulation.**' : '**Result: not finished. It does not meet everything yet, see "Still open".**', '', d.summary, ''];
   const danger = cautions(hazardIn(brief), usedOnPatients(brief), true);
@@ -221,12 +224,13 @@ export function circuitReport(d: CircuitDesign, r: EdaResult, v: Verdict, brief:
   if (t.length) out.push('Only parts with a temperature in their model change with it: transistors and diodes do, plain resistors and capacitors here do not.', '');
   out.push(...mistakes);
   const load = (ref: string) => (r.stress ?? []).filter((x) => x.ref.toLowerCase() === ref.toLowerCase()).map((x) => `${amount(x.value, STRESS_UNIT[x.what])} of ${amount(x.limit, STRESS_UNIT[x.what])}${x.what === 'gate_volts' ? ' (gate)' : ''}, ${x.percent}%`).join('; ');
-  out.push('## Parts', '', ...table(['Part', 'What', 'Load and limit'], d.parts.filter((p) => !p.outside).map((p) => [p.ref, p.what, load(p.ref) || 'not checked'])), '');
+  out.push('## Parts', '', ...table(['Part', 'What', 'Load and limit', ...(checked.length ? ['Where the limit is from'] : [])],
+    d.parts.filter((p) => !p.outside).map((p) => [p.ref, p.what, load(p.ref) || 'not checked', ...(checked.length ? [limitSource(p, checked)] : [])])), '');
   const around = d.parts.filter((p) => p.outside);
   if (around.length) out.push(`Not part of the circuit, only there for the test: ${around.map((p) => `${p.ref} (${p.what})`).join(', ')}.`, '');
   out.push(...open(v));
   if (d.assumptions.length) out.push('## What ARO assumed', '', list(d.assumptions), '');
-  out.push('## Not checked', '', list(limits('circuit', r, brief)), '', '## Netlist', '', '```spice', d.netlist.trimEnd(), '```', '', 'Analyses:', '',
+  out.push('## Not checked', '', list(limits('circuit', r, brief, checked.some((c) => Object.keys(c.limits).length > 0))), '', '## Netlist', '', '```spice', d.netlist.trimEnd(), '```', '', 'Analyses:', '',
     list(d.analyses.map((a) => `${a.title}: \`${a.command}\`${a.measures.length ? ` (${a.measures.map((m) => `\`${m.name} ${m.what}\``).join(', ')})` : ''}`)), '',
     '## Record', '', `Tools: ${Object.entries(r.tools).map((x) => x.join(' ')).join(', ')}. ${count(rounds, 'round')} of design and checking.`, '');
   return out.join('\n');

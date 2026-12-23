@@ -50,6 +50,7 @@ const TOOLS: Record<string, ToolRow> = {
   web_search: ['Web search', 'Search the web.', 'research', 'read', 'none', CODE],
   read_webpage: ['Read a web page', 'Read the text of a web page.', 'research', 'read', 'none', CODE],
   lookup_docs: ['Look up docs', "Read a library's official documentation.", 'research', 'read', 'none', CODE],
+  look_up_part: ['Look up a part', "Pins, package and the maker's data sheet of a real electronic part.", 'science', 'read', 'none', BOTH],
   read_skill: ['Read a skill', 'Open the instructions of a method skill.', 'planning', 'read', 'none', CODE],
   calculate: ['Calculate', 'Exact arithmetic.', 'science', 'read', 'none', CODE],
   date_math: ['Date maths', 'Exact date and time arithmetic.', 'science', 'read', 'none', CODE],
