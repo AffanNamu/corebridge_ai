@@ -706,7 +706,7 @@ def layout(d: dict, c: dict, W: float, H: float, seeds: list, seconds: float) ->
     nets = []
     for net, pins in d["nets"].items():
         pins = [tuple(x.split(".", 1)) for x in pins]
-        nets.append((0.05 if net == "GND" else 0.6 if len(pins) > 8 else 1 + 1.5 * min(3, amps.get(net, 0)), pins))
+        nets.append((0.05 if net == "GND" else 0.6 if len(pins) > 8 else 1 + 4 * min(2, amps.get(net, 0)), pins))
     near = []
     for ref, p in c["parts"].items():
         to = str(p.get("near") or "")
@@ -753,7 +753,7 @@ def size(d: dict, c: dict, more: float) -> tuple:
                 wide = max(wide, b[2] - b[0] + corner)
             else:
                 high = max(high, b[3] - b[1] + corner)
-    area = area * 2.0 * more + (4 * 55 if d.get("holes", True) else 0)
+    area = area * 1.65 * more + (4 * 55 if d.get("holes", True) else 0)
     w = max(math.sqrt(area * 1.35), longest + 4, wide)
     return float(math.ceil(w)), float(math.ceil(max(area / w, deep + 4, high)))
 
@@ -787,7 +787,7 @@ def labels(board, d: dict, c: dict, W: float, H: float, X: float, Y: float) -> i
             body[ref] = (min(b[0] for b in drawn), min(b[1] for b in drawn), max(b[2] for b in drawn), max(b[3] for b in drawn))
             taken[pcbnew.F_SilkS].append(body[ref])
 
-    def put(text, layer, spots) -> bool:
+    def put(text, layer, spots, but=None) -> bool:
         for size_, angle, x, y in spots:
             text.SetTextSize(pcbnew.VECTOR2I(MM(size_), MM(size_)))
             text.SetTextThickness(MM(size_ * 0.15))
@@ -796,7 +796,7 @@ def labels(board, d: dict, c: dict, W: float, H: float, X: float, Y: float) -> i
             x0, y0, x1, y1 = mm(text.GetBoundingBox(), 0.05)
             if x0 < X + 0.5 or y0 < Y + 0.5 or x1 > X + W - 0.5 or y1 > Y + H - 0.5:
                 continue
-            if all(x1 <= a or x0 >= e or y1 <= b or y0 >= f for a, b, e, f in taken[layer]):
+            if all(x1 <= a or x0 >= e or y1 <= b or y0 >= f for a, b, e, f in taken[layer] if (a, b, e, f) != but):
                 taken[layer].append((x0, y0, x1, y1))
                 return True
         return False
@@ -809,7 +809,7 @@ def labels(board, d: dict, c: dict, W: float, H: float, X: float, Y: float) -> i
             half = wide * size_ * 0.5
             for gap in (0.3, 0.8, 1.4):
                 v, h = gap + size_ * 0.65, gap + half
-                for slide in (0, 0.6, -0.6, 1.4, -1.4):
+                for slide in (0, 0.6, -0.6, 1.4, -1.4, (x1 - x0) * 0.3, (x0 - x1) * 0.3):
                     out += [(size_, 0, mx + slide, y0 - v), (size_, 0, mx + slide, y1 + v), (size_, 0, x0 - h, my + slide), (size_, 0, x1 + h, my + slide)]
                     out += [(size_, 90, x0 - v, my + slide), (size_, 90, x1 + v, my + slide)]
         return out
@@ -819,7 +819,9 @@ def labels(board, d: dict, c: dict, W: float, H: float, X: float, Y: float) -> i
         text.SetKeepUpright(True)
         text.SetHorizJustify(pcbnew.GR_TEXT_H_ALIGN_CENTER)
         text.SetVertJustify(pcbnew.GR_TEXT_V_ALIGN_CENTER)
-        if not put(text, pcbnew.F_SilkS, around(body[ref], len(ref) * 0.9)):
+        x0, y0, x1, y1 = body[ref]
+        inside = [(1.0, 0, (x0 + x1) / 2 + u * (x1 - x0), (y0 + y1) / 2 + v * (y1 - y0)) for u in (0, 0.2, -0.2) for v in (0, 0.2, -0.2, 0.35, -0.35)]
+        if not put(text, pcbnew.F_SilkS, around(body[ref], len(ref) * 0.9)) and not put(text, pcbnew.F_SilkS, inside, body[ref]):
             text.SetVisible(False)
             left_out += 1
 
@@ -842,7 +844,7 @@ def labels(board, d: dict, c: dict, W: float, H: float, X: float, Y: float) -> i
             b, half = body[f.GetReference()], len(net) * 0.9 * 0.8 * 0.5
             t = words(net, pcbnew.F_SilkS)
             tall = b[3] - b[1] > b[2] - b[0]
-            if put(t, pcbnew.F_SilkS, [q for gap in (0.35, 0.8, 1.6) for q in ([(0.8, 0, b[0] - gap - half, y), (0.8, 0, b[2] + gap + half, y)] if tall else [(0.8, 90, x, b[1] - gap - half), (0.8, 90, x, b[3] + gap + half)])]):
+            if put(t, pcbnew.F_SilkS, [q for gap in (0.35, 0.8, 1.6, 2.2) for m in (0, 0.7, -0.7) for q in ([(0.8, 0, b[0] - gap - half, y + m), (0.8, 0, b[2] + gap + half, y + m)] if tall else [(0.8, 90, x + m, b[1] - gap - half), (0.8, 90, x + m, b[3] + gap + half)])]):
                 board.Add(t)
     for value, size_, shift in ((d["title"][:48], 1.5, -1.4), ("Designed with ARO AI", 1.0, 1.4)):
         size_ = min(size_, (W - 12) / max(1, len(value)) / 0.95)
@@ -953,6 +955,61 @@ def route(folder: str, name: str, seconds: float) -> dict:
     pcbnew.ZONE_FILLER(board).Fill(board.Zones())
     pcbnew.SaveBoard(path + ".kicad_pcb", board)
     return {"ok": bool(ok), "seconds": round(time.time() - began, 1), "log": log[-600:]}
+
+
+def stitch(folder: str, name: str) -> int:
+    """Joins the ground of the front and the back at many places: a short way back for the current, and the heat of a part with a
+    large ground pad gets to the other side. Only where both sides are ground already, so nothing else can be touched."""
+    path = "%s/%s.kicad_pcb" % (folder, name)
+    board = pcbnew.LoadBoard(path)
+    zones = [z for z in board.Zones() if not z.GetIsRuleArea() and z.GetNetname().lstrip("/") == "GND"]
+    if len(zones) < 2:
+        return 0
+    fills = [z.GetFilledPolysList(z.GetFirstLayer()) for z in zones]
+    holes, pads, big = [], [], []
+    for f in board.GetFootprints():
+        for p in f.Pads():
+            b = p.GetBoundingBox()
+            pads.append((b.GetLeft(), b.GetTop(), b.GetRight(), b.GetBottom()))
+            if p.GetDrillSizeX():
+                holes.append((p.GetPosition().x, p.GetPosition().y))
+            elif p.GetNetname().lstrip("/") == "GND" and b.GetWidth() / 1e6 * b.GetHeight() / 1e6 > 12:
+                big.append(b)
+    holes += [(t.GetPosition().x, t.GetPosition().y) for t in board.GetTracks() if t.GetClass() == "PCB_VIA"]
+    ring = [(math.cos(k * math.pi / 6) * MM(0.45), math.sin(k * math.pi / 6) * MM(0.45)) for k in range(12)]
+    made = 0
+
+    def via(x, y, apart):
+        nonlocal made
+        x, y = int(x), int(y)
+        if any(math.hypot(x - a, y - b) < apart for a, b in holes) or any(a - MM(0.4) < x < c_ + MM(0.4) and b - MM(0.4) < y < d_ + MM(0.4) for a, b, c_, d_ in pads):
+            return
+        if not all(f.Contains(pcbnew.VECTOR2I(int(x + u), int(y + v))) for f in fills for u, v in ring + [(0, 0)]):
+            return
+        t = pcbnew.PCB_VIA(board)
+        t.SetPosition(pcbnew.VECTOR2I(x, y))
+        t.SetWidth(MM(RULES["via"]))
+        t.SetDrill(MM(RULES["drill"]))
+        t.SetNet(zones[0].GetNet())
+        board.Add(t)
+        holes.append((x, y))
+        made += 1
+    for b in big:
+        for far in (0.8, 1.9):
+            x0, y0, x1, y1 = b.GetLeft() - MM(far), b.GetTop() - MM(far), b.GetRight() + MM(far), b.GetBottom() + MM(far)
+            for k in range(int((x1 - x0) / MM(1.2)) + 1):
+                via(x0 + k * MM(1.2), y0, MM(1.0))
+                via(x0 + k * MM(1.2), y1, MM(1.0))
+            for k in range(int((y1 - y0) / MM(1.2)) + 1):
+                via(x0, y0 + k * MM(1.2), MM(1.0))
+                via(x1, y0 + k * MM(1.2), MM(1.0))
+    e = board.GetBoardEdgesBoundingBox()
+    for i in range(int(e.GetHeight() / MM(1.25))):
+        for j in range(int(e.GetWidth() / MM(1.25))):
+            via(e.GetLeft() + (j + 0.5) * MM(1.25), e.GetTop() + (i + 0.5) * MM(1.25), MM(7))
+    pcbnew.ZONE_FILLER(board).Fill(board.Zones())
+    pcbnew.SaveBoard(path, board)
+    return made
 
 
 def drc(folder: str, name: str) -> dict:
@@ -1214,9 +1271,10 @@ def main(source: str, folder: str, budget: float) -> dict:
             make_board(d, c, names, comps, spots["at"], W, H, folder, name)
             project(folder, name, d)
             routed = route(folder, name, min(240, max(40, left() * 0.45)))
+            tied = stitch(folder, name) if routed["ok"] else 0
             rep = drc(folder, name)
             errors, open_ = [x for x in rows(rep) if x["severity"] == "error" and x["type"] != "unconnected_items"], len(rep.get("unconnected_items", []))
-            one = {"size": [W, H], "placed": True, "wire_mm": spots["wire"], "router_seconds": routed["seconds"], "errors": len(errors), "open": open_}
+            one = {"size": [W, H], "placed": True, "wire_mm": spots["wire"], "router_seconds": routed["seconds"], "ground_ties": tied, "errors": len(errors), "open": open_}
             tries.append(one)
             score = (open_, len(errors), W * H)
             if best is None or score < best[0]:
