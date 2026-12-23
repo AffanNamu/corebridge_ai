@@ -10,6 +10,8 @@
 //   memory_set  { enabled }
 //   memory_add  { content }        (manual entry)
 //   memory_delete { id } | memory_clear
+//   parts_find  { query, offset? }                              → { match, whole, more, parts }  (ARO's parts library, the same for everyone)
+//   part_get    { id }                                          → { part }  (with its pins)
 //
 // Everything is scoped to the signed-in user; the database functions are
 // service_role only.
@@ -21,6 +23,8 @@ import type { VerifiedUser } from '../_shared/firebase-auth.ts';
 import { CORS_HEADERS, errorResponse, jsonResponse } from '../_shared/http.ts';
 import { chunkDocument, embeddingText, embedTexts, retrieve } from '../_shared/knowledge.ts';
 import { kindOf } from '../_shared/memory.ts';
+import { findParts, type Part, partNames, searchParts } from '../_shared/parts/find.ts';
+import { presentAddress } from '../_shared/parts/sheet.ts';
 
 export interface KnowledgeDeps {
   verify: (req: Request) => Promise<VerifiedUser | null>;
@@ -58,6 +62,9 @@ async function readUpload(body: any): Promise<{ name: string; kind: DocKind; tex
     return { error: (err as Error).message, status: 422 };
   }
 }
+const PARTS_PAGE = 10;
+/** A part for a list. Only web addresses leave here as links. */
+const listed = (p: Part) => ({ id: p.id, name: p.name, about: p.about, package: p.package, pin_count: p.pin_count, sheet: /^https?:\/\//i.test(p.sheet) ? presentAddress(p.sheet) : '' });
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 function fromBase64(data: string): Uint8Array {
@@ -149,6 +156,24 @@ export async function handleRequest(req: Request, deps: KnowledgeDeps): Promise<
         return jsonResponse({ deleted: await db.rpc('aro_memory_delete', { p_user: uid, p_id: body.id }) });
       case 'memory_clear':
         return jsonResponse({ deleted: await db.rpc('aro_memory_clear', { p_user: uid }) });
+      case 'parts_find': {
+        const query = typeof body.query === 'string' ? body.query.trim().slice(0, 200) : '';
+        const offset = Number.isInteger(body.offset) ? Math.min(Math.max(body.offset, 0), 500) : 0;
+        if (query.length < 2) return errorResponse('Type a part number, or what the part does.', 400);
+        // A part number alone, however it is written; anything else is a search by what the part does.
+        const names = partNames(query, 2);
+        if (!offset && names.length === 1 && query.replace(names[0], '').trim().length < 2) {
+          const [f] = await findParts(db, names, 12);
+          if (f && f.match !== 'none') return jsonResponse({ match: f.match, whole: true, more: false, parts: f.parts.map((p) => listed(p)) });
+        }
+        const { whole, parts } = await searchParts(db, query, { limit: PARTS_PAGE + 1, offset });
+        return jsonResponse({ match: 'search', whole, more: parts.length > PARTS_PAGE, parts: parts.slice(0, PARTS_PAGE).map((p) => listed(p)) });
+      }
+      case 'part_get': {
+        if (!Number.isInteger(body.id) || body.id < 1 || body.id > 2_000_000_000) return errorResponse('Invalid part id', 400);
+        const part = await db.rpc<Part | null>('aro_part_get', { p_id: body.id });
+        return part ? jsonResponse({ part: { ...listed(part), pins: part.pins ?? [] } }) : errorResponse('This part is no longer in the library.', 404);
+      }
       default:
         return errorResponse('Unknown action', 400);
     }

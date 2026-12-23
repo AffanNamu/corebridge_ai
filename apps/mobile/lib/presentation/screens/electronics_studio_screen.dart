@@ -12,6 +12,7 @@ import '../widgets/aro_ui.dart';
 import '../widgets/asset_widgets.dart';
 import '../widgets/chat_result.dart' show electronicsSummary;
 import '../widgets/electronics/circuit_pictures.dart';
+import '../widgets/electronics/part_lookup.dart';
 import '../widgets/explain_film.dart' show hasFilm;
 import '../widgets/plan_card.dart';
 import '../widgets/shell_menu_button.dart';
@@ -103,6 +104,12 @@ class _ElectronicsStudioScreenState extends ConsumerState<ElectronicsStudioScree
               const SizedBox(height: 12),
               tested,
             ],
+            const SizedBox(height: 12),
+            PartLookup(onUse: (name) => setState(() {
+                  if (_explain) _kind = DesignKind.circuit;
+                  final all = [_brief.text.trim(), 'Use the part $name.'].where((x) => x.isNotEmpty).join('\n');
+                  _brief.text = all.length > maxBrief ? all.substring(0, maxBrief) : all;
+                })),
             const SizedBox(height: 20),
             Text('Your designs', style: Theme.of(context).textTheme.titleLarge),
             const SizedBox(height: 8),

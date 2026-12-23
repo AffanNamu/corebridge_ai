@@ -160,6 +160,9 @@ void main() {
     await tester.pump();
     expect(jobs.sent.single.$1, 'explain.film');
     expect(jobs.sent.single.$2, {'brief': 'Show me how an 8-bit processor works.'});
+    // The user's own designs stand under the look-up of parts.
+    await tester.dragUntilVisible(find.text('How an 8-bit processor works'), find.byType(ListView).first, const Offset(0, -200));
+    await tester.pump();
     expect(find.text('How an 8-bit processor works'), findsOneWidget);
     await tester.pump(const Duration(seconds: 1));
     await tester.pumpWidget(const SizedBox());

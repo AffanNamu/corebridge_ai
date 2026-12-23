@@ -7,6 +7,7 @@ import { PDFDocument, StandardFonts } from 'npm:pdf-lib@1.17.1';
 import { handleRequest as chatRequest } from '../ai-router/handler.ts';
 import { handleRequest as codeRequest } from '../aro-agent/handler.ts';
 import { handleRequest as studioRequest } from '../aro-studio/handler.ts';
+import { handleRequest as knowledgeRequest } from '../aro-knowledge/handler.ts';
 import { electronicsDesign } from '../aro-jobs/electronics_engine.ts';
 import { findParts, partNames, partText, searchParts } from '../_shared/parts/find.ts';
 import { lookUpPart, partHelp, partsInMessage, partsNote, quoteNote, sheetLinks, wantsParts } from '../_shared/parts/help.ts';
@@ -276,4 +277,22 @@ Deno.test({ name: 'ARO Code and the Workspace get the tool for hardware work, an
     body: JSON.stringify({ provider: 'openai', model: 'gpt-test', apiKey: 'sk-test', message: 'How do I wire a BME280 to my Arduino?' }) }), { verify, db, fetchImpl: m.fetchImpl, env: () => undefined } as any);
   await r.text();
   assertStringIncludes(JSON.stringify(studio.seen), '0x76');
+} });
+
+Deno.test({ name: 'the look-up in Electronics Studio: by number, by what it does, one part with its pins, signed in only', ...pg, fn: async () => {
+  const db = await library();
+  const call = async (body: unknown, who: any = verify) => {
+    const r = await knowledgeRequest(new Request('http://x/aro-knowledge', { method: 'POST', body: JSON.stringify(body) }), { verify: who, db, env: () => undefined });
+    return { status: r.status, ...await r.json() };
+  };
+  const one = await call({ action: 'parts_find', query: 'LM358N' });
+  assertEquals([one.match, one.parts.map((p: any) => p.name), one.parts[0].pins], ['order', ['LM358'], undefined]);
+  const found = await call({ action: 'parts_find', query: '3.3 V LDO 500 mA SOT-223' });
+  assertEquals([found.match, found.whole, found.parts[0].name], ['search', true, 'LP38693MP-3.3']);
+  assertEquals((await call({ action: 'parts_find', query: 'zebra unicorn' })).parts, []);
+  const { part } = await call({ action: 'part_get', id: one.parts[0].id });
+  assertEquals([part.name, part.pins.length], ['LM358', 8]);
+  assert(part.sheet.startsWith('http'));
+  assertEquals([(await call({ action: 'part_get', id: 999999 })).status, (await call({ action: 'part_get', id: '1' })).status, (await call({ action: 'parts_find', query: ' ' })).status], [404, 400, 400]);
+  assertEquals((await call({ action: 'parts_find', query: 'LM358' }, () => Promise.resolve(null))).status, 401);
 } });

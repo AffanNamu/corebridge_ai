@@ -5,6 +5,7 @@ import { Check, PlayCircle } from 'lucide-react';
 import { hasFilm } from '@/components/ExplainFilm';
 import { AssetDialog } from '@/components/AssetDialog';
 import { CircuitPictures } from '@/components/electronics/CircuitPictures';
+import { PartLookup } from '@/components/electronics/PartLookup';
 import { StudioGlyph } from '@/components/Icons';
 import { PlanCard } from '@/components/PlanCard';
 import { Shell } from '@/components/Shell';
@@ -101,6 +102,8 @@ export default function ElectronicsStudioPage() {
               <p className="mt-4 border-t border-border pt-3 text-sm text-text-muted">{of.note}</p>
             </section>
           </div>
+
+          <PartLookup onUse={(name) => { if (explain) setKind('circuit'); setBrief((b) => [b.trim(), `Use the part ${name}.`].filter(Boolean).join('\n').slice(0, MAX_BRIEF)); }} />
 
           <h2 className="mb-3 mt-8 text-xl font-semibold">Your designs</h2>
           {designs === null ? <p className="text-text-muted">Loading…</p> : designs.length === 0 ? <p className="text-text-muted">No designs yet. Start one above.</p> : (
