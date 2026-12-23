@@ -33,6 +33,7 @@ RUN mkdir -p /opt/aro-pcb/jre && cd /opt/aro-pcb \
 # In a Python of its own: it brings newer copies of packages that Debian's Python here already has.
 RUN python3 -m venv /opt/aro/venv && /opt/aro/venv/bin/pip install --no-cache-dir runpod==1.12.0 && useradd -m sandbox
 COPY sandbox/handler.py /opt/aro/handler.py
+COPY board/image/SOURCES.md /opt/aro/SOURCES.md
 
 RUN /opt/aro/venv/bin/python3 -c "import runpod; print(runpod.__version__)" && /usr/bin/python3 -c "import pcbnew, numpy, scipy, PIL; print(pcbnew.Version(), numpy.__version__, scipy.__version__)" && kicad-cli version
 WORKDIR /tmp

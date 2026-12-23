@@ -248,8 +248,8 @@ one, and quotes single figures with the page.
 Separate programs, started by ARO's board tool in its own image and not changed: **KiCad** 10.0.9 (https://www.kicad.org, GPL-3.0-or-later)
 with its symbol and footprint libraries (CC BY-SA 4.0 with the exception quoted above: designs made with them are free of its
 conditions), **Freerouting** 2.6.0 (https://github.com/freerouting/freerouting, GPL-3.0), **Eclipse Temurin** 25 (GPL-2.0 with the Classpath
-exception), and **NumPy**, **SciPy** (BSD-3-Clause) and **Pillow** (MIT-CMU). If that image is ever distributed, the source of the GPL programs
-must be offered with it.
+exception), and **NumPy**, **SciPy** (BSD-3-Clause) and **Pillow** (MIT-CMU). The image is public; `infra/board/image/SOURCES.md`,
+also inside it as `/opt/aro/SOURCES.md`, says where the source of each program is.
 
 The order of work, several checks and the approach of the current calculation in
 `supabase/functions/_shared/electronics/pcb_runner.py` follow **kicad-pcb-workflow** (https://github.com/hminhphi/kicad-pcb-workflow):
