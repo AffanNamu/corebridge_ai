@@ -309,7 +309,10 @@ def schematic(d: dict, c: dict, folder: str, name: str) -> None:
             xs, ys = [q[3] for q in pins] or [0], [q[4] for q in pins] or [0]
             reach = max([len(c["owner"].get("%s.%s" % (ref, q[0]), "")) for q in pins] or [0]) * 1.1 + 6
             side = reach if any(q[5] in (0, 180) for q in pins) else 6
-            boxes.append([ref, unit, pins, min(xs) - side, max(xs) + side, min(ys) - 12, max(ys) + 12])
+            right = max(xs) + side
+            if len(pins) <= 3 and all(q[5] in (90, 270) for q in pins):
+                right = max(right, 6 + 1.15 * len(str(p.get("value") or "")))
+            boxes.append([ref, unit, pins, min(xs) - side, right, min(ys) - 12, max(ys) + 12])
     # Big parts first, then the rest in the order of the design; rows that fill a sheet about as wide as the paper.
     area = sum((b[4] - b[3]) * (b[6] - b[5]) for b in boxes)
     paper, W, H = next((x for x in [("A4", 297, 210), ("A3", 420, 297), ("A2", 594, 420), ("A1", 841, 594)] if area * 1.7 < (x[1] - 40) * (x[2] - 70)), ("A0", 1189, 841))
@@ -324,12 +327,20 @@ def schematic(d: dict, c: dict, folder: str, name: str) -> None:
         p = c["parts"][ref]
         lib = {q[1]: q[2] for q in kids(p["sym"], "property")}
         top, low = cy - max([q[4] for q in pins] or [0]), cy - min([q[4] for q in pins] or [0])
-        sideways = any(q[5] in (90, 270) for q in pins)
-        small = len(pins) <= 3
+        upright, flat = [q for q in pins if q[5] in (90, 270)], [q for q in pins if q[5] in (0, 180)]
+        above = [q for q in upright if q[5] == 270]
+        tx, left = cx, True
+        if len(pins) <= 3 and upright and not flat:
+            tx, up, down = cx + 3.2, cy - 1.27, cy + 1.27
+        elif above:
+            tx, up, down = cx + max(q[3] for q in above) + 2.2, top - 0.6, top + 1.3
+        elif upright:
+            tx, up, down = cx + min(q[3] for q in pins) + 2.54, top - 5.8, top - 3.8
+        else:
+            up, down, left = top - 3.8, low + 3.8, False
+
         def prop(key, value, dy, hide):
-            at = [cx + (3.2 if small and sideways else 0), dy, 0]
-            return ["property", Str(key), Str(value), ["at", *map(float, at)], ["effects", ["font", ["size", 1.27, 1.27]], *([["justify", "left"]] if small and sideways else [])], *([["hide", "yes"]] if hide else [])]
-        up, down = (cy - 1.27, cy + 1.27) if small and sideways else (top - (6.4 if sideways else 3.8), low + (6.4 if sideways else 3.8))
+            return ["property", Str(key), Str(value), ["at", float(tx), float(dy), 0], ["effects", ["font", ["size", 1.27, 1.27]], *([["justify", "left"]] if left else [])], *([["hide", "yes"]] if hide else [])]
         items.append(["symbol", ["lib_id", Str(p["symbol"])], ["at", cx, cy, 0], ["unit", unit], ["exclude_from_sim", "no"], ["in_bom", "yes"], ["on_board", "yes"], ["dnp", "no"], ["uuid", Str(ident(ref, unit))],
                       prop("Reference", ref, up, False), prop("Value", str(p.get("value") or p["symbol"].split(":")[1]), down, False), prop("Footprint", p["footprint"], cy, True),
                       prop("Datasheet", lib.get("Datasheet", ""), cy, True), prop("Description", lib.get("Description", ""), cy, True), *([prop("MPN", str(p["mpn"]), cy, True)] if p.get("mpn") else []),
@@ -452,7 +463,8 @@ def project(folder: str, name: str, d: dict) -> None:
              "pcb_color": "rgba(0, 0, 0, 0.000)", "priority": 2147483647, "schematic_color": "rgba(0, 0, 0, 0.000)", "track_width": RULES["track"], "tuning_profile": "", "via_diameter": RULES["via"], "via_drill": RULES["drill"], "wire_width": 6}
     classes, patterns = [plain], []
     for net, a in sorted(amps.items()):
-        w = max(RULES["track"], min(WIDEST, math.ceil(width_for(a) * 20) / 20))
+        # Wider than the heat asks for: a supply track also has to lose little voltage. The router narrows it at fine pins.
+        w = max(RULES["track"], min(WIDEST, math.ceil(width_for(a) * 20) / 20), 0.5 if a >= 0.3 else 0.3 if a >= 0.05 else 0)
         if w > RULES["track"]:
             label = "W%g" % w
             if not any(k["name"] == label for k in classes):
@@ -746,6 +758,101 @@ def size(d: dict, c: dict, more: float) -> tuple:
     return float(math.ceil(w)), float(math.ceil(max(area / w, deep + 4, high)))
 
 
+def labels(board, d: dict, c: dict, W: float, H: float, X: float, Y: float) -> int:
+    """The printing on the board: each name next to its part, on free board, never on a pad, a part or another name. What finds no
+    place is left out and counted."""
+    def mm(b, grow=0.0):
+        return b.GetLeft() / 1e6 - grow, b.GetTop() / 1e6 - grow, b.GetRight() / 1e6 + grow, b.GetBottom() / 1e6 + grow
+    taken = {pcbnew.F_SilkS: [], pcbnew.B_SilkS: []}
+    body, left_out = {}, 0
+    for f in board.GetFootprints():
+        ref, drawn = f.GetReference(), []
+        for pad in f.Pads():
+            taken[pcbnew.F_SilkS].append(mm(pad.GetBoundingBox(), 0.2))
+            if pad.GetAttribute() in (pcbnew.PAD_ATTRIB_PTH, pcbnew.PAD_ATTRIB_NPTH):
+                taken[pcbnew.B_SilkS].append(mm(pad.GetBoundingBox(), 0.3))
+        for g in f.GraphicalItems():
+            if "TEXT" in g.GetClass():
+                continue
+            if g.GetLayer() == pcbnew.F_Fab:
+                drawn.append(mm(g.GetBoundingBox()))
+            elif g.GetLayer() == pcbnew.F_SilkS:
+                x0, y0, x1, y1 = mm(g.GetBoundingBox(), 0.12)
+                if min(x1 - x0, y1 - y0) < 0.6:
+                    taken[pcbnew.F_SilkS].append((x0, y0, x1, y1))
+                else:
+                    taken[pcbnew.F_SilkS] += [(x0, y0, x1, y0 + 0.3), (x0, y1 - 0.3, x1, y1), (x0, y0, x0 + 0.3, y1), (x1 - 0.3, y0, x1, y1)]
+        drawn += [mm(pad.GetBoundingBox()) for pad in f.Pads()]
+        if drawn:
+            body[ref] = (min(b[0] for b in drawn), min(b[1] for b in drawn), max(b[2] for b in drawn), max(b[3] for b in drawn))
+            taken[pcbnew.F_SilkS].append(body[ref])
+
+    def put(text, layer, spots) -> bool:
+        for size_, angle, x, y in spots:
+            text.SetTextSize(pcbnew.VECTOR2I(MM(size_), MM(size_)))
+            text.SetTextThickness(MM(size_ * 0.15))
+            text.SetTextAngleDegrees(angle)
+            text.SetPosition(pcbnew.VECTOR2I(MM(x), MM(y)))
+            x0, y0, x1, y1 = mm(text.GetBoundingBox(), 0.05)
+            if x0 < X + 0.5 or y0 < Y + 0.5 or x1 > X + W - 0.5 or y1 > Y + H - 0.5:
+                continue
+            if all(x1 <= a or x0 >= e or y1 <= b or y0 >= f for a, b, e, f in taken[layer]):
+                taken[layer].append((x0, y0, x1, y1))
+                return True
+        return False
+
+    def around(box, wide):
+        x0, y0, x1, y1 = box
+        mx, my = (x0 + x1) / 2, (y0 + y1) / 2
+        out = []
+        for size_ in (1.0, 0.8):
+            half = wide * size_ * 0.5
+            for gap in (0.3, 0.8, 1.4):
+                v, h = gap + size_ * 0.65, gap + half
+                for slide in (0, 0.6, -0.6, 1.4, -1.4):
+                    out += [(size_, 0, mx + slide, y0 - v), (size_, 0, mx + slide, y1 + v), (size_, 0, x0 - h, my + slide), (size_, 0, x1 + h, my + slide)]
+                    out += [(size_, 90, x0 - v, my + slide), (size_, 90, x1 + v, my + slide)]
+        return out
+    parts = [f for f in board.GetFootprints() if f.GetReference() in c["parts"]]
+    for f in sorted(parts, key=lambda f: (body[f.GetReference()][2] - body[f.GetReference()][0]) * (body[f.GetReference()][3] - body[f.GetReference()][1])):
+        text, ref = f.Reference(), f.GetReference()
+        text.SetKeepUpright(True)
+        text.SetHorizJustify(pcbnew.GR_TEXT_H_ALIGN_CENTER)
+        text.SetVertJustify(pcbnew.GR_TEXT_V_ALIGN_CENTER)
+        if not put(text, pcbnew.F_SilkS, around(body[ref], len(ref) * 0.9)):
+            text.SetVisible(False)
+            left_out += 1
+
+    def words(value, layer):
+        t = pcbnew.PCB_TEXT(board)
+        t.SetText(value)
+        t.SetLayer(layer)
+        t.SetMirrored(layer == pcbnew.B_SilkS)
+        return t
+    # What a person has to know with a cable in the hand: the signal at each pin of a plug.
+    for f in parts:
+        pads = list(f.Pads())
+        if f.GetReference()[0] not in "JP" or len(pads) < 2 or len(pads) > 40 or any(p.GetAttribute() != pcbnew.PAD_ATTRIB_PTH for p in pads):
+            continue
+        for pad in pads:
+            net = c["owner"].get("%s.%s" % (f.GetReference(), pad.GetNumber()), "")
+            if not net or len(net) > 9:
+                continue
+            x, y = pad.GetPosition().x / 1e6, pad.GetPosition().y / 1e6
+            b, half = body[f.GetReference()], len(net) * 0.9 * 0.8 * 0.5
+            t = words(net, pcbnew.F_SilkS)
+            tall = b[3] - b[1] > b[2] - b[0]
+            if put(t, pcbnew.F_SilkS, [q for gap in (0.35, 0.8, 1.6) for q in ([(0.8, 0, b[0] - gap - half, y), (0.8, 0, b[2] + gap + half, y)] if tall else [(0.8, 90, x, b[1] - gap - half), (0.8, 90, x, b[3] + gap + half)])]):
+                board.Add(t)
+    for value, size_, shift in ((d["title"][:48], 1.5, -1.4), ("Designed with ARO AI", 1.0, 1.4)):
+        size_ = min(size_, (W - 12) / max(1, len(value)) / 0.95)
+        if size_ >= 0.8:
+            t = words(value, pcbnew.B_SilkS)
+            if put(t, pcbnew.B_SilkS, [(size_, 0, X + W / 2, Y + H / 2 + shift + k * 3 * s_) for k in range(12) for s_ in (1, -1)]):
+                board.Add(t)
+    return left_out
+
+
 def make_board(d: dict, c: dict, names: dict, comps: dict, spots: dict, W: float, H: float, folder: str, name: str):
     path = "%s/%s.kicad_pcb" % (folder, name)
     if os.path.exists(path):
@@ -816,6 +923,7 @@ def make_board(d: dict, c: dict, names: dict, comps: dict, spots: dict, W: float
             z.SetPadConnection(pcbnew.ZONE_CONNECTION_THT_THERMAL)
             z.SetIslandRemovalMode(pcbnew.ISLAND_REMOVAL_MODE_ALWAYS)
             board.Add(z)
+    c["unnamed"] = labels(board, d, c, W, H, X, Y)
     pcbnew.SaveBoard(path, board)
     return path
 
@@ -875,16 +983,37 @@ def flow(board, load: dict, folder: str) -> dict:
     ox, oy = bb.GetX() / 1e6 - GRID, bb.GetY() / 1e6 - GRID
     nx, ny = int(bb.GetWidth() / 1e6 / GRID) + 3, int(bb.GetHeight() / 1e6 / GRID) + 3
 
+    fine = 4
+
     def raster(polys):
-        img = Image.new("1", (nx, ny))
+        """How much of each cell is copper, from 0 to 1."""
+        img = Image.new("L", (nx * fine, ny * fine))
         pen = ImageDraw.Draw(img)
         for ps in polys:
             for i in range(ps.OutlineCount()):
                 for k, line in enumerate([ps.Outline(i)] + [ps.Hole(i, j) for j in range(ps.HoleCount(i))]):
-                    pts = [((line.CPoint(j).x / 1e6 - ox) / GRID - 0.5, (line.CPoint(j).y / 1e6 - oy) / GRID - 0.5) for j in range(line.PointCount())]
+                    pts = [((line.CPoint(j).x / 1e6 - ox) / GRID * fine - 0.5, (line.CPoint(j).y / 1e6 - oy) / GRID * fine - 0.5) for j in range(line.PointCount())]
                     if len(pts) > 2:
-                        pen.polygon(pts, fill=k == 0)
-        return np.array(img, bool)
+                        pen.polygon(pts, fill=1 if k == 0 else 0)
+        return np.asarray(img, np.float32).reshape(ny, fine, nx, fine).mean((1, 3))
+
+    def strokes(items, layer):
+        """The same for tracks and vias, from the distance to their middle line: exact in width."""
+        out = np.zeros((ny, nx), np.float32)
+        for t in items:
+            if not t.IsOnLayer(layer):
+                continue
+            hole = t.GetClass() == "PCB_VIA"
+            ax, ay, bx, by = t.GetStart().x / 1e6, t.GetStart().y / 1e6, t.GetEnd().x / 1e6, t.GetEnd().y / 1e6
+            half = (t.GetWidth(layer) if hole else t.GetWidth()) / 2e6
+            j0, j1 = max(0, int((min(ax, bx) - half - ox) / GRID) - 1), min(nx, int((max(ax, bx) + half - ox) / GRID) + 2)
+            i0, i1 = max(0, int((min(ay, by) - half - oy) / GRID) - 1), min(ny, int((max(ay, by) + half - oy) / GRID) + 2)
+            x, y = ox + (np.arange(j0, j1) + 0.5) * GRID - ax, (oy + (np.arange(i0, i1) + 0.5) * GRID - ay)[:, None]
+            dx, dy = bx - ax, by - ay
+            along = np.clip((x * dx + y * dy) / ((dx * dx + dy * dy) or 1), 0, 1)
+            cover = np.clip((half - np.hypot(x - along * dx, y - along * dy)) / GRID + 0.5, 0, 1)
+            out[i0:i1, j0:j1] = np.maximum(out[i0:i1, j0:j1], cover)
+        return out
 
     def poly(item, layer):
         s = pcbnew.SHAPE_POLY_SET()
@@ -896,8 +1025,9 @@ def flow(board, load: dict, folder: str) -> dict:
             if p.GetNetname() == net:
                 pads.setdefault("%s.%s" % (f.GetReference(), p.GetNumber()), []).append(p)
     mine = [t for t in board.GetTracks() if t.GetNetname() == net]
-    mask = np.array([raster([z.GetFilledPolysList(l) for z in board.Zones() if z.GetNetname() == net and z.IsOnLayer(l) and z.HasFilledPolysForLayer(l)] + [poly(t, l) for t in mine if t.IsOnLayer(l)]
-                            + [poly(p, l) for ps in pads.values() for p in ps if p.IsOnLayer(l)]) for l in layers])
+    poured = [raster([z.GetFilledPolysList(l) for z in board.Zones() if z.GetNetname() == net and z.IsOnLayer(l) and z.HasFilledPolysForLayer(l)]) for l in layers]
+    cover = np.array([np.maximum(np.maximum(poured[k], strokes(mine, l)), raster([poly(p, l) for ps in pads.values() for p in ps if p.IsOnLayer(l)])) for k, l in enumerate(layers)])
+    mask = cover > 0.05
     thick = board.GetDesignSettings().GetBoardThickness() / 1e6
 
     def cell(pos):
@@ -909,13 +1039,14 @@ def flow(board, load: dict, folder: str) -> dict:
     links += [(cell(p.GetPosition()), barrel(p.GetDrillSizeX() / 1e6) + 50, None) for ps in pads.values() for p in ps if p.GetDrillSizeX() > 0]
     for (i, j), _, _ in links:
         mask[:, i, j] = True
+        cover[:, i, j] = 1
 
     def cells(place):
         sel = np.zeros_like(mask)
         for p in pads.get(place, []):
             for k, l in enumerate(layers):
                 if p.IsOnLayer(l):
-                    sel[k] |= raster([poly(p, l)]) & mask[k]
+                    sel[k] |= (raster([poly(p, l)]) > 0.5) & mask[k]
         return sel
     source = cells(load["from"])
     if not source.any():
@@ -936,13 +1067,14 @@ def flow(board, load: dict, folder: str) -> dict:
         terms[place] = sel
         push[sel] += -float(a) / sel.sum()
     sheet = OZ_MM / RHO
-    gx, gy = sheet * (mask[:, :, 1:] & mask[:, :, :-1]), sheet * (mask[:, 1:] & mask[:, :-1])
+    pair = lambda a, b, on: np.where(on, sheet * 2 * a * b / np.where(on, a + b, 1), 0)  # noqa: E731
+    gx, gy = pair(cover[:, :, 1:], cover[:, :, :-1], mask[:, :, 1:] & mask[:, :, :-1]), pair(cover[:, 1:], cover[:, :-1], mask[:, 1:] & mask[:, :-1])
     vg = np.array([x[1] * bool(mask[0, x[0][0], x[0][1]]) for x in links])
     free = mask & ~source
     # Kirchhoff's law at every cell, solved directly; the copper of the source is at 0 V.
     (xa, xb), (ya, yb) = sides(mask)
     na, nb = np.concatenate([xa, ya, index[0, vi, vj]]), np.concatenate([xb, yb, index[1, vi, vj]])
-    g = np.concatenate([np.full(len(xa) + len(ya), sheet), vg])
+    g = np.concatenate([gx[mask[:, :, 1:] & mask[:, :, :-1]], gy[mask[:, 1:] & mask[:, :-1]], vg])
     where = np.full(mask.size, -1)
     where[index[free]] = np.arange(int(free.sum()))
     ra, rb, n = where[na], where[nb], int(free.sum())
@@ -962,20 +1094,26 @@ def flow(board, load: dict, folder: str) -> dict:
     jy[:, :-1] += iy / 2
     dense = np.hypot(jx, jy) / GRID
     loss = float((gx * (v[:, :, 1:] - v[:, :, :-1]) ** 2).sum() + (gy * (v[:, 1:] - v[:, :-1]) ** 2).sum() + ((vg * (v[0, vi, vj] - v[1, vi, vj]) ** 2).sum() if len(vg) else 0))
+
+    def across(k, x, y, dx, dy, w):
+        """The current through a cut across the track."""
+        long = math.hypot(dx, dy) or 1
+        ux, uy, room = dx / long, dy / long, min(1.0, long / 4e6)
+        steps, cuts = np.meshgrid(np.arange(-w / 2 - 1.5 * GRID, w / 2 + 1.5 * GRID, GRID / 4), np.linspace(-room, room, 21))
+        jj, ii = ((x + ux * cuts - uy * steps - ox) / GRID).astype(int), ((y + uy * cuts + ux * steps - oy) / GRID).astype(int)
+        ok = (ii >= 0) & (ii < ny) & (jj >= 0) & (jj < nx)
+        return abs(float((jx[k, ii[ok], jj[ok]] * ux + jy[k, ii[ok], jj[ok]] * uy).sum())) / 4 / 21
     # Each track outside pads and pours: the current through its middle against what its width may carry at 20 degrees warmer.
     worst = {"percent": 0.0}
-    poured = [np.zeros((ny, nx), bool) if not (zs := [q.GetFilledPolysList(l) for q in board.Zones() if q.GetNetname() == net and q.HasFilledPolysForLayer(l)]) else raster(zs) for l in layers]
     for t in mine:
         if t.GetClass() == "PCB_VIA":
             continue
         k = layers.index(t.GetLayer()) if t.GetLayer() in layers else None
         a, b, w = t.GetStart(), t.GetEnd(), t.GetWidth() / 1e6
         i, j = cell(pcbnew.VECTOR2I((a.x + b.x) // 2, (a.y + b.y) // 2))
-        if k is None or not mask[k, i, j] or poured[k][i, j]:
+        if k is None or not mask[k, i, j] or poured[k][i, j] > 0.5:
             continue
-        i0, i1, j0, j1 = max(0, i - 2), i + 3, max(0, j - 2), j + 3
-        near = dense[k, i0:i1, j0:j1][mask[k, i0:i1, j0:j1]]
-        amps = float(np.median(near)) * w
+        amps = across(k, (a.x + b.x) / 2e6, (a.y + b.y) / 2e6, b.x - a.x, b.y - a.y, w)
         percent = 100 * amps / amps_for(w * OZ_MM)
         if percent > worst["percent"]:
             worst = {"what": "track", "width": round(w, 2), "amps": round(amps, 2), "percent": round(percent, 1), "at": [round((a.x + b.x) / 2e6, 1), round((a.y + b.y) / 2e6, 1)], "layer": board.GetLayerName(t.GetLayer())}
@@ -1030,8 +1168,8 @@ def factory(folder: str, name: str, c: dict, comps: dict) -> list:
 def pictures(folder: str, name: str) -> list:
     pcb, sch, made = "%s/%s.kicad_pcb" % (folder, name), "%s/%s.kicad_sch" % (folder, name), []
     jobs = [(["kicad-cli", "sch", "export", "pdf", "-o", folder + "/schematic.pdf", sch], "schematic.pdf"),
-            (["kicad-cli", "pcb", "render", "--side", "top", "--quality", "high", "--background", "opaque", "-w", "1600", "--height", "1100", "-o", folder + "/top.png", pcb], "top.png"),
-            (["kicad-cli", "pcb", "render", "--side", "bottom", "--quality", "high", "--background", "opaque", "-w", "1600", "--height", "1100", "-o", folder + "/bottom.png", pcb], "bottom.png"),
+            (["kicad-cli", "pcb", "render", "--side", "top", "--quality", "high", "--background", "transparent", "--zoom", "1.25", "-w", "1600", "--height", "1100", "-o", folder + "/top.png", pcb], "top.png"),
+            (["kicad-cli", "pcb", "render", "--side", "bottom", "--quality", "high", "--background", "transparent", "--zoom", "1.25", "-w", "1600", "--height", "1100", "-o", folder + "/bottom.png", pcb], "bottom.png"),
             (["kicad-cli", "pcb", "export", "svg", "--mode-single", "--page-size-mode", "2", "--exclude-drawing-sheet", "--layers", "B.Cu,F.Cu,F.Courtyard,Edge.Cuts", "-o", folder + "/copper.svg", pcb], "copper.svg")]
     from concurrent.futures import ThreadPoolExecutor
     with ThreadPoolExecutor(4) as pool:
@@ -1101,7 +1239,7 @@ def main(source: str, folder: str, budget: float) -> dict:
         r["parity"] = [x["text"] for x in rows({"schematic_parity": rep.get("schematic_parity", [])})][:10]
         board = pcbnew.LoadBoard("%s/%s.kicad_pcb" % (folder, name))
         tracks = list(board.GetTracks())
-        r["board"] = {"size": one["size"], "layers": 2, "vias": sum(t.GetClass() == "PCB_VIA" for t in tracks), "track_mm": round(sum(t.GetLength() for t in tracks if t.GetClass() != "PCB_VIA") / 1e6), "narrowest": min([round(t.GetWidth() / 1e6, 3) for t in tracks if t.GetClass() != "PCB_VIA"] or [0])}
+        r["board"] = {"size": one["size"], "layers": 2, "vias": sum(t.GetClass() == "PCB_VIA" for t in tracks), "track_mm": round(sum(t.GetLength() for t in tracks if t.GetClass() != "PCB_VIA") / 1e6), "names_left_out": c.get("unnamed", 0), "narrowest": min([round(t.GetWidth() / 1e6, 3) for t in tracks if t.GetClass() != "PCB_VIA"] or [0])}
         r["problems"] = r["drc"]["open"] + r["drc"]["errors"]
         if not r["problems"]:
             r["stage"] = "current"
