@@ -1,0 +1,1133 @@
+#!/usr/bin/env python3
+"""ARO's board tool (docs/BOARDS.md): from parts, pins and currents to a checked circuit board, with KiCad's own tools.
+
+    python3 pcb_runner.py design.json out/ [seconds]
+
+The model gives the design (parts, nets, currents). It does not draw, place or route, and it never says that a board is
+right: the schematic is checked by KiCad's ERC, KiCad's netlist is compared with the design pin by pin, the finished board goes
+through KiCad's DRC with schematic parity, and the current through the copper is computed. out/result.json has what the tools
+found; factory files are only written for a board without a fault.
+
+Runs with the Python that has KiCad's pcbnew. Freerouting (a separate program) routes. The order of work and several checks
+follow the lessons of hminhphi/kicad-pcb-workflow (MIT, THIRD_PARTY_NOTICES.md)."""
+import csv
+import difflib
+import glob
+import json
+import math
+import multiprocessing
+import os
+import random
+import re
+import shutil
+import subprocess
+import sys
+import time
+import uuid
+
+import pcbnew
+
+START = time.time()
+SHARE = os.environ.get("ARO_KICAD_SHARE", "/usr/share/kicad")
+JAVA = os.environ.get("ARO_JAVA", "/opt/aro-pcb/jre/bin/java")
+ROUTER = os.environ.get("ARO_FREEROUTING", "/opt/aro-pcb/freerouting.jar")
+# What common board factories make without extra cost, in mm.
+RULES = {"clearance": 0.2, "track": 0.2, "least_track": 0.15, "via": 0.6, "drill": 0.3, "edge": 0.3}
+OZ_MM = 0.035
+TRACK_WARM = 10  # degrees the copper may warm up at the full current, for the widths
+WIDEST = 3.0     # mm: above that a pour is needed
+MARGIN = 0.25    # mm around each courtyard
+REF = re.compile(r"^[A-Z]{1,4}\d{1,4}$")
+NET = re.compile(r"^[A-Za-z0-9_+\-./~]{1,40}$")
+
+
+class Wrong(Exception):
+    """The design can't be built as given: goes back to the model in these words."""
+
+
+def run(args: list, seconds: float, cwd: str = None, env: dict = None) -> subprocess.CompletedProcess:
+    return subprocess.run(args, capture_output=True, text=True, timeout=max(5, seconds), cwd=cwd, env={**os.environ, **(env or {})})
+
+
+def ident(*of) -> str:
+    return str(uuid.uuid5(uuid.NAMESPACE_URL, "aro-board/" + "/".join(str(x) for x in of)))
+
+
+# ----------------------------------------------------------------------------------------------------------- KiCad's own text
+TOKEN = re.compile(r'"((?:[^"\\]|\\.)*)"|([()])|([^\s()"]+)')
+
+
+class Str(str):
+    """A value that stands in quotes."""
+
+
+def parse(text: str) -> list:
+    stack = [[]]
+    for quoted, bracket, bare in TOKEN.findall(text):
+        if bracket == "(":
+            stack.append([])
+        elif bracket == ")":
+            done = stack.pop()
+            stack[-1].append(done)
+        else:
+            stack[-1].append(bare if bare else Str(quoted.replace('\\"', '"').replace("\\\\", "\\")))
+    return stack[0][0]
+
+
+def write(x) -> str:
+    if isinstance(x, list):
+        return "(" + " ".join(write(y) for y in x) + ")"
+    if isinstance(x, Str):
+        return '"' + x.replace("\\", "\\\\").replace('"', '\\"') + '"'
+    return "%g" % round(x, 4) if isinstance(x, float) else str(x)
+
+
+def kids(x: list, name: str) -> list:
+    return [y for y in x if isinstance(y, list) and y and y[0] == name]
+
+
+def kid(x: list, name: str, default=None):
+    got = kids(x, name)
+    return got[0][1] if got and len(got[0]) > 1 else default
+
+
+def like(name: str, names: list) -> list:
+    low = name.lower()
+    return sorted(names, key=lambda n: (-(low in n.lower()), -difflib.SequenceMatcher(None, low, n.lower()).ratio()))[:8]
+
+
+_libs = {}
+
+
+def block(lib: str, name: str) -> list:
+    """One symbol of a KiCad library, as it stands there. Only its own text is read: some libraries have 30 MB."""
+    if lib not in _libs:
+        path = "%s/symbols/%s.kicad_sym" % (SHARE, lib)
+        if not re.fullmatch(r"[\w.+\-]+", lib) or not os.path.exists(path):
+            raise Wrong('There is no symbol library "%s" in KiCad.' % lib)
+        _libs[lib] = open(path, encoding="utf-8").read()
+    text = _libs[lib]
+    at = text.find('\n\t(symbol "%s"\n' % name)
+    if at < 0:
+        near = like(name, re.findall(r'\n\t\(symbol "([^"]+)"\n', text))
+        raise Wrong('KiCad\'s library %s has no symbol "%s".%s' % (lib, name, " It has: " + ", ".join(near) if near else ""))
+    return parse(text[at + 2:text.index("\n\t)\n", at) + 3])
+
+
+def symbol(full: str) -> list:
+    """A symbol with everything it takes over from its parent, the way KiCad stores it in a schematic."""
+    lib, _, name = full.partition(":")
+    own = block(lib, name)
+    parent = kid(own, "extends")
+    if parent:
+        base = symbol("%s:%s" % (lib, parent))
+        props = {p[1]: p for p in kids(own, "property")}
+        kept = [props.pop(x[1], x) if isinstance(x, list) and x[0] == "property" else x for x in base[2:]]
+        for x in kept:
+            if isinstance(x, list) and x[0] == "symbol":
+                x[1] = Str(name + x[1][x[1].rindex("_", 0, x[1].rindex("_")):])
+        own = ["symbol", Str(name), *props.values(), *kept]
+    own[1] = Str(full)
+    return own
+
+
+def units(sym: list) -> dict:
+    """The drawn units with their pins: {unit: [[number, name, kind, x, y, angle, hidden], ...]}; unit 0 belongs to all of them."""
+    out = {}
+    for u in kids(sym, "symbol"):
+        _, unit, style = u[1].rsplit("_", 2)
+        if style not in ("0", "1"):
+            continue
+        rows = out.setdefault(int(unit), [])
+        for p in kids(u, "pin"):
+            at = kids(p, "at")[0]
+            hidden = "hide" in p or kid(p, "hide") == "yes"
+            for number in spread(kid(p, "number", "")):
+                rows.append([number, kid(p, "name", ""), p[1], float(at[1]), float(at[2]), float(at[3]) if len(at) > 3 else 0.0, hidden])
+    common = out.pop(0, [])
+    if not out:
+        out = {1: []}
+    for k in out:
+        out[k] = out[k] + common
+    return out
+
+
+def spread(number: str) -> list:
+    """A pin that stands for several pads: "[1,3-5]"."""
+    if not (number.startswith("[") and number.endswith("]")):
+        return [str(number)]
+    out = []
+    for part in number[1:-1].split(","):
+        a, _, b = part.strip().partition("-")
+        out += [str(n) for n in range(int(a), int(b) + 1)] if b.isdigit() and a.isdigit() else [part.strip()]
+    return out
+
+
+# ------------------------------------------------------------------------------------------------------------- the design
+def footprint(full: str):
+    lib, _, name = full.partition(":")
+    folder = "%s/footprints/%s.pretty" % (SHARE, lib)
+    if not re.fullmatch(r"[\w.+\-]+", lib) or not os.path.isdir(folder):
+        raise Wrong('There is no footprint library "%s" in KiCad.' % lib)
+    if "/" in name or not os.path.exists("%s/%s.kicad_mod" % (folder, name)):
+        near = like(name, [os.path.basename(x)[:-10] for x in glob.glob(folder + "/*.kicad_mod")])
+        raise Wrong('KiCad\'s library %s has no footprint "%s".%s' % (lib, name, " It has: " + ", ".join(near) if near else ""))
+    return pcbnew.FootprintLoad(folder, name)
+
+
+def check(d: dict) -> dict:
+    """Everything that can be wrong before anything is drawn. All faults at once, so that one correction can mend them all."""
+    faults, parts, owner = [], {}, {}
+    for p in d.get("parts") or []:
+        ref = str(p.get("ref", ""))
+        if not REF.match(ref) or ref in parts:
+            faults.append('Reference "%s" is used twice or not a letter code with a number (R1, U2).' % ref[:20])
+            continue
+        try:
+            sym, foot = symbol(str(p.get("symbol", ""))), footprint(str(p.get("footprint", "")))
+        except Wrong as e:
+            faults.append("%s: %s" % (ref, e))
+            continue
+        drawn = units(sym)
+        pins = {row[0]: row for rows in drawn.values() for row in rows}
+        pads = {x.GetNumber() for x in foot.Pads() if x.GetNumber()}
+        lost = sorted(n for n in pins if n not in pads and pins[n][2] != "no_connect")
+        if lost:
+            faults.append("%s: the footprint %s has no pad for pin %s of the symbol %s. Choose the footprint of this very part." % (ref, p["footprint"], ", ".join(lost[:6]), p["symbol"]))
+        parts[ref] = {**p, "sym": sym, "units": drawn, "pins": pins}
+    if not 1 <= len(parts) <= 150:
+        faults.append("A board has 1 to 150 parts.")
+    for net, places in (d.get("nets") or {}).items():
+        if not NET.match(net):
+            faults.append('Net name "%s": letters, digits and _ + - . / ~ only.' % net[:40])
+        if len(places) < 2:
+            faults.append("Net %s has only one pin. Connect it, or list the pin under unused." % net)
+        for place in places:
+            ref, _, pin = place.partition(".")
+            if ref in parts and pin not in parts[ref]["pins"]:
+                rows = parts[ref]["pins"]
+                byname = [n for n, r in rows.items() if r[1].lower() == pin.lower()]
+                faults.append("Net %s: %s has no pin %s.%s" % (net, ref, pin, " %s is pin %s." % (pin, ", ".join(byname)) if byname else " Its pins: " + ", ".join("%s %s" % (n, r[1]) for n, r in list(rows.items())[:24])))
+            elif ref not in parts and not any(f.startswith(ref + ":") for f in faults):
+                faults.append("Net %s: there is no part %s." % (net, ref))
+            if place in owner and owner[place] != net:
+                faults.append("Pin %s is on two nets: %s and %s." % (place, owner[place], net))
+            owner[place] = net
+    unused = {str(u.get("pin")): str(u.get("why", "")) for u in d.get("unused") or []}
+    for place, why in unused.items():
+        ref, _, pin = place.partition(".")
+        if ref in parts and pin not in parts[ref]["pins"]:
+            faults.append("unused: %s has no pin %s." % (ref, pin))
+        if place in owner:
+            faults.append("Pin %s is listed as unused and is on net %s." % (place, owner[place]))
+        if len(why) < 4:
+            faults.append("unused %s: say why it may stay open." % place)
+    for ref, p in parts.items():
+        open_ = [(n, r) for n, r in p["pins"].items() if "%s.%s" % (ref, n) not in owner and "%s.%s" % (ref, n) not in unused and r[2] != "no_connect"]
+        # Pads drawn on top of each other are one connection.
+        spots = {(r[3], r[4]): owner.get("%s.%s" % (ref, n)) for n, r in p["pins"].items() if "%s.%s" % (ref, n) in owner}
+        for n, r in list(open_):
+            if (r[3], r[4]) in spots:
+                owner["%s.%s" % (ref, n)] = spots[(r[3], r[4])]
+                open_.remove((n, r))
+        if open_:
+            faults.append("%s: nothing is said about pin %s. Connect each one, or list it under unused if the data sheet allows it to stay open." % (ref, ", ".join("%s (%s)" % (n, r[1]) for n, r in open_[:12])))
+    for load in d.get("currents") or []:
+        for place in [load.get("from", ""), *(load.get("to") or {})]:
+            if owner.get(place) != load.get("net"):
+                faults.append("Currents of %s: pin %s is not on that net." % (load.get("net"), place))
+    faults += voltages(d, parts, owner)
+    if faults:
+        raise Wrong("\n".join(faults[:30]))
+    return {"parts": parts, "owner": owner, "unused": unused}
+
+
+def rated(text: str):
+    """The voltage written in a value: "10uF 25V"."""
+    m = re.search(r"(?<![\w.])(\d+(?:\.\d+)?)\s*V(?:DC)?\b", text)
+    return float(m.group(1)) if m else None
+
+
+def voltages(d: dict, parts: dict, owner: dict) -> list:
+    """The worst case of each net against what its pins take (the idea is PCBL's, github.com/dberget/pcbl): a wrong supply is found
+    before a board exists. Only what the design states is compared; report() says how much that was."""
+    out, volts = [], {}
+    for net, span in (d.get("volts") or {}).items():
+        if net not in (d.get("nets") or {}):
+            out.append("volts: there is no net %s." % net)
+        elif not (isinstance(span, list) and len(span) == 2 and span[0] <= span[1]):
+            out.append("volts of %s: give the lowest and the highest voltage." % net)
+        else:
+            volts[net] = span
+    for lim in d.get("limits") or []:
+        net = owner.get(lim.get("pin"))
+        if not net:
+            out.append("limits: pin %s is on no net." % lim.get("pin"))
+        elif net in volts:
+            lo, hi = volts[net]
+            if lo < lim.get("min", -1e9) or hi > lim.get("max", 1e9):
+                out.append("%s takes %g to %g V, but net %s is %g to %g V." % (lim["pin"], lim.get("min", 0), lim.get("max", 0), net, lo, hi))
+    for ref, p in parts.items():
+        most = rated(str(p.get("value", "")))
+        on = [volts[n] for n in {owner.get("%s.%s" % (ref, q)) for q in p["pins"]} if n in volts]
+        if ref[0] == "C" and most and len(on) == 2:
+            across = max(on[0][1] - on[1][0], on[1][1] - on[0][0])
+            if across > most * 0.8:
+                out.append("%s is a %g V capacitor with up to %g V across it. Take one for at least %g V." % (ref, most, across, math.ceil(across / 0.8)))
+    return out
+
+
+# ----------------------------------------------------------------------------------------------------------- the schematic
+def fed(c: dict) -> set:
+    """Nets that get their supply from outside through a connector or battery, or from a supplied net through a coil, fuse,
+    ferrite, diode or resistor. KiCad must be told; a supply net that nothing feeds stays a fault."""
+    nets, by_ref = {}, {}
+    for place, net in c["owner"].items():
+        ref, _, pin = place.partition(".")
+        nets.setdefault(net, []).append(c["parts"][ref]["pins"][pin][2])
+        by_ref.setdefault(ref, set()).add(net)
+    source = {n for n, kinds in nets.items() if "power_out" in kinds}
+    source |= {n for ref, on in by_ref.items() if re.match(r"^(J|P|X|BT|CN|TP)\d", ref) for n in on}
+    grown = True
+    while grown:
+        grown = False
+        for ref, on in by_ref.items():
+            if re.match(r"^(L|FB|F|D|R|Q|SW)\d", ref) and len(on) <= 4 and on & source and not on <= source:
+                source |= on
+                grown = True
+    return {n for n in source if "power_in" in nets[n] and "power_out" not in nets[n]}
+
+
+def schematic(d: dict, c: dict, folder: str, name: str) -> None:
+    root, items, used = ident(name, "root"), [], {}
+    gnd = [n for n in d["nets"] if re.fullmatch(r"(GND|AGND|DGND|PGND|VSS)", n)]
+    grid = 2.54
+    boxes = []
+    for ref, p in c["parts"].items():
+        used[p["symbol"]] = p["sym"]
+        for unit, pins in p["units"].items():
+            xs, ys = [q[3] for q in pins] or [0], [q[4] for q in pins] or [0]
+            reach = max([len(c["owner"].get("%s.%s" % (ref, q[0]), "")) for q in pins] or [0]) * 1.1 + 6
+            side = reach if any(q[5] in (0, 180) for q in pins) else 6
+            boxes.append([ref, unit, pins, min(xs) - side, max(xs) + side, min(ys) - 12, max(ys) + 12])
+    # Big parts first, then the rest in the order of the design; rows that fill a sheet about as wide as the paper.
+    area = sum((b[4] - b[3]) * (b[6] - b[5]) for b in boxes)
+    paper, W, H = next((x for x in [("A4", 297, 210), ("A3", 420, 297), ("A2", 594, 420), ("A1", 841, 594)] if area * 1.7 < (x[1] - 40) * (x[2] - 70)), ("A0", 1189, 841))
+    boxes.sort(key=lambda b: -(b[6] - b[5]))
+    x, y, tall, power = 20.0, 22.0, 0.0, 0
+    for ref, unit, pins, x0, x1, y0, y1 in boxes:
+        if x + x1 - x0 > W - 20:
+            x, y, tall = 20.0, y + tall, 0.0
+        tall = max(tall, y1 - y0)
+        cx, cy = round((x - x0) / grid) * grid, round((y + y1) / grid) * grid
+        x += x1 - x0
+        p = c["parts"][ref]
+        lib = {q[1]: q[2] for q in kids(p["sym"], "property")}
+        top, low = cy - max([q[4] for q in pins] or [0]), cy - min([q[4] for q in pins] or [0])
+        sideways = any(q[5] in (90, 270) for q in pins)
+        small = len(pins) <= 3
+        def prop(key, value, dy, hide):
+            at = [cx + (3.2 if small and sideways else 0), dy, 0]
+            return ["property", Str(key), Str(value), ["at", *map(float, at)], ["effects", ["font", ["size", 1.27, 1.27]], *([["justify", "left"]] if small and sideways else [])], *([["hide", "yes"]] if hide else [])]
+        up, down = (cy - 1.27, cy + 1.27) if small and sideways else (top - (6.4 if sideways else 3.8), low + (6.4 if sideways else 3.8))
+        items.append(["symbol", ["lib_id", Str(p["symbol"])], ["at", cx, cy, 0], ["unit", unit], ["exclude_from_sim", "no"], ["in_bom", "yes"], ["on_board", "yes"], ["dnp", "no"], ["uuid", Str(ident(ref, unit))],
+                      prop("Reference", ref, up, False), prop("Value", str(p.get("value") or p["symbol"].split(":")[1]), down, False), prop("Footprint", p["footprint"], cy, True),
+                      prop("Datasheet", lib.get("Datasheet", ""), cy, True), prop("Description", lib.get("Description", ""), cy, True), *([prop("MPN", str(p["mpn"]), cy, True)] if p.get("mpn") else []),
+                      *[["pin", Str(q[0]), ["uuid", Str(ident(ref, unit, q[0]))]] for q in pins],
+                      ["instances", ["project", Str(name), ["path", Str("/" + root), ["reference", Str(ref)], ["unit", unit]]]]])
+        seen = {}
+        for number, pname, kind, px, py, angle, hidden in pins:
+            place, spot = "%s.%s" % (ref, number), (px, py)
+            net = c["owner"].get(place)
+            if spot in seen:
+                if seen[spot] != net and net:
+                    raise Wrong("%s: pins drawn on the same place in %s must be on one net: %s." % (ref, p["symbol"], number))
+                continue
+            seen[spot] = net
+            sx, sy = cx + px, cy - py
+            if not net:
+                if kind != "no_connect":
+                    items.append(["no_connect", ["at", sx, sy], ["uuid", Str(ident("nc", place))]])
+                continue
+            out = (int(angle) + 180) % 360
+            dx, dy = {0: (1, 0), 90: (0, -1), 180: (-1, 0), 270: (0, 1)}[out]
+            ex, ey = sx + dx * grid, sy + dy * grid
+            items.append(["wire", ["pts", ["xy", sx, sy], ["xy", ex, ey]], ["stroke", ["width", 0], ["type", "default"]], ["uuid", Str(ident("wire", place))]])
+            if net == "GND" and gnd:
+                power += 1
+                used["power:GND"] = symbol("power:GND")
+                items.append(["symbol", ["lib_id", Str("power:GND")], ["at", ex, ey, {270: 0, 90: 180, 0: 90, 180: 270}[out]], ["unit", 1], ["exclude_from_sim", "no"], ["in_bom", "yes"], ["on_board", "yes"], ["dnp", "no"], ["uuid", Str(ident("pwr", power))],
+                              ["property", Str("Reference"), Str("#PWR%03d" % power), ["at", ex, ey, 0], ["effects", ["font", ["size", 1.27, 1.27]]], ["hide", "yes"]],
+                              ["property", Str("Value"), Str("GND"), ["at", ex + dx * 3.6, ey + dy * 3.6, 0], ["effects", ["font", ["size", 1.0, 1.0]]], *([["hide", "yes"]] if out in (0, 180) else [])],
+                              ["pin", Str("1"), ["uuid", Str(ident("pwr", power, 1))]], ["instances", ["project", Str(name), ["path", Str("/" + root), ["reference", Str("#PWR%03d" % power)], ["unit", 1]]]]])
+            else:
+                items.append(["label", Str(net), ["at", ex, ey, out], ["effects", ["font", ["size", 1.27, 1.27]], ["justify", "left" if out in (0, 90) else "right", "bottom"]], ["uuid", Str(ident("label", place))]])
+    flags = sorted(fed(c))
+    y += tall
+    for i, net in enumerate(flags):
+        used["power:PWR_FLAG"] = symbol("power:PWR_FLAG")
+        fx, fy = round((25 + i * 25.4) / grid) * grid, round((y + 14) / grid) * grid
+        items.append(["symbol", ["lib_id", Str("power:PWR_FLAG")], ["at", fx, fy, 0], ["unit", 1], ["exclude_from_sim", "no"], ["in_bom", "yes"], ["on_board", "yes"], ["dnp", "no"], ["uuid", Str(ident("flag", net))],
+                      ["property", Str("Reference"), Str("#FLG%02d" % (i + 1)), ["at", fx, fy, 0], ["effects", ["font", ["size", 1.27, 1.27]]], ["hide", "yes"]],
+                      ["property", Str("Value"), Str("PWR_FLAG"), ["at", fx, fy - 4.5, 0], ["effects", ["font", ["size", 1.0, 1.0]]]],
+                      ["pin", Str("1"), ["uuid", Str(ident("flag", net, 1))]], ["instances", ["project", Str(name), ["path", Str("/" + root), ["reference", Str("#FLG%02d" % (i + 1))], ["unit", 1]]]]])
+        if net == "GND":
+            items.append(["symbol", ["lib_id", Str("power:GND")], ["at", fx, fy, 0], ["unit", 1], ["exclude_from_sim", "no"], ["in_bom", "yes"], ["on_board", "yes"], ["dnp", "no"], ["uuid", Str(ident("pwr", "flag"))],
+                          ["property", Str("Reference"), Str("#PWR999"), ["at", fx, fy, 0], ["effects", ["font", ["size", 1.27, 1.27]]], ["hide", "yes"]], ["property", Str("Value"), Str("GND"), ["at", fx, fy + 3.6, 0], ["effects", ["font", ["size", 1.0, 1.0]]]],
+                          ["pin", Str("1"), ["uuid", Str(ident("pwr", "flag", 1))]], ["instances", ["project", Str(name), ["path", Str("/" + root), ["reference", Str("#PWR999")], ["unit", 1]]]]])
+        else:
+            items.append(["wire", ["pts", ["xy", fx, fy], ["xy", fx, fy + grid]], ["stroke", ["width", 0], ["type", "default"]], ["uuid", Str(ident("wire", "flag", net))]])
+            items.append(["label", Str(net), ["at", fx, fy + grid, 270], ["effects", ["font", ["size", 1.27, 1.27]], ["justify", "right", "bottom"]], ["uuid", Str(ident("label", "flag", net))]])
+    sheet = ["kicad_sch", ["version", 20250114], ["generator", Str("aro")], ["generator_version", Str("1.0")], ["uuid", Str(root)], ["paper", Str(paper)],
+             ["title_block", ["title", Str(d["title"])], ["company", Str("Designed with ARO AI")], ["comment", 1, Str("Checked by KiCad: see the report. Not measured on hardware.")]],
+             ["lib_symbols", *used.values()], *items, ["sheet_instances", ["path", Str("/"), ["page", Str("1")]]], ["embedded_fonts", "no"]]
+    with open("%s/%s.kicad_sch" % (folder, name), "w", encoding="utf-8") as f:
+        f.write("(kicad_sch\n" + "\n".join("  " + write(x) for x in sheet[1:]) + "\n)\n")
+    for table, kind, libs in (("sym-lib-table", "sym_lib_table", {x.split(":")[0] for x in used}), ("fp-lib-table", "fp_lib_table", {p["footprint"].split(":")[0] for p in c["parts"].values()} | {"MountingHole"})):
+        folder_, end = ("symbols", ".kicad_sym") if table[0] == "s" else ("footprints", ".pretty")
+        var = "KICAD10_SYMBOL_DIR" if table[0] == "s" else "KICAD10_FOOTPRINT_DIR"
+        with open("%s/%s" % (folder, table), "w") as f:
+            f.write("(%s (version 7)\n%s\n)\n" % (kind, "\n".join('  (lib (name "%s")(type "KiCad")(uri "${%s}/%s%s")(options "")(descr ""))' % (x, var, x, end) for x in sorted(libs))))
+
+
+def rows(report: dict) -> list:
+    """The findings of a KiCad report (ERC or DRC), in words with their places."""
+    out = []
+    for group in [report.get("violations"), report.get("unconnected_items"), report.get("schematic_parity"), *[s.get("violations") for s in report.get("sheets", [])]]:
+        for v in group or []:
+            items = [i.get("description", "") for i in v.get("items", [])]
+            out.append({"type": v.get("type"), "severity": v.get("severity"), "text": "%s: %s" % (v.get("description", ""), " / ".join(items[:3])), "at": [round(i["pos"]["x"], 2) for i in v.get("items", [])[:1] if "pos" in i] + [round(i["pos"]["y"], 2) for i in v.get("items", [])[:1] if "pos" in i]})
+    return out
+
+
+ENV = {"KICAD10_SYMBOL_DIR": SHARE + "/symbols", "KICAD10_FOOTPRINT_DIR": SHARE + "/footprints", "KICAD10_3DMODEL_DIR": os.environ.get("ARO_KICAD_3D", SHARE + "/3dmodels")}
+os.environ.update(ENV)
+
+
+def erc(folder: str, name: str) -> list:
+    got = run(["kicad-cli", "sch", "erc", "--format", "json", "--severity-all", "-o", "%s/erc.json" % folder, "%s/%s.kicad_sch" % (folder, name)], 60)
+    if not os.path.exists("%s/erc.json" % folder):
+        raise RuntimeError("KiCad could not read the schematic: " + (got.stderr or got.stdout)[-600:])
+    return rows(json.load(open("%s/erc.json" % folder)))
+
+
+def netlist(d: dict, c: dict, folder: str, name: str) -> tuple:
+    """KiCad's own reading of the schematic, compared with the design pin by pin."""
+    path = "%s/%s.net" % (folder, name)
+    run(["kicad-cli", "sch", "export", "netlist", "--format", "kicadsexpr", "-o", path, "%s/%s.kicad_sch" % (folder, name)], 60)
+    net = parse(open(path, encoding="utf-8").read())
+    read, names = {}, {}
+    for n in kids(kids(net, "nets")[0], "net"):
+        for node in kids(n, "node"):
+            place = "%s.%s" % (kid(node, "ref"), kid(node, "pin"))
+            read[place] = kid(n, "name").lstrip("/")
+            names[place] = [kid(n, "name"), kid(node, "pinfunction", ""), kid(node, "pintype", "")]
+    wrong = sorted(p for p, n in c["owner"].items() if read.get(p) != n)
+    comps = {kid(x, "ref"): x for x in kids(kids(net, "components")[0], "comp")}
+    return {"designed": len(c["owner"]), "same": len(c["owner"]) - len(wrong), "different": wrong[:20]}, names, comps
+
+
+# ------------------------------------------------------------------------------------------------------------- the board
+def width_for(amps: float, warm: float = TRACK_WARM) -> float:
+    """IPC-2221, outer copper of 35 um: the width in mm that warms up by this much."""
+    return (amps / (0.048 * warm ** 0.44)) ** (1 / 0.725) / 1550.0031 / OZ_MM
+
+
+def amps_for(area_mm2: float, warm: float = 20) -> float:
+    return 0.048 * warm ** 0.44 * (area_mm2 * 1550.0031) ** 0.725
+
+
+def net_currents(d: dict) -> dict:
+    out = {}
+    for load in d.get("currents") or []:
+        out[load["net"]] = max(out.get(load["net"], 0), sum(abs(float(a)) for a in load["to"].values()))
+    return out
+
+
+def project(folder: str, name: str, d: dict) -> None:
+    """The rules of the factory and the widths of the nets, where KiCad and the router both read them."""
+    base = json.load(open(SHARE + "/template/kicad.kicad_pro"))
+    amps = net_currents(d)
+    plain = {"bus_width": 12, "clearance": RULES["clearance"], "diff_pair_gap": 0.2, "diff_pair_via_gap": 0.25, "diff_pair_width": 0.2, "line_style": 0, "microvia_diameter": 0.3, "microvia_drill": 0.1, "name": "Default",
+             "pcb_color": "rgba(0, 0, 0, 0.000)", "priority": 2147483647, "schematic_color": "rgba(0, 0, 0, 0.000)", "track_width": RULES["track"], "tuning_profile": "", "via_diameter": RULES["via"], "via_drill": RULES["drill"], "wire_width": 6}
+    classes, patterns = [plain], []
+    for net, a in sorted(amps.items()):
+        w = max(RULES["track"], min(WIDEST, math.ceil(width_for(a) * 20) / 20))
+        if w > RULES["track"]:
+            label = "W%g" % w
+            if not any(k["name"] == label for k in classes):
+                classes.append({**plain, "name": label, "track_width": w, "priority": len(classes), "via_diameter": 0.8 if w > 0.4 else 0.6, "via_drill": 0.4 if w > 0.4 else 0.3})
+            for n in (net, "/" + net):
+                patterns.append({"netclass": label, "pattern": n})
+    base["net_settings"] = {"classes": classes, "meta": {"version": 5}, "net_colors": None, "netclass_assignments": None, "netclass_patterns": patterns}
+    rules = base.setdefault("board", {}).setdefault("design_settings", {}).setdefault("rules", {})
+    rules.update({"min_clearance": 0.15, "min_track_width": RULES["least_track"], "min_via_diameter": 0.5, "min_through_hole_diameter": 0.2, "min_via_annular_width": 0.1, "min_copper_edge_clearance": RULES["edge"], "min_hole_clearance": 0.2, "min_hole_to_hole": 0.25,
+                  "min_text_height": 0.8, "min_text_thickness": 0.08, "solder_mask_to_copper_clearance": 0.0, "min_resolved_spokes": 1})
+    base["meta"] = {"filename": name + ".kicad_pro", "version": 3}
+    json.dump(base, open("%s/%s.kicad_pro" % (folder, name), "w"), indent=2)
+
+
+MM = pcbnew.FromMM
+
+
+def strips(outline, box: list) -> list:
+    """A courtyard as a few boxes: an antenna module keeps a T free, not everything around it."""
+    if outline.OutlineCount() != 1:
+        return [box]
+    line = outline.Outline(0)
+    pts = [(line.CPoint(i).x / 1e6, line.CPoint(i).y / 1e6) for i in range(line.PointCount())]
+    if len(pts) > 24:
+        return [box]
+    cuts = sorted({round(y, 2) for _, y in pts})
+    cuts = [y for i, y in enumerate(cuts) if not i or y - cuts[i - 1] > 0.05]
+    out = []
+    for y0, y1 in zip(cuts, cuts[1:]):
+        m, xs = (y0 + y1) / 2, []
+        for (ax, ay), (bx, by) in zip(pts, pts[1:] + pts[:1]):
+            if (ay > m) != (by > m):
+                xs.append(ax + (bx - ax) * (m - ay) / (by - ay))
+        if len(xs) < 2:
+            continue
+        if out and abs(out[-1][0] - min(xs)) < 0.05 and abs(out[-1][2] - max(xs)) < 0.05:
+            out[-1][3] = y1
+        else:
+            out.append([min(xs), y0, max(xs), y1])
+    return out if 1 <= len(out) <= 6 else [box]
+
+
+def shapes(foot) -> list:
+    """For each quarter turn: the box it needs, its body and pads, seen from its own origin (mm)."""
+    out = []
+    for turn in range(4):
+        foot.SetPosition(pcbnew.VECTOR2I(0, 0))
+        foot.SetOrientationDegrees(turn * 90)
+        foot.BuildCourtyardCaches()
+        yard = foot.GetCourtyard(pcbnew.F_CrtYd)
+        box = yard.BBox() if yard.OutlineCount() else foot.GetBoundingBox(False)
+
+        def mm(b):
+            return [b.GetLeft() / 1e6, b.GetTop() / 1e6, b.GetRight() / 1e6, b.GetBottom() / 1e6]
+        box = mm(box)
+        drawn = [mm(g.GetBoundingBox()) for g in foot.GraphicalItems() if g.GetLayer() == pcbnew.F_Fab and "TEXT" not in g.GetClass()]
+        body = [min(b[0] for b in drawn), min(b[1] for b in drawn), max(b[2] for b in drawn), max(b[3] for b in drawn)] if drawn else box
+        pads = [(p.GetNumber(), p.GetPosition().x / 1e6, p.GetPosition().y / 1e6) for p in foot.Pads()]
+        through = any(p.GetAttribute() == pcbnew.PAD_ATTRIB_PTH for p in foot.Pads())
+        out.append({"box": box, "boxes": strips(yard, box), "body": body, "pads": pads, "through": through})
+    foot.SetOrientationDegrees(0)
+    return out
+
+
+SIDES = {"left": 0, "top": 1, "right": 2, "bottom": 3}
+
+
+def edge_turn(shape: list, side: str) -> int:
+    """How a connector stands at its edge: with its opening to the outside, or lying along the edge when it opens upwards."""
+    k = SIDES[side]
+    def past(s):  # how far the body reaches over the pads on each side
+        xs, ys = [q[1] for q in s["pads"]], [q[2] for q in s["pads"]]
+        b = s["body"]
+        return [min(xs) - b[0], min(ys) - b[1], b[2] - max(xs), b[3] - max(ys)]
+    reach = [past(s) for s in shape]
+    best = max(range(4), key=lambda t: reach[t][k] - max(reach[t][j] for j in range(4) if j != k))
+    if reach[best][k] - sorted(reach[best])[2] > 0.8:
+        return best
+    along = [(s["box"][3] - s["box"][1]) - (s["box"][2] - s["box"][0]) for s in shape]
+    return max(range(4), key=lambda t: along[t] if k in (0, 2) else -along[t])
+
+
+def place(job: dict) -> dict:
+    """Simulated annealing on the real courtyards: short nets (heavier for more current), parts that belong together next to each
+    other, connectors at their edge, nothing over anything else."""
+    rnd = random.Random(job["seed"])
+    W, H, parts, stop = job["W"], job["H"], job["parts"], time.time() + job["seconds"]
+    refs = list(parts)
+    holes = job["holes"]
+    at = {}
+
+    def box(ref, spot):
+        x, y, t = spot
+        b = parts[ref]["shape"][t]["box"]
+        return x + b[0] - MARGIN, y + b[1] - MARGIN, x + b[2] + MARGIN, y + b[3] + MARGIN, [(x + q[0] - MARGIN, y + q[1] - MARGIN, x + q[2] + MARGIN, y + q[3] + MARGIN) for q in parts[ref]["shape"][t]["boxes"]]
+
+    def pin(ref, number, spot):
+        for n, px, py in parts[ref]["shape"][spot[2]]["pads"]:
+            if n == number:
+                return spot[0] + px, spot[1] + py
+        return spot[0], spot[1]
+
+    def seat(ref):
+        p = parts[ref]
+        if p["edge"]:
+            t = p["turn"]
+            s = p["shape"][t]
+            flush, body = p["flush"], s["body"]
+            b = [body[0] - 0.5, body[1] - 0.5, body[2] + 0.5, body[3] + 0.5] if flush else s["box"]
+            along = rnd.random()
+            if p["edge"] in ("left", "right"):
+                y = -b[1] + MARGIN + along * max(0, H - (b[3] - b[1]) - 2 * MARGIN)
+                return (-body[0] if flush else -b[0] + 0.4, y, t) if p["edge"] == "left" else (W - body[2] if flush else W - b[2] - 0.4, y, t)
+            x = -b[0] + MARGIN + along * max(0, W - (b[2] - b[0]) - 2 * MARGIN)
+            return (x, -body[1] if flush else -b[1] + 0.4, t) if p["edge"] == "top" else (x, H - body[3] if flush else H - b[3] - 0.4, t)
+        t = rnd.randrange(4)
+        b = p["shape"][t]["box"]
+        return (-b[0] + rnd.random() * max(0.1, W - (b[2] - b[0])), -b[1] + rnd.random() * max(0.1, H - (b[3] - b[1])), t)
+
+    nets = job["nets"]
+    of = {r: [] for r in refs}
+    for i, (weight, pins) in enumerate(nets):
+        for r in {x[0] for x in pins}:
+            of[r].append(i)
+    close = {r: [] for r in refs}
+    for i, (a, r2, n2, own) in enumerate(job["near"]):
+        close[a].append(i)
+        close[r2].append(i)
+
+    def length(i):
+        weight, pins = nets[i]
+        xs, ys = zip(*[pin(r, n, at[r]) for r, n in pins])
+        return weight * (max(xs) - min(xs) + max(ys) - min(ys))
+
+    def apart(i):
+        a, r2, n2, own = job["near"][i]
+        x, y = pin(r2, n2, at[r2])
+        u, v = pin(a, own, at[a])
+        return 6 * math.hypot(x - u, y - v)
+
+    def crowd(ref):
+        x0, y0, x1, y1, own = boxes[ref]
+        cost = 0.0
+        if not parts[ref]["edge"]:
+            cost += 60 * (max(0, 0.4 - x0) + max(0, 0.4 - y0) + max(0, x1 - W + 0.4) + max(0, y1 - H + 0.4))
+        for other in refs:
+            if other != ref:
+                a0, b0, a1, b1, theirs = boxes[other]
+                if min(x1, a1) > max(x0, a0) and min(y1, b1) > max(y0, b0):
+                    for p0, q0, p1, q1 in own:
+                        for a0, b0, a1, b1 in theirs:
+                            w, h = min(p1, a1) - max(p0, a0), min(q1, b1) - max(q0, b0)
+                            if w > 0 and h > 0:
+                                cost += 25 * min(w, h) + 12 * w * h
+        for a0, b0, a1, b1 in holes:
+            for p0, q0, p1, q1 in own:
+                w, h = min(p1, a1) - max(p0, a0), min(q1, b1) - max(q0, b0)
+                if w > 0 and h > 0:
+                    cost += 80 * min(w, h) + 20
+        return cost
+
+    for r in refs:
+        at[r] = seat(r)
+    boxes = {r: box(r, at[r]) for r in refs}
+    heat0, heat1, begin, n = 40.0, 0.02, time.time(), 0
+    span = max(0.1, stop - begin)
+    heat, reach = heat0, max(W, H)
+    best, best_cost = dict(at), float("inf")
+
+    def total():
+        return sum(length(i) for i in range(len(nets))) + sum(apart(i) for i in range(len(job["near"]))), sum(crowd(r) for r in refs)
+    while True:
+        n += 1
+        if n % 200 == 0:
+            done = (time.time() - begin) / span
+            if done >= 1:
+                break
+            heat = heat0 * (heat1 / heat0) ** done
+            reach = max(0.4, max(W, H) * (1 - done) ** 2)
+        a = rnd.choice(refs)
+        pair = None
+        roll = rnd.random()
+        if roll < 0.08 and len(refs) > 1:
+            pair = rnd.choice(refs)
+            if pair == a or parts[a]["edge"] or parts[pair]["edge"]:
+                continue
+        moved = [a] if pair is None else [a, pair]
+        lines, ties = {i for r in moved for i in of[r]}, {i for r in moved for i in close[r]}
+        old = {r: at[r] for r in moved}
+        before = sum(length(i) for i in lines) + sum(apart(i) for i in ties) + sum(crowd(r) for r in moved)
+        if pair:
+            at[a], at[pair] = (old[pair][0], old[pair][1], old[a][2]), (old[a][0], old[a][1], old[pair][2])
+        elif parts[a]["edge"]:
+            s = seat(a)
+            b, body = parts[a]["shape"][s[2]]["box"], parts[a]["shape"][s[2]]["body"]
+            if parts[a]["flush"]:
+                b = [body[0] - 0.5, body[1] - 0.5, body[2] + 0.5, body[3] + 0.5]
+            if parts[a]["edge"] in ("left", "right"):
+                at[a] = (s[0], min(max(old[a][1] + rnd.gauss(0, reach / 3), -b[1] + MARGIN), max(-b[1] + MARGIN, H - b[3] - MARGIN)), s[2])
+            else:
+                at[a] = (min(max(old[a][0] + rnd.gauss(0, reach / 3), -b[0] + MARGIN), max(-b[0] + MARGIN, W - b[2] - MARGIN)), s[1], s[2])
+        elif roll < 0.25:
+            at[a] = (old[a][0], old[a][1], rnd.randrange(4))
+        elif roll < 0.4 and close[a]:
+            x, y = pin(*job["near"][rnd.choice(close[a])][1:3], at[job["near"][close[a][0]][1]]) if job["near"][close[a][0]][0] == a else (old[a][0], old[a][1])
+            at[a] = (x + rnd.gauss(0, 2.5), y + rnd.gauss(0, 2.5), rnd.randrange(4))
+        else:
+            at[a] = (old[a][0] + rnd.gauss(0, reach / 3), old[a][1] + rnd.gauss(0, reach / 3), old[a][2])
+        for r in moved:
+            boxes[r] = box(r, at[r])
+        change = sum(length(i) for i in lines) + sum(apart(i) for i in ties) + sum(crowd(r) for r in moved) - before
+        if change > 0 and rnd.random() >= math.exp(-change / heat):
+            for r in moved:
+                at[r] = old[r]
+                boxes[r] = box(r, old[r])
+    # On a grid of 0.1 mm, as a person would place them, where that does no harm.
+    for r in refs:
+        if not parts[r]["edge"]:
+            was, worse = at[r], crowd(r)
+            at[r] = (round(was[0] * 10) / 10, round(was[1] * 10) / 10, was[2])
+            boxes[r] = box(r, at[r])
+            if crowd(r) > worse:
+                at[r] = was
+                boxes[r] = box(r, was)
+    wire, over = total()
+    return {"at": at, "wire": round(wire, 1), "over": round(over, 2), "moves": n, "seed": job["seed"]}
+
+
+def layout(d: dict, c: dict, W: float, H: float, seeds: list, seconds: float) -> list:
+    amps = net_currents(d)
+    parts = {}
+    for ref, p in c["parts"].items():
+        shape = shapes(footprint(p["footprint"])) if "shape" not in p else p["shape"]
+        p["shape"] = shape
+        side = p.get("edge") if p.get("edge") in SIDES else None
+        turn = int(p["turn"] / 90) % 4 if p.get("turn") is not None else edge_turn(shape, side) if side else 0
+        # A connector that opens to the side, or an antenna, stands with its body at the edge.
+        parts[ref] = {"shape": shape, "edge": side, "turn": turn, "flush": bool(side) and edge_flush(shape[turn], side)}
+    nets = []
+    for net, pins in d["nets"].items():
+        pins = [tuple(x.split(".", 1)) for x in pins]
+        nets.append((0.05 if net == "GND" else 0.6 if len(pins) > 8 else 1 + 1.5 * min(3, amps.get(net, 0)), pins))
+    near = []
+    for ref, p in c["parts"].items():
+        to = str(p.get("near") or "")
+        r2, _, n2 = to.partition(".")
+        if r2 in c["parts"] and n2 and r2 != ref:
+            net = c["owner"].get(to)
+            own = next((n for n in p["pins"] if c["owner"].get("%s.%s" % (ref, n)) == net), next(iter(p["pins"])))
+            near.append((ref, r2, n2, own))
+    r = 3.4
+    holes = [(x - r, y - r, x + r, y + r) for x, y in mounts(d, W, H)]
+    jobs = [{"seed": s, "W": W, "H": H, "parts": parts, "nets": nets, "near": near, "holes": holes, "seconds": seconds} for s in seeds]
+    with multiprocessing.get_context("fork").Pool(min(len(jobs), os.cpu_count() or 2)) as pool:
+        return sorted(pool.map(place, jobs), key=lambda x: (x["over"] > 0.05, x["wire"]))
+
+
+def edge_flush(s: dict, side: str) -> bool:
+    xs, ys = [q[1] for q in s["pads"]], [q[2] for q in s["pads"]]
+    b, k = s["body"], SIDES[side]
+    reach = [min(xs) - b[0], min(ys) - b[1], b[2] - max(xs), b[3] - max(ys)]
+    return reach[k] - sorted(reach)[2] > 0.8 or reach[k] > 1.5
+
+
+def mounts(d: dict, W: float, H: float) -> list:
+    return [(3.6, 3.6), (W - 3.6, 3.6), (3.6, H - 3.6), (W - 3.6, H - 3.6)] if d.get("holes", True) and min(W, H) >= 25 else []
+
+
+def size(d: dict, c: dict, more: float) -> tuple:
+    """The board's size: the user's, or from the room the parts need."""
+    if d.get("size"):
+        return float(d["size"][0]), float(d["size"][1])
+    area, longest, deep, wide, high = 0.0, 10.0, 8.0, 0.0, 0.0
+    corner = 14.5 if d.get("holes", True) else 0  # two mounting holes stand on the same side
+    for p in c["parts"].values():
+        p.setdefault("shape", shapes(footprint(p["footprint"])))
+        s = p["shape"][0]
+        b = s["body"] if p.get("edge") else s["box"]
+        w, h = b[2] - b[0] + 2 * MARGIN, b[3] - b[1] + 2 * MARGIN
+        area += w * h if p.get("edge") else sum((q[2] - q[0] + 2 * MARGIN) * (q[3] - q[1] + 2 * MARGIN) for q in s["boxes"])
+        longest, deep = max(longest, w, h), max(deep, min(w, h))
+        if p.get("edge") in SIDES:
+            t = int(p["turn"] / 90) % 4 if p.get("turn") is not None else edge_turn(p["shape"], p["edge"])
+            b = p["shape"][t]["box"]
+            if p["edge"] in ("top", "bottom"):
+                wide = max(wide, b[2] - b[0] + corner)
+            else:
+                high = max(high, b[3] - b[1] + corner)
+    area = area * 2.0 * more + (4 * 55 if d.get("holes", True) else 0)
+    w = max(math.sqrt(area * 1.35), longest + 4, wide)
+    return float(math.ceil(w)), float(math.ceil(max(area / w, deep + 4, high)))
+
+
+def make_board(d: dict, c: dict, names: dict, comps: dict, spots: dict, W: float, H: float, folder: str, name: str):
+    path = "%s/%s.kicad_pcb" % (folder, name)
+    if os.path.exists(path):
+        os.remove(path)
+    board = pcbnew.NewBoard(path)
+    X, Y = 100.0, 60.0
+    nets = {}
+    for full in sorted({v[0] for v in names.values()}):
+        nets[full] = pcbnew.NETINFO_ITEM(board, full)
+        board.Add(nets[full])
+    for ref, p in c["parts"].items():
+        foot = footprint(p["footprint"])
+        lib, _, fp = p["footprint"].partition(":")
+        foot.SetFPID(pcbnew.LIB_ID(lib, fp))
+        foot.SetReference(ref)
+        comp = comps[ref]
+        foot.SetValue(kid(comp, "value", ""))
+        stamp = kids(comp, "tstamps")[0][1:]
+        foot.SetPath(pcbnew.KIID_PATH("/" + stamp[0]))
+        for f in kids(kids(comp, "fields")[0], "field") if kids(comp, "fields") else []:
+            key = kid(f, "name")
+            if key not in ("Footprint", "Reference", "Value"):
+                foot.SetField(key, f[2] if len(f) > 2 and isinstance(f[2], str) else "")
+        for f in foot.GetFields():
+            if f.GetName() not in ("Reference",):
+                f.SetVisible(False)
+        x, y, turn = spots[ref]
+        board.Add(foot)
+        foot.SetPosition(pcbnew.VECTOR2I(MM(X + x), MM(Y + y)))
+        foot.SetOrientationDegrees(turn * 90)
+        for pad in foot.Pads():
+            got = names.get("%s.%s" % (ref, pad.GetNumber()))
+            if got:
+                pad.SetNet(nets[got[0]])
+                pad.SetPinFunction(got[1])
+                pad.SetPinType(got[2])
+    for i, (x, y) in enumerate(mounts(d, W, H)):
+        hole = pcbnew.FootprintLoad(SHARE + "/footprints/MountingHole.pretty", "MountingHole_3.2mm_M3")
+        hole.SetFPID(pcbnew.LIB_ID("MountingHole", "MountingHole_3.2mm_M3"))
+        hole.SetReference("H%d" % (i + 1))
+        hole.SetAttributes(hole.GetAttributes() | pcbnew.FP_BOARD_ONLY | pcbnew.FP_EXCLUDE_FROM_BOM | pcbnew.FP_EXCLUDE_FROM_POS_FILES)
+        for f in hole.GetFields():
+            f.SetVisible(False)
+        board.Add(hole)
+        hole.SetPosition(pcbnew.VECTOR2I(MM(X + x), MM(Y + y)))
+    edge = pcbnew.PCB_SHAPE(board, pcbnew.SHAPE_T_RECTANGLE)
+    edge.SetLayer(pcbnew.Edge_Cuts)
+    edge.SetStart(pcbnew.VECTOR2I(MM(X), MM(Y)))
+    edge.SetEnd(pcbnew.VECTOR2I(MM(X + W), MM(Y + H)))
+    edge.SetCornerRadius(MM(min(2.0, W / 8, H / 8)))
+    edge.SetWidth(MM(0.1))
+    board.Add(edge)
+    ground = next((n for n in nets if n.lstrip("/") == "GND"), None)
+    if ground:
+        for layer in (pcbnew.F_Cu, pcbnew.B_Cu):
+            z = pcbnew.ZONE(board)
+            z.SetLayer(layer)
+            z.SetNet(nets[ground])
+            z.SetZoneName("GND")
+            o = z.Outline()
+            o.NewOutline()
+            for x, y in ((0.3, 0.3), (W - 0.3, 0.3), (W - 0.3, H - 0.3), (0.3, H - 0.3)):
+                o.Append(MM(X + x), MM(Y + y))
+            z.SetLocalClearance(MM(0.25))
+            z.SetMinThickness(MM(0.2))
+            z.SetThermalReliefGap(MM(0.25))
+            z.SetThermalReliefSpokeWidth(MM(0.4))
+            z.SetPadConnection(pcbnew.ZONE_CONNECTION_THT_THERMAL)
+            z.SetIslandRemovalMode(pcbnew.ISLAND_REMOVAL_MODE_ALWAYS)
+            board.Add(z)
+    pcbnew.SaveBoard(path, board)
+    return path
+
+
+def route(folder: str, name: str, seconds: float) -> dict:
+    """Freerouting, without any connection to the outside."""
+    path = "%s/%s" % (folder, name)
+    board = pcbnew.LoadBoard(path + ".kicad_pcb")
+    for x in (".dsn", ".ses"):
+        if os.path.exists(path + x):
+            os.remove(path + x)
+    if not pcbnew.ExportSpecctraDSN(board, path + ".dsn"):
+        raise RuntimeError("KiCad could not hand the board to the router.")
+    env = {"JAVA_TOOL_OPTIONS": "", "_JAVA_OPTIONS": "", "HOME": folder, "HTTPS_PROXY": "", "HTTP_PROXY": "", "https_proxy": "", "http_proxy": ""}
+    began = time.time()
+    try:
+        got = run([JAVA, "-Xmx2g", "-Djava.awt.headless=true", *["-D%s.proxy%s=%s" % (p, k, v) for p in ("http", "https") for k, v in (("Host", "127.0.0.1"), ("Port", "9"))], "-jar", ROUTER, "--gui.enabled=false", "--usage_and_diagnostic_data.disable_analytics=true",
+                   "-de", "%s.dsn+%s.kicad_pro+%s.kicad_pcb" % (path, path, path), "-do", path + ".ses", "--router.autorouter.max_passes=60"], seconds, folder, env)
+        log = got.stdout + got.stderr
+    except subprocess.TimeoutExpired as e:
+        log = "The router was stopped after %d seconds." % seconds
+    open(folder + "/router.log", "w").write(log)
+    if not os.path.exists(path + ".ses"):
+        return {"ok": False, "seconds": round(time.time() - began, 1), "log": log[-1500:]}
+    board = pcbnew.LoadBoard(path + ".kicad_pcb")
+    ok = pcbnew.ImportSpecctraSES(board, path + ".ses")
+    pcbnew.ZONE_FILLER(board).Fill(board.Zones())
+    pcbnew.SaveBoard(path + ".kicad_pcb", board)
+    return {"ok": bool(ok), "seconds": round(time.time() - began, 1), "log": log[-600:]}
+
+
+def drc(folder: str, name: str) -> dict:
+    out = folder + "/drc.json"
+    got = run(["kicad-cli", "pcb", "drc", "--format", "json", "--severity-all", "--schematic-parity", "--refill-zones", "--save-board", "-o", out, "%s/%s.kicad_pcb" % (folder, name)], 120)
+    if not os.path.exists(out):
+        raise RuntimeError("KiCad could not check the board: " + (got.stderr or got.stdout)[-600:])
+    return json.load(open(out))
+
+
+# ---------------------------------------------------------------------------------------------------- current through the copper
+RHO = 1.72e-5      # ohm mm
+PLATING = 0.025    # mm, the wall of a plated hole
+GRID = 0.1         # mm
+
+
+def flow(board, load: dict, folder: str) -> dict:
+    """The direct current through the copper of one net, solved on a grid of 0.1 mm (the approach is that of kicad-power by
+    hminhphi, MIT): voltage lost on the way, heat, and each track and via against IPC-2221. Computed, not measured."""
+    import numpy as np
+    from PIL import Image, ImageDraw
+    from scipy.sparse import coo_matrix
+    from scipy.sparse.csgraph import connected_components
+    from scipy.sparse.linalg import splu
+    layers = [pcbnew.F_Cu, pcbnew.B_Cu]
+    net = next((str(n) for n in board.GetNetsByName().keys() if str(n).lstrip("/") == load["net"]), None)
+    bb = board.GetBoardEdgesBoundingBox()
+    ox, oy = bb.GetX() / 1e6 - GRID, bb.GetY() / 1e6 - GRID
+    nx, ny = int(bb.GetWidth() / 1e6 / GRID) + 3, int(bb.GetHeight() / 1e6 / GRID) + 3
+
+    def raster(polys):
+        img = Image.new("1", (nx, ny))
+        pen = ImageDraw.Draw(img)
+        for ps in polys:
+            for i in range(ps.OutlineCount()):
+                for k, line in enumerate([ps.Outline(i)] + [ps.Hole(i, j) for j in range(ps.HoleCount(i))]):
+                    pts = [((line.CPoint(j).x / 1e6 - ox) / GRID - 0.5, (line.CPoint(j).y / 1e6 - oy) / GRID - 0.5) for j in range(line.PointCount())]
+                    if len(pts) > 2:
+                        pen.polygon(pts, fill=k == 0)
+        return np.array(img, bool)
+
+    def poly(item, layer):
+        s = pcbnew.SHAPE_POLY_SET()
+        item.TransformShapeToPolygon(s, layer, 0, MM(0.005), pcbnew.ERROR_INSIDE)
+        return s
+    pads = {}
+    for f in board.GetFootprints():
+        for p in f.Pads():
+            if p.GetNetname() == net:
+                pads.setdefault("%s.%s" % (f.GetReference(), p.GetNumber()), []).append(p)
+    mine = [t for t in board.GetTracks() if t.GetNetname() == net]
+    mask = np.array([raster([z.GetFilledPolysList(l) for z in board.Zones() if z.GetNetname() == net and z.IsOnLayer(l) and z.HasFilledPolysForLayer(l)] + [poly(t, l) for t in mine if t.IsOnLayer(l)]
+                            + [poly(p, l) for ps in pads.values() for p in ps if p.IsOnLayer(l)]) for l in layers])
+    thick = board.GetDesignSettings().GetBoardThickness() / 1e6
+
+    def cell(pos):
+        return min(ny - 1, max(0, int((pos.y / 1e6 - oy) / GRID))), min(nx - 1, max(0, int((pos.x / 1e6 - ox) / GRID)))
+
+    def barrel(drill):
+        return math.pi * drill * PLATING / (RHO * thick)
+    links = [(cell(t.GetPosition()), barrel(t.GetDrillValue() / 1e6), t) for t in mine if t.GetClass() == "PCB_VIA"]
+    links += [(cell(p.GetPosition()), barrel(p.GetDrillSizeX() / 1e6) + 50, None) for ps in pads.values() for p in ps if p.GetDrillSizeX() > 0]
+    for (i, j), _, _ in links:
+        mask[:, i, j] = True
+
+    def cells(place):
+        sel = np.zeros_like(mask)
+        for p in pads.get(place, []):
+            for k, l in enumerate(layers):
+                if p.IsOnLayer(l):
+                    sel[k] |= raster([poly(p, l)]) & mask[k]
+        return sel
+    source = cells(load["from"])
+    if not source.any():
+        return {"net": load["net"], "error": "no copper at %s" % load["from"]}
+    # Only the copper that hangs together with the source.
+    index = np.arange(mask.size).reshape(mask.shape)
+    vi, vj = np.array([x[0][0] for x in links], int), np.array([x[0][1] for x in links], int)
+    sides = lambda m: ((index[:, :, 1:][m[:, :, 1:] & m[:, :, :-1]], index[:, :, :-1][m[:, :, 1:] & m[:, :, :-1]]), (index[:, 1:][m[:, 1:] & m[:, :-1]], index[:, :-1][m[:, 1:] & m[:, :-1]]))  # noqa: E731
+    (xa, xb), (ya, yb) = sides(mask)
+    na, nb = np.concatenate([xa, ya, index[0, vi, vj]]), np.concatenate([xb, yb, index[1, vi, vj]])
+    _, group = connected_components(coo_matrix((np.ones(len(na)), (na, nb)), shape=(mask.size, mask.size)), directed=False)
+    mask = mask & np.isin(group, np.unique(group[source.ravel()])).reshape(mask.shape)
+    push, terms = np.zeros(mask.shape), {}
+    for place, a in load["to"].items():
+        sel = cells(place) & mask
+        if not sel.any():
+            return {"net": load["net"], "error": "%s is not connected to %s" % (place, load["from"])}
+        terms[place] = sel
+        push[sel] += -float(a) / sel.sum()
+    sheet = OZ_MM / RHO
+    gx, gy = sheet * (mask[:, :, 1:] & mask[:, :, :-1]), sheet * (mask[:, 1:] & mask[:, :-1])
+    vg = np.array([x[1] * bool(mask[0, x[0][0], x[0][1]]) for x in links])
+    free = mask & ~source
+    # Kirchhoff's law at every cell, solved directly; the copper of the source is at 0 V.
+    (xa, xb), (ya, yb) = sides(mask)
+    na, nb = np.concatenate([xa, ya, index[0, vi, vj]]), np.concatenate([xb, yb, index[1, vi, vj]])
+    g = np.concatenate([np.full(len(xa) + len(ya), sheet), vg])
+    where = np.full(mask.size, -1)
+    where[index[free]] = np.arange(int(free.sum()))
+    ra, rb, n = where[na], where[nb], int(free.sum())
+    both = (ra >= 0) & (rb >= 0)
+    diag = np.bincount(ra[ra >= 0], g[ra >= 0], n) + np.bincount(rb[rb >= 0], g[rb >= 0], n)
+    law = coo_matrix((np.concatenate([diag, -g[both], -g[both]]), (np.concatenate([np.arange(n), ra[both], rb[both]]), np.concatenate([np.arange(n), rb[both], ra[both]]))), shape=(n, n)).tocsc()
+    rhs = push[free]
+    got = splu(law, permc_spec="MMD_AT_PLUS_A", options={"SymmetricMode": True}, diag_pivot_thresh=0.0).solve(rhs)
+    rest = float(np.abs(law @ got - rhs).sum() / (np.abs(rhs).sum() or 1))
+    v = np.zeros(mask.shape)
+    v[free] = got
+    ix, iy = gx * (v[:, :, :-1] - v[:, :, 1:]), gy * (v[:, :-1] - v[:, 1:])
+    jx, jy = np.zeros(mask.shape), np.zeros(mask.shape)
+    jx[:, :, 1:] += ix / 2
+    jx[:, :, :-1] += ix / 2
+    jy[:, 1:] += iy / 2
+    jy[:, :-1] += iy / 2
+    dense = np.hypot(jx, jy) / GRID
+    loss = float((gx * (v[:, :, 1:] - v[:, :, :-1]) ** 2).sum() + (gy * (v[:, 1:] - v[:, :-1]) ** 2).sum() + ((vg * (v[0, vi, vj] - v[1, vi, vj]) ** 2).sum() if len(vg) else 0))
+    # Each track outside pads and pours: the current through its middle against what its width may carry at 20 degrees warmer.
+    worst = {"percent": 0.0}
+    poured = [np.zeros((ny, nx), bool) if not (zs := [q.GetFilledPolysList(l) for q in board.Zones() if q.GetNetname() == net and q.HasFilledPolysForLayer(l)]) else raster(zs) for l in layers]
+    for t in mine:
+        if t.GetClass() == "PCB_VIA":
+            continue
+        k = layers.index(t.GetLayer()) if t.GetLayer() in layers else None
+        a, b, w = t.GetStart(), t.GetEnd(), t.GetWidth() / 1e6
+        i, j = cell(pcbnew.VECTOR2I((a.x + b.x) // 2, (a.y + b.y) // 2))
+        if k is None or not mask[k, i, j] or poured[k][i, j]:
+            continue
+        i0, i1, j0, j1 = max(0, i - 2), i + 3, max(0, j - 2), j + 3
+        near = dense[k, i0:i1, j0:j1][mask[k, i0:i1, j0:j1]]
+        amps = float(np.median(near)) * w
+        percent = 100 * amps / amps_for(w * OZ_MM)
+        if percent > worst["percent"]:
+            worst = {"what": "track", "width": round(w, 2), "amps": round(amps, 2), "percent": round(percent, 1), "at": [round((a.x + b.x) / 2e6, 1), round((a.y + b.y) / 2e6, 1)], "layer": board.GetLayerName(t.GetLayer())}
+    for ((i, j), g, t) in links:
+        if t is not None and mask[0, i, j]:
+            amps = abs(float(g * (v[0, i, j] - v[1, i, j])))
+            drill = t.GetDrillValue() / 1e6
+            percent = 100 * amps / amps_for(math.pi * drill * PLATING)
+            if percent > worst["percent"]:
+                worst = {"what": "via", "width": round(drill, 2), "amps": round(amps, 2), "percent": round(percent, 1), "at": [round(t.GetPosition().x / 1e6, 1), round(t.GetPosition().y / 1e6, 1)], "layer": "F.Cu to B.Cu"}
+    tone = np.clip(dense / 5, 0, 1)
+    pic = np.full((ny, 2 * nx + 12, 3), 255, np.uint8)
+    for k in range(2):
+        c0, c1, c2 = np.array([205, 222, 208.]), np.array([0, 158, 115.]), np.array([213, 94, 0.])
+        t = tone[k][..., None]
+        rgb = np.where(t < 0.5, c0 + (c1 - c0) * t * 2, c1 + (c2 - c1) * (t - 0.5) * 2)
+        rgb[~mask[k]] = 255
+        pic[:, k * (nx + 12):k * (nx + 12) + nx] = rgb.astype(np.uint8)
+    safe = re.sub(r"[^A-Za-z0-9]+", "_", load["net"]).strip("_") or "net"
+    Image.fromarray(pic).save("%s/current_%s.png" % (folder, safe))
+    return {"net": load["net"], "from": load["from"], "amps": round(sum(abs(float(a)) for a in load["to"].values()), 3), "drop_mv": round(1000 * max(float(abs(v[s].mean())) for s in terms.values()), 1), "loss_mw": round(1000 * loss, 1), "worst": worst, "left_over": float("%.1e" % rest)}
+
+
+# -------------------------------------------------------------------------------------------------------------- factory files
+def bom(c: dict, comps: dict, path: str) -> int:
+    groups = {}
+    for ref, p in c["parts"].items():
+        groups.setdefault((str(p.get("value") or ""), p["footprint"], str(p.get("mpn") or "")), []).append(ref)
+    with open(path, "w", newline="") as f:
+        w = csv.writer(f)
+        w.writerow(["References", "Quantity", "Value", "Footprint", "Manufacturer part number"])
+        for (value, foot, mpn), refs in sorted(groups.items(), key=lambda x: x[1][0]):
+            w.writerow([" ".join(sorted(refs, key=lambda r: (re.sub(r"\d", "", r), int(re.sub(r"\D", "", r))))), len(refs), value, foot, mpn])
+    return len(groups)
+
+
+def factory(folder: str, name: str, c: dict, comps: dict) -> list:
+    pcb, out = "%s/%s.kicad_pcb" % (folder, name), folder + "/factory"
+    os.makedirs(out + "/gerber", exist_ok=True)
+    jobs = [["kicad-cli", "pcb", "export", "gerbers", "--layers", "F.Cu,B.Cu,F.Paste,B.Paste,F.SilkS,B.SilkS,F.Mask,B.Mask,Edge.Cuts", "--subtract-soldermask", "-o", out + "/gerber/", pcb],
+            ["kicad-cli", "pcb", "export", "drill", "--format", "excellon", "--excellon-units", "mm", "--excellon-separate-th", "-o", out + "/gerber/", pcb],
+            ["kicad-cli", "pcb", "export", "pos", "--format", "csv", "--units", "mm", "--exclude-dnp", "-o", out + "/positions.csv", pcb]]
+    for j in jobs:
+        got = run(j, 90)
+        if got.returncode:
+            raise RuntimeError("KiCad could not write the factory files: " + (got.stderr or got.stdout)[-400:])
+    shutil.make_archive(out + "/gerbers", "zip", out + "/gerber")
+    bom(c, comps, out + "/parts.csv")
+    return sorted(os.path.relpath(x, folder) for x in glob.glob(out + "/**/*", recursive=True) if os.path.isfile(x))
+
+
+def pictures(folder: str, name: str) -> list:
+    pcb, sch, made = "%s/%s.kicad_pcb" % (folder, name), "%s/%s.kicad_sch" % (folder, name), []
+    jobs = [(["kicad-cli", "sch", "export", "pdf", "-o", folder + "/schematic.pdf", sch], "schematic.pdf"),
+            (["kicad-cli", "pcb", "render", "--side", "top", "--quality", "high", "--background", "opaque", "-w", "1600", "--height", "1100", "-o", folder + "/top.png", pcb], "top.png"),
+            (["kicad-cli", "pcb", "render", "--side", "bottom", "--quality", "high", "--background", "opaque", "-w", "1600", "--height", "1100", "-o", folder + "/bottom.png", pcb], "bottom.png"),
+            (["kicad-cli", "pcb", "export", "svg", "--mode-single", "--page-size-mode", "2", "--exclude-drawing-sheet", "--layers", "B.Cu,F.Cu,F.Courtyard,Edge.Cuts", "-o", folder + "/copper.svg", pcb], "copper.svg")]
+    from concurrent.futures import ThreadPoolExecutor
+    with ThreadPoolExecutor(4) as pool:
+        for got, file in pool.map(lambda j: (run(j[0], 100), j[1]), jobs):
+            if got.returncode == 0 and os.path.exists("%s/%s" % (folder, file)):
+                made.append(file)
+    return made
+
+
+# ---------------------------------------------------------------------------------------------------------------- the whole job
+def main(source: str, folder: str, budget: float) -> dict:
+    folder = os.path.abspath(folder)
+    os.makedirs(folder, exist_ok=True)
+    d, name = json.load(open(source)), "board"
+    r = {"tools": {"KiCad": pcbnew.Version(), "Freerouting": os.environ.get("ARO_FREEROUTING_VERSION", "")}, "stage": "design", "passed": False, "problems": []}
+    left = lambda: budget - (time.time() - START)  # noqa: E731
+    try:
+        c = check(d)
+        r["design"] = {"parts": len(c["parts"]), "nets": len(d["nets"]), "volts_stated": len(d.get("volts") or {}), "limits_stated": len(d.get("limits") or [])}
+        r["stage"] = "schematic"
+        project(folder, name, d)
+        schematic(d, c, folder, name)
+        found = erc(folder, name)
+        r["erc"] = {"errors": [x["text"] for x in found if x["severity"] == "error"][:20], "warnings": [x["text"] for x in found if x["severity"] != "error"][:20]}
+        same, names, comps = netlist(d, c, folder, name)
+        r["netlist"] = same
+        if r["erc"]["errors"] or same["different"]:
+            r["problems"] = r["erc"]["errors"] or ["KiCad reads these pins on another net than designed: " + ", ".join(same["different"])]
+            return r
+        r["stage"], best, tries = "board", None, []
+        for attempt in range(4):
+            if attempt and left() < 90:
+                break
+            W, H = size(d, c, 1 + 0.18 * attempt)
+            got = layout(d, c, W, H, [11 * attempt + s for s in range(4)], min(14, max(5, left() * 0.08)))
+            spots = got[0]
+            if spots["over"] > 0.05:
+                tries.append({"size": [W, H], "placed": False, "over": spots["over"]})
+                if d.get("size") and attempt:
+                    break
+                continue
+            make_board(d, c, names, comps, spots["at"], W, H, folder, name)
+            project(folder, name, d)
+            routed = route(folder, name, min(240, max(40, left() * 0.45)))
+            rep = drc(folder, name)
+            errors, open_ = [x for x in rows(rep) if x["severity"] == "error" and x["type"] != "unconnected_items"], len(rep.get("unconnected_items", []))
+            one = {"size": [W, H], "placed": True, "wire_mm": spots["wire"], "router_seconds": routed["seconds"], "errors": len(errors), "open": open_}
+            tries.append(one)
+            score = (open_, len(errors), W * H)
+            if best is None or score < best[0]:
+                best = (score, one, rep)
+                for ext in (".kicad_pcb", ".kicad_pro"):
+                    shutil.copy("%s/%s%s" % (folder, name, ext), "%s/best%s" % (folder, ext))
+            if not open_ and not errors:
+                break
+        r["tries"] = tries
+        if best is None:
+            r["problems"] = ["The parts do not fit on %g x %g mm." % tuple(tries[-1]["size"])]
+            return r
+        for ext in (".kicad_pcb", ".kicad_pro"):
+            shutil.move("%s/best%s" % (folder, ext), "%s/%s%s" % (folder, name, ext))
+        (_, one, rep) = best
+        found = rows(rep)
+        r["drc"] = {"errors": [x["text"] for x in found if x["severity"] == "error" and x["type"] != "unconnected_items"][:20], "open": [x["text"] for x in found if x["type"] == "unconnected_items"][:20],
+                    "warnings": [x["type"] for x in found if x["severity"] == "warning"], "parity": len(rep.get("schematic_parity", []))}
+        r["drc"]["warnings"] = {k: r["drc"]["warnings"].count(k) for k in sorted(set(r["drc"]["warnings"]))}
+        r["parity"] = [x["text"] for x in rows({"schematic_parity": rep.get("schematic_parity", [])})][:10]
+        board = pcbnew.LoadBoard("%s/%s.kicad_pcb" % (folder, name))
+        tracks = list(board.GetTracks())
+        r["board"] = {"size": one["size"], "layers": 2, "vias": sum(t.GetClass() == "PCB_VIA" for t in tracks), "track_mm": round(sum(t.GetLength() for t in tracks if t.GetClass() != "PCB_VIA") / 1e6), "narrowest": min([round(t.GetWidth() / 1e6, 3) for t in tracks if t.GetClass() != "PCB_VIA"] or [0])}
+        r["problems"] = r["drc"]["open"] + r["drc"]["errors"]
+        if not r["problems"]:
+            r["stage"] = "current"
+            r["current"] = [flow(board, load, folder) for load in d.get("currents") or []]
+            for x in r["current"]:
+                if x.get("error"):
+                    r["problems"].append("%s: %s" % (x["net"], x["error"]))
+                elif x["worst"]["percent"] > 100:
+                    w = x["worst"]
+                    r["problems"].append("%s: %s A through a %s of %g mm at %s is %d%% of what it may carry." % (x["net"], w["amps"], w["what"], w["width"], w["at"], w["percent"]))
+        r["pictures"] = pictures(folder, name)
+        if not r["problems"] and not r["parity"]:
+            r["stage"] = "factory"
+            r["factory"] = factory(folder, name, c, comps)
+            r["passed"], r["stage"] = True, "done"
+        elif r["parity"] and not r["problems"]:
+            r["problems"] = r["parity"]
+        return r
+    except Wrong as e:
+        r["problems"] = str(e).split("\n")
+        return r
+    finally:
+        r["seconds"] = round(time.time() - START, 1)
+        json.dump(r, open(folder + "/result.json", "w"), indent=1)
+
+
+if __name__ == "__main__":
+    done = main(sys.argv[1], sys.argv[2], float(sys.argv[3]) if len(sys.argv) > 3 else 280)
+    print(json.dumps({k: done[k] for k in ("passed", "stage", "problems", "seconds") if k in done}))
