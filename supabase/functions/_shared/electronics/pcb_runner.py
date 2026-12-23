@@ -17,6 +17,7 @@ import json
 import math
 import multiprocessing
 import os
+import pathlib
 import random
 import re
 import shutil
@@ -105,7 +106,7 @@ def block(lib: str, name: str) -> list:
         path = "%s/symbols/%s.kicad_sym" % (SHARE, lib)
         if not re.fullmatch(r"[\w.+\-]+", lib) or not os.path.exists(path):
             raise Wrong('There is no symbol library "%s" in KiCad.' % lib)
-        _libs[lib] = open(path, encoding="utf-8").read()
+        _libs[lib] = pathlib.Path(path).read_text(encoding="utf-8")
     text = _libs[lib]
     at = text.find('\n\t(symbol "%s"\n' % name)
     if at < 0:
@@ -1240,6 +1241,7 @@ def pictures(folder: str, name: str) -> list:
 def main(source: str, folder: str, budget: float) -> dict:
     folder = os.path.abspath(folder)
     os.makedirs(folder, exist_ok=True)
+    shutil.rmtree(folder + "/factory", ignore_errors=True)  # of an earlier run: factory files only ever belong to a board that passed
     d, name = json.load(open(source)), "board"
     r = {"tools": {"KiCad": pcbnew.Version(), "Freerouting": os.environ.get("ARO_FREEROUTING_VERSION", "")}, "stage": "design", "passed": False, "problems": []}
     left = lambda: budget - (time.time() - START)  # noqa: E731

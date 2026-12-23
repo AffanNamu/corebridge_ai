@@ -132,7 +132,7 @@ contradicting assumptions, overloaded parts, a diode that fails when hot.
 ## Limits
 
 - The FPGA speed is for the ECP5 only. For a chip of one's own (ASIC) there is no timing, layout, DRC, LVS or GDSII yet.
-- No VHDL, no board layout, no Gerber files, no KiCad or LTspice files yet. ARO says so when asked.
+- No VHDL and no LTspice files. Board layouts, Gerber and KiCad files: the tool exists (docs/BOARDS.md), ARO does not use it yet. ARO says so when asked.
 - A design must fit an ECP5-85F: about 83,000 logic cells, 156 multipliers, 3.7 Mbit of memory. A chip that runs a whole AI model is
   larger; ARO then designs its core (an int8 matrix unit) and says what the rest needs.
 - Part models are typical figures written into the netlist, not the maker's models. The report says that the data sheet decides.
@@ -169,6 +169,5 @@ corrections runs the tools once per round. The engine is free for users (0 credi
 
 1. Live runs of ARO's own model on a fixed set of designs, from a counter to a matrix unit, with the pass rate written down here.
 2. Electronics Studio, second step: blocks, waveforms and curves that can be opened and zoomed. The first step is built in the app and on the website (`electronics_studio_screen.dart`, `electronics-studio/page.tsx`): the brief, what is tested, the running plan and the finished designs. It says so when the engine is not switched on.
-3. Boards: KiCad schematic and layout with its electrical and design rule checks. The board shown as an example by the owner
-   (24 V input, two 45 W supplies, USB hub) needs this step.
+3. Boards: the tool works (docs/BOARDS.md): schematic, layout, KiCad's checks, factory files. ARO's model has to be connected to it.
 4. Chips of one's own: OpenROAD/LibreLane with an open process kit, up to GDSII, with DRC, LVS and timing.

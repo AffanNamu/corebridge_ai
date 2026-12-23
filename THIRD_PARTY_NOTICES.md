@@ -242,3 +242,39 @@ data in `supabase/functions/tests/fixtures/parts.json`.
 
 The makers' data sheets are not part of the library and are not stored. ARO opens them at the maker's address when a question needs
 one, and quotes single figures with the page.
+
+## Circuit boards (docs/BOARDS.md)
+
+Separate programs, started by ARO's board tool in its own image and not changed: **KiCad** 10.0.9 (https://www.kicad.org, GPL-3.0-or-later)
+with its symbol and footprint libraries (CC BY-SA 4.0 with the exception quoted above: designs made with them are free of its
+conditions), **Freerouting** 2.6.0 (https://github.com/freerouting/freerouting, GPL-3.0), **Eclipse Temurin** 25 (GPL-2.0 with the Classpath
+exception), and **NumPy**, **SciPy** (BSD-3-Clause) and **Pillow** (MIT-CMU). If that image is ever distributed, the source of the GPL programs
+must be offered with it.
+
+The order of work, several checks and the approach of the current calculation in
+`supabase/functions/_shared/electronics/pcb_runner.py` follow **kicad-pcb-workflow** (https://github.com/hminhphi/kicad-pcb-workflow):
+
+> MIT License
+>
+> Copyright (c) 2026 hminhphi
+>
+> Permission is hereby granted, free of charge, to any person obtaining a copy
+> of this software and associated documentation files (the "Software"), to deal
+> in the Software without restriction, including without limitation the rights
+> to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+> copies of the Software, and to permit persons to whom the Software is
+> furnished to do so, subject to the following conditions:
+>
+> The above copyright notice and this permission notice shall be included in all
+> copies or substantial portions of the Software.
+>
+> THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+> IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+> FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+> AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+> LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+> OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+> SOFTWARE.
+
+The idea of comparing each net's voltage range with what its pins take comes from **PCBL** (https://github.com/dberget/pcbl, Apache-2.0).
+No code of it was used.

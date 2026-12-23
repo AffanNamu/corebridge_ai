@@ -1,0 +1,175 @@
+{
+ "title": "24 V to 5 V supply, 3 A",
+ "size": null,
+ "parts": [
+  {
+   "ref": "J1",
+   "symbol": "Connector:Screw_Terminal_01x02",
+   "footprint": "TerminalBlock_Phoenix:TerminalBlock_Phoenix_MKDS-1,5-2-5.08_1x02_P5.08mm_Horizontal",
+   "value": "24V IN",
+   "edge": "left",
+   "mpn": "1715721"
+  },
+  {
+   "ref": "J2",
+   "symbol": "Connector:Screw_Terminal_01x02",
+   "footprint": "TerminalBlock_Phoenix:TerminalBlock_Phoenix_MKDS-1,5-2-5.08_1x02_P5.08mm_Horizontal",
+   "value": "5V OUT",
+   "edge": "right",
+   "mpn": "1715721"
+  },
+  {
+   "ref": "U1",
+   "symbol": "Regulator_Switching:LM2596S-5",
+   "footprint": "Package_TO_SOT_SMD:TO-263-5_TabPin3",
+   "value": "LM2596S-5.0",
+   "mpn": "LM2596S-5.0/NOPB"
+  },
+  {
+   "ref": "C1",
+   "symbol": "Device:C_Polarized",
+   "footprint": "Capacitor_SMD:CP_Elec_10x10.5",
+   "value": "470uF 50V",
+   "near": "U1.1"
+  },
+  {
+   "ref": "C2",
+   "symbol": "Device:C",
+   "footprint": "Capacitor_SMD:C_0805_2012Metric",
+   "value": "100nF 50V",
+   "near": "U1.1"
+  },
+  {
+   "ref": "D1",
+   "symbol": "Device:D_Schottky",
+   "footprint": "Diode_SMD:D_SMC",
+   "value": "SS54",
+   "near": "U1.2",
+   "mpn": "SS54"
+  },
+  {
+   "ref": "L1",
+   "symbol": "Device:L",
+   "footprint": "Inductor_SMD:L_12x12mm_H8mm",
+   "value": "33uH 5A",
+   "near": "U1.2"
+  },
+  {
+   "ref": "C3",
+   "symbol": "Device:C_Polarized",
+   "footprint": "Capacitor_SMD:CP_Elec_8x10.5",
+   "value": "220uF 25V",
+   "near": "L1.2"
+  },
+  {
+   "ref": "C4",
+   "symbol": "Device:C",
+   "footprint": "Capacitor_SMD:C_0805_2012Metric",
+   "value": "100nF 25V",
+   "near": "J2.1"
+  },
+  {
+   "ref": "R1",
+   "symbol": "Device:R",
+   "footprint": "Resistor_SMD:R_0805_2012Metric",
+   "value": "1k"
+  },
+  {
+   "ref": "D2",
+   "symbol": "Device:LED",
+   "footprint": "LED_SMD:LED_0805_2012Metric",
+   "value": "green",
+   "near": "R1.2"
+  }
+ ],
+ "nets": {
+  "VIN": [
+   "J1.1",
+   "U1.1",
+   "C1.1",
+   "C2.1"
+  ],
+  "SW": [
+   "U1.2",
+   "D1.1",
+   "L1.1"
+  ],
+  "+5V": [
+   "L1.2",
+   "C3.1",
+   "C4.1",
+   "J2.1",
+   "U1.4",
+   "R1.1"
+  ],
+  "LED": [
+   "R1.2",
+   "D2.2"
+  ],
+  "GND": [
+   "J1.2",
+   "J2.2",
+   "U1.3",
+   "U1.5",
+   "C1.2",
+   "C2.2",
+   "D1.2",
+   "C3.2",
+   "C4.2",
+   "D2.1"
+  ]
+ },
+ "unused": [],
+ "volts": {
+  "VIN": [
+   20,
+   28
+  ],
+  "+5V": [
+   4.8,
+   5.2
+  ],
+  "GND": [
+   0,
+   0
+  ]
+ },
+ "limits": [
+  {
+   "pin": "U1.1",
+   "min": 7,
+   "max": 40
+  }
+ ],
+ "currents": [
+  {
+   "net": "VIN",
+   "from": "J1.1",
+   "to": {
+    "U1.1": 0.9
+   }
+  },
+  {
+   "net": "SW",
+   "from": "U1.2",
+   "to": {
+    "L1.1": 3
+   }
+  },
+  {
+   "net": "+5V",
+   "from": "L1.2",
+   "to": {
+    "J2.1": 3
+   }
+  },
+  {
+   "net": "GND",
+   "from": "J2.2",
+   "to": {
+    "D1.2": 2.1,
+    "J1.2": 0.9
+   }
+  }
+ ]
+}

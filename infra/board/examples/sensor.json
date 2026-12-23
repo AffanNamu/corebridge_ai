@@ -1,0 +1,443 @@
+{
+ "title": "USB-C powered ESP32-S3 sensor board",
+ "size": null,
+ "parts": [
+  {
+   "ref": "J1",
+   "symbol": "Connector:USB_C_Receptacle_USB2.0_16P",
+   "footprint": "Connector_USB:USB_C_Receptacle_HRO_TYPE-C-31-M-12",
+   "value": "USB-C",
+   "edge": "bottom"
+  },
+  {
+   "ref": "U1",
+   "symbol": "RF_Module:ESP32-S3-WROOM-1",
+   "footprint": "RF_Module:ESP32-S3-WROOM-1",
+   "value": "ESP32-S3-WROOM-1",
+   "edge": "top"
+  },
+  {
+   "ref": "U2",
+   "symbol": "Regulator_Linear:AMS1117-3.3",
+   "footprint": "Package_TO_SOT_SMD:SOT-223-3_TabPin2",
+   "value": "AMS1117-3.3"
+  },
+  {
+   "ref": "U3",
+   "symbol": "Sensor:BME280",
+   "footprint": "Package_LGA:Bosch_LGA-8_2.5x2.5mm_P0.65mm_ClockwisePinNumbering",
+   "value": "BME280"
+  },
+  {
+   "ref": "F1",
+   "symbol": "Device:Polyfuse",
+   "footprint": "Fuse:Fuse_1206_3216Metric",
+   "value": "1A"
+  },
+  {
+   "ref": "C1",
+   "symbol": "Device:C",
+   "footprint": "Capacitor_SMD:C_0805_2012Metric",
+   "value": "10uF 10V",
+   "near": "U2.3"
+  },
+  {
+   "ref": "C2",
+   "symbol": "Device:C",
+   "footprint": "Capacitor_SMD:C_0805_2012Metric",
+   "value": "22uF 10V",
+   "near": "U2.2"
+  },
+  {
+   "ref": "C3",
+   "symbol": "Device:C",
+   "footprint": "Capacitor_SMD:C_0805_2012Metric",
+   "value": "10uF 10V",
+   "near": "U1.2"
+  },
+  {
+   "ref": "C4",
+   "symbol": "Device:C",
+   "footprint": "Capacitor_SMD:C_0402_1005Metric",
+   "value": "100nF",
+   "near": "U1.2"
+  },
+  {
+   "ref": "C5",
+   "symbol": "Device:C",
+   "footprint": "Capacitor_SMD:C_0402_1005Metric",
+   "value": "100nF",
+   "near": "U3.8"
+  },
+  {
+   "ref": "C6",
+   "symbol": "Device:C",
+   "footprint": "Capacitor_SMD:C_0402_1005Metric",
+   "value": "1uF",
+   "near": "U1.3"
+  },
+  {
+   "ref": "R1",
+   "symbol": "Device:R",
+   "footprint": "Resistor_SMD:R_0402_1005Metric",
+   "value": "5.1k",
+   "near": "J1.A5"
+  },
+  {
+   "ref": "R2",
+   "symbol": "Device:R",
+   "footprint": "Resistor_SMD:R_0402_1005Metric",
+   "value": "5.1k",
+   "near": "J1.B5"
+  },
+  {
+   "ref": "R3",
+   "symbol": "Device:R",
+   "footprint": "Resistor_SMD:R_0402_1005Metric",
+   "value": "10k",
+   "near": "U1.3"
+  },
+  {
+   "ref": "R4",
+   "symbol": "Device:R",
+   "footprint": "Resistor_SMD:R_0402_1005Metric",
+   "value": "4.7k"
+  },
+  {
+   "ref": "R5",
+   "symbol": "Device:R",
+   "footprint": "Resistor_SMD:R_0402_1005Metric",
+   "value": "4.7k"
+  },
+  {
+   "ref": "R6",
+   "symbol": "Device:R",
+   "footprint": "Resistor_SMD:R_0402_1005Metric",
+   "value": "1k"
+  },
+  {
+   "ref": "D1",
+   "symbol": "Device:LED",
+   "footprint": "LED_SMD:LED_0603_1608Metric",
+   "value": "green"
+  },
+  {
+   "ref": "SW1",
+   "symbol": "Switch:SW_Push",
+   "footprint": "Button_Switch_SMD:SW_SPST_TL3342",
+   "value": "RESET"
+  },
+  {
+   "ref": "SW2",
+   "symbol": "Switch:SW_Push",
+   "footprint": "Button_Switch_SMD:SW_SPST_TL3342",
+   "value": "BOOT"
+  },
+  {
+   "ref": "J2",
+   "symbol": "Connector_Generic:Conn_01x06",
+   "footprint": "Connector_PinHeader_2.54mm:PinHeader_1x06_P2.54mm_Vertical",
+   "value": "IO",
+   "edge": "right"
+  }
+ ],
+ "nets": {
+  "VBUS": [
+   "J1.A4",
+   "J1.B4",
+   "J1.A9",
+   "J1.B9",
+   "F1.1"
+  ],
+  "+5V": [
+   "F1.2",
+   "U2.3",
+   "C1.1"
+  ],
+  "+3V3": [
+   "U2.2",
+   "C2.1",
+   "C3.1",
+   "C4.1",
+   "U1.2",
+   "U3.8",
+   "U3.6",
+   "U3.2",
+   "C5.1",
+   "R3.1",
+   "R4.1",
+   "R5.1",
+   "R6.1",
+   "J2.1"
+  ],
+  "GND": [
+   "J1.A1",
+   "J1.B1",
+   "J1.A12",
+   "J1.B12",
+   "J1.SH",
+   "U2.1",
+   "C1.2",
+   "C2.2",
+   "C3.2",
+   "C4.2",
+   "C5.2",
+   "C6.2",
+   "U1.1",
+   "U1.40",
+   "U1.41",
+   "U3.1",
+   "U3.7",
+   "U3.5",
+   "R1.2",
+   "R2.2",
+   "D1.1",
+   "SW1.2",
+   "SW2.2",
+   "J2.6"
+  ],
+  "CC1": [
+   "J1.A5",
+   "R1.1"
+  ],
+  "CC2": [
+   "J1.B5",
+   "R2.1"
+  ],
+  "USB_DP": [
+   "J1.A6",
+   "J1.B6",
+   "U1.14"
+  ],
+  "USB_DM": [
+   "J1.A7",
+   "J1.B7",
+   "U1.13"
+  ],
+  "EN": [
+   "U1.3",
+   "R3.2",
+   "C6.1",
+   "SW1.1"
+  ],
+  "BOOT": [
+   "U1.27",
+   "SW2.1"
+  ],
+  "SDA": [
+   "U1.12",
+   "U3.3",
+   "R4.2"
+  ],
+  "SCL": [
+   "U1.17",
+   "U3.4",
+   "R5.2"
+  ],
+  "LED": [
+   "R6.2",
+   "D1.2"
+  ],
+  "IO4": [
+   "U1.4",
+   "J2.2"
+  ],
+  "IO5": [
+   "U1.5",
+   "J2.3"
+  ],
+  "IO6": [
+   "U1.6",
+   "J2.4"
+  ],
+  "IO7": [
+   "U1.7",
+   "J2.5"
+  ]
+ },
+ "unused": [
+  {
+   "pin": "U1.8",
+   "why": "free GPIO, not used on this board"
+  },
+  {
+   "pin": "U1.9",
+   "why": "free GPIO, not used on this board"
+  },
+  {
+   "pin": "U1.10",
+   "why": "free GPIO, not used on this board"
+  },
+  {
+   "pin": "U1.11",
+   "why": "free GPIO, not used on this board"
+  },
+  {
+   "pin": "U1.15",
+   "why": "free GPIO, not used on this board"
+  },
+  {
+   "pin": "U1.16",
+   "why": "free GPIO, not used on this board"
+  },
+  {
+   "pin": "U1.18",
+   "why": "free GPIO, not used on this board"
+  },
+  {
+   "pin": "U1.19",
+   "why": "free GPIO, not used on this board"
+  },
+  {
+   "pin": "U1.20",
+   "why": "free GPIO, not used on this board"
+  },
+  {
+   "pin": "U1.21",
+   "why": "free GPIO, not used on this board"
+  },
+  {
+   "pin": "U1.22",
+   "why": "free GPIO, not used on this board"
+  },
+  {
+   "pin": "U1.23",
+   "why": "free GPIO, not used on this board"
+  },
+  {
+   "pin": "U1.24",
+   "why": "free GPIO, not used on this board"
+  },
+  {
+   "pin": "U1.25",
+   "why": "free GPIO, not used on this board"
+  },
+  {
+   "pin": "U1.26",
+   "why": "free GPIO, not used on this board"
+  },
+  {
+   "pin": "U1.28",
+   "why": "free GPIO, not used on this board"
+  },
+  {
+   "pin": "U1.29",
+   "why": "free GPIO, not used on this board"
+  },
+  {
+   "pin": "U1.30",
+   "why": "free GPIO, not used on this board"
+  },
+  {
+   "pin": "U1.31",
+   "why": "free GPIO, not used on this board"
+  },
+  {
+   "pin": "U1.32",
+   "why": "free GPIO, not used on this board"
+  },
+  {
+   "pin": "U1.33",
+   "why": "free GPIO, not used on this board"
+  },
+  {
+   "pin": "U1.34",
+   "why": "free GPIO, not used on this board"
+  },
+  {
+   "pin": "U1.35",
+   "why": "free GPIO, not used on this board"
+  },
+  {
+   "pin": "U1.36",
+   "why": "free GPIO, not used on this board"
+  },
+  {
+   "pin": "U1.37",
+   "why": "free GPIO, not used on this board"
+  },
+  {
+   "pin": "U1.38",
+   "why": "free GPIO, not used on this board"
+  },
+  {
+   "pin": "U1.39",
+   "why": "free GPIO, not used on this board"
+  },
+  {
+   "pin": "J1.A8",
+   "why": "SBU is only for alternate modes"
+  },
+  {
+   "pin": "J1.B8",
+   "why": "SBU is only for alternate modes"
+  }
+ ],
+ "currents": [
+  {
+   "net": "+5V",
+   "from": "F1.2",
+   "to": {
+    "U2.3": 0.6
+   }
+  },
+  {
+   "net": "+3V3",
+   "from": "U2.2",
+   "to": {
+    "U1.2": 0.5,
+    "J2.1": 0.1
+   }
+  },
+  {
+   "net": "VBUS",
+   "from": "J1.A4",
+   "to": {
+    "F1.1": 0.6
+   }
+  },
+  {
+   "net": "GND",
+   "from": "J1.A1",
+   "to": {
+    "U1.1": -0.5,
+    "J2.6": -0.1
+   }
+  }
+ ],
+ "volts": {
+  "VBUS": [
+   4.4,
+   5.5
+  ],
+  "+5V": [
+   4.3,
+   5.5
+  ],
+  "+3V3": [
+   3.2,
+   3.4
+  ],
+  "GND": [
+   0,
+   0
+  ]
+ },
+ "limits": [
+  {
+   "pin": "U2.3",
+   "min": 4.3,
+   "max": 12
+  },
+  {
+   "pin": "U1.2",
+   "min": 3.0,
+   "max": 3.6
+  },
+  {
+   "pin": "U3.8",
+   "min": 1.71,
+   "max": 3.6
+  }
+ ]
+}
