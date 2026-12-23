@@ -116,6 +116,86 @@ class Current(unittest.TestCase):
             self.assertAlmostEqual(r.width_for(amps), mm, delta=0.02)
 
 
+class Heat(unittest.TestCase):
+    """Boards whose temperature is known: from the formula, and from what a maker publishes."""
+
+    def plate(self, W, H, copper, pad, at=(0.5, 0.5)):
+        self.folder = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.folder)
+        b = pcbnew.NewBoard(self.folder + "/plate.kicad_pcb")
+
+        def spot(x, y):
+            return pcbnew.VECTOR2I(r.MM(x), r.MM(y))
+        e = pcbnew.PCB_SHAPE(b, pcbnew.SHAPE_T_RECTANGLE)
+        e.SetLayer(pcbnew.Edge_Cuts)
+        e.SetStart(spot(0, 0))
+        e.SetEnd(spot(W, H))
+        e.SetWidth(1000)
+        b.Add(e)
+        net = pcbnew.NETINFO_ITEM(b, "/X")
+        b.Add(net)
+        for layer, x0, y0, x1, y1 in copper:
+            z = pcbnew.ZONE(b)
+            z.SetLayer(layer)
+            z.SetNet(net)
+            o = z.Outline()
+            o.NewOutline()
+            for x, y in ((x0, y0), (x1, y0), (x1, y1), (x0, y1)):
+                o.Append(r.MM(x), r.MM(y))
+            z.SetPadConnection(pcbnew.ZONE_CONNECTION_FULL)
+            z.SetIslandRemovalMode(pcbnew.ISLAND_REMOVAL_MODE_NEVER)
+            z.SetLocalClearance(0)
+            z.SetMinThickness(r.MM(0.1))
+            b.Add(z)
+        f = pcbnew.FOOTPRINT(b)
+        f.SetReference("U1")
+        p = pcbnew.PAD(f)
+        p.SetNumber("1")
+        p.SetShape(pcbnew.PAD_SHAPE_RECTANGLE)
+        p.SetAttribute(pcbnew.PAD_ATTRIB_SMD)
+        p.SetSize(spot(*pad))
+        layers = pcbnew.LSET()
+        layers.AddLayer(pcbnew.F_Cu)
+        p.SetLayerSet(layers)
+        f.Add(p)
+        p.SetNet(net)
+        b.Add(f)
+        f.SetPosition(spot(W * at[0], H * at[1]))
+        b.BuildConnectivity()
+        pcbnew.ZONE_FILLER(b).Fill(b.Zones())
+        return b
+
+    def warm(self, board, watts, **more):
+        return r.heat(board, {"heat": [{"ref": "U1", "watts": watts, **more}]}, self.folder)
+
+    def test_a_plate_warmed_evenly(self):
+        h = self.warm(self.plate(30, 20, [(pcbnew.F_Cu, 0, 0, 30, 20)], (30, 20)), 1)
+        self.assertAlmostEqual(h["mean"], 25 + 1 / (2 * r.AIR * 30 * 20 * 1e-6), delta=0.2)
+        self.assertLess(h["balance"], 1e-6)
+
+    def test_a_strip_warmed_at_one_end(self):
+        h = self.warm(self.plate(60, 10, [(pcbnew.F_Cu, 0, 0, 60, 10)], (1, 10), (0.5 / 60, 0.5)), 0.2)
+        k = (r.K_COPPER * r.OZ_MM + r.K_BOARD * 1.6) / 1000 * 0.01
+        m = math.sqrt(2 * r.AIR * 0.01 / k)
+        self.assertAlmostEqual(h["hottest"] - 25, 0.2 / (k * m * math.tanh(m * 0.06)), delta=0.6)
+
+    def test_never_cooler_than_the_maker_says(self):
+        """LM2596S on 2.5 square inches of copper: 30 degrees per watt; on 3 with 16 on the back: 20 (TI SNVS124G, 7.4). Its chip
+        is 2 degrees per watt above its pad. The size of TI's board is not given; one of the usual test size is taken."""
+        for inches, back, W, H, maker in ((2.5, False, 114.3, 76.2, 30), (3, True, 120, 86, 20)):
+            a = math.sqrt(inches) * 25.4
+            copper = [(pcbnew.F_Cu, (W - a) / 2, (H - a) / 2, (W + a) / 2, (H + a) / 2)] + ([(pcbnew.B_Cu, 0, 0, W, H)] if back else [])
+            h = self.warm(self.plate(W, H, copper, (10.8, 9.4)), 1, inside=2, max=125)
+            self.assertGreaterEqual(h["parts"][0]["chip"] - 25, maker)
+            self.assertLessEqual(h["parts"][0]["chip"] - 25, maker * 1.35)
+
+    def test_too_warm_is_said_in_words(self):
+        said = " ".join(r.too_warm(self.warm(self.plate(30, 20, [(pcbnew.F_Cu, 0, 0, 30, 20)], (10, 10)), 2, inside=2, max=125)))
+        self.assertIn("U1 gets about", said)
+        self.assertIn("The board gets about", said)
+        self.assertEqual(r.too_warm(self.warm(self.plate(60, 60, [(pcbnew.F_Cu, 0, 0, 60, 60)], (10, 10)), 1, inside=2, max=125)), [])
+
+
 class Design(unittest.TestCase):
     def test_the_examples_are_right(self):
         for name in ("sensor", "supply"):
@@ -139,6 +219,18 @@ class Design(unittest.TestCase):
 
         def weak_capacitor(d):
             next(p for p in d["parts"] if p["ref"] == "C1")["value"] = "10uF 6.3V"
+
+        def no_watts(d):
+            d["heat"][0]["watts"] = "a lot"
+
+        def half_a_limit(d):
+            d["heat"][0].pop("max")
+
+        def strange_net(d):
+            d["fast"] = ["CLOCK"]
+        self.assertIn("watts", faults(no_watts))
+        self.assertIn("belong together", faults(half_a_limit))
+        self.assertIn("CLOCK", faults(strange_net))
         self.assertIn("U1.2", faults(two_nets))
         self.assertIn("U1", faults(no_pin))
         self.assertIn("99", faults(no_pin))
@@ -162,8 +254,11 @@ class Boards(unittest.TestCase):
             return name, json.load(open("%s/%s/result.json" % (cls.root, name)))
         tiny = copy.deepcopy(example("supply"))
         tiny["size"] = [26, 26]
+        warm = copy.deepcopy(example("supply"))
+        warm["size"] = [55, 41]
+        warm["ambient"] = 50
         with ThreadPoolExecutor(2) as pool:
-            cls.done = dict(pool.map(make, [("sensor", example("sensor"), 280), ("supply", example("supply"), 280), ("tiny", tiny, 120)]))
+            cls.done = dict(pool.map(make, [("sensor", example("sensor"), 280), ("supply", example("supply"), 280), ("tiny", tiny, 120), ("warm", warm, 280)]))
 
     @classmethod
     def tearDownClass(cls):
@@ -178,10 +273,13 @@ class Boards(unittest.TestCase):
             for c in x["current"]:
                 self.assertLessEqual(c["worst"]["percent"], 100)
                 self.assertLess(c["left_over"], 1e-6)
+            self.assertLessEqual(x["heat"]["hottest"], r.BOARD_MAX)
+            self.assertTrue(all(p["chip"] <= p["max"] for p in x["heat"]["parts"] if "max" in p))
+            self.assertTrue(x["layout"]["near"] and x["layout"]["fast"])
             files = " ".join(x["factory"])
             for part in ("F_Cu.gtl", "B_Cu.gbl", "F_Mask", "Edge_Cuts", "PTH.drl", "parts.csv", "positions.csv", "gerbers.zip"):
                 self.assertIn(part, files)
-            self.assertEqual(set(x["pictures"]), {"schematic.pdf", "top.png", "bottom.png", "copper.svg"})
+            self.assertEqual(set(x["pictures"]), {"schematic.pdf", "top.png", "bottom.png", "copper.svg", "heat.png"})
 
     def test_a_board_that_does_not_fit_gives_no_factory_files(self):
         x = self.done["tiny"]
@@ -189,6 +287,12 @@ class Boards(unittest.TestCase):
         self.assertTrue(x["problems"])
         self.assertNotIn("factory", x)
         self.assertFalse(os.path.exists(self.root + "/tiny/factory"))
+
+    def test_a_board_that_gets_too_warm_gives_no_factory_files(self):
+        x = self.done["warm"]
+        self.assertFalse(x["passed"])
+        self.assertIn("degrees", " ".join(x["problems"]), x)
+        self.assertNotIn("factory", x)
 
     def test_a_damaged_board_is_noticed(self):
         folder = self.root + "/hurt"

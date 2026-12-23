@@ -171,5 +171,37 @@
     "J1.2": 0.9
    }
   }
+ ],
+ "heat": [
+  {
+   "ref": "U1",
+   "watts": 1.2,
+   "inside": 2,
+   "max": 125
+  },
+  {
+   "ref": "D1",
+   "watts": 1.1
+  },
+  {
+   "ref": "L1",
+   "watts": 0.4
+  }
+ ],
+ "fast": [
+  "SW"
+ ],
+ "loops": [
+  {
+   "name": "input loop of the switcher",
+   "pins": [
+    "C2.1",
+    "U1.1",
+    "U1.2",
+    "D1.1",
+    "D1.2",
+    "C2.2"
+   ]
+  }
  ]
 }

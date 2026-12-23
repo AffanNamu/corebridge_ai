@@ -237,6 +237,22 @@ def check(d: dict) -> dict:
         for place in [load.get("from", ""), *(load.get("to") or {})]:
             if owner.get(place) != load.get("net"):
                 faults.append("Currents of %s: pin %s is not on that net." % (load.get("net"), place))
+    for one in d.get("heat") or []:
+        watts, inside, most = one.get("watts"), one.get("inside"), one.get("max")
+        number = lambda x: isinstance(x, (int, float)) and not isinstance(x, bool) and math.isfinite(x)  # noqa: E731
+        if one.get("ref") not in parts:
+            faults.append("heat: there is no part %s." % one.get("ref"))
+        elif not number(watts) or not 0 < watts <= 100:
+            faults.append("heat of %s: give the watts it turns into heat." % one["ref"])
+        elif (inside is not None and not (number(inside) and 0 <= inside <= 500)) or (most is not None and not number(most)) or (inside is None) != (most is None):
+            faults.append("heat of %s: inside (degrees per watt from the chip to its pads) and max (degrees allowed inside) belong together, from the data sheet." % one["ref"])
+    for net in d.get("fast") or []:
+        if net not in (d.get("nets") or {}):
+            faults.append("fast: there is no net %s." % net)
+    for one in d.get("loops") or []:
+        lost = [x for x in one.get("pins") or [] if x not in owner]
+        if lost or len(one.get("pins") or []) < 3:
+            faults.append("loops: give at least three pins in the order the current takes%s." % ("; %s is on no net" % ", ".join(map(str, lost[:4])) if lost else ""))
     faults += voltages(d, parts, owner)
     if faults:
         raise Wrong("\n".join(faults[:30]))
@@ -754,7 +770,10 @@ def size(d: dict, c: dict, more: float) -> tuple:
                 wide = max(wide, b[2] - b[0] + corner)
             else:
                 high = max(high, b[3] - b[1] + corner)
-    area = area * 1.65 * more + (4 * 55 if d.get("holes", True) else 0)
+    area = area * 1.65 + (4 * 55 if d.get("holes", True) else 0)
+    # The board is the heat sink of its parts: on average it may take a good half of the warmth that its hottest place may have.
+    watts = sum(float(x["watts"]) for x in d.get("heat") or [])
+    area = max(area, watts / (2 * AIR * 0.55 * max(10, BOARD_MAX - float(d.get("ambient", AMBIENT)))) * 1e6) * more
     w = max(math.sqrt(area * 1.35), longest + 4, wide)
     return float(math.ceil(w)), float(math.ceil(max(area / w, deep + 4, high)))
 
@@ -958,11 +977,74 @@ def route(folder: str, name: str, seconds: float) -> dict:
     return {"ok": bool(ok), "seconds": round(time.time() - began, 1), "log": log[-600:]}
 
 
-def stitch(folder: str, name: str) -> int:
+def spread_heat(board, d: dict) -> int:
+    """A patch of copper around the large pads of the parts that get warm: 4 mm more on each side, on the pad's own net. Not more,
+    because the switching net of a supply should stay small. The fill keeps its distance from everything else."""
+    warm, made = {x["ref"] for x in d.get("heat") or []}, 0
+    for f in board.GetFootprints():
+        if f.GetReference() not in warm:
+            continue
+        area = lambda p: p.GetBoundingBox().GetWidth() / 1e6 * p.GetBoundingBox().GetHeight() / 1e6  # noqa: E731
+        most = max([area(p) for p in f.Pads()] or [0])
+        for p in f.Pads():
+            b = p.GetBoundingBox()
+            # Heat leaves through the large pads; copper around thin legs would only cut off their neighbours.
+            if p.GetDrillSizeX() or not p.GetNetname() or p.GetNetname().lstrip("/") == "GND" or area(p) < max(3, most * 0.4):
+                continue
+            z = pcbnew.ZONE(board)
+            z.SetLayer(pcbnew.F_Cu)
+            z.SetNet(p.GetNet())
+            z.SetZoneName("HEAT_%s_%s" % (f.GetReference(), p.GetNumber()))
+            z.SetAssignedPriority(10 + made)
+            o, far, e = z.Outline(), MM(4), board.GetBoardEdgesBoundingBox()
+            o.NewOutline()
+            x0, y0, x1, y1 = max(e.GetLeft() + MM(0.5), b.GetLeft() - far), max(e.GetTop() + MM(0.5), b.GetTop() - far), min(e.GetRight() - MM(0.5), b.GetRight() + far), min(e.GetBottom() - MM(0.5), b.GetBottom() + far)
+            for x, y in ((x0, y0), (x1, y0), (x1, y1), (x0, y1)):
+                o.Append(int(x), int(y))
+            z.SetLocalClearance(MM(0.25))
+            z.SetMinThickness(MM(0.25))
+            z.SetPadConnection(pcbnew.ZONE_CONNECTION_FULL)
+            z.SetIslandRemovalMode(pcbnew.ISLAND_REMOVAL_MODE_ALWAYS)
+            board.Add(z)
+            made += 1
+    if made:
+        pcbnew.ZONE_FILLER(board).Fill(board.Zones())
+    return made
+
+
+def straighten(board, d: dict) -> int:
+    """The copper added for the heat may already join what the router joined over the back. Then the detour of a fast net goes."""
+    def open_():
+        board.BuildConnectivity()
+        c = board.GetConnectivity()
+        c.RecalculateRatsnest()
+        return c.GetUnconnectedCount(False)
+    gone = 0
+    for net in d.get("fast") or []:
+        back = [t for t in board.GetTracks() if t.GetNetname().lstrip("/") == net and (t.GetClass() == "PCB_VIA" or t.GetLayer() == pcbnew.B_Cu)]
+        if not back:
+            continue
+        before = open_()
+        for t in back:
+            board.Remove(t)
+        pcbnew.ZONE_FILLER(board).Fill(board.Zones())
+        if open_() > before:
+            for t in back:
+                board.Add(t)
+            pcbnew.ZONE_FILLER(board).Fill(board.Zones())
+        else:
+            gone += len(back)
+    return gone
+
+
+def stitch(folder: str, name: str, d: dict) -> int:
     """Joins the ground of the front and the back at many places: a short way back for the current, and the heat of a part with a
     large ground pad gets to the other side. Only where both sides are ground already, so nothing else can be touched."""
     path = "%s/%s.kicad_pcb" % (folder, name)
     board = pcbnew.LoadBoard(path)
+    if spread_heat(board, d):
+        straighten(board, d)
+        pcbnew.SaveBoard(path, board)
     zones = [z for z in board.Zones() if not z.GetIsRuleArea() and z.GetNetname().lstrip("/") == "GND"]
     if len(zones) < 2:
         return 0
@@ -977,6 +1059,8 @@ def stitch(folder: str, name: str) -> int:
             elif p.GetNetname().lstrip("/") == "GND" and b.GetWidth() / 1e6 * b.GetHeight() / 1e6 > 12:
                 big.append(b)
     holes += [(t.GetPosition().x, t.GetPosition().y) for t in board.GetTracks() if t.GetClass() == "PCB_VIA"]
+    tied = [(p.GetPosition().x, p.GetPosition().y) for f in board.GetFootprints() for p in f.Pads() if p.GetDrillSizeX() and p.GetNetname().lstrip("/") == "GND"]
+    tied += [(t.GetPosition().x, t.GetPosition().y) for t in board.GetTracks() if t.GetClass() == "PCB_VIA" and t.GetNetname().lstrip("/") == "GND"]
     ring = [(math.cos(k * math.pi / 6) * MM(0.45), math.sin(k * math.pi / 6) * MM(0.45)) for k in range(12)]
     made = 0
 
@@ -994,7 +1078,59 @@ def stitch(folder: str, name: str) -> int:
         t.SetNet(zones[0].GetNet())
         board.Add(t)
         holes.append((x, y))
+        tied.append((x, y))
         made += 1
+    others = [(x, x.GetNetname().lstrip("/") == "GND") for x in [p for f in board.GetFootprints() for p in f.Pads()] + list(board.GetTracks())]
+
+    def way_out(line, layer) -> bool:
+        """A ground pin between two others has no room for a via beside it: a short track leads out to the next free place."""
+        nonlocal made
+        for f in board.GetFootprints():
+            for p in f.Pads():
+                a = p.GetPosition()
+                if p.GetNetname().lstrip("/") != "GND" or not p.IsOnLayer(layer) or not line.PointInside(a):
+                    continue
+                near = [(x, g) for x, g in others if abs(x.GetBoundingBox().Centre().x - a.x) < MM(25) and abs(x.GetBoundingBox().Centre().y - a.y) < MM(25)]
+                free = lambda shape, on, gap: not any(x.IsOnLayer(on) and x.GetEffectiveShape(on).Collide(shape, MM(gap)) for x, g in near if not g)  # noqa: E731
+                e = board.GetBoardEdgesBoundingBox()
+                e.Inflate(-MM(1))
+                spots = sorted(((math.hypot(dx, dy), dx, dy) for dx in range(-24, 25) for dy in range(-24, 25)))
+                for far, dx, dy in spots:
+                    b = pcbnew.VECTOR2I(int(a.x + dx * MM(0.4)), int(a.y + dy * MM(0.4)))
+                    if far * 0.4 > 9 or not e.Contains(b) or any(math.hypot(b.x - u, b.y - v) < MM(0.6) for u, v in holes) or any(c0 - MM(0.4) < b.x < c2 + MM(0.4) and c1 - MM(0.4) < b.y < c3 + MM(0.4) for c0, c1, c2, c3 in pads):
+                        continue
+                    ring_, seg = pcbnew.SHAPE_CIRCLE(b, MM(RULES["via"] / 2)), pcbnew.SHAPE_SEGMENT(a, b, MM(0.4))
+                    if free(ring_, pcbnew.F_Cu, 0.25) and free(ring_, pcbnew.B_Cu, 0.25) and free(seg, layer, 0.22):
+                        t, v = pcbnew.PCB_TRACK(board), pcbnew.PCB_VIA(board)
+                        t.SetStart(a)
+                        t.SetEnd(b)
+                        t.SetWidth(MM(0.4))
+                        t.SetLayer(layer)
+                        v.SetPosition(b)
+                        v.SetWidth(MM(RULES["via"]))
+                        v.SetDrill(MM(RULES["drill"]))
+                        for x in (t, v):
+                            x.SetNet(zones[0].GetNet())
+                            board.Add(x)
+                        holes.append((b.x, b.y))
+                        tied.append((b.x, b.y))
+                        made += 1
+                        return True
+        return False
+    # Every piece of ground that is cut off by tracks or heat copper gets its own way to the other side.
+    for z, fill in zip(zones, fills):
+        for i in range(fill.OutlineCount()):
+            line = fill.Outline(i)
+            box, before = line.BBox(), made
+            if any(box.Contains(pcbnew.VECTOR2I(int(x), int(y))) and line.PointInside(pcbnew.VECTOR2I(int(x), int(y))) for x, y in tied):
+                continue
+            step = MM(0.4)
+            for y in range(box.GetTop(), box.GetBottom(), step):
+                for x in range(box.GetLeft(), box.GetRight(), step):
+                    if made == before and line.PointInside(pcbnew.VECTOR2I(x, y)):
+                        via(x, y, MM(0.6))
+            if made == before:
+                way_out(line, z.GetFirstLayer())
     for b in big:
         for far in (0.8, 1.9):
             x0, y0, x1, y1 = b.GetLeft() - MM(far), b.GetTop() - MM(far), b.GetRight() + MM(far), b.GetBottom() + MM(far)
@@ -1195,6 +1331,225 @@ def flow(board, load: dict, folder: str) -> dict:
     return {"net": load["net"], "from": load["from"], "amps": round(sum(abs(float(a)) for a in load["to"].values()), 3), "drop_mv": round(1000 * max(float(abs(v[s].mean())) for s in terms.values()), 1), "loss_mw": round(1000 * loss, 1), "worst": worst, "left_over": float("%.1e" % rest)}
 
 
+# ------------------------------------------------------------------------------------------------------------ heat and layout
+K_COPPER, K_BOARD = 400.0, 0.3   # W/(m K); the board material in all directions, the careful value
+AIR = 10.0                       # W/(m2 K) on each side: still air and radiation together
+BOARD_MAX = 105.0                # degrees, for ordinary FR-4
+AMBIENT = 25.0
+
+
+def heat(board, d: dict, folder: str, step: float = 0.2, air: float = AIR) -> dict:
+    """How warm the board gets in still air when the heat of its parts has settled. Two sheets of copper as they really are, with the
+    board material between and beside them and every plated hole; the heat of a part enters through its pads and leaves from both
+    faces. Where a cell is partly copper, each fine row counts as conductors one after the other, so that a narrow gap keeps heat
+    back and no temperature comes out too low for that reason. Heat that a part gives to the air itself is left out, which is the
+    careful side. Computed, not measured. (That such a check belongs to a power board is a lesson of OpenPE, Apache-2.0.)"""
+    import numpy as np
+    from PIL import Image, ImageDraw
+    from scipy.sparse import coo_matrix
+    from scipy.sparse.linalg import splu
+    sources, ambient = d.get("heat") or [], float(d.get("ambient", AMBIENT))
+    layers, fine = [pcbnew.F_Cu, pcbnew.B_Cu], 4
+    bb = board.GetBoardEdgesBoundingBox()
+    if bb.GetWidth() / 1e6 * bb.GetHeight() / 1e6 > 6000:
+        step *= 2
+    ox, oy, dot = bb.GetX() / 1e6, bb.GetY() / 1e6, step / fine
+    nx, ny = math.ceil(bb.GetWidth() / 1e6 / step), math.ceil(bb.GetHeight() / 1e6 / step)
+
+    def draw(shapes):
+        img = Image.new("L", (nx * fine, ny * fine))
+        pen = ImageDraw.Draw(img)
+        for ps in shapes:
+            for i in range(ps.OutlineCount()):
+                for k, line in enumerate([ps.Outline(i)] + [ps.Hole(i, j) for j in range(ps.HoleCount(i))]):
+                    pts = [((line.CPoint(j).x / 1e6 - ox) / dot - 0.5, (line.CPoint(j).y / 1e6 - oy) / dot - 0.5) for j in range(line.PointCount())]
+                    if len(pts) > 2:
+                        pen.polygon(pts, fill=1 if k == 0 else 0)
+        return np.asarray(img, bool)
+
+    def poly(item, layer):
+        s = pcbnew.SHAPE_POLY_SET()
+        item.TransformShapeToPolygon(s, layer, 0, MM(0.005), pcbnew.ERROR_INSIDE)
+        return s
+    edge = pcbnew.SHAPE_POLY_SET()
+    board.GetBoardPolygonOutlines(edge, False)
+    solid = draw([edge])
+    area = solid.reshape(ny, fine, nx, fine).mean((1, 3))
+    here = area > 0.25
+    pads = [(f.GetReference(), p) for f in board.GetFootprints() for p in f.Pads()]
+    thick = board.GetDesignSettings().GetBoardThickness() / 1e6
+    # Heat conductance of one sheet, W/K for a square of any size: the copper and half of the board under it.
+    bare = K_BOARD * thick / 2 / 1000
+    sheets = []
+    for l in layers:
+        metal = draw([z.GetFilledPolysList(l) for z in board.Zones() if z.IsOnLayer(l) and z.HasFilledPolysForLayer(l)])
+        metal = (metal | draw([poly(t, l) for t in board.GetTracks() if t.IsOnLayer(l)] + [poly(p, l) for _, p in pads if p.IsOnLayer(l)])) & solid
+        sheets.append((metal, np.where(metal, bare + K_COPPER * OZ_MM / 1000, bare)))
+    index = np.arange(2 * ny * nx).reshape(2, ny, nx)
+    a, b, g = [], [], []
+    for k, (metal, k2) in enumerate(sheets):
+        r2 = 1 / k2
+        # From the middle of one cell to the middle of the next: fine squares in a row one after the other, the rows side by side.
+        half = fine // 2
+        along = r2[:, half:-half].reshape(ny, fine, nx - 1, fine).sum(3)
+        gx = (1 / along).sum(1)
+        down = r2[half:-half, :].reshape(ny - 1, fine, nx, fine).sum(1)
+        gy = (1 / down).sum(2)
+        ok = here[:, 1:] & here[:, :-1]
+        a.append(index[k][:, 1:][ok]), b.append(index[k][:, :-1][ok]), g.append(gx[ok])
+        ok = here[1:] & here[:-1]
+        a.append(index[k][1:][ok]), b.append(index[k][:-1][ok]), g.append(gy[ok])
+    a.append(index[0][here]), b.append(index[1][here]), g.append(K_BOARD * step * step / thick / 1000 * area[here])
+    for item in [t for t in board.GetTracks() if t.GetClass() == "PCB_VIA"] + [p for _, p in pads if p.GetAttribute() == pcbnew.PAD_ATTRIB_PTH and p.GetDrillSizeX() > 0]:
+        wide = (item.GetDrillValue() if item.GetClass() == "PCB_VIA" else item.GetDrillSizeX()) / 1e6
+        i, j = int((item.GetPosition().y / 1e6 - oy) / step), int((item.GetPosition().x / 1e6 - ox) / step)
+        if 0 <= i < ny and 0 <= j < nx and here[i, j]:
+            a.append(index[0, i, j:j + 1]), b.append(index[1, i, j:j + 1]), g.append(np.array([K_COPPER * math.pi * wide * PLATING / thick / 1000]))
+    a, b, g = np.concatenate(a), np.concatenate(b), np.concatenate(g)
+    push, spots, out = np.zeros(2 * ny * nx), {}, []
+    for one in sources:
+        cover = np.zeros((2, ny, nx))
+        for ref, p in pads:
+            if ref == one["ref"]:
+                for k, l in enumerate(layers):
+                    if p.IsOnLayer(l) and (p.GetAttribute() == pcbnew.PAD_ATTRIB_PTH or k == (1 if board.FindFootprintByReference(ref).IsFlipped() else 0)):
+                        cover[k] += draw([poly(p, l)]).reshape(ny, fine, nx, fine).mean((1, 3)) * here
+        if not cover.sum():
+            return {"error": "%s has no pads for its heat." % one["ref"]}
+        push += (cover / cover.sum() * float(one["watts"])).ravel()
+        spots[one["ref"]] = cover > 0.5 if (cover > 0.5).any() else cover > 0
+    leave = np.tile((area * here * step * step * 1e-6 * air).ravel(), 2)
+    keep = np.tile(here.ravel(), 2)
+    where = np.full(2 * ny * nx, -1)
+    n = int(keep.sum())
+    where[keep] = np.arange(n)
+    ra, rb = where[a], where[b]
+    diag = leave[keep] + np.bincount(ra, g, n) + np.bincount(rb, g, n)
+    law = coo_matrix((np.concatenate([diag, -g, -g]), (np.concatenate([np.arange(n), ra, rb]), np.concatenate([np.arange(n), rb, ra]))), shape=(n, n)).tocsc()
+    warm = splu(law, permc_spec="MMD_AT_PLUS_A", options={"SymmetricMode": True}, diag_pivot_thresh=0.0).solve(push[keep])
+    t = np.full(2 * ny * nx, np.nan)
+    t[keep] = ambient + warm
+    t = t.reshape(2, ny, nx)
+    total = sum(float(x["watts"]) for x in sources)
+    for one in sources:
+        pad = float(t[spots[one["ref"]]].max())
+        row = {"ref": one["ref"], "watts": float(one["watts"]), "pads": round(pad, 1)}
+        if one.get("inside") is not None:
+            row["chip"] = round(pad + float(one["watts"]) * float(one["inside"]), 1)
+        if one.get("max") is not None:
+            row["max"] = float(one["max"])
+        out.append(row)
+    k, i, j = np.unravel_index(np.nanargmax(t), t.shape)
+    top = max(float(np.nanmax(t)), ambient + 1)
+    pic = np.full((ny, 2 * nx + 12, 3), 255, np.uint8)
+    c = np.array([[222, 235, 247], [158, 202, 225], [253, 208, 120], [230, 120, 40], [165, 30, 20]], float)
+    for side in range(2):
+        x = np.clip((np.nan_to_num(t[side], nan=ambient) - ambient) / (top - ambient), 0, 1) * (len(c) - 1)
+        low = np.minimum(x.astype(int), len(c) - 2)
+        rgb = c[low] + (c[low + 1] - c[low]) * (x - low)[..., None]
+        rgb[~here] = 255
+        pic[:, side * (nx + 12):side * (nx + 12) + nx] = rgb.astype(np.uint8)
+    from PIL import ImageFont
+    big = max(2, round(1500 / pic.shape[1]))
+    sheet = Image.new("RGB", (pic.shape[1] * big, pic.shape[0] * big + 110), "white")
+    sheet.paste(Image.fromarray(pic).resize((pic.shape[1] * big, pic.shape[0] * big), Image.BICUBIC), (0, 0))
+    pen, base = ImageDraw.Draw(sheet), pic.shape[0] * big
+    try:
+        font = ImageFont.load_default(26)
+    except TypeError:
+        font = ImageFont.load_default()
+    for one in out:
+        f = board.FindFootprintByReference(one["ref"]).GetPosition()
+        x, y, text = (f.x / 1e6 - ox) / step * big, (f.y / 1e6 - oy) / step * big, "%s  %d °C" % (one["ref"], round(one["pads"]))
+        x0, y0, x1, y1 = pen.textbbox((x, y), text, font=font, anchor="mm")
+        pen.rectangle((x0 - 8, y0 - 6, x1 + 8, y1 + 6), fill="white", outline=(60, 60, 60))
+        pen.text((x, y), text, font=font, anchor="mm", fill=(20, 20, 20))
+    for side, text in enumerate(("Front", "Back, seen through the board")):
+        pen.text((side * (nx + 12) * big + 6, base + 12), text, font=font, fill=(20, 20, 20))
+    for i in range(400):
+        q = i / 399 * (len(c) - 1)
+        j2 = min(int(q), len(c) - 2)
+        pen.line((6 + i, base + 56, 6 + i, base + 74), fill=tuple(int(u) for u in c[j2] + (c[j2 + 1] - c[j2]) * (q - j2)))
+    pen.text((420, base + 50), "%d to %d °C, still air of %d °C, computed" % (round(ambient), round(top), round(ambient)), font=font, fill=(20, 20, 20))
+    sheet.save(folder + "/heat.png")
+    return {"watts": round(total, 3), "ambient": ambient, "air": air, "hottest": round(float(np.nanmax(t)), 1), "at": [round(float(ox + (j + 0.5) * step), 1), round(float(oy + (i + 0.5) * step), 1)], "side": "front" if k == 0 else "back",
+            "mean": round(float(np.nanmean(t)), 1), "parts": out, "balance": float("%.1e" % (abs(float((leave[keep] * warm).sum()) - total) / (total or 1)))}
+
+
+def times_too_warm(h: dict) -> float:
+    """How far the worst place is over what it may have above the air: 1.0 is just right."""
+    room = [(h["hottest"] - h["ambient"]) / max(1, BOARD_MAX - h["ambient"])]
+    room += [(x["chip"] - h["ambient"]) / max(1, x["max"] - h["ambient"]) for x in h["parts"] if "chip" in x and "max" in x]
+    return max(room)
+
+
+def too_warm(h: dict) -> list:
+    if h.get("error"):
+        return [h["error"]]
+    out = []
+    for x in h["parts"]:
+        if "chip" in x and "max" in x and x["chip"] > x["max"]:
+            out.append("%s gets about %d degrees inside with %g W, and %d is allowed. Give it more copper area (a larger board), spread the heat over more parts, choose a cooler part or design a heat sink." % (x["ref"], round(x["chip"]), x["watts"], round(x["max"])))
+    if h["hottest"] > BOARD_MAX:
+        out.append("The board gets about %d degrees at %s, and ordinary board material should stay under %d. Less heat, or a larger board." % (round(h["hottest"]), max(h["parts"], key=lambda x: x["pads"])["ref"], BOARD_MAX))
+    return out
+
+
+NEAR_MM, NEAR_BULK_MM = 6.0, 12.0   # from a capacitor to the pin it was put near to, pad to pad; the second for large storage ones
+
+
+def review(board, d: dict, c: dict) -> dict:
+    """What an engineer looks at first on a board with a switcher or a fast line. Geometry only: it finds weak places and says nothing
+    about whether the board would pass an emission test. (The kinds of check follow the EMC review of OpenPE, Apache-2.0.)"""
+    pads = {}
+    for f in board.GetFootprints():
+        for p in f.Pads():
+            pads.setdefault("%s.%s" % (f.GetReference(), p.GetNumber()), []).append(p)
+    gap = lambda a, b: max(0.0, math.hypot(*(max(0, abs(getattr(a.GetPosition(), k) - getattr(b.GetPosition(), k)) - (getattr(a.GetBoundingBox(), s)() + getattr(b.GetBoundingBox(), s)()) / 2) for k, s in (("x", "GetWidth"), ("y", "GetHeight")))) / 1e6)  # noqa: E731
+    near, notes = [], []
+    for ref, p in c["parts"].items():
+        aim = str(p.get("near") or "")
+        net = c["owner"].get(aim)
+        mine = [q for pin in p["pins"] if c["owner"].get("%s.%s" % (ref, pin)) == net for q in pads.get("%s.%s" % (ref, pin), [])]
+        if ref[0] == "C" and net and mine and aim in pads:
+            mm = round(min(gap(a, b) for a in mine for b in pads[aim]), 1)
+            near.append({"ref": ref, "pin": aim, "mm": mm})
+            if mm > (NEAR_BULK_MM if "Polarized" in p["symbol"] else NEAR_MM):
+                notes.append("%s is %g mm from pin %s. A capacitor for a supply pin belongs within a few millimetres." % (ref, mm, aim))
+    ground = [z for z in board.Zones() if re.fullmatch(r"/?(GND|AGND|DGND|PGND|VSS)", z.GetNetname())]
+    fast = []
+    for net in d.get("fast") or []:
+        mm = over = 0.0
+        holes = 0
+        for t in board.GetTracks():
+            if t.GetNetname().lstrip("/") != net:
+                continue
+            if t.GetClass() == "PCB_VIA":
+                holes += 1
+                continue
+            other, long = pcbnew.B_Cu if t.GetLayer() == pcbnew.F_Cu else pcbnew.F_Cu, t.GetLength() / 1e6
+            steps = max(1, math.ceil(long / 0.25))
+            a, b = t.GetStart(), t.GetEnd()
+            hit = 0
+            for i in range(steps):
+                q = (i + 0.5) / steps
+                at = pcbnew.VECTOR2I(int(a.x + (b.x - a.x) * q), int(a.y + (b.y - a.y) * q))
+                hit += any(z.IsOnLayer(other) and z.HasFilledPolysForLayer(other) and z.GetFilledPolysList(other).Contains(at) for z in ground)
+            mm += long
+            over += long * hit / steps
+        share = round(100 * over / mm) if mm else 100
+        fast.append({"net": net, "mm": round(mm, 1), "vias": holes, "over_ground": share})
+        if share < 80:
+            notes.append("%s runs only %d%% of its %g mm over ground. Its current returns by a detour there, which radiates." % (net, share, round(mm, 1)))
+    loops = []
+    for one in d.get("loops") or []:
+        pts = [pads[x][0].GetPosition() for x in one.get("pins", []) if x in pads]
+        if len(pts) > 2:
+            mm2 = abs(sum(p.x / 1e6 * q.y / 1e6 - q.x / 1e6 * p.y / 1e6 for p, q in zip(pts, pts[1:] + pts[:1]))) / 2
+            loops.append({"name": str(one.get("name", "loop"))[:60], "mm2": round(mm2, 1)})
+    return {"near": near, "fast": fast, "loops": loops, "notes": notes[:20]}
+
+
 # -------------------------------------------------------------------------------------------------------------- factory files
 def bom(c: dict, comps: dict, path: str) -> int:
     groups = {}
@@ -1234,7 +1589,7 @@ def pictures(folder: str, name: str) -> list:
         for got, file in pool.map(lambda j: (run(j[0], 100), j[1]), jobs):
             if got.returncode == 0 and os.path.exists("%s/%s" % (folder, file)):
                 made.append(file)
-    return made
+    return made + [x for x in ("heat.png",) if os.path.exists("%s/%s" % (folder, x))]
 
 
 # ---------------------------------------------------------------------------------------------------------------- the whole job
@@ -1242,6 +1597,7 @@ def main(source: str, folder: str, budget: float) -> dict:
     folder = os.path.abspath(folder)
     os.makedirs(folder, exist_ok=True)
     shutil.rmtree(folder + "/factory", ignore_errors=True)  # of an earlier run: factory files only ever belong to a board that passed
+    pathlib.Path(folder + "/heat.png").unlink(missing_ok=True)
     d, name = json.load(open(source)), "board"
     r = {"tools": {"KiCad": pcbnew.Version(), "Freerouting": os.environ.get("ARO_FREEROUTING_VERSION", "")}, "stage": "design", "passed": False, "problems": []}
     left = lambda: budget - (time.time() - START)  # noqa: E731
@@ -1258,11 +1614,12 @@ def main(source: str, folder: str, budget: float) -> dict:
         if r["erc"]["errors"] or same["different"]:
             r["problems"] = r["erc"]["errors"] or ["KiCad reads these pins on another net than designed: " + ", ".join(same["different"])]
             return r
-        r["stage"], best, tries = "board", None, []
+        r["stage"], best, tries, more = "board", None, [], 1.0
         for attempt in range(4):
             if attempt and left() < 90:
                 break
-            W, H = size(d, c, 1 + 0.18 * attempt)
+            W, H = size(d, c, more)
+            more += 0.18
             got = layout(d, c, W, H, [11 * attempt + s for s in range(4)], min(14, max(5, left() * 0.08)))
             spots = got[0]
             if spots["over"] > 0.05:
@@ -1273,18 +1630,28 @@ def main(source: str, folder: str, budget: float) -> dict:
             make_board(d, c, names, comps, spots["at"], W, H, folder, name)
             project(folder, name, d)
             routed = route(folder, name, min(240, max(40, left() * 0.45)))
-            tied = stitch(folder, name) if routed["ok"] else 0
+            tied = stitch(folder, name, d) if routed["ok"] else 0
             rep = drc(folder, name)
             errors, open_ = [x for x in rows(rep) if x["severity"] == "error" and x["type"] != "unconnected_items"], len(rep.get("unconnected_items", []))
             one = {"size": [W, H], "placed": True, "wire_mm": spots["wire"], "router_seconds": routed["seconds"], "ground_ties": tied, "errors": len(errors), "open": open_}
             tries.append(one)
-            score = (open_, len(errors), W * H)
+            need = 0.0
+            if not open_ and not errors and d.get("heat"):
+                h = heat(pcbnew.LoadBoard("%s/%s.kicad_pcb" % (folder, name)), d, folder)
+                need = 0.0 if h.get("error") else times_too_warm(h)
+                one["hottest"] = h.get("hottest")
+            score = (open_, len(errors), max(1.0, need), W * H)
             if best is None or score < best[0]:
                 best = (score, one, rep)
                 for ext in (".kicad_pcb", ".kicad_pro"):
                     shutil.copy("%s/%s%s" % (folder, name, ext), "%s/best%s" % (folder, ext))
-            if not open_ and not errors:
+            if not open_ and not errors and need <= 1:
                 break
+            if need > 1:
+                # The board itself is the heat sink: more of it, as much as the heat asks for.
+                if d.get("size") or W * H > 16000:
+                    break
+                more = (more - 0.18) * min(3.0, need ** 1.5 * 1.1)
         r["tries"] = tries
         if best is None:
             r["problems"] = ["The parts do not fit on %g x %g mm." % tuple(tries[-1]["size"])]
@@ -1310,6 +1677,11 @@ def main(source: str, folder: str, budget: float) -> dict:
                 elif x["worst"]["percent"] > 100:
                     w = x["worst"]
                     r["problems"].append("%s: %s A through a %s of %g mm at %s is %d%% of what it may carry." % (x["net"], w["amps"], w["what"], w["width"], w["at"], w["percent"]))
+            r["layout"] = review(board, d, c)
+            if d.get("heat") and not r["problems"]:
+                r["stage"] = "heat"
+                r["heat"] = heat(board, d, folder)
+                r["problems"] = too_warm(r["heat"])
         r["pictures"] = pictures(folder, name)
         if not r["problems"] and not r["parity"]:
             r["stage"] = "factory"

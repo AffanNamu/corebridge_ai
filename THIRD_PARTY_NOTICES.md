@@ -278,3 +278,6 @@ The order of work, several checks and the approach of the current calculation in
 
 The idea of comparing each net's voltage range with what its pins take comes from **PCBL** (https://github.com/dberget/pcbl, Apache-2.0).
 No code of it was used.
+
+That a power board needs a check of its heat and a geometric review of its layout, and which places such a review looks at, was learned from
+**OpenPE** (https://github.com/Open-Power-Electronics/OpenPE, © 2026 The OpenPE Authors, Apache-2.0). The calculations here are ARO's own; no code of OpenPE was used.

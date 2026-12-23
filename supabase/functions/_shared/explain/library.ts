@@ -154,7 +154,75 @@ const sensor: FilmSpec = {
   ],
 };
 
+/** The way every board goes, ARO's own board tool included (docs/BOARDS.md). */
+const board: FilmSpec = {
+  title: 'How a circuit board is made',
+  parts: [
+    { id: 'need', label: 'What it must do', sub: 'voltages, currents, size', kind: 'plain', at: [0, 0] }, { id: 'parts', label: 'Parts', sub: 'chosen from data sheets', kind: 'memory', at: [1.2, 0] }, { id: 'sch', label: 'Schematic', sub: 'which pin joins which', kind: 'control', at: [2.4, 0] },
+    { id: 'lay', label: 'Layout', sub: 'places and copper tracks', kind: 'compute', at: [2.4, 1.5] }, { id: 'chk', label: 'Checks', sub: 'rules, current, heat', kind: 'control', at: [1.2, 1.5] }, { id: 'fab', label: 'Factory', sub: 'etches, drills, solders', kind: 'io', at: [0, 1.5] },
+  ],
+  links: [{ id: 'a', from: 'need', to: 'parts' }, { id: 'b', from: 'parts', to: 'sch' }, { id: 'c', from: 'sch', to: 'lay' }, { id: 'd', from: 'lay', to: 'chk' }, { id: 'back', from: 'chk', to: 'sch', kind: 'control' }, { id: 'e', from: 'chk', to: 'fab' }],
+  scenes: [
+    { title: 'Choose the parts', say: 'First write down what the board must do. Then choose parts whose data sheets allow those voltages and currents.', show: ['need', 'parts'], set: [{ step: 1, part: 'need', text: '5 V, 1 A' }], flows: [{ step: 2, link: 'a', value: '5 V, 1 A' }] },
+    { title: 'Draw the schematic', say: 'The schematic says which pin joins which. It has no sizes and no places yet.', show: ['sch'], focus: ['parts', 'sch'], flows: [{ step: 1, link: 'b', value: 'pins' }] },
+    { title: 'Place and join with copper', say: 'In the layout every part gets its place, and copper tracks join the pins. Parts that belong together stand close.', show: ['lay'], focus: ['sch', 'lay'], flows: [{ step: 1, link: 'c', value: 'netlist' }] },
+    { title: 'Check, correct, order', say: 'Checks find missing joints, tracks that are too thin and parts that get too hot. Only then do the files go out.', show: ['chk', 'fab'], focus: ['lay', 'chk', 'sch', 'fab'], flows: [{ step: 1, link: 'd', value: 'board' }, { step: 2, link: 'back', value: 'faults' }, { step: 4, link: 'e', value: 'Gerber' }] },
+  ],
+};
+
+/** 1 W: 25 °C of air, 30 °C per watt from the board to the air, 2 °C per watt from the chip to its pad. The two figures are those of
+ *  an LM2596 on 2.5 square inches of copper (TI SNVS124G, 7.4), taken apart: 30 in all, 2 of them inside. */
+const heat: FilmSpec = {
+  title: 'Why parts on a board get hot',
+  parts: [
+    { id: 'chip', label: 'Chip', sub: 'turns loss into heat', kind: 'compute', at: [0, 0] }, { id: 'pad', label: 'Metal pad', sub: '2 °C per watt', kind: 'power', at: [1.2, 0] }, { id: 'cu', label: 'Copper of the board', sub: 'spreads the heat', kind: 'power', at: [2.4, 0] }, { id: 'air', label: 'Air', sub: '25 °C', kind: 'plain', at: [2.4, 1.5] },
+  ],
+  links: [{ id: 'a', from: 'chip', to: 'pad', kind: 'power' }, { id: 'b', from: 'pad', to: 'cu', kind: 'power' }, { id: 'c', from: 'cu', to: 'air', kind: 'power' }],
+  scenes: [
+    { title: 'Loss becomes heat', say: 'A chip that loses 1 watt gives off 1 watt of heat. It leaves through the metal pad.', show: ['chip', 'pad'], set: [{ step: 1, part: 'chip', text: '1 W' }], flows: [{ step: 2, link: 'a', value: '1 W' }] },
+    { title: 'Copper is the radiator', say: 'The copper spreads the heat, and the whole board gives it to the air. More copper means a cooler chip.', show: ['cu', 'air'], focus: ['pad', 'cu', 'air'], flows: [{ step: 1, link: 'b', value: '1 W' }, { step: 2, link: 'c', value: '1 W' }] },
+    { title: 'Add it up', say: 'With 28 degrees per watt from pad to air, the pad gets 25 + 28 = 53 degrees, and the chip 55.', focus: ['chip', 'pad', 'air'], set: [{ step: 1, part: 'air', text: '25 °C' }, { step: 2, part: 'pad', text: '53 °C' }, { step: 3, part: 'chip', text: '55 °C' }] },
+    { title: 'Twice the watts', say: 'At 2 watts the rise doubles: 85 degrees in the chip. Many chips may not pass 125.', view: 'plan', set: [{ step: 1, part: 'chip', text: '85 °C' }, { step: 1, part: 'pad', text: '81 °C' }] },
+  ],
+};
+
+/** IPC-2221, outer layer, 35 µm copper, 10 degrees warmer: 2 A needs 0.79 mm; 50 mm of 0.8 mm lose 61 mV at 2 A. */
+const track: FilmSpec = {
+  title: 'How wide a copper track must be',
+  parts: [
+    { id: 'src', label: 'Supply', sub: '5 V', kind: 'power', at: [0, 0] }, { id: 'tr', label: 'Copper track', sub: '50 mm long, 35 µm thick', kind: 'plain', at: [1.2, 0] }, { id: 'load', label: 'Load', sub: 'takes 2 A', kind: 'io', at: [2.4, 0] },
+    { id: 'rule', label: 'IPC-2221', sub: 'the common rule', kind: 'control', at: [1.2, 1.5] },
+  ],
+  links: [{ id: 'a', from: 'src', to: 'tr', kind: 'power' }, { id: 'b', from: 'tr', to: 'load', kind: 'power' }, { id: 'r', from: 'rule', to: 'tr', kind: 'control' }],
+  scenes: [
+    { title: 'Current warms copper', say: 'A track is a thin strip of copper. The more current it carries, the warmer it gets.', show: ['src', 'tr', 'load'], flows: [{ step: 1, link: 'a', value: '2 A' }, { step: 2, link: 'b', value: '2 A' }] },
+    { title: 'The rule', say: 'For 10 degrees of warming on the outside of a board, 2 amperes need about 0.8 millimetres.', show: ['rule'], focus: ['rule', 'tr'], flows: [{ step: 1, link: 'r', value: '0.8 mm' }], set: [{ step: 2, part: 'tr', text: '0.8 mm' }] },
+    { title: 'Voltage is lost too', say: 'Over 50 millimetres this track loses about 61 millivolts. The load gets 4.94 volts instead of 5.', focus: ['src', 'tr', 'load'], set: [{ step: 1, part: 'src', text: '5 V' }, { step: 2, part: 'tr', text: '-61 mV' }, { step: 3, part: 'load', text: '4.94 V' }] },
+    { title: 'Short and wide', say: 'Half the length or twice the width halves the loss. The way back through ground counts as well.', view: 'plan' },
+  ],
+};
+
+/** The look-up in Electronics Studio (docs/PARTS_LIBRARY.md). LM358: two amplifiers, 8 pins, supply on 8, ground on 4. */
+const lookup: FilmSpec = {
+  title: 'Look up a part in ARO',
+  parts: [
+    { id: 'st', label: 'Electronics Studio', sub: 'in the Studios menu', kind: 'plain', at: [0, 0] }, { id: 'q', label: 'Look up a part', sub: 'type its name', kind: 'control', at: [1.2, 0] }, { id: 'lib', label: 'Parts library', sub: 'over 20,000 parts', kind: 'memory', at: [2.4, 0] },
+    { id: 'pin', label: 'Pins and package', kind: 'io', at: [2.4, 1.5] }, { id: 'ds', label: 'Data sheet', sub: 'at the maker', kind: 'memory', at: [1.2, 1.5] }, { id: 'use', label: 'Your question', sub: 'in the chat', kind: 'compute', at: [0, 1.5] },
+  ],
+  links: [{ id: 'a', from: 'st', to: 'q' }, { id: 'b', from: 'q', to: 'lib' }, { id: 'c', from: 'lib', to: 'pin' }, { id: 'd', from: 'pin', to: 'ds' }, { id: 'e', from: 'ds', to: 'use' }],
+  scenes: [
+    { title: 'Type the name', say: 'Open Electronics Studio and go to Look up a part. Type what is printed on the part, such as LM358.', show: ['st', 'q'], flows: [{ step: 1, link: 'a' }], set: [{ step: 2, part: 'q', text: 'LM358' }] },
+    { title: 'See its pins', say: 'ARO finds it in the library and shows each pin. The LM358 has 8; pin 8 is the supply, pin 4 ground.', show: ['lib', 'pin'], focus: ['q', 'lib', 'pin'], flows: [{ step: 1, link: 'b', value: 'LM358' }, { step: 2, link: 'c', value: '8 pins' }] },
+    { title: 'Open the data sheet', say: "The link leads to the maker's data sheet. It has the last word on every limit.", show: ['ds'], focus: ['pin', 'ds'], flows: [{ step: 1, link: 'd' }] },
+    { title: 'Ask about it', say: 'Or simply ask in the chat: which supply may an LM358 have? ARO looks in the same library.', show: ['use'], focus: ['ds', 'use', 'lib'], flows: [{ step: 1, link: 'e', value: 'V max?' }] },
+  ],
+};
+
 export const LESSONS: Lesson[] = [
+  { id: 'board', about: /\b(?:pcbs?|(?:printed )?circuit boards?)\b/i, not: /\b(?:mother-?boards?|breadboards?|recycl\w+|repair\w*|solder\w*|hot|heat\w*|tracks?|traces?|layers?)\b/i, film: board },
+  { id: 'heat', about: /\b(?:heat ?sinks?|(?:parts?|chips?|components?|regulators?|transistors?)\b.{0,30}\b(?:hot|heat(?:s|ed)?(?: up)?|warm|cool(?:ed|s)?))\b/i, not: /\b(?:fans?|liquid|water|laptop|phone|solder\w*|weather|thermal paste)\b/i, film: heat },
+  { id: 'track', about: /\b(?:(?:pcb|copper|board) (?:tracks?|traces?)|(?:track|trace) widths?|how wide .{0,20}(?:tracks?|traces?))\b/i, film: track },
+  { id: 'lookup', about: /\blook(?:ing)? up (?:a |an |the |electronic |my )*(?:parts?|components?)\b/i, film: lookup },
   { id: 'alu', about: /\b(?:alu|arithmetic logic unit)\b/i, film: alu },
   { id: 'inverter', about: /\bcmos\b|\bnot gate\b/i, not: /\b(?:camera|image|sensor|battery|bios)\b/i, film: inverter },
   { id: 'gates', about: /\b(?:logic gates?|half adder|xor gate|and gate|binary add(?:er|ition))\b/i, film: gates },

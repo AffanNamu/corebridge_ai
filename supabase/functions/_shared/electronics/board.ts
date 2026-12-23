@@ -1,0 +1,19 @@
+// A circuit board: what the design says and what the board tool found (docs/BOARDS.md, pcb_runner.py writes both).
+
+export interface BoardPart { ref: string; symbol: string; footprint: string; value: string; mpn?: string; near?: string; edge?: 'left' | 'right' | 'top' | 'bottom'; rotation?: number }
+export interface BoardDesign {
+  title: string; size?: [number, number] | null; holes?: boolean; parts: BoardPart[]; nets: Record<string, string[]>; unused?: { pin: string; why: string }[];
+  volts?: Record<string, [number, number]>; limits?: { pin: string; min?: number; max?: number }[]; currents?: { net: string; from: string; to: Record<string, number> }[];
+  ambient?: number; heat?: { ref: string; watts: number; inside?: number; max?: number }[]; fast?: string[]; loops?: { name: string; pins: string[] }[];
+}
+export interface BoardResult {
+  passed: boolean; stage: string; problems: string[]; seconds?: number; tools?: Record<string, string>;
+  design?: { parts: number; nets: number; volts_stated: number; limits_stated: number };
+  erc?: { errors: string[]; warnings: string[] }; netlist?: { designed: number; same: number; different: string[] };
+  drc?: { errors: string[]; open: string[]; parity: number; warnings: Record<string, number> };
+  board?: { size: [number, number]; layers: number; vias: number; track_mm: number; narrowest: number };
+  current?: { net: string; from?: string; amps?: number; drop_mv?: number; loss_mw?: number; error?: string; worst?: { what?: string; width?: number; amps?: number; percent: number } }[];
+  heat?: { error?: string; watts: number; ambient: number; hottest: number; mean: number; parts: { ref: string; watts: number; pads: number; chip?: number; max?: number }[] };
+  layout?: { near: { ref: string; pin: string; mm: number }[]; fast: { net: string; mm: number; vias: number; over_ground: number }[]; loops: { name: string; mm2: number }[]; notes: string[] };
+  pictures?: string[]; factory?: string[];
+}

@@ -4,6 +4,7 @@
 import { assert, assertEquals, assertStringIncludes } from 'jsr:@std/assert@1';
 import { corrected, failed } from '../_shared/electronics/corrections.ts';
 import { type EdaResult, type LogicDesign, readBlock, readPlan } from '../_shared/electronics/design.ts';
+import { filmOfBoard } from '../_shared/explain/from_board.ts';
 import { filmOfDesign } from '../_shared/explain/from_design.ts';
 import { lessonFor, LESSONS } from '../_shared/explain/library.ts';
 import { filmPage, filmVideo } from '../_shared/explain/page.ts';
@@ -51,6 +52,10 @@ Deno.test('every checked lesson can be drawn, in about fifteen seconds, and clai
   said('buck', `${Math.round(5 / 12 * 100)}% on`);
   const step = Math.floor(25 * 0.01 / 3.3 * 1024), degrees = (step * 3.3 / 1024 / 0.01).toFixed(1);
   said('sensor', `step ${step}`, `"${degrees}"`, `about ${(3.3 / 1024 / 0.01).toFixed(1)} degrees`);
+  // IPC-2221, outer layer: I = 0.048 dT^0.44 A^0.725, A in square mils; copper 1.72e-5 ohm mm, 35 µm thick.
+  const wide = (2 / (0.048 * 10 ** 0.44)) ** (1 / 0.725) / 1550.0031 / 0.035, lost = 2 * 1.72e-5 * 50 / (0.8 * 0.035);
+  said('track', `about ${wide.toFixed(1)} millimetres`, `about ${Math.round(lost * 1000)} millivolts`, `${(5 - lost).toFixed(2)} V`);
+  said('heat', `25 + 28 = ${25 + 28}`, `the chip ${25 + 30}`, `${25 + 2 * 30} degrees`, `${25 + 2 * 28} °C`);
   // The sum in the processor film.
   const all = JSON.stringify(cpu.scenes);
   assert(23 + 42 === 65 && all.includes('"23 + 42"') && all.includes('R1 = 65') && all.includes('Z=0 C=0'));
@@ -59,6 +64,8 @@ Deno.test('every checked lesson can be drawn, in about fifteen seconds, and clai
 Deno.test('a question gets the checked lesson only when that lesson answers it', () => {
   const id = (t: string) => lessonFor(t)?.id ?? null;
   assertEquals(['Show me how an 8-bit processor works.', 'animate how a CMOS inverter works', 'show how an ALU works step by step', 'how does a buck converter work?', 'show me how RAM works', 'how an ADC reads a temperature sensor'].map(id), ['cpu8', 'inverter', 'alu', 'buck', 'memory', 'sensor']);
+  assertEquals(['Show me how a circuit board is made', 'make a video about how a PCB is designed', 'show me why chips on a board get hot', 'animate how a heat sink works', 'show me how wide a PCB track must be', 'show me how to look up a part in ARO'].map(id), ['board', 'board', 'heat', 'heat', 'track', 'lookup']);
+  for (const t of ['show me how to solder a circuit board', 'show me how a breadboard works', 'show me how a laptop fan cools the chip', 'show me how PCB layers work', 'show me how a motherboard works']) assertEquals(id(t), null, t);
   for (const t of ['show me how a pipelined processor works', 'how a 64-bit processor works', 'show how a CMOS camera sensor works', 'how a food processor works', 'how a PC power supply works', 'show how an ALU and RAM work together', 'how the human memory works']) assertEquals(id(t), null, t);
 });
 
@@ -109,6 +116,23 @@ Deno.test('a film of a tested chip shows its own blocks, wires and simulated num
   const circuit = filmOfDesign('Filter', result(RECORDED.filter[1]), true, '2 of 2 requirements met')!;
   assertEquals([problems(circuit, true), circuit.scenes.map((s) => !!s.plot)], [[], [true, true, false]]);
   assertEquals(compile(circuit).parts, []);
+});
+
+Deno.test('a film of a board shows its own parts, currents and temperatures, and says when it does not pass', () => {
+  const { design, result: r } = JSON.parse(Deno.readTextFileSync(new URL('./fixtures/board.json', import.meta.url)));
+  const spec = filmOfBoard(design, r)!, f = compile(spec), all = JSON.stringify(spec.scenes);
+  assertEquals(problems(spec, true), []);
+  tidy(f);
+  assertEquals(spec.scenes.map((x) => x.title), ['The board', 'The way of the current', 'How warm it gets', 'What the tools say']);
+  assertEquals(spec.links.map((l) => l.id), ['J1>U1', 'U1>L1', 'L1>J2']);
+  assertEquals(spec.scenes[1].flows!.map((x) => [x.step, x.value]), [[1, '900 mA'], [2, '3 A'], [3, '3 A']]);
+  for (const x of r.heat.parts) assertStringIncludes(all, `${Math.round(x.pads)} °C`);
+  assertStringIncludes(all, '25 of 25');
+  assertStringIncludes(all, 'It was not built or measured.');
+  assert(spec.scenes.at(-1)!.result!.every((x) => x.ok));
+  const bad = filmOfBoard(design, { ...r, passed: false, drc: { ...r.drc, open: ['x'] }, heat: { ...r.heat, hottest: 131 } })!.scenes.at(-1)!;
+  assertEquals([bad.title, bad.result!.map((x) => x.ok)], ['Not finished yet', [true, false, true, false]]);
+  assertEquals(filmOfBoard(design, { passed: false, stage: 'design', problems: ['x'] }), null);
 });
 
 Deno.test('a page can\'t be broken out of, asks for nothing from the network, and the video has the length of its scenes', () => {

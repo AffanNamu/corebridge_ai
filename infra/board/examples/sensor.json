@@ -439,5 +439,17 @@
    "min": 1.71,
    "max": 3.6
   }
+ ],
+ "heat": [
+  {
+   "ref": "U2",
+   "watts": 1.02,
+   "inside": 15,
+   "max": 125
+  }
+ ],
+ "fast": [
+  "USB_DP",
+  "USB_DM"
  ]
 }

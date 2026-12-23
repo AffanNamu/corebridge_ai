@@ -9,9 +9,10 @@ from its own data. The first fields are chips and electronics; nothing in the pl
 1. **The question** is recognised in the chat (`_shared/explain/ask.ts`) or comes from "How it works" in the Electronics Studio.
 2. **The explanation** (`FilmSpec` in `scene.ts`) says which parts there are, what connects them and what each step shows.
    It comes from one of three places:
-   - a lesson that was written and checked by hand (`library.ts`, 8 of them), when it answers the question;
+   - a lesson that was written and checked by hand (`library.ts`, 12 of them), when it answers the question;
    - ARO's own model, through the same gateway as every other job (`write.ts`), at most 3 tries;
-   - the results of the engineering tools for a tested design (`from_design.ts`). No model is involved.
+   - the results of the engineering tools for a tested design (`from_design.ts`) or a circuit board (`from_board.ts`: its parts, the way of
+     the current, its temperatures and the checks; ready, used as soon as ARO makes boards). No model is involved.
 3. **The checks** (`problems`) refuse what can't be drawn, what is too full, and a concept that claims to be measured.
 4. **The layout** (`compile`) places the parts, runs the wires around them and sets the length of each step. No model places anything.
    A vertical video turns a wide drawing upright.
