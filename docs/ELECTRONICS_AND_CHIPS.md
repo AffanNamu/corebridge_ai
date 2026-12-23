@@ -169,5 +169,9 @@ corrections runs the tools once per round. The engine is free for users (0 credi
 
 1. Live runs of ARO's own model on a fixed set of designs, from a counter to a matrix unit, with the pass rate written down here.
 2. Electronics Studio, second step: blocks, waveforms and curves that can be opened and zoomed. The first step is built in the app and on the website (`electronics_studio_screen.dart`, `electronics-studio/page.tsx`): the brief, what is tested, the running plan and the finished designs. It says so when the engine is not switched on.
-3. Boards: the tool works (docs/BOARDS.md): schematic, layout, KiCad's checks, factory files. ARO's model has to be connected to it.
-4. Chips of one's own: OpenROAD/LibreLane with an open process kit, up to GDSII, with DRC, LVS and timing.
+3. Boards: the tool works (docs/BOARDS.md): schematic, layout, KiCad's checks, factory files. ARO's model has to be connected to it. The board shown
+   as an example by the owner (24 V input, two 45 W supplies, USB hub) is the goal; it needs more than was tried so far.
+4. Chips of one's own: OpenROAD/LibreLane with an open process kit, up to GDSII, with DRC, LVS and timing. A public example of the whole way with
+   LibreLane 3.0.19 and SKY130 is itsjslee/sky130-math-core (read for its method only: it has no licence, so nothing of it is used).
+   What it teaches: check timing at all corners (slow, typical, fast; its last 18 slew faults show only at the slow ones), run the tests again
+   on the routed gates, and say plainly that a clean layout is no tape-out (no input/output cells, no protection against static).
