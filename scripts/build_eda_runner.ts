@@ -1,4 +1,4 @@
-// Copies ARO's electronics checkers (supabase/functions/_shared/electronics/eda_runner.py and pcb_runner.py) into TypeScript, because
+// Copies ARO's electronics checkers (eda_runner.py, pcb_runner.py and board_studio.py in supabase/functions/_shared/electronics) into TypeScript, because
 // an edge function only ships TypeScript. Run: deno run -A scripts/build_eda_runner.ts
 
 const dir = new URL('../supabase/functions/_shared/electronics/', import.meta.url);
@@ -9,7 +9,7 @@ export function wrap(py: string, from: string, name: string): string {
 }
 
 if (import.meta.main) {
-  for (const [from, to, name] of [['eda_runner.py', 'runner.ts', 'EDA_RUNNER'], ['pcb_runner.py', 'board_runner.ts', 'PCB_RUNNER']]) {
+  for (const [from, to, name] of [['eda_runner.py', 'runner.ts', 'EDA_RUNNER'], ['pcb_runner.py', 'board_runner.ts', 'PCB_RUNNER'], ['board_studio.py', 'board_studio.ts', 'BOARD_STUDIO']]) {
     await Deno.writeTextFile(new URL(to, dir), wrap(await Deno.readTextFile(new URL(from, dir)), from, name));
   }
 }

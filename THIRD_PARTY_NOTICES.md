@@ -246,9 +246,9 @@ one, and quotes single figures with the page.
 ## Circuit boards (docs/BOARDS.md)
 
 Separate programs, started by ARO's board tool in its own image and not changed: **KiCad** 10.0.9 (https://www.kicad.org, GPL-3.0-or-later)
-with its symbol and footprint libraries (CC BY-SA 4.0 with the exception quoted above: designs made with them are free of its
+with its symbol, footprint and 3D shape libraries (CC BY-SA 4.0 with the exception quoted above: designs made with them are free of its
 conditions), **Freerouting** 2.6.0 (https://github.com/freerouting/freerouting, GPL-3.0), **Eclipse Temurin** 25 (GPL-2.0 with the Classpath
-exception), and **NumPy**, **SciPy** (BSD-3-Clause) and **Pillow** (MIT-CMU). The image is public; `infra/board/image/SOURCES.md`,
+exception), **Blender** 4.2.23 (https://www.blender.org, GPL-3.0-or-later) for the pictures, the font **Inter** (OFL-1.1), and **NumPy**, **SciPy** (BSD-3-Clause) and **Pillow** (MIT-CMU). The image is public; `infra/board/image/SOURCES.md`,
 also inside it as `/opt/aro/SOURCES.md`, says where the source of each program is.
 
 The order of work, several checks and the approach of the current calculation in

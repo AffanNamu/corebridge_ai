@@ -4,9 +4,10 @@ ARO's board tool turns parts, pins and currents into a circuit board that KiCad'
 factory needs. **Status: built and tested from the request to the files. Not switched on: the board machine has to run first ("Going live").**
 
 - Tool: `supabase/functions/_shared/electronics/pcb_runner.py`
+- Pictures: `supabase/functions/_shared/electronics/board_studio.py`, run by Blender
 - Job: `supabase/functions/aro-jobs/board_engine.ts` (engine `electronics.board`), with `_shared/electronics/board_design.ts` (form for the
   model, checks, verdict, report) and `board_parts.ts` (ordinary parts)
-- Machine: `infra/board/image/Dockerfile` (KiCad 10.0.9, Freerouting 2.6.0, Java 25), with the job handler of the code sandbox
+- Machine: `infra/board/image/Dockerfile` (KiCad 10.0.9, Freerouting 2.6.0, Java 25, Blender 4.2.23), with the job handler of the code sandbox
 - Tests: `supabase/functions/tests/board_engine_test.ts` with recorded answers of KiCad (`scripts/record_boards.ts` makes them);
   `infra/board/tests/test_board.py` and `machine.py` (a job through the handler), run by `.github/workflows/board-image.yml` without a network
 - Example designs: `infra/board/examples/`
@@ -52,12 +53,25 @@ without a word, and the report lists them. Supply pins and inputs never may.
 Asked for in the chat ("design a circuit board for …") or in Electronics Studio, "Circuit board". While the engine is off, the chat offers a tested circuit and
 says that it can't make the board.
 
+## The pictures
+
+A board that passed is photographed in Blender: the real copper, print and pads from KiCad, with the parts on it, in a dark studio (`hero.png`), and flat from
+the front and the back. The sheet (`sheet.jpg`) puts these on one page with the figures and the temperatures.
+
+- **Colour:** black, blue, green, white, purple or red, when the user asks for one (`colour` in the design); otherwise black. Pads are gold. Gerber files carry no
+  colour: the READ ME says to choose it when ordering.
+- **Shapes:** from KiCad's library. For a part without one, a plain body of the right size is drawn (USB sockets, coils, pin rows, potentiometers, cans, crystals, chips).
+  The part number is written on chips and coils, without any maker's logo. The sheet says that shapes are for illustration.
+- **Camera:** from the front left or front right, whichever hides fewer parts behind tall ones.
+- **Time:** about 60 s of the 265 s on four cores, and less when the design took longer. When less than a minute is left, or Blender fails, KiCad's own plain pictures
+  take their place. The verdict and the factory files are ready before the first picture and never depend on one. A board with a fault gets the plain pictures.
+
 ## Going live
 
 1. Publish the image: start the workflow "Board tool" by hand with `publish` (a public package `aro-board`).
 2. RunPod: a serverless **CPU** endpoint with 4 cores from that image, 0 to 1 workers, so nothing is paid while idle.
    Price on 23 December 2026: $0.055 for each core and hour (`cpu5g`), so $0.22 an hour while it works. The supply board took 55 s on GitHub's
-   machine, about $0.004 for one check; five rounds, about $0.02. Start-up and disk come on top. Not measured on RunPod yet.
+   machine without the photographs, about $0.004 for one check; five rounds, about $0.02. The photographs of the board that passed add about a minute, $0.004. Start-up and disk come on top. Not measured on RunPod yet.
 3. Supabase secret `BOARD_SANDBOX_URL` (the address of that endpoint). The key is `SANDBOX_API_KEY`, or `BOARD_SANDBOX_API_KEY` when it has its own.
 4. Deploy `aro-jobs`, `ai-router`, `export-artifact`; then apply `20270125000000_aro_boards.sql`, which switches it on.
 
@@ -117,7 +131,7 @@ gets too warm gives none either, and that a track taken out of a finished board 
 - Voltages and pin limits are only compared where the design states them. `result.json` says how many were stated.
 - Whether the circuit does its job is a question for the simulation (docs/ELECTRONICS_AND_CHIPS.md), not for the board check.
 - Larger boards than the two above were not tried. How often ARO's model writes a good design was not measured.
-- The pictures show the bare board. KiCad's 3D models of the parts are not installed.
+- The pictures prove nothing. Parts without a shape in KiCad's library are shown as plain bodies; heights that the name does not give are estimated.
 
 ## Next
 

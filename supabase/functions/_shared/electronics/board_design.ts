@@ -4,8 +4,9 @@
 
 import type { ToolDefinition } from '../llm/tool_chat.ts';
 import type { Part, Pin } from '../parts/find.ts';
-import type { BoardDesign, BoardPart, BoardResult } from './board.ts';
+import { BOARD_COLOURS, type BoardDesign, type BoardPart, type BoardResult } from './board.ts';
 import { ORDINARY, ordinary, ORDINARY_TEXT } from './board_parts.ts';
+import { BOARD_STUDIO } from './board_studio.ts';
 import { PCB_RUNNER } from './board_runner.ts';
 
 /** Above this a board needs distances and approvals that nothing here checks. */
@@ -51,6 +52,7 @@ export const BOARD_TOOL: ToolDefinition = {
       title: text('Short name, printed on the board', 60),
       summary: text('Two to four sentences: what the board does and how', 900),
       size_mm: { type: 'array', items: { type: 'number' }, minItems: 2, maxItems: 2, description: 'Width and height, only when the user gives them' },
+      colour: { type: 'string', enum: [...BOARD_COLOURS], description: 'Colour of the board, only when the user asks for one' },
       parts: {
         type: 'array', minItems: 1, maxItems: MAX_PARTS,
         items: {
@@ -214,11 +216,11 @@ export function readBoard(args: Record<string, unknown>, known: Known[]): { boar
   }
   if (wrong.length) return { problems: [...new Set(wrong)].slice(0, 25) };
 
-  const size = Array.isArray(args.size_mm) ? args.size_mm.map(num) : [], ambient = num(args.ambient);
+  const size = Array.isArray(args.size_mm) ? args.size_mm.map(num) : [], ambient = num(args.ambient), colour = BOARD_COLOURS.find((c) => c === args.colour);
   const design: BoardDesign = {
     title: str(args.title, 60) || 'Circuit board', size: size.length === 2 && size.every((x) => x !== null && x >= 10 && x <= 250) ? size as [number, number] : null, free_io: true,
     parts, nets, unused: list(args.open).map((o) => ({ pin: str(o.pin, 12), why: str(o.why, 120) })).filter((o) => o.pin && !owner.has(o.pin)),
-    volts, limits, currents, ambient: ambient !== null && ambient >= -40 && ambient <= 85 ? ambient : 25, heat, fast: texts(args.fast, 40).filter((n) => nets[n]),
+    ...(colour ? { colour } : {}), volts, limits, currents, ambient: ambient !== null && ambient >= -40 && ambient <= 85 ? ambient : 25, heat, fast: texts(args.fast, 40).filter((n) => nets[n]),
     loops: list(args.loops).map((l) => ({ name: str(l.name, 60) || 'loop', pins: texts(l.pins, 12) })).filter((l) => l.pins.length > 2 && l.pins.every((x) => owner.has(x))),
   };
   return {
@@ -251,7 +253,7 @@ export function eased(first: Board, now: Board): string[] {
 }
 
 export const boardFiles = (b: Board) => ({
-  files: { 'design.json': JSON.stringify(b.design), 'pcb_runner.py': PCB_RUNNER },
+  files: { 'design.json': JSON.stringify(b.design), 'pcb_runner.py': PCB_RUNNER, 'board_studio.py': BOARD_STUDIO },
   command: `python3 -W ignore -B pcb_runner.py design.json board ${BOARD_SECONDS - 25} --pack`,
 });
 

@@ -8,7 +8,7 @@ import { PDFDocument, type PDFFont, type PDFPage, rgb, StandardFonts } from 'npm
 import { bytesOf, inspectPicture, type PictureInfo } from '../vision/image_info.ts';
 import { type Box, canDecode, decodePicture, encodePicture, type Pixels } from '../vision/pixels.ts';
 import { whereIs } from './marks.ts';
-import { BASIS_NAMES, CATEGORY_NAMES, type Category, current, valueText, type VisualAnnotation, type VisualImage, type VisualProjectFull, type VisualRecord } from './records.ts';
+import { BASIS_NAMES, CATEGORY_NAMES, type Category, current, type VisualAnnotation, type VisualImage, type VisualProjectFull, type VisualRecord } from './records.ts';
 import { shown, shownRange } from './measure.ts';
 import { cautions, usedOnPatients } from './safety.ts';
 import { NOTO_BOLD, NOTO_REGULAR } from './report_font.ts';
@@ -355,7 +355,7 @@ export async function toPdf(title: string, date: string, blocks: Block[], photo:
       }
       y -= 9;
     } else if (b.kind === 'picture') {
-      const img = await doc.embedPng(b.bytes), k = Math.min((W - 2 * M) / b.width, 420 / b.height);
+      const img = b.bytes[0] === 0xff ? await doc.embedJpg(b.bytes) : await doc.embedPng(b.bytes), k = Math.min((W - 2 * M) / b.width, 420 / b.height);
       room(b.height * k);
       y -= b.height * k;
       page.drawImage(img, { x: M, y, width: b.width * k, height: b.height * k });

@@ -17,7 +17,7 @@ async function record(name: string, brief: string, turns: Turn[]): Promise<Kept[
     for await (const f of Deno.readDir(`${dir}/board`)) if (f.name === 'result.json' || f.name.endsWith('.b64')) all[`board/${f.name}`] = await Deno.readTextFile(`${dir}/board/${f.name}`);
     if (!all['board/result.json']) throw new Error(new TextDecoder().decode(out.stderr));
     // Pictures and packages are large and not needed to play the results back; short stand-ins mark that there were some.
-    kept.push(Object.fromEntries(Object.entries(all).map(([k, v]) => [k, k.endsWith('.0.b64') ? btoa(k.includes('sheet') ? '\x89PNG\r\n\x1a\nsheet' : 'PK\x03\x04files') : v])));
+    kept.push(Object.fromEntries(Object.entries(all).map(([k, v]) => [k, k.endsWith('.0.b64') ? btoa(k.includes('sheet') ? '\xff\xd8\xffsheet' : 'PK\x03\x04files') : v])));
     return all;
   });
   const { end, stages } = await runEngine(electronicsBoard, w.ctx, { brief }, 'parts');

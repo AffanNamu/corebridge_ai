@@ -11,6 +11,7 @@ on:
       - infra/sandbox/handler.py
       - supabase/functions/_shared/electronics/board_parts.ts
       - supabase/functions/_shared/electronics/pcb_runner.py
+      - supabase/functions/_shared/electronics/board_studio.py
       - .github/workflows/board-image.yml
   workflow_dispatch:
     inputs:

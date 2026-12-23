@@ -100,8 +100,9 @@ Deno.test({ name: 'a supply: refused, corrected, then a board with its files', .
   assertStringIncludes(w.asked[2].user, 'say which voltage U1.1');
   assertStringIncludes(w.asked[3].user, 'nothing is said about pin 5');
   const { meta, text } = end.asset.version, folder = 'u1/electronics/00000000-0000-4000-8000-000000000001';
-  assertEquals(w.pictures.map((p) => p.path), [`${folder}/board.zip`, `${folder}/plot.png`, `${folder}/board.zip`].slice(-w.pictures.length));
-  assertEquals([meta.checks.passed, meta.checks.kind, meta.checks.factory, meta.checks.open, meta.poster_path], [true, 'board', true, [], `${folder}/plot.png`]);
+  // The faulty first try has its picture too; the corrected board takes its place.
+  assertEquals(w.pictures.map((p) => p.path), [`${folder}/plot.jpg`, `${folder}/board.zip`, `${folder}/plot.jpg`, `${folder}/board.zip`]);
+  assertEquals([meta.checks.passed, meta.checks.kind, meta.checks.factory, meta.checks.open, meta.poster_path], [true, 'board', true, [], `${folder}/plot.jpg`]);
   assertEquals(problems(meta.film, true), []);
   assertStringIncludes(end.output.summary, 'It was not built or measured.');
   for (const s of ['**Result: a finished board.', '25 of 25 pins', 'nothing is said about pin 5', 'It is now on GND', 'Not for mains voltage', '| U1.1 (LM2596S-5) | 7 to 40 V | 20 to 28 V |']) assertStringIncludes(text, s);

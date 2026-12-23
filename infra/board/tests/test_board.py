@@ -316,7 +316,7 @@ class Boards(unittest.TestCase):
         warm["size"] = [55, 41]
         warm["ambient"] = 50
         with ThreadPoolExecutor(2) as pool:
-            cls.done = dict(pool.map(make, [("sensor", example("sensor"), 280), ("supply", example("supply"), 280), ("tiny", tiny, 120), ("warm", warm, 280)]))
+            cls.done = dict(pool.map(make, [("sensor", example("sensor"), 280), ("supply", {**example("supply"), "colour": "blue"}, 280), ("tiny", tiny, 120), ("warm", warm, 280)]))
 
     @classmethod
     def tearDownClass(cls):
@@ -337,7 +337,21 @@ class Boards(unittest.TestCase):
             files = " ".join(x["factory"])
             for part in ("F_Cu.gtl", "B_Cu.gbl", "F_Mask", "Edge_Cuts", "PTH.drl", "parts.csv", "positions.csv", "gerbers.zip"):
                 self.assertIn(part, files)
-            self.assertEqual(set(x["pictures"]), {"schematic.pdf", "top.png", "bottom.png", "copper.svg", "heat.png"})
+            self.assertEqual(set(x["pictures"]), {"schematic.pdf", "copper.svg", "heat.png", "heat-back.png", "hero.png", "front.png", "back.png"})
+
+    def test_the_photograph_shows_every_part_in_the_colour_asked_for(self):
+        for name, blue in (("sensor", False), ("supply", True)):
+            folder = "%s/%s" % (self.root, name)
+            seen = json.load(open(folder + "/studio.json"))
+            real = [p for p in json.load(open(folder + "/studio-job.json"))["parts"] if not p["lib"].startswith(("MountingHole", "TestPoint"))]
+            tall = {p["ref"]: p["tall"] for p in seen["parts"]}
+            self.assertEqual([p["ref"] for p in real if tall[p["ref"]] <= 0], [], "parts without a body")
+            self.assertGreaterEqual(seen["marks"], 1)
+            from PIL import Image
+            rgb = Image.open(folder + "/front.png").convert("RGBA").resize((200, 200)).getdata()
+            solid = [q for q in rgb if q[3] > 250]
+            self.assertEqual(sum(q[2] > q[0] + 40 for q in solid) > len(solid) * .3, blue, name)
+            self.assertGreater(len(set(solid)), 300)
 
     def test_a_board_that_does_not_fit_gives_no_factory_files(self):
         x = self.done["tiny"]

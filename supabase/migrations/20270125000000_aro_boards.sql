@@ -17,7 +17,7 @@ on conflict (id) do update set
 create or replace function public.aro_electronics_picture(p_user text, p_meta jsonb)
 returns text language sql immutable set search_path = public as $$
   select p_meta->>'poster_path'
-   where split_part(p_meta->>'poster_path', '/', 1) = p_user and p_meta->>'poster_path' ~ '^[^/]+/electronics/[0-9a-f-]{36}/plot\.png$'
+   where split_part(p_meta->>'poster_path', '/', 1) = p_user and p_meta->>'poster_path' ~ '^[^/]+/electronics/[0-9a-f-]{36}/plot\.(png|jpg)$'
 $$;
 
 -- Library thumbnails: as in 20270103000000, and now the result sheet of an electronics design (a text asset with a
@@ -54,7 +54,7 @@ begin
     -- The sheet, and beside it the files of a circuit board. A path without a file is no error for the storage.
     select 'aro-assets', f.path
       from aro_asset_versions v join aro_assets a on a.id = v.asset_id
-      cross join lateral (values (aro_electronics_picture(p_user, v.meta)), (regexp_replace(aro_electronics_picture(p_user, v.meta), 'plot\.png$', 'board.zip'))) f(path)
+      cross join lateral (values (aro_electronics_picture(p_user, v.meta)), (regexp_replace(aro_electronics_picture(p_user, v.meta), 'plot\.(png|jpg)$', 'board.zip'))) f(path)
      where a.id = p_id and a.user_id = p_user and a.kind = 'text' and aro_electronics_picture(p_user, v.meta) is not null
        and not exists (select 1 from aro_asset_versions o where o.asset_id <> p_id and o.meta->>'poster_path' = v.meta->>'poster_path')
   ) x;

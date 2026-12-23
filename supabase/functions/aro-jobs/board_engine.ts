@@ -157,7 +157,7 @@ async function check(job: JobInput, s: State, ctx: JobContext): Promise<StepResu
   if (better) {
     const sheet = kept(files, 'sheet'), all = kept(files, 'files');
     if (!all && j.passed) return again({ ...s, sandbox_job: undefined }, 'Trying the tools again');
-    if (sheet) await ctx.storage!.upload(BUCKET, `${folder(job)}/plot.png`, sheet, 'image/png');
+    if (sheet) await ctx.storage!.upload(BUCKET, `${folder(job)}/plot.jpg`, sheet, 'image/jpeg');
     pictured = !!sheet;
     if (all) await ctx.storage!.upload(BUCKET, `${folder(job)}/board.zip`, all, 'application/zip');
   }
@@ -192,7 +192,7 @@ function finish(job: JobInput, s: State): StepResult {
       kind: 'text', title: clip(String(job.input.title ?? '').trim() || board.design.title, 120),
       version: {
         text: clip(boardReport(board, r, j, s.known ?? [], s.tried), 195_000), mime: 'text/markdown', prompt: clip(wishes(job), 2_000),
-        meta: { checks, ...film(board, r), ...(pictured ? { poster_path: `${folder(job)}/plot.png` } : {}) },
+        meta: { checks, ...film(board, r), ...(pictured ? { poster_path: `${folder(job)}/plot.jpg` } : {}) },
       },
     },
   };

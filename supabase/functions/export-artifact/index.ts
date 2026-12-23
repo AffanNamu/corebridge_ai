@@ -43,7 +43,7 @@ async function sheetPath(uid: string, assetId: string): Promise<string | undefin
   if (!/^[0-9a-f-]{36}$/i.test(assetId)) return undefined;
   const { data } = await supabaseAdmin.rpc('aro_asset_posters', { p_user: uid, p_ids: [assetId] });
   const path = (data as Record<string, string> | null)?.[assetId];
-  return path && /\/electronics\/[0-9a-f-]{36}\/plot\.png$/.test(path) ? path : undefined;
+  return path && /\/electronics\/[0-9a-f-]{36}\/plot\.(?:png|jpg)$/.test(path) ? path : undefined;
 }
 
 async function sheetOf(uid: string, assetId: string): Promise<Picture | undefined> {
@@ -76,7 +76,7 @@ async function buildZip(uid: string, artifactId: string, title: string, content:
   // A circuit board: the KiCad project and the factory files, as the tools wrote them (docs/BOARDS.md).
   const sheet = await sheetPath(uid, artifactId).catch(() => undefined);
   if (sheet) {
-    const board = await supabaseAdmin.storage.from('aro-assets').download(sheet.replace(/plot\.png$/, 'board.zip'));
+    const board = await supabaseAdmin.storage.from('aro-assets').download(sheet.replace(/plot\.(?:png|jpg)$/, 'board.zip'));
     if (board.data) return new Uint8Array(await board.data.arrayBuffer());
   }
   const zipWriter = new ZipWriter(new BlobWriter('application/zip'));
