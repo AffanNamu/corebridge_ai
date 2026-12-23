@@ -56,6 +56,8 @@ says that it can't make the board.
 
 1. Publish the image: start the workflow "Board tool" by hand with `publish` (a public package `aro-board`).
 2. RunPod: a serverless **CPU** endpoint with 4 cores from that image, 0 to 1 workers, so nothing is paid while idle.
+   Price on 23 December 2026: $0.055 for each core and hour (`cpu5g`), so $0.22 an hour while it works. The supply board took 55 s on GitHub's
+   machine, about $0.004 for one check; five rounds, about $0.02. Start-up and disk come on top. Not measured on RunPod yet.
 3. Supabase secret `BOARD_SANDBOX_URL` (the address of that endpoint). The key is `SANDBOX_API_KEY`, or `BOARD_SANDBOX_API_KEY` when it has its own.
 4. Deploy `aro-jobs`, `ai-router`, `export-artifact`; then apply `20270125000000_aro_boards.sql`, which switches it on.
 
