@@ -2,13 +2,14 @@
 // there are, what connects them and what each scene shows; where things stand, how wires run and how long a scene lasts is worked
 // out here, never by a model. The result is what player.js draws.
 
+import { cleanLook, type FilmLook, PACE, paint, type Paint, type Pattern, type Finish, type Shape, shapeOf } from './look.ts';
 import { PLAYER } from './player_text.ts';
 
 export type Basis = 'concept' | 'design' | 'verified';
 export type PartKind = 'compute' | 'memory' | 'control' | 'io' | 'power' | 'analog' | 'plain';
 export const PART_KINDS: PartKind[] = ['compute', 'memory', 'control', 'io', 'power', 'analog', 'plain'];
 
-export interface PartSpec { id: string; label: string; sub?: string; kind?: PartKind; /** Column and row, for a layout that is known. */ at?: [number, number]; /** Columns and rows it covers. */ span?: [number, number]; }
+export interface PartSpec { id: string; label: string; sub?: string; kind?: PartKind; /** Column and row, for a layout that is known. */ at?: [number, number]; /** Columns and rows it covers. */ span?: [number, number]; /** What it looks like (look.ts). */ shape?: Shape }
 export interface LinkSpec { id: string; from: string; to: string; kind?: 'data' | 'control' | 'power'; bits?: number; label?: string; both?: boolean }
 export interface Flow { step: number; link: string; value?: string; back?: boolean }
 export interface Setting { step: number; part: string; text: string }
@@ -19,12 +20,14 @@ export interface SceneSpec {
   title: string; say: string; view?: 'plan' | 'depth'; zoom?: boolean; show?: string[]; focus?: string[]; flows?: Flow[]; set?: Setting[];
   wave?: WaveData; plot?: PlotData; result?: ResultRow[]; basis?: Basis; seconds?: number;
 }
-export interface FilmSpec { title: string; ground?: string; parts: PartSpec[]; links: LinkSpec[]; scenes: SceneSpec[] }
+export interface FilmSpec { title: string; ground?: string; look?: FilmLook; parts: PartSpec[]; links: LinkSpec[]; scenes: SceneSpec[] }
 
-export interface FilmPart { id: string; label: string; sub?: string; kind: PartKind; x: number; y: number; z: number; w: number; d: number; h: number; plate?: boolean }
+export interface FilmPart { id: string; label: string; sub?: string; kind: PartKind; x: number; y: number; z: number; w: number; d: number; h: number; plate?: boolean; shape?: Shape; color?: string }
 export interface FilmLink { id: string; from: string; to: string; kind: 'data' | 'control' | 'power'; bits: number; label?: string; both?: boolean; path: [number, number][] }
 export interface Film {
   title: string; floor: number; theme: 'dark' | 'light'; words: Record<string, string>; parts: FilmPart[]; links: FilmLink[]; scenes: (SceneSpec & { basis: Basis; seconds: number })[];
+  /** How it is painted, when it is not ARO's own way. */
+  paint?: Paint; style?: { pattern: Pattern; finish: Finish; big?: boolean };
   mode?: 'video'; width?: number; height?: number; from?: number; length?: number; autoplay?: boolean;
 }
 
@@ -83,6 +86,7 @@ export function problems(f: FilmSpec, own = false): string[] {
 // ------------------------------------------------------------------------------------------------------------- where parts stand
 
 const STEP = 0.4, PART = { w: 3.2, d: 2, h: 0.5 }, GAP = { x: 2, y: 1.2 };
+const HIGH: Partial<Record<Shape, number>> = { chip: 0.42, round: 1.15, gear: 0.45, passive: 0.5, diode: 0.5, connector: 0.85, coil: 0.8, battery: 0.8, panel: 0.16, screen: 0.3, module: 0.5 };
 
 /** Column and row of each part: as given, or by the way things flow, sources left. */
 export function cells(f: FilmSpec): Record<string, { c: number; r: number; w: number; h: number }> {
@@ -132,14 +136,14 @@ export function cells(f: FilmSpec): Record<string, { c: number; r: number; w: nu
 const snap = (v: number) => Math.round(v / STEP) * STEP;
 const tidy = (v: number) => Math.round(v * 100) / 100;
 
-function stand(f: FilmSpec, tall = false): FilmPart[] {
+function stand(f: FilmSpec, tall = false, look?: FilmLook): FilmPart[] {
   const at = cells(f), px = PART.w + GAP.x, py = PART.d + GAP.y;
   // A tall picture: columns become rows when that fills it better.
   const all = Object.values(at), wide = Math.max(...all.map((c) => c.c + c.w)) - Math.min(...all.map((c) => c.c)), high = Math.max(...all.map((c) => c.r + c.h)) - Math.min(...all.map((c) => c.r));
   if (tall && wide * px > high * py) for (const id in at) { const { c, r, w, h } = at[id]; at[id] = { c: r, r: c, w: h, h: w }; }
   return f.parts.map((p) => {
-    const c = at[p.id];
-    return { id: p.id, label: p.label.trim(), ...(p.sub?.trim() ? { sub: p.sub.trim() } : {}), kind: p.kind ?? 'plain', x: tidy(snap(c.c * px)), y: tidy(snap(c.r * py)), z: 0, w: tidy(snap(c.w * px - GAP.x)), d: tidy(snap(c.h * py - GAP.y)), h: PART.h };
+    const c = at[p.id], shape = look?.shapes?.[p.id] ?? p.shape ?? (look?.finish === 'real' ? shapeOf(p) : undefined), color = look?.colors?.[p.id] ?? look?.parts;
+    return { id: p.id, label: p.label.trim(), ...(p.sub?.trim() ? { sub: p.sub.trim() } : {}), kind: p.kind ?? 'plain', x: tidy(snap(c.c * px)), y: tidy(snap(c.r * py)), z: 0, w: tidy(snap(c.w * px - GAP.x)), d: tidy(snap(c.h * py - GAP.y)), h: (shape && HIGH[shape]) ?? PART.h, ...(shape && shape !== 'block' ? { shape } : {}), ...(color ? { color } : {}) };
   });
 }
 
@@ -239,16 +243,19 @@ export interface Look { theme?: 'dark' | 'light'; words?: Partial<typeof WORDS>;
 
 /** Lays an explanation out. Call `problems` first: this expects names that exist. */
 export function compile(f: FilmSpec, look: Look = {}): Film {
-  const parts = stand(f, look.tall), paths = parts.length ? route(parts, f.links) : new Map<string, [number, number][]>();
+  // Looks are stored with the film, so they are checked every time.
+  const own = cleanLook(f.look), { theme, paint: colours } = paint(own, look.theme ?? 'dark'), pace = PACE[own?.pace ?? 'normal'];
+  const parts = stand(f, look.tall, own), paths = parts.length ? route(parts, f.links) : new Map<string, [number, number][]>();
   const a = Math.min(...parts.map((p) => p.x)), b = Math.min(...parts.map((p) => p.y)), c = Math.max(...parts.map((p) => p.x + p.w)), d = Math.max(...parts.map((p) => p.y + p.d));
   const bends = [...paths.values()].flat(), pad = 1;
   const x0 = Math.min(a, ...bends.map((p) => p[0])) - pad, y0 = Math.min(b, ...bends.map((p) => p[1])) - pad, x1 = Math.max(c, ...bends.map((p) => p[0])) + pad, y1 = Math.max(d, ...bends.map((p) => p[1])) + pad;
   const plate: FilmPart = { id: '_ground', label: f.ground?.trim() ?? '', kind: 'plain', plate: true, x: tidy(x0), y: tidy(y0), z: -0.16, w: tidy(x1 - x0), d: tidy(y1 - y0 + (f.ground ? 0.4 : 0)), h: 0.16 };
   const seconds = timing(f.scenes);
   return {
-    title: f.title.trim(), floor: 0, theme: look.theme ?? 'dark', words: { ...WORDS, ...look.words }, parts: parts.length ? [plate, ...parts] : [],
+    title: f.title.trim(), floor: 0, theme, ...(colours ? { paint: colours } : {}),
+    ...(own ? { style: { pattern: own.pattern ?? (own.background2 ? 'gradient' : own.background ? 'plain' : 'glow'), finish: own.finish ?? 'blocks', ...(own.text === 'large' ? { big: true } : {}) } } : {}), words: { ...WORDS, ...look.words }, parts: parts.length ? [plate, ...parts] : [],
     links: f.links.filter((l) => paths.has(l.id)).map((l) => ({ id: l.id, from: l.from, to: l.to, kind: l.kind ?? 'data', bits: l.bits ?? 1, ...(l.label ? { label: l.label } : {}), ...(l.both ? { both: true } : {}), path: paths.get(l.id)! })),
-    scenes: f.scenes.map((s, i) => ({ ...s, basis: s.basis ?? look.basis ?? 'concept', seconds: seconds[i] })),
+    scenes: f.scenes.map((s, i) => ({ ...s, ...(own?.view ? { view: own.view === 'flat' ? 'plan' as const : 'depth' as const } : {}), basis: s.basis ?? look.basis ?? 'concept', seconds: Math.round(Math.max(2, seconds[i] * pace) * 10) / 10 })),
   };
 }
 
@@ -259,7 +266,7 @@ const sorted = (_: string, v: unknown) => (v && typeof v === 'object' && !Array.
  * player draws other pictures, so it counts too. */
 export async function sceneMarks(film: Film): Promise<string[]> {
   const of = async (x: unknown) => [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify(x, sorted))))].slice(0, 16).map((b) => b.toString(16).padStart(2, '0')).join('');
-  const all = [await of(PLAYER), film.title, film.floor, film.theme, film.words, film.parts, film.links, film.width, film.height, film.scenes.map((s) => s.seconds)];
+  const all = [await of(PLAYER), film.title, film.floor, film.theme, film.paint ?? null, film.style ?? null, film.words, film.parts, film.links, film.width, film.height, film.scenes.map((s) => s.seconds)];
   const trace = (s: Film['scenes'][number]) => [s.show, s.set, s.focus, s.view, s.zoom, Math.max(0, ...(s.flows ?? []).map((x) => x.step)), !!(s.wave || s.plot || s.result)];
   return await Promise.all(film.scenes.map((s, i) => of([all, film.scenes.slice(0, i).map(trace), film.scenes[i - 1] ?? null, s, i])));
 }

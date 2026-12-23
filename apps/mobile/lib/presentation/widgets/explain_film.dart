@@ -20,6 +20,16 @@ import 'video_widgets.dart' show videoShapes;
 /// website has the same: apps/web/src/components/ExplainFilm.tsx.
 bool hasFilm(AroAsset a) => a.meta['film'] != null || a.meta['has_film'] == true;
 
+/// Ready-made looks: what the button says, and what it asks for (supabase/functions/_shared/explain/look.ts).
+const filmLooks = [
+  ('Real board', 'make it look like a real board'),
+  ('White paper', 'white paper style'),
+  ('Blueprint', 'blueprint style'),
+  ('Neon', 'neon style'),
+  ('Space', 'space background'),
+  ('Original', 'original look'),
+];
+
 /// Plays a film page. The page is closed: it can't load or send anything.
 class FilmPlayer extends StatefulWidget {
   final String html;
@@ -159,6 +169,7 @@ class ExplainFilm extends ConsumerStatefulWidget {
 class _ExplainFilmState extends ConsumerState<ExplainFilm> {
   final _player = GlobalKey<FilmPlayerState>();
   final _change = TextEditingController();
+  final _wish = TextEditingController();
   int _scene = 0;
   int? _editing;
   bool _busy = false;
@@ -178,8 +189,13 @@ class _ExplainFilmState extends ConsumerState<ExplainFilm> {
   @override
   void dispose() {
     _change.dispose();
+    _wish.dispose();
     super.dispose();
   }
+
+  /// The whole film: its look, its words, its parts. A tested design keeps its own film and report: the changed film is a new item.
+  Future<void> _changeAll(String words, {required bool mine}) =>
+      _submit('explain.film', 'Change the film', {if (mine) 'target_asset_id': widget.asset.id else 'from_assets': [widget.asset.id], 'change': words});
 
   Future<void> _submit(String engine, String title, Map<String, dynamic> input) async {
     FocusScope.of(context).unfocus();
@@ -190,9 +206,10 @@ class _ExplainFilmState extends ConsumerState<ExplainFilm> {
       setState(() {
         _planId = plan.id;
         _planEnded = false;
-        _planIsStep = engine == 'explain.film';
+        _planIsStep = engine == 'explain.film' && input['target_asset_id'] != null;
         _editing = null;
         _change.clear();
+        if (engine == 'explain.film') _wish.clear();
       });
     } catch (e) {
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.toString().replaceFirst(RegExp(r'^\w+(Exception|Error): '), ''))));
@@ -218,6 +235,7 @@ class _ExplainFilmState extends ConsumerState<ExplainFilm> {
   Widget _film(FilmPage page) {
     final working = _busy || (_planId != null && !_planEnded);
     final own = page.steps.every((s) => s.basis == 'concept');
+    final mine = own || widget.asset.meta['film_made'] != null;
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       Container(
         clipBehavior: Clip.antiAlias,
@@ -280,6 +298,28 @@ class _ExplainFilmState extends ConsumerState<ExplainFilm> {
             ]),
           ),
       ],
+      Divider(height: 20, color: AppColors.border),
+      Text('Change the film', style: TextStyle(color: AppColors.textPrimary, fontWeight: FontWeight.w600)),
+      const SizedBox(height: 8),
+      Wrap(spacing: 8, runSpacing: 8, children: [
+        for (final (name, words) in filmLooks) ActionChip(label: Text(name), onPressed: working ? null : () => _changeAll(words, mine: mine)),
+      ]),
+      const SizedBox(height: 8),
+      Row(children: [
+        Expanded(
+          child: TextField(
+            key: const ValueKey('change-film'),
+            controller: _wish,
+            maxLength: 1000,
+            minLines: 1,
+            maxLines: 4,
+            onChanged: (_) => setState(() {}),
+            decoration: InputDecoration(hintText: tr(own ? 'Blue board, white background, slower, add a fuse…' : 'Blue board, white background, black chips, slower…'), counterText: '', isDense: true),
+          ),
+        ),
+        const SizedBox(width: 8),
+        FilledButton(onPressed: working || _wish.text.trim().length < 3 ? null : () => _changeAll(_wish.text.trim(), mine: mine), child: const Text('Change')),
+      ]),
       if (_canFilm) ...[
         Divider(height: 20, color: AppColors.border),
         Text('Make a video', style: TextStyle(color: AppColors.textPrimary, fontWeight: FontWeight.w600)),

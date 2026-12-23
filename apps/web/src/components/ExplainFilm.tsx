@@ -1,6 +1,6 @@
 'use client';
 
-import { Clapperboard, Loader2, Pencil } from 'lucide-react';
+import { Clapperboard, Loader2, Palette, Pencil } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { type Asset, callFn, type Plan } from '@/lib/api';
 import { useTermsGate } from './TermsDialog';
@@ -13,6 +13,9 @@ interface Page { html: string; title: string; steps: FilmStep[] }
 export const hasFilm = (a: Pick<Asset, 'meta'>): boolean => !!(a.meta?.film || a.meta?.has_film);
 /** Made in the last two minutes: it starts by itself. Older ones wait, so a long chat stays quiet. */
 const fresh = (a: Pick<Asset, 'updated_at'>) => Date.now() - Date.parse(a.updated_at) < 120_000;
+
+/** Ready-made looks: what the button says, and what it asks for (supabase/functions/_shared/explain/look.ts). */
+const LOOKS: [string, string][] = [['Real board', 'make it look like a real board'], ['White paper', 'white paper style'], ['Blueprint', 'blueprint style'], ['Neon', 'neon style'], ['Space', 'space background'], ['Original', 'original look']];
 
 const SHAPES: [string, string][] = [['16:9', 'Wide'], ['9:16', 'Vertical'], ['1:1', 'Square']];
 
@@ -65,11 +68,12 @@ export function ExplainFilm({ asset, onChanged }: { asset: Asset; onChanged?: ()
   const [change, setChange] = useState('');
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<string | null>(null);
-  const [plan, setPlan] = useState<{ id: string; for: 'step' | 'video'; done?: boolean } | null>(null);
+  const [wish, setWish] = useState('');
+  const [plan, setPlan] = useState<{ id: string; for: 'step' | 'copy' | 'video'; done?: boolean } | null>(null);
   const [canFilm, setCanFilm] = useState(false);
   useEffect(() => { callFn<{ engines: { id: string }[] }>('aro-jobs', 'engines').then((r) => setCanFilm(r.engines.some((e) => e.id === 'explain.video'))).catch(() => {}); }, []);
 
-  const submit = async (what: 'step' | 'video', engine: string, title: string, input: Record<string, unknown>) => {
+  const submit = async (what: 'step' | 'copy' | 'video', engine: string, title: string, input: Record<string, unknown>) => {
     setBusy(true);
     setNote(null);
     try {
@@ -77,6 +81,7 @@ export function ExplainFilm({ asset, onChanged }: { asset: Asset; onChanged?: ()
       setPlan({ id: r.plan.id, for: what });
       setEditing(null);
       setChange('');
+      if (what !== 'video') setWish('');
     } catch (e) {
       setNote(e instanceof Error ? e.message : String(e));
     } finally {
@@ -94,6 +99,9 @@ export function ExplainFilm({ asset, onChanged }: { asset: Asset; onChanged?: ()
   if (error) return <p className="mt-4 text-sm text-text-muted">Couldn&apos;t play it: {error}</p>;
   if (!page) return <div className="mt-4 h-[28rem] animate-pulse rounded-xl bg-raised sm:h-[34rem]" />;
   const own = page.steps.every((s) => s.basis === 'concept');
+  // A tested design keeps its own film and report: the changed film is a new item.
+  const mine = own || !!asset.meta?.film_made;
+  const changeAll = (words: string) => submit(mine ? 'step' : 'copy', 'explain.film', 'Change the film', { ...(mine ? { target_asset_id: asset.id } : { from_assets: [asset.id] }), change: words });
   return (
     <section className="mt-4" aria-label="Step by step">
       {dialog}
@@ -122,6 +130,16 @@ export function ExplainFilm({ asset, onChanged }: { asset: Asset; onChanged?: ()
           </li>
         ))}
       </ol>
+      <form className="mt-3 border-t border-border pt-3" onSubmit={(e) => { e.preventDefault(); if (wish.trim().length >= 3) void changeAll(wish.trim()); }}>
+        <span className="flex items-center gap-2 text-sm font-medium"><Palette size={16} aria-hidden />Change the film</span>
+        <div className="mt-2 flex flex-wrap gap-2">
+          {LOOKS.map(([name, words]) => <button key={name} type="button" className="chip min-h-[36px]" disabled={working} onClick={() => changeAll(words)}>{name}</button>)}
+        </div>
+        <div className="mt-2 flex flex-wrap items-center gap-2">
+          <input className="input min-w-0 flex-1 basis-56 rounded-xl py-2 text-sm" maxLength={1000} aria-label="Say what you want" placeholder={own ? 'Blue board, white background, slower, add a fuse…' : 'Blue board, white background, black chips, slower…'} value={wish} onChange={(e) => setWish(e.target.value)} />
+          <button className="btn-primary" disabled={working || wish.trim().length < 3}>{busy && <Loader2 size={16} aria-hidden className="motion-safe:animate-spin" />}Change</button>
+        </div>
+      </form>
       {canFilm && (
         <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-border pt-3">
           <span className="flex w-full items-center gap-2 text-sm font-medium sm:w-auto"><Clapperboard size={16} aria-hidden />Make a video</span>

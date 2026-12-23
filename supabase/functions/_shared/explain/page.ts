@@ -25,10 +25,14 @@ body.light{--bg:#F5F8F5;--ink:#0F1F14;--soft:#4B5F50;--edge:#CBD8CD;--on:#15803D
 button:focus-visible{outline:2px solid var(--on);outline-offset:2px}
 @media (max-height:420px){#say{min-height:0;font-size:14px}#basis{margin-top:4px}}`;
 
+/** The colours of a film with a look of its own, for the words around the drawing. */
+const own = (f: Film) => (f.paint ? `body.${f.theme}{--bg:${f.paint.bg};--ink:${f.paint.ink};--soft:${f.paint.soft};--edge:${f.paint.edge};--on:${f.paint.on};--ok:${f.paint.good};--design:${f.paint.ink}}` : '') +
+  (f.style?.big ? '#title{font-size:21px}#say{font-size:19px}' : '');
+
 /** A page of its own, without any request to the network. */
 export function filmPage(film: Film, autoplay = true): string {
   const { mode: _m, ...rest } = film, screen = { ...rest, autoplay };
-  return `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="${RULES}"><title>${text(film.title)}</title><style>${STYLE}</style></head>` +
+  return `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="${RULES}"><title>${text(film.title)}</title><style>${STYLE}${own(film)}</style></head>` +
     `<body class="${film.theme}"><canvas id="stage" role="img" aria-label="${text(film.title).replace(/"/g, '&quot;')}"></canvas><div id="words"><div id="bar"></div><div id="row"><button id="play" type="button"></button><h1 id="title"></h1><span id="step"></span></div><p id="say" aria-live="polite"></p><span id="basis"></span></div>` +
     `<script type="application/json" id="aro-film">${safe(screen)}</script><script>${PLAYER}</script></body></html>`;
 }
@@ -37,7 +41,7 @@ export function filmPage(film: Film, autoplay = true): string {
 export function filmVideo(film: Film, size: { width: number; height: number }, scene?: number): string {
   const total = film.scenes.reduce((n, s) => n + s.seconds, 0), from = scene === undefined ? 0 : film.scenes.slice(0, scene).reduce((n, s) => n + s.seconds, 0), length = scene === undefined ? total : film.scenes[scene].seconds;
   const all = { ...film, ...size, mode: 'video', from, length };
-  return `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>${text(film.title)}</title><style>html,body{margin:0;background:${film.theme === 'light' ? '#F5F8F5' : '#0B110D'}}#root{position:relative;width:${size.width}px;height:${size.height}px;overflow:hidden}canvas{display:block;width:${size.width}px;height:${size.height}px}</style></head>` +
+  return `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>${text(film.title)}</title><style>html,body{margin:0;background:${film.paint?.bg ?? (film.theme === 'light' ? '#F5F8F5' : '#0B110D')}}#root{position:relative;width:${size.width}px;height:${size.height}px;overflow:hidden}canvas{display:block;width:${size.width}px;height:${size.height}px}</style></head>` +
     `<body><div id="root" data-composition-id="root" data-start="0" data-duration="${length.toFixed(3)}" data-width="${size.width}" data-height="${size.height}"><canvas id="stage"></canvas></div>` +
     `<script type="application/json" id="aro-film">${safe(all)}</script><script>${PLAYER}</script></body></html>`;
 }

@@ -37,17 +37,19 @@ enum DesignKind {
   /// An explanation that moves (docs/DESIGN_VISUALIZATION.md).
   explain(
     'How it works',
-    'What do you want to see working? A processor, a power supply, a sensor…',
+    'What do you want to see working? A processor, a gearbox, a solar system…',
     'Draw it step by step',
     [
       ('8-bit processor', 'Show me how an 8-bit processor works.'),
       ('Step-down converter', 'Show me how a buck converter works.'),
       ('Computer memory', 'Show me how RAM works.'),
+      ('Gearbox', 'Show me how a gearbox works.'),
     ],
     [
       ('About 15 seconds', 'in a few steps, one idea in each'),
       ('Yours to turn', 'drag the drawing, or tap a step to jump to it'),
       ('One step changed', 'say what should be different, and the others stay'),
+      ('Any colours you like', 'say what you want: a blue board, real chips, another speed'),
       ('A video', 'wide, vertical or square, when you ask for one'),
     ],
     engine: 'explain.film',

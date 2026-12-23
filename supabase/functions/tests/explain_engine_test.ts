@@ -52,7 +52,8 @@ const noTools = () => { throw new Error('no tool runs here'); };
 Deno.test('a checked lesson costs nothing; anything else is written, checked and corrected', async () => {
   const none = world([], noTools), lesson = await runEngine(explainFilm, none.ctx, { brief: 'Show me how an 8-bit processor works.' });
   assertEquals([lesson.end.kind, none.asked.length, lesson.end.output.film.made], ['done', 0, 'lesson']);
-  assertEquals(storedFilm(lesson.end.asset.version.meta), cpu);
+  const { look: _look, ...shown } = storedFilm(lesson.end.asset.version.meta)!;
+  assertEquals(shown, cpu);
   assertStringIncludes(lesson.end.asset.version.text, '1. **');
   assertStringIncludes(lesson.end.output.summary, 'Nothing in it was measured.');
 
@@ -71,7 +72,7 @@ Deno.test('a checked lesson costs nothing; anything else is written, checked and
 /** A Library of one asset, and a storage that remembers which files exist. */
 function shelf(ctx: any, film: FilmSpec, files = new Set<string>()) {
   const signed: string[] = [];
-  ctx.db = { rpc: (fn: string, a: any) => Promise.resolve(fn === 'aro_asset_get' && a.p_user === 'u1' && a.p_id === ID ? { title: film.title, text: 'x', meta: { film } } : null) };
+  ctx.db = { rpc: (fn: string, a: any) => Promise.resolve(fn === 'aro_asset_get' && a.p_user === 'u1' && a.p_id === ID ? { title: film.title, text: 'x', source: 'job', meta: { film, film_made: 'written' } } : null) };
   ctx.storage = {
     signedUploadUrl: (_b: string, path: string) => (signed.push(path), Promise.resolve(`https://store.example/${path}`)),
     signedDownloadUrl: (_b: string, path: string) => (files.has(path) ? Promise.resolve(`https://store.example/get/${path}`) : Promise.reject(new Error('not found'))),

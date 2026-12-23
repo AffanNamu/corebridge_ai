@@ -78,16 +78,18 @@ export const DESIGN_KINDS: Record<StudioKind, { label: string; engine: string; t
   explain: {
     label: 'How it works', engine: 'explain.film', title: 'Draw it step by step', action: 'Show me', list: 'What you get',
     note: 'A concept drawing shows the idea, not a real product, and nothing in it was measured.',
-    hint: 'What do you want to see working? A processor, a power supply, a sensor…',
+    hint: 'What do you want to see working? A processor, a gearbox, a solar system…',
     examples: [
       ['8-bit processor', 'Show me how an 8-bit processor works.'],
       ['Step-down converter', 'Show me how a buck converter works.'],
       ['Computer memory', 'Show me how RAM works.'],
+      ['Gearbox', 'Show me how a gearbox works.'],
     ],
     checks: [
       ['About 15 seconds', 'in a few steps, one idea in each'],
       ['Yours to turn', 'drag the drawing, or tap a step to jump to it'],
       ['One step changed', 'say what should be different, and the others stay'],
+      ['Any colours you like', 'say what you want: a blue board, real chips, another speed'],
       ['A video', 'wide, vertical or square, when you ask for one'],
     ],
   },

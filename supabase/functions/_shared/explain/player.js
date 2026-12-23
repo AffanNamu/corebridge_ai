@@ -15,6 +15,10 @@
         compute: '#15803D', memory: '#1F6FB5', control: '#A86400', io: '#0F7C74', power: '#C2410C', analog: '#8A3FA0', plain: '#5F7365' }
     : { bg: '#0B110D', bg2: '#131D16', plate: '#18241B', plate2: '#0E1711', dot: '#2B3C30', ink: '#F0F6F1', soft: '#A9BBAD', faint: '#6C8072', line: '#6E8776', body: '#202E24', side: '#0F1812', card: '#17221A', edge: '#2E4034', good: '#5ED584', bad: '#FF8A80',
         compute: '#4FCB79', memory: '#5AA9EE', control: '#E8B04A', io: '#45C6B8', power: '#F08457', analog: '#C98BDD', plain: '#93A89A' };
+  // A look of the user's own (look.ts): the colours are worked out there, so that words stay readable.
+  C.rim = C.edge; C.on = C.compute;
+  Object.assign(C, film.paint || {});
+  const look = Object.assign({ pattern: 'glow', finish: 'blocks' }, film.style), real = look.finish === 'real', BIG = look.big ? 1.2 : 1;
   const parts = film.parts, links = film.links, scenes = film.scenes;
   const byId = {}, linkById = {};
   parts.forEach((p) => { byId[p.id] = p; });
@@ -28,7 +32,10 @@
   const out = (x) => 1 - Math.pow(1 - clamp(x, 0, 1), 3);
   const mix = (a, b, k) => a + (b - a) * k;
   const rgb = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
-  const blend = (a, b, k) => { const x = rgb(a), y = rgb(b); return 'rgb(' + x.map((v, i) => Math.round(mix(v, y[i], k))).join(',') + ')'; };
+  const blend = (a, b, k) => { const x = rgb(a), y = rgb(b); return '#' + x.map((v, i) => Math.round(mix(v, y[i], k)).toString(16).padStart(2, '0')).join(''); };
+  const lum = (h) => { const c = rgb(h).map((v) => { v /= 255; return v <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); }); return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]; };
+  /** Words on a colour: dark or light, whichever reads better. */
+  const inkOn = (h) => (lum(h) > 0.18 ? '#0B0F0C' : '#FFFFFF');
   const alpha = (h, a) => { const c = rgb(h); return 'rgba(' + c.join(',') + ',' + a + ')'; };
   const round = (c, x, y, w, h, r) => { c.beginPath(); c.roundRect(x, y, w, h, Math.min(r, w / 2, h / 2)); };
 
@@ -144,17 +151,25 @@
     return best.size > one * 1.15 ? best : { rows: [text], size: one };
   }
 
-  function drawPlate(cam, p, a) {
+  function drawPlate(cam, p, a, t) {
     const r = 0.35;
-    box(cam, Object.assign({}, p, { r }), a, C.plate, C.plate2, 1, C.edge);
+    box(cam, Object.assign({}, p, { r }), a, C.plate, C.plate2, 1, C.rim);
     ctx.save();
     flat(cam, p.x, p.y, p.z + p.h);
     ctx.globalAlpha = a * 0.8;
     ctx.fillStyle = C.dot;
     const n = 1;
-    for (let x = n / 2; x < p.w; x += n) for (let y = n / 2; y < p.d; y += n) { ctx.beginPath(); ctx.arc(x, y, 0.028, 0, 7); ctx.fill(); }
+    if (real) {
+      // A circuit board: a hole with a gold ring in each corner.
+      for (const [x, y] of [[0.5, 0.5], [p.w - 0.5, 0.5], [0.5, p.d - 0.5], [p.w - 0.5, p.d - 0.5]]) {
+        ctx.globalAlpha = a; ctx.fillStyle = '#C99A3C'; ctx.beginPath(); ctx.arc(x, y, 0.27, 0, 7); ctx.fill();
+        ctx.fillStyle = C.bg; ctx.beginPath(); ctx.arc(x, y, 0.16, 0, 7); ctx.fill();
+      }
+      ctx.globalAlpha = a * 0.55; ctx.strokeStyle = '#FFFFFF'; ctx.lineWidth = 0.025;
+      parts.forEach((q) => { const k = q.plate ? 0 : ease((t - appear[q.id]) / 0.5); if (k > 0) { ctx.globalAlpha = a * 0.55 * k; ctx.strokeRect(q.x - p.x - 0.13, q.y - p.y - 0.13, q.w + 0.26, q.d + 0.26); } });
+    } else for (let x = n / 2; x < p.w; x += n) for (let y = n / 2; y < p.d; y += n) { ctx.beginPath(); ctx.arc(x, y, 0.028, 0, 7); ctx.fill(); }
     if (p.label) {
-      ctx.fillStyle = C.faint; ctx.textBaseline = 'alphabetic'; ctx.textAlign = 'left';
+      ctx.globalAlpha = a * 0.9; ctx.fillStyle = C.faint; ctx.textBaseline = 'alphabetic'; ctx.textAlign = 'left';
       ctx.scale(0.01, 0.01);
       ctx.font = '600 26px ' + FONT;
       ctx.fillText(p.label, 34, p.d * 100 - 20);
@@ -163,11 +178,16 @@
   }
 
   function box(cam, p, a, top, side, bright, edge, lift) {
-    const z = p.z + (lift || 0), pts = outline(p.w, p.d, Math.min(p.r || 0.16, p.w / 2, p.d / 2));
+    prism(cam, outline(p.w, p.d, Math.min(p.r || 0.16, p.w / 2, p.d / 2)).map((q) => [q[0] + p.x, q[1] + p.y]), p.z + (lift || 0), p.h, a, top, side, bright, edge);
+  }
+
+  /** A solid body: an outline on the ground (clockwise), drawn up to a height. */
+  function prism(cam, pts, z, high, a, top, side, bright, edge) {
+    const thin = !edge ? 0 : Math.max(1, 0.03 * cam.k * bright), see = look.finish === 'glass' ? 0.3 : look.finish === 'lines' ? 0.12 : 1;
     ctx.save();
-    ctx.globalAlpha = a;
+    ctx.globalAlpha = a * see;
     if (cam.lean > 0.04) {
-      const up = pts.map((q) => project(cam, p.x + q[0], p.y + q[1], z + p.h)), low = pts.map((q) => project(cam, p.x + q[0], p.y + q[1], z));
+      const up = pts.map((q) => project(cam, q[0], q[1], z + high)), low = pts.map((q) => project(cam, q[0], q[1], z));
       for (let i = 0; i < pts.length; i++) {
         const j = (i + 1) % pts.length;
         const nx = pts[j][1] - pts[i][1], ny = pts[i][0] - pts[j][0], l = Math.hypot(nx, ny) || 1;
@@ -177,14 +197,130 @@
         poly(q);
         ctx.fillStyle = blend(side, top, 0.08 + shade * 0.42);
         ctx.strokeStyle = ctx.fillStyle; ctx.lineWidth = 0.8;
-        ctx.fill(); ctx.stroke();
+        ctx.fill(); if (see === 1) ctx.stroke();
+      }
+      if (see < 1 && thin) {
+        // Seen through, or only drawn: the lower edge and the corners are there as well.
+        ctx.globalAlpha = a * 0.55; ctx.strokeStyle = edge; ctx.lineWidth = thin * 0.7; ctx.lineJoin = 'round';
+        poly(low); ctx.stroke();
+        for (let i = 2; i < pts.length; i += Math.max(1, Math.round(pts.length / 4))) { ctx.beginPath(); ctx.moveTo(up[i][0], up[i][1]); ctx.lineTo(low[i][0], low[i][1]); ctx.stroke(); }
+        ctx.globalAlpha = a * see;
       }
     }
-    const face = pts.map((q) => project(cam, p.x + q[0], p.y + q[1], z + p.h));
-    poly(face);
+    poly(pts.map((q) => project(cam, q[0], q[1], z + high)));
     ctx.fillStyle = top; ctx.fill();
-    ctx.strokeStyle = edge; ctx.lineWidth = Math.max(1, 0.03 * cam.k * bright); ctx.lineJoin = 'round'; ctx.stroke();
+    ctx.globalAlpha = a;
+    if (thin) {
+      ctx.strokeStyle = edge; ctx.lineWidth = thin; ctx.lineJoin = 'round';
+      if (look.finish === 'neon') { ctx.shadowColor = edge; ctx.shadowBlur = 0.22 * cam.k * bright * (canvas.width / W); }
+      ctx.stroke();
+    }
     ctx.restore();
+  }
+  const circle = (x, y, r, n) => Array.from({ length: n || 28 }, (_, i) => { const q = (i / (n || 28)) * Math.PI * 2; return [x + r * Math.cos(q), y + r * Math.sin(q)]; });
+
+  // What the bodies are made of, when nobody asked for another colour.
+  const MADE = { chip: '#1C1F23', round: '#AEB6BD', gear: '#A7AFB6', passive: '#2C2F33', diode: '#222529', connector: '#2A62A8', coil: '#2B2E32', battery: '#2F3A46', panel: '#12305E', screen: '#1D2A33', module: '#B4BABF' };
+  const METAL = '#C9CFD4';
+
+  /**
+   * A part drawn as the thing it is. `draw(z)` puts it on the board; `face` is where its words go: x, y, width and depth from its
+   * corner, and the height they lie at.
+   */
+  function shaped(cam, p, a, t, top, side, bright, edge, lift, tone) {
+    const z = p.z + lift, x = p.x, y = p.y, w = p.w, d = p.d, h = p.h, b = Math.min(1.4, bright);
+    const body = (X, Y, W1, D1, Z, H1, r, c, s, e) => box(cam, { x: X, y: Y, z: Z, w: W1, d: D1, h: H1, r }, a, c, s, b, e === undefined ? edge : e, 0);
+    const quad = (pts, c) => { ctx.save(); ctx.globalAlpha = a; poly(pts.map((q) => project(cam, q[0], q[1], q[2]))); ctx.fillStyle = c; ctx.fill(); ctx.restore(); };
+    const metal = look.finish === 'lines' ? edge : METAL;
+    const leads = (deep) => body(x, y + d / 2 - deep / 2, w, deep, z, 0.07, 0.04, metal, blend(metal, '#000000', 0.4), null);
+    if (p.shape === 'chip') {
+      const n = Math.max(3, Math.round(w / 0.36)), m = Math.max(2, Math.round(d / 0.36)), dark = blend(metal, '#000000', 0.35), i = 0.24, thick = 0.08;
+      for (let k = 0; k < n; k++) for (const s of [0, 1]) {
+        const cx = x + ((k + 0.5) / n) * (w - 0.5) + 0.25, y0 = s ? y + d - i : y, y1 = s ? y + d : y + i;
+        quad([[cx - thick, y0, z + 0.12], [cx + thick, y0, z + 0.12], [cx + thick, y1, z + (s ? 0.02 : 0.12)], [cx - thick, y1, z + (s ? 0.02 : 0.12)]], s ? metal : dark);
+      }
+      for (let k = 0; k < m; k++) for (const s of [0, 1]) {
+        const cy = y + ((k + 0.5) / m) * (d - 0.5) + 0.25, x0 = s ? x + w - i : x, x1 = s ? x + w : x + i;
+        quad([[x0, cy - thick, z + 0.08], [x1, cy - thick, z + 0.08], [x1, cy + thick, z + 0.08], [x0, cy + thick, z + 0.08]], blend(metal, '#000000', 0.12));
+      }
+      body(x + i, y + i, w - 2 * i, d - 2 * i, z + 0.05, h - 0.05, 0.07, top, side);
+      // The dot beside pin 1.
+      ctx.save(); flat(cam, x + i + 0.17, y + d - i - 0.17, z + h); ctx.globalAlpha = a * 0.9; ctx.fillStyle = tone; ctx.beginPath(); ctx.arc(0, 0, 0.065, 0, 7); ctx.fill(); ctx.restore();
+      return [i + 0.04, i, w - 2 * i - 0.08, d - 2 * i, h];
+    }
+    if (p.shape === 'round' || p.shape === 'gear') {
+      const r = Math.min(w, d) / 2, cx = x + w / 2, cy = y + d / 2;
+      leads(0.3);
+      if (p.shape === 'round') {
+        prism(cam, circle(cx, cy, r), z + 0.04, h - 0.04, a, top, side, b, edge);
+        ctx.save(); flat(cam, cx, cy, z + h); ctx.globalAlpha = a * 0.5; ctx.strokeStyle = blend(top, '#000000', 0.35); ctx.lineWidth = 0.04; ctx.beginPath(); ctx.arc(0, 0, r * 0.9, 0, 7); ctx.stroke(); ctx.restore();
+        return [w / 2 - r * 0.84, d / 2 - r * 0.6, r * 1.68, r * 1.2, h];
+      }
+      // Its teeth turn; every second one the other way round.
+      const n = 14, spin = t * 0.7 * (parts.indexOf(p) % 2 ? 1 : -1) + (parts.indexOf(p) % 2 ? Math.PI / n : 0), pts = [];
+      for (let k = 0; k < n; k++) for (const [q, s] of [[-0.3, 0.84], [-0.17, 1], [0.17, 1], [0.3, 0.84]]) { const g = spin + ((k + q) / n) * Math.PI * 2; pts.push([cx + r * s * Math.cos(g), cy + r * s * Math.sin(g)]); }
+      prism(cam, pts, z + 0.04, h - 0.04, a, top, side, b, edge);
+      ctx.save(); flat(cam, cx, cy, z + h); ctx.globalAlpha = a; ctx.fillStyle = blend(top, '#FFFFFF', lum(top) > 0.18 ? 0.25 : 0.06); ctx.beginPath(); ctx.arc(0, 0, r * 0.76, 0, 7); ctx.fill(); ctx.restore();
+      return [w / 2 - r * 0.72, d / 2 - r * 0.52, r * 1.44, r * 1.04, h];
+    }
+    if (p.shape === 'passive' || p.shape === 'diode') {
+      const c = 0.42, dark = blend(metal, '#000000', 0.4), D = d * 0.8, Y = y + d * 0.1;
+      if (p.shape === 'passive') { body(x, Y, c + 0.1, D, z, h, 0.06, metal, dark); body(x + w - c - 0.1, Y, c + 0.1, D, z, h, 0.06, metal, dark); body(x + c, Y + 0.02, w - 2 * c, D - 0.04, z, h + 0.01, 0.03, top, side); return [c + 0.05, d * 0.1, w - 2 * c - 0.1, D, h + 0.01]; }
+      leads(0.7);
+      body(x + 0.3, Y, w - 0.6, D, z + 0.03, h, 0.08, top, side);
+      quad([[x + w - 0.72, Y + 0.02, z + h + 0.035], [x + w - 0.5, Y + 0.02, z + h + 0.035], [x + w - 0.5, Y + D - 0.02, z + h + 0.035], [x + w - 0.72, Y + D - 0.02, z + h + 0.035]], '#E8ECEF');
+      return [0.36, d * 0.1, w - 1.12, D, h + 0.03];
+    }
+    if (p.shape === 'connector') {
+      body(x, y, w, d, z, h, 0.06, top, side);
+      const n = Math.max(2, Math.round(w / 0.8));
+      ctx.save(); flat(cam, x, y, z + h); ctx.globalAlpha = a;
+      for (let k = 0; k < n; k++) { const cx = ((k + 0.5) / n) * w; ctx.fillStyle = '#101418'; ctx.beginPath(); ctx.arc(cx, 0.42, 0.26, 0, 7); ctx.fill(); ctx.fillStyle = METAL; ctx.beginPath(); ctx.arc(cx, 0.42, 0.2, 0, 7); ctx.fill(); ctx.strokeStyle = '#5A6268'; ctx.lineWidth = 0.06; ctx.beginPath(); ctx.moveTo(cx - 0.13, 0.33); ctx.lineTo(cx + 0.13, 0.51); ctx.stroke(); }
+      ctx.restore();
+      return [0.12, 0.74, w - 0.24, d - 0.8, h];
+    }
+    if (p.shape === 'coil') {
+      const wire = '#C67B3E', n = Math.round((w - 0.3) / 0.16);
+      leads(0.5);
+      body(x + 0.12, y + 0.05, w - 0.24, d - 0.1, z + 0.03, h, 0.3, wire, '#6E3E1B');
+      ctx.save(); flat(cam, x, y, z + h + 0.03); ctx.globalAlpha = a * 0.7; ctx.strokeStyle = '#7A4520'; ctx.lineWidth = 0.035; ctx.beginPath();
+      for (let k = 1; k < n; k++) { const X = 0.15 + ((w - 0.3) * k) / n, in1 = X < 0.42 || X > w - 0.42 ? 0.2 : 0.08; ctx.moveTo(X, in1); ctx.lineTo(X, d - in1); }
+      ctx.stroke(); ctx.restore();
+      const I = 0.36, J = 0.26;
+      body(x + I, y + J, w - 2 * I, d - 2 * J, z + h + 0.03, 0.04, 0.12, top, side);
+      return [I + 0.04, J, w - 2 * I - 0.08, d - 2 * J, h + 0.07];
+    }
+    if (p.shape === 'battery') {
+      const end = 0.62;
+      body(x + w - 0.1, y + d / 2 - 0.3, 0.1, 0.6, z + 0.1, h * 0.6, 0.03, METAL, '#7C858C');
+      body(x, y, w - 0.08, d, z, h, 0.26, top, side);
+      ctx.save(); flat(cam, x, y, z + h); ctx.globalAlpha = a;
+      ctx.fillStyle = tone; ctx.beginPath(); ctx.roundRect(w - 0.08 - end, 0.03, end - 0.03, d - 0.06, [0, 0.24, 0.24, 0]); ctx.fill();
+      ctx.fillStyle = inkOn(tone); ctx.fillRect(w - 0.08 - end / 2 - 0.18, d / 2 - 0.045, 0.36, 0.09); ctx.fillRect(w - 0.08 - end / 2 - 0.045, d / 2 - 0.18, 0.09, 0.36);
+      ctx.restore();
+      return [0.12, 0, w - end - 0.28, d, h];
+    }
+    if (p.shape === 'panel') {
+      body(x, y, w, d, z, h, 0.05, METAL, '#6B747B');
+      ctx.save(); flat(cam, x, y, z + h); ctx.globalAlpha = a; ctx.fillStyle = top; ctx.fillRect(0.08, 0.08, w - 0.16, d - 0.16);
+      ctx.strokeStyle = blend(top, '#FFFFFF', 0.45); ctx.lineWidth = 0.02; ctx.beginPath();
+      for (let k = 1; k < 8; k++) { const X = 0.08 + ((w - 0.16) * k) / 8; ctx.moveTo(X, 0.08); ctx.lineTo(X, d - 0.08); }
+      for (let k = 1; k < 5; k++) { const Y = 0.08 + ((d - 0.16) * k) / 5; ctx.moveTo(0.08, Y); ctx.lineTo(w - 0.08, Y); }
+      ctx.stroke(); ctx.globalAlpha = a * 0.86; ctx.fillStyle = top; ctx.fillRect(0.3, 0.32, w - 0.6, d - 0.64); ctx.restore();
+      return [0.32, 0.32, w - 0.64, d - 0.64, h];
+    }
+    if (p.shape === 'screen') {
+      body(x, y, w, d, z, h, 0.1, '#0C0F12', '#050607');
+      ctx.save(); flat(cam, x, y, z + h); ctx.globalAlpha = a; const g = ctx.createLinearGradient(0, 0, w, d); g.addColorStop(0, blend(top, tone, 0.35)); g.addColorStop(1, top); ctx.fillStyle = g; ctx.beginPath(); ctx.roundRect(0.14, 0.14, w - 0.28, d - 0.28, 0.06); ctx.fill(); ctx.restore();
+      return [0.18, 0.14, w - 0.36, d - 0.28, h];
+    }
+    // A module: a small board of its own, an aerial, and a metal lid.
+    body(x, y, w, d, z, 0.12, 0.04, '#15181C', '#08090A', null);
+    ctx.save(); flat(cam, x, y, z + 0.12); ctx.globalAlpha = a; ctx.strokeStyle = '#D0A247'; ctx.lineWidth = 0.06; ctx.beginPath(); ctx.moveTo(0.12, d - 0.2);
+    for (let k = 0; k < 5; k++) { const Y = d - 0.2 - (k * (d - 0.4)) / 5, X = k % 2 ? 0.12 : 0.42; ctx.lineTo(X, Y); ctx.lineTo(X, Y - (d - 0.4) / 5); }
+    ctx.stroke(); ctx.restore();
+    body(x + 0.55, y + 0.12, w - 0.68, d - 0.24, z + 0.12, h - 0.12, 0.06, top, side);
+    return [0.6, 0.14, w - 0.78, d - 0.28, h];
   }
 
   function shadow(cam, p, a, lift) {
@@ -206,39 +342,52 @@
     const lift = (1 - k) * 0.9, tone = C[p.kind] || C.plain;
     const v = valueAt(p.id, t);
     const hot = v ? Math.max(0, 1 - (t - v.at) / 0.9) : 0;
-    const a = k * mix(0.42, 1, on);
+    const a = k * mix(real ? 0.62 : 0.42, 1, on);
     shadow(cam, p, a, lift);
-    box(cam, p, a, blend(C.body, tone, (film.theme === 'light' ? 0.1 : 0.16) + 0.1 * on + 0.22 * hot), blend(C.side, tone, 0.3), 1 + on * 0.5 + hot, blend(C.edge, tone, 0.35 + 0.65 * on), lift);
+    // A colour that was asked for is that colour; otherwise what the thing is made of, or a tint of its kind.
+    const own = p.color || (p.shape && look.finish !== 'neon' && look.finish !== 'lines' ? MADE[p.shape] : null), open = look.finish === 'lines' || look.finish === 'glass';
+    const top = own ? blend(own, lum(own) > 0.5 ? tone : '#FFFFFF', 0.05 * on + 0.2 * hot) : look.finish === 'neon' ? blend('#0A0912', tone, 0.1 + 0.08 * on + 0.2 * hot) : blend(C.body, tone, (film.theme === 'light' ? 0.1 : 0.16) + 0.1 * on + 0.22 * hot);
+    const side = own ? blend(own, '#000000', 0.45) : blend(C.side, tone, 0.3);
+    const edge = own ? blend(blend(own, lum(own) > 0.18 ? '#000000' : '#FFFFFF', 0.35), tone, p.color ? hot : 0.25 * on + 0.75 * hot) : look.finish === 'neon' ? tone : blend(C.edge, tone, 0.35 + 0.65 * on);
+    // Words lie on what is behind a part that can be seen through.
+    const behind = look.finish === 'lines' ? blend(C.plate, top, 0.12) : look.finish === 'glass' ? blend(C.plate, top, 0.3) : top;
+    const ink = film.paint || own ? inkOn(behind) : C.ink, soft = film.paint || own ? blend(ink, behind, 0.2) : C.soft;
+    const bright = 1 + on * 0.5 + hot;
+    let area1 = [0, 0, p.w, p.d, p.h];
+    if (p.shape) area1 = shaped(cam, p, a, t, top, side, bright, edge, lift, tone); else box(cam, p, a, top, side, bright, edge, lift);
     // Words lie on the top face, so they turn with the part.
     ctx.save();
-    flat(cam, p.x, p.y, p.z + p.h + lift);
+    flat(cam, p.x + area1[0], p.y + area1[1], p.z + area1[4] + lift);
     ctx.scale(0.01, 0.01);
     ctx.globalAlpha = a;
-    const w = p.w * 100, h = p.d * 100, inner = w - 28;
+    const w = area1[2] * 100, h = area1[3] * 100, inner = w - (p.shape ? 10 : 28);
     const has = (values[p.id] || []).length > 0;
-    const tall = h >= 150;
-    const name = lines(p.label, Math.min(46, h * 0.3), 650, FONT, inner);
-    const sub = p.sub && tall ? { size: fitted(p.sub, Math.min(24, name.size * 0.6), 500, FONT, inner), text: p.sub } : null;
-    const vs = has ? Math.min(42, h * 0.27) : 0;
+    const tall = p.d >= 1.5;
+    const name = lines(p.label, Math.min(46, p.d * 30), 650, FONT, inner);
+    const room = p.sub && tall ? fitted(p.sub, Math.min(24, name.size * 0.6), 500, FONT, inner) : 0;
+    // Letters nobody could read are left out: a round part has little room.
+    const sub = room >= (p.shape ? 13 : 0) && room ? { size: room, text: p.sub } : null;
+    const vs = has ? Math.min(42, p.d * 27) : 0;
     const height = name.rows.length * name.size * 1.08 + (sub ? sub.size * 1.5 : 0) + (has ? vs * 1.55 : 0);
     // All of it stays on the part, whatever has to be said.
     const fit = Math.min(1, (h - 16) / height);
     ctx.translate(w / 2, h / 2); ctx.scale(fit, fit); ctx.translate(-w / 2, -h / 2);
     let y = (h - height) / 2;
     ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-    ctx.fillStyle = C.ink;
+    ctx.fillStyle = ink;
     ctx.font = '650 ' + name.size + 'px ' + FONT;
     name.rows.forEach((r) => { ctx.fillText(r, w / 2, y + name.size * 0.56); y += name.size * 1.08; });
-    if (sub) { ctx.fillStyle = C.soft; ctx.font = '500 ' + sub.size + 'px ' + FONT; ctx.fillText(sub.text, w / 2, y + sub.size * 0.75); y += sub.size * 1.5; }
+    if (sub) { ctx.fillStyle = soft; ctx.font = '500 ' + sub.size + 'px ' + FONT; ctx.fillText(sub.text, w / 2, y + sub.size * 0.75); y += sub.size * 1.5; }
     if (has && v) {
       const text = v.text;
       const size = fitted(text, vs, 600, MONO, inner - 24);
       ctx.font = '600 ' + size + 'px ' + MONO;
       const bw = Math.min(inner, Math.max(ctx.measureText(text).width + 30, 70));
       round(ctx, (w - bw) / 2, y + vs * 0.22, bw, vs * 1.3, 8);
-      ctx.fillStyle = film.theme === 'light' ? blend('#FFFFFF', tone, 0.05 + 0.2 * hot) : blend('#060A07', tone, 0.05 + 0.3 * hot); ctx.fill();
+      const plain = film.theme === 'light' ? blend('#FFFFFF', tone, 0.05 + 0.2 * hot) : blend('#060A07', tone, 0.05 + 0.3 * hot);
+      ctx.fillStyle = plain; ctx.fill();
       ctx.strokeStyle = alpha(tone, 0.35 + 0.6 * hot); ctx.lineWidth = 1.6; ctx.stroke();
-      ctx.fillStyle = C.ink;
+      ctx.fillStyle = film.paint || own ? inkOn(plain) : C.ink;
       ctx.fillText(text, w / 2, y + vs * 0.9);
     }
     ctx.restore();
@@ -272,7 +421,8 @@
     ctx.save();
     ctx.lineCap = 'round'; ctx.lineJoin = 'round';
     ctx.globalAlpha = mix(0.3, 0.95, on);
-    ctx.strokeStyle = l.kind === 'power' ? blend(C.line, C.power, 0.55) : C.line;
+    ctx.strokeStyle = l.kind === 'power' && !real && !C.wires ? blend(C.line, C.power, 0.55) : C.line;
+    if (look.finish === 'neon') { ctx.shadowColor = C.line; ctx.shadowBlur = 0.12 * cam.k * (canvas.width / W); }
     ctx.lineWidth = wide;
     if (l.kind === 'control') ctx.setLineDash([0.16 * cam.k, 0.12 * cam.k]);
     stretch(cam, l.path, 0, whole * k, z); ctx.stroke();
@@ -351,7 +501,7 @@
       if (Math.hypot(pa[0] - pb[0], pa[1] - pb[1]) < w * 1.15 || taken.some((o) => Math.abs(o[0] - q[0]) < (o[2] + w) / 2 && Math.abs(o[1] - q[1]) < size * 1.7)) return;
       taken.push([q[0], q[1], w]);
       ctx.globalAlpha = k; round(ctx, q[0] - w / 2, q[1] - size * 0.8, w, size * 1.6, size * 0.8);
-      ctx.fillStyle = C.plate; ctx.fill(); ctx.fillStyle = C.soft; ctx.fillText(l.label, q[0], q[1] + size * 0.05);
+      ctx.fillStyle = C.plate; ctx.fill(); ctx.fillStyle = film.paint ? inkOn(C.plate) : C.soft; ctx.fillText(l.label, q[0], q[1] + size * 0.05);
     });
     ctx.restore();
   }
@@ -473,7 +623,7 @@
   function badge(basis, x, y, right, a) {
     const text = film.words[basis] || '', f = 25 * U;
     ctx.save(); ctx.globalAlpha = a; ctx.font = '600 ' + f + 'px ' + FONT; ctx.textBaseline = 'middle'; ctx.textAlign = 'left';
-    const w = ctx.measureText(text).width + f * 2.9, h = f * 1.95, tone = basis === 'verified' ? C.good : basis === 'design' ? C.memory : C.soft, l = right ? x - w : x;
+    const w = ctx.measureText(text).width + f * 2.9, h = f * 1.95, tone = basis === 'verified' ? C.good : basis === 'design' ? (film.paint ? C.soft : C.memory) : C.soft, l = right ? x - w : x;
     round(ctx, l, y, w, h, h / 2); ctx.fillStyle = blend(C.bg, tone, 0.12); ctx.fill(); ctx.strokeStyle = tone; ctx.lineWidth = 2 * U; if (basis === 'concept') ctx.setLineDash([7 * U, 6 * U]); ctx.stroke(); ctx.setLineDash([]);
     const cx = l + f * 1.15, cy = y + h / 2;
     if (basis === 'verified') mark(cx, cy, f * 0.85, true);
@@ -487,29 +637,64 @@
     // The words stand on a calm ground, whatever passes behind them.
     const from = tall ? 270 * U : 190 * U, to = H - (tall ? 330 : W < H * 1.4 ? 250 : 200) * U;
     for (const [y0, y1] of [[0, from], [H, to]]) {
-      const g = ctx.createLinearGradient(0, y0, 0, y1); g.addColorStop(0, C.bg); g.addColorStop(0.72, alpha(C.bg, 0.92)); g.addColorStop(1, alpha(C.bg, 0));
+      const calm = look.pattern === 'gradient' && y0 ? C.bg2 : C.bg, g = ctx.createLinearGradient(0, y0, 0, y1); g.addColorStop(0, calm); g.addColorStop(film.paint ? 0.8 : 0.72, alpha(calm, film.paint ? 0.97 : 0.92)); g.addColorStop(1, alpha(calm, 0));
       ctx.fillStyle = g; ctx.fillRect(0, Math.min(y0, y1), W, Math.abs(y1 - y0));
     }
     ctx.save(); ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic';
     ctx.globalAlpha = 1; ctx.fillStyle = C.soft; ctx.font = '600 ' + 26 * U + 'px ' + FONT; ctx.fillText(film.title, m, 92 * U);
     badge(s.basis, tall ? m : W - m, tall ? 200 * U : 56 * U, !tall, 1);
-    ctx.globalAlpha = a; ctx.fillStyle = C.ink; const size = fitted(s.title, 60 * U, 700, FONT, W - 2 * m - (tall ? 0 : 380 * U)); ctx.font = '700 ' + size + 'px ' + FONT; ctx.fillText(s.title, m, 160 * U);
+    ctx.globalAlpha = a; ctx.fillStyle = C.ink; const size = fitted(s.title, 60 * U * (look.big ? 1.1 : 1), 700, FONT, W - 2 * m - (tall ? 0 : 380 * U)); ctx.font = '700 ' + size + 'px ' + FONT; ctx.fillText(s.title, m, 160 * U);
     ctx.fillStyle = C.ink;
     // The whole sentence is always there: smaller letters before lost words.
-    let rows, f = 38 * U;
+    let rows, f = 38 * U * BIG;
     for (const most = tall ? 4 : W < H * 1.4 ? 3 : 2; ; f *= 0.94) { ctx.font = '500 ' + f + 'px ' + FONT; rows = wrap(s.say, Math.min(W - 2 * m, 1500 * U)); if (rows.length <= most || f < 24 * U) break; }
     rows.forEach((r, n) => ctx.fillText(r, m, H - 92 * U - (rows.length - 1 - n) * f * 1.32));
     ctx.globalAlpha = 1;
     const gap = 12 * U, w = (W - 2 * m - gap * (scenes.length - 1)) / scenes.length;
-    scenes.forEach((_, n) => { const x = m + n * (w + gap), y = H - 48 * U; round(ctx, x, y, w, 7 * U, 4 * U); ctx.fillStyle = C.edge; ctx.fill(); const k = clamp((t - starts[n]) / scenes[n].seconds, 0, 1); if (k > 0) { round(ctx, x, y, Math.max(7 * U, w * k), 7 * U, 4 * U); ctx.fillStyle = C.compute; ctx.fill(); } });
+    scenes.forEach((_, n) => { const x = m + n * (w + gap), y = H - 48 * U; round(ctx, x, y, w, 7 * U, 4 * U); ctx.fillStyle = C.edge; ctx.fill(); const k = clamp((t - starts[n]) / scenes[n].seconds, 0, 1); if (k > 0) { round(ctx, x, y, Math.max(7 * U, w * k), 7 * U, 4 * U); ctx.fillStyle = C.on; ctx.fill(); } });
     ctx.restore();
+  }
+
+  // ----------------------------------------------------------------------------------------------------- what is behind
+  /** The same places every time: a film looks the same whenever it is drawn. */
+  const chance = (n) => { let x = Math.imul(n ^ (n >>> 15), 2246822519) + 1; x = Math.imul(x ^ (x >>> 13), 3266489917); return ((x ^ (x >>> 16)) >>> 0) / 4294967296; };
+  let still = null, stillFor = '';
+  function pattern() {
+    const key = W + ' ' + H + ' ' + canvas.width;
+    if (still && stillFor === key) return still;
+    stillFor = key; still = document.createElement('canvas'); still.width = canvas.width; still.height = canvas.height;
+    const c = still.getContext('2d'); c.scale(canvas.width / W, canvas.height / H);
+    c.strokeStyle = c.fillStyle = C.ink;
+    const n = 54 * U;
+    if (look.pattern === 'grid') for (const [step, a] of [[n / 3, 0.045], [n, 0.11]]) { c.globalAlpha = a; c.lineWidth = Math.max(0.6, 1.2 * U); c.beginPath(); for (let x = (W / 2) % step; x < W; x += step) { c.moveTo(x, 0); c.lineTo(x, H); } for (let y = (H / 2) % step; y < H; y += step) { c.moveTo(0, y); c.lineTo(W, y); } c.stroke(); }
+    if (look.pattern === 'dots') { c.globalAlpha = 0.16; for (let x = (W / 2) % (n * 0.7); x < W; x += n * 0.7) for (let y = (H / 2) % (n * 0.7); y < H; y += n * 0.7) { c.beginPath(); c.arc(x, y, 1.9 * U, 0, 7); c.fill(); } }
+    if (look.pattern === 'circuit') {
+      c.globalAlpha = 0.13; c.lineWidth = 2.6 * U; c.lineJoin = 'round'; const m = 46 * U;
+      for (let k = 0; k < 90; k++) {
+        let x = Math.round((chance(k * 7 + 1) * W) / m) * m, y = Math.round((chance(k * 7 + 2) * H) / m) * m; const s = chance(k * 7 + 3) > 0.5 ? 1 : -1, v = chance(k * 7 + 4) > 0.5 ? 1 : -1;
+        c.beginPath(); c.arc(x, y, 5 * U, 0, 7); c.stroke(); c.beginPath(); c.moveTo(x + s * 5 * U, y); x += s * m * (1 + Math.floor(chance(k * 7 + 5) * 3)); c.lineTo(x, y); x += s * m * 0.5; y += v * m * 0.5; c.lineTo(x, y); y += v * m * (1 + Math.floor(chance(k * 7 + 6) * 3)); c.lineTo(x, y); c.stroke(); c.beginPath(); c.arc(x, y, 5 * U, 0, 7); c.fill();
+      }
+    }
+    return still;
+  }
+  function backdrop(t, a) {
+    ctx.globalAlpha = a;
+    if (look.pattern === 'gradient') { const g = ctx.createLinearGradient(0, 0, 0, H); g.addColorStop(0, C.bg); g.addColorStop(1, C.bg2); ctx.fillStyle = g; }
+    else if (look.pattern === 'glow') { const g = ctx.createRadialGradient(W * 0.5, H * 0.42, 0, W * 0.5, H * 0.42, Math.max(W, H) * 0.75); g.addColorStop(0, C.bg2); g.addColorStop(1, C.bg); ctx.fillStyle = g; }
+    else ctx.fillStyle = C.bg;
+    ctx.fillRect(0, 0, W, H);
+    if (look.pattern === 'grid' || look.pattern === 'dots' || look.pattern === 'circuit') ctx.drawImage(pattern(), 0, 0, W, H);
+    if (look.pattern === 'stars') {
+      ctx.save(); ctx.fillStyle = C.ink;
+      for (let k = 0; k < 170; k++) { const near = chance(k * 5 + 3); ctx.globalAlpha = a * (0.25 + 0.6 * near) * (0.75 + 0.25 * Math.sin(t * (0.8 + near) + k)); ctx.beginPath(); ctx.arc(chance(k * 5 + 1) * W, chance(k * 5 + 2) * H, (0.8 + 1.7 * near * near) * U, 0, 7); ctx.fill(); }
+      ctx.restore();
+    }
   }
 
   function draw(t) {
     t = clamp(t, 0, total - 1e-4);
     ctx.setTransform(canvas.width / W, 0, 0, canvas.height / H, 0, 0);
-    const g = ctx.createRadialGradient(W * 0.5, H * 0.42, 0, W * 0.5, H * 0.42, Math.max(W, H) * 0.75);
-    g.addColorStop(0, C.bg2); g.addColorStop(1, C.bg); ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+    backdrop(t, 1);
     const i = sceneAt(t), s = scenes[i], u = t - starts[i], tall = H > W * 1.1;
     area = video ? { x: 84 * U, y: (tall ? 290 : 205) * U, w: W - 168 * U, h: H - (tall ? 620 : W < H * 1.4 ? 450 : 400) * U } : { x: 10, y: 10, w: W - 20, h: H - 20 };
     // How much each part matters now, fading from the last scene's focus.
@@ -522,14 +707,14 @@
       ctx.save(); ctx.globalAlpha = 1;
       const seen = parts.filter((p) => appear[p.id] !== undefined && appear[p.id] <= t);
       const depth = (p) => (p.x + p.w / 2) * cam.sa + (p.y + p.d / 2) * cam.ca;
-      parts.filter((p) => p.plate).forEach((p) => { const k = ease((t - (appear[p.id] ?? 0) + 0.2) / 0.6); if (k > 0) drawPlate(cam, p, k); });
+      parts.filter((p) => p.plate).forEach((p) => { const k = ease((t - (appear[p.id] ?? 0) + 0.2) / 0.6); if (k > 0) drawPlate(cam, p, k, t); });
       links.forEach((l) => drawLink(cam, l, t, Math.min(on(l.from), on(l.to)), i));
       const tags = drawFlows(cam, t, i);
       seen.filter((p) => !p.plate).sort((a, b) => a.z - b.z || depth(a) - depth(b)).forEach((p) => drawPart(cam, p, t, on(p.id)));
       drawWidths(cam, t, s, on);
       drawTags(cam, tags);
       ctx.restore();
-      if (board < 0.99) { ctx.save(); ctx.globalAlpha = 1 - board; ctx.fillStyle = C.bg; ctx.fillRect(0, 0, W, H); ctx.restore(); }
+      if (board < 0.99) { ctx.save(); backdrop(t, 1 - board); ctx.restore(); }
     }
     const show = (x, a, v) => { if (!x || a <= 0.01) return; if (x.wave) drawWave(x.wave, a, v, area); else if (x.plot) drawPlot(x.plot, a, v, area); else if (x.result) drawResult(x.result, a, v, area); };
     if (i && u < 0.4) show(scenes[i - 1], 1 - ease(u / 0.35), 1);

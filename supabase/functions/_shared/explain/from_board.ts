@@ -2,10 +2,12 @@
 // No model has a say in it.
 
 import type { BoardDesign, BoardResult } from '../electronics/board.ts';
+import type { Shape } from './look.ts';
 import { type FilmSpec, type Flow, LIMITS, type LinkSpec, type PartKind, type PartSpec, type ResultRow, type SceneSpec } from './scene.ts';
 
 const clip = (s: string, n: number) => (s.length <= n ? s : `${s.slice(0, n - 1).trimEnd()}…`);
 const KIND: Record<string, PartKind> = { U: 'compute', J: 'io', P: 'io', X: 'io', BT: 'power', L: 'power', D: 'power', Q: 'power', F: 'power', C: 'analog', R: 'analog', SW: 'control' };
+const SHAPE: Record<string, Shape> = { U: 'chip', Q: 'chip', J: 'connector', P: 'connector', X: 'connector', BT: 'battery', L: 'coil', D: 'diode', F: 'passive', R: 'passive', C: 'passive' };
 const amps = (a: number) => (Math.abs(a) < 1 ? `${Math.round(Math.abs(a) * 1000)} mA` : `${Number(Math.abs(a).toFixed(2))} A`);
 const MOST = 9;
 
@@ -20,7 +22,7 @@ export function filmOfBoard(d: BoardDesign, r: BoardResult): FilmSpec | null {
   if (order.length < 2) for (const p of d.parts) if (/^(?:U|J|Q)\d/.test(p.ref)) add(p.ref);
   const known = new Map(d.parts.map((p) => [p.ref, p])), main = order.filter((x) => known.has(x));
   if (!main.length) return null;
-  const parts: PartSpec[] = main.map((ref) => ({ id: ref, label: clip(ref, LIMITS.label), sub: clip(known.get(ref)!.value, LIMITS.sub), kind: KIND[ref.replace(/\d+$/, '')] ?? 'plain' }));
+  const parts: PartSpec[] = main.map((ref) => ({ id: ref, label: clip(ref, LIMITS.label), sub: clip(known.get(ref)!.value, LIMITS.sub), kind: KIND[ref.replace(/\d+$/, '')] ?? 'plain', shape: known.get(ref)!.symbol.includes('Polarized') ? 'round' : SHAPE[ref.replace(/\d+$/, '')] ?? 'block' }));
   const links: LinkSpec[] = [], flows: Flow[] = [], on = new Set(main), reached = new Map<string, number>();
   for (const c of roads) for (const [pin, a] of Object.entries(c.to)) {
     // A negative current runs the other way.
@@ -44,5 +46,5 @@ export function filmOfBoard(d: BoardDesign, r: BoardResult): FilmSpec | null {
     ...(r.heat && !r.heat.error ? [{ ok: r.heat.hottest <= 105, value: `${Math.round(r.heat.hottest)} °C`, text: 'Hottest place on the board', tool: 'Heat flow in copper and board' }] : []),
   ];
   scenes.push({ title: r.passed ? 'What the tools say' : 'Not finished yet', say: `${r.passed ? 'Checked in software.' : 'It does not pass everything yet.'} It was not built or measured.`, result: list, basis: 'verified', seconds: 4 });
-  return { title: clip(d.title, LIMITS.title), parts, links, scenes };
+  return { title: clip(d.title, LIMITS.title), look: { finish: 'real' }, parts, links, scenes };
 }

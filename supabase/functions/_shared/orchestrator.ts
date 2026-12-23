@@ -35,6 +35,7 @@ export interface OrchestratorReply {
 import { type DesignKind, designRequest, SPECIFICATION } from './electronics/ask.ts';
 import { filmRequest } from './explain/ask.ts';
 import { lessonFor } from './explain/library.ts';
+import { subjectOf } from './explain/look.ts';
 import { LANGUAGE_NAMES, pickVoice, SUPPORTED_LANGUAGES_TEXT, VOICES, voiceHints, wantsVoiceover } from './voice.ts';
 import { APPLICATION_SKILLS, ASKS_FOR_PROFILE, detectSkill } from './profile/skills.ts';
 import { releaseKit } from './kits.ts';
@@ -536,7 +537,7 @@ export function proposeElectronics(text: string, documents: AttachedDocument[] =
 export function proposeFilm(text: string, documents: AttachedDocument[] = []): PlanProposal | null {
   const t = text.trim();
   if (!filmRequest(t)) return null;
-  const { material, cut } = jobMaterial(documents), ready = !material.length && lessonFor(t);
+  const { material, cut } = jobMaterial(documents), ready = !material.length && lessonFor(subjectOf(t));
   return {
     title: `How it works: ${topic(t)}`,
     summary: 'ARO divides the subject into a few steps and draws them: the parts, how they are connected, and what moves through them.',
@@ -546,6 +547,28 @@ export function proposeFilm(text: string, documents: AttachedDocument[] = []): P
     ],
     jobs: [{ engine: 'explain.film', title: 'Draw it step by step', input: { brief: t, ...(material.length ? { material } : {}) } }],
     intro: ready ? 'I have this one ready. Here it is, step by step:' : "I'm drawing it now, step by step.",
+    autoStart: true,
+  };
+}
+
+/** The last job of a conversation, as far as a film is concerned. */
+export interface LastMade { engine: string; state: string; asset_id?: string | null; input?: Record<string, any> | null }
+
+/** "Make the background white" after a film: the same film, changed. After its video, the video is made again too. */
+export function proposeFilmChange(text: string, last: LastMade | undefined): PlanProposal | null {
+  if (!last || last.state !== 'completed') return null;
+  const video = last.engine === 'explain.video', film = video ? last.input?.from_assets?.[0] : last.engine === 'explain.film' || last.engine === 'electronics.design' ? last.asset_id : null;
+  if (!film) return null;
+  const change = text.trim(), copy = last.engine === 'electronics.design';
+  return {
+    title: `Change the film: ${topic(change)}`,
+    summary: 'ARO changes the film as you asked and keeps the rest.',
+    notes: [],
+    jobs: [
+      { engine: 'explain.film', title: 'Change the film', input: { ...(copy ? { from_assets: [film] } : { target_asset_id: film }), change } },
+      ...(video ? [{ engine: 'explain.video', title: 'Make the video again', input: { from_assets: [film], aspect: last.input?.aspect ?? '16:9' }, depends_on: [0] }] : []),
+    ],
+    intro: video ? "I'm changing the film and making the video again." : "I'm changing it now.",
     autoStart: true,
   };
 }

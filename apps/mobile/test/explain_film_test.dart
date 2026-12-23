@@ -102,10 +102,10 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('change-step-1')));
     await tester.pump();
     // Nothing is sent without words.
-    expect(tester.widget<FilledButton>(find.widgetWithText(FilledButton, 'Change')).onPressed, isNull);
-    await tester.enterText(find.byType(TextField), 'Say it in fewer words');
+    expect(tester.widget<FilledButton>(find.widgetWithText(FilledButton, 'Change').first).onPressed, isNull);
+    await tester.enterText(find.byType(TextField).first, 'Say it in fewer words');
     await tester.pump();
-    await tester.tap(find.widgetWithText(FilledButton, 'Change'));
+    await tester.tap(find.widgetWithText(FilledButton, 'Change').first);
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 100));
     expect(jobs.sent.single.$1, 'explain.film');
@@ -119,6 +119,35 @@ void main() {
     expect(changed, 1);
     await _pump(tester, _sheet(_film(version: 2)), jobs, assets);
     expect(assets.films, 2);
+  });
+
+  testWidgets('the whole film is changed with a ready look or in own words; a tested design gives a copy', (tester) async {
+    Future<Map<String, dynamic>> go(_Assets assets, AroAsset film, Future<void> Function() act) async {
+      final jobs = _Jobs({'explain.film'});
+      await _pump(tester, _sheet(film), jobs, assets);
+      await act();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(jobs.sent.single.$1, 'explain.film');
+      await tester.pumpWidget(const SizedBox());
+      return jobs.sent.single.$2;
+    }
+
+    Future<void> look() async {
+      await tester.ensureVisible(find.text('Blueprint'));
+      await tester.tap(find.text('Blueprint'));
+    }
+
+    Future<void> words() async {
+      await tester.ensureVisible(find.byKey(const ValueKey('change-film')));
+      await tester.enterText(find.byKey(const ValueKey('change-film')), 'Blue board, slower');
+      await tester.pump();
+      await tester.tap(find.widgetWithText(FilledButton, 'Change'));
+    }
+
+    expect(await go(_Assets(), _film(), look), {'target_asset_id': 'a1', 'change': 'blueprint style'});
+    expect(await go(_Assets(), _film(), words), {'target_asset_id': 'a1', 'change': 'Blue board, slower'});
+    expect(await go(_Assets()..basis = 'verified', _film(meta: const {'has_film': true}), look), {'from_assets': ['a1'], 'change': 'blueprint style'});
   });
 
   testWidgets('a video is made in the chosen shape, from the item; a failure stays in sight', (tester) async {

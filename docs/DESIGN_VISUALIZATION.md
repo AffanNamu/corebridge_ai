@@ -1,8 +1,9 @@
 # Design visualization: explanations that move
 
 "Show me how an 8-bit processor works" gives a short film of about 15 seconds in a few steps. The user can turn the drawing,
-jump to a step, change one step, and ask for an MP4. A circuit or chip that ARO designed and tested gets such a film too, drawn
-from its own data. The first fields are chips and electronics; nothing in the player or the format belongs to them.
+jump to a step, change one step or the whole film, choose how it looks, and ask for an MP4. A circuit or chip that ARO designed and tested gets such a film too, drawn
+from its own data. The subject can be from any field of engineering (a gearbox, a bridge, how steel is made). The checked lessons are
+about chips and electronics; other subjects are written by the model and are labelled as concept drawings.
 
 ## How it works
 
@@ -33,8 +34,36 @@ Every step carries one of three labels. The code sets it, never a model:
 | Results of the tools | Numbers, signals and curves from a run | Icarus Verilog, ngspice, SymbiYosys, nextpnr |
 
 A design that is not finished gets a film that says so. Every design film ends by saying that nothing was built or measured. Films from a
-design can't be rewritten in words, because their content is not an opinion. `aro-assets` shows a film as more than a concept only
+design can't be rewritten in words, because their content is not an opinion; only their look can change. `aro-assets` shows a film as more than a concept only
 when a job of ARO made it.
+
+## How it looks (`look.ts`)
+
+A film can have any background (one colour, a fade, a grid, dots, stars, a circuit pattern), any colour for the board, the parts, the wires
+or a single part, a finish (plain blocks, a real board with chips, coils and sockets, a line drawing, glass, neon), a speed, larger words and
+a view from above.
+
+- **Ordinary wishes need no model.** "Blue board, white background, black chips with pins, slower" is read by `readLook` and done at once.
+  Wishes in other languages, or that change more than the look, go to the model.
+- **Words stay readable.** `paint` works out the colour of every word from the colours chosen, to a contrast of at least 4.5 to 1. A wish for
+  yellow words on white can't be made.
+- **Only colours and known names get through** (`cleanLook`). What a model or a stored file says never reaches the page as code.
+- **Real shapes** come from the name of a part (`shapeOf`): a motor is round, a gear turns, a chip has pins. They are drawings of the kind of
+  part, not of its exact package.
+- Nobody asked for a look: ARO varies its own, so that not every film is the same.
+- Not possible yet: the user's own picture as the background.
+
+## Changing the whole film
+
+In the studio ("Change the film", with ready looks) or in the chat right after a film ("make the background white"):
+
+| Film | What can change |
+|---|---|
+| Concept | Everything: subject, parts, steps, words, language, look. A new version of the same item. |
+| A tested design | The look. Its words and numbers stay as the tools found them. The changed film is an item of its own, and the design's report stays as it is. |
+
+If the rest of a wish can't be drawn after 3 tries, the part about the look is still done. After a video, the chat changes the film and makes
+the video again. If anything else was made or code was written since, the chat answers as usual.
 
 ## Changing one step, and what is reused
 
