@@ -19,7 +19,7 @@ ARG JRE_SHA256=2edef9e4f81ec5ee426d023336d4cfbd7b4644e99884e7a73a6a867b70b17acf
 ENV DEBIAN_FRONTEND=noninteractive PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
 
 RUN apt-get update \
- && apt-get install -y --no-install-recommends ca-certificates curl git python3-pip python3-numpy python3-scipy python3-pil \
+ && apt-get install -y --no-install-recommends ca-certificates curl git python3-venv python3-numpy python3-scipy python3-pil \
  && rm -rf /var/lib/apt/lists/*
 
 RUN mkdir -p /opt/aro-pcb/jre && cd /opt/aro-pcb \
@@ -30,10 +30,11 @@ RUN mkdir -p /opt/aro-pcb/jre && cd /opt/aro-pcb \
  && echo "$FREEROUTING_SHA256  freerouting.jar" | sha256sum -c - \
  && echo 2.6.0 > freerouting.version && chmod -R a+rX /opt/aro-pcb && jre/bin/java -version
 
-RUN pip3 install --no-cache-dir --break-system-packages runpod==1.12.0 && useradd -m sandbox
+# In a Python of its own: it brings newer copies of packages that Debian's Python here already has.
+RUN python3 -m venv /opt/aro/venv && /opt/aro/venv/bin/pip install --no-cache-dir runpod==1.12.0 && useradd -m sandbox
 COPY sandbox/handler.py /opt/aro/handler.py
 
-RUN python3 -c "import pcbnew, numpy, scipy, PIL; print(pcbnew.Version(), numpy.__version__, scipy.__version__)" && kicad-cli version
+RUN /opt/aro/venv/bin/python3 -c "import runpod; print(runpod.__version__)" && /usr/bin/python3 -c "import pcbnew, numpy, scipy, PIL; print(pcbnew.Version(), numpy.__version__, scipy.__version__)" && kicad-cli version
 WORKDIR /tmp
 # Root only for the handler, which gives every job to the unprivileged user.
-CMD ["python3", "-u", "/opt/aro/handler.py"]
+CMD ["/opt/aro/venv/bin/python3", "-u", "/opt/aro/handler.py"]

@@ -196,4 +196,26 @@ void main() {
     await tester.pump(const Duration(seconds: 1));
     await tester.pumpWidget(const SizedBox());
   });
+
+  testWidgets('the studio sends a circuit board to its own engine, and says so while that is off', (tester) async {
+    final off = _Jobs({'electronics.design'});
+    await _pump(tester, const ElectronicsStudioScreen(), off, _Assets());
+    await tester.tap(find.text('Circuit board'));
+    await tester.pump();
+    await tester.tap(find.text('5 V supply'));
+    await tester.pump();
+    expect(find.textContaining('Not switched on yet.'), findsOneWidget);
+    final jobs = _Jobs({'electronics.board'});
+    await _pump(tester, ElectronicsStudioScreen(key: UniqueKey()), jobs, _Assets());
+    await tester.tap(find.text('Circuit board'));
+    await tester.pump();
+    await tester.tap(find.text('5 V supply'));
+    await tester.pump();
+    await tester.tap(find.text('Design the board'));
+    await tester.pump();
+    expect(jobs.sent.single.$1, 'electronics.board');
+    expect(jobs.sent.single.$2['brief'], startsWith('A supply board that turns 24 V into 5 V'));
+    await tester.pump(const Duration(seconds: 1));
+    await tester.pumpWidget(const SizedBox());
+  });
 }

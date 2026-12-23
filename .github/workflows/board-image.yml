@@ -48,7 +48,7 @@ jobs:
       - name: A board made through the job handler, as RunPod calls it, offline
         run: |
           docker run --rm --network none -v "$PWD/infra/board:/t:ro" -v "$PWD/supabase/functions/_shared/electronics:/r:ro" \
-            aro-board python3 -B /t/tests/machine.py /r/pcb_runner.py /t/examples/supply.json
+            aro-board /opt/aro/venv/bin/python3 -B /t/tests/machine.py /r/pcb_runner.py /t/examples/supply.json
 
       - name: The two example boards, to look at
         run: |
