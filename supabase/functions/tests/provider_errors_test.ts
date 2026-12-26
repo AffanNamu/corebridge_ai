@@ -207,3 +207,23 @@ Deno.test('an error in the middle of a stream: plain words, and what was written
   assertFalse(err.message.includes('user_'));
   assertFalse(err.retryable);
 });
+
+Deno.test("a refused key of ARO's own server is told in plain words, without server details", async () => {
+  const endpoint = { provider: 'aro', kind: 'openai', baseUrl: 'https://api.runpod.ai/v2/x/openai/v1', apiKey: 'k', model: 'aro-1.5' } as any;
+  const log = console.error, seen: string[] = [];
+  console.error = (...a: unknown[]) => void seen.push(a.join(' '));
+  try {
+    for (const status of [401, 403]) {
+      const fetchImpl = () => Promise.resolve(new Response('{"error":"unauthorized"}', { status }));
+      const chat = async () => { for await (const _ of streamChat(endpoint, [{ role: 'user', content: 'hi' }], { fetchImpl })); };
+      for (const run of [chat, () => chatWithTools(endpoint, '', [{ role: 'user', text: 'hi' }] as any, [], { fetchImpl })]) {
+        const err = await run().then(() => null, (e) => e);
+        assertEquals([err?.name, err?.status, err?.retryable], ['ProviderError', 502, true]);
+        assertEquals(/KEY|Supabase|RunPod|\d{3}/i.test(err.message.replace('key', '')), false, err.message);
+        assertEquals(/ARO_MODEL_API_KEY.*unauthorized/.test(seen.at(-1)!), true);
+      }
+    }
+  } finally {
+    console.error = log;
+  }
+});

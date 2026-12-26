@@ -201,6 +201,8 @@ Deno.test('pasted keys are cleaned and a rejected ARO key gives a clear message'
     for await (const _ of streamChat(endpoint, [{ role: 'user', content: 'hi' }], { fetchImpl })) { /* nothing */ }
     throw new Error('expected an error');
   } catch (err) {
-    assertStringIncludes((err as Error).message, 'ARO_MODEL_API_KEY');
+    // Users read plain words; the name of the secret is for the log and for admins (model_watch_test.ts).
+    assertStringIncludes((err as Error).message, 'Please pick another model for now');
+    assert(!(err as Error).message.includes('ARO_MODEL_API_KEY'));
   }
 });

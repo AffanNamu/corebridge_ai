@@ -114,7 +114,7 @@ import type { Connection } from '../_shared/integrations/connections.ts';
 import { CORS_HEADERS, jsonResponse, keepAlive, SSE_DONE, SSE_HEADERS, sseFrame } from '../_shared/http.ts';
 import { plural, siteOf, StepTracker } from '../_shared/steps.ts';
 import { clipsEnabled, proposeClips, wantsClips } from '../_shared/clips.ts';
-import { streamChat } from '../_shared/llm/chat_stream.ts';
+import { KEY_REFUSED, streamChat } from '../_shared/llm/chat_stream.ts';
 import { Capability, freeBackups, listModelsWithFree } from '../_shared/llm/list_models.ts';
 import { NATIVE_RULE, type PictureAnalysis, REPORT_RULE } from '../_shared/vision/analysis.ts';
 import {
@@ -124,6 +124,7 @@ import {
 import type { VisionCapability } from '../_shared/vision/capability.ts';
 import { providerDisplayName } from '../_shared/llm/openrouter.ts';
 import { resolveEndpoints } from '../_shared/llm/providers.ts';
+import { modelTrouble, watchModel } from '../_shared/model_watch.ts';
 import { ARO_OFFLINE_MESSAGE, pauseService, withoutUnfundedRunpod } from '../_shared/gpu_status.ts';
 import { keyForRequest } from '../_shared/provider_keys.ts';
 import { type ChatMessage, type ContentPart, type Endpoint, isProviderId, PROVIDER_LIST_TEXT, ProviderError, textOf } from '../_shared/llm/types.ts';
@@ -886,12 +887,14 @@ export async function handleRequest(req: Request, deps: RouterDeps): Promise<Res
   }
 
   const traceId = crypto.randomUUID();
+  // An admin hears about trouble with ARO's model server, or a low balance, before it stops anybody.
+  const trouble = aro && db && limits.admin ? await modelTrouble(db) : null;
   const metaExtra: Record<string, unknown> = aro
     ? {
       traceId,
       aroModel: aro.aroModel,
       routed: aro.routed,
-      ...(aro.notice ? { notice: aro.notice } : {}),
+      ...(trouble || aro.notice ? { notice: trouble ?? aro.notice } : {}),
       ...(trimmed ? { trimmed } : {}),
       ...(summarized ? { summarized } : {}),
       ...(languages.length ? { languages } : {}),
@@ -1399,7 +1402,12 @@ export async function handleRequest(req: Request, deps: RouterDeps): Promise<Res
           await cachePut(db, key, aro!.aroModel, answer);
         }
       } catch (err) {
-        const message = err instanceof Error ? err.message : 'Unknown streaming error';
+        let message = err instanceof Error ? err.message : 'Unknown streaming error';
+        if (message === KEY_REFUSED && db) {
+          // Looked at now, not only at the next round of the watch. What it says is for admins alone.
+          const found = await watchModel(db, env, deps.fetchImpl).catch(() => null);
+          if (found && limits.admin) message = found;
+        }
         steps.failOpen();
         controller.enqueue(sseFrame({ error: message }));
         const failed = served ?? (err as { endpoint?: Endpoint }).endpoint ?? endpoints[0];

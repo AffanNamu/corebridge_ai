@@ -86,6 +86,19 @@ attempts limit.
   credits returned, and the GitHub key deleted. The report says plainly what was finished and what wasn't. ARO never
   reports a failed or unfinished build as done.
 
+### When ARO's own model server fails
+
+ARO's models run at RunPod, with one key (`ARO_MODEL_API_KEY`). On 26 December 2026 RunPod no longer accepted that key: every answer of ARO failed, users
+read a message about server settings, and nobody had been told. What follows from it:
+
+- **Watch.** Every ten minutes the scheduler (`aro-jobs`, action `tick`) asks RunPod whether it takes the key, whether the server answers and how much money is left
+  (`_shared/model_watch.ts`). The question is free and starts no GPU. An admin is told in the chat, on the Admin screen, and at `ARO_ALERT_WEBHOOK_URL` (Slack or
+  Discord) when trouble begins and every 12 hours while it lasts. A balance under `ARO_BALANCE_WARN_USD` (default 2) is told while everything still works.
+- **Backup.** With `ARO_OPENROUTER_API_KEY` set (docs/AI_PROVIDERS.md), another host answers when ARO's own server can't. `ARO_PROVIDER_ORDER=own,openrouter` asks
+  ARO's own server first. Without a backup key there is no backup: ARO then can't answer.
+- **Words.** Users read that ARO can't answer right now and may pick another model. Names of secrets and answers of the server are only in the log and for admins.
+- **Key.** Make it at RunPod under Settings, API Keys, without an expiry date, and save it only as a Supabase secret.
+
 ## 8. Cancellation controls
 
 - `job_cancel` (the **Stop** button) ends a job at once. Reserved credits are returned and the build's GitHub key

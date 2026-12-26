@@ -72,6 +72,7 @@ import { imageFromEnv } from './image_engine.ts';
 import { requestCountry, territoryProblem } from '../_shared/territory.ts';
 import { ACCEPTABLE, legalDoc, serviceTermsNeeded, termsNeeded } from '../_shared/terms.ts';
 import { pauseService, serviceProblem } from '../_shared/gpu_status.ts';
+import { watchIsDue, watchModel } from '../_shared/model_watch.ts';
 import { boardsFrom, sandboxConfigured } from '../_shared/sandbox.ts';
 import { storageFromEnv } from '../_shared/storage.ts';
 import { releaseKit, validateReleaseKit } from '../_shared/kits.ts';
@@ -277,6 +278,8 @@ export async function handleRequest(req: Request, deps: JobsDeps): Promise<Respo
     if (!(await db.rpc<boolean>('aro_jobs_tick_ok', { p_token: token }))) return errorResponse('Unauthorized', 401);
     const expired = await db.rpc<number>('aro_jobs_expire', {});
     await db.rpc<number>('aro_jobs_expire_waiting', {}).catch((e) => console.error('expire waiting failed:', e));
+    // Every ten minutes: does ARO's own model server still take ARO's key, answer, and have money left? The owner is told, not the users.
+    if (watchIsDue(now()) && deps.background) deps.background(watchModel(db, env, deps.fetchImpl).catch((e) => console.error('model watch failed:', e)));
     const ids = (await db.rpc<string[]>('aro_jobs_runnable', { p_limit: 5 })) ?? [];
     // The scheduler doesn't wait for the answer: run in the background and reply at once.
     if (deps.background) {

@@ -3,7 +3,7 @@
 // surface) and ARO (vLLM) speak Chat Completions.
 
 import { shortError } from '../http.ts';
-import { openAIThinkingFields } from './chat_stream.ts';
+import { keyRefused, openAIThinkingFields } from './chat_stream.ts';
 import { hubMaxTokens, problemFromLabel } from './openrouter.ts';
 import { HUB_PROVIDERS } from './catalog.ts';
 import { callCost, type Endpoint, isHubProvider, isRetryableStatus, ProviderError } from './types.ts';
@@ -150,6 +150,7 @@ async function postJson(
   }
   const text = await response.text();
   if (!response.ok) {
+    if (label === 'ARO model server' && (response.status === 401 || response.status === 403)) throw keyRefused(response.status, text);
     if (label === 'ARO model server') {
       throw new ProviderError(`${label} error (${response.status}): ${shortError(text)}`, response.status, isRetryableStatus(response.status));
     }

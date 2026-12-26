@@ -51,6 +51,16 @@ export function streamChat(
   }
 }
 
+/**
+ * ARO's own model server refused ARO's key. The user can't do anything about that, so they are told in plain words; what the owner needs
+ * to know (which secret, what the server said) goes to the log.
+ */
+export const KEY_REFUSED = "ARO can't answer right now: the connection to its own model server has to be renewed by ARO's team. Please pick another model for now.";
+export function keyRefused(status: number, body: string): ProviderError {
+  console.error(`ARO's model server refused the key in ARO_MODEL_API_KEY (${status}): ${shortError(body, 200)}. Make a new RunPod API key, or check that this one has not expired.`);
+  return new ProviderError(KEY_REFUSED, 502, true);
+}
+
 async function post(
   url: string,
   headers: Record<string, string>,
@@ -73,15 +83,7 @@ async function post(
   }
   if (!response.ok || !response.body) {
     const text = await response.text().catch(() => '');
-    if (label === 'ARO model server' && (response.status === 401 || response.status === 403)) {
-      // ARO's own server refused the server-side key: a configuration problem, not the user's.
-      throw new ProviderError(
-        "ARO's model server rejected the server key (ARO_MODEL_API_KEY in Supabase). " +
-          'An admin needs to set a valid RunPod API key. Meanwhile, pick another model.',
-        502,
-        true,
-      );
-    }
+    if (label === 'ARO model server' && (response.status === 401 || response.status === 403)) throw keyRefused(response.status, text);
     if (label === 'ARO model server') {
       throw new ProviderError(`${label} error (${response.status}): ${shortError(text)}`, response.status, isRetryableStatus(response.status));
     }
