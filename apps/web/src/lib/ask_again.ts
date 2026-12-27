@@ -2,7 +2,9 @@
  * Asks again by itself when an answer's connection drops, the same as the app (core/network/ask_again.dart). The words
  * and rules are the same in both; supabase/functions/tests/ask_again_test.ts compares them.
  */
-import type { WorkStep } from './steps';
+
+/** A step as in lib/steps.ts; named here so that the server's tests can load this file by itself. */
+interface WorkStep { id: string; kind: string; title: string; detail?: string; state: 'running' | 'done' | 'error'; ms?: number; items?: { title: string; url?: string }[] }
 
 /** The answer stopped before its end: the server ran out of time (usually while ARO's model was waking up) or was cut off. */
 export class AnswerCutOff extends Error {
