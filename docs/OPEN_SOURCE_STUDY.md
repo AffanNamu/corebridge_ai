@@ -107,3 +107,19 @@ Only #10 is non-commercial. #14, #23 and #24 are AGPL and #18 is GPL: commercial
 | 9c | Marketplace, training from agent runs | Later; training needs GPU |
 
 Attribution for anything ported goes in `THIRD_PARTY_NOTICES.md` (name, licence, copyright line, link).
+
+## 5. Seven projects for 3D, video and maps (December 2026)
+
+Read from source; none of their code was run here, so their own claims (accuracy, speed) are theirs, not ours.
+
+| Repository | What it is | Licence | For ARO |
+|---|---|---|---|
+| EL4CTEO/blender-skills | 28 Blender skills and 45 tools for agents: light, camera framing, materials, terrain, checks of an export | MIT | **First.** Better scripts for ARO's Blender films, and checks before a result is shown. It is written for Blender 5.2/5.3 and ARO's sandbox has 4.2 LTS, so each piece must be adapted and tested, or Blender updated |
+| dgreenheck/ez-tree | Makes trees from numbers: oak, ash, aspen, pine, bushes; wind; fewer triangles far away | MIT; bark pictures CC0 (ambientCG), leaf pictures under the project's licence | **First.** Trees for city, villa and landscape scenes. It needs three.js, so either run it once to make GLB files for the sandbox, or port the method |
+| ntsc-rs/ntsc-rs | The look of old television and VHS tapes | Core MIT, ISC or Apache-2.0; its **program and command line are GPL-3.0** | **First.** A "1990s" look for videos and photos. Use only the core crate with our own small program |
+| VAST-AI-Research/UniRig | Puts a skeleton and skin weights into a 3D model | MIT (code and weights) | **Later, needs a GPU.** ARO's 3D animals, toys and robots could move. Its makers now recommend their newer SkinTokens (MIT, at least 14 GB of graphics memory). Not for people: ARO's 3D tools never model them |
+| TiElixir/blender-anything | A phone video of a room becomes a measured Blender scene; every size is marked measured, estimated or guessed | MIT | **Later.** Fits ARO Vision. An agent must mark points in 20 to 40 pictures and correct itself, an hour or more for a detailed room, which is hard for ARO 1.5 today. The measured / estimated / guessed labels are worth taking now |
+| CesiumGS/cesium | A 3D globe with maps in the browser | Apache-2.0; the terrain, pictures and 3D cities of Cesium ion are a separate service, partly paid | **Only if ARO gets a maps feature.** It is large, and good map data needs its own licence |
+| KlingAIResearch/LivePortrait | Makes a portrait picture move | MIT, but its face finder (InsightFace) is **not for commercial use** | **Already used**, with MediaPipe in place of InsightFace, for the seven AI-made people of Live Practice. Never for a real person's picture |
+
+Order: blender-skills and ez-tree (the Blender films), ntsc-rs (the old-tape look), then UniRig or SkinTokens after a GPU test with its own approval.

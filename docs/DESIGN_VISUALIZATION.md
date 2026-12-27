@@ -17,8 +17,14 @@ about chips and electronics; other subjects are written by the model and are lab
 3. **The checks** (`problems`) refuse what can't be drawn, what is too full, and a concept that claims to be measured.
 4. **The layout** (`compile`) places the parts, runs the wires around them and sets the length of each step. No model places anything.
    A vertical video turns a wide drawing upright.
-5. **The player** (`player.js`) draws it on a canvas. The same second always gives the same picture, so the app, the website and
-   the video renderer share one file. After a change run `deno run -A scripts/build_explain_player.ts`.
+5. **The player** draws it. The same second always gives the same picture, so the app, the website and the video renderer share it.
+   - `stage.js` is the film set: solid parts with rounded edges, one lens, a key light with soft shadows, reflections, light that runs
+     along the wires, and a background that falls out of focus behind what a step is about. It is WebGL 2 without any library.
+   - `player.js` moves the camera and draws everything that must stay sharp on top: words, numbers, titles and charts.
+   - Where the stage can't work (no WebGL 2, lost graphics, the line drawing look), the player draws flat shapes instead, with the same
+     parts, words and numbers. A device that can't keep up gets fewer points, then plainer edges, then the flat drawing.
+   - A real board shows only copper that the film holds. Decorative tracks are left out, because somebody could take them for a design.
+   After a change run `deno run -A scripts/build_explain_player.ts`.
 
 No image or video model is used, and nothing is sent to an outside service. A generated film clip could not promise that a part
 looks the same in the next step, or that a number is right.
@@ -80,9 +86,10 @@ Playing costs nothing: the device draws it. Measured here on 4 processor cores (
 
 | | |
 |---|---|
-| One step of about 3.5 s, 1080p, 30 pictures a second | 14 to 15 s of work |
-| A whole film of 17.9 s | about 75 s of work |
-| Joined steps against one single render | SSIM 0.9974 or better, so the joints can't be seen |
+| One step of 3.1 to 4.1 s, 1080p, 30 pictures a second, on the stage | 90 to 99 s of work |
+| A whole film of 17.9 s on the stage | about 8 minutes of work (it was 75 s with flat shapes) |
+| Time limit of one step | 540 s |
+| Neighbouring pictures across the four joints of a film | SSIM 0.991 to 0.994; 0.991 is the middle value inside the steps too, so the joints can't be seen |
 | Checked lesson | no model call |
 | Written explanation | one model call, at most three |
 
@@ -126,6 +133,7 @@ use modes that the sandbox had before; they have not been run there with a film 
 
 - How good the explanations of ARO's own model are has **not been measured**. It needs live runs.
 - There is no sound in the videos yet.
-- Parts are drawn as blocks. There are no true shapes of packages, boards or chip layouts.
+- Parts are blocks or typical shapes (chip, coil, diode, capacitor, socket). They are not the exact package of a part, and a film
+  does not show the real layout of a board or chip; the board and chip tools make their own pictures of those.
 - 3 to 7 steps, up to 40 parts. A larger subject is better asked in several parts.
 - Mechanical, building and science subjects can use the same format, but no lessons or data sources exist for them.

@@ -32,7 +32,11 @@ function tidy(f: Film) {
 }
 
 Deno.test('the player in the functions is the checked-in one', () => {
-  assertEquals(PLAYER, Deno.readTextFileSync(new URL('../_shared/explain/player.js', import.meta.url)), 'run scripts/build_explain_player.ts');
+  const own = (f: string) => Deno.readTextFileSync(new URL(`../_shared/explain/${f}`, import.meta.url));
+  assertEquals(PLAYER, `${own('stage.js')}\n${own('player.js')}`, 'run scripts/build_explain_player.ts');
+  // Both parts must be readable together, and the player must still work where the stage can't.
+  new Function(PLAYER);
+  assert(PLAYER.includes('function aroStage(') && PLAYER.includes("typeof aroStage === 'function'") && PLAYER.includes("film.stage !== 'flat'"));
 });
 
 Deno.test('every checked lesson can be drawn, in about fifteen seconds, and claims to be no more than a concept', () => {

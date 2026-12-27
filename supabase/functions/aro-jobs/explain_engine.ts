@@ -183,7 +183,7 @@ export const explainVideo: JobEngine = {
           mode: 'join_video', segment_urls: await Promise.all(film.scenes.map((_, i) => ctx.storage!.signedDownloadUrl(BUCKET, path(i), 3600))), fps: 30, style: 'cartoon', timeout_seconds: 300,
           upload_url: await ctx.storage.signedUploadUrl(BUCKET, video), poster_upload_url: await ctx.storage.signedUploadUrl(BUCKET, poster),
         }, ctx.sandbox, wait(ctx, 60_000));
-      } else outcome = await runSandbox({ mode: 'video', html: filmVideo(film, size, at), upload_url: await ctx.storage.signedUploadUrl(BUCKET, path(at)), quality: 'standard', fps: 30, timeout_seconds: 300 }, ctx.sandbox, wait(ctx, 60_000));
+      } else outcome = await runSandbox({ mode: 'video', html: filmVideo(film, size, at), upload_url: await ctx.storage.signedUploadUrl(BUCKET, path(at)), quality: 'standard', fps: 30, timeout_seconds: 540 }, ctx.sandbox, wait(ctx, 60_000));
     } catch (err) {
       if (!(err instanceof SandboxError)) throw err;
       return again(err.message);

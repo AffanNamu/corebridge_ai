@@ -1,6 +1,7 @@
 // ARO's design visualization player (docs/DESIGN_VISUALIZATION.md). It draws one compiled explanation (scene.ts) as a pure
 // function of time: the same second always gives the same picture. So the website, the app and the MP4 renderer all run this
 // one file, playing costs nothing, and a changed scene leaves every other frame as it was.
+// The solid bodies, their light and the lens are in stage.js; without WebGL 2 this file draws them flat.
 // No library, no network. Change this file, then run scripts/build_explain_player.ts.
 (function () {
   'use strict';
@@ -20,6 +21,9 @@
   Object.assign(C, film.paint || {});
   const look = Object.assign({ pattern: 'glow', finish: 'blocks' }, film.style), real = look.finish === 'real', BIG = look.big ? 1.2 : 1;
   const parts = film.parts, links = film.links, scenes = film.scenes;
+  // A line drawing stays a drawing. Everything else gets a stage, where the device can.
+  let stage = null;
+  try { if (look.finish !== 'lines' && parts.length && film.stage !== 'flat' && typeof aroStage === 'function') stage = aroStage(film, look); } catch (_) { stage = null; }
   const byId = {}, linkById = {};
   parts.forEach((p) => { byId[p.id] = p; });
   links.forEach((l) => { linkById[l.id] = l; });
@@ -71,14 +75,21 @@
 
   // ------------------------------------------------------------------------------------------------------- the camera
   let W = 1920, H = 1080, U = 1;
+  /** 0 to 3: how much the picture had to be made lighter for this device. */
+  let slow = 0, late = 0, frames = 0;
   let area = { x: 0, y: 0, w: W, h: H };
   const orbit = { yaw: 0, pitch: 0 };
   const VIEWS = { plan: [0, Math.PI / 2], depth: [-0.2, 0.86] };
   const project = (cam, x, y, z) => {
-    const X = x * cam.ca - y * cam.sa, Y = (x * cam.sa + y * cam.ca) * cam.se - z * cam.ce;
-    return [area.x + area.w / 2 + (X - cam.x) * cam.k, area.y + area.h / 2 + (Y - cam.y) * cam.k];
+    const s = x * cam.sa + y * cam.ca, X = x * cam.ca - y * cam.sa, Y = s * cam.se - z * cam.ce;
+    // The stage has a lens: what is nearer is larger.
+    const k = cam.D ? cam.k * cam.D / Math.max(cam.D * 0.1, cam.D - (s * cam.ce + z * cam.se - cam.n)) : cam.k;
+    return [area.x + area.w / 2 + (X - cam.x) * k, area.y + area.h / 2 + (Y - cam.y) * k];
   };
   const angles = (yaw, pitch) => ({ ca: Math.cos(yaw), sa: Math.sin(yaw), se: Math.sin(pitch), ce: Math.cos(pitch) });
+  /** How far away the lens stands, and the plane that is as large as it is drawn. */
+  const LENS = 1.75;
+  const lens = (cam) => { if (stage) { cam.D = LENS * Math.max(W, H) / cam.k; cam.n = cam.y / cam.se * cam.ce; } return cam; };
 
   function frameFor(i, yaw, pitch) {
     // A scene that shows a chart keeps the camera where it was.
@@ -89,9 +100,10 @@
     if (!on.length) on = seen.length ? seen : parts;
     const c = angles(yaw, pitch);
     let a = Infinity, b = Infinity, d = -Infinity, e = -Infinity;
+    const all = [];
     const add = (x, y, z) => {
       const X = x * c.ca - y * c.sa, Y = (x * c.sa + y * c.ca) * c.se - z * c.ce;
-      a = Math.min(a, X); d = Math.max(d, X); b = Math.min(b, Y); e = Math.max(e, Y);
+      a = Math.min(a, X); d = Math.max(d, X); b = Math.min(b, Y); e = Math.max(e, Y); if (stage) all.push([x, y, z]);
     };
     on.forEach((p) => { for (const x of [p.x, p.x + p.w]) for (const y of [p.y, p.y + p.d]) { add(x, y, p.z); add(x, y, p.z + p.h); } });
     const ids = {}; on.forEach((p) => { ids[p.id] = 1; });
@@ -100,26 +112,51 @@
     if (on.length === parts.filter((p) => !p.plate).length) parts.filter((p) => p.plate).forEach((p) => { for (const x of [p.x, p.x + p.w]) for (const y of [p.y, p.y + p.d]) add(x, y, p.z); });
     const pad = on === seen ? 0.35 : 0.9;
     const k = Math.min(area.w / (d - a + 2 * pad), area.h / (e - b + 2 * pad), 150 * U);
-    return { x: (a + d) / 2, y: (b + e) / 2, k };
+    const cam = { x: (a + d) / 2, y: (b + e) / 2, k };
+    // Through a lens the near side is larger: move and step back until all of it is in the picture.
+    for (let n = 0; stage && n < 5; n++) {
+      const q = lens(Object.assign({}, c, cam)); let l = Infinity, r = -Infinity, u = Infinity, v = -Infinity;
+      all.forEach((o) => { const m = project(q, o[0], o[1], o[2]); l = Math.min(l, m[0]); r = Math.max(r, m[0]); u = Math.min(u, m[1]); v = Math.max(v, m[1]); });
+      const g = 2 * pad * cam.k, f = Math.min((area.w - g) / (r - l), (area.h - g) / (v - u), 150 * U / cam.k);
+      cam.x += ((l + r) / 2 - area.x - area.w / 2) / cam.k; cam.y += ((u + v) / 2 - area.y - area.h / 2) / cam.k; cam.k *= clamp(f, 0.5, 1.6);
+    }
+    return cam;
   }
 
+  const glide = (x) => { x = clamp(x, 0, 1); return x * x * x * (x * (6 * x - 15) + 10); };
+  /** Each scene is seen from a little further round, and the camera never stands quite still. */
+  const side = (i) => [0, 0.13, -0.09, 0.07, -0.13, 0.1, -0.05][i % 7];
   function cameraAt(t) {
     const i = sceneAt(t);
-    const view = (n) => { let j = n; while (j > 0 && !DRAWN(scenes[j])) j--; return VIEWS[scenes[j].view] || VIEWS.depth; };
+    const seen = (n) => { while (n > 0 && !DRAWN(scenes[n])) n--; return n; };
+    const view = (n) => VIEWS[scenes[seen(n)].view] || VIEWS.depth;
     const now = view(i), then = view(Math.max(0, i - 1));
-    const m = i === 0 ? 1 : ease((t - starts[i]) / Math.min(1.1, scenes[i].seconds * 0.45));
-    const drift = Math.sin((t / Math.max(total, 1)) * Math.PI * 2) * 0.035;
-    const lean = Math.cos(mix(then[1], now[1], m));
-    const yaw = mix(then[0], now[0], m) + (drift + orbit.yaw) * (lean > 0.05 ? 1 : 0), pitch = clamp(mix(then[1], now[1], m) + orbit.pitch, 0.35, Math.PI / 2);
+    const m = i === 0 ? 1 : (stage ? glide : ease)((t - starts[i]) / Math.min(stage ? 1.5 : 1.1, scenes[i].seconds * (stage ? 0.5 : 0.45)));
+    let drift = Math.sin((t / Math.max(total, 1)) * Math.PI * 2) * 0.035, dip = 0, back = 1;
+    const lean = Math.cos(mix(then[1], now[1], m)), whole = t / Math.max(total, 1);
+    if (stage) {
+      drift = mix(side(seen(Math.max(0, i - 1))), side(seen(i)), m) + Math.sin(whole * Math.PI * 1.7 - 0.6) * 0.075;
+      // The film opens low and wide, and settles; then it moves in, hardly to be seen.
+      const open = Math.pow(1 - clamp(t / Math.min(2.6, scenes[0].seconds * 0.8), 0, 1), 3);
+      if (now[1] < 1.5) { dip = -0.2 * open; drift += 0.3 * open; }
+      back = (1 - 0.14 * open) * (0.975 + 0.025 * ease((t - starts[i]) / scenes[i].seconds) * m + (i ? 0.025 * (1 - m) : 0));
+    }
+    const yaw = mix(then[0], now[0], m) + (drift + orbit.yaw) * (lean > 0.05 ? 1 : 0), pitch = clamp(mix(then[1], now[1], m) + dip * (lean > 0.05 ? 1 : 0) + orbit.pitch, 0.35, Math.PI / 2);
     const A = frameFor(Math.max(0, i - 1), yaw, pitch), B = frameFor(i, yaw, pitch);
     // Between two places it steps back a little, so the viewer keeps the overview.
     const far = Math.hypot(A.x - B.x, A.y - B.y) * Math.min(A.k, B.k) / Math.max(area.w, 1);
-    const k = Math.exp(mix(Math.log(A.k), Math.log(B.k), m)) * (1 - Math.min(0.18, far * 0.3) * Math.sin(Math.PI * m));
-    return Object.assign(angles(yaw, pitch), { x: mix(A.x, B.x, m), y: mix(A.y, B.y, m), k, lean });
+    const k = back * Math.exp(mix(Math.log(A.k), Math.log(B.k), m)) * (1 - Math.min(0.18, far * 0.3) * Math.sin(Math.PI * m));
+    return lens(Object.assign(angles(yaw, pitch), { x: mix(A.x, B.x, m), y: mix(A.y, B.y, m), k, lean }));
   }
 
   // --------------------------------------------------------------------------------------------------------- drawing
-  function flat(cam, x, y, z) { // draw on the plane at height z: the unit is one grid step
+  function flat(cam, x, y, z, cx, cy) { // draw on the plane at height z: the unit is one grid step; exact around (cx, cy)
+    if (cam.D) {
+      const e = 0.05, X = x + (cx || 0), Y = y + (cy || 0), o = project(cam, X, Y, z), p = project(cam, X + e, Y, z), q = project(cam, X, Y + e, z);
+      const a = (p[0] - o[0]) / e, b = (p[1] - o[1]) / e, c = (q[0] - o[0]) / e, d = (q[1] - o[1]) / e;
+      ctx.transform(a, b, c, d, o[0] - a * (cx || 0) - c * (cy || 0), o[1] - b * (cx || 0) - d * (cy || 0));
+      return;
+    }
     const o = project(cam, x, y, z);
     ctx.transform(cam.ca * cam.k, cam.sa * cam.se * cam.k, -cam.sa * cam.k, cam.ca * cam.se * cam.k, o[0], o[1]);
   }
@@ -336,41 +373,72 @@
     ctx.restore();
   }
 
-  function drawPart(cam, p, t, on) {
-    const k = out((t - appear[p.id]) / 0.65);
-    if (k <= 0) return;
-    const lift = (1 - k) * 0.9, tone = C[p.kind] || C.plain;
+  /** How a part is seen at a moment: how far it has landed, its colours, and what its words stand on. */
+  function stateOf(p, t, on) {
+    const k = out((t - appear[p.id]) / (stage ? 0.8 : 0.65));
+    if (k <= 0) return null;
+    const lift = (1 - k) * (stage ? 1.1 : 0.9), tone = C[p.kind] || C.plain;
     const v = valueAt(p.id, t);
     const hot = v ? Math.max(0, 1 - (t - v.at) / 0.9) : 0;
-    const a = k * mix(real ? 0.62 : 0.42, 1, on);
-    shadow(cam, p, a, lift);
+    const a = stage ? Math.min(1, k * 1.6) : k * mix(real ? 0.62 : 0.42, 1, on);
     // A colour that was asked for is that colour; otherwise what the thing is made of, or a tint of its kind.
-    const own = p.color || (p.shape && look.finish !== 'neon' && look.finish !== 'lines' ? MADE[p.shape] : null), open = look.finish === 'lines' || look.finish === 'glass';
+    const own = p.color || (p.shape && look.finish !== 'neon' && look.finish !== 'lines' ? MADE[p.shape] : null);
     const top = own ? blend(own, lum(own) > 0.5 ? tone : '#FFFFFF', 0.05 * on + 0.2 * hot) : look.finish === 'neon' ? blend('#0A0912', tone, 0.1 + 0.08 * on + 0.2 * hot) : blend(C.body, tone, (film.theme === 'light' ? 0.1 : 0.16) + 0.1 * on + 0.22 * hot);
     const side = own ? blend(own, '#000000', 0.45) : blend(C.side, tone, 0.3);
     const edge = own ? blend(blend(own, lum(own) > 0.18 ? '#000000' : '#FFFFFF', 0.35), tone, p.color ? hot : 0.25 * on + 0.75 * hot) : look.finish === 'neon' ? tone : blend(C.edge, tone, 0.35 + 0.65 * on);
     // Words lie on what is behind a part that can be seen through.
     const behind = look.finish === 'lines' ? blend(C.plate, top, 0.12) : look.finish === 'glass' ? blend(C.plate, top, 0.3) : top;
     const ink = film.paint || own ? inkOn(behind) : C.ink, soft = film.paint || own ? blend(ink, behind, 0.2) : C.soft;
-    const bright = 1 + on * 0.5 + hot;
-    let area1 = [0, 0, p.w, p.d, p.h];
-    if (p.shape) area1 = shaped(cam, p, a, t, top, side, bright, edge, lift, tone); else box(cam, p, a, top, side, bright, edge, lift);
+    return { p, k, lift, tone, v, hot, a, on, own, top, side, edge, ink, soft, bright: 1 + on * 0.5 + hot };
+  }
+  /** Where the words of a part go: x, y, width and depth from its corner, and their height (`shaped` draws to the same measures). */
+  function faceOf(p) {
+    const { w, d, h } = p, r = Math.min(w, d) / 2;
+    switch (p.shape) {
+      case 'chip': return [0.28, 0.24, w - 0.56, d - 0.48, h];
+      case 'round': return [w / 2 - r * 0.84, d / 2 - r * 0.6, r * 1.68, r * 1.2, h];
+      case 'gear': return [w / 2 - r * 0.72, d / 2 - r * 0.52, r * 1.44, r * 1.04, h];
+      case 'passive': return [0.47, d * 0.1, w - 0.94, d * 0.8, h + 0.01];
+      case 'diode': return [0.36, d * 0.1, w - 1.12, d * 0.8, h + 0.03];
+      case 'connector': return [0.12, 0.74, w - 0.24, d - 0.8, h];
+      case 'coil': return [0.4, 0.26, w - 0.8, d - 0.52, h + 0.07];
+      case 'battery': return [0.12, 0, w - 0.9, d, h];
+      case 'panel': return [0.32, 0.32, w - 0.64, d - 0.64, h];
+      case 'screen': return [0.18, 0.14, w - 0.36, d - 0.28, h];
+      case 'module': return [0.6, 0.14, w - 0.78, d - 0.28, h];
+      default: return stage ? [0.1, 0.1, w - 0.2, d - 0.2, h] : [0, 0, w, d, h];
+    }
+  }
+  function drawPart(cam, p, t, on) {
+    const s = stateOf(p, t, on);
+    if (!s) return;
+    shadow(cam, p, s.a, s.lift);
+    if (p.shape) shaped(cam, p, s.a, t, s.top, s.side, s.bright, s.edge, s.lift, s.tone); else box(cam, p, s.a, s.top, s.side, s.bright, s.edge, s.lift);
+    drawWords(cam, s, s.a, t);
+  }
+  function drawWords(cam, s, a, t) {
+    const { p, lift, tone, v, hot, own, ink, soft } = s, area1 = faceOf(p);
+    if (a < 0.02) return;
     // Words lie on the top face, so they turn with the part.
     ctx.save();
-    flat(cam, p.x + area1[0], p.y + area1[1], p.z + area1[4] + lift);
+    flat(cam, p.x + area1[0], p.y + area1[1], p.z + area1[4] + lift, area1[2] / 2, area1[3] / 2);
     ctx.scale(0.01, 0.01);
     ctx.globalAlpha = a;
-    const w = area1[2] * 100, h = area1[3] * 100, inner = w - (p.shape ? 10 : 28);
-    const has = (values[p.id] || []).length > 0;
+    // Seen from the side, letters on the ground look low: they are drawn a little higher.
+    const high = stage ? Math.min(1.2, 1 / cam.se) : 1; ctx.scale(1, high);
+    const w = area1[2] * 100, h = area1[3] * 100 / high, inner = w - (p.shape ? 10 : 28);
+    // Room for a value is made when the first one comes.
+    const first = (values[p.id] || [])[0], has = first ? (stage ? ease((t - first.at) / 0.4 + 0.35) : 1) : 0;
     const tall = p.d >= 1.5;
     const name = lines(p.label, Math.min(46, p.d * 30), 650, FONT, inner);
     const room = p.sub && tall ? fitted(p.sub, Math.min(24, name.size * 0.6), 500, FONT, inner) : 0;
     // Letters nobody could read are left out: a round part has little room.
-    const sub = room >= (p.shape ? 13 : 0) && room ? { size: room, text: p.sub } : null;
-    const vs = has ? Math.min(42, p.d * 27) : 0;
-    const height = name.rows.length * name.size * 1.08 + (sub ? sub.size * 1.5 : 0) + (has ? vs * 1.55 : 0);
+    const small = stage ? 12 * U : 0; let sub = room >= (p.shape ? 13 : 0) && room && room * cam.k / 100 >= small ? { size: room, text: p.sub } : null;
+    const vs = first ? Math.min(42, p.d * 27) : 0;
+    let height = name.rows.length * name.size * 1.08 + (sub ? sub.size * 1.5 : 0) + vs * 1.55 * has;
+    if (sub && stage && sub.size * Math.min(1, (h - 16) / height) * cam.k / 100 < small) { height -= sub.size * 1.5; sub = null; }
     // All of it stays on the part, whatever has to be said.
-    const fit = Math.min(1, (h - 16) / height);
+    const fit = Math.min(1, (h - (stage && !p.shape ? 30 : 16)) / height);
     ctx.translate(w / 2, h / 2); ctx.scale(fit, fit); ctx.translate(-w / 2, -h / 2);
     let y = (h - height) / 2;
     ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
@@ -441,7 +509,22 @@
     tip(l.path); if (both) tip(l.path.slice().reverse());
   }
 
-  /** What moves along the wires now. */
+  /** What moves along the wires now, for the stage and for the words. */
+  function runsAt(t, i) {
+    const s = scenes[i], b = beat[i], tags = [], runs = {};
+    (s.flows || []).forEach((f) => {
+      const l = linkById[f.link];
+      if (!l) return;
+      const from = b.from + (f.step - 1) * b.each, u = (t - from) / (b.each * 0.82);
+      if (u <= 0) return;
+      const whole = lengthOf(l.path), tone = C[(byId[f.back ? l.to : l.from] || {}).kind] || C.compute, fade = u > 1 ? Math.max(0, 1 - (u - 1) / 0.9) : 1;
+      if (fade <= 0) return;
+      const head = whole * glide(Math.min(u, 1)), tail = u > 1 ? 0 : Math.max(0, head - Math.max(1.6, whole * 0.6)), p = pointAt(f.back ? l.path.slice().reverse() : l.path, head);
+      (runs[l.id] = runs[l.id] || []).push({ from: f.back ? whole - tail : tail, to: f.back ? whole - head : head, tone, a: fade, spot: u <= 1.1 ? [p.x, p.y] : null });
+      if (u <= 1.02) tags.push({ p, text: f.value || '', tone, k: Math.min(1, u * 6) * (u > 0.93 ? Math.max(0, (1.02 - u) / 0.09) : 1) });
+    });
+    return { tags, runs };
+  }
   function drawFlows(cam, t, i) {
     const s = scenes[i], b = beat[i];
     const tags = [];
@@ -691,6 +774,39 @@
     }
   }
 
+  /** The board on its stage. Behind a chart it stays, out of focus and dark. */
+  function staged(t, i, s, u, on, board) {
+    const cam = cameraAt(t), q = canvas.width / W, states = [], ground = parts.find((p) => p.plate);
+    parts.forEach((p) => { if (!p.plate && appear[p.id] !== undefined && appear[p.id] <= t) { const x = stateOf(p, t, on(p.id)); if (x) states.push(x); } });
+    const depth = (p) => (p.x + p.w / 2) * cam.sa + (p.y + p.d / 2) * cam.ca;
+    states.sort((a, b) => a.p.z - b.p.z || depth(a.p) - depth(b.p));
+    const { tags, runs } = runsAt(t, i);
+    const wires = links.map((l) => ({ l, k: ease((t - linkAt[l.id]) / 0.7), on: Math.min(on(l.from), on(l.to)), color: l.kind === 'power' && !real && !C.wires ? blend(C.line, C.power, 0.55) : C.line, runs: (runs[l.id] || []).slice(-3) })).filter((l) => l.k > 0);
+    // What the scene is about stays sharp; around it the lens is soft.
+    const about = (x) => { const f = x && focusOf(x); return f && x.zoom !== false && DRAWN(x) ? f : null; }, m = i ? glide(u / 1.1) : 1, near = about(s), was = i ? about(scenes[i - 1]) : near;
+    const edges = (f) => { const e = [Infinity, Infinity, -Infinity, -Infinity]; (f || []).forEach((id) => { const p = byId[id]; if (p) for (const x of [p.x, p.x + p.w]) for (const y of [p.y, p.y + p.d]) for (const z of [p.z, p.z + p.h]) { const o = project(cam, x, y, z); e[0] = Math.min(e[0], o[0]); e[1] = Math.min(e[1], o[1]); e[2] = Math.max(e[2], o[0]); e[3] = Math.max(e[3], o[1]); } }); return e; };
+    const full = [0, 0, W, H], A = was ? edges(was) : full, B = near ? edges(near) : full, keep = A.map((v, n) => mix(v, B[n], m)), pad = 26 * U;
+    const soft = 0.85 * mix(was ? 1 : 0, near ? 1 : 0, m) * (cam.lean > 0.04 ? 1 : 0.5), k = ease((t - (appear[ground && ground.id] ?? 0) + 0.2) / 0.8);
+    const ok = stage.render({
+      t, w: canvas.width, h: canvas.height, W, H, cx: area.x + area.w / 2, cy: area.y + area.h / 2, cam, samples: slow > 1 ? 1 : 4, thin: 0.9 * U / cam.k, soft: board < 0.99 ? 1 + (1 - board) * 0.95 : soft, keep: [keep[0] - pad, keep[1] - pad, keep[2] + pad, keep[3] + pad],
+      plate: { a: k, top: C.plate, side: C.plate2, rim: C.rim, dot: C.dot, tint: blend(C.plate, '#000000', film.theme === 'light' ? 0.04 : 0.45) }, links: wires,
+      parts: states.map((x) => ({ p: x.p, lift: x.lift, a: x.a, on: x.on, hot: x.hot, top: x.top, side: x.side, edge: x.edge, tone: x.tone, turn: t * 0.7 * (parts.indexOf(x.p) % 2 ? 1 : -1) + (parts.indexOf(x.p) % 2 ? Math.PI / 14 : 0) })),
+    });
+    if (!ok) return false;
+    ctx.save(); ctx.globalAlpha = mix(film.theme === 'light' ? 0.3 : 0.42, 1, board); ctx.drawImage(stage.canvas, 0, 0, W, H); ctx.restore();
+    void q;
+    if (board > 0.5) {
+      const show = (board - 0.5) * 2;
+      if (ground && ground.label && k > 0.5) { ctx.save(); flat(cam, ground.x, ground.y + ground.d, ground.z + ground.h, 0.4, -0.3); ctx.globalAlpha = 0.9 * show * (1 - 0.6 * Math.min(1, soft)); ctx.scale(0.01, 0.01); ctx.fillStyle = C.faint; ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic'; ctx.font = '600 26px ' + FONT; ctx.fillText(ground.label, 34, -20); ctx.restore(); }
+      states.forEach((x) => {
+        const o = project(cam, x.p.x + x.p.w / 2, x.p.y + x.p.d / 2, x.p.z + x.p.h), away = Math.max(keep[0] - o[0], keep[1] - o[1], o[0] - keep[2], o[1] - keep[3], 0) / (0.3 * H);
+        drawWords(cam, x, show * x.a * mix(0.4 * (1 - 0.8 * soft * clamp(away, 0, 1)), 1, x.on), t);
+      });
+      ctx.save(); ctx.globalAlpha = show; drawWidths(cam, t, s, on); if (show > 0.98) drawTags(cam, tags); ctx.restore();
+    }
+    return true;
+  }
+
   function draw(t) {
     t = clamp(t, 0, total - 1e-4);
     ctx.setTransform(canvas.width / W, 0, 0, canvas.height / H, 0, 0);
@@ -702,7 +818,11 @@
     const weight = (f, id) => (!f || f.includes(id) ? 1 : 0);
     const on = (id) => mix(weight(then, id), weight(now, id), m);
     const chart = (x) => (x && !DRAWN(x) ? 1 : 0), board = 1 - mix(chart(scenes[i - 1]), chart(s), ease(u / 0.55));
-    if (board > 0.01 && parts.length) {
+    let board0 = true;
+    if (stage && parts.length) {
+      if (staged(t, i, s, u, on, board)) board0 = false; else { stage = null; draw(t); return; }
+    }
+    if (board0 && board > 0.01 && parts.length) {
       const cam = cameraAt(t);
       ctx.save(); ctx.globalAlpha = 1;
       const seen = parts.filter((p) => appear[p.id] !== undefined && appear[p.id] <= t);
@@ -724,7 +844,7 @@
 
   function resize() {
     if (video) { W = film.width; H = film.height; U = Math.min(W, H) / 1080; canvas.width = W; canvas.height = H; return; }
-    const r = canvas.getBoundingClientRect(), q = Math.min(2, window.devicePixelRatio || 1);
+    const r = canvas.getBoundingClientRect(), q = Math.min([2, 1.5, 1, 1][slow], window.devicePixelRatio || 1);
     W = Math.max(200, r.width); H = Math.max(150, r.height); U = clamp(Math.min(W, H) / 900, 0.55, 1);
     canvas.width = Math.round(W * q); canvas.height = Math.round(H * q);
   }
@@ -736,12 +856,13 @@
   if (video) {
     // HyperFrames asks for each frame by its time.
     const length = film.length || total;
-    let at = 0;
-    const line = { seek: (t) => { at = Number(t) || 0; window.aroFilm.draw(at); return line; }, totalTime: (t) => (t === undefined ? at : line.seek(t)), time: (t) => (t === undefined ? at : line.seek(t)), duration: () => length, totalDuration: () => length, pause: (t) => { if (t !== undefined) line.seek(t); return line; }, play: () => line, paused: () => true, timeScale: () => 1, getChildren: () => [], kill: () => {} };
+    let at = 0, drawn = null;
+    // It asks for each moment three times, once a thousandth of a second away; one picture is enough.
+    const line = { seek: (t) => { at = Number(t) || 0; if (drawn === null || Math.abs(at - drawn) > 0.0015) { drawn = at; window.aroFilm.draw(at); } return line; }, totalTime: (t) => (t === undefined ? at : line.seek(t)), time: (t) => (t === undefined ? at : line.seek(t)), duration: () => length, totalDuration: () => length, pause: (t) => { if (t !== undefined) line.seek(t); return line; }, play: () => line, paused: () => true, timeScale: () => 1, getChildren: () => [], kill: () => {} };
     window.__timelines = window.__timelines || {};
     window.__timelines.root = line;
     window.aroFilm.draw(0);
-    ready.then(() => window.aroFilm.draw(at));
+    ready.then(() => { drawn = at; window.aroFilm.draw(at); });
     return;
   }
 
@@ -757,7 +878,8 @@
     bar.appendChild(b);
   });
   function paint() {
-    draw(time);
+    // Before the first play the scene is shown as it will look, not its empty first moment.
+    draw(time === 0 && !playing ? scenes[0].seconds * 0.8 : time);
     const i = sceneAt(Math.min(time, total - 1e-3)), s = scenes[i];
     if (i !== told) {
       told = i;
@@ -770,6 +892,8 @@
   }
   function tick(now) {
     if (!playing) return;
+    // A device that can't keep up gets fewer points, then softer edges, then the flat drawing. The first pictures take longer anywhere.
+    if (stage && ++frames > 6) { late += now - last > 55 ? 1 : late > 0 ? -0.5 : 0; if (late > 10) { late = 0; frames = 0; if (++slow > 3) { slow = 3; stage = null; } resize(); } }
     time += Math.min(0.1, (now - last) / 1000); last = now;
     if (time >= total) { time = total - 1e-3; play(false); send({ ended: true }); }
     paint();
