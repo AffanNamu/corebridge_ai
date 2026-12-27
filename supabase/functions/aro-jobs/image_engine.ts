@@ -27,7 +27,8 @@ export const IMAGE_MODEL = 'FLUX.2 [klein] 4B (Black Forest Labs, Apache-2.0)';
 const BUCKET = 'aro-assets';
 /** Credits per image (aro_engines.credits; the plan shows the real price). */
 export const IMAGE_CREDITS = 10;
-export const MAX_PROMPT = 2000;
+/** Characters in the user's own words; the check turns them into at most MAX_PROMPT_EN for the model. */
+export const MAX_PROMPT = 4000;
 export const MAX_REFERENCES = 4;
 const MAX_REFERENCE_BYTES = 12_000_000;
 const MAX_IMAGE_BYTES = 20_000_000;
@@ -38,7 +39,7 @@ export const QUEUE_CHECK_MS = 150_000;
 const HEALTH_EVERY_MS = 30_000;
 export const NO_WORKER_MS = 240_000;
 
-/** Picture shapes: width x height, multiples of 16, about one to 1.1 megapixels. */
+/** Picture shapes and the size of an edit: width x height, multiples of 16, about one to 1.1 megapixels. */
 export const SHAPES: Record<string, { width: number; height: number; label: string }> = {
   square: { width: 1024, height: 1024, label: 'Square (1:1)' },
   portrait: { width: 864, height: 1152, label: 'Portrait (3:4)' },
@@ -46,6 +47,20 @@ export const SHAPES: Record<string, { width: number; height: number; label: stri
   wide: { width: 1344, height: 768, label: 'Wide (16:9)' },
   tall: { width: 768, height: 1344, label: 'Tall (9:16)' },
 };
+
+/**
+ * New pictures are drawn larger (1.3 to 1.6 megapixels) and in 8 steps instead of 4: in the comparison of 27 December
+ * 2026 that, with a longer description, was the difference between a flat and a detailed picture (docs/ARO_IMAGE.md).
+ */
+const DRAW_SIZES: Record<string, { width: number; height: number }> = {
+  square: { width: 1248, height: 1248 },
+  portrait: { width: 1088, height: 1440 },
+  landscape: { width: 1440, height: 1088 },
+  wide: { width: 1536, height: 864 },
+  tall: { width: 864, height: 1536 },
+};
+const DRAW_STEPS = 8;
+const EDIT_STEPS = 4;
 
 /** A shape named in a request ("a wide banner", "phone wallpaper", "Instagram story"), if any. */
 export function shapeFromText(text: string): string | undefined {
@@ -55,6 +70,8 @@ export function shapeFromText(text: string): string | undefined {
   if (/\b(portrait|poster|flyer|3:4|book cover|a4)\b/.test(t)) return 'portrait';
   if (/\b(landscape|4:3)\b/.test(t)) return 'landscape';
   if (/\b(square|1:1|profile picture|avatar|instagram post|logo|icon)\b/.test(t)) return 'square';
+  // A long description, or a named wide view, is a scene with many things in it: they need room side by side.
+  if (/\b(panorama|panoramic|cityscape|skyline|scenery|mansion|palace|landscape)\b/.test(t) || t.split(/\s+/).length > 60) return 'landscape';
   return undefined;
 }
 
@@ -125,9 +142,12 @@ function ownPath(path: string, userId: string): boolean {
   return path.startsWith(`${userId}/`) && !path.includes('..') && !path.includes('//') && path.length <= 500;
 }
 
-export function sizeFor(input: Record<string, any>) {
-  return SHAPES[typeof input.shape === 'string' && input.shape in SHAPES ? input.shape : 'square'];
+export function sizeFor(input: Record<string, any>): { width: number; height: number } {
+  const shape = typeof input.shape === 'string' && input.shape in SHAPES ? input.shape : 'square';
+  return references(input).length ? SHAPES[shape] : DRAW_SIZES[shape];
 }
+
+const stepsFor = (input: Record<string, any>) => references(input).length ? EDIT_STEPS : DRAW_STEPS;
 
 async function rp(deps: ImageDeps, path: string, init: RequestInit & { timeoutMs: number }): Promise<Response> {
   const { timeoutMs, ...rest } = init;
@@ -249,7 +269,7 @@ export const imageGenerate: JobEngine = {
         }
         const body = {
           input: {
-            mode: 'generate', prompt: s.prompt_en, width: size.width, height: size.height, count: 1, steps: 4, seed: s.seed,
+            mode: 'generate', prompt: s.prompt_en, width: size.width, height: size.height, count: 1, steps: stepsFor(job.input), seed: s.seed,
             reference_urls, upload_urls: [upload], tag: await tagFor(job.id),
           },
           policy: { executionTimeout: 600_000, ttl: 1_800_000 },
@@ -399,7 +419,7 @@ async function save(
     engine: IMAGE_ENGINE_NAME, model: IMAGE_MODEL, model_revision: typeof out.revision === 'string' ? out.revision : null,
     width: Number(info.width) || size.width, height: Number(info.height) || size.height,
     shape: typeof job.input.shape === 'string' && job.input.shape in SHAPES ? job.input.shape : s.size ? 'photo' : 'square',
-    seed: Number(info.seed ?? s.seed), steps: 4, prompt_en: s.prompt_en, edit, reference_paths: (s.photos ?? []).map((p: any) => p.path),
+    seed: Number(info.seed ?? s.seed), steps: stepsFor(job.input), prompt_en: s.prompt_en, edit, reference_paths: (s.photos ?? []).map((p: any) => p.path),
     watermark: { kind: 'aro-dct-v1', tag }, ai_generated: true, gpu: typeof out.gpu === 'string' ? out.gpu : null, gpu_ms: gpuMs ?? null,
     runs: Number(s.runs ?? 1), check_cost_usd: Math.round((Number(s.check_cost ?? 0) + outputCost) * 10000) / 10000,
     thumbnail_path: path, label: 'Made with ARO Image (AI-generated)',

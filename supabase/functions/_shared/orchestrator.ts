@@ -47,7 +47,7 @@ import { lengthFromText } from '../aro-jobs/model3d_engine.ts';
 import { aspectFromBrief, secondsFromBrief } from '../aro-jobs/video_engine.ts';
 import { AD_DEFAULTS, adFacts, adSubject, isAdRequest } from './video/ad.ts';
 import { animationSettings, estimateMinutes } from './animation.ts';
-import { editShapeFromText, IMAGE_CREDITS, MAX_REFERENCES, SHAPES, shapeFromText } from '../aro-jobs/image_engine.ts';
+import { editShapeFromText, IMAGE_CREDITS, MAX_PROMPT as IMAGE_PROMPT_MAX, MAX_REFERENCES, SHAPES, shapeFromText } from '../aro-jobs/image_engine.ts';
 import { quickRefusal } from './image_safety.ts';
 import { asksPhotoEdit, type EarlierPicture, editsEarlier, namesOwnPhoto, refersToPicture, whichPicture } from './photo_edits.ts';
 import { CAR_BRANDS, estimateShowcaseMinutes, MUSIC_VIDEO, OWN_MODEL, OWN_SONG, SHOWCASE_LIBRARY, showcaseSettings, VEHICLE_FILM } from './showcase.ts';
@@ -229,7 +229,7 @@ export function proposeImage(text: string, photoCount: number, followUp = false)
   const { count, capped } = imageCount(t);
   // An edit keeps the photo's own shape (the engine measures it) unless another one is asked for.
   const shape = edit ? editShapeFromText(t) : shapeFromText(t) ?? 'square';
-  const prompt = t.slice(0, 2000);
+  const prompt = t.slice(0, IMAGE_PROMPT_MAX);
   const what = edit ? 'Edit' : 'Image';
   const jobs: ProposedJob[] = Array.from({ length: count }, (_, i) => ({
     engine: 'image.generate',
@@ -240,7 +240,7 @@ export function proposeImage(text: string, photoCount: number, followUp = false)
   return {
     title: `${edit ? 'Photo edit' : count > 1 ? `${count} images` : 'Image'}: ${topic(t)}`,
     summary: `ARO Image 1.0 (built on FLUX.2 [klein] 4B, an open model) ${edit ? 'edits your photo' : 'makes the picture'} in ${shape ? SHAPES[shape].label.toLowerCase() : 'its own shape'}, ` +
-      'checks it is safe and saves it to your Library with an invisible ARO watermark and an "AI-generated" label. About 10 seconds an image; ' +
+      'checks it is safe and saves it to your Library with an invisible ARO watermark and an "AI-generated" label. Usually under a minute an image; ' +
       'the first one after a quiet spell can take a few minutes.',
     notes: [
       ...(capped ? [`ARO Image makes up to ${MAX_IMAGES_PER_REQUEST} images at a time, so this plan has ${MAX_IMAGES_PER_REQUEST}.`] : []),

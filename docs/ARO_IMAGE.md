@@ -50,7 +50,44 @@ scene with 20 things in it.
 | Qwen-Image-2512 (20B) | Apache-2.0 | about 1.8 MP | 24 GB only when compressed | Older and heavier |
 
 The scores are the makers' own. `infra/image_worker/compare/` draws the same scenes with today's model, today's model at its best
-and HiDream-O1 on one rented GPU, with times and memory. Nothing of the live ARO Image is touched. **Not run yet.**
+and HiDream-O1 on one rented GPU, with times and memory. Nothing of the live ARO Image is touched.
+
+**Result (27 December 2026, one NVIDIA A40, about 14 minutes, about $0.14).** Four scenes, same seeds, every picture kept and looked at:
+
+| | Size | Time | Memory | What it looked like |
+|---|---|---|---|---|
+| klein as it was (short text, 4 steps) | 1152 x 864 | 2.1 s | 18.5 GB | Things left out, two of some things, monks and a lion fused |
+| klein at its best (long text, 8 steps) | 1536 x 1024 | 6.1 to 6.7 s | 19.9 GB | Much better; the best faces, skin and cloth. In the crowded scene a lion and a tiger, and a horse and a cow, became one animal |
+| HiDream-O1, 16 bit | 2496 x 1664 | 28 to 30 s | 18.4 GB | The best layout by far: nearly everything in its place. Small faces smeared, surfaces look painted |
+| HiDream-O1, 32 bit | 2496 x 1664 | 34 s | 36.3 GB | No visible gain over 16 bit |
+| **HiDream-O1, then klein over it as an edit** | 2496 x 1664 | 30 + 13.7 s | 26.2 GB for the edit | **The best of all**: the layout stays and stone, fur and leaves look photographed. Small faces still need the next step |
+| **... then each group of people drawn again at 1 megapixel** | the same | + 4 to 5 s a group | 18.5 GB | Clear, natural faces and correct hands, as long as the text says who the people are. Without it, monks came back with hair, and once with an extra head |
+
+Faults that remained in the best pictures: one lion with tiger stripes, an elephant left out in one of two, three monks where the text
+said four, and unreadable letters on a lorry and a number plate.
+
+What came of it: longer descriptions, larger pictures and 8 steps for the live ARO Image (next section), and ARO Image 2.0 (built, not live).
+
+### New pictures since 27 December 2026
+
+Still FLUX.2 [klein] 4B on the same GPU, but used properly: the request check writes 180 to 300 words for a scene with many things in it, with a
+place, colour and size for each (before: 60 to 120 words for everything); pictures are 1.3 to 1.6 megapixels instead of 1 to 1.1; 8 steps instead
+of 4. A long description, or words such as "mansion" or "skyline", gives a landscape picture unless a shape is named. Descriptions may be 4,000
+characters long (before: 2,000). Edits of photos are unchanged. The price is unchanged: 10 credits. The GPU time per picture goes from about 2 s to 6.5 s
+on an A40; on the live 24 GB GPUs it has not been measured yet. Klein still writes nonsense letters where a text mentions lettering, so the
+check now describes room for words as plain sky, wall or paper.
+
+### ARO Image 2.0 (built, not live)
+
+`infra/image_worker/best.py` runs the three steps of the table for mode `best`; `scene.py` holds HiDream-O1 and the face finder in a process of
+their own, because the two models need different versions of the same Python packages.
+
+- **People without help.** In the test the people were marked by hand. The worker finds them with YuNet: in both crowded test pictures it found the
+  same six people and made the same two groups. Golden statues and lions are also seen as faces, so skin colour decides: people of every skin tone
+  measured a hue of 6 to 28 degrees, the statue and the lion 34 to 46.
+- **Bad repairs are thrown away.** A repaired group must show as many faces as before and must not have moved. This caught the extra head.
+- **Drawings stay drawings.** The finish and the people step only run for photographs.
+- **Not tested on a GPU yet:** the three steps in one worker, both models on one 48 GB card (18.4 + 26.2 GB measured apart), and the start time.
 
 ## What people can do
 
@@ -191,7 +228,7 @@ work in Image Studio, where the request check reads any language).
 
 ## Tests
 
-- Worker: `python3 -B -m unittest discover infra/image_worker/tests` (15 tests, including the watermark).
+- Worker: `python3 -B -m unittest discover infra/image_worker/tests` (26 tests: the watermark, and ARO Image 2.0's steps with stand-ins for the models).
 - Backend: `deno test -A tests/image_test.ts` (the engine against a fake RunPod and fake checker, refusals,
   money rules, the stuck queue, photo shapes, chat routing and follow-ups) and `tests/photo_edits_test.ts` (which
   sentences start an edit).
@@ -199,4 +236,4 @@ work in Image Studio, where the request check reads any language).
 
 ## Not built yet
 
-Masked inpainting, upscaling, signed C2PA manifests, and more than 4 images per request.
+ARO Image 2.0 on its own endpoint, the engine and price for it, masked inpainting, upscaling, signed C2PA manifests, and more than 4 images per request.

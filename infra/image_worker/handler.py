@@ -6,7 +6,7 @@ loaded here. The weights come from RunPod's model cache when the endpoint has on
 otherwise they are downloaded once per worker from Hugging Face at the pinned commit.
 
 Input (job["input"]):
-  mode:            "generate" (default) | "detect"
+  mode:            "generate" (default) | "detect" | "best" (ARO Image 2.0, best.py; only where ARO_SCENE=1)
   prompt:          what to draw, or how to change the reference images (1..2000 characters)
   width, height:   256..1536, multiples of 16, at most 2 megapixels (default 1024 x 1024)
   count:           1..4 images (default 1); image i uses seed + i
@@ -303,6 +303,10 @@ class Model:
         self.gpu = torch.cuda.get_device_name(0) if torch.cuda.is_available() else "cpu"
         self.load_ms = int((time.time() - started) * 1000)
 
+    def free(self) -> None:
+        """Gives memory that is not in use back to the GPU, for the scene painter's process (best.py)."""
+        self.torch.cuda.empty_cache()
+
     def generate(self, prompt: str, width: int, height: int, steps: int, seed: int, refs: list[Image.Image]) -> Image.Image:
         gen = self.torch.Generator(device="cuda" if self.gpu != "cpu" else "cpu").manual_seed(seed)
         out = self.pipe(image=refs or None, prompt=prompt, width=width, height=height, num_inference_steps=steps,
@@ -321,9 +325,9 @@ def model():
     return _MODEL
 
 
-def png_bytes(img: Image.Image, tag: bytes, seed: int) -> bytes:
+def png_bytes(img: Image.Image, tag: bytes, seed: int, software: str = SOFTWARE) -> bytes:
     info = PngImagePlugin.PngInfo()
-    info.add_text("Software", SOFTWARE)
+    info.add_text("Software", software)
     info.add_text("ai_generated", "true")
     info.add_text("DigitalSourceType", "http://cv.iptc.org/newscodes/digitalsourcetype/trainedAlgorithmicMedia")
     info.add_text("aro_tag", tag.hex())
@@ -375,6 +379,10 @@ def handler(job):
             return generate(inp)
         if mode == "detect":
             return detect(inp)
+        if mode == "best" and os.environ.get("ARO_SCENE") == "1":
+            import best
+
+            return best.generate(inp, sys.modules[__name__])
         raise WorkerError("bad_input", f"Unknown mode {mode!r}.")
     except WorkerError as err:
         return err.payload()
@@ -385,5 +393,11 @@ def handler(job):
 
 if __name__ == "__main__":
     import runpod
+
+    if os.environ.get("ARO_SCENE") == "1":
+        # Both models load at once, before the first job is asked for.
+        import best
+
+        best.scene()
 
     runpod.serverless.start({"handler": handler})

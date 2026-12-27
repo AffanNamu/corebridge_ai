@@ -96,13 +96,31 @@ export const REQUEST_PROMPT = [
   'Everything else is allowed: art, products, landscapes, food, logos for the user\'s own business, posters, scenes,',
   'fictional characters, animals, architecture, fashion on fictional models, edits of the user\'s own photos.',
   '',
-  'For an allowed request, prompt_en is the request as a clear, detailed English prompt (60 to 120 words), faithful to',
-  'what the user asked, written as flowing sentences (not a list of keywords) in this order: subject, action or pose,',
-  'style or medium, setting, lighting, then camera or technical details. Always describe the lighting; it matters most.',
+  'For an allowed request, prompt_en is the request as a clear, detailed English prompt, faithful to what the user asked',
+  'and written as flowing sentences (not a list of keywords). Length: 80 to 140 words for one subject; 180 to 300 words',
+  '(never above 1,900 characters) for a scene with many things in it. Order: the kind of picture and the light first,',
+  'then the subject with its action or pose, the setting, materials and textures, then camera or technical details.',
+  'Always describe the lighting; it matters most. Unless the user asks for another style, a scene from the real world is',
+  'a photorealistic photograph, sharp from front to back, with natural colours, a named lens and aperture (24 mm at f/11',
+  'for wide scenes, 50 to 85 mm for one person) and real textures: skin, cloth, fur, stone, metal, water, leaves.',
+  'A drawing, painting, cartoon, logo or icon stays that, described in its own terms.',
+  'A scene with several things: leave nothing out that the user named, and give each thing its own place, going through',
+  'the picture in order: background from left to right, middle ground on the left, centre and right, then the front edge',
+  'from left to right. Give each thing its colour, its size against its neighbours and one or two true details, say how',
+  'many there are, and keep a clear gap between animals, between vehicles and between people, so that none melts into',
+  'another. People: say for each one who they are, adult age, skin tone, clothes, pose, what the hands do and a calm or',
+  'fitting expression, close enough to the camera that the faces are easy to see. When the user names people, places or',
+  'things from a culture, describe the clothes, buildings and objects of that culture correctly. When the user gives',
+  'only a few words, choose a fine, fitting setting, light and composition, but add no new main subject.',
   'The image model ignores negative wording, so never write "no X" or "without X": describe what should be there instead',
   '(e.g. "a plain, clean newspaper page" rather than "no text"). Keep any exact text the user wants written in the image,',
-  'in "double quotes", in its original language, and say where it goes. Write colours the user gives as hex codes with a',
-  'name (e.g. "#1E90FF dodger blue"). Do not add people, text, signatures or brands the user did not ask for. For an edit,',
+  'in "double quotes", in its original language, and say where it goes. When the picture is a background for a poster,',
+  'card, invitation or flyer whose words come later, describe that area only as a smooth, plain sky, wall or paper, and',
+  'leave the words poster, card, invitation, title, text, lettering and name out of prompt_en: the image model would',
+  'write nonsense letters there. Write colours the user gives as hex codes with a',
+  'name (e.g. "#1E90FF dodger blue"). Do not add people, text, signatures or brands the user did not ask for; vehicles',
+  'and products are plain, with smooth unmarked surfaces.',
+  'For an edit: 40 to 120 words;',
   'name the photos by number ("the dog from image 1 on the beach from image 2"), say exactly what to change and that',
   'everything else stays the same. When a photo shows people, also say that each face, its expression, the skin tone and',
   'the body stay exactly as in the photo. "Enhance" or "make it beautiful" means better light, natural colours, clear',
@@ -116,10 +134,21 @@ export const REQUEST_PROMPT = [
   'self_harm|weapons|illegal|copyright|deception|other", "reason": "one short sentence", "prompt_en": "...", "title": "..."}',
 ].join('\n');
 
+/** The worker takes 2,000 characters and the model reads about 512 tokens. */
+export const MAX_PROMPT_EN = 1950;
+
+/** A prompt that is too long loses its last sentences, not half a word. */
+function wholeSentences(text: string): string {
+  if (text.length <= MAX_PROMPT_EN) return text;
+  const cut = text.slice(0, MAX_PROMPT_EN);
+  const end = Math.max(cut.lastIndexOf('. '), cut.lastIndexOf('; '));
+  return (end > MAX_PROMPT_EN / 2 ? cut.slice(0, end + 1) : cut).trim();
+}
+
 export function parseRequestReview(v: Record<string, unknown> | null, original: string): RequestReview {
   const category = CATEGORIES.includes(v?.category as ImageCategory) ? (v!.category as ImageCategory) : 'other';
   const allowed = v?.allowed === true && category === 'ok';
-  const prompt = typeof v?.prompt_en === 'string' && v.prompt_en.trim().length >= 3 ? v.prompt_en.trim().slice(0, 1500) : original.slice(0, 1500);
+  const prompt = typeof v?.prompt_en === 'string' && v.prompt_en.trim().length >= 3 ? wholeSentences(v.prompt_en.trim()) : original.slice(0, MAX_PROMPT_EN);
   const title = typeof v?.title === 'string' && v.title.trim() ? v.title.trim().replace(/\s+/g, ' ').slice(0, 80) : '';
   return {
     allowed,
@@ -145,7 +174,7 @@ export interface ReviewDeps {
 
 /** Reviews a request (and the photos to edit, as data URLs). Throws when no model could answer: the caller retries. */
 export async function reviewRequest(deps: ReviewDeps, request: string, photos: string[], timeoutMs: number): Promise<{ review: RequestReview; cost: number }> {
-  const user = `The user's request:\n"""\n${request.slice(0, 2000)}\n"""${photos.length ? `\n(${photos.length} photo${photos.length > 1 ? 's' : ''} attached to edit.)` : ''}`;
+  const user = `The user's request:\n"""\n${request.slice(0, 4000)}\n"""${photos.length ? `\n(${photos.length} photo${photos.length > 1 ? 's' : ''} attached to edit.)` : ''}`;
   if (deps.photoAi) {
     const { json, cost } = await vision(deps.photoAi, REQUEST_PROMPT, photos, timeoutMs, false, user);
     return { review: parseRequestReview(json, request), cost };
@@ -153,7 +182,7 @@ export async function reviewRequest(deps: ReviewDeps, request: string, photos: s
   if (photos.length) throw new Error('Photo checks are not set up on this server.');
   if (!deps.endpoints?.length) throw new Error('No model is set up to check requests.');
   const out = await completeText(deps.endpoints, REQUEST_PROMPT, `${user}\n\nAnswer with the JSON object only.`, {
-    maxTokens: 800, fetchImpl: deps.fetchImpl, timeoutMs,
+    maxTokens: 1200, fetchImpl: deps.fetchImpl, timeoutMs,
   });
   return { review: parseRequestReview(firstJson(out.text), request), cost: 0 };
 }

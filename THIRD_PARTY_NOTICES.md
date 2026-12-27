@@ -251,6 +251,10 @@ word times.
 **YuNet** face detector (https://github.com/opencv/opencv_zoo, `opencv/face_detection_yunet`), MIT, Copyright (c) 2020 Shiqi Yu,
 at a pinned revision, checked by sha256.
 
+**HiDream-O1-Image** (https://github.com/HiDream-ai/HiDream-O1-Image, `HiDream-ai/HiDream-O1-Image-Dev-2604`), MIT, Copyright (c) 2026
+HiDream.ai. ARO Image 2.0's scene painter (`infra/image_worker/scene.py`) downloads its code and weights at a pinned revision, the code
+checked by sha256, and turns off flash attention as its makers describe. It also uses YuNet (above) to find faces.
+
 **OpenCV** (`opencv-python-headless` 4.14.0.94, https://opencv.org), Apache-2.0, Copyright (C) OpenCV team and contributors.
 
 The MIT licence text is the same as the one reproduced above for obra/superpowers, with the copyright lines given here.

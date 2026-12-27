@@ -588,7 +588,7 @@ const pcm = <String, String>{
   'Photos to edit (optional, up to {})': 'Photos to edit (if you want, up to {})',
   'Remove photo': 'Comot photo',
   'Take photo': 'Snap photo',
-  '{}About 10 seconds an image; the first one after a quiet spell can take a few minutes. If it fails or is refused, your credits come back.': '{}About 10 seconds for one image; di first one after e don quiet small fit take few minutes. If e no work or e refuse, your credits go come back.',
+  '{}Usually under a minute an image; the first one after a quiet spell can take a few minutes. If it fails or is refused, your credits come back.': '{}E no dey reach one minute for one image; di first one after e don quiet small fit take few minutes. If e no work or e refuse, your credits go come back.',
   '{} credits ({} per image). ': '{} credits ({} for one image). ',
   'No images yet. Make one above, or ask ARO in the chat ("draw…"); they are saved here and in your Library.': 'No images yet. Make one up there, or ask ARO for chat ("draw…"); dem go dey here and for your Library.',
   'Files can be up to 10 MB.': 'Files fit be up to 10 MB.',

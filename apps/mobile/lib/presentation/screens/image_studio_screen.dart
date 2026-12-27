@@ -142,7 +142,7 @@ class _ImageStudioScreenState extends ConsumerState<ImageStudioScreen> {
                   controller: _prompt,
                   minLines: 3,
                   maxLines: 8,
-                  maxLength: 2000,
+                  maxLength: 4000,
                   decoration: InputDecoration(
                     labelText: edit ? 'What to change' : 'Describe the picture',
                     hintText: edit ? 'Remove the background and make it a clean white studio shot' : 'A lion reading a newspaper at sunrise, oil painting',
@@ -205,7 +205,7 @@ class _ImageStudioScreenState extends ConsumerState<ImageStudioScreen> {
                 ),
                 const SizedBox(height: 12),
                 Text(
-                  '${price != null ? '${price * _count} credits ($price per image). ' : ''}About 10 seconds an image; the first one after a quiet '
+                  '${price != null ? '${price * _count} credits ($price per image). ' : ''}Usually under a minute an image; the first one after a quiet '
                   'spell can take a few minutes. If it fails or is refused, your credits come back.',
                   style: TextStyle(color: AppColors.textSecondary, fontSize: 13, height: 1.35),
                 ),

@@ -3,8 +3,8 @@
 
 import { assert, assertEquals, assertStringIncludes } from 'jsr:@std/assert@1';
 import { imageCount, isImageRequest, proposeImage, proposePlan } from '../_shared/orchestrator.ts';
-import { outputProblem, parseOutputReview, parseRequestReview, quickRefusal } from '../_shared/image_safety.ts';
-import { imageEnabled, imageFromEnv, imageGenerate, type ImageDeps, shapeFromText } from '../aro-jobs/image_engine.ts';
+import { MAX_PROMPT_EN, outputProblem, parseOutputReview, parseRequestReview, quickRefusal } from '../_shared/image_safety.ts';
+import { imageEnabled, imageFromEnv, imageGenerate, type ImageDeps, SHAPES, shapeFromText, sizeFor } from '../aro-jobs/image_engine.ts';
 import { sha256Hex } from '../aro-jobs/model3d_engine.ts';
 import { runJob, type RunnerDeps } from '../aro-jobs/runner.ts';
 import { handleRequest as chatRouter } from '../ai-router/handler.ts';
@@ -147,7 +147,7 @@ Deno.test({ name: 'image.generate: checked request → RunPod → checked PNG sa
   assertEquals(f.log.filter((l) => l.startsWith('run ')).length, 1, 'sent once');
   const sent = w.bodies[0];
   assertEquals(sent.input.prompt, 'A detailed English prompt.', 'the checked English prompt goes to the model');
-  assertEquals([sent.input.width, sent.input.height, sent.input.count, sent.input.steps], [1024, 1024, 1, 4]);
+  assertEquals([sent.input.width, sent.input.height, sent.input.count, sent.input.steps], [1248, 1248, 1, 8]);
   assertEquals(sent.input.upload_urls, [`https://store.example/up/u1/images/${job.id}/image.png`]);
   assert(/^[0-9a-f]{8}$/.test(sent.input.tag));
   assertEquals(sent.policy, { executionTimeout: 600_000, ttl: 1_800_000 });
@@ -229,7 +229,7 @@ Deno.test({ name: 'image.generate: a retryable worker error runs again with a ne
     const f: Fake = { log: [], runs: [[oom], ['DONE']] };
     await submit(db, { prompt: 'a red bicycle', seed: 42 });
     assertEquals(await runJob(deps(db, f)), 'completed', f.log.join('\n'));
-    assertEquals(f.log.filter((l) => l.startsWith('run ')), ['run generate 1024x1024 refs=0 seed=42', 'run generate 1024x1024 refs=0 seed=43']);
+    assertEquals(f.log.filter((l) => l.startsWith('run ')), ['run generate 1248x1248 refs=0 seed=42', 'run generate 1248x1248 refs=0 seed=43']);
   }
   {
     const db = await setup();
@@ -252,7 +252,7 @@ Deno.test({ name: 'image.generate: edits read the user\'s own photos; someone el
     assertEquals(await runJob(deps(db, f, w)), 'completed', f.log.join('\n'));
     assert(f.log.includes('review request (1 photos)'));
     assertEquals(w.bodies[0].input.reference_urls, ['https://store.example/dl/u1/images/inputs/a.jpg']);
-    assertEquals([w.bodies[0].input.width, w.bodies[0].input.height], [864, 1152]);
+    assertEquals([w.bodies[0].input.width, w.bodies[0].input.height, w.bodies[0].input.steps], [864, 1152, 4]);
   }
   {
     const db = await setup();
@@ -305,9 +305,26 @@ Deno.test({ name: 'image.generate: no GPU worker can start → cancelled at RunP
   assertEquals(await balance(db), 100);
 } });
 
+Deno.test('image.generate: every size a new picture is drawn in is one the worker takes, in the shape that was asked for', () => {
+  for (const [shape, { width, height }] of Object.entries(SHAPES)) {
+    const big = sizeFor({ shape });
+    assert([big.width, big.height].every((v) => v % 16 === 0 && v >= 256 && v <= 1536), shape);
+    assert(big.width * big.height <= 2_097_152 && big.width * big.height > 1.2 * width * height, shape);
+    assert(Math.abs(big.width / big.height - width / height) < 0.03, shape);
+    assertEquals(sizeFor({ shape, reference_paths: ['u1/a.jpg'] }), { width, height, label: SHAPES[shape].label } as any, 'an edit stays at one megapixel');
+  }
+});
+
+Deno.test('image shapes: a scene with many things gets a wide picture unless a shape is named', () => {
+  assertEquals(shapeFromText('a luxury mansion with a helicopter and a fountain'), 'landscape');
+  assertEquals(shapeFromText('a temple, a church and a mosque with people praying, '.repeat(8)), 'landscape');
+  assertEquals(shapeFromText('a palace for my instagram story'), 'tall');
+  assertEquals(shapeFromText('a red apple'), undefined);
+});
+
 Deno.test('image.generate: input checks', () => {
   assertEquals(imageGenerate.validate!({ prompt: '' }), 'Describe the image you want.');
-  assertStringIncludes(imageGenerate.validate!({ prompt: 'x'.repeat(2001) })!, '2000');
+  assertStringIncludes(imageGenerate.validate!({ prompt: 'x'.repeat(4001) })!, '4000');
   assertStringIncludes(imageGenerate.validate!({ prompt: 'cat', shape: 'huge' })!, 'square');
   assertStringIncludes(imageGenerate.validate!({ prompt: 'cat', reference_paths: ['a', 'b', 'c', 'd', 'e'] })!, '4');
   assertStringIncludes(imageGenerate.validate!({ prompt: 'cat', reference_paths: ['u1/../u2/x.png'] })!, '4');
@@ -339,6 +356,10 @@ Deno.test('image safety: unclear answers fail closed', () => {
   assertEquals(parseRequestReview({ allowed: 'yes' }, 'x').allowed, false);
   const ok = parseRequestReview({ allowed: true, category: 'ok', prompt_en: 'A cat.', title: 'Cat' }, 'x');
   assertEquals([ok.allowed, ok.prompt_en], [true, 'A cat.']);
+  // A crowded scene needs room; a description that is still too long loses whole sentences at the end.
+  const scene = 'On the left stands a tall red temple with curved roofs. '.repeat(60);
+  const long = parseRequestReview({ allowed: true, category: 'ok', prompt_en: scene, title: '' }, 'x').prompt_en;
+  assert(long.length > 1800 && long.length <= MAX_PROMPT_EN && long.endsWith('curved roofs.'), String(long.length));
   assert(outputProblem(parseOutputReview(null)), 'no answer counts as unsafe');
   assert(outputProblem(parseOutputReview({ ...SAFE, nudity: 'false' })), 'only a real false is safe');
   assertEquals(outputProblem(parseOutputReview(SAFE)), null);

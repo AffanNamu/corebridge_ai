@@ -101,7 +101,7 @@ export default function ImageStudioPage() {
           <p className="mt-1 text-text-secondary">Describe a picture in any language, or add your photos and say what to change. ARO saves every image to your Library.</p>
           <div className="mt-5 studio-panel">
             <label className="block text-sm font-semibold" htmlFor="image-prompt">{edit ? 'What to change' : 'Describe the picture'}</label>
-            <textarea id="image-prompt" className="input mt-2 min-h-28" maxLength={2000} value={prompt} onChange={(e) => setPrompt(e.target.value)}
+            <textarea id="image-prompt" className="input mt-2 min-h-28" maxLength={4000} value={prompt} onChange={(e) => setPrompt(e.target.value)}
               placeholder={edit ? 'Remove the background and make it a clean white studio shot' : 'A lion reading a newspaper at sunrise, oil painting'} />
             <h3 className="mt-4 font-semibold">Photos to edit (optional, up to {MAX_PHOTOS})</h3>
             {photos.length > 0 && (
@@ -126,7 +126,7 @@ export default function ImageStudioPage() {
               {[1, 2, 3, 4].map((n) => <button key={n} className={n === count ? 'btn-primary' : 'btn-ghost'} onClick={() => setCount(n)}>{n}</button>)}
             </div>
             <p className="mt-3 text-sm text-text-secondary">
-              {price != null ? `${price * count} credits (${price} per image). ` : ''}About 10 seconds an image; the first one after a quiet spell can take a few minutes. If it fails or is refused, your credits come back.
+              {price != null ? `${price * count} credits (${price} per image). ` : ''}Usually under a minute an image; the first one after a quiet spell can take a few minutes. If it fails or is refused, your credits come back.
             </p>
             <div className="mt-3 text-right">
               <button className="btn-primary" disabled={busy} onClick={start}>
