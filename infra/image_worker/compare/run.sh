@@ -23,8 +23,10 @@ nvidia-smi --query-gpu=name,memory.total,driver_version --format=csv
 
 step "installing"
 uv venv -q --system-site-packages /venv/klein && uv pip install -q --python /venv/klein/bin/python --require-hashes --no-deps -r klein.txt || finish "klein packages failed"
-uv venv -q --system-site-packages /venv/hidream && uv pip install -q --python /venv/hidream/bin/python \
+# pip, not uv: it sees the image's own PyTorch and leaves it alone.
+python3 -m venv --system-site-packages /venv/hidream && /venv/hidream/bin/pip install -q --no-cache-dir \
   transformers==4.57.1 diffusers==0.36.0 accelerate==1.13.0 einops scipy tqdm "numpy<2.4" "pillow<13" sentencepiece || finish "hidream packages failed"
+/venv/hidream/bin/python -c "import torch, torchvision; assert torch.__version__.startswith('2.8') and torch.cuda.is_available(), torch.__version__" || finish "PyTorch is not the image's own"
 curl -fsSL "https://codeload.github.com/HiDream-ai/HiDream-O1-Image/tar.gz/$HIDREAM_CODE" | tar xz && mv "HiDream-O1-Image-$HIDREAM_CODE" hidream || finish "hidream code failed"
 # Their own instruction for machines without flash-attn: ordinary attention instead.
 sed -i 's/"use_flash_attn": True/"use_flash_attn": False/' hidream/models/pipeline.py
