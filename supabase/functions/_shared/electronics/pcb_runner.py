@@ -1187,11 +1187,43 @@ PLATING = 0.025    # mm, the wall of a plated hole
 GRID = 0.1         # mm
 
 
+def fill(points, w: int, h: int):
+    """Which points of a grid lie inside a closed line: (row, column, picture of that corner), or None. KiCad joins the holes of a copper
+    area to its edge by cuts, there and back on one line. When such a cut lies exactly on a row of the grid, the polygon of the drawing
+    library (Pillow 11.1) fills that row right across the holes: copper that isn't there, and a short that isn't one. Here each row
+    counts the edges it crosses; a cut is crossed twice, or not at all."""
+    import numpy as np
+    p = np.asarray(points, float)
+    q = np.roll(p, -1, 0)
+    down = (p[:, 1] < q[:, 1])[:, None]
+    a, b = np.where(down, p, q), np.where(down, q, p)  # each edge from its upper end, so that both ways of a cut give the same figure
+    first, last = np.clip(np.ceil(a[:, 1]), 0, h).astype(int), np.clip(np.ceil(b[:, 1]), 0, h).astype(int)
+    many = last - first
+    if many.max() <= 0:
+        return None
+    r0, r1, c0 = int(first[many > 0].min()), int(last.max()), int(np.clip(math.floor(p[:, 0].min()), 0, w))
+    c1 = int(np.clip(math.ceil(p[:, 0].max()) + 1, c0, w))
+    edge = np.repeat(np.arange(len(p)), many)
+    row = np.arange(len(edge)) - np.repeat(np.cumsum(many) - many, many) + first[edge]
+    x = a[edge, 0] + (row - a[edge, 1]) * (b[edge, 0] - a[edge, 0]) / (b[edge, 1] - a[edge, 1])
+    crossed = np.zeros((r1 - r0, c1 - c0 + 1), np.uint8)
+    np.add.at(crossed, (row - r0, np.clip(np.ceil(x), c0, c1).astype(int) - c0), 1)
+    return r0, c0, np.bitwise_xor.accumulate(crossed & 1, 1)[:, :-1].astype(bool)
+
+
+def pour(grid, points, value) -> None:
+    """Fills a closed line into a grid of figures."""
+    got = fill(points, grid.shape[1], grid.shape[0])
+    if got:
+        i, j, there = got
+        grid[i:i + there.shape[0], j:j + there.shape[1]][there] = value
+
+
 def flow(board, load: dict, folder: str) -> dict:
     """The direct current through the copper of one net, solved on a grid of 0.1 mm (the approach is that of kicad-power by
     hminhphi, MIT): voltage lost on the way, heat, and each track and via against IPC-2221. Computed, not measured."""
     import numpy as np
-    from PIL import Image, ImageDraw
+    from PIL import Image
     from scipy.sparse import coo_matrix
     from scipy.sparse.csgraph import connected_components
     from scipy.sparse.linalg import splu
@@ -1205,15 +1237,14 @@ def flow(board, load: dict, folder: str) -> dict:
 
     def raster(polys):
         """How much of each cell is copper, from 0 to 1."""
-        img = Image.new("L", (nx * fine, ny * fine))
-        pen = ImageDraw.Draw(img)
+        img = np.zeros((ny * fine, nx * fine), np.uint8)
         for ps in polys:
             for i in range(ps.OutlineCount()):
                 for k, line in enumerate([ps.Outline(i)] + [ps.Hole(i, j) for j in range(ps.HoleCount(i))]):
                     pts = [((line.CPoint(j).x / 1e6 - ox) / GRID * fine - 0.5, (line.CPoint(j).y / 1e6 - oy) / GRID * fine - 0.5) for j in range(line.PointCount())]
                     if len(pts) > 2:
-                        pen.polygon(pts, fill=1 if k == 0 else 0)
-        return np.asarray(img, np.float32).reshape(ny, fine, nx, fine).mean((1, 3))
+                        pour(img, pts, 1 if k == 0 else 0)
+        return img.astype(np.float32).reshape(ny, fine, nx, fine).mean((1, 3))
 
     def strokes(items, layer):
         """The same for tracks and vias, from the distance to their middle line: exact in width."""
@@ -1369,7 +1400,7 @@ def heat(board, d: dict, folder: str, step: float = 0.2, air: float = AIR) -> di
     back and no temperature comes out too low for that reason. Heat that a part gives to the air itself is left out, which is the
     careful side. Computed, not measured. (That such a check belongs to a power board is a lesson of OpenPE, Apache-2.0.)"""
     import numpy as np
-    from PIL import Image, ImageDraw
+    from PIL import Image
     from scipy.sparse import coo_matrix
     from scipy.sparse.linalg import splu
     sources, ambient = d.get("heat") or [], float(d.get("ambient", AMBIENT))
@@ -1381,15 +1412,14 @@ def heat(board, d: dict, folder: str, step: float = 0.2, air: float = AIR) -> di
     nx, ny = math.ceil(bb.GetWidth() / 1e6 / step), math.ceil(bb.GetHeight() / 1e6 / step)
 
     def draw(shapes):
-        img = Image.new("L", (nx * fine, ny * fine))
-        pen = ImageDraw.Draw(img)
+        img = np.zeros((ny * fine, nx * fine), np.uint8)
         for ps in shapes:
             for i in range(ps.OutlineCount()):
                 for k, line in enumerate([ps.Outline(i)] + [ps.Hole(i, j) for j in range(ps.HoleCount(i))]):
                     pts = [((line.CPoint(j).x / 1e6 - ox) / dot - 0.5, (line.CPoint(j).y / 1e6 - oy) / dot - 0.5) for j in range(line.PointCount())]
                     if len(pts) > 2:
-                        pen.polygon(pts, fill=1 if k == 0 else 0)
-        return np.asarray(img, bool)
+                        pour(img, pts, 1 if k == 0 else 0)
+        return img.astype(bool)
 
     def poly(item, layer):
         s = pcbnew.SHAPE_POLY_SET()
@@ -1627,9 +1657,16 @@ def gerber(path: str, step: float, x0: float, y0: float, w: int, h: int):
         (x, y), r = at(p), d / 2 / step
         pen.ellipse((x - r, y - r, x + r, y + r), fill=dark)
 
-    def area(points, turn=0.0, p=(0.0, 0.0), fill=None):
+    def area(points, turn=0.0, p=(0.0, 0.0)):
         s, c = math.sin(math.radians(turn)), math.cos(math.radians(turn))
-        pen.polygon([at((p[0] + x * c - y * s, p[1] + x * s + y * c)) for x, y in points], fill=dark if fill is None else fill)
+        points = [at((p[0] + x * c - y * s, p[1] + x * s + y * c)) for x, y in points]
+        if len(points) < 5:
+            pen.polygon(points, fill=dark)
+            return
+        got = fill(points, w, h)
+        if got:
+            i, j, there = got
+            im.paste(dark, (j, i, j + there.shape[1], i + there.shape[0]), Image.fromarray(there.astype("uint8") * 255))
 
     def stroke(a, b, d):
         long = math.dist(a, b)
@@ -1812,18 +1849,15 @@ def read_back(folder: str, name: str, c: dict) -> dict:
         for i in touched[1:]:
             joined[root(i)] = root(touched[0])
     # Spot by spot, the copper of the files against that of the board which went through the checks of rules, current and heat.
-    from PIL import Image, ImageDraw
     unlike = []
     for s, layer in (("F", pcbnew.F_Cu), ("B", pcbnew.B_Cu)):
         polys = pcbnew.SHAPE_POLY_SET()
         board.ConvertBrdLayerToPolygonalContours(layer, polys)
         polys.Fracture()  # no holes any more: each piece is one line around, so that no piece wipes out another one inside it
-        im = Image.new("1", (w, h))
-        pen = ImageDraw.Draw(im)
+        there = np.zeros((h, w), bool)
         for i in range(polys.OutlineCount()):
             ring = polys.Outline(i)
-            pen.polygon([((ring.CPoint(j).x / 1e6 - x0) / step, (y0 + ring.CPoint(j).y / 1e6) / step) for j in range(ring.PointCount())], fill=1)
-        there = np.array(im)
+            pour(there, [((ring.CPoint(j).x / 1e6 - x0) / step, (y0 + ring.CPoint(j).y / 1e6) / step) for j in range(ring.PointCount())], True)
         # Two programs round an edge differently by a point or two, and by a few at a sharp tip. What is still left and at least half as wide as
         # the thinnest track is really missing, or really too much.
         solid = np.ones((3, 3) if step < 0.03 else (2, 2))
@@ -1936,9 +1970,15 @@ def pictures(folder: str, name: str, plain: bool = True) -> list:
     if not plain:  # the studio takes them
         jobs = [j for j in jobs if j[1] not in ("top.png", "bottom.png")]
     from concurrent.futures import ThreadPoolExecutor
+
+    def take(args) -> bool:
+        try:
+            return run(args, 100).returncode == 0
+        except subprocess.TimeoutExpired:
+            return False  # a picture less, not a board less
     with ThreadPoolExecutor(4) as pool:
-        for got, file in pool.map(lambda j: (run(j[0], 100), j[1]), jobs):
-            if got.returncode == 0 and os.path.exists("%s/%s" % (folder, file)):
+        for got, file in pool.map(lambda j: (take(j[0]), j[1]), jobs):
+            if got and os.path.exists("%s/%s" % (folder, file)):
                 made.append(file)
     return made + [x for x in ("heat.png", "heat-back.png") if os.path.exists("%s/%s" % (folder, x))]
 
@@ -2223,6 +2263,9 @@ def main(source: str, folder: str, budget: float) -> dict:
     except Wrong as e:
         r["problems"] = str(e).split("\n")
         return r
+    except Exception as e:
+        r["passed"], r["problems"] = False, r["problems"] or ["The board tool itself failed at the step \"%s\": %s" % (r["stage"], str(e)[:300])]
+        raise
     finally:
         r["seconds"] = round(time.time() - START, 1)
         json.dump(r, open(folder + "/result.json", "w"), indent=1)

@@ -33,6 +33,11 @@ that as data. Everything after it is done by programs, and the verdict is theirs
 | Factory files | KiCad | only written when all of the above is true |
 | Files read back | ARO, with a reader of its own that shares nothing with KiCad | the copper in the files joins exactly the pins of the design, no copper is missing or too much against the checked board, every hole and size is there, no pad is under the mask, the outline is closed; else the files are deleted |
 
+The reader fills copper areas with a method of its own (`fill()` in `pcb_runner.py`). Until December 2026 it used the drawing library's polygon. In the
+version on the board machine (Pillow 11.1), a cut that lay exactly on a row of the grid was drawn as a thin line right across the holes of the area:
+copper that isn't there. In a real board file that made 1,090 wrong points, and one run in GitHub's tests refused the sensor board for a short that KiCad's
+own check didn't have. Such a fault can only refuse a good board, never pass a bad one, but it cost the user a board. A test now holds the cut exactly on a row.
+
 A fault in the design goes back in words, such as "U1.2 takes 3 to 3.6 V, but net +3V3 is 4.8 to 5.2 V". When the parts do not fit or
 a connection stays open, the tool tries again with a larger board, unless the user fixed the size. When the board gets too warm, it is made larger too, because the copper of the board is the heat sink of its parts.
 Large pads of warm parts get 4 mm more copper around them.

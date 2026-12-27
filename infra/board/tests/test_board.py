@@ -43,6 +43,55 @@ def faults(change, name="sensor"):
     return ""
 
 
+class Areas(unittest.TestCase):
+    """The copper areas of the files, read to the point: a reader that sees copper where there is none would refuse a good board."""
+    # A field of copper, 60 x 30, with two holes. One line goes around all of it: cuts lead to each hole and back, as KiCad writes them.
+    LINE = [(0, 0), (60, 0), (60, 12), (50, 12), (50, 20), (40, 20), (40, 12), (20, 12), (20, 20), (10, 20), (10, 12), (0, 12), (0, 12),
+            (10, 12), (20, 12), (40, 12), (50, 12), (60, 12), (60, 30), (0, 30)]
+
+    def inside(self, x, y):
+        return 0 < x < 60 and 0 < y < 30 and not any(a < x < a + 10 and 12 < y < 20 for a in (10, 40))
+
+    def test_a_cut_exactly_on_a_row_fills_no_hole(self):
+        import numpy as np
+        for dx, dy in ((0, 0), (0.5, 0), (0, 0.5), (0.3, 0.7), (3, 2)):
+            for turn in (False, True):
+                line = [(y + dx, x + dy) if turn else (x + dx, y + dy) for x, y in self.LINE]
+                grid = np.zeros((70, 70), bool)
+                r.pour(grid, line, True)
+                for row in range(70):
+                    for col in range(70):
+                        x, y = (row - dy, col - dx) if turn else (col - dx, row - dy)
+                        if min([abs(x - v) for v in (0, 10, 20, 40, 50, 60)] + [abs(y - v) for v in (0, 12, 20, 30)]) > 0.01:
+                            self.assertEqual(bool(grid[row, col]), self.inside(x, y), (dx, dy, turn, x, y))
+                # Not one row or column is filled across a hole, not even the one of the cut itself, a point further in.
+                for x, y in ((15, 13), (45, 13), (15, 19), (45, 16)):
+                    at = (round(x + dy), round(y + dx)) if turn else (round(y + dy), round(x + dx))
+                    self.assertFalse(grid[at])
+
+    def test_areas_that_leave_the_picture(self):
+        import numpy as np
+        grid = np.zeros((10, 10), np.uint8)
+        r.pour(grid, [(-5, -5), (4.5, -5), (4.5, 30), (-5, 30)], 1)
+        self.assertEqual(grid.sum(), 50)
+        r.pour(grid, [(20, 20), (30, 20), (30, 30)], 1)
+        r.pour(grid, [(1, 3), (8, 3)], 1)
+        self.assertEqual(grid.sum(), 50)
+
+    def test_a_file_with_such_a_cut(self):
+        """The whole way through the reader of the files, with the cut on a row of its grid."""
+        import numpy as np
+        with tempfile.TemporaryDirectory() as folder:
+            path = folder + "/a.gtl"
+            body = "\n".join("X%dY%dD0%d*" % (x * 100000, -y * 100000, 1 if k else 2) for k, (x, y) in enumerate(self.LINE))
+            pathlib.Path(path).write_text("%FSLAX46Y46*%\n%MOMM*%\n%LPD*%\nG01*\nG36*\n" + body + "\nG37*\nM02*\n")
+            seen = np.array(r.gerber(path, 0.025, -1, 1, 320, 200))
+        for x, y in ((1.5, 1.6), (4.5, 1.6), (1.5, 1.25), (4.5, 1.25)):
+            self.assertFalse(seen[round((1 + y) / 0.025), round((x + 1) / 0.025)], (x, y))
+        self.assertTrue(seen[round(2.2 / 0.025), round(4 / 0.025)])
+        self.assertAlmostEqual(seen.sum() * 0.025 ** 2, 6 * 3 - 2 * 0.8, delta=0.15)
+
+
 class Current(unittest.TestCase):
     """A track of known size: U = I * rho * l / (w * t)."""
 
@@ -405,6 +454,9 @@ class Boards(unittest.TestCase):
         x0, y0, x1, y1 = max(lines, key=lambda q: math.dist((int(q[0]), int(q[1])), (int(q[2]), int(q[3]))))
         longest = "X%sY-%sD02*\nX%sY-%sD01*" % (x0, y0, x1, y1)
 
+        # The opening of a pad, not just the first one in the file: that may belong to a mounting hole, which has nothing to solder.
+        pad = next(p for f in pcbnew.LoadBoard(source + "/board.kicad_pcb").GetFootprints() if f.GetReference() == "R1" for p in f.Pads() if p.GetNumber() == "1").GetPosition()
+
         def edit(file, pattern, to, count=1):
             def change(folder):
                 path = folder / file
@@ -423,7 +475,7 @@ class Boards(unittest.TestCase):
             ("front and back changed places", swap, "no copper at"),
             ("one hole is missing", edit("board-PTH.drl", r"^X.*\n", ""), "lack 1 holes"),
             ("the holes of one tool are too small", edit("board-PTH.drl", r"^T1C0\.\d+", "T1C0.100"), "The drill files lack"),
-            ("a pad under the mask", edit("board-F_Mask.gts", r"^X\d+Y-\d+D03\*\n", ""), "cover pads"),
+            ("a pad under the mask", edit("board-F_Mask.gts", r"^X%dY%dD03\*\n" % (pad.x, -pad.y), ""), "R1.1"),
             ("an outline that ends too early", edit("board-Edge_Cuts.gm1", r"X\d+Y(-\d+)D01", r"X130000000Y\1D01", 9), "The outline"),
         ):
             with self.subTest(name):
