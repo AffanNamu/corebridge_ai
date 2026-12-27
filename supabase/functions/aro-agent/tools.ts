@@ -308,7 +308,7 @@ export const SANDBOX_TOOLS: ToolDefinition[] = [
     description:
       'Open this repository\'s app (working branch + your staged changes) in a real headless browser and report what a user ' +
       'would get: HTTP status, JavaScript and console errors, failed requests, broken images, sideways scrolling on a phone, ' +
-      'headings and visible text. Screenshots (desktop and phone) are shown to the user. Works for websites (Next.js, Vite, ' +
+      'headings and visible text, and DESIGN lines (weak contrast, tiny text, small buttons, cut words, a template look). Screenshots (desktop and phone) are shown to the user. Works for websites (Next.js, Vite, ' +
       'React, static) and Flutter apps (built for the web; text is read from Flutter\'s accessibility labels). Use `steps` to ' +
       'tap through the app on a phone-size screen and photograph screens, e.g. [{"screenshot":"home"},{"tap":"Settings"},' +
       '{"screenshot":"settings"}]. Fix every PROBLEM or FAILED step it reports. Setup is worked out from package.json or ' +

@@ -32,7 +32,8 @@ Browser checks (mode "browser"): the repository is set up with `setup` (e.g. "np
 served on 127.0.0.1 by `serve` (a command that listens on `port`) or as static files from `static_dir`,
 and each of `paths` (up to 5) is opened in headless Chromium (Playwright) at desktop and phone width.
 The result reports HTTP status, page errors, console errors, failed requests, broken images, sideways
-overflow on phones, headings and visible text; exit code 1 when a problem was found.
+overflow on phones, headings and visible text; exit code 1 when a problem was found. DESIGN lines name what a
+person would notice (weak contrast, tiny text, small buttons, cut words, a template look); they are advice, not a failure.
 
 Videos (mode "video", ARO Video 1.0): `html` is a HyperFrames composition made by ARO's composer (never user
 code); it is rendered to MP4 with HyperFrames (Apache-2.0; headless Chromium + ffmpeg, telemetry off) as the
@@ -885,6 +886,73 @@ JS_FACTS = '''() => {
     noAlt: [...document.images].filter(i => !i.hasAttribute('alt')).length,
   };
 }'''
+# What a person would see, measured, because ARO's own model reads text and not pictures. The idea of checking the
+# finished page follows Leonxlnx/taste-skill; the signs of a template follow Anthropic's frontend-design skill.
+DESIGN_FACTS = '''() => {
+  const canvas = document.createElement('canvas'); canvas.width = canvas.height = 1;
+  const pen = canvas.getContext('2d', { willReadFrequently: true });
+  const rgba = (css) => { pen.clearRect(0, 0, 1, 1); pen.fillStyle = '#000'; pen.fillStyle = css; pen.fillRect(0, 0, 1, 1); const d = pen.getImageData(0, 0, 1, 1).data; return [d[0], d[1], d[2], d[3] / 255]; };
+  const over = (f, b) => [0, 1, 2].map(i => f[i] * f[3] + b[i] * (1 - f[3])).concat(1);
+  const light = (c) => { const v = c.slice(0, 3).map(x => { x /= 255; return x <= 0.04045 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4; }); return 0.2126 * v[0] + 0.7152 * v[1] + 0.0722 * v[2]; };
+  const ratio = (a, b) => { const [x, y] = [light(a), light(b)].sort((m, n) => n - m); return (x + 0.05) / (y + 0.05); };
+  const hex = (c) => '#' + c.slice(0, 3).map(x => Math.round(x).toString(16).padStart(2, '0')).join('');
+  const short = (t) => { t = t.replace(/\\s+/g, ' ').trim(); return t.length > 40 ? t.slice(0, 39) + '…' : t; };
+  // The plain colour behind an element; null when a picture, a gradient or see-through layer makes it unknown.
+  const behind = (el) => {
+    const layers = [];
+    for (let e = el; e; e = e.parentElement) {
+      const c = getComputedStyle(e);
+      if (c.backgroundImage !== 'none' || Number(c.opacity) < 1 || c.mixBlendMode !== 'normal' || (c.backdropFilter && c.backdropFilter !== 'none')) return null;
+      const b = rgba(c.backgroundColor);
+      if (b[3] > 0) layers.push(b);
+      if (b[3] === 1) break;
+      if (c.position === 'absolute' || c.position === 'fixed') { if (e !== document.body && b[3] < 1) return null; }
+    }
+    return layers.reverse().reduce((under, f) => over(f, under), [255, 255, 255, 1]);
+  };
+  const seen = (el) => { const r = el.getBoundingClientRect(), c = getComputedStyle(el); return r.width > 1 && r.height > 1 && c.visibility !== 'hidden' && c.display !== 'none' && Number(c.opacity) > 0.05; };
+  const own = (el) => [...el.childNodes].filter(n => n.nodeType === 3).map(n => n.data).join(' ').trim();
+  const disabled = (el) => !!el.closest('[disabled],[aria-disabled=true],[aria-hidden=true]');
+  const all = [...document.querySelectorAll('body *')].slice(0, 6000).filter(e => !e.closest('svg,script,style,noscript') && seen(e));
+  const words = all.filter(e => /[\\p{L}\\p{N}]/u.test(own(e)));
+  const weak = [], small = [], cut = [], fonts = {}, taps = [];
+  let labels = 0, shiny = 0, emoji = 0;
+  for (const e of words) {
+    const c = getComputedStyle(e), size = parseFloat(c.fontSize), t = own(e);
+    const family = c.fontFamily.split(',')[0].replace(/["']/g, '').trim();
+    fonts[family] = (fonts[family] || 0) + t.length;
+    const clipText = (c.webkitBackgroundClip || c.backgroundClip) === 'text';
+    if (clipText) shiny++;
+    const back = clipText || disabled(e) ? null : behind(e);
+    if (back) {
+      const ink = over(rgba(c.color), back), r = ratio(ink, back), need = size >= 24 || (size >= 18.66 && Number(c.fontWeight) >= 700) ? 3 : 4.5;
+      if (r < need - 0.05) weak.push({ t: short(t), r: Math.round(r * 10) / 10, need, ink: hex(ink), back: hex(back) });
+    }
+    if (size < 12) small.push({ t: short(t), size: Math.round(size * 10) / 10 });
+    if (['hidden', 'clip'].includes(c.overflowX) && c.textOverflow !== 'ellipsis' && c.whiteSpace.includes('nowrap') && e.scrollWidth > e.clientWidth + 3 && e.clientWidth > 20) cut.push(short(t));
+    if (c.textTransform === 'uppercase' && parseFloat(c.letterSpacing) > 0 && size <= 15 && t.length < 60) {
+      const next = e.nextElementSibling;
+      if (next && (/^H[1-3]$/.test(next.tagName) || next.querySelector('h1,h2,h3'))) labels++;
+    }
+    if (/^(H[1-6]|BUTTON|A)$/.test(e.tagName) && /^\\p{Extended_Pictographic}/u.test(t)) emoji++;
+  }
+  for (const e of all) {
+    if (!e.matches('button,[role=button],a[href],input:not([type=hidden]),select') || disabled(e)) continue;
+    if (e.matches('a[href]') && getComputedStyle(e).display === 'inline') continue;  // a link in a sentence
+    const r = e.getBoundingClientRect(), box = e.labels && e.labels.length ? e.labels[0].getBoundingClientRect() : r;  // a tap on its label counts too
+    if (Math.max(r.height, box.height) < 24 || Math.max(r.width, box.width) < 24) taps.push({ t: short(e.innerText || e.getAttribute('aria-label') || e.getAttribute('placeholder') || e.tagName.toLowerCase()), w: Math.round(r.width), h: Math.round(r.height) });
+  }
+  const long = [...document.querySelectorAll('p')].filter(p => seen(p) && p.innerText.length > 200 && p.getBoundingClientRect().width / parseFloat(getComputedStyle(p).fontSize) > 50).length;
+  const failed = [...document.fonts].filter(f => f.status === 'error').map(f => f.family.replace(/["']/g, ''));
+  const back = behind(document.body);
+  const only = (list, key) => [...new Map(list.map(x => [key(x), x])).values()];
+  return {
+    weak: only(weak, x => x.ink + x.back).slice(0, 6), weakCount: weak.length, small: small.slice(0, 4), smallCount: small.length,
+    taps: taps.slice(0, 5), tapCount: taps.length, cut: cut.slice(0, 5), long, labels, shiny, emoji,
+    fonts: Object.entries(fonts).sort((a, b) => b[1] - a[1]).slice(0, 4).map(x => x[0]), failedFonts: [...new Set(failed)].slice(0, 4),
+    ground: back ? hex(back) : '',
+  };
+}'''
 IS_FLUTTER = "() => !!(document.querySelector('flutter-view, flt-glass-pane, flt-scene-host') || window._flutter)"
 
 
@@ -923,6 +991,15 @@ def find(page, label):
     return None
 
 
+def design(page, flutter):
+    if flutter:  # drawn on a canvas: nothing to measure
+        return None
+    try:
+        return page.evaluate(DESIGN_FACTS)
+    except Exception:  # noqa: BLE001  a page the measuring can't read still gets its report
+        return None
+
+
 def listen(page, sink):
     page.on("console", lambda m: sink["console"].append(f"{m.type}: {m.text}"[:300]) if m.type == "error" else None)
     page.on("pageerror", lambda e: sink["errors"].append(str(e)[:400]))
@@ -943,9 +1020,11 @@ with sync_playwright() as p:
             found["flutter"] = settle(page)
             found.update(page.evaluate(JS_FACTS))
             shots.append(shot(page, path, "desktop"))
+            wide = design(page, found["flutter"])
             page.set_viewport_size({"width": 390, "height": 844})
             page.wait_for_timeout(1000 if found["flutter"] else 300)
             found["phone_overflow"] = 0 if found["flutter"] else page.evaluate("() => Math.max(0, document.documentElement.scrollWidth - window.innerWidth)")
+            found["design"] = {"desktop": wide, "phone": design(page, found["flutter"])}
             shots.append(shot(page, path, "phone"))
         except Exception as e:  # noqa: BLE001
             found["nav_error"] = str(e)[:400]
@@ -1018,6 +1097,40 @@ print(f"checked {len(out)} page(s), {len(step_log)} step(s), {len([s for s in sh
 """
 
 
+def _design_lines(d: dict) -> list:
+    """What a person would notice about the page, from the measurements on a wide and a phone screen."""
+    wide, phone = d.get("desktop") or {}, d.get("phone") or {}
+    if not wide and not phone:
+        return []
+    out = []
+    # The same colours show up on both screens: each pair once.
+    weak = {(w["ink"], w["back"]): w for w in (wide.get("weak") or []) + (phone.get("weak") or [])}
+    for w in list(weak.values())[:6]:
+        out.append(f"\"{w['t']}\" is hard to read: {w['ink']} on {w['back']} has contrast {w['r']}:1, it needs {w['need']}:1")
+    if phone.get("smallCount"):
+        s = phone["small"][0]
+        out.append(f"{phone['smallCount']} text(s) under 12 px on a phone, e.g. \"{s['t']}\" at {s['size']} px")
+    if phone.get("tapCount"):
+        out.append(f"{phone['tapCount']} button(s) or link(s) too small for a finger (under 24 px), e.g. " + ", ".join(f"\"{t['t']}\" {t['w']}x{t['h']}" for t in phone["taps"][:3]))
+    cut = list(dict.fromkeys((phone.get("cut") or []) + (wide.get("cut") or [])))
+    if cut:
+        out.append("Words cut off: " + ", ".join(f'"{c}"' for c in cut[:5]))
+    if wide.get("long"):
+        out.append(f"{wide['long']} paragraph(s) with very long lines on a wide screen: keep them under about 80 characters")
+    if wide.get("failedFonts"):
+        out.append("Fonts that did not load: " + ", ".join(wide["failedFonts"]))
+    signs = []
+    if wide.get("labels", 0) >= 3:
+        signs.append(f"small capital labels over {wide['labels']} headings")
+    if wide.get("shiny"):
+        signs.append("letters filled with a gradient")
+    if wide.get("emoji", 0) >= 2:
+        signs.append("emoji used as icons")
+    if signs:
+        out.append("Looks like a template: " + ", ".join(signs) + ". Keep it only if the user asked for it")
+    return out
+
+
 def _report(pages: list, steps: list = ()) -> tuple:
     """A readable report for the agent, and whether a problem was found."""
     lines, problem = [], False
@@ -1047,10 +1160,15 @@ def _report(pages: list, steps: list = ()) -> tuple:
             notes.append(f"{p['unlabelled']} input(s) without a label")
         if notes:
             lines.append("  Note: " + "; ".join(notes))
+        looks = p.get("design") or {}
+        lines += [f"  DESIGN: {x}" for x in _design_lines(looks)]
         if not p.get("nav_error"):
             lines.append(f"  Elements: {p.get('links', 0)} links, {p.get('buttons', 0)} buttons, {p.get('inputs', 0)} inputs, {p.get('images', 0)} images")
             if p.get("headings"):
                 lines.append("  Headings: " + " | ".join(p["headings"]))
+            seen = looks.get("desktop") or {}
+            if seen.get("fonts"):
+                lines.append(f"  Look: letters in {', '.join(seen['fonts'])}" + (f"; page colour {seen['ground']}" if seen.get("ground") else ""))
             text = (p.get("text") or "").strip()
             lines.append("  Visible text: " + (text[:700].replace("\n", " / ") if text else "(none: the page is blank)"))
             if not text and not p.get("flutter"):
