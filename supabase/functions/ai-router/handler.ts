@@ -42,6 +42,7 @@ import {
 } from '../_shared/message_language.ts';
 import { adlamToLatin, AdlamStream, inAdlam, isAdlam } from '../_shared/adlam.ts';
 import { warmAro } from '../_shared/warm.ts';
+import { fetchUntil, patientWriter, STILL_WAKING, timeInWorker, watchWaking } from '../_shared/first_word.ts';
 import { voiceEnabled } from '../_shared/voice.ts';
 import { aroEndpoints, type AroResolution, canTryNext, resolveAro } from '../_shared/aro.ts';
 import {
@@ -143,6 +144,12 @@ export interface RouterDeps {
   resolveDns?: Resolver;
   /** Ask for the current ARO AI terms (18 and older) before any use. The entry point turns it on; tests leave it off. */
   requireTerms?: boolean;
+  /** Keeps the worker alive until a promise is done (EdgeRuntime.waitUntil). */
+  background?: (work: Promise<unknown>) => void;
+  /** When this worker booted: the platform ends it a fixed time after that. */
+  bootedAt?: number;
+  /** That fixed time (tests make it short). */
+  workerWallMs?: number;
 }
 
 /**
@@ -185,6 +192,24 @@ async function readConnectedTools(
     steps.fail(step, { title: `Couldn't read from ${names}` });
     return `ARO couldn't read from ${names} this time. Say so in one sentence; don't guess its contents.`;
   }
+}
+
+/** How long after a dropped message its second try can find what the first one started. */
+const SAME_MESSAGE_MS = 6 * 60_000;
+
+/** For a message that is sent again because its connection dropped: work the first try already started is not started twice. */
+export function startedOnce(db: Db, uid: string, conversationId: unknown, now: () => number = Date.now): Db {
+  if (typeof conversationId !== 'string') return db;
+  const rpc = async (name: string, args: Record<string, unknown>) => {
+    if (name === 'aro_job_plan_create') {
+      const asked = (args.p_plan as { title?: string } | undefined)?.title;
+      const last = await db.rpc<{ plan_id?: string }[]>('aro_job_list', { p_user: uid, p_filter: { conversation_id: conversationId.slice(0, 128), limit: 1 } }).catch(() => null);
+      const plan = last?.[0]?.plan_id ? await db.rpc<{ id: string; title?: string; created_at?: string }>('aro_job_plan_get', { p_user: uid, p_plan: last[0].plan_id }).catch(() => null) : null;
+      if (plan && plan.title === asked && now() - Date.parse(plan.created_at ?? '') < SAME_MESSAGE_MS) return { plan };
+    }
+    return await db.rpc(name, args);
+  };
+  return new Proxy(db, { get: (target, key) => (key === 'rpc' ? rpc : Reflect.get(target, key, target)) });
 }
 
 /** A short orchestrator answer as the chat stream the app expects (optionally with a plan card). */
@@ -356,7 +381,8 @@ export async function handleRequest(req: Request, deps: RouterDeps): Promise<Res
   }
 
   const env = deps.env ?? ((name: string) => Deno.env.get(name));
-  const db = deps.db === undefined ? dbFromEnv(env) : deps.db;
+  const plainDb = deps.db === undefined ? dbFromEnv(env) : deps.db;
+  const db = plainDb && Number(body?.attempt) > 1 ? startedOnce(plainDb, user.uid, body.conversationId) : plainDb;
 
   // The app calls this when the user opens a chat or starts typing: it starts ARO's model worker if it is asleep,
   // so the message that follows does not wait for a cold start. Throttled and free when a worker is already up.
@@ -989,12 +1015,22 @@ export async function handleRequest(req: Request, deps: RouterDeps): Promise<Res
     }
   }
 
+  // The reader's connection dropped, or they pressed Stop: the model stops too, and an unanswered message is given back.
+  const gone = new AbortController();
   const stream = new ReadableStream<Uint8Array>({
-    async start(controller) {
+    cancel: () => gone.abort(new DOMException('The reader left', 'AbortError')),
+    async start(raw) {
+      let finished = () => {};
+      deps.background?.(new Promise<void>((resolve) => { finished = resolve; }));
+      const controller = patientWriter(raw, gone);
       let answered = false;
       const started = Date.now();
+      // Ends before the platform ends the worker, so that nothing is cut off without a word.
+      const outOfTime = new AbortController();
+      const clock = setTimeout(() => outOfTime.abort(new DOMException('Out of time', 'TimeoutError')), timeInWorker(deps.bootedAt, started, deps.workerWallMs));
+      let firstWord: (awake: boolean) => void = () => {};
       // Reading a picture, searching the web or a slow first token can take a while: keep the connection busy.
-      const stopPings = keepAlive(controller);
+      const stopPings = keepAlive(raw);
       let served: Endpoint | undefined;
       let usage: Usage | undefined;
       const steps = new StepTracker((f) => controller.enqueue(f));
@@ -1238,6 +1274,7 @@ export async function handleRequest(req: Request, deps: RouterDeps): Promise<Res
         let answer = '';
         const send = (frame: Uint8Array) => {
           answered = true;
+          firstWord(true);
           controller.enqueue(frame);
         };
         const streamOptions: StreamOptions = {
@@ -1251,8 +1288,10 @@ export async function handleRequest(req: Request, deps: RouterDeps): Promise<Res
           onContinue: (round) => steps.record('continue', round === 1 ? 'Kept writing the long answer' : `Kept writing the long answer (part ${round + 1})`),
         };
         let result: Awaited<ReturnType<typeof streamWithFallback>> | undefined;
+        const modelFetch = fetchUntil(deps.fetchImpl ?? fetch, gone.signal, outOfTime.signal);
+        firstWord = watchWaking(endpoints[0], steps, deps.fetchImpl);
         try {
-          result = await streamWithFallback(endpoints, finalMessages, thinking, deps.fetchImpl, send, metaExtra, streamOptions);
+          result = await streamWithFallback(endpoints, finalMessages, thinking, modelFetch, send, metaExtra, streamOptions);
           if (asked && hasPictures(finalMessages)) {
             await gateway!.record({ route: 'native', capability: capability!, pictures: pictures.length, ms: Date.now() - lookStarted });
           }
@@ -1267,7 +1306,7 @@ export async function handleRequest(req: Request, deps: RouterDeps): Promise<Res
             if (aroInputBudget) aroInputBudget -= pictureRoom;
             await readThem();
             try {
-              result = await streamWithFallback(endpoints, finalMessages, thinking, deps.fetchImpl, send, metaExtra, streamOptions);
+              result = await streamWithFallback(endpoints, finalMessages, thinking, modelFetch, send, metaExtra, streamOptions);
               err = undefined;
             } catch (again) {
               err = again;
@@ -1283,7 +1322,7 @@ export async function handleRequest(req: Request, deps: RouterDeps): Promise<Res
             if (!backups.length) throw err;
             controller.enqueue(sseFrame({ status: `${failed.model} isn't answering right now. Trying ${backups[0].model}, also free…` }));
             try {
-              result = await streamWithFallback(backups, finalMessages, thinking, deps.fetchImpl, send, metaExtra, streamOptions);
+              result = await streamWithFallback(backups, finalMessages, thinking, modelFetch, send, metaExtra, streamOptions);
             } catch (backupErr) {
               console.warn(`ai-router: free backups failed too: ${(backupErr as Error).message}`);
               throw err;
@@ -1414,20 +1453,28 @@ export async function handleRequest(req: Request, deps: RouterDeps): Promise<Res
           const found = await watchModel(db, env, deps.fetchImpl).catch(() => null);
           if (found && limits.admin) message = found;
         }
+        firstWord(false);
         steps.failOpen();
-        controller.enqueue(sseFrame({ error: message }));
-        const failed = served ?? (err as { endpoint?: Endpoint }).endpoint ?? endpoints[0];
-        await logUsage(db, { ...logBase, model: failed.model, servedBy: failed.servedBy, usage, latencyMs: Date.now() - started, status: 'error' }, env, deps.fetchImpl);
-        // Nothing was answered: give the request (or credits) back.
+        // Nothing was answered: give the request (or credits) back, before anything else that could go wrong.
         if (aro && db && !answered) {
           await refund(db, user.uid, aro.aroModel, aro.authorization.via).catch((e) =>
             console.error('ai-router: refund failed', e)
           );
         }
+        // The time was up. Half an answer is kept and can be continued; without a word the message is asked again:
+        // by the app itself when it knows how (comesBack), else by the user.
+        if (outOfTime.signal.aborted && answered) controller.enqueue(sseFrame({ delta: MORE_NOTICE }));
+        else if (outOfTime.signal.aborted && body.comesBack === true) controller.enqueue(sseFrame({ again: true }));
+        else controller.enqueue(sseFrame({ error: outOfTime.signal.aborted ? STILL_WAKING : message }));
+        const failed = served ?? (err as { endpoint?: Endpoint }).endpoint ?? endpoints[0];
+        await logUsage(db, { ...logBase, model: failed.model, servedBy: failed.servedBy, usage, latencyMs: Date.now() - started, status: 'error' }, env, deps.fetchImpl);
       } finally {
+        clearTimeout(clock);
+        firstWord(false);
         stopPings();
         controller.enqueue(SSE_DONE);
         controller.close();
+        finished();
       }
     },
   });

@@ -6,6 +6,7 @@ import '../../domain/entities/work_step.dart';
 import '../constants/free_models.dart';
 import '../utils/cancel_token.dart';
 import '../l10n/speech_choice.dart';
+import 'ask_again.dart';
 
 class AiRouterClient {
   final String supabaseFunctionsBaseUrl;
@@ -24,6 +25,43 @@ class AiRouterClient {
     bool verify = false,
     String? conversationId,
     bool orchestrate = true,
+    Map<String, dynamic>? discussion,
+    CancelToken? cancelToken,
+  }) =>
+      // ARO's model may be waking up, and phone networks drop connections: the message is asked again by itself.
+      askAgain(
+        (attempt) => _ask(
+          attempt: attempt,
+          provider: provider,
+          model: model,
+          messages: messages,
+          apiKey: apiKey,
+          thinkingEnabled: thinkingEnabled,
+          webSearch: webSearch,
+          mode: mode,
+          knowledgeOnly: knowledgeOnly,
+          verify: verify,
+          conversationId: conversationId,
+          orchestrate: orchestrate,
+          discussion: discussion,
+          cancelToken: cancelToken,
+        ),
+        cancelToken: cancelToken,
+      );
+
+  Stream<AiStreamEvent> _ask({
+    required int attempt,
+    required String provider,
+    required String model,
+    required List<Map<String, dynamic>> messages,
+    required String apiKey,
+    required bool thinkingEnabled,
+    required bool webSearch,
+    String? mode,
+    required bool knowledgeOnly,
+    required bool verify,
+    String? conversationId,
+    required bool orchestrate,
     Map<String, dynamic>? discussion,
     CancelToken? cancelToken,
   }) async* {
@@ -74,6 +112,9 @@ class AiRouterClient {
         'practice': true,
         // And the one that opens an earlier practice again.
         'practiceSessions': true,
+        // It asks again by itself when the server says so, and says which try this is (nothing is started twice).
+        'comesBack': true,
+        if (attempt > 1) 'attempt': attempt,
       }));
       request.add(bodyBytes);
 
@@ -81,11 +122,14 @@ class AiRouterClient {
 
       if (response.statusCode != 200) {
         final errorBody = await response.transform(utf8.decoder).join();
+        // The platform's own answer (the function was stopped or didn't start in time), not one of ARO's.
+        if (platformFailed(response.statusCode, errorBody)) throw const AnswerCutOff();
         throw HttpException(_errorMessage(response.statusCode, errorBody));
       }
 
       var buffer = '';
-      await for (final chunk in response.transform(utf8.decoder)) {
+      // The server writes at least every five seconds, so a long silence is a dead connection.
+      await for (final chunk in response.transform(utf8.decoder).timeout(streamSilence)) {
         if (cancelToken?.isCancelled == true) return;
 
         buffer += chunk;
@@ -102,6 +146,7 @@ class AiRouterClient {
 
           try {
             final decoded = jsonDecode(payload) as Map<String, dynamic>;
+            if (decoded['again'] == true) throw const AnswerCutOff();
             if (decoded['error'] != null) {
               throw HttpException(decoded['error'] as String);
             }
@@ -147,11 +192,13 @@ class AiRouterClient {
               yield AiStreamEvent(type: AiStreamEventType.content, text: delta);
             }
           } catch (e) {
-            if (e is HttpException) rethrow;
+            if (e is HttpException || e is AnswerCutOff) rethrow;
             continue;
           }
         }
       }
+      // Every answer ends with [DONE]: without it the server was cut off.
+      if (cancelToken?.isCancelled != true) throw const AnswerCutOff();
     } catch (e) {
       if (cancelledLocally || cancelToken?.isCancelled == true) return;
       rethrow;

@@ -1,5 +1,6 @@
 'use client';
 
+import { AnswerCutOff, askAgain, platformFailed, STREAM_SILENCE_MS } from './ask_again';
 import { answerIn } from './speech';
 import { parseStudioHint, type StudioHint } from '@/lib/studio_hint';
 import { firebase } from './firebase';
@@ -91,7 +92,7 @@ export const CHAT_MODES: { id: ChatMode; label: string; hint: string }[] = [
 /** A message's text, or its text and pictures (docs/VISION_GATEWAY.md). */
 export type ChatContent = string | ({ type: 'text'; text: string } | { type: 'image'; mimeType: string; data: string })[];
 
-export async function* streamChat(params: {
+interface ChatRequest {
   messages: { role: string; content: ChatContent }[];
   model?: string;
   conversationId?: string;
@@ -103,7 +104,13 @@ export async function* streamChat(params: {
   /** ARO Discuss: the user's text pinned for this turn (lib/discuss.ts toRequest). */
   discussion?: Record<string, unknown>;
   signal?: AbortSignal;
-}): AsyncGenerator<ChatEvent> {
+}
+
+/** ARO's model may be waking up, and connections drop: the message is asked again by itself (lib/ask_again.ts). */
+export const streamChat = (params: ChatRequest): AsyncGenerator<ChatEvent> =>
+  askAgain<ChatEvent>((attempt) => askOnce(params, attempt), { signal: params.signal, text: (e) => e.type === 'delta', step: (step) => ({ type: 'step', step }), stepOf: (e) => (e.type === 'step' ? e.step : null), words: (text) => ({ type: 'delta', text }) });
+
+async function* askOnce(params: ChatRequest, attempt: number): AsyncGenerator<ChatEvent> {
   const res = await fetch(`${functionsUrl()}/ai-router`, {
     method: 'POST',
     signal: params.signal,
@@ -125,18 +132,26 @@ export async function* streamChat(params: {
       practice: true,
       // And the one that opens an earlier practice again.
       practiceSessions: true,
+      // It asks again by itself when the server says so, and says which try this is (nothing is started twice).
+      comesBack: true,
+      ...(attempt > 1 ? { attempt } : {}),
     }),
   });
   if (!res.ok || !res.body) {
     const body = await res.json().catch(() => ({}));
+    if (platformFailed(res.status, body)) throw new AnswerCutOff();
     throw new Error(body.error ?? `ARO could not answer (${res.status})`);
   }
   const reader = res.body.getReader();
   const decoder = new TextDecoder();
   let buffer = '';
   for (;;) {
-    const { done, value } = await reader.read();
-    if (done) return;
+    // The server writes at least every five seconds, so a long silence is a dead connection.
+    let quiet: ReturnType<typeof setTimeout> | undefined;
+    const silence = new Promise<never>((_, reject) => { quiet = setTimeout(() => reject(new AnswerCutOff()), STREAM_SILENCE_MS); });
+    const { done, value } = await Promise.race([reader.read(), silence]).finally(() => clearTimeout(quiet));
+    // Every answer ends with [DONE]: without it the server was cut off.
+    if (done) throw new AnswerCutOff();
     buffer += decoder.decode(value, { stream: true });
     const lines = buffer.split('\n');
     buffer = lines.pop() ?? '';
@@ -150,6 +165,7 @@ export async function* streamChat(params: {
       } catch {
         continue;
       }
+      if (event.again) throw new AnswerCutOff();
       if (event.error) throw new Error(event.error);
       const step = event.step ? parseStep(event.step) : null;
       if (step) yield { type: 'step', step };

@@ -31,5 +31,5 @@ Deno.test('keepAlive stops by itself once the stream is closed', async () => {
   keepAlive(ctl, 5);
   ctl.close();
   await new Promise((r) => setTimeout(r, 25));
-  assertEquals(await new Response(body).text(), '');
+  assertEquals(await new Response(body).text(), new TextDecoder().decode(SSE_PING)); // only the one sent at once
 });

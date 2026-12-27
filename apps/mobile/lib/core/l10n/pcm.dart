@@ -2138,4 +2138,11 @@ const pcm = <String, String>{
   'Type a part number, or what the part does.': 'Type part number, or wetin di part dey do.',
   'This part is no longer in the library.': 'Dis part no dey di library again.',
   "ARO's model server needs you": 'ARO model server need you',
+  'Waking ARO up. This can take a minute or two': 'I dey wake ARO up. E fit take one or two minutes',
+  'ARO is awake': 'ARO don wake',
+  'ARO is still waking up, so this message was not answered and not counted. Send it again in a minute.': 'ARO still dey wake, so e never answer dis message and e no count am. Send am again after one minute.',
+  'The connection dropped. Asking ARO again': 'Network cut. I dey ask ARO again',
+  'Still waiting for ARO': 'I still dey wait for ARO',
+  'Asked ARO again': 'I don ask ARO again',
+  'ARO could not be reached. Check your internet connection and send your message again.': 'I no fit reach ARO. Check your internet and send your message again.',
 };

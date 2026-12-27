@@ -241,3 +241,21 @@ ARO can apply SQL and auth settings to the user's Supabase projects and publish 
 - **Long tasks** hand themselves on with a signature made from the webhook secret over a different prefix. Each
   hand-on is accepted once and expires after 10 minutes.
 - **Keys in chat:** ARO doesn't ask for keys in the chat. `check_connection` shows a Connect card instead.
+
+## A chat message is never lost
+
+On 27 December 2026 the owner's first message after a pause ended in the platform's own error text ("connection closed"); the third try was
+answered. The server's log showed why. ARO's model sleeps when nobody talks to it, and four things went wrong while it woke up:
+
+| What happened | Now |
+|---|---|
+| Nothing was sent for the first 15 seconds, so the network closed the silent connection | A first byte at once, then one every 5 seconds, in every stream of ARO's (`_shared/http.ts`, `keepAlive`) |
+| When the reader had left, the error handling failed too, and the message still counted | The writer outlives its reader; the model is stopped and the message is given back first (`_shared/first_word.ts`) |
+| The platform ends a function 150 seconds after it started, in the middle of the wait, without a word | ARO's own clock ends 12 seconds earlier: the app is told to ask again (`{ again: true }`), and half an answer is kept |
+| The app and the website showed the raw error | They ask again by themselves, up to 5 times in all; the user sees "Waking ARO up" and then the answer (`ask_again.dart`, `ask_again.ts`) |
+
+- An app from before this gets plain words instead of `again`: the message was not counted, send it once more.
+- A second try says so (`attempt`), and a video or picture the first try already started is not started twice (`startedOnce`).
+- An answer that stops half-way is kept, with a note to say **continue**. It is not asked again, because the user would read it twice.
+- "Waking ARO up" is only said when the model server itself reports that no worker is ready.
+- **What this does not do:** make waking up faster. That takes a worker that never sleeps, which costs money every hour.

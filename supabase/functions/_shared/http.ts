@@ -17,10 +17,11 @@ export const SSE_HEADERS: Record<string, string> = {
 export const SSE_PING = new TextEncoder().encode(': keepalive\n\n');
 
 /**
- * Sends an SSE comment every `everyMs` while a long step (a model thinking for a minute, a slow tool) writes nothing,
+ * Sends an SSE comment at once (the answer's headers only leave with the first bytes) and then every `everyMs` while a long step (a model thinking for a minute, a slow tool) writes nothing,
  * so phone networks and proxies don't drop an idle stream. Returns the function that stops it; call it before closing.
  */
-export function keepAlive(controller: ReadableStreamDefaultController<Uint8Array>, everyMs = 15_000): () => void {
+export function keepAlive(controller: ReadableStreamDefaultController<Uint8Array>, everyMs = 5_000): () => void {
+  try { controller.enqueue(SSE_PING); } catch { return () => {}; }
   const timer = setInterval(() => {
     try {
       controller.enqueue(SSE_PING);

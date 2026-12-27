@@ -48,7 +48,7 @@ async function ask(db: TestDb, text: string, extra: Record<string, unknown> = {}
     verify: () => Promise.resolve({ uid: 'u1' }), db, fetchImpl,
     env: (n: string) => ({ ARO_MODEL_BASE_URL: 'https://aro.example/v1' } as Record<string, string>)[n],
   });
-  const frames = (await res.text()).split('\n\n').map((l) => l.replace(/^data: /, '')).filter((l) => l && l !== '[DONE]').map((l) => JSON.parse(l));
+  const frames = (await res.text()).split('\n\n').filter((l) => !l.startsWith(':')).map((l) => l.replace(/^data: /, '')).filter((l) => l && l !== '[DONE]').map((l) => JSON.parse(l));
   return { frames, answer: frames.filter((f) => f.delta).map((f) => f.delta).join(''), calls };
 }
 

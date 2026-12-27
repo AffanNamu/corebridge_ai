@@ -48,7 +48,7 @@ async function ask(db: TestDb, uid: string, messages: ChatMessage[] | string, ar
     verify: asUser(uid), db, fetchImpl: aro.fetchImpl, env: envOf(env),
   });
   const text = await res.text();
-  const frames = text.split('\n\n').map((l) => l.replace(/^data: /, '')).filter((l) => l && l !== '[DONE]').map((l) => JSON.parse(l));
+  const frames = text.split('\n\n').filter((l) => !l.startsWith(':')).map((l) => l.replace(/^data: /, '')).filter((l) => l && l !== '[DONE]').map((l) => JSON.parse(l));
   return { frames, answer: frames.filter((f) => f.delta).map((f) => f.delta).join(''), meta: frames.find((f) => f.meta)?.meta };
 }
 
