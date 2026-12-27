@@ -294,3 +294,33 @@ No code of it was used.
 
 That a power board needs a check of its heat and a geometric review of its layout, and which places such a review looks at, was learned from
 **OpenPE** (https://github.com/Open-Power-Electronics/OpenPE, © 2026 The OpenPE Authors, Apache-2.0). The calculations here are ARO's own; no code of OpenPE was used.
+
+## Trees and grass in Blender films (docs/ARO_ANIMATION.md, "Trees, bushes and grass")
+
+The way the trees grow (branches as chains of sections that wander, twist and bend towards the light, children spread evenly along and around
+their parent) and the starting numbers of the oak, ash, birch, pine and bush in `ARO_TREES` (`infra/sandbox/handler.py`) follow **EZ-Tree**
+(https://github.com/dgreenheck/ez-tree). It was written again in Python for Blender; the leaves, palm, acacia, baobab, grass and cartoon trees are ARO's own.
+
+> MIT License
+>
+> Copyright (c) 2024 Daniel Greenheck
+>
+> Permission is hereby granted, free of charge, to any person obtaining a copy
+> of this software and associated documentation files (the "Software"), to deal
+> in the Software without restriction, including without limitation the rights
+> to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+> copies of the Software, and to permit persons to whom the Software is
+> furnished to do so, subject to the following conditions:
+>
+> The above copyright notice and this permission notice shall be included in all
+> copies or substantial portions of the Software.
+>
+> THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+> IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+> FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+> AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+> LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+> OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+> SOFTWARE.
+
+The bark pictures are `bark_brown_02` and `pine_bark` from **Poly Haven** (https://polyhaven.com, CC0).

@@ -2641,7 +2641,7 @@ KIT_SCRIPT = r"""
 # ARO look kit: one-line looks for scene scripts. It runs before the script, in the same globals.
 # Assets are CC0 (Poly Haven, ambientCG), baked into the image at ARO_ASSETS_DIR.
 import bpy, math, os
-from mathutils import Vector
+from mathutils import Matrix, Vector
 
 def _aro_names(sub, ext):
     try:
@@ -2719,7 +2719,7 @@ def aro_hdri(name="studio", strength=1.0, rotation=0.0, background=None):
 
 def aro_pbr(obj, name, scale=1.0, tint=None, roughness=None, bump=0.6):
     # A real material from photos (see ARO_MATERIALS: wood, marble_black, marble_white, concrete, rock, ground,
-    # brick, sand, metal_brushed, grass). Box-projected in object space, so no UV unwrapping is needed; scale is how
+    # brick, sand, metal_brushed, grass, bark, bark_pine). Box-projected in object space, so no UV unwrapping is needed; scale is how
     # many times the texture repeats per unit. tint multiplies the colour; roughness overrides the roughness map.
     folder = os.path.join(ARO_ASSETS_DIR, "textures", name)
     if not os.path.isdir(folder):
@@ -2758,6 +2758,8 @@ def aro_pbr(obj, name, scale=1.0, tint=None, roughness=None, bump=0.6):
     l.new(nm.outputs["Normal"], p.inputs["Normal"])
     if name.startswith("metal"):
         p.inputs["Metallic"].default_value = 1.0
+    elif name in ("grass", "ground", "sand", "rock", "bark", "bark_pine"):
+        p.inputs["Specular IOR Level"].default_value = 0.12  # soil and plants never shine like a wet floor
     return _aro_assign(obj, m)
 
 def aro_paint(obj=None, color=(0.8, 0.8, 0.8), roughness=0.4, coat=0.0):
@@ -2906,6 +2908,555 @@ def aro_studio_lights(target=(0.0, 0.0, 0.0), distance=3.0, power=1.0):
         o.location = t + Vector(off).normalized() * distance
         o.rotation_euler = (t - o.location).to_track_quat("-Z", "Y").to_euler()
         made.append(o)
+    return made
+
+# ---- Trees, bushes and grass, grown (not drawn): a trunk that divides into branches, twigs and real leaves ----
+# The way of growing (branches as chains of sections that wander, twist and bend towards the light, children spread
+# evenly along and around their parent) and the starting numbers follow EZ-Tree by Daniel Greenheck (MIT licence).
+# levels, children per level, angle from the parent, length, radius (level 0 absolute, then a share of the parent),
+# sections, wander, twist, first child, taper, pull towards the light, leaves (count, size, angle, shape), bark.
+ARO_TREES = {
+    "oak": dict(levels=3, kids=(8, 5, 3), angle=(0, 60, 50, 40), length=(26, 19, 12.4, 7.2), radius=(1.9, 0.72, 0.69, 0.9),
+                sections=(10, 7, 4, 3), wander=(0.03, 0.13, 0.13, 0.09), twist=(-0.2, 0.3, 0, 0), start=(0, 0.42, 0.1, 0.1),
+                taper=(0.72, 0.45, 0.69, 0.75), pull=0.009, leaves=(12, 3.0, 46), leaf="oak", bark="bark", height=9.0,
+                color=(0.075, 0.17, 0.028)),
+    "ash": dict(levels=3, kids=(8, 4, 3), angle=(0, 48, 62, 55), length=(40, 24, 11, 4.6), radius=(1.9, 0.6, 0.76, 0.75),
+                sections=(12, 8, 5, 3), wander=(0.03, 0.18, 0.16, 0.09), twist=(0.09, -0.07, 0, 0), start=(0, 0.28, 0.3, 0),
+                taper=(0.7, 0.68, 0.72, 0.6), pull=0.012, leaves=(11, 3.0, 50), leaf="broad", bark="bark", height=12.0,
+                color=(0.09, 0.21, 0.035)),
+    "birch": dict(levels=2, kids=(16, 4), angle=(0, 58, 42), length=(50, 11, 8), radius=(0.72, 0.36, 0.66),
+                  sections=(14, 8, 5), wander=(0.04, 0.1, 0.12), twist=(0, 0, 0), start=(0, 0.4, 0.2),
+                  taper=(0.6, 0.5, 0.7), pull=0.008, leaves=(22, 2.1, 38), leaf="broad", bark="birch", height=11.0,
+                  color=(0.16, 0.27, 0.045)),
+    "pine": dict(levels=1, kids=(92,), angle=(0, 108), length=(50, 20), radius=(1.05, 0.3), sections=(12, 7),
+                 wander=(0.02, 0.06), twist=(0, 0), start=(0, 0.17), taper=(1.0, 1.0), pull=-0.002, leaves=(30, 2.7, 42),
+                 leaf="needle", bark="bark_pine", height=13.0, color=(0.03, 0.085, 0.032), cone=True),
+    "acacia": dict(levels=3, kids=(5, 4, 3), angle=(0, 46, 40, 34), length=(20, 24, 13, 6), radius=(1.35, 0.66, 0.66, 0.8),
+                   sections=(9, 8, 5, 3), wander=(0.06, 0.13, 0.12, 0.1), twist=(0.1, 0.1, 0, 0), start=(0, 0.72, 0.4, 0.15),
+                   taper=(0.45, 0.6, 0.7, 0.75), pull=0.006, leaves=(12, 2.3, 50), leaf="fine", bark="bark", height=7.5,
+                   color=(0.11, 0.18, 0.045), flat=0.42),
+    "baobab": dict(levels=3, kids=(8, 3, 3), angle=(0, 52, 44, 40), length=(27, 12, 7, 4.5), radius=(4.2, 0.36, 0.55, 0.7),
+                   sections=(12, 7, 4, 3), wander=(0.01, 0.13, 0.17, 0.12), twist=(0, 0.1, 0, 0), start=(0, 0.8, 0.35, 0.2),
+                   taper=(0.42, 0.72, 0.72, 0.75), pull=0.01, leaves=(9, 2.1, 50), leaf="broad", bark="baobab", height=13.0,
+                   color=(0.1, 0.19, 0.04), belly=0.16),
+    "bush": dict(levels=2, kids=(11, 4), angle=(0, 40, 40), length=(1.2, 14, 7), radius=(0.55, 0.85, 0.7), sections=(3, 6, 4),
+                 wander=(0.05, 0.12, 0.1), twist=(0.3, 0, 0), start=(0, 0.1, 0.25), taper=(0.5, 0.7, 0.7), pull=0.004,
+                 leaves=(13, 2.3, 50), leaf="broad", bark="bark", height=1.4, color=(0.07, 0.17, 0.03)),
+    "palm": dict(leaf="palm", bark="palm", height=9.0, color=(0.085, 0.19, 0.035)),
+}
+ARO_SEASONS = {"spring": None, "summer": None, "autumn": (0.42, 0.16, 0.012), "winter": "bare", "dry": (0.36, 0.27, 0.09)}
+
+def _aro_leaf_shapes(kind, rnd, light=False):
+    # One twig with its leaves, one unit long, growing along +Y: (points, faces). Real shapes, so no see-through
+    # pictures are needed and every edge stays sharp close up.
+    pts, faces = [], []
+    def leaf(base, along, side, up, long, wide, fold=0.45):
+        i = len(pts)
+        tip = base + along * long
+        if light:
+            pts.extend([base, base + along * long * 0.45 + side * wide, tip, base + along * long * 0.45 - side * wide])
+            faces.append((i, i + 1, i + 2, i + 3))
+            return
+        low, high = base + along * long * 0.3 + up * wide * fold, base + along * long * 0.68 + up * wide * fold
+        pts.extend([base, low + side * wide, high + side * wide * 0.8, tip, high - side * wide * 0.8, low - side * wide])
+        faces.extend([(i, i + 1, i + 2, i + 3), (i, i + 3, i + 4, i + 5)])  # two halves folded along the middle
+    Y, X, Z = Vector((0, 1, 0)), Vector((1, 0, 0)), Vector((0, 0, 1))
+    if kind == "needle":
+        for k in range(8 if light else 15):
+            t, turn = k / (8 if light else 15), k * 2.4
+            out = (X * math.cos(turn) + Z * math.sin(turn))
+            d = (out * 0.75 + Y * 0.9).normalized()
+            s = d.cross(out).normalized() * (0.026 if light else 0.014)
+            i, b = len(pts), Y * t * 0.8
+            pts.extend([b - s, b + s, b + d * rnd.uniform(0.3, 0.42)])
+            faces.append((i, i + 1, i + 2))
+    else:
+        n, long, wide = {"oak": (9, 0.36, 0.1), "broad": (9, 0.34, 0.095), "fine": (12, 0.2, 0.05)}[kind]
+        if light:
+            n, long, wide = n // 2 + 1, long * 1.2, wide * 1.3
+        for k in range(n):
+            t, turn = (k + 0.4) / n, k * 2.4 + rnd.uniform(-0.4, 0.4)
+            out = (X * math.cos(turn) + Z * math.sin(turn))
+            along = (out + Y * rnd.uniform(0.35, 0.9)).normalized()
+            side = along.cross(Z if abs(along.z) < 0.9 else X).normalized()
+            leaf(Y * t * 0.75, along, side, side.cross(along), long * rnd.uniform(0.8, 1.15), wide)
+    return pts, faces
+
+def _aro_grow(spec, rnd):
+    # Grows the skeleton: every branch as [(origin, orientation, radius), ...] and where each twig of leaves sits.
+    from mathutils import Quaternion
+    up, right = Vector((0, 0, 1)), Vector((1, 0, 0))
+    branches, twigs = [], []
+    levels, cone, belly = spec["levels"], spec.get("cone"), spec.get("belly", 0)
+    queue = [(Vector(), Quaternion(), spec["length"][0], spec["radius"][0], 0, None)]
+    def along(sections, t):
+        x = min(max(t, 0.0), 0.9999) * (len(sections) - 1)
+        i = int(x)
+        (p, q, r), (p2, q2, r2) = sections[i], sections[i + 1]
+        return p.lerp(p2, x - i), q.slerp(q2, x - i), r + (r2 - r) * (x - i)
+    def spread(count, start, angle):
+        # Evenly along and around the parent, each a little off, with the order around it shuffled.
+        turn0, order = rnd.random(), list(range(count))
+        rnd.shuffle(order)
+        for i in range(count):
+            t = start + (i + rnd.random()) * (1 - start) / count
+            turn = 2 * math.pi * (turn0 + (order[i] + rnd.uniform(-0.5, 0.5)) / count)
+            yield t, Quaternion(up, turn) @ Quaternion(right, math.radians(angle))
+    while queue:
+        origin, q, length, radius, level, count = queue.pop(0)
+        n = count or spec["sections"][level]
+        p, sections = origin.copy(), []
+        for i in range(n + 1):
+            f = i / n
+            r = radius * (1 - spec["taper"][level] * f)
+            if cone:
+                r = radius * (1 - f)
+            if belly and level == 0:
+                r *= 1 + belly * math.sin(math.pi * min(1, f * 1.6))
+            if level == 0 and i == 0:
+                r *= 1.12
+            if level == levels and i == n:
+                r = 0.02
+            r = max(r, 0.02)
+            sections.append((p.copy(), q.copy(), r))
+            p = p + q @ up * (length / n)
+            w = max(1.0, r ** -0.5) * spec["wander"][level]
+            q = q @ Quaternion(right, rnd.uniform(-w, w)) @ Quaternion((0, 1, 0), rnd.uniform(-w, w))
+            q = q @ Quaternion(up, spec["twist"][level])
+            axis = (q @ up).cross(up)
+            if axis.length > 1e-6:
+                full = math.atan2(axis.length, (q @ up).dot(up))
+                q = Quaternion(axis.normalized(), max(-full, min(full, spec["pull"] / r))) @ q
+        branches.append((sections, level))
+        if level < levels:
+            for t, turn in spread(spec["kids"][level], spec["start"][level + 1], spec["angle"][level + 1]):
+                o, pq, pr = along(sections, t)
+                far = spec["length"][level + 1] * ((1.0 - t) * 1.05 + 0.08 if cone else rnd.uniform(0.8, 1.15))
+                queue.append((o, pq @ turn, far, pr * spec["radius"][level + 1], level + 1, None))
+            if not cone:  # the branch goes on as a thinner one from its end
+                o, pq, pr = sections[-1]
+                queue.append((o, pq, spec["length"][level + 1], pr, level + 1, n if level + 1 < levels else None))
+        else:
+            cnt, size, angle = spec["leaves"]
+            for t, turn in spread(cnt, 0.08, angle):
+                o, pq, _ = along(sections, t)
+                twigs.append((o, pq @ turn, size * rnd.uniform(0.55, 1.35)))
+            twigs.append((sections[-1][0], sections[-1][1], size))
+    return branches, twigs
+
+class _AroMesh:
+    # Collects points, faces, material numbers, UVs, a shade per point and which way each point should catch the light.
+    def __init__(self):
+        self.co, self.faces, self.mat, self.uv, self.shade, self.no = [], [], [], [], [], []
+
+    def tube(self, sections, segments, mat=0):
+        # A round, tapering branch. The bark picture runs along it without stretching.
+        base, girth, v = len(self.co), 2 * math.pi * sections[0][2], 0.0
+        wraps = max(1, round(girth / 6.0))
+        for i, (p, q, r) in enumerate(sections):
+            if i:
+                v += (p - sections[i - 1][0]).length / (girth / wraps)
+            for j in range(segments + 1):
+                c = 2 * math.pi * j / segments
+                d = q @ Vector((math.cos(c), math.sin(c), 0))
+                self.co.append(p + d * r)
+                self.no.append(d)
+                self.uv.append((wraps * j / segments, v))
+                self.shade.append(0.5)
+        row = segments + 1
+        for i in range(len(sections) - 1):
+            for j in range(segments):
+                k = base + i * row + j
+                self.faces.append((k, k + 1, k + row + 1, k + row))
+                self.mat.append(mat)
+
+    def add(self, pts, faces, shade, normal, mat=1):
+        base = len(self.co)
+        self.co.extend(pts)
+        self.no.extend(normal)
+        self.uv.extend((0.0, 0.0) for _ in pts)
+        self.shade.extend(shade for _ in pts)
+        self.faces.extend(tuple(base + i for i in f) for f in faces)
+        self.mat.extend(mat for _ in faces)
+
+    def build(self, name, scale):
+        me = bpy.data.meshes.new(name)
+        me.from_pydata([p * scale for p in self.co], [], self.faces)
+        me.polygons.foreach_set("material_index", self.mat)
+        me.polygons.foreach_set("use_smooth", [True] * len(self.faces))
+        uv = me.uv_layers.new(name="UVMap")
+        uv.data.foreach_set("uv", [c for l in me.loops for c in self.uv[l.vertex_index]])
+        at = me.attributes.new("aro_shade", "FLOAT", "POINT")
+        at.data.foreach_set("value", self.shade)
+        me.normals_split_custom_set_from_vertices([tuple(n) for n in self.no])
+        me.update()
+        return me
+
+def _aro_bark(name):
+    key = f"ARO bark {name}"
+    m = bpy.data.materials.get(key)
+    if m is not None:
+        return m
+    m = bpy.data.materials.new(key)
+    m.use_nodes = True
+    n, l = m.node_tree.nodes, m.node_tree.links
+    p, uv = n["Principled BSDF"], n.new("ShaderNodeUVMap")
+    p.inputs["Roughness"].default_value = 0.9
+    p.inputs["Specular IOR Level"].default_value = 0.2
+    folder = os.path.join(ARO_ASSETS_DIR, "textures", {"baobab": "bark"}.get(name, name))
+    if os.path.isdir(folder):
+        def tex(kind, data):
+            t = n.new("ShaderNodeTexImage")
+            t.image = bpy.data.images.load(os.path.join(folder, f"{kind}.jpg"), check_existing=True)
+            if data:
+                t.image.colorspace_settings.name = "Non-Color"
+            l.new(uv.outputs[0], t.inputs["Vector"])
+            return t.outputs["Color"]
+        nm, col = n.new("ShaderNodeNormalMap"), tex("color", False)
+        nm.inputs["Strength"].default_value = 0.9
+        l.new(tex("normal", True), nm.inputs["Color"])
+        l.new(nm.outputs[0], p.inputs["Normal"])
+        if name == "baobab":  # smooth, silvery bark
+            nm.inputs["Strength"].default_value = 0.35
+            mix = n.new("ShaderNodeMix")
+            mix.data_type = "RGBA"
+            mix.inputs["Factor"].default_value = 0.6
+            mix.inputs[7].default_value = (0.32, 0.26, 0.23, 1)
+            l.new(col, mix.inputs[6])
+            col = mix.outputs[2]
+        l.new(col, p.inputs["Base Color"])
+        return m
+    # Birch (white with dark flecks across), palm (rings) and any bark whose picture is missing are drawn by noise.
+    mp, noise, ramp, bump = (n.new("ShaderNodeMapping"), n.new("ShaderNodeTexNoise"), n.new("ShaderNodeValToRGB"),
+                             n.new("ShaderNodeBump"))
+    dark, light, sx, sy, cut = {"birch": ((0.03, 0.026, 0.022), (0.72, 0.7, 0.65), 1.6, 9.0, (0.35, 0.42)),
+                                "palm": ((0.07, 0.05, 0.035), (0.27, 0.21, 0.15), 1.2, 12.0, (0.35, 0.65))}.get(
+        name, ((0.045, 0.032, 0.022), (0.2, 0.15, 0.11), 14.0, 2.2, (0.3, 0.7)))
+    mp.inputs["Scale"].default_value = (sx, sy, 1)
+    noise.inputs["Scale"].default_value, noise.inputs["Detail"].default_value = 1.6, 6.0
+    e = ramp.color_ramp.elements
+    e[0].position, e[0].color = cut[0], dark + (1,)
+    e[1].position, e[1].color = cut[1], light + (1,)
+    bump.inputs["Strength"].default_value, bump.inputs["Distance"].default_value = 0.4, 0.02
+    l.new(uv.outputs[0], mp.inputs["Vector"])
+    l.new(mp.outputs[0], noise.inputs["Vector"])
+    l.new(noise.outputs["Fac"], ramp.inputs["Fac"])
+    l.new(ramp.outputs[0], p.inputs["Base Color"])
+    l.new(noise.outputs["Fac"], bump.inputs["Height"])
+    l.new(bump.outputs[0], p.inputs["Normal"])
+    return m
+
+def _aro_foliage(color, wind, flutter=0.03, shine=0.25):
+    # Leaves: no two the same green, light shining through them from behind, and a flutter in the wind.
+    key = "ARO leaves %.3f %.3f %.3f %.2f %.3f %.2f" % (*color, wind, flutter, shine)
+    m = bpy.data.materials.get(key)
+    if m is not None:
+        return m
+    m = bpy.data.materials.new(key)
+    m.use_nodes = True
+    m.use_backface_culling = False
+    n, l = m.node_tree.nodes, m.node_tree.links
+    p, at, info, add, ramp = (n["Principled BSDF"], n.new("ShaderNodeAttribute"), n.new("ShaderNodeObjectInfo"),
+                              n.new("ShaderNodeMath"), n.new("ShaderNodeValToRGB"))
+    at.attribute_name = "aro_shade"
+    add.operation = "MULTIPLY_ADD"
+    add.inputs[1].default_value, add.inputs[2].default_value = 0.25, 0.0
+    l.new(info.outputs["Random"], add.inputs[0])
+    l.new(at.outputs["Fac"], add.inputs[2])
+    e = ramp.color_ramp.elements
+    r, g, b = color
+    e[0].position, e[0].color = 0.0, (r * 0.45, g * 0.5, b * 0.5, 1)
+    e[1].position, e[1].color = 1.15, (min(1, r * 1.9), min(1, g * 1.5), b * 1.2, 1)
+    e.new(0.55).color = (r, g, b, 1)
+    l.new(add.outputs[0], ramp.inputs["Fac"])
+    l.new(ramp.outputs[0], p.inputs["Base Color"])
+    p.inputs["Roughness"].default_value = 0.6
+    p.inputs["Specular IOR Level"].default_value = shine
+    tr, mix, bright = n.new("ShaderNodeBsdfTranslucent"), n.new("ShaderNodeMixShader"), n.new("ShaderNodeMix")
+    bright.data_type, bright.blend_type = "RGBA", "MULTIPLY"
+    bright.inputs["Factor"].default_value = 1.0
+    bright.inputs[7].default_value = (1.9, 1.75, 0.9, 1)
+    l.new(ramp.outputs[0], bright.inputs[6])
+    l.new(bright.outputs[2], tr.inputs["Color"])
+    mix.inputs["Fac"].default_value = 0.35
+    out = n["Material Output"]
+    l.new(p.outputs[0], mix.inputs[1])
+    l.new(tr.outputs[0], mix.inputs[2])
+    l.new(mix.outputs[0], out.inputs["Surface"])
+    if wind > 0:
+        geo, noise, shift, amount, t = (n.new("ShaderNodeNewGeometry"), n.new("ShaderNodeTexNoise"), n.new("ShaderNodeVectorMath"),
+                                        n.new("ShaderNodeVectorMath"), n.new("ShaderNodeValue"))
+        noise.noise_dimensions = "4D"
+        noise.inputs["Scale"].default_value, noise.inputs["Detail"].default_value = 1.7, 1.0
+        t.outputs[0].driver_add("default_value").driver.expression = "frame * %.5f" % (0.9 / ARO_FPS)
+        shift.operation, amount.operation = "SUBTRACT", "SCALE"
+        shift.inputs[1].default_value = (0.5, 0.5, 0.5)
+        amount.inputs["Scale"].default_value = flutter * 4 * wind
+        l.new(geo.outputs["Position"], noise.inputs["Vector"])
+        l.new(t.outputs[0], noise.inputs["W"])
+        l.new(noise.outputs["Color"], shift.inputs[0])
+        l.new(shift.outputs[0], amount.inputs[0])
+        l.new(amount.outputs[0], out.inputs["Displacement"])
+        m.displacement_method = "DISPLACEMENT"
+    return m
+
+def _aro_palm(mesh, rnd, height):
+    # A leaning, ringed trunk and a crown of long arching fronds with a leaflet every few centimetres.
+    from mathutils import Quaternion
+    lean, sections = rnd.uniform(0.06, 0.16) * height, []
+    way = rnd.uniform(0, 2 * math.pi)
+    for i in range(41):
+        f = i / 40
+        p = Vector((math.cos(way) * lean * f ** 1.8, math.sin(way) * lean * f ** 1.8, height * f))
+        r = height * 0.018 * (1.45 - 0.5 * min(1, f * 5) - 0.25 * f) * (1.05 if i % 2 else 0.97)
+        sections.append((p, Quaternion(), r))
+    mesh.tube(sections, 12)
+    top, long = sections[-1][0], height * 0.36
+    for k in range(20):
+        turn, lift = k * 2.399 + rnd.uniform(-0.15, 0.15), 1.25 - 1.65 * (k / 19) + rnd.uniform(-0.1, 0.1)
+        out = Vector((math.cos(turn), math.sin(turn), 0))
+        side, p, a, step = out.cross(Vector((0, 0, 1))), top.copy(), lift, long * rnd.uniform(0.9, 1.1) / 34
+        shade, rachis = rnd.uniform(0.2, 0.8), []
+        for i in range(35):
+            f = i / 34
+            along = out * math.cos(a) + Vector((0, 0, 1)) * math.sin(a)
+            over = side.cross(along).normalized()
+            rachis.append((p.copy(), along.to_track_quat("Z", "Y"), max(0.002, height * 0.0028 * (1 - f))))
+            if i > 3:
+                w = long * 0.24 * math.sin(math.pi * min(1, 0.18 + f * 0.84)) ** 0.7
+                for s in (-1, 1):
+                    d = (side * s + along * (0.45 + f * 0.8) - over * 0.28 - Vector((0, 0, 0.22))).normalized()
+                    e = along * step * 0.42
+                    tip = p + d * w * rnd.uniform(0.88, 1.06) - Vector((0, 0, w * 0.12))
+                    mid = p + d * w * 0.5
+                    lit = [(over * 0.8 + Vector((0, 0, 0.5)) + out * 0.2).normalized()] * 5
+                    mesh.add([p - e, p + e, mid + e * 1.1, mid - e * 1.1, tip], [(0, 1, 2, 3), (3, 2, 4)],
+                             min(1, max(0, shade + rnd.uniform(-0.15, 0.15))), lit)
+            p = p + along * step
+            a -= (0.018 + 0.05 * f) * (1.0 if lift > -0.2 else 0.6)
+        mesh.tube(rachis[::4] + [rachis[-1]], 4, mat=1)
+    return 1.0
+
+def _aro_tree_mesh(kind, height, seed, season, wind, light=False):
+    import random as _random
+    spec = ARO_TREES[kind]
+    key = f"ARO {kind} {height:.2f} {seed} {season} {wind:.2f}{' far' if light else ''}"
+    me = bpy.data.meshes.get(key)
+    if me is not None:
+        return me
+    rnd = _random.Random(f"{kind}-{seed}")  # its own dice: a tree never changes the rest of the scene
+    tint, mesh, scale = ARO_SEASONS[season], _AroMesh(), 1.0
+    if kind == "palm":
+        _aro_palm(mesh, rnd, height)
+    else:
+        branches, twigs = _aro_grow(spec, rnd)
+        if spec.get("flat"):  # an umbrella crown
+            tops = sorted(t[0].z for t in twigs)
+            low = tops[len(tops) // 8]
+            press = lambda v: Vector((v.x, v.y, low + (v.z - low) * spec["flat"])) if v.z > low else v
+            branches = [([(press(p), q, r) for p, q, r in s], lv) for s, lv in branches]
+            twigs = [(press(p), q, z) for p, q, z in twigs]
+        scale = height / max(max(t[0].z for t in twigs), branches[0][0][-1][0].z)
+        for sections, level in branches:
+            if light and level == spec["levels"] and level > 1:
+                continue  # twigs too thin to see from far away
+            mesh.tube(sections[::2] + ([sections[-1]] if len(sections) % 2 == 0 else []) if light else sections,
+                      ((8, 4, 3, 3) if light else (14 if kind != "bush" else 6, 7, 5, 4))[level])
+        if tint != "bare" or spec["leaf"] == "needle":
+            twig = [_aro_leaf_shapes(spec["leaf"], rnd, light) for _ in range(4)]
+            zs = [t[0].z for t in twigs]
+            middle = Vector((0, 0, min(zs) + (max(zs) - min(zs)) * 0.35))
+            for o, q, size in twigs[::2] if light else twigs:
+                size *= 1.3 if light else 1.0
+                pts, faces = twig[rnd.randrange(4)]
+                turn = (q.to_matrix() @ Matrix.Rotation(rnd.uniform(0, 6.28), 3, "Z") @ Matrix.Rotation(-math.pi / 2, 3, "X").inverted()) * size
+                out = (o - middle).normalized()
+                moved = [o + turn @ v for v in pts]
+                # Leaves catch the light as part of a round crown, not as thousands of separate mirrors.
+                mesh.add(moved, faces, rnd.uniform(0.1, 0.9), [(out * 1.4 + (v - o).normalized() * 0.6 + Vector((0, 0, 0.25))).normalized() for v in moved])
+    me = mesh.build(key, scale)
+    color = spec["color"]
+    if isinstance(tint, tuple) and (season == "dry" or spec["leaf"] not in ("needle", "palm")):
+        color = tint
+    elif season == "spring":
+        color = tuple(c * k for c, k in zip(color, (1.6, 1.45, 1.3)))
+    me.materials.append(_aro_bark(spec["bark"]))
+    me.materials.append(_aro_foliage(color, wind, 0.02 if kind in ("palm", "pine") else 0.03))
+    return me
+
+def _aro_sway(obj, wind, seed):
+    # The whole tree leans and comes back, slowly and never quite the same way twice.
+    if wind <= 0:
+        return
+    for i in (0, 1):
+        fc = obj.driver_add("rotation_euler", i).driver
+        base, s, w = obj.rotation_euler[i], seed * 1.7 + i * 2.1, 0.0075 * wind
+        fc.expression = "%.4f + %.5f * (sin(frame * %.5f + %.3f) + 0.6 * sin(frame * %.5f + %.3f))" % (
+            base, w, 1.1 / ARO_FPS, s, 2.3 / ARO_FPS, s * 1.9)
+
+def _aro_cartoon_tree(kind, height, seed, season):
+    # A chunky cartoon tree: a tapering trunk and one soft, puffy crown (cones for a pine), with ink outlines.
+    import random as _random
+    rnd, made = _random.Random(f"toon-{kind}-{seed}"), []
+    tint = ARO_SEASONS[season] if season == "dry" or kind not in ("pine", "palm") else None  # evergreens stay green
+    leaf = tuple(min(1.0, c * k) for c, k in zip(tint, (1.5, 1.8, 1.5))) if isinstance(tint, tuple) else \
+        {"pine": (0.1, 0.42, 0.2), "birch": (0.52, 0.78, 0.2), "acacia": (0.45, 0.62, 0.18)}.get(kind, (0.24, 0.64, 0.18))
+    trunk = _AroMesh()
+    if kind == "palm":
+        _aro_palm(trunk, rnd, height)
+        me = trunk.build(f"ARO toon {kind}", 1.0)
+        me.materials.append(aro_toon(None, (0.62, 0.42, 0.24)))
+        me.materials.append(aro_toon(None, leaf, 0.7))
+        return me, None
+    from mathutils import Quaternion
+    h = {"pine": 0.3, "bush": 0.12, "acacia": 0.85, "baobab": 0.75}.get(kind, 0.6)
+    fat = {"baobab": 0.11, "bush": 0.03, "birch": 0.028}.get(kind, 0.045) * height
+    trunk.tube([(Vector((0, 0, height * h * i / 6)), Quaternion(), fat * (1.5 - 0.9 * (i / 6) ** 0.5)) for i in range(7)], 12)
+    me = trunk.build(f"ARO toon trunk {kind}", 1.0)
+    aro = aro_toon(None, (0.85, 0.82, 0.76) if kind == "birch" else (0.5, 0.31, 0.18))
+    me.materials.append(aro)
+    if tint == "bare":
+        return me, None
+    crown = bpy.data.meshes.new(f"ARO toon crown {kind}")
+    import bmesh
+    bm = bmesh.new()
+    if kind == "pine":
+        for i in range(4):
+            f = i / 4
+            bmesh.ops.create_cone(bm, cap_ends=True, segments=20, radius1=height * 0.24 * (1 - f * 0.72), radius2=0.0,
+                                  depth=height * 0.36, matrix=Matrix.Translation((0, 0, height * (0.33 + f * 0.62))))
+    else:
+        flat, wide, mid, puffs = {"acacia": (0.3, 0.5, 0.86, 11), "bush": (0.75, 0.5, 0.42, 9), "birch": (1.35, 0.17, 0.66, 9),
+                                  "baobab": (0.45, 0.36, 0.86, 10)}.get(kind, (0.85, 0.27, 0.7, 11))
+        for i in range(puffs):
+            turn, out = i * 2.399, (0.0 if i == 0 else rnd.uniform(0.55, 0.8)) * wide * height
+            r = height * wide * (0.72 if i == 0 else rnd.uniform(0.42, 0.56))
+            z = height * mid + (0 if i == 0 else rnd.uniform(-0.45, 0.65) * wide * flat * height)
+            bmesh.ops.create_icosphere(bm, subdivisions=3, radius=r, matrix=Matrix.Translation((math.cos(turn) * out, math.sin(turn) * out, z))
+                                       @ Matrix.Diagonal((1, 1, max(0.45, min(1.1, flat)), 1)))
+    bm.to_mesh(crown)
+    bm.free()
+    for p in crown.polygons:
+        p.use_smooth = True
+    crown.materials.append(aro_toon(None, leaf, 0.62))
+    return me, crown
+
+def _aro_put(name, me, spot, turn, size, parent=None):
+    o = bpy.data.objects.new(name, me)
+    bpy.context.scene.collection.objects.link(o)
+    if parent is None:
+        o.location, o.rotation_euler, o.scale = spot, (0, 0, turn), (size,) * 3
+    else:
+        o.parent = parent
+    return o
+
+def _aro_is_cartoon(style):
+    return style == "cartoon" if style else bpy.context.scene.view_settings.view_transform == "Standard"
+
+def aro_tree(kind="oak", height=None, location=(0.0, 0.0, 0.0), seed=1, season="summer", wind=1.0, style=None):
+    # One tree with its foot at location. kind: oak, ash, birch, pine, acacia, baobab, palm or bush; seed gives another
+    # tree of the same kind; season: spring, summer, autumn, winter (bare) or dry (pines and palms stay green); wind 0 (still) to 3 (storm).
+    if kind not in ARO_TREES:
+        raise ValueError(f"No tree named {kind!r}. Choose from: {', '.join(ARO_TREES)}.")
+    if season not in ARO_SEASONS:
+        raise ValueError(f"No season named {season!r}. Choose from: {', '.join(ARO_SEASONS)}.")
+    height, wind = float(height or ARO_TREES[kind]["height"]), max(0.0, min(3.0, float(wind)))
+    if _aro_is_cartoon(style):
+        me, crown = _aro_cartoon_tree(kind, height, seed, season)
+        tree = _aro_put(f"ARO {kind}", me, location, seed * 2.399, 1.0)
+        if crown is not None:
+            puff = _aro_put(f"ARO {kind} crown", crown, None, 0, 1, tree)
+            aro_outline(puff, height * 0.006)
+        if kind != "palm":
+            aro_outline(tree, height * 0.006)
+    else:
+        tree = _aro_put(f"ARO {kind}", _aro_tree_mesh(kind, height, seed, season, wind), location, seed * 2.399, 1.0)
+    _aro_sway(tree, wind, seed)
+    return tree
+
+def _aro_spots(area, count, apart, keep_clear, rnd):
+    # Random places in area (x0, y0, x1, y1), not too close to each other and never inside keep_clear circles (x, y, r).
+    x0, y0, x1, y1 = area
+    spots = []
+    for _ in range(count * 40):
+        if len(spots) >= count:
+            break
+        x, y = rnd.uniform(min(x0, x1), max(x0, x1)), rnd.uniform(min(y0, y1), max(y0, y1))
+        if all((x - c[0]) ** 2 + (y - c[1]) ** 2 > c[2] ** 2 for c in keep_clear) and \
+                all((x - s[0]) ** 2 + (y - s[1]) ** 2 > apart ** 2 for s in spots):
+            spots.append((x, y))
+    return spots
+
+def _aro_floor(ground, x, y):
+    # The height of the ground object under (x, y), so trees and grass stand on hills too.
+    if ground is None:
+        return 0.0
+    bpy.context.view_layer.update()
+    inv = ground.matrix_world.inverted()
+    a, b = inv @ Vector((x, y, 1000.0)), inv @ Vector((x, y, -1000.0))
+    ev = ground.evaluated_get(bpy.context.evaluated_depsgraph_get())
+    hit, p, _, _ = ev.ray_cast(a, (b - a).normalized())
+    return (ground.matrix_world @ p).z if hit else 0.0
+
+def aro_trees(kinds=("oak", "ash"), count=12, area=(-20, 5, 20, 40), height=None, apart=3.0, keep_clear=(), seed=1,
+              season="summer", wind=1.0, ground=None, style=None):
+    # A wood or a row of trees: count trees of the given kinds inside area (x0, y0, x1, y1), standing on the ground
+    # object if one is given. keep_clear is a list of circles (x, y, radius) that stay empty: the subject, a road, the
+    # camera. They are drawn with less detail than aro_tree and share a few meshes, so a wood stays quick to render:
+    # put aro_tree where the camera comes close.
+    import random as _random
+    kinds, rnd, made, first = [kinds] if isinstance(kinds, str) else list(kinds), _random.Random(f"wood-{seed}"), [], {}
+    for i, (x, y) in enumerate(_aro_spots(area, min(int(count), 200), apart, keep_clear, rnd)):
+        kind, look = rnd.choice(kinds), rnd.randrange(3)
+        turn, size, spot = rnd.uniform(0, 6.28), rnd.uniform(0.78, 1.18), (x, y, _aro_floor(ground, x, y) - 0.03)
+        mould = first.get((kind, look))
+        if mould is None:
+            o = aro_tree(kind, height, spot, seed * 10 + look, season, 0, style) if _aro_is_cartoon(style) else \
+                _aro_put(f"ARO {kind}", _aro_tree_mesh(kind, float(height or ARO_TREES[kind]["height"]), seed * 10 + look, season,
+                                                      max(0.0, min(3.0, float(wind))), True), spot, 0, 1.0)
+            first[(kind, look)] = o
+        else:
+            o = mould.copy()
+            bpy.context.scene.collection.objects.link(o)
+            for child in mould.children:
+                c = child.copy()
+                c.parent = o
+                bpy.context.scene.collection.objects.link(c)
+        o.location, o.rotation_euler, o.scale = spot, (0, 0, turn), (size,) * 3
+        made.append(o)
+    for i, o in enumerate(made):
+        _aro_sway(o, max(0.0, min(3.0, float(wind))), i + seed)
+    return made
+
+def aro_grass(area=(-5, -5, 5, 5), height=0.12, color=(0.07, 0.17, 0.025), density=1.0, keep_clear=(), wind=1.0, seed=1, ground=None):
+    # Real blades of grass over area (x0, y0, x1, y1): for the part of the ground near the camera (up to about 20 x 20 m;
+    # farther away use aro_pbr(ground, "grass")). Patches share their mesh.
+    import random as _random
+    rnd, x0, y0, x1, y1 = _random.Random(f"grass-{seed}"), *area
+    side = max(0.5, ((abs(x1 - x0) * abs(y1 - y0)) / 160) ** 0.5)
+    blades, moulds, made = int(min(2600, 520 * density * side * side * (0.12 / max(0.03, height)) ** 0.5)), [], []
+    leaf = _aro_foliage(tuple(color)[:3], wind, height * 0.25, 0.03)
+    for k in range(3):
+        mesh = _AroMesh()
+        for _ in range(max(40, blades)):
+            p = Vector((rnd.uniform(-0.55, 0.55) * side, rnd.uniform(-0.55, 0.55) * side, 0))
+            turn, tall = rnd.uniform(0, 6.28), height * rnd.uniform(0.45, 1.3)
+            out, w = Vector((math.cos(turn), math.sin(turn), 0)), max(0.0022, height * 0.022) * max(1.0, side * 0.8)
+            s, bend = Vector((-out.y, out.x, 0)) * w, tall * rnd.uniform(0.1, 0.65)
+            mesh.add([p - s, p + s, p + out * bend * 0.3 + s * 0.8 + Vector((0, 0, tall * 0.55)),
+                      p + out * bend * 0.3 - s * 0.8 + Vector((0, 0, tall * 0.55)), p + out * bend + Vector((0, 0, tall))],
+                     [(0, 1, 2, 3), (3, 2, 4)], rnd.uniform(0.05, 0.95), [(Vector((0, 0, 1)) + out * 0.35).normalized()] * 5)
+        me = mesh.build(f"ARO grass {k}", 1.0)
+        me.materials.append(leaf)
+        me.materials.append(leaf)
+        moulds.append(me)
+    nx, ny = max(1, round(abs(x1 - x0) / side)), max(1, round(abs(y1 - y0) / side))
+    for i in range(nx):
+        for j in range(ny):
+            x, y = min(x0, x1) + (i + 0.5) * abs(x1 - x0) / nx, min(y0, y1) + (j + 0.5) * abs(y1 - y0) / ny
+            if any((x - c[0]) ** 2 + (y - c[1]) ** 2 < (c[2] + side * 0.6) ** 2 for c in keep_clear):
+                continue
+            made.append(_aro_put("ARO grass", rnd.choice(moulds), (x, y, _aro_floor(ground, x, y)), rnd.randrange(4) * math.pi / 2, 1.0))
     return made
 
 # ---- Physics (simulated by Blender on the CPU; ARO steps every frame from 1, so every render chunk agrees) ----

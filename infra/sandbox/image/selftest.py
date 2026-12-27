@@ -188,7 +188,7 @@ problems += [
 # The look kit: every helper runs in the image and finds its assets (realistic and cartoon), offline.
 REAL = """
 import bpy
-assert len(ARO_HDRIS) == 4 and len(ARO_MATERIALS) == 11, (ARO_HDRIS, ARO_MATERIALS)
+assert len(ARO_HDRIS) == 4 and len(ARO_MATERIALS) == 13, (ARO_HDRIS, ARO_MATERIALS)
 aro_look("realistic")
 aro_hdri("studio", strength=0.9, rotation=30, background=(0.02, 0.02, 0.02))
 bpy.ops.mesh.primitive_plane_add(size=4)
@@ -220,7 +220,38 @@ ball.keyframe_insert("location", frame=ARO_FRAMES)
 sun = bpy.data.objects.new("Sun", bpy.data.lights.new("Sun", "SUN"))
 bpy.context.scene.collection.objects.link(sun)
 """
-for name, code in (("realistic", REAL), ("cartoon", TOON)):
+# Trees, a wood and grass, in both looks: every kind and season grows, copies share their meshes, the foot is on the
+# ground, the height is the one asked for, and the same seed always gives the same tree.
+TREES = """
+import bpy
+aro_look("%s")
+aro_sky()
+bpy.ops.mesh.primitive_plane_add(size=60)
+ground = bpy.context.object
+if "%s" == "realistic":
+    aro_pbr(ground, "grass")
+real = "%s" == "realistic"
+for i, kind in enumerate(ARO_TREES):
+    season = list(ARO_SEASONS)[i % len(ARO_SEASONS)]
+    tree = aro_tree(kind, 6.0 if kind != "bush" else 1.5, (i * 5 - 17, 0, 0), seed=i + 1, season=season)
+    zs = [v.co.z for v in tree.data.vertices]
+    assert abs(min(zs)) < 0.6, (kind, min(zs))
+    if real:
+        assert 0.8 * (1.5 if kind == "bush" else 6) < max(zs) < 1.3 * (1.5 if kind == "bush" else 6), (kind, max(zs))
+        assert len(tree.data.polygons) < 90000, (kind, len(tree.data.polygons))
+        assert len(tree.data.materials) == 2
+one = [tuple(v.co) for v in aro_tree("oak", 6, (0, 9, 0), seed=5).data.vertices]
+if real:
+    bpy.data.meshes[[m.name for m in bpy.data.meshes if m.name.startswith("ARO oak 6.00 5")][0]].name = "kept"
+    assert one == [tuple(v.co) for v in aro_tree("oak", 6, (9, 9, 0), seed=5).data.vertices], "a seed gave two trees"
+wood = aro_trees(("ash", "pine"), 12, (-25, 12, 25, 28), keep_clear=[(0, 20, 6)], ground=ground)
+assert len(wood) == 12 and len({o.data.name for o in wood}) <= 6
+assert all((o.location.x ** 2 + (o.location.y - 20) ** 2) ** 0.5 > 6 for o in wood)
+if real:
+    assert aro_grass((-3, -8, 3, -4), 0.1, ground=ground)
+"""
+for name, code in (("realistic", REAL), ("cartoon", TOON), ("trees", TREES.replace("%s", "realistic")),
+                   ("toon-trees", TREES.replace("%s", "cartoon"))):
     r = handler.run_job({"mode": "blender", "code": code, "animation": {**A, "preview": True},
                          "poster_upload_url": f"https://upload.invalid/anim/kit-{name}", "timeout_seconds": 240})
     print(name, json.dumps(r.get("animation")))

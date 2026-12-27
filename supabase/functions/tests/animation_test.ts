@@ -67,7 +67,7 @@ Deno.test('animation script: found in the answer; the writer is told the rules a
   assertEquals(extractScript(SCRIPT), SCRIPT.trim());
   assertEquals(extractScript('I cannot do that.'), null);
   for (const rule of ['EMPTY scene', 'ARO_FRAMES', 'TRACK_TO', 'aro_cloth(', 'aro_rigid(', 'aro_wind(', 'No fluid, smoke, fire', 'Never model people', 'Do not change the render engine',
-    'aro_look(', 'aro_hdri(', 'aro_pbr(', 'marble_black', 'aro_toon(', 'aro_outline(', 'aro_glass(']) {
+    'aro_look(', 'aro_hdri(', 'aro_pbr(', 'marble_black', 'aro_toon(', 'aro_outline(', 'aro_glass(', 'aro_tree(', 'aro_trees(', 'aro_grass(']) {
     assertStringIncludes(ANIMATION_SYSTEM, rule);
   }
   const s = animationSettings({ seconds: 4 }, '');

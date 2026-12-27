@@ -34,6 +34,10 @@ POLYHAVEN_TEXTURES = {  # name: (Poly Haven asset, {map: sha256})
         {"color": "28f5ba8690553f192c0e5e1a5ff40f34765b4b93f4cc7059b1a3e9c795b6c28c", "roughness": "b9a516b61b7040a9245ac206642d5f767ad9589a0169c4a1668221429e8a998c", "normal": "ffe49db71a0fd34c1e259625df66a302a237597d6ef655307987ec4e45bc6f21"}),
     "sand": ("coast_sand_01",
         {"color": "e1c37ea8b4282fda612b0584d864ca4eef2da28c2fa9f3930cad9209414eb979", "roughness": "93caeb7332d1593702d97a59040ce178a27c9d705b30c55413e0d2507e09a762", "normal": "e5b1430c751727c8ab0332adfd8960c48342936146de258aa9b7736630cdbb62"}),
+    "bark": ("bark_brown_02",  # the trees of the look kit (aro_tree)
+        {"color": "285051e34826ace29f4ab438ad35cc1201b2aae0a6157a5f3c0bf6667bbc539e", "roughness": "adafcab150c1ca99150c77198329e251437dc00fa1f66019f75624366926996e", "normal": "aaba4529c3167a7811b4dbf5b4327d054a166c2fc8ea08ebd249a2692adace41"}),
+    "bark_pine": ("pine_bark",
+        {"color": "741f333ab9f8a0996d8a53905b5ac792fab77d7ccb8cac5fbaed8c99b9f6abd5", "roughness": "a86618f6358a97410b15d226d0b3d52bb203aed8d9a29cfa355769b95df94d03", "normal": "e91d024441a698523472ef2001be2eade2f73005d798466c7acd3ec5d585667f"}),
 }
 AMBIENTCG_TEXTURES = {  # name: (ambientCG asset, {map: sha256 of the file inside the 2K-JPG zip})
     "marble_black": ("Marble006",

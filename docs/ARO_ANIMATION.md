@@ -59,12 +59,30 @@ every Blender script (animations and Cloud Blender models) starts with ARO's loo
 |---|---|
 | `aro_look("realistic" \| "cartoon")` | Realistic: AgX filmic colour, ray-traced reflections, ambient occlusion, soft shadows, motion blur. Cartoon: Standard colour, flat, no motion blur. |
 | `aro_hdri(name, strength, rotation, background)` | Real photographed lighting and reflections: `studio`, `day`, `sunset`, `night`. `background=(r, g, b)` shows a plain colour to the camera while the HDRI still lights the scene (product shots). |
-| `aro_pbr(obj, name, scale, tint, roughness)` | Real materials from photos, box-projected (no UVs needed): `wood`, `marble_black`, `marble_white`, `concrete`, `rock`, `ground`, `brick`, `sand`, `metal_brushed`, `grass`. |
+| `aro_pbr(obj, name, scale, tint, roughness)` | Real materials from photos, box-projected (no UVs needed): `wood`, `marble_black`, `marble_white`, `concrete`, `rock`, `ground`, `brick`, `sand`, `metal_brushed`, `grass`, `bark`, `bark_pine`. |
 | `aro_paint`, `aro_metal`, `aro_glass`, `aro_emit` | Paint, plastic and ceramics (with clear coat); polished metal (gold, copper, steel); clear glass that shows what is behind it in EEVEE; glowing parts. |
 | `aro_toon(obj, color, shade)`, `aro_outline(obj, width)`, `aro_sky(...)` | Cel shading with two hard shadow bands; an ink outline (inverted hull, width in scene units); a painted gradient sky with optional stars. |
 | `aro_bevel(obj, width)`, `aro_studio_lights(target, distance)` | Rounded edges that catch highlights; key, rim and fill area lights around a subject. |
 
-The assets are CC0 (public domain) HDRIs and 2k PBR textures from Poly Haven and ambientCG, about 110 MB, baked into
+### Trees, bushes and grass
+
+| Helper | What it does |
+|---|---|
+| `aro_tree(kind, height, location, seed, season, wind)` | One tree, grown from numbers: `oak`, `ash`, `birch`, `pine`, `acacia`, `baobab`, `palm`, `bush`. Every `seed` is another tree. `season`: `spring`, `summer`, `autumn`, `winter` (bare), `dry`. About 25,000 to 60,000 faces, for a place near the camera. |
+| `aro_trees(kinds, count, area, apart, keep_clear, season, ground)` | A wood or background trees: lighter trees that share a few meshes. `keep_clear` holds circles that stay empty (the subject, a road, the camera). `ground` lets them stand on a hill. |
+| `aro_grass(area, height, color, density, keep_clear, ground)` | Real blades of grass near the camera. |
+
+Leaves are real shapes, not see-through pictures. No two are the same green, light shines through them from behind, and
+they flutter while the whole tree leans in the wind. Everything is worked out from the frame number and the seed, so
+all render chunks show the same tree. With `aro_look("cartoon")` the same calls make chunky trees with ink outlines.
+The method follows EZ-Tree (MIT, see `THIRD_PARTY_NOTICES.md`).
+
+Measured here on 4 cores (1280x720, 8 samples): an empty lawn 5.8 s a frame, with one oak near the camera 8, with 20 trees 12.
+A villa with a garden, 30 trees and grass at 1920x1080: 40 s a frame, against 17 s for the villa alone.
+
+These helpers need a sandbox image built from this version. The Blender engines are off until that image is on the endpoint.
+
+The assets are CC0 (public domain) HDRIs and 2k PBR textures from Poly Haven and ambientCG, about 130 MB, baked into
 the sandbox image at `/opt/aro-assets` by `infra/sandbox/image/fetch_assets.py`, which checks every file's SHA-256.
 Credits are in `/opt/aro-assets/CREDITS.txt`. Scripts can list what is installed with `ARO_HDRIS` and `ARO_MATERIALS`.
 The image selftest renders one realistic and one cartoon scene with every helper, offline.
