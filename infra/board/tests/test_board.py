@@ -308,7 +308,10 @@ class Boards(unittest.TestCase):
         def make(job):
             name, d, seconds = job
             json.dump(d, open("%s/%s.json" % (cls.root, name), "w"))
-            said = subprocess.run([sys.executable, "-B", os.path.abspath(RUNNER), "%s/%s.json" % (cls.root, name), "%s/%s" % (cls.root, name), str(seconds)], check=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True).stdout
+            ran = subprocess.run([sys.executable, "-B", os.path.abspath(RUNNER), "%s/%s.json" % (cls.root, name), "%s/%s" % (cls.root, name), str(seconds)], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+            said = ran.stdout
+            if ran.returncode:
+                raise AssertionError("%s: the runner stopped with %d: %s" % (name, ran.returncode, said[-3000:]))
             x = json.load(open("%s/%s/result.json" % (cls.root, name)))
             if x["passed"] and "hero.png" not in x["pictures"]:
                 print("%s has no photograph after %s s: %s" % (name, x.get("seconds"), said[-1500:]))
