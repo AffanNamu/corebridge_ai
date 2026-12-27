@@ -258,9 +258,9 @@ export const boardFiles = (b: Board) => ({
 });
 
 /** The parts of a kept file, put together. */
-export function kept(changes: Record<string, string | null>, name: 'sheet' | 'files'): Uint8Array | null {
+export function kept(changes: Record<string, string | null>, name: 'sheet' | 'files', folder = 'board'): Uint8Array | null {
   let all = '';
-  for (let i = 0; typeof changes[`board/${name}.${i}.b64`] === 'string'; i++) all += changes[`board/${name}.${i}.b64`]!.trim();
+  for (let i = 0; typeof changes[`${folder}/${name}.${i}.b64`] === 'string'; i++) all += changes[`${folder}/${name}.${i}.b64`]!.trim();
   if (!all) return null;
   try {
     return Uint8Array.from(atob(all), (c) => c.charCodeAt(0));

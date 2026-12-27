@@ -1,0 +1,133 @@
+{
+ "matrix": {
+  "tools": {
+   "LibreLane": "3.0.19",
+   "Yosys": "0.62",
+   "OpenROAD": "2026-02-17",
+   "Magic": "8.3.623",
+   "KLayout": "0.30.7",
+   "Netgen": "1.5.316",
+   "SKY130 PDK": "8afc834"
+  },
+  "stage": "done",
+  "passed": true,
+  "problems": [],
+  "process": "SKY130 (130 nm, open)",
+  "wanted_mhz": 50,
+  "cells": 11614,
+  "eased": {
+   "asked_mhz": 50.0,
+   "tried_mhz": 48.8
+  },
+  "tries": [
+   {
+    "side": [
+     530,
+     530
+    ],
+    "density": 55,
+    "mhz": 48.8,
+    "seconds": 564,
+    "faults": {}
+   }
+  ],
+  "mhz": 48.78,
+  "period": 20.5,
+  "checks": [
+   {
+    "name": "drc",
+    "faults": 0,
+    "what": "places that break the factory's drawing rules (Magic, KLayout and the router)"
+   },
+   {
+    "name": "lvs",
+    "faults": 0,
+    "what": "differences between the drawn silicon and the circuit (Netgen)"
+   },
+   {
+    "name": "antenna",
+    "faults": 0,
+    "what": "wires that could damage a gate while the chip is made"
+   },
+   {
+    "name": "xor",
+    "faults": 0,
+    "what": "differences between the drawings of two independent programs"
+   },
+   {
+    "name": "pins",
+    "faults": 0,
+    "what": "pins without a connection"
+   },
+   {
+    "name": "load",
+    "faults": 0,
+    "what": "gates that drive too much"
+   },
+   {
+    "name": "edges",
+    "faults": 0,
+    "what": "signals that change too slowly for the cells"
+   },
+   {
+    "name": "setup",
+    "faults": 0,
+    "what": "paths that are too slow for the clock"
+   },
+   {
+    "name": "hold",
+    "faults": 0,
+    "what": "paths that are too fast for the clock"
+   }
+  ],
+  "speeds": {
+   "slow": {
+    "setup": 1.365,
+    "hold": 1.275,
+    "mhz": 52.3
+   },
+   "usual": {
+    "setup": 8.678,
+    "hold": 0.493,
+    "mhz": 84.6
+   },
+   "fast": {
+    "setup": 11.451,
+    "hold": 0.222,
+    "mhz": 110.5
+   }
+  },
+  "chip": {
+   "size_um": [
+    530.0,
+    530.0
+   ],
+   "wire_mm": 323.5,
+   "vias": 91811,
+   "transistor_cells": 18184,
+   "power_mw": 5.856,
+   "drop_mv": 0.33
+  },
+  "gates": {
+   "run": true,
+   "passed": true,
+   "good": 24,
+   "bad": [],
+   "ended": true,
+   "in_time": true
+  },
+  "kinds": {
+   "arithmetic": 2726,
+   "buffer": 2934,
+   "fill": 36827,
+   "logic": 8071,
+   "register": 686
+  },
+  "pictures": [
+   "hero.png",
+   "near.png",
+   "plan.png"
+  ],
+  "seconds": 667.0
+ }
+}

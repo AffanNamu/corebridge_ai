@@ -24,6 +24,7 @@ void main() {
   test('the line under a result says what the tools found', () {
     expect(electronicsSummary(_asset({'checks': {'kind': 'logic', 'passed': true, 'met': '24 of 24 checks passed', 'proven': true, 'mhz': 110.4}})), 'Tested in software: 24 of 24 checks passed · rules proven · 110.4 MHz');
     expect(electronicsSummary(_asset({'checks': {'kind': 'circuit', 'passed': false, 'met': '3 of 4 requirements met'}})), 'Not finished: 3 of 4 requirements met');
+    expect(electronicsSummary(_asset({'checks': {'kind': 'chip', 'passed': true, 'met': '0.55 × 0.55 mm, 17,236 cells, 50 MHz', 'clock_mhz': 50}})), 'Checked in software: 0.55 × 0.55 mm, 17,236 cells, 50 MHz');
     expect(electronicsSummary(_asset({'checks': {'sheets': 2}})), isNull);
     expect(electronicsSummary(_asset({})), isNull);
     expect(hasThumbnail(_asset({'poster_path': 'u/electronics/x/plot.png'})), isTrue);

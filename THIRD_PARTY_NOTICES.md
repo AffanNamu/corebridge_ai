@@ -251,6 +251,12 @@ conditions), **Freerouting** 2.6.0 (https://github.com/freerouting/freerouting, 
 exception), **Blender** 4.2.23 (https://www.blender.org, GPL-3.0-or-later) for the pictures, the font **Inter** (OFL-1.1), and **NumPy**, **SciPy** (BSD-3-Clause) and **Pillow** (MIT-CMU). The image is public; `infra/board/image/SOURCES.md`,
 also inside it as `/opt/aro/SOURCES.md`, says where the source of each program is.
 
+For chip layouts (docs/CHIP_LAYOUT.md) the same image holds, as separate programs and unchanged: **LibreLane** 3.0.19 (Apache-2.0,
+https://github.com/librelane/librelane), **OpenROAD** (BSD-3-Clause), **OpenSTA** (GPL-3.0), **Yosys** and **yosys-slang** (ISC), **Magic** (its own free licence,
+Regents of the University of California), **KLayout** 0.30.7 (GPL-3.0), **Netgen** (GPL-1.0-or-later), **Icarus Verilog** (GPL-2.0-or-later), **Verilator**
+(LGPL-3.0 or Artistic-2.0), and the process files and cells of **SKY130** (Copyright The SkyWater PDK Authors, Apache-2.0, https://github.com/google/skywater-pdk). A chip layout made
+by ARO contains cells of SKY130; its READ ME names them and their licence.
+
 The order of work, several checks and the approach of the current calculation in
 `supabase/functions/_shared/electronics/pcb_runner.py` follow **kicad-pcb-workflow** (https://github.com/hminhphi/kicad-pcb-workflow):
 

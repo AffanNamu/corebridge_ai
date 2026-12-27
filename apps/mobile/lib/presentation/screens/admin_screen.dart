@@ -474,9 +474,14 @@ class _UsageTabState extends State<_UsageTab> {
             key: ValueKey('paused-${svc['service']}'),
             child: ListTile(
               leading: Icon(Icons.pause_circle_rounded, color: AppColors.warning),
-              title: Text('ARO ${'${svc['service']}'.toUpperCase()} is paused until ${'${svc['paused_until']}'.replaceFirst('T', ' ').split('.').first} UTC'),
-              subtitle: Text('${svc['reason']}. New requests are refused with nothing charged. Top up RunPod, then resume.'),
-              trailing: TextButton(
+              // "model" is not paused: it is what the watch over ARO's model server found (_shared/model_watch.ts).
+              title: Text(svc['service'] == 'model'
+                  ? "ARO's model server needs you"
+                  : 'ARO ${'${svc['service']}'.toUpperCase()} is paused until ${'${svc['paused_until']}'.replaceFirst('T', ' ').split('.').first} UTC'),
+              subtitle: svc['service'] == 'model'
+                  ? PlainText('${(svc['detail'] as Map?)?['text'] ?? svc['reason']}')
+                  : Text('${svc['reason']}. New requests are refused with nothing charged. Top up RunPod, then resume.'),
+              trailing: svc['service'] == 'model' ? null : TextButton(
                 onPressed: () async {
                   await widget.call('resumeService', {'service': svc['service']});
                   await _loadServices();

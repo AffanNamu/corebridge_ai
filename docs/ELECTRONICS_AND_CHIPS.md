@@ -55,7 +55,8 @@ no check, rule or measurement looks for; planted faults measure how large that g
 A specification of up to 40,000 characters starts a design (`MAX_BRIEF`). Its beginning decides what it is, so a last page that asks
 for slides or an animation doesn't turn it into something else. The architecture is made from all of it; each block gets the parts
 that concern it (`excerpt`), at most 8,000 characters. The model lists everything the user asked to receive; code, not the model,
-says for each whether it is done (`delivered`), and power, chip layout and GDSII are "Not done".
+says for each whether it is done (`delivered`), and power, chip layout and GDSII are "Not done" in
+this report. The layout is a job of its own, made from the finished design (docs/CHIP_LAYOUT.md).
 
 - **Optimised version**: when asked for, a second version is written from the measured slowest path and must pass the same tests and
   rules. It is kept only when it is faster or smaller, next to the first one. At most two tries.
@@ -131,7 +132,8 @@ contradicting assumptions, overloaded parts, a diode that fails when hot.
 
 ## Limits
 
-- The FPGA speed is for the ECP5 only. For a chip of one's own (ASIC) there is no timing, layout, DRC, LVS or GDSII yet.
+- The FPGA speed is for the ECP5 only. Timing, layout, DRC, LVS and GDSII for a chip of one's own (ASIC) come from another
+  engine (docs/CHIP_LAYOUT.md), once it is switched on.
 - No VHDL and no LTspice files. Circuit boards with Gerber and KiCad files are made by another engine (docs/BOARDS.md), once it is switched on.
 - A design must fit an ECP5-85F: about 83,000 logic cells, 156 multipliers, 3.7 Mbit of memory. A chip that runs a whole AI model is
   larger; ARO then designs its core (an int8 matrix unit) and says what the rest needs.

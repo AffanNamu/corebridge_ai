@@ -7,7 +7,8 @@ factory needs. **Status: built and tested from the request to the files. Not swi
 - Pictures: `supabase/functions/_shared/electronics/board_studio.py`, run by Blender
 - Job: `supabase/functions/aro-jobs/board_engine.ts` (engine `electronics.board`), with `_shared/electronics/board_design.ts` (form for the
   model, checks, verdict, report) and `board_parts.ts` (ordinary parts)
-- Machine: `infra/board/image/Dockerfile` (KiCad 10.0.9, Freerouting 2.6.0, Java 25, Blender 4.2.23), with the job handler of the code sandbox
+- Machine: `infra/board/image/Dockerfile` (KiCad 10.0.9, Freerouting 2.6.0, Java 25, Blender 4.2.23), with the job handler of the code sandbox. It also
+  holds the chip tools (docs/CHIP_LAYOUT.md)
 - Tests: `supabase/functions/tests/board_engine_test.ts` with recorded answers of KiCad (`scripts/record_boards.ts` makes them);
   `infra/board/tests/test_board.py` and `machine.py` (a job through the handler), run by `.github/workflows/board-image.yml` without a network
 - Example designs: `infra/board/examples/`

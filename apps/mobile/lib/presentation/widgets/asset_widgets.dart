@@ -12,6 +12,7 @@ import '../../domain/entities/aro_asset.dart';
 import 'aro_ui.dart';
 import 'explain_film.dart';
 import 'chat_result.dart' show electronicsSummary;
+import 'draw_silicon.dart';
 import 'plan_card.dart';
 import 'read_aloud.dart';
 import 'report_text.dart';
@@ -328,6 +329,7 @@ class _AssetSheetState extends ConsumerState<_AssetSheet> {
                 ],
               ],
               if (full != null && hasFilm(full)) ExplainFilm(asset: full, onChanged: () { widget.onChanged?.call(); _reload(); }),
+              if (full != null && canBeDrawn(full)) DrawSilicon(asset: full, onChanged: widget.onChanged),
               if (a.kind == AssetKind.text && hasThumbnail(full ?? a))
                 if (ref.watch(posterUrlsProvider(a.id)).valueOrNull?[a.id] case final sheet?)
                   Padding(
@@ -337,7 +339,7 @@ class _AssetSheetState extends ConsumerState<_AssetSheet> {
                       label: 'Result sheet, tap to enlarge',
                       child: InkWell(
                         onTap: () => _enlarge(sheet),
-                        child: ClipRRect(borderRadius: BorderRadius.circular(AppRadii.md), child: ColoredBox(color: Colors.white, child: Image.network(sheet, fit: BoxFit.contain, errorBuilder: (_, __, ___) => const SizedBox.shrink()))),
+                        child: ClipRRect(borderRadius: BorderRadius.circular(AppRadii.md), child: ColoredBox(color: AppColors.surfaceRaised, child: Image.network(sheet, fit: BoxFit.contain, errorBuilder: (_, __, ___) => const SizedBox.shrink()))),
                       ),
                     ),
                   ),

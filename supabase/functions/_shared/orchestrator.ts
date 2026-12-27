@@ -32,7 +32,7 @@ export interface OrchestratorReply {
   reply: string;
 }
 
-import { boardRequest, type DesignKind, designRequest, SPECIFICATION } from './electronics/ask.ts';
+import { boardRequest, type DesignKind, designRequest, SPECIFICATION, wantsSilicon } from './electronics/ask.ts';
 import { filmRequest } from './explain/ask.ts';
 import { lessonFor } from './explain/library.ts';
 import { subjectOf } from './explain/look.ts';
@@ -76,7 +76,7 @@ const RESEARCH = new RegExp(
 const IDEA = /\b(should i (build|make|start|launch|create)|is (this|it|my idea) a good (idea|business)|validate my (\w+ )?idea|is there a market for|worth building|good business idea|check my idea)\b/i;
 const SONG = /\b(make|create|compose|produce|generate|record)\b[^.?!\n]{0,40}\b(song|track|beat|nasheed|anthem|jingle)\b/i;
 /** Engines whose report carries its own film. */
-const DESIGNS = ['electronics.design', 'electronics.board'];
+const DESIGNS = ['electronics.design', 'electronics.board', 'electronics.chip'];
 const VIDEO = /\b(make|create|produce|generate|shoot|edit|render|animate)\b[^.?!]{0,40}\b(video|film|movie|animation|commercial|music video|short|explainer|promo|reel)\b/i;
 /** A 3D animated video ("a 3D animation of a rocket launch", "Blender animation of …", "3D flythrough of a house"). */
 const ANIMATION_3D = new RegExp(
@@ -502,24 +502,27 @@ export function proposeOffice(text: string, documents: AttachedDocument[] = []):
 
 /** "Design and simulate a 5 V regulator", "write an SPI master in Verilog": aro-jobs/electronics_engine.ts designs it and real tools judge it. */
 /** `shown`: the kind of design a picture in the message asks for. */
-export function proposeElectronics(text: string, documents: AttachedDocument[] = [], shown: DesignKind | null = null): PlanProposal | null {
+/** `silicon`: chip layouts are switched on. */
+export function proposeElectronics(text: string, documents: AttachedDocument[] = [], shown: DesignKind | null = null, silicon = false): PlanProposal | null {
   const t = text.trim();
   const kind = shown ?? designRequest(t);
   if (!kind) return null;
   const { material, cut } = jobMaterial(documents);
-  const input = { brief: t, kind, ...(material.length ? { material } : {}) };
+  const input = { brief: t, kind, ...(material.length ? { material } : {}) }, draw = silicon && kind === 'logic' && wantsSilicon(t);
   const notes = [
     ...(material.length ? [`Built from ${material.map((d) => `"${d.name}"`).join(', ')}.`] : []),
     ...(cut.length ? [`Only the first part of ${cut.map((n) => `"${n}"`).join(', ')} is used: the files are long.`] : []),
     'Everything is tested in software. Nothing is built, measured or sent to a manufacturer; have an engineer review it before you build it.',
-    ...(/\b(?:pcb|board|layout|gerber|gds(?:ii)?|tape-?out)\b/i.test(t) ? ['ARO can\'t make board layouts, Gerber or GDSII files yet: you get the tested design they start from.'] : []),
+    ...(draw ? ['The silicon is one block in the open SKY130 process of 130 nm, drawn only when the design has passed all of its tests. It adds about a quarter of an hour.']
+      : /\b(?:pcb|board|layout|gerber|gds(?:ii)?|tape-?out)\b/i.test(t) ? ['ARO can\'t make board layouts, Gerber or GDSII files yet: you get the tested design they start from.'] : []),
   ];
   return kind === 'logic'
     ? {
       title: `Chip design: ${topic(t)}`,
-      summary: 'ARO writes down the requirements, plans the blocks, and then designs them one by one in SystemVerilog. Each block is simulated in two simulators, turned into gates, proven for every input and tried with planted faults before the next one. The finished design is placed on a real FPGA type to measure its speed.',
+      summary: 'ARO writes down the requirements, plans the blocks, and then designs them one by one in SystemVerilog. Each block is simulated in two simulators, turned into gates, proven for every input and tried with planted faults before the next one. The finished design is placed on a real FPGA type to measure its speed.' +
+        (draw ? ' Then it is drawn as silicon: cells, wires and layers, checked against the rules of the factory.' : ''),
       notes,
-      jobs: [{ engine: 'electronics.design', title: 'Design, test and prove it', input }],
+      jobs: [{ engine: 'electronics.design', title: 'Design, test and prove it', input }, ...(draw ? [DRAW([0])] : [])],
       intro: "On it: I'm designing it now, block by block, and real chip tools check every step. A small design takes a few minutes, a big one much longer; you can keep chatting or leave the app. The report will be in your Library.",
       autoStart: true,
     }
@@ -531,6 +534,21 @@ export function proposeElectronics(text: string, documents: AttachedDocument[] =
       intro: "On it: I'm designing the circuit now and testing it in a real circuit simulator. It takes a few minutes; the report will be in your Library.",
       autoStart: true,
     };
+}
+
+const DRAW = (after: number[], from?: string) => ({ engine: 'electronics.chip', title: 'Draw the silicon', input: from ? { from_assets: [from] } : {}, ...(after.length ? { depends_on: after } : {}) });
+
+/** "Now draw its silicon", after a finished chip design in this conversation: aro-jobs/chip_engine.ts (docs/CHIP_LAYOUT.md). */
+export function proposeSilicon(last: LastMade | undefined): PlanProposal | null {
+  if (last?.engine !== 'electronics.design' || last.state !== 'completed' || !last.asset_id || last.input?.kind === 'circuit') return null;
+  return {
+    title: 'Chip layout',
+    summary: 'ARO turns the finished code into cells, places and connects them, and checks the drawing against the rules of the factory.',
+    notes: ['One block in the open SKY130 process of 130 nm. Nothing is manufactured; a chip engineer has to look at it before money is spent on it.'],
+    jobs: [DRAW([], last.asset_id)],
+    intro: "On it: I'm drawing the silicon of your design now. It takes about a quarter of an hour; you can keep chatting or leave the app. The layout will be in your Library.",
+    autoStart: true,
+  };
 }
 
 /** "Design a circuit board for…": aro-jobs/board_engine.ts (docs/BOARDS.md). */
@@ -742,19 +760,19 @@ export function proposeOpportunities(text: string): PlanProposal | null {
 
 export function proposePlan(
   text: string,
-  opts: { /** Explanation films are switched on (aro_engines). */ films?: boolean; /** Circuit boards too. */ boards?: boolean; animation3d?: boolean; voice?: boolean; showcase?: boolean; models?: LibraryModel[]; songs?: LibraryModel[] } = {},
+  opts: { /** Explanation films are switched on (aro_engines). */ films?: boolean; /** Circuit boards too. */ boards?: boolean; /** And chip layouts. */ silicon?: boolean; animation3d?: boolean; voice?: boolean; showcase?: boolean; models?: LibraryModel[]; songs?: LibraryModel[] } = {},
 ): PlanProposal | null {
   const t = text.trim();
   // Files attached to the message are material, not the request: an Office file is chosen from the user's own words
   // (a document that mentions slides doesn't start a deck), and a long attachment no longer stops the file being made.
   const { request, documents } = splitDocuments(t);
   if (documents.length) {
-    const made = proposeOffice(request, documents) ?? (opts.boards ? proposeBoard(request, documents) : null) ?? proposeElectronics(request, documents);
+    const made = proposeOffice(request, documents) ?? (opts.boards ? proposeBoard(request, documents) : null) ?? proposeElectronics(request, documents, null, opts.silicon);
     if (made) return made;
   }
   // A whole specification of a chip or a circuit is longer than any other request, and its last pages may well ask for slides or
   // an animation: its beginning decides.
-  const specified = t.length > SPECIFICATION && !documents.length ? (opts.boards ? proposeBoard(t) : null) ?? proposeElectronics(t) : null;
+  const specified = t.length > SPECIFICATION && !documents.length ? (opts.boards ? proposeBoard(t) : null) ?? proposeElectronics(t, [], null, opts.silicon) : null;
   if (specified || t.length > 4_000) return specified;
   if (t.length < 12) return null;
   // "Should I build…?" is a question, but one worth a researched answer.
@@ -787,7 +805,7 @@ export function proposePlan(
   }
   const office = documents.length ? null : proposeOffice(t);
   if (office) return office;
-  const electronics = documents.length || VIDEO.test(t.slice(0, 900)) ? null : (opts.boards ? proposeBoard(t) : null) ?? proposeElectronics(t);
+  const electronics = documents.length || VIDEO.test(t.slice(0, 900)) ? null : (opts.boards ? proposeBoard(t) : null) ?? proposeElectronics(t, [], null, opts.silicon);
   if (electronics) return electronics;
   // Which video pipeline: a vehicle or the user's own 3D model is filmed (fastest and most real), other 3D scenes are
   // built in Blender, and everything else (stories, explainers, words and numbers) is motion design.

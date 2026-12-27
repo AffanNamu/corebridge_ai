@@ -37,7 +37,7 @@ export function limits(kind: 'logic' | 'circuit', r: EdaResult, brief: string, c
         : 'The part limits are the ones on the parts list above. Take the real ones from the data sheet of the part you buy.',
       'Board layout, interference, and how parts heat each other were not simulated.',
     ];
-  if (LAYOUT.test(brief)) out.push('No board or chip layout was made: ARO can\'t do that yet, so there are no Gerber or GDSII files.');
+  if (LAYOUT.test(brief)) out.push('This report holds the tested design, not a layout: there are no Gerber or GDSII files in it.');
   out.push('Not ready for manufacture. Have an engineer review it, then build and measure a first piece.');
   return out;
 }
@@ -81,7 +81,7 @@ export const gains = (a: EdaResult, b: EdaResult): string[] =>
   FIGURES.filter(([, of, up]) => { const x = of(a), y = of(b); return typeof x === 'number' && typeof y === 'number' && (up ? y > x * 1.01 : y < x * 0.99); }).map(([n]) => n);
 
 const NOT_HERE: Partial<Record<Deliverable['kind'], string>> = {
-  power: 'ARO has no power tool for this FPGA. No figure is given, because it would be a guess', board_layout: "ARO can't make boards yet", chip_layout: "ARO can't make a chip layout (GDSII) yet",
+  power: 'ARO has no power tool for this FPGA. No figure is given, because it would be a guess', board_layout: 'Not part of this report: a board is a piece of work of its own', chip_layout: 'Not part of this report: the layout (GDSII) is drawn from the finished design, as a piece of work of its own',
   hardware_test: 'Nothing was built: this needs a real board', other: 'ARO has no step for this. Look in the report, or ask for it in the chat',
 };
 /** Whether something the user asked for was delivered, and where it is. Only the tools' results decide. */

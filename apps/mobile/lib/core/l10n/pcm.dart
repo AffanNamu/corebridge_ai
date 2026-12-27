@@ -3,6 +3,10 @@ library;
 
 const pcm = <String, String>{
   'Design files': 'Design files dem',
+  'Draw it as silicon': 'Draw am as silicon',
+  'Draw the silicon': 'Draw di silicon',
+  'Cells, wires and layers up to the layout file (GDSII), in the open 130 nm process. About a quarter of an hour.': 'Cells, wires and layers reach di layout file (GDSII), for di open 130 nm process. E go take like fifteen minutes.',
+  'Chip layout': 'Chip layout',
   'One key for 100+ chat models (Claude, GPT, Gemini, DeepSeek, GLM and open models), billed per call.': 'One key for 100+ chat models (Claude, GPT, Gemini, DeepSeek, GLM and open models), you go pay for each call.',
   'Low-priced open models with a very long memory: DeepSeek, GLM and Kimi. Prompts are not kept.': 'Open models wey no cost well well and fit remember long: DeepSeek, GLM and Kimi. Dem no dey keep your prompts.',
   'An Amazon Bedrock API key and its AWS region.': 'One Amazon Bedrock API key and im AWS region.',
@@ -2133,4 +2137,5 @@ const pcm = <String, String>{
   'Source: KiCad library, CC BY-SA 4.0': 'Source: KiCad library, CC BY-SA 4.0',
   'Type a part number, or what the part does.': 'Type part number, or wetin di part dey do.',
   'This part is no longer in the library.': 'Dis part no dey di library again.',
+  "ARO's model server needs you": 'ARO model server need you',
 };

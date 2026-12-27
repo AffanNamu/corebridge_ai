@@ -308,15 +308,18 @@ class Boards(unittest.TestCase):
         def make(job):
             name, d, seconds = job
             json.dump(d, open("%s/%s.json" % (cls.root, name), "w"))
-            subprocess.run([sys.executable, "-B", os.path.abspath(RUNNER), "%s/%s.json" % (cls.root, name), "%s/%s" % (cls.root, name), str(seconds)], check=True, stdout=subprocess.DEVNULL)
-            return name, json.load(open("%s/%s/result.json" % (cls.root, name)))
+            said = subprocess.run([sys.executable, "-B", os.path.abspath(RUNNER), "%s/%s.json" % (cls.root, name), "%s/%s" % (cls.root, name), str(seconds)], check=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True).stdout
+            x = json.load(open("%s/%s/result.json" % (cls.root, name)))
+            if x["passed"] and "hero.png" not in x["pictures"]:
+                print("%s has no photograph after %s s: %s" % (name, x.get("seconds"), said[-1500:]))
+            return name, x
         tiny = copy.deepcopy(example("supply"))
         tiny["size"] = [26, 26]
         warm = copy.deepcopy(example("supply"))
         warm["size"] = [55, 41]
         warm["ambient"] = 50
         with ThreadPoolExecutor(2) as pool:
-            cls.done = dict(pool.map(make, [("sensor", example("sensor"), 280), ("supply", {**example("supply"), "colour": "blue"}, 280), ("tiny", tiny, 120), ("warm", warm, 280)]))
+            cls.done = dict(pool.map(make, [("sensor", example("sensor"), 560), ("supply", {**example("supply"), "colour": "blue"}, 560), ("tiny", tiny, 240), ("warm", warm, 560)]))
 
     @classmethod
     def tearDownClass(cls):

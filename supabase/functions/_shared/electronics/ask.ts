@@ -82,6 +82,21 @@ export function boardRequest(text: string): boolean {
   return own >= 0 ? other < 0 || own < other : other < 0;
 }
 
+/** The drawing a chip factory needs, by any of its names. */
+const SILICON = /\b(?:gds(?:ii|2)?|oasis (?:file|layout)|tape-?outs?|(?:chip|mask|silicon|ic|asic|vlsi) layouts?|layout of (?:the|my|this) (?:chip|design|silicon)|physical (?:design|layout)|rtl[- ]to[- ]gds(?:ii)?|(?:drawn|real) silicon|sky130|openlane|librelane|openroad)\b/i;
+const A_CHIP = /\b(?:chips?|microchips?|asics?|silicon)\b/i;
+
+/** Does a chip design also ask for the chip itself, not only for code that runs on an FPGA? */
+export const wantsSilicon = (text: string): boolean => SILICON.test(text) || (A_CHIP.test(text.slice(0, 900).replace(NOT_CHIPS, ' ')) && !/\bfpgas?\b/i.test(text));
+
+/** "Now draw the layout", "turn it into silicon", after a finished design. */
+export function siliconOf(text: string): boolean {
+  const t = text.trim();
+  if (t.length < 6 || t.length > 300 || ASKING.test(t) || ELSEWHERE.test(t)) return false;
+  if (/\b(?:pcbs?|(?:circuit )?boards?|pages?|web ?sites?|apps?|screens?|slides?|documents?|reports?)\b/i.test(t)) return false; // their layout, not the chip's
+  return SILICON.test(t) || /\b(?:draw|make|turn|create|give me|show me|generate|do)\b[^.?!\n]{0,40}\b(?:its|the|this|it|in|into|as|to)\b[^.?!\n]{0,20}\b(?:silicon|layout)\b/i.test(t);
+}
+
 const SHOWN = /\b(?:circuits?|schematics?|breadboards?|(?:circuit |pcb )?boards?|pcbs?|(?:block|state|timing|wiring|circuit) diagrams?|diagrams?|waveforms?|amplifiers?|filters?|regulators?|power suppl(?:y|ies)|converters?|oscillators?|chips?|state machines?|fsm)\b/i;
 const FROM_IT = /\b(?:design|simulate|test|verify|build|rebuild|recreate|redesign|improve|optimi[sz]e|make|turn|convert|develop)\b/i;
 /** Work on the picture itself, which is ARO Image's. */
@@ -104,7 +119,7 @@ const aboutOther = (t: string) => {
 };
 
 /** For the chat model, when the message is about electronics: how to answer, and what ARO's tools can really do. */
-export function electronicsBlock(kind: DesignKind, canDesign: boolean, canBoard = false): string {
+export function electronicsBlock(kind: DesignKind, canDesign: boolean, canBoard = false, canChip = false): string {
   return [
     'This message is about ' + (kind === 'logic' ? 'digital or chip design' : 'electronics') + '. Answer as an experienced engineer: give values with units, the formula they come from, and say what you assumed.',
     'Nothing was simulated, measured or synthesised for this answer, so never say or suggest that it was. Call your own numbers calculated or typical. Check part ratings (voltage, current, power) and say which figure to look up in the data sheet; never invent a part number or a data sheet value. ARO has a library of 20,900 real parts with their pins and data sheets: when a part named in this message is in it, what it says is given to you separately. Without that, tell them they can name the exact part and ARO will look it up.',
@@ -112,6 +127,7 @@ export function electronicsBlock(kind: DesignKind, canDesign: boolean, canBoard 
       ? 'ARO can also design and test in the background, with real tools: SystemVerilog designs (simulation, gates, formal proof of rules, and the clock rate on a Lattice ECP5 FPGA) and circuits (ngspice, with tolerances, temperatures and the load on the parts). When a tested design would help, say in one sentence that they can ask for it, for example "design and simulate a 1 kHz low-pass filter".'
       : 'ARO can\'t run a circuit or chip simulator here. When a simulation is needed, say so and name a free tool they can use (LTspice, ngspice, KiCad, Verilator).',
     ...(canBoard ? ['ARO can also make a circuit board in the background: two layers, up to 60 V, from parts and connections to a KiCad project and Gerber files, checked by KiCad\'s rules, for the current in its copper and for its heat. They can ask for it with "design a circuit board for …". No board has been built or measured, and it is not for mains voltage.'] : []),
-    'ARO can\'t make ' + (canBoard ? 'boards of four or more layers, GDSII files' : 'board layouts, Gerber or GDSII files') + ', run VHDL, or check the timing of a chip of their own (ASIC). Say so plainly when it is asked for, then help with the part you can do.',
+    ...(canChip ? ['ARO can also draw a finished digital design as silicon in the background: a GDSII layout in the open SKY130 process (130 nm), for one block with one clock and up to 25,000 cells, checked with the open chip tools. It is offered with the finished design; nothing is manufactured.'] : []),
+    'ARO can\'t make ' + (canChip ? `${canBoard ? 'boards of four or more layers' : 'board layouts, Gerber files'}, analogue chip layouts, layouts for newer processes or whole processors` : canBoard ? 'boards of four or more layers, GDSII files' : 'board layouts, Gerber or GDSII files') + (canChip ? ', or run VHDL' : ', run VHDL, or check the timing of a chip of their own (ASIC)') + `. Say so plainly when it is asked for, then help with the part you can do.`,
   ].join('\n');
 }

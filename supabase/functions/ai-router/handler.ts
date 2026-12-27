@@ -27,7 +27,7 @@
 import { ONE_ASSISTANT_RULE } from '../_shared/one_assistant.ts';
 import { SPOKEN_INPUT_RULE } from '../_shared/spoken.ts';
 import { studioBlock, studioHint } from '../_shared/studio_hint.ts';
-import { aboutElectronics, boardRequest, designFromPicture, type DesignKind, electronicsBlock } from '../_shared/electronics/ask.ts';
+import { aboutElectronics, boardRequest, designFromPicture, type DesignKind, designRequest, electronicsBlock, siliconOf } from '../_shared/electronics/ask.ts';
 import { readBack } from '../_shared/electronics/picture.ts';
 import { type Help as PartHelp, partsBlock, partsInMessage, quoteNote, sheetLinks } from '../_shared/parts/help.ts';
 import { wrongQuotes } from '../_shared/parts/sheet.ts';
@@ -64,7 +64,7 @@ import { extractMemories, hasMemoryCue, kindOf, memoryBlock, MEMORY_OFF_NOTE, pa
 import { condenseConversation } from '../_shared/summary.ts';
 import { helpBlock, matchHelp, type Overview } from '../_shared/aro_help.ts';
 import { verificationMarkdown, verifyAnswer, worthVerifying } from '../_shared/verify.ts';
-import { browserTaskRequest, type LastMade, type LibraryModel, matchLibraryFiles, namedFiles, planBlock, type PlanProposal, propose3d, followUpEdit, proposeBrowserTask, proposeElectronics, proposeFilmChange, proposeImage, proposePlan, splitDocuments, stripPlanBlocks } from '../_shared/orchestrator.ts';
+import { browserTaskRequest, type LastMade, type LibraryModel, matchLibraryFiles, namedFiles, planBlock, type PlanProposal, propose3d, followUpEdit, proposeBrowserTask, proposeElectronics, proposeFilmChange, proposeImage, proposePlan, proposeSilicon, splitDocuments, stripPlanBlocks } from '../_shared/orchestrator.ts';
 import { type EarlierPicture, earlierPictures, namesOwnPhoto, whichPicture } from '../_shared/photo_edits.ts';
 import { BridgeRegistry } from '../_shared/bridge.ts';
 import { imageEnabled, MAX_REFERENCES } from '../aro-jobs/image_engine.ts';
@@ -937,13 +937,19 @@ export async function handleRequest(req: Request, deps: RouterDeps): Promise<Res
   // Only while they are switched on: otherwise the request goes on to ARO Video or the answer, as before.
   const films = !!orchestrate && filmRequest(said) && await db!.rpc<{ id: string }[]>('aro_engine_list', {}).then((l) => !!l?.some((e) => e.id === 'explain.film'), () => false);
   const boards = !!orchestrate && boardRequest(said) && await db!.rpc<{ id: string }[]>('aro_engine_list', {}).then((l) => !!l?.some((e) => e.id === 'electronics.board'), () => false);
+  const drawIt = !!orchestrate && !pictures.length && typeof body.conversationId === 'string' && siliconOf(said);
+  const silicon = !!orchestrate && (drawIt || designRequest(said) === 'logic') && await db!.rpc<{ id: string }[]>('aro_engine_list', {}).then((l) => !!l?.some((e) => e.id === 'electronics.chip'), () => false);
   // "Now a white background, and slower": only when a film is the last thing that was made in this conversation, and no code since.
   const lastAnswer = [...messages].reverse().find((m) => m.role === 'assistant');
   const refilm = orchestrate && !films && typeof body.conversationId === 'string' && !pictures.length && filmChange(said) && !/```(?!aro-plan)/.test(lastAnswer ? textOf(lastAnswer.content) : '')
     ? proposeFilmChange(said, await db!.rpc<LastMade[]>('aro_job_list', { p_user: user.uid, p_filter: { conversation_id: body.conversationId.slice(0, 128), limit: 1 } }).then((l) => l?.[0], () => undefined))
     : null;
-  const foundPlan = refilm ?? (orchestrate
-    ? proposePlan(foreign ? [said, ...(lastUserText.match(/```document\n[\s\S]*?\n```/g) ?? [])].join('\n\n') : lastUserText, { animation3d: cloudBlenderEnabled(env), voice: voiceEnabled(env), showcase, models, songs, films, boards })
+  // "Now draw its silicon": only when a finished chip design is the last thing that was made here.
+  const drawn = drawIt && silicon
+    ? proposeSilicon(await db!.rpc<LastMade[]>('aro_job_list', { p_user: user.uid, p_filter: { conversation_id: body.conversationId!.slice(0, 128), limit: 1 } }).then((l) => l?.[0], () => undefined))
+    : null;
+  const foundPlan = drawn ?? refilm ?? (orchestrate
+    ? proposePlan(foreign ? [said, ...(lastUserText.match(/```document\n[\s\S]*?\n```/g) ?? [])].join('\n\n') : lastUserText, { animation3d: cloudBlenderEnabled(env), voice: voiceEnabled(env), showcase, models, songs, films, boards, silicon })
     : null);
   /** This user's plan doesn't include what they asked to be made: told first, and then answered in words. */
   let notIncluded = '';
@@ -1108,7 +1114,7 @@ export async function handleRequest(req: Request, deps: RouterDeps): Promise<Res
         const electronics = strict || discussion ? null : aboutElectronics(said) ?? (parts ? 'circuit' : null);
         if (electronics) {
           const engines = db && body.orchestrate !== false ? await db.rpc<{ id: string }[]>('aro_engine_list', {}).catch(() => []) : [];
-          finalMessages = withSystemBlock(finalMessages, electronicsBlock(electronics, !!engines?.some((e) => e.id === 'electronics.design'), !!engines?.some((e) => e.id === 'electronics.board')));
+          finalMessages = withSystemBlock(finalMessages, electronicsBlock(electronics, !!engines?.some((e) => e.id === 'electronics.design'), !!engines?.some((e) => e.id === 'electronics.board'), !!engines?.some((e) => e.id === 'electronics.chip')));
         }
         if (parts) {
           finalMessages = withSystemBlock(finalMessages, partsBlock(parts));

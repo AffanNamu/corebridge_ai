@@ -4210,9 +4210,13 @@ def run_job(inp: dict, progress=None) -> dict:
     return result
 
 
+# The longest a command may take. Only the machine with the chip tools allows more (infra/board/image/Dockerfile).
+REPO_SECONDS = int(os.environ.get("ARO_REPO_SECONDS") or 300)
+
+
 def _run_job(inp: dict, progress=None) -> dict:
     mode = inp.get("mode", "repo")
-    timeout = max(10, min(int(inp.get("timeout_seconds") or 120), 540 if mode in ("browser", "video", "blender", "join_video", "showcase", "clips_scan", "clips_cut") else 300))
+    timeout = max(10, min(int(inp.get("timeout_seconds") or 120), 540 if mode in ("browser", "video", "blender", "join_video", "showcase", "clips_scan", "clips_cut") else REPO_SECONDS))
     work = tempfile.mkdtemp(prefix="job-")
     shims = tempfile.mkdtemp(prefix="aro-shims-")
     try:

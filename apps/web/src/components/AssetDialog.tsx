@@ -5,6 +5,7 @@ import { useEffect, useState } from 'react';
 import { Model3dView } from './Model3dView';
 import { ReadAloud, voiceoverLabel } from '@/components/ReadAloud';
 import { type Asset, callFn, formatBytes, lyricsForVideo, type Plan, type Project } from '@/lib/api';
+import { canBeDrawn, DrawSilicon } from './DrawSilicon';
 import { ExplainFilm, hasFilm } from './ExplainFilm';
 import { PlanCard } from './PlanCard';
 import { Markdown } from './Markdown';
@@ -133,6 +134,7 @@ export function AssetDialog({ assetId, onClose, onChanged }: { assetId: string; 
             )}
             {asset.kind === 'image' && asset.has_file && <AssetImage id={asset.id} />}
             {hasFilm(asset) && <ExplainFilm key={asset.id} asset={asset} onChanged={() => run(async () => {})} />}
+            {canBeDrawn(asset) && <DrawSilicon key={`silicon-${asset.id}`} asset={asset} onChanged={onChanged} />}
             {asset.kind === 'text' && hasThumbnail(asset) && <AssetSheet id={asset.id} />}
             {asset.kind === 'video' && asset.has_file && <AssetVideo id={asset.id} aspect={String(asset.meta?.aspect ?? '16:9')} />}
             {asset.kind === 'video' && voiceoverLabel(asset.meta) && <p className="mt-2 text-sm text-text-muted">{voiceoverLabel(asset.meta)}</p>}
@@ -174,9 +176,9 @@ function AssetSheet({ id }: { id: string }) {
   useEffect(() => { callFn<{ posters: Record<string, string> }>('aro-assets', 'poster_urls', { ids: [id] }).then((r) => setUrl(r.posters[id] ?? null)).catch(() => {}); }, [id]);
   if (!url) return null;
   return (
-    <a href={url} target="_blank" rel="noreferrer" title="Open large" className="mt-4 block overflow-hidden rounded-xl border border-border bg-white">
+    <a href={url} target="_blank" rel="noreferrer" title="Open large" className="mt-4 block overflow-hidden rounded-xl border border-border bg-raised">
       {/* eslint-disable-next-line @next/next/no-img-element */}
-      <img src={url} alt="Result sheet" className="mx-auto max-h-[70vh] w-full object-contain" />
+      <img src={url} alt="Result sheet" className="w-full" />
     </a>
   );
 }
