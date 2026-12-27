@@ -105,6 +105,6 @@ const ORDINAL: [RegExp, number][] = [
 
 /** Which of several pictures is meant ("the second one"); the first when it isn't said. */
 export function whichPicture(text: string, count: number): number {
-  const n = /\blast (one|photo|picture|image)\b/i.test(text) ? count - 1 : ORDINAL.find(([re]) => re.test(text))?.[1] ?? 0;
+  const n = /\blast (one|photo|picture|image|poster|flyer|cover)\b/i.test(text) ? count - 1 : ORDINAL.find(([re]) => re.test(text))?.[1] ?? 0;
   return n < count ? n : 0;
 }

@@ -30,6 +30,7 @@ void main() {
     expect(isImagePlan(_plan('approved', [_job('j1', 'running')])), isTrue);
     expect(isImagePlan(_plan('approved', [_job('j1', 'running'), _job('j2', 'running', engine: 'video.motion')])), isFalse);
     expect(isImagePlan(_plan('approved', [])), isFalse);
+    expect(isImagePlan(_plan('approved', [_job('j1', 'running', engine: 'poster.make')])), isTrue);
     expect(planKindFrom('{"plan_id":"0b6f4f3e-1b2c-4d5e-8f90-123456789abc","kind":"image"}'), 'image');
     expect(planKindFrom('{"plan_id":"0b6f4f3e-1b2c-4d5e-8f90-123456789abc"}'), isNull);
     expect(planKindFrom('{"kind":"<script>"}'), isNull);
@@ -69,6 +70,16 @@ void main() {
     expect(find.textContaining('Your credits were returned'), findsOneWidget);
     expect(find.byType(ImageMaking), findsNWidgets(2), reason: 'the failed one (still) and the one being made');
     expect(find.text('Make the image'), findsNothing);
+  });
+
+  testWidgets('a poster: also a PDF for printing, and a line about what was left out', (tester) async {
+    var pdfs = 0;
+    await _pump(tester, SizedBox(width: 320, child: ImageShotView(url: 'about:blank', onDownload: () {}, onOpen: () {}, onPdf: () => pdfs++, notes: const ['Left out because you did not say it: "9 May".'])));
+    await tester.tap(find.byKey(const ValueKey('poster-pdf')));
+    expect(pdfs, 1);
+    expect(find.textContaining('Left out because'), findsOneWidget);
+    await _pump(tester, ImageShotView(url: 'about:blank', onDownload: () {}, onOpen: () {}));
+    expect(find.byKey(const ValueKey('poster-pdf')), findsNothing);
   });
 
   testWidgets('an older plan that was never started: one button with the price, and Cancel', (tester) async {

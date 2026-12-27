@@ -63,6 +63,11 @@ export function AssetDialog({ assetId, onClose, onChanged }: { assetId: string; 
                   window.open(url, '_blank', 'noopener');
                 })}>{asset.kind === 'video' ? 'Open in a new tab' : 'Open file'}</button>
               )}
+              {asset.kind === 'image' && asset.source === 'job' && typeof asset.meta?.pdf_path === 'string' && (
+                <button className="btn-ghost" title="Download the PDF for printing" disabled={busy} onClick={() => run(async () => {
+                  window.open((await callFn<{ url: string }>('aro-assets', 'asset_url', { id: asset.id, as: 'pdf' })).url, '_blank', 'noopener');
+                })}><FileDown size={14} aria-hidden className="mr-1.5 inline -mt-0.5" />PDF</button>
+              )}
               {asset.text && <button className="btn-ghost" onClick={() => navigator.clipboard.writeText(asset.text ?? '')}>Copy</button>}
               {asset.text && !asset.has_file && (asset.kind === 'document' || asset.kind === 'text') && (
                 [...(electronicsSummary(asset) ? [['zip', 'Design files']] as const : []), ['pdf', 'PDF'], ['docx', 'Word']] as const).map(([format, name]) => (

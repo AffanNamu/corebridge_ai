@@ -133,6 +133,17 @@ Deno.test({ name: 'files: signed upload into the user folder, file asset, downlo
   const link = await call(db, 'u1', { action: 'asset_url', id: saved.asset.id }, storage);
   assertEquals(link.url, `https://s.example/get/aro-assets/${up.path}?token=t`);
   assertEquals((await call(db, 'u2', { action: 'asset_url', id: saved.asset.id }, storage)).status, 404);
+  // A poster's print file: only what a job of this user made, never a path that somebody put into an upload.
+  assertEquals((await call(db, 'u1', { action: 'asset_url', id: saved.asset.id, as: 'pdf' }, storage)).status, 404);
+  const poster = (pdf_path: string, source = 'job', at = 'j') => db.rpc<any>('aro_asset_save', { p_user: 'u1', p: { kind: 'image', title: 'P', source, version: { storage_bucket: 'aro-assets', storage_path: `u1/images/${at}/poster.png`, mime: 'image/png', bytes: 1, meta: { pdf_path } } } }).then((r) => r.asset.id as string);
+  const pdf = async (id: string, uid = 'u1') => { const r = await call(db, uid, { action: 'asset_url', id, as: 'pdf' }, storage); return r.url ?? r.status; };
+  assertEquals(await pdf(await poster('u1/images/j/poster.pdf')), 'https://s.example/get/aro-assets/u1/images/j/poster.pdf?token=t');
+  assertEquals([await pdf(await poster('u2/images/j/poster.pdf')), await pdf(await poster('u1/images/../../u2/poster.pdf')), await pdf(await poster('u1/images/j/poster.pdf', 'upload')), await pdf(await poster('u1/images/j/poster.pdf'), 'u2')], [404, 404, 404, 404]);
+  // Deleted with everything that belongs to it.
+  const one = await poster('u1/images/k/poster.pdf', 'job', 'k'), kept = storage.removed.splice(0);
+  assertEquals(kept, []);
+  await call(db, 'u1', { action: 'asset_delete', id: one }, storage);
+  assertEquals(storage.removed.splice(0).sort(), ['u1/images/k/image.png', 'u1/images/k/poster.pdf', 'u1/images/k/poster.png']);
   // An upload from the Files screen is referenced in place and never deleted from here.
   const fromFiles = await call(db, 'u1', {
     action: 'asset_save', kind: 'document', title: 'Brief', source: 'upload', source_ref: 'file1',

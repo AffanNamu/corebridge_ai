@@ -65,7 +65,8 @@ import { extractMemories, hasMemoryCue, kindOf, memoryBlock, MEMORY_OFF_NOTE, pa
 import { condenseConversation } from '../_shared/summary.ts';
 import { helpBlock, matchHelp, type Overview } from '../_shared/aro_help.ts';
 import { verificationMarkdown, verifyAnswer, worthVerifying } from '../_shared/verify.ts';
-import { browserTaskRequest, type LastMade, type LibraryModel, matchLibraryFiles, namedFiles, planBlock, type PlanProposal, propose3d, followUpEdit, proposeBrowserTask, proposeElectronics, proposeFilmChange, proposeImage, proposePlan, proposeSilicon, splitDocuments, stripPlanBlocks } from '../_shared/orchestrator.ts';
+import { browserTaskRequest, type LastMade, type LibraryModel, matchLibraryFiles, namedFiles, planBlock, type PlanProposal, propose3d, followUpEdit, proposeBrowserTask, proposeElectronics, proposeFilmChange, proposeImage, proposePlan, proposePoster, proposePosterChange, proposeSilicon, splitDocuments, stripPlanBlocks } from '../_shared/orchestrator.ts';
+import { posterChange, posterRequest } from '../_shared/poster/ask.ts';
 import { type EarlierPicture, earlierPictures, namesOwnPhoto, whichPicture } from '../_shared/photo_edits.ts';
 import { BridgeRegistry } from '../_shared/bridge.ts';
 import { imageEnabled, MAX_REFERENCES } from '../aro-jobs/image_engine.ts';
@@ -623,6 +624,24 @@ export async function handleRequest(req: Request, deps: RouterDeps): Promise<Res
     // ARO Image: "draw…", "make a logo…", or a photo with "remove the background" starts a plan at once (the price is in
     // the reply); chat shows only a placeholder and then the picture.
     const photos = last && Array.isArray(last.content) ? last.content.filter((p) => p.type === 'image') : [];
+    // Posters, flyers and covers are words first: ARO's own code draws them (docs/POSTERS.md), and a change goes to the one made last.
+    // Only while it is switched on; otherwise the request goes on to ARO Image, as before.
+    const inChat = typeof body.conversationId === 'string' ? body.conversationId.slice(0, 128) : null, posterText = last ? textOf(last.content) : '';
+    const aboutPoster = !!last && !photos.length && body.orchestrate !== false && (posterRequest(said) || (!!inChat && posterChange(said)));
+    if (aboutPoster && await db.rpc<{ id: string }[]>('aro_engine_list', {}).then((l) => !!l?.some((e) => e.id === 'poster.make'), () => false)) {
+      const found = proposePoster(posterText) ?? proposePosterChange(said, inChat ? await db.rpc<LastMade[]>('aro_job_list', { p_user: user.uid, p_filter: { conversation_id: inChat, limit: 8 } }).catch(() => undefined) ?? undefined : undefined);
+      if (found) {
+        const meta = { traceId: crypto.randomUUID(), routed: 'aro-poster' };
+        if ('reply' in found) return reply(found.reply, meta);
+        const poster = await planFor(found);
+        const created = await db.rpc<{ plan?: { id: string }; error?: string }>('aro_job_plan_create', {
+          p_user: user.uid, p_approve: true,
+          p_plan: { title: poster.title, summary: poster.summary, notes: poster.notes, jobs: poster.jobs, conversation_id: inChat },
+        }).catch((e) => (console.warn('plan creation failed', e), null));
+        if (!created?.plan) return reply(created?.error ?? 'I could not start the poster just now. Try again in a moment.', meta);
+        return orchestratorStream(poster.intro, { ...meta, plan: created.plan.id }, created.plan);
+      }
+    }
     const canDraw = !!last && imageEnabled(env);
     // "Now make it look like the 1990s": no photo in this message, so the picture meant is one from earlier.
     const meant = canDraw && !photos.length ? followUpEdit(said, earlierPictures(parsed)) : null;

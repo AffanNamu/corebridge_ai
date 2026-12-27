@@ -9,8 +9,14 @@ import '../../core/theme/app_theme.dart';
 import '../../domain/entities/aro_job.dart';
 import 'asset_widgets.dart';
 
-/// A plan made only of ARO Image jobs. In chat it shows as pictures, not as a plan card.
-bool isImagePlan(AroPlan plan) => plan.jobs.isNotEmpty && plan.jobs.every((j) => j.engine == 'image.generate');
+/// A plan made only of pictures (ARO Image) or posters. In chat it shows as pictures, not as a plan card.
+bool isImagePlan(AroPlan plan) => plan.jobs.isNotEmpty && plan.jobs.every((j) => j.engine == 'image.generate' || isPoster(j));
+
+/// A poster drawn by ARO's own code: it also has a PDF for printing.
+bool isPoster(AroJob job) => job.engine == 'poster.make';
+
+/// What a finished poster says about words that were left out.
+List<String> posterNotes(AroJob job) => job.output['notes'] is List ? [...(job.output['notes'] as List).whereType<String>()] : const [];
 
 /// The space where a picture is being made: rings that spread from the middle. Dark theme: green rings on the
 /// surface. Light theme: white rings on ARO green. With animations turned off (or [still]) the rings stand still.
@@ -184,7 +190,9 @@ class ImagePlanView extends StatelessWidget {
 /// A finished picture in chat: the image with a Download button on it. Tapping the picture opens it.
 class ImageShot extends ConsumerStatefulWidget {
   final String assetId;
-  const ImageShot({super.key, required this.assetId});
+  final bool pdf;
+  final List<String> notes;
+  const ImageShot({super.key, required this.assetId, this.pdf = false, this.notes = const []});
 
   @override
   ConsumerState<ImageShot> createState() => _ImageShotState();
@@ -207,11 +215,11 @@ class _ImageShotState extends ConsumerState<ImageShot> {
 
   static String _clean(Object e) => e.toString().replaceFirst(RegExp(r'^\w+(Exception|Error): '), '');
 
-  Future<void> _download() async {
+  Future<void> _download({bool pdf = false}) async {
     setState(() => _busy = true);
     try {
       // A fresh link: the one on screen may have expired.
-      final url = await ref.read(assetsClientProvider).fileUrl(widget.assetId);
+      final url = await ref.read(assetsClientProvider).fileUrl(widget.assetId, pdf: pdf);
       await launchUrl(Uri.parse(url), mode: LaunchMode.externalApplication);
     } catch (e) {
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text("Couldn't download: ${_clean(e)}")));
@@ -239,7 +247,7 @@ class _ImageShotState extends ConsumerState<ImageShot> {
               still: true,
               child: Text("Couldn't show the picture: $_error", textAlign: TextAlign.center, style: TextStyle(color: AppColors.textMuted)));
     }
-    return ImageShotView(url: url, busy: _busy, onDownload: _download, onOpen: _open);
+    return ImageShotView(url: url, busy: _busy, onDownload: _download, onOpen: _open, onPdf: widget.pdf ? () => _download(pdf: true) : null, notes: widget.notes);
   }
 }
 
@@ -249,10 +257,19 @@ class ImageShotView extends StatelessWidget {
   final bool busy;
   final VoidCallback onDownload;
   final VoidCallback onOpen;
-  const ImageShotView({super.key, required this.url, this.busy = false, required this.onDownload, required this.onOpen});
+
+  /// Set for a poster: its PDF for printing.
+  final VoidCallback? onPdf;
+  final List<String> notes;
+  const ImageShotView({super.key, required this.url, this.busy = false, required this.onDownload, required this.onOpen, this.onPdf, this.notes = const []});
 
   @override
-  Widget build(BuildContext context) => ClipRRect(
+  Widget build(BuildContext context) => Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+        _picture(),
+        for (final n in notes) Padding(padding: const EdgeInsets.only(top: 8), child: PlainText(n, style: TextStyle(color: AppColors.textSecondary, fontSize: 13.5, height: 1.35))),
+      ]);
+
+  Widget _picture() => ClipRRect(
         borderRadius: BorderRadius.circular(AppRadii.lg),
         child: Stack(children: [
           GestureDetector(
@@ -262,13 +279,41 @@ class ImageShotView extends StatelessWidget {
               child: Image.network(
                 url,
                 fit: BoxFit.contain,
-                semanticLabel: tr('Picture made by ARO Image'),
+                semanticLabel: onPdf == null ? tr('Picture made by ARO Image') : tr('Poster made by ARO'),
                 loadingBuilder: (_, child, progress) => progress == null ? child : const ImageMaking(),
                 errorBuilder: (_, __, ___) =>
                     AspectRatio(aspectRatio: 1, child: Center(child: Icon(Icons.broken_image_outlined, color: AppColors.textMuted, size: 40))),
               ),
             ),
           ),
+          if (onPdf != null)
+            Positioned(
+              right: 68,
+              bottom: 10,
+              child: Tooltip(
+                message: tr('Download the PDF for printing'),
+                child: Material(
+                  color: Colors.black.withValues(alpha: 0.55),
+                  shape: const StadiumBorder(),
+                  child: InkWell(
+                    key: const ValueKey('poster-pdf'),
+                    customBorder: const StadiumBorder(),
+                    onTap: busy ? null : onPdf,
+                    child: const SizedBox(
+                      height: 48,
+                      child: Padding(
+                        padding: EdgeInsets.symmetric(horizontal: 16),
+                        child: Row(mainAxisSize: MainAxisSize.min, children: [
+                          Icon(Icons.picture_as_pdf_rounded, color: Colors.white, size: 18),
+                          SizedBox(width: 6),
+                          PlainText('PDF', style: TextStyle(color: Colors.white, fontWeight: FontWeight.w600)),
+                        ]),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
           Positioned(
             right: 10,
             bottom: 10,

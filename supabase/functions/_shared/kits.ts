@@ -14,7 +14,7 @@ const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…`
 
 export const RELEASE_KIT_NOTES = [
   'Producing the music and vocals: the Music Studio engine is coming soon.',
-  'Cover art: the Image Studio is coming soon.',
+  'Cover art: ask ARO in the chat for an album cover with the title and the artist.',
   'The lyric video: open the lyrics in the Video Studio and make it there (free, on your phone).',
 ];
 

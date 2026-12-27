@@ -84,6 +84,7 @@ const ENGINES: Record<string, [title: string, description: string, category: Ski
   'video.blender': ['Animation', 'A Blender animation in chunks.', 'video', 'gpu', 'preview'],
   '3d.from_image': ['3D from a photo', 'A 3D model of an object from a photo.', '3d', 'gpu', 'preview'],
   'image.generate': ['Image', 'A picture from a prompt.', 'image', 'gpu', 'preview'],
+  'poster.make': ['Poster', 'A poster, flyer, invitation or cover with the right words, drawn by code as a print picture and a PDF, and changed in plain words.', 'image', 'sandbox', 'preview'],
   'video.clips': ['Find clips', 'Find the best moments of a video for shorts.', 'video', 'sandbox', 'preview'],
   'video.clip': ['Cut a clip', 'Cut a vertical short with captions.', 'video', 'sandbox', 'preview'],
   'sheet.xlsx': ['Excel workbook', 'An Excel workbook with working formulas and charts, checked before it is saved.', 'data', 'none', 'preview'],

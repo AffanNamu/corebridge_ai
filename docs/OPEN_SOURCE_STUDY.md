@@ -153,6 +153,8 @@ Why not install the two frameworks: they are Python, and ARO's server functions 
 2. **Deep research**: a second round of searches from the open questions, findings kept with their source, a check of every citation, a "what is still not known" section, and a fixed limit on searches and cost.
    **Done** (December 2026): `mode: 'deep'` of `research.report`, described in [DEEP_RESEARCH.md](DEEP_RESEARCH.md).
 3. **Posters and covers** drawn with code, after `canvas-design`.
+   **Done** (December 2026): engine `poster.make`, described in [POSTERS.md](POSTERS.md). Unlike the original skill it keeps
+   the facts of a flyer (date, place, price) large and checks them against what the user wrote.
 4. **Memory** ranked by meaning, age and importance; and **going back** to an earlier step in ARO Code.
 
 Steps 1 and 2 need no GPU to build and test. How good the results are with ARO 1.5 itself can only be measured when its GPU account answers again.

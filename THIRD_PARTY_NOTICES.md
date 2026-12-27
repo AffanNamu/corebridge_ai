@@ -37,6 +37,13 @@ SOFTWARE.
 The method of ARO's deep research (notes kept with their source, new questions from what was learned, a fixed limit, a check of
 citations without a model) follows assafelovic/gpt-researcher (https://github.com/assafelovic/gpt-researcher), Apache-2.0. No code of it is used.
 
+## Posters: anthropics/skills `canvas-design` (Apache-2.0)
+
+The way ARO designs posters (`supabase/functions/_shared/poster/`: the idea of the picture first, few elements, then refine) follows
+Anthropic's `canvas-design` skill (https://github.com/anthropics/skills/tree/main/skills/canvas-design, Apache License 2.0,
+https://www.apache.org/licenses/LICENSE-2.0). Changed: written anew for ARO, with its own drawings, checks and rules. No code, text or
+font of the skill is included.
+
 ## Interface design skill: anthropics/skills `frontend-design` (Apache-2.0) and Leonxlnx/taste-skill (MIT)
 
 The skill `ui-design` (`supabase/functions/_shared/skills/`) and the DESIGN lines of the browser check

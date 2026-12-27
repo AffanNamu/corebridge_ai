@@ -205,8 +205,8 @@ class _AssetSheetState extends ConsumerState<_AssetSheet> {
     }
   }
 
-  Future<void> _openFile() => _run(() async {
-        final url = await ref.read(assetsClientProvider).fileUrl(widget.asset.id);
+  Future<void> _openFile({bool pdf = false}) => _run(() async {
+        final url = await ref.read(assetsClientProvider).fileUrl(widget.asset.id, pdf: pdf);
         await launchUrl(Uri.parse(url), mode: LaunchMode.externalApplication);
       });
 
@@ -355,6 +355,8 @@ class _AssetSheetState extends ConsumerState<_AssetSheet> {
                     )
                   else if (a.hasFile)
                     FilledButton.icon(onPressed: _busy ? null : _openFile, icon: const Icon(Icons.open_in_new_rounded, size: 18), label: const Text('Open')),
+                  if (a.kind == AssetKind.image && a.source == 'job' && full?.meta['pdf_path'] != null)
+                    OutlinedButton.icon(onPressed: _busy ? null : () => _openFile(pdf: true), icon: const Icon(Icons.picture_as_pdf_rounded, size: 18), label: const Text('PDF')),
                   if (full?.text != null)
                     OutlinedButton.icon(
                       onPressed: () {

@@ -37,6 +37,8 @@ import { boardRequest, type DesignKind, designRequest, SPECIFICATION, wantsSilic
 import { filmRequest } from './explain/ask.ts';
 import { lessonFor } from './explain/library.ts';
 import { subjectOf } from './explain/look.ts';
+import { formatFrom, MAX_POSTER_BRIEF, posterChange, posterRequest } from './poster/ask.ts';
+import { FORMATS } from './poster/spec.ts';
 import { LANGUAGE_NAMES, pickVoice, SUPPORTED_LANGUAGES_TEXT, VOICES, voiceHints, wantsVoiceover } from './voice.ts';
 import { APPLICATION_SKILLS, ASKS_FOR_PROFILE, detectSkill } from './profile/skills.ts';
 import { releaseKit } from './kits.ts';
@@ -47,7 +49,7 @@ import { AD_DEFAULTS, adFacts, adSubject, isAdRequest } from './video/ad.ts';
 import { animationSettings, estimateMinutes } from './animation.ts';
 import { editShapeFromText, IMAGE_CREDITS, MAX_REFERENCES, SHAPES, shapeFromText } from '../aro-jobs/image_engine.ts';
 import { quickRefusal } from './image_safety.ts';
-import { asksPhotoEdit, type EarlierPicture, editsEarlier, namesOwnPhoto, refersToPicture } from './photo_edits.ts';
+import { asksPhotoEdit, type EarlierPicture, editsEarlier, namesOwnPhoto, refersToPicture, whichPicture } from './photo_edits.ts';
 import { CAR_BRANDS, estimateShowcaseMinutes, MUSIC_VIDEO, OWN_MODEL, OWN_SONG, SHOWCASE_LIBRARY, showcaseSettings, VEHICLE_FILM } from './showcase.ts';
 
 /** The chat block the app shows as a plan card. */
@@ -595,7 +597,7 @@ export function proposeFilm(text: string, documents: AttachedDocument[] = []): P
 }
 
 /** The last job of a conversation, as far as a film is concerned. */
-export interface LastMade { engine: string; state: string; asset_id?: string | null; input?: Record<string, any> | null }
+export interface LastMade { plan_id?: string; engine: string; state: string; asset_id?: string | null; input?: Record<string, any> | null }
 
 /** "Make the background white" after a film: the same film, changed. After its video, the video is made again too. */
 export function proposeFilmChange(text: string, last: LastMade | undefined): PlanProposal | null {
@@ -613,6 +615,46 @@ export function proposeFilmChange(text: string, last: LastMade | undefined): Pla
     ],
     intro: video ? "I'm changing the film and making the video again." : "I'm changing it now.",
     autoStart: true,
+  };
+}
+
+// ------------------------------------------------------------------ posters
+
+/** "Make a flyer for my shop, 20% off on Saturday": words that must be right, drawn by code (docs/POSTERS.md). */
+export function proposePoster(text: string): PlanProposal | OrchestratorReply | null {
+  const { request, documents } = splitDocuments(text), t = request.slice(0, MAX_POSTER_BRIEF);
+  if (!posterRequest(request)) return null;
+  const refused = quickRefusal(t);
+  if (refused) return { reply: refused.message };
+  const { count } = imageCount(t), many = Math.min(count, 4), format = formatFrom(t), { material } = jobMaterial(documents);
+  return {
+    title: `${many > 1 ? `${many} posters` : 'Poster'}: ${topic(t)}`,
+    summary: 'ARO chooses the words, the picture and the colours, and its own code draws them: every letter is right, and it is ready to print. Only what you said is on it.',
+    notes: [...(count > many ? [`ARO makes up to ${many} at a time.`] : [])],
+    jobs: Array.from({ length: many }, (_, i) => ({
+      engine: 'poster.make', title: many > 1 ? `Poster ${i + 1} of ${many}` : 'Design the poster',
+      input: { brief: t, ...(format ? { format } : {}), ...(i ? { variant: i } : {}), ...(material.length ? { material } : {}) },
+    })),
+    intro: `${many > 1 ? `I'm designing ${many} different ones now` : "I'm designing it now"}${format ? ` (${FORMATS[format].label.toLowerCase()})` : ''}. You can change anything afterwards: just say it.`,
+    autoStart: true,
+  };
+}
+
+/** "Make it gold, and the time is 7 pm" after a poster: the same poster, changed. */
+export function proposePosterChange(text: string, last: LastMade[] | undefined): PlanProposal | OrchestratorReply | null {
+  const newest = last?.[0];
+  if (newest?.engine !== 'poster.make' || !posterChange(text)) return null;
+  if (!['completed', 'failed', 'cancelled'].includes(newest.state)) return { reply: 'That poster is still being drawn. Ask again when it shows.' };
+  // Several ideas were made together: the first unless the message says which.
+  const set = last!.filter((j) => j.engine === 'poster.make' && j.state === 'completed' && j.asset_id && (j === newest || (!!newest.plan_id && j.plan_id === newest.plan_id)))
+    .sort((a, b) => Number(a.input?.variant ?? 0) - Number(b.input?.variant ?? 0));
+  if (!set.length) return null;
+  const change = text.trim(), refused = quickRefusal(change);
+  if (refused) return { reply: refused.message };
+  return {
+    title: `Change the poster: ${topic(change)}`, summary: 'ARO changes the poster as you asked and keeps the rest.', notes: [],
+    jobs: [{ engine: 'poster.make', title: 'Change the poster', input: { target_asset_id: set[whichPicture(change, set.length)].asset_id, change } }],
+    intro: "I'm changing it now.", autoStart: true,
   };
 }
 

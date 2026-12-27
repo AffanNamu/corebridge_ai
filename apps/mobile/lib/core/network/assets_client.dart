@@ -154,8 +154,9 @@ class AssetsClient {
     return saved;
   }
 
-  Future<String> fileUrl(String id, {int? version}) async =>
-      (await call('asset_url', {'id': id, if (version != null) 'version': version}))['url'] as String;
+  /// [pdf]: a poster's print file instead of its picture.
+  Future<String> fileUrl(String id, {int? version, bool pdf = false}) async =>
+      (await call('asset_url', {'id': id, if (version != null) 'version': version, if (pdf) 'as': 'pdf'}))['url'] as String;
 
   /// Signed poster-frame links for video assets (thumbnails), keyed by asset id. Unknown or poster-less ids are left out.
   Future<Map<String, String>> posterUrls(List<String> ids) async {

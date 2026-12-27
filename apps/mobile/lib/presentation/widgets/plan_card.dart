@@ -123,7 +123,7 @@ class _PlanCardState extends ConsumerState<PlanCard> {
         busy: _busy,
         onApprove: plan == null ? null : () => _act(() => jobs.approvePlan(plan.id)),
         onCancel: plan == null ? null : () => _act(() => jobs.cancelPlan(plan.id)),
-        shotBuilder: (job) => ImageShot(key: ValueKey('shot-${job.assetId}'), assetId: job.assetId!),
+        shotBuilder: (job) => ImageShot(key: ValueKey('shot-${job.assetId}'), assetId: job.assetId!, pdf: isPoster(job), notes: posterNotes(job)),
       );
     }
     if (plan == null) {

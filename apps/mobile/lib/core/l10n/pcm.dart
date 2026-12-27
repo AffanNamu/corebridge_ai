@@ -1297,6 +1297,8 @@ const pcm = <String, String>{
   "Couldn't open the picture: {}": 'Di picture no open: {}',
   "Couldn't show the picture: {}": 'Di picture no show: {}',
   'Picture made by ARO Image': 'Picture wey ARO Image make',
+  'Poster made by ARO': 'Poster wey ARO make',
+  'Download the PDF for printing': 'Download the PDF wey you go print',
   'Waiting · {}': 'E dey wait · {}',
   'ARO takes them in this order': 'ARO go take dem as dem dey',
   'Send next now': 'Send di next one now',

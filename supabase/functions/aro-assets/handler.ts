@@ -12,7 +12,7 @@
 //                                                      → { asset, version }
 //   asset_import    { assets: [asset_save bodies with source_ref] }   → { saved, failed }  (mirroring, ≤ 100)
 //   upload_url      { filename, mime, bytes }          → { bucket, path, upload_url }  (PUT the file there, then asset_save)
-//   asset_url       { id, version? }                   → { url, mime, expires_in }
+//   asset_url       { id, version? }                   → { url, mime, expires_in }  (as: 'pdf': a poster's print file, the newest version)
 //   film_page       { id, theme?, play? }                → { html, title, steps }  (a step-by-step explanation; a page for a closed frame)
 //   poster_urls     { ids }                            → { posters: { id: url }, expires_in }  (video thumbnails, ≤ 50)
 //   asset_update    { id, title?, project_id? }        → { asset }
@@ -212,6 +212,13 @@ export async function handleRequest(req: Request, deps: AssetsDeps): Promise<Res
         return jsonResponse({ bucket: 'aro-assets', path, upload_url: uploadUrl });
       }
       case 'asset_url': {
+        if (body.as === 'pdf') {
+          const asset: any = await db.rpc('aro_asset_get', { p_user: uid, p_id: id() });
+          const path = asset?.meta?.pdf_path;
+          // Only what a poster job of this user wrote.
+          if (asset?.source !== 'job' || typeof path !== 'string' || path.includes('..') || !path.startsWith(`${uid}/images/`) || !path.endsWith('/poster.pdf')) return errorResponse('There is no PDF of this.', 404);
+          return jsonResponse({ url: await storage().signedDownloadUrl('aro-assets', path, 3600), mime: 'application/pdf', expires_in: 3600 });
+        }
         const version = Number.isInteger(body.version) ? body.version : null;
         const file: any = await db.rpc('aro_asset_file', { p_user: uid, p_id: id(), p_version: version });
         if (!file) return errorResponse('That asset has no file.', 404);
@@ -297,6 +304,11 @@ export async function handleRequest(req: Request, deps: AssetsDeps): Promise<Res
         for (const path of [...own]) {
           const m = /^([^/]+)\/3d\/([^/]+)\/model\.glb$/.exec(path);
           if (m && m[1] === uid) own.push(...MODEL3D_SIDE_FILES.map((name) => `${m[1]}/3d/${m[2]}/${name}`));
+        }
+        // So do a poster's PDF and its small picture (aro-jobs/poster_engine.ts posterPaths).
+        for (const path of [...own]) {
+          const m = /^([^/]+)\/images\/([^/]+)\/poster\.png$/.exec(path);
+          if (m && m[1] === uid) own.push(...['poster.pdf', 'image.png'].map((name) => `${m[1]}/images/${m[2]}/${name}`));
         }
         if (own.length) {
           try {

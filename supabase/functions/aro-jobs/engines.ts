@@ -27,6 +27,7 @@ import { clipCut, clipsFind } from './clips_engine.ts';
 import { sheetXlsx, slidesPptx } from './office_engine.ts';
 import { browserTask } from './browser_engine.ts';
 import { electronicsBoard } from './board_engine.ts';
+import { posterMake } from './poster_engine.ts';
 import { electronicsChip } from './chip_engine.ts';
 import { electronicsDesign } from './electronics_engine.ts';
 import { explainFilm, explainVideo } from './explain_engine.ts';
@@ -702,6 +703,8 @@ export const LIVE_ENGINES: Record<string, JobEngine> = {
   [showcaseFilm.id]: showcaseFilm,
   [model3dFromImage.id]: model3dFromImage,
   [imageGenerate.id]: imageGenerate,
+  // Posters, flyers and covers drawn by code (docs/POSTERS.md).
+  [posterMake.id]: posterMake,
   [clipsFind.id]: clipsFind,
   [clipCut.id]: clipCut,
   [sheetXlsx.id]: sheetXlsx,
