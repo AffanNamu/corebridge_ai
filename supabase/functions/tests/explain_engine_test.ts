@@ -134,6 +134,11 @@ Deno.test('the video: every scene once, joined; after a change only what changed
   shelf(second.ctx, changed, files);
   const again = (await runEngine(explainVideo, second.ctx, { from_assets: [ID] })).end;
   assertEquals([again.output.work.rendered, again.output.work.reused, second.jobs.length], [2, n - 2, 3]);
+  // An old tape is played over the finished film: no scene is rendered again, and an older sandbox that can't do it is not hidden.
+  const old = studio(files); shelf(old.ctx, { ...cpu, look: { tape: 'tape_worn' } }, files);
+  const taped = (await runEngine(explainVideo, old.ctx, { from_assets: [ID] })).end;
+  assertEquals([taped.output.work.rendered, old.jobs.length, old.jobs[0].mode, old.jobs[0].tape, first.jobs.at(-1).tape], [0, 1, 'join_video', 'tape_worn', undefined]);
+  assertStringIncludes(taped.asset.version.meta.notes[0], 'old-tape look');
   // Another shape is another picture.
   const tall = studio(files); shelf(tall.ctx, cpu, files);
   assertEquals((await runEngine(explainVideo, tall.ctx, { from_assets: [ID], aspect: '9:16' })).end.output.work.rendered, n);

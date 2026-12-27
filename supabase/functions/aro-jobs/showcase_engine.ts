@@ -30,6 +30,7 @@ import {
   type ShowcaseSettings,
   showcaseSize,
 } from '../_shared/showcase.ts';
+import { tapeNote, tapeOf } from '../_shared/video/tape.ts';
 import type { JobContext, JobEngine, JobInput, StepResult } from './engines.ts';
 
 const BUCKET = 'aro-assets';
@@ -277,6 +278,7 @@ async function join(job: JobInput, settings: ShowcaseSettings, ctx: JobContext):
   const paths = showcasePaths(job);
   const frames = Math.round(settings.seconds * settings.fps);
   const done: Done[] = [...(s.chunks as Chunks).done].sort((a, b) => a.start - b.start);
+  const tape = tapeOf(job.input, String(job.input.brief ?? ''));
   let next = 0;
   for (const d of done) {
     if (d.start !== next) return { kind: 'fail', message: `Frames ${next}-${d.start - 1} are missing. Try again.` };
@@ -296,6 +298,7 @@ async function join(job: JobInput, settings: ShowcaseSettings, ctx: JobContext):
       const song = showcaseSong(job);
       outcome = await runSandbox({
         mode: 'join_video', segment_urls, fps: settings.fps, style: 'realistic', timeout_seconds: SHOWCASE_CHUNK_TIMEOUT_S,
+        ...(tape ? { tape } : {}),
         ...(song ? { music_url: await ctx.storage!.signedDownloadUrl(BUCKET, song.path, 3600), music_start: job.input.music_start === undefined || job.input.music_start === 'auto' ? 'auto' as const : Number(job.input.music_start) } : {}),
         upload_url: await ctx.storage!.signedUploadUrl(BUCKET, paths.video),
         poster_upload_url: await ctx.storage!.signedUploadUrl(BUCKET, paths.poster),
@@ -328,7 +331,7 @@ async function join(job: JobInput, settings: ShowcaseSettings, ctx: JobContext):
   const notes: string[] = [
     ...(found.notes ?? []), ...(found.credit ? [`Vehicle: ${found.credit}. Keep this credit when you share the video.`] : []),
     ...(song && music && !music.error ? [`Soundtrack: "${song.title}" from ${clock(music.start ?? 0)} (its most energetic part, unless you chose the start).`] : []),
-    ...(song && music?.error ? [`No soundtrack: ${music.error}`] : []),
+    ...(song && music?.error ? [`No soundtrack: ${music.error}`] : []), ...tapeNote(tape, r.video.tape),
   ];
   const meta = {
     engine: SHOWCASE_ENGINE_NAME, renderer: 'three.js (WebGL, CPU)', label: SHOWCASE_LABEL,

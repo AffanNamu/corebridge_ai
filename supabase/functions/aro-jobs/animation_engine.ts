@@ -44,6 +44,7 @@ import {
   VOICEOVER_SYSTEM,
   voicePlan,
 } from '../_shared/voice.ts';
+import { tapeNote, tapeOf } from '../_shared/video/tape.ts';
 import type { JobContext, JobEngine, StepResult } from './engines.ts';
 
 const BUCKET = 'aro-assets';
@@ -313,6 +314,7 @@ async function join(job: { id: string; userId: string; input: Record<string, any
         // The sandbox joins the near-lossless segments, then compresses the video (smallest file that still looks
         // the same, checked with SSIM) before it is uploaded: the Library only ever holds the compressed file.
         mode: 'join_video', segment_urls, fps: settings.fps, style: settings.style, timeout_seconds: CHUNK_TIMEOUT_S,
+        ...(tapeOf(job.input, brief) ? { tape: tapeOf(job.input, brief) } : {}),
         ...(s.voice ? { voiceover: { text: s.voice.text, voice: s.voice.voice } } : {}),
         upload_url: await ctx.storage.signedUploadUrl(BUCKET, paths.video),
         poster_upload_url: await ctx.storage.signedUploadUrl(BUCKET, paths.poster),
@@ -345,7 +347,7 @@ async function join(job: { id: string; userId: string; input: Record<string, any
 
   const title = String(job.input?.title ?? '').trim().slice(0, 120) || topic(brief) || '3D animation';
   const spoken = s.voice && r.video.voiceover && !r.video.voiceover.error;
-  const notes = [...(s.voice_note ? [s.voice_note] : []), ...(r.video.voiceover?.error ? [`No voice-over: ${r.video.voiceover.error}`] : [])];
+  const notes = [...(s.voice_note ? [s.voice_note] : []), ...(r.video.voiceover?.error ? [`No voice-over: ${r.video.voiceover.error}`] : []), ...tapeNote(tapeOf(job.input, brief), r.video.tape)];
   const meta = {
     engine: ANIMATION_ENGINE_NAME, renderer: 'Blender 4.2 EEVEE', label: ANIMATION_LABEL,
     seconds: r.video.seconds, width: r.video.width, height: r.video.height, fps: settings.fps, aspect: settings.aspect,

@@ -1248,6 +1248,151 @@ def _compress(project: str, name: str, fps: int, tune: str, deadline: float) -> 
     return report
 
 
+# ---- The look of an old video tape (1980s and 1990s home video) ----------------------------------------------------
+# What a VHS recorder did to a picture, in the order in which it happened: brightness and colour are split (YIQ), brightness
+# keeps about 240 lines across and gets a hard edge from the recorder's sharpening, colour is far softer, arrives a little
+# late and bleeds downwards, the tape adds noise and white specks, every line trembles a little, and the bottom lines tear
+# where the recorder changes heads. The steps and the bandwidths (2.4, 1.9 and 1.4 MHz for brightness, 0.32 to 0.28 MHz for
+# colour) follow the ntsc-rs library by valadaptive (MIT / ISC / Apache-2.0); the code is ARO's own, in NumPy.
+TAPES = {  # brightness and colour bandwidth (MHz), colour delay, tremble (pixels), noise, specks per frame, tearing, colour strength
+    "tape_light": {"luma": 3.0, "chroma": 0.5, "late": 1.5, "shake": 0.25, "noise": 0.012, "specks": 0.3, "tear": 0, "colour": 0.95},
+    "tape": {"luma": 2.4, "chroma": 0.32, "late": 3.0, "shake": 0.5, "noise": 0.022, "specks": 1.5, "tear": 7, "colour": 0.92},
+    "tape_worn": {"luma": 1.6, "chroma": 0.28, "late": 5.0, "shake": 1.1, "noise": 0.04, "specks": 9.0, "tear": 13, "colour": 0.8},
+}
+
+TAPE_BYTES = 40_000_000  # the most the picture may take
+
+
+def _tape_filters(n: int, rate: float, t: dict):
+    """How much of each frequency along a line gets through: (brightness, colour, soft noise)."""
+    import numpy as np
+    f = np.fft.rfftfreq(n) * rate  # MHz
+    def low(cut, order=1):  # a real recorder's filter: it also delays, so edges smear to the right
+        return 1.0 / (1.0 + 1.0j * f / cut - (f / cut) ** 2 * 0.5) ** order
+    luma = low(t["luma"] * 1.25)
+    luma = luma * (1.0 + 0.85 * (1.0 - low(t["luma"] * 0.55)))        # the sharpening of the recorder: bright and dark rims
+    colour = low(t["chroma"] * 1.6, 2) * np.exp(-2j * np.pi * np.fft.rfftfreq(n) * t["late"])
+    return luma, colour, low(1.2)
+
+
+def tape_frame(rgb, index: int, t: dict, filters, seed: int = 7):
+    """One picture (rows, columns, 3; 0..255) as it comes back from the tape. The same index always gives the same picture."""
+    import numpy as np
+    h, w, _ = rgb.shape
+    pad = 32
+    rng = np.random.default_rng([seed, index])
+    x = rgb.astype(np.float32) / 255.0
+    y = x @ np.array([0.299, 0.587, 0.114], np.float32)
+    i = x @ np.array([0.5959, -0.2746, -0.3213], np.float32)
+    q = x @ np.array([0.2115, -0.5227, 0.3112], np.float32)
+    luma, colour, soft = filters
+    def through(p, response, extra=None):
+        s = np.fft.rfft(np.pad(p, ((0, 0), (pad, pad)), mode="edge"), axis=1) * response
+        if extra is not None:
+            s = s + extra
+        return np.fft.irfft(s, n=w + 2 * pad, axis=1)[:, pad:pad + w].astype(np.float32)
+    grain = np.fft.rfft(rng.standard_normal((h, w + 2 * pad)), axis=1)
+    y = through(y, luma, grain * soft * t["noise"] * 1.8)
+    # Colour noise: large, slow clouds of tint, in lines.
+    blots = np.fft.rfft(rng.standard_normal((2, h, w + 2 * pad)), axis=2) * filters[1] * t["noise"] * 5.0
+    i, q = through(i, colour, blots[0]), through(q, colour, blots[1])
+    for p in (i, q):  # each line shares its colour with the one above
+        p[1:] = (p[1:] + p[:-1]) * 0.5
+    y = 0.03 + y * 0.93
+    # White specks with a tail: places where the tape has lost its coating.
+    for _ in range(rng.poisson(t["specks"])):
+        r, c, long = int(rng.integers(h)), int(rng.integers(w)), int(rng.integers(6, 40))
+        tail = np.linspace(1, 0, long)[: w - c] ** 1.5
+        y[r, c:c + len(tail)] += tail * rng.uniform(0.35, 0.9)
+    # Every line starts a little too early or too late; the waves wander slowly from picture to picture.
+    rows = np.arange(h)
+    shift = t["shake"] * (0.55 * np.sin(rows * 0.021 + index * 0.37) + 0.35 * np.sin(rows * 0.13 + index * 1.9)
+                          + 0.25 * np.repeat(rng.standard_normal(h // 3 + 1), 3)[:h])
+    if t["tear"]:
+        last = np.clip((rows - (h - t["tear"])) / t["tear"], 0, 1)
+        shift = shift + last ** 1.5 * (w * 0.085 + rng.uniform(-3, 3))
+        y = y + (last > 0)[:, None] * rng.standard_normal((h, w)).astype(np.float32) * 0.07
+    at = np.arange(w)[None, :] - shift[:, None]
+    a = np.floor(at).astype(np.int32)
+    part = (at - a).astype(np.float32)
+    lo, hi, line = np.clip(a, 0, w - 1), np.clip(a + 1, 0, w - 1), rows[:, None]
+    y, i, q = (p[line, lo] * (1 - part) + p[line, hi] * part for p in (y, i, q))
+    if t["tear"]:
+        y = np.where((at < 0) & (last > 0)[:, None], 0.05, y)
+    i, q = i * t["colour"] + 0.006, q * t["colour"]
+    out = np.stack([y + 0.956 * i + 0.619 * q, y - 0.272 * i - 0.647 * q, y - 1.106 * i + 1.703 * q], axis=2)
+    return (np.clip(out, 0, 1) * 255.0 + 0.5).astype(np.uint8)
+
+
+def _tape(project: str, name: str, kind: str, fps: int, deadline: float) -> dict:
+    """Runs the finished video in `project`/`name` through an old tape. The picture is worked on with 480 lines, as on a
+    television of that time, and scaled back to its own size. Its sound is copied, without the highest tones. A failure
+    leaves the video as it was and says so."""
+    import numpy as np
+    t = TAPES[kind]
+    facts = _probe(f"{project}/{name}")
+    W, H = facts["width"], facts["height"]
+    k = 480 / max(1, min(W, H))
+    w, h = max(2, round(W * k / 2) * 2), max(2, round(H * k / 2) * 2)
+    filters = _tape_filters(w + 64, 14.318 * 640 / 754, t)
+    began, size, n = time.time(), w * h * 3, 0
+    rate = min(8000, int(TAPE_BYTES * 8 / 1000 / max(1.0, facts["seconds"])))  # kbit/s; grain is dear, and a video may have 50 MB
+    from concurrent.futures import ThreadPoolExecutor
+    pool, waiting = ThreadPoolExecutor(min(8, max(2, os.cpu_count() or 2))), []
+    read = subprocess.Popen(["ffmpeg", "-v", "error", "-i", name, "-vf", f"scale={w}:{h}:flags=area,format=rgb24", "-r", str(fps),
+                             "-f", "rawvideo", "-"], cwd=project, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    write = subprocess.Popen(["ffmpeg", "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{w}x{h}", "-r", str(fps), "-i", "-",
+                              "-i", name, "-map", "0:v:0", "-map", "1:a?", "-vf", f"scale={W}:{H}:flags=bicubic,format=yuv420p",
+                              "-c:v", "libx264", "-preset", "medium", "-tune", "film", "-crf", "24", "-maxrate", f"{rate}k", "-bufsize", f"{rate * 2}k",
+                              "-profile:v", "high", "-g", str(fps * 2), "-af", "highpass=f=70,lowpass=f=10000", "-c:a", "aac", "-b:a", "160k",
+                              "-movflags", "+faststart", "tape.mp4"], cwd=project, stdin=subprocess.PIPE, stderr=subprocess.PIPE)
+    error = ""
+    try:
+        while True:
+            raw = read.stdout.read(size)
+            if len(raw) == size:
+                waiting.append(pool.submit(tape_frame, np.frombuffer(raw, np.uint8).reshape(h, w, 3), n + len(waiting), t, filters))
+            if waiting and (len(raw) < size or len(waiting) >= 16):
+                write.stdin.write(waiting.pop(0).result().tobytes())
+                n += 1
+            if len(raw) < size and not waiting:
+                break
+            if time.time() > deadline:
+                error = "there was not enough time"
+                break
+        said = write.communicate(timeout=max(20, deadline - time.time()))[1]
+        if write.returncode or not n:
+            error = error or (said or b"").decode("utf-8", "replace")[-200:] or "no pictures"
+    except (OSError, subprocess.TimeoutExpired) as err:
+        error = type(err).__name__
+    finally:
+        pool.shutdown(wait=True, cancel_futures=True)
+        for p in (read, write):
+            if p.poll() is None:
+                p.kill()
+            p.wait()
+        read.stdout.close()
+    if error:
+        return {"error": f"The old-tape look could not be added: {error}"}
+    os.replace(f"{project}/tape.mp4", f"{project}/{name}")
+    return {"look": kind, "frames": n, "seconds": round(time.time() - began, 1)}
+
+
+def _finish_look(inp: dict, project: str, fps: int, tune: str, deadline: float, progress) -> tuple:
+    """The last work on out.mp4: the old-tape look when it was asked for (input `tape`), else compression. The look leaves a
+    third of the time that is left for compressing the clean video, should it fail. Returns (compression, tape)."""
+    tape = None
+    if inp.get("tape") in TAPES:
+        _stage(progress, "old tape")
+        now = time.time()
+        tape = _tape(project, "out.mp4", inp["tape"], fps, now + (deadline - now) * 0.67)
+        if "error" not in tape:
+            size = os.path.getsize(f"{project}/out.mp4")
+            return {"original_bytes": size, "bytes": size, "compressed": False, "skipped": "tape"}, tape
+    _stage(progress, "compressing")
+    return _compress(project, "out.mp4", fps, tune, deadline), tape
+
+
 # ---- ARO Voice: speech (Kokoro-82M, ONNX) with an AudioSeal watermark ----------------------------------------------
 VOICE_DIR = os.environ.get("ARO_VOICE_DIR", "/opt/aro-voice")  # baked into the sandbox image (image/fetch_voice.py)
 VOICE_RATE = 24000  # Kokoro's sample rate
@@ -2390,8 +2535,7 @@ def render_video(inp: dict, work: str, timeout: int, progress=None) -> dict:
         _stage(progress, "voice-over")
         voiceover = _add_voiceover(inp, project, "out.mp4", started + timeout - 60)
     # Motion design is flat graphics and type: x264's animation tuning keeps edges crisp at a smaller size.
-    _stage(progress, "compressing")
-    compression = _compress(project, "out.mp4", fps, "animation", started + timeout - 30)
+    compression, tape = _finish_look(inp, project, fps, "animation", started + timeout - 30, progress)
     size = os.path.getsize(out)
     if size > MAX_VIDEO_BYTES:
         return {**r, "exit_code": 1, "output": "The rendered video is larger than 50 MB."}
@@ -2408,6 +2552,7 @@ def render_video(inp: dict, work: str, timeout: int, progress=None) -> dict:
             poster = True
     return {**r, "output": f"Rendered and uploaded {facts['seconds']}s at {facts['width']}x{facts['height']} ({size} bytes).",
             "video": {**facts, "bytes": size, "fps": fps, "poster": poster, "fonts": fonts, "compression": compression, "frames": frames,
+                      **({"tape": tape} if tape is not None else {}),
                       **({"voiceover": voiceover} if voiceover is not None else {}),
                       **({"sound": audio} if audio is not None else {}),
                       **({"captions": captions} if captions is not None else {})}}
@@ -4245,10 +4390,9 @@ def join_video(inp: dict, work: str, timeout: int, progress=None) -> dict:
     elif str(inp.get("music_url") or "").startswith("https://"):
         _stage(progress, "music")
         music = _add_music(inp, project, "out.mp4", started + timeout - 60)
-    _stage(progress, "compressing")
     fps = int(inp.get("fps") or 0) or 24
-    compression = _compress(project, "out.mp4", fps, "animation" if inp.get("style") == "cartoon" else "film",
-                            started + timeout - 30)
+    compression, tape = _finish_look(inp, project, fps, "animation" if inp.get("style") == "cartoon" else "film",
+                                     started + timeout - 30, progress)
     size = os.path.getsize(out)
     if size > MAX_VIDEO_BYTES:
         return {**r, "exit_code": 1, "output": "The video is larger than 50 MB."}
@@ -4264,6 +4408,7 @@ def join_video(inp: dict, work: str, timeout: int, progress=None) -> dict:
             poster = True
     return {**r, "output": f"Joined {len(urls)} segments: {facts['seconds']}s at {facts['width']}x{facts['height']} ({size} bytes).",
             "video": {**facts, "bytes": size, "fps": int(inp.get("fps") or 0) or None, "poster": poster, "compression": compression,
+                      **({"tape": tape} if tape is not None else {}),
                       **({"voiceover": voiceover} if voiceover is not None else {}),
                       **({"music": music} if music is not None else {})}}
 

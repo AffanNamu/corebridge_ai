@@ -40,7 +40,7 @@ export function filmPage(film: Film, autoplay = true): string {
 /** The same film as a composition for the video renderer: a whole film, or one scene of it. */
 export function filmVideo(film: Film, size: { width: number; height: number }, scene?: number): string {
   const total = film.scenes.reduce((n, s) => n + s.seconds, 0), from = scene === undefined ? 0 : film.scenes.slice(0, scene).reduce((n, s) => n + s.seconds, 0), length = scene === undefined ? total : film.scenes[scene].seconds;
-  const all = { ...film, ...size, mode: 'video', from, length };
+  const { tape: _, ...clean } = film, all = { ...clean, ...size, mode: 'video', from, length };
   return `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>${text(film.title)}</title><style>html,body{margin:0;background:${film.paint?.bg ?? (film.theme === 'light' ? '#F5F8F5' : '#0B110D')}}#root{position:relative;width:${size.width}px;height:${size.height}px;overflow:hidden}canvas{display:block;width:${size.width}px;height:${size.height}px}</style></head>` +
     `<body><div id="root" data-composition-id="root" data-start="0" data-duration="${length.toFixed(3)}" data-width="${size.width}" data-height="${size.height}"><canvas id="stage"></canvas></div>` +
     `<script type="application/json" id="aro-film">${safe(all)}</script><script>${PLAYER}</script></body></html>`;

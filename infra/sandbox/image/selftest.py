@@ -332,6 +332,18 @@ if vo.get("error") or not check["aro"] or abs(handler._probe(f"{project}/out.mp4
 else:
     shutil.copy(f"{project}/out.mp4", f"{OUT}/selftest-voiceover.mp4")
 
+# The old-tape look on the video with its whole sound mix: 1920x1080 stays, it takes well under a minute, and the voice's mark
+# is still found in the sound as an old tape gives it back.
+shutil.copy(f"{OUT}/selftest-anim-sound.mp4", f"{project}/out.mp4")
+compression, tape = handler._finish_look({"tape": "tape_worn"}, project, 30, "animation", time.time() + 200, None)
+facts = handler._probe(f"{project}/out.mp4")
+check = handler.detect_watermark(handler._read_audio(f"{project}/out.mp4", handler.WM_RATE), handler.WM_RATE)
+print("tape", json.dumps(tape), json.dumps(facts), json.dumps(check))
+if tape.get("look") != "tape_worn" or facts["width"] != 1920 or not check["aro"]:
+    problems.append(f"the old-tape look: {json.dumps(tape)} {json.dumps(facts)} {json.dumps(check)}")
+else:
+    shutil.copy(f"{project}/out.mp4", f"{OUT}/selftest-tape.mp4")
+
 # ARO Clips: the video above with the English voice as its sound is scanned (Whisper must hear the words, with times,
 # and the models must already be in the image) and cut into a 1080x1920 captioned short at -14 LUFS. FFmpeg reads the
 # file from disk here instead of a signed link.

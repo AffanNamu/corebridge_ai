@@ -324,3 +324,17 @@ their parent) and the starting numbers of the oak, ash, birch, pine and bush in 
 > SOFTWARE.
 
 The bark pictures are `bark_brown_02` and `pine_bark` from **Poly Haven** (https://polyhaven.com, CC0).
+
+## The look of an old video tape (docs/VIDEO_PIPELINE.md)
+
+The order of the steps and the bandwidths of brightness and colour in `TAPES` and `tape_frame` (`infra/sandbox/handler.py`) follow the core library of
+**ntsc-rs** (https://github.com/valadaptive/ntsc-rs, MIT OR ISC OR Apache-2.0; used here under MIT). It was written again in Python with NumPy. Nothing of
+its program and command line (`crates/gui`, GPL-3.0) was used.
+
+> Copyright © valadaptive
+>
+> Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the “Software”), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:
+>
+> The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
+>
+> THE SOFTWARE IS PROVIDED “AS IS”, WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.

@@ -15,6 +15,7 @@ import { filmVideo } from '../_shared/explain/page.ts';
 import { compile, type FilmSpec, problems, sceneMarks, type SceneSpec } from '../_shared/explain/scene.ts';
 import { EDIT_SYSTEM, FILM_SYSTEM, FILM_TOOL, filmText, LOOK_SYSTEM, LOOK_TOOL, readFilm, readScene, SCENE_SYSTEM, SCENE_TOOL, storedFilm, withScene } from '../_shared/explain/write.ts';
 import { isJobId, runSandbox, SandboxError, type SandboxOutcome, sandboxResult } from '../_shared/sandbox.ts';
+import { isTape, tapeNote } from '../_shared/video/tape.ts';
 import type { JobContext, JobEngine, JobInput, StepResult } from './engines.ts';
 import { ask, materialBlock, validateBrief } from './office_engine.ts';
 
@@ -164,7 +165,9 @@ export const explainVideo: JobEngine = {
     if (!ctx.sandbox || !ctx.storage) return { kind: 'fail', message: "Making videos isn't set up on this server yet." };
     const from = await source(job, ctx, madeFrom(job.input));
     if (!from) return { kind: 'fail', message: 'That explanation could not be read. Make it again.' };
-    const size = sizeOf(job.input), aspect = job.input.aspect ?? '16:9', film = { ...compile(from.film, { theme: job.input.theme === 'light' ? 'light' : 'dark', tall: size.height > size.width }), ...size };
+    // The scenes are rendered clean, so that they serve with and without the old-tape look; it comes at the join.
+    const { tape: old, ...clean } = from.film.look ?? {}, tape = isTape(old) ? old : undefined;
+    const size = sizeOf(job.input), aspect = job.input.aspect ?? '16:9', film = { ...compile({ ...from.film, look: clean as FilmLook }, { theme: job.input.theme === 'light' ? 'light' : 'dark', tall: size.height > size.width }), ...size };
     const s: Rendering = { ...job.stepState as Rendering }, n = film.scenes.length;
     s.marks ??= await sceneMarks(film);
     const path = (i: number) => `${job.userId}/films/${s.marks![i]}.mp4`, video = `${job.userId}/videos/${job.id}.mp4`, poster = `${job.userId}/videos/${job.id}.jpg`;
@@ -180,7 +183,7 @@ export const explainVideo: JobEngine = {
       if (isJobId(s.job)) outcome = await sandboxResult(s.job, ctx.sandbox, wait(ctx, 90_000));
       else if (s.joining) {
         outcome = await runSandbox({
-          mode: 'join_video', segment_urls: await Promise.all(film.scenes.map((_, i) => ctx.storage!.signedDownloadUrl(BUCKET, path(i), 3600))), fps: 30, style: 'cartoon', timeout_seconds: 300,
+          mode: 'join_video', segment_urls: await Promise.all(film.scenes.map((_, i) => ctx.storage!.signedDownloadUrl(BUCKET, path(i), 3600))), fps: 30, style: 'cartoon', timeout_seconds: tape ? 540 : 300, ...(tape ? { tape } : {}),
           upload_url: await ctx.storage.signedUploadUrl(BUCKET, video), poster_upload_url: await ctx.storage.signedUploadUrl(BUCKET, poster),
         }, ctx.sandbox, wait(ctx, 60_000));
       } else outcome = await runSandbox({ mode: 'video', html: filmVideo(film, size, at), upload_url: await ctx.storage.signedUploadUrl(BUCKET, path(at)), quality: 'standard', fps: 30, timeout_seconds: 540 }, ctx.sandbox, wait(ctx, 60_000));
@@ -197,10 +200,11 @@ export const explainVideo: JobEngine = {
       return next({ ...s, job: undefined, ready: at + 1, spent, made }, at + 1 < n ? `Rendering scene ${at + 2} of ${n}` : 'Joining the scenes');
     }
     const work = { scenes: n, rendered: s.made?.length ?? 0, reused: s.reused ?? 0, failed: s.failed ?? 0, render_seconds: spent, per_scene: s.made ?? [] };
+    const notes = tapeNote(tape, r.video.tape);
     const summary = `${film.title}: a ${r.video.seconds}-second video in ${n} steps.${work.reused ? ` ${work.reused} of them ${work.reused === 1 ? 'was' : 'were'} already made.` : ''}`;
     return {
       kind: 'done', output: { summary, seconds: r.video.seconds, aspect, storage_path: video, poster_path: r.video.poster ? poster : null, work },
-      asset: { kind: 'video', title: film.title.slice(0, 120), version: { storage_bucket: BUCKET, storage_path: video, mime: 'video/mp4', bytes: r.video.bytes, meta: { seconds: r.video.seconds, width: r.video.width, height: r.video.height, fps: 30, aspect, poster_path: r.video.poster ? poster : null, film_of: job.input.from_assets[0], work } } },
+      asset: { kind: 'video', title: film.title.slice(0, 120), version: { storage_bucket: BUCKET, storage_path: video, mime: 'video/mp4', bytes: r.video.bytes, meta: { seconds: r.video.seconds, width: r.video.width, height: r.video.height, fps: 30, aspect, poster_path: r.video.poster ? poster : null, film_of: job.input.from_assets[0], work, ...(r.video.tape?.look ? { tape: r.video.tape.look } : {}), ...(notes.length ? { notes } : {}) } } },
     };
 
     function again(why: string): StepResult {

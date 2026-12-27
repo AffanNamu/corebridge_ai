@@ -184,6 +184,22 @@ Deno.test({ name: 'video.motion: directs, renders in the sandbox, waits, saves t
   assertEquals(row.meta.storyboard.beats.length, 3);
 } });
 
+Deno.test({ name: 'video.motion: the look of an old tape goes to the sandbox, stays with a remake, and is never quietly missing', ...pg, fn: async () => {
+  for (const [brief, can, want] of [['Make a video about rice from Kebbi in VHS style', true, 'tape'], ['Make a video about rice from Kebbi in VHS style', false, 'tape'], ['Make a video about rice from Kebbi', true, undefined]] as const) {
+    const db = await testDb(), log: string[] = [], seen: any[] = [];
+    const inner = world(log, [['COMPLETED']], can && want ? { tape: { look: want, frames: 210, seconds: 9 } } : {});
+    const fetchImpl = ((url: string | URL | Request, init?: RequestInit) => { if (String(url).endsWith('/run')) seen.push(JSON.parse(String(init?.body)).input); return inner(url, init); }) as typeof fetch;
+    const job = (await submit(db, { brief })).plan.jobs[0];
+    assertEquals(await runJob(deps(db, fetchImpl, log)), 'completed');
+    assertEquals(seen.map((x) => x.tape), [want]);
+    const done = await db.rpc<any>('aro_job_get', { p_user: 'u1', p_job: job.id });
+    const [{ meta }] = await db.sql<any>(`select meta from aro_asset_versions where asset_id = '${done.asset_id}'`);
+    assertEquals([meta.tape, meta.notes.some((n: string) => n.includes('old-tape look'))], [can ? want : undefined, !can]);
+    if (can) assertEquals((remakeJob({ id: done.asset_id, kind: 'video', title: 'x', prompt: brief, meta }, '9:16') as any).input.tape, want);
+  }
+  assertEquals(videoMotion.validate!({ brief: 'my shop', tape: 'rm -rf' }), 'Unknown tape look.');
+} });
+
 Deno.test({ name: 'video.motion: a broken render is tried again, then fails clearly; no sandbox fails at once', ...pg, fn: async () => {
   const db = await testDb();
   const log: string[] = [];

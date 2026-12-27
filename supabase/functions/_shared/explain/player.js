@@ -840,6 +840,32 @@
     if (i && u < 0.4) show(scenes[i - 1], 1 - ease(u / 0.35), 1);
     show(s, ease((u - 0.15) / 0.5), u / s.seconds);
     if (video) around(t, i);
+    else if (film.tape) taped(t);
+  }
+
+  /** The picture of an old video tape: soft, its colours late and smeared, grain, white specks and a torn bottom edge. */
+  let soft1 = null, soft2 = null, grain = null;
+  function taped(t) {
+    const k = { tape_light: 0.5, tape: 1, tape_worn: 1.8 }[film.tape] || 1, w = canvas.width, h = canvas.height, n = Math.floor(t * 30), px = Math.max(1, Math.min(w, h) / 480);
+    const small = (c, tw) => { c = c || document.createElement('canvas'); const x = Math.max(8, Math.round(tw)), y = Math.max(8, Math.round(h / px)); if (c.width !== x || c.height !== y) { c.width = x; c.height = y; } const g = c.getContext('2d'); g.drawImage(canvas, 0, 0, x, y); return c; };
+    if (!grain) {
+      grain = document.createElement('canvas'); grain.width = grain.height = 256;
+      const g = grain.getContext('2d'), d = g.createImageData(256, 256);
+      for (let i = 0; i < 65536; i++) { const v = 128 + 200 * (chance(i * 3 + 1) - 0.5); d.data[i * 4] = v + 50 * (chance(i * 3 + 2) - 0.5); d.data[i * 4 + 1] = v; d.data[i * 4 + 2] = v + 70 * (chance(i * 3 + 3) - 0.5); d.data[i * 4 + 3] = 255; }
+      g.putImageData(d, 0, 0);
+    }
+    soft1 = small(soft1, w / px / 1.7); soft2 = small(soft2, w / px / 9);
+    ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.imageSmoothingEnabled = true;
+    ctx.globalAlpha = 0.55 + 0.12 * k; ctx.drawImage(soft1, 0, 0, w, h);
+    ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'color'; ctx.drawImage(soft2, 3 * k * px, px, w, h);
+    ctx.globalCompositeOperation = 'overlay'; ctx.globalAlpha = Math.min(0.6, 0.24 * k);
+    const gw = 256 * px * 2.2, gh = 256 * px;
+    for (let x = -chance(n * 2 + 7) * gw; x < w; x += gw) for (let y = -chance(n * 2 + 8) * gh; y < h; y += gh) ctx.drawImage(grain, x, y, gw, gh);
+    ctx.globalCompositeOperation = 'source-over'; ctx.fillStyle = '#FFFFFF';
+    for (let j = 0; j < 3 * k * k; j++) if (chance(n * 11 + j * 3) < 0.4) { ctx.globalAlpha = 0.35 + 0.4 * chance(n + j); ctx.fillRect(chance(n * 7 + j * 5) * w, Math.floor(chance(n * 13 + j * 9) * h / px) * px, (5 + 24 * chance(n * 3 + j)) * px, px); }
+    ctx.globalAlpha = 1;
+    if (k >= 1) for (let j = 0, rows = Math.round(6 * k); j < rows; j++) { const y = Math.round(h - (rows - j) * px); ctx.drawImage(canvas, 0, y, w, Math.ceil(px), Math.pow((j + 1) / rows, 1.5) * w * 0.08 + 4 * px * (chance(n * 17 + j) - 0.5), y, w, Math.ceil(px)); }
+    ctx.restore();
   }
 
   function resize() {

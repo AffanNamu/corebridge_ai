@@ -2,6 +2,7 @@
 // `readLook` understands ordinary requests without a model, so a change of look is immediate and free; other words and other
 // languages go to the model, which fills in the same fields. `paint` works out every colour the player needs from it and keeps
 // words readable, whatever was asked for.
+import { readTape, TAPES, type Tape } from '../video/tape.ts';
 import type { PartKind, PartSpec } from './scene.ts';
 
 export type Shape = 'block' | 'chip' | 'round' | 'gear' | 'passive' | 'diode' | 'connector' | 'coil' | 'battery' | 'panel' | 'screen' | 'module';
@@ -16,6 +17,8 @@ export const PACES = ['slow', 'normal', 'fast'] as const;
 export interface FilmLook {
   theme?: 'dark' | 'light'; background?: string; background2?: string; pattern?: Pattern; board?: string; wires?: string; parts?: string;
   finish?: Finish; pace?: typeof PACES[number]; text?: 'normal' | 'large'; view?: 'flat' | 'depth';
+  /** As it comes back from an old video tape ('none' in a change: no longer). */
+  tape?: Tape | 'none';
   /** By part id. */
   colors?: Record<string, string>; shapes?: Record<string, Shape>;
   /** Nobody asked: one of ARO's own grounds, for day and night (`ownLook`). */
@@ -94,6 +97,8 @@ export function readLook(text: string, parts: Pick<PartSpec, 'id' | 'label'>[] =
   const look: FilmLook = {};
   const take = (re: RegExp, use: (m: RegExpMatchArray) => void) => { for (let n = 0; n < 8; n++) { const m = t.match(re); if (!m) return; use(m); t = t.slice(0, m.index!) + ' ' + t.slice(m.index! + m[0].length); } };
   const set = (part: FilmLook) => Object.assign(look, part);
+  const old = readTape(t);
+  if (old.tape) { look.tape = old.tape; t = ` ${old.rest} `; }
   // From one colour to another.
   take(new RegExp(`(?:\\b${BACK}${BE} )?(?:a )?(?:gradient|fade|fading)(?: background)?(?: (?:of|from|between|in))? (${COLOUR}) (?:to|and|into) (${COLOUR})(?: (?:gradient )?${BACK})?|\\b(${COLOUR}) (?:to|and|into) (${COLOUR}) gradient(?: ${BACK})?`), (m) => set({ background: readColour(m[1] ?? m[3])!, background2: readColour(m[2] ?? m[4])!, pattern: 'gradient' }));
   const both = (what: string, use: (c: string) => void) => {
@@ -126,7 +131,7 @@ export function cleanLook(v: unknown, ids?: Set<string>): FilmLook | undefined {
   if (!v || typeof v !== 'object') return undefined;
   const a = v as Record<string, unknown>, out: FilmLook = {}, one = <T extends string>(k: keyof FilmLook, all: readonly T[]) => { if (all.includes(a[k] as T)) (out as Record<string, unknown>)[k] = a[k]; };
   for (const k of ['background', 'background2', 'board', 'wires', 'parts'] as const) { const c = readColour(a[k]); if (c) out[k] = c; }
-  one('theme', ['dark', 'light']); one('pattern', PATTERNS); one('finish', FINISHES); one('pace', PACES); one('text', ['normal', 'large']); one('view', ['flat', 'depth']);
+  one('theme', ['dark', 'light']); one('pattern', PATTERNS); one('finish', FINISHES); one('pace', PACES); one('text', ['normal', 'large']); one('view', ['flat', 'depth']); one('tape', [...TAPES, 'none']);
   const table = (x: unknown): [string, unknown][] => (Array.isArray(x) ? x.filter((y) => y && typeof y === 'object').map((y) => [String(y.part), y.color ?? y.shape]) : x && typeof x === 'object' ? Object.entries(x) : []).filter(([id]) => !ids || ids.has(id)) as [string, unknown][];
   const colors = table(a.colors).map(([id, c]) => [id, readColour(c)] as const).filter(([, c]) => c), shapes = table(a.shapes).filter(([, s]) => SHAPES.includes(s as Shape));
   if (Number.isInteger(a.tint) && Number(a.tint) > 0 && Number(a.tint) < GROUNDS.length) out.tint = Number(a.tint);
@@ -137,11 +142,12 @@ export function cleanLook(v: unknown, ids?: Set<string>): FilmLook | undefined {
 
 /** A change on top of the look a film already has. A new background takes the old one's second colour and brightness away. */
 export function withLook(old: FilmLook | undefined, change: FilmLook): FilmLook {
-  const base: FilmLook = change.fresh ? { ...(old?.pace ? { pace: old.pace } : {}), ...(old?.text ? { text: old.text } : {}), ...(old?.shapes ? { shapes: old.shapes } : {}) } : { ...old };
+  const base: FilmLook = change.fresh ? { ...(old?.pace ? { pace: old.pace } : {}), ...(old?.text ? { text: old.text } : {}), ...(old?.shapes ? { shapes: old.shapes } : {}), ...(old?.tape ? { tape: old.tape } : {}) } : { ...old };
   const { fresh: _, ...now } = change;
   if (change.background || change.theme) { delete base.theme; delete base.background; delete base.background2; if (base.pattern === 'gradient') delete base.pattern; }
   if (change.board || change.background) delete base.tint;
   if (change.parts) delete base.colors;
+  if (change.tape === 'none') { delete base.tape; delete now.tape; }
   return { ...base, ...now, ...(base.colors || change.colors ? { colors: { ...base.colors, ...change.colors } } : {}), ...(base.shapes || change.shapes ? { shapes: { ...base.shapes, ...change.shapes } } : {}) };
 }
 

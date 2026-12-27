@@ -1,5 +1,6 @@
 // What the model is asked for when no checked lesson fits: which parts there are, what joins them, and what each scene shows.
 // Nothing about places, sizes, colours or time, and nothing it writes can carry the mark of a measured result.
+import { TAPES } from '../video/tape.ts';
 import type { ToolDefinition } from '../llm/tool_chat.ts';
 import { cleanLook, FINISHES, PACES, PATTERNS, type Shape, SHAPES } from './look.ts';
 import { type FilmSpec, type Flow, LIMITS, type LinkSpec, needs, PART_KINDS, type PartKind, type PartSpec, problems, type SceneSpec, type Setting, timing } from './scene.ts';
@@ -27,6 +28,7 @@ const LOOK = {
     colors: { type: 'array', items: { type: 'object', properties: { part: text('Id of the part'), color: colour('Its colour') }, required: ['part', 'color'] }, description: 'Single parts with a colour of their own' },
     shapes: { type: 'array', items: { type: 'object', properties: { part: text('Id of the part'), shape: { type: 'string', enum: SHAPES } }, required: ['part', 'shape'] }, description: 'Single parts with a shape of their own' },
     theme: { type: 'string', enum: ['dark', 'light'] }, pace: { type: 'string', enum: [...PACES] }, text: { type: 'string', enum: ['normal', 'large'] }, view: { type: 'string', enum: ['flat', 'depth'], description: 'flat = seen from straight above' },
+    tape: { type: 'string', enum: [...TAPES, 'none'], description: 'Only when the user wants the picture of an old video tape (VHS, 1980s or 1990s home video): tape_light, tape or tape_worn; none takes it away' },
   },
 };
 export const LOOK_TOOL: ToolDefinition = { name: 'submit_look', description: 'Only what should look different. Leave out everything else.', parameters: LOOK as ToolDefinition['parameters'] };

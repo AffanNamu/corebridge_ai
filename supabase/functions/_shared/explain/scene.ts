@@ -2,6 +2,7 @@
 // there are, what connects them and what each scene shows; where things stand, how wires run and how long a scene lasts is worked
 // out here, never by a model. The result is what player.js draws.
 
+import { isTape, type Tape } from '../video/tape.ts';
 import { cleanLook, type FilmLook, PACE, paint, type Paint, type Pattern, type Finish, type Shape, shapeOf } from './look.ts';
 import { PLAYER } from './player_text.ts';
 
@@ -28,6 +29,8 @@ export interface Film {
   title: string; floor: number; theme: 'dark' | 'light'; words: Record<string, string>; parts: FilmPart[]; links: FilmLink[]; scenes: (SceneSpec & { basis: Basis; seconds: number })[];
   /** How it is painted, when it is not ARO's own way. */
   paint?: Paint; style?: { pattern: Pattern; finish: Finish; big?: boolean };
+  /** Shown as an old video tape. On a screen the player does it; for a video the sandbox does (filmVideo leaves it out). */
+  tape?: Tape;
   mode?: 'video'; width?: number; height?: number; from?: number; length?: number; autoplay?: boolean;
 }
 
@@ -254,6 +257,7 @@ export function compile(f: FilmSpec, look: Look = {}): Film {
   return {
     title: f.title.trim(), floor: 0, theme, ...(colours ? { paint: colours } : {}),
     ...(own ? { style: { pattern: own.pattern ?? (own.background2 ? 'gradient' : own.background ? 'plain' : 'glow'), finish: own.finish ?? 'blocks', ...(own.text === 'large' ? { big: true } : {}) } } : {}), words: { ...WORDS, ...look.words }, parts: parts.length ? [plate, ...parts] : [],
+    ...(isTape(own?.tape) ? { tape: own.tape } : {}),
     links: f.links.filter((l) => paths.has(l.id)).map((l) => ({ id: l.id, from: l.from, to: l.to, kind: l.kind ?? 'data', bits: l.bits ?? 1, ...(l.label ? { label: l.label } : {}), ...(l.both ? { both: true } : {}), path: paths.get(l.id)! })),
     scenes: f.scenes.map((s, i) => ({ ...s, ...(own?.view ? { view: own.view === 'flat' ? 'plan' as const : 'depth' as const } : {}), basis: s.basis ?? look.basis ?? 'concept', seconds: Math.round(Math.max(2, seconds[i] * pace) * 10) / 10 })),
   };

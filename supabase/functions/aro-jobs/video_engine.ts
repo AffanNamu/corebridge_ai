@@ -36,6 +36,7 @@ import {
   voiceoverRules,
   voicePlan,
 } from '../_shared/voice.ts';
+import { isTape, tapeNote, tapeOf } from '../_shared/video/tape.ts';
 import type { JobContext, JobEngine, StepResult } from './engines.ts';
 
 export const VIDEO_ENGINE_NAME = 'ARO Video 1.1';
@@ -166,6 +167,7 @@ export function remakeJob(asset: Record<string, any>, aspect: string): { title: 
     input: {
       brief: (prompt.length >= 5 ? prompt : `A video: ${title}`).slice(0, 2000),
       aspect,
+      ...(isTape(asset.meta.tape) ? { tape: asset.meta.tape } : {}),
       ...(asset.meta.voiceover?.voice ? { voiceover: true, voice: asset.meta.voiceover.voice } : { voiceover: false }),
       seconds: clampSeconds(totalSeconds(storyboard)) ?? 20,
       storyboard,
@@ -177,6 +179,7 @@ export function remakeJob(asset: Record<string, any>, aspect: string): { title: 
 /** What the render is doing, in words for the app, and how far along it is. */
 function renderStage(outcome: { queued?: boolean; stage?: string }, waits: number): { stage: string; progress: number } {
   if (outcome.stage === 'uploading') return { stage: 'Saving the video to your Library', progress: 0.95 };
+  if (outcome.stage === 'old tape') return { stage: 'Giving it the look of an old tape', progress: 0.92 };
   if (outcome.stage === 'compressing') return { stage: 'Compressing the video', progress: 0.92 };
   if (outcome.stage === 'mixing the sound') return { stage: 'Mixing the music, sound effects and voice', progress: 0.9 };
   if (outcome.stage === 'voice-over') return { stage: 'Recording the voice-over', progress: 0.4 };
@@ -202,6 +205,7 @@ export const videoMotion: JobEngine = {
     if (input.voiceover !== undefined && typeof input.voiceover !== 'boolean' && typeof input.voiceover !== 'string') return 'voiceover must be true, false or the script.';
     if (typeof input.voiceover === 'string' && input.voiceover.length > 4000) return 'Keep the voice-over script under 4,000 characters.';
     if (input.voice !== undefined && !isVoice(input.voice)) return 'Unknown voice.';
+    if (input.tape !== undefined && input.tape !== 'none' && !isTape(input.tape)) return 'Unknown tape look.';
     for (const key of ['sound', 'music', 'sfx', 'captions', 'ad']) {
       if (input[key] !== undefined && typeof input[key] !== 'boolean') return `${key} must be true or false.`;
     }
@@ -254,6 +258,7 @@ export const videoMotion: JobEngine = {
           outcome = await runSandbox({
             mode: 'video', html: composeVideo(storyboard), upload_url: uploadUrl, poster_upload_url: posterUrl,
             quality: 'standard', fps: 30, timeout_seconds: RENDER_TIMEOUT_S,
+            ...(tapeOf(job.input, brief) ? { tape: tapeOf(job.input, brief) } : {}),
             ...(s.voice ? { voiceover: { text: s.voice.text, voice: s.voice.voice } } : {}),
             ...(s.sound ? { sound: s.sound } : {}),
           }, ctx.sandbox, Math.max(0, Math.min(20_000, ctx.timeLeft() - 10_000)));
@@ -300,13 +305,14 @@ function finishOrWait(outcome: SandboxOutcome, s: Record<string, any>, job: { id
     ...(s.notes ?? []),
     ...(r.video.voiceover?.error ? [`No voice-over: ${r.video.voiceover.error}`] : []),
     ...(r.video.sound?.error && !r.video.voiceover?.error ? [`No music or sound effects: ${r.video.sound.error}`] : []),
-    ...frameNotes(r.video.frames),
+    ...frameNotes(r.video.frames), ...tapeNote(tapeOf(job.input ?? {}, brief), r.video.tape),
   ];
   const meta = {
     engine: VIDEO_ENGINE_NAME, seconds: r.video.seconds, width: r.video.width, height: r.video.height, fps: r.video.fps,
     aspect: storyboard.aspect, look: storyboard.look, type: storyboard.type, beats: storyboard.beats.length,
     poster_path: r.video.poster ? paths.poster : null, storyboard, notes,
     ...(r.video.compression ? { compression: r.video.compression } : {}),
+    ...(r.video.tape?.look ? { tape: r.video.tape.look } : {}),
     ...(spoken ? { voiceover: { ...r.video.voiceover, voice: s.voice.voice, language: LANGUAGE_NAMES[voiceLang(s.voice.voice)], text: s.voice.text } } : {}),
     ...(sound ? { sound } : {}),
     ...(r.video.captions?.lines ? { captions: r.video.captions } : {}),

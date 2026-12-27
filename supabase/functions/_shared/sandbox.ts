@@ -8,6 +8,7 @@
 // Without SANDBOX_URL the agent's sandbox tools are not offered.
 
 import type { InstallRecord, ProvisionEntry } from './tooling/catalog.ts';
+import type { Tape } from './video/tape.ts';
 
 export interface SandboxInput {
   mode: 'repo' | 'python' | 'browser' | 'video' | 'blender' | 'join_video' | 'speech' | 'detect_voice' | 'showcase' | 'inspect' | 'clips_scan' | 'clips_cut';
@@ -62,6 +63,8 @@ export interface SandboxInput {
   segment_urls?: string[];
   /** join_video: tunes the compression for the look (cartoon: flat colour and outlines; realistic: film). */
   style?: 'realistic' | 'cartoon' | 'sunset' | 'day' | 'night' | 'studio';
+  /** video / join_video: the finished video as it comes back from an old video tape (_shared/video/tape.ts). */
+  tape?: Tape;
   quality?: 'draft' | 'standard' | 'high';
   fps?: 24 | 25 | 30 | 60;
   /** video / join_video (ARO Voice): spoken over the video, fitted to its length, watermarked. */
@@ -158,8 +161,8 @@ export interface VideoCompression {
   compressed: boolean;
   crf?: number;
   ssim?: number;
-  /** Why the original was kept: not enough time left, or the encoder failed. */
-  skipped?: 'time' | 'encoder';
+  /** Why the original was kept: not enough time left, the encoder failed, or it is an old tape (grain is encoded once). */
+  skipped?: 'time' | 'encoder' | 'tape';
   /** The SSIM of a smaller encode that did not look close enough (a better one was tried next). */
   ssim_rejected?: number;
 }
@@ -235,6 +238,8 @@ export interface SandboxResult {
     compression?: VideoCompression; voiceover?: SpeechFacts;
     music?: { start?: number; seconds?: number; error?: string };
     sound?: SoundFacts; captions?: { lines: number }; frames?: FrameCheck;
+    /** The old-tape look that was given, or why it was not. An older sandbox says nothing. */
+    tape?: { look?: string; frames?: number; seconds?: number; error?: string };
   };
   /** speech: the audio made (always watermarked; the check ran on the finished file). */
   speech?: SpeechFacts & { bytes: number; watermark: WatermarkCheck };

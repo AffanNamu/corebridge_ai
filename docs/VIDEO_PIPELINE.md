@@ -158,6 +158,24 @@ a row; the end pays off the hook.
 breaks. The sound, captions and frame check start once the sandbox endpoint gets the new `handler.py` (its
 `SANDBOX_HANDLER` and `SANDBOX_HANDLER_SHA256` env, see docs/AGENT_RELIABILITY.md). No new image is needed: NumPy, ffmpeg and Chromium are already in it.
 
+## The look of an old tape
+
+"…in VHS style", "make it look like it was recorded in the 90s", "a worn old tape look", "a subtle retro TV effect": `_shared/video/tape.ts` finds the wish
+in ordinary words and how strong it should be (`tape_light`, `tape`, `tape_worn`). A subject is not a look: "explain how a VHS recorder works" and "our shop
+opened in the 1990s" change nothing. It works for every kind of ARO video: motion design, 3D animation, car films, and explanation films, where "make it look
+like an old VHS tape" and "remove the VHS effect" also change a finished film and the player on the screen shows it.
+
+The sandbox plays the finished video over a tape (`_tape` in `infra/sandbox/handler.py`), at 480 lines, as on a television of that time: brightness and colour
+are split; brightness loses its finest detail and gets the recorder's hard rims; colour is far softer, comes a little late and bleeds down; then grain, white
+specks, trembling lines and a torn bottom edge. The same video always gives the same result. The steps and bandwidths follow the core library of ntsc-rs; the
+code is ARO's own (NumPy).
+
+- Words stay readable with the light and normal look; small print suffers with the worn one, as it did.
+- The sound keeps its voice, without the deepest and highest tones. The self-test of the image checks that ARO's voice mark is still found in it.
+- Grain is dear: at most 8 Mbit/s and 40 MB. An 18-second 1080p film came to 18.7 MB (537 frames in 82 s on four cores that were also rendering 3D).
+- The scenes of an explanation film are rendered clean and kept, so adding or removing the look only repeats the join.
+- When the look fails, or an older sandbox does not know it, the user gets the clean video and a note that says so.
+
 ## Product videos: moving shop pieces, not only words
 
 For selling a product, course, app, shop item or service, the director can use four product scenes
