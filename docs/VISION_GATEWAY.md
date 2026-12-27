@@ -59,6 +59,18 @@ ARO Vision counts against the user's ARO Vision allowance, never against credits
 A user's key is sent only to its own provider. Readers on the key get the picture; ARO Vision gets the picture and the
 message, never the key.
 
+## ARO looks at its own work
+
+Until December 2026 ARO's eyes were only used for pictures a user attached. Screenshots of a page that ARO Code had built went to
+the user, and ARO itself never saw them. Now every `check_in_browser` with screenshots is also looked at
+(`vision/page_look.ts`): by the chosen model if it sees, otherwise by a reader as above. It is told what the user asked for
+and which screenshot is which, and answers in short lines: PROBLEM (broken), WEAK (looks poor), GOOD (keep). ARO Code gets those
+lines with the measured facts of the check and corrects its page.
+
+- At most 4 looks per request and 4 screenshots per look: both sizes of the first page, then other pages and steps.
+- With ARO Vision, all looks of one request count as one use.
+- No picture enters the conversation or the saved session. When nobody can look, the check is still given, and nothing is made up.
+
 ## The report
 
 `analysis.ts`. A reader answers in short lines, each with its own word, so the gateway can keep apart:

@@ -36,4 +36,5 @@ a sequence; one coloured word in a headline; emoji as icons; an arrow on every l
 - Loading, empty and error states. Light and dark when the project has both. Respect reduced motion.
 
 ## Check
-Open it with `check_in_browser`. Fix every PROBLEM, and every DESIGN line about what you made. Then take one decoration away.
+Open it with `check_in_browser`. Fix every PROBLEM, and every DESIGN and WEAK line about what you made, then check once more.
+Then take one decoration away.

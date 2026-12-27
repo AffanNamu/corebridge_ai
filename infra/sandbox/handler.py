@@ -886,7 +886,8 @@ JS_FACTS = '''() => {
     noAlt: [...document.images].filter(i => !i.hasAttribute('alt')).length,
   };
 }'''
-# What a person would see, measured, because ARO's own model reads text and not pictures. The idea of checking the
+# What a person would see, measured: numbers that are always right, beside ARO's own look at the screenshots
+# (_shared/vision/page_look.ts), which finds what numbers can't. The idea of checking the
 # finished page follows Leonxlnx/taste-skill; the signs of a template follow Anthropic's frontend-design skill.
 DESIGN_FACTS = '''() => {
   const canvas = document.createElement('canvas'); canvas.width = canvas.height = 1;

@@ -138,7 +138,7 @@ Deno.test('screenshotSaver: private per-user files, 7-day links, only JPEGs, new
   assertStringIncludes(newest, String(1_000 + 30).padStart(15, '0'));
 });
 
-Deno.test('ARO Code shows browser-check screenshots to the user; the model gets only a note', async () => {
+Deno.test('ARO Code shows browser-check screenshots to the user; the conversation gets only a note, also when nobody can look at them', async () => {
   const repo = fakeRepo({ 'index.html': '<h1>Hi</h1>' });
   const sandbox = fakeSandbox(() => ({
     exit_code: 0, output: '/ — HTTP 200, title "Hi"\nNo problems found.',
@@ -146,7 +146,10 @@ Deno.test('ARO Code shows browser-check screenshots to the user; the model gets 
   }));
   const model = scriptedModel([{ calls: [{ name: 'check_in_browser', args: {} }] }, { text: 'The page looks right.' }]);
   const gh = githubFetch(repo, model.handler);
-  const fetchImpl = (async (url: string, init?: RequestInit) => (url.startsWith('https://sandbox.example/') ? sandbox.handle(url, init) : gh(url, init))) as typeof fetch;
+  // ARO's own look at the pictures is a question apart (tests/page_look_test.ts); here nobody can look.
+  const looks = (init?: RequestInit) => typeof init?.body === 'string' && init.body.includes('You are ARO Vision');
+  const fetchImpl = (async (url: string, init?: RequestInit) =>
+    (url.startsWith('https://sandbox.example/') ? sandbox.handle(url, init) : looks(init) ? new Response('busy', { status: 503 }) : gh(url, init))) as typeof fetch;
   const storage = new MemoryStorage();
   const out = await events(await handleRequest(request({ ...base, message: 'check the home page' }), { verify, env: env(), fetchImpl, storage }));
   const shots = out.find((e) => e.type === 'screenshots');
@@ -154,7 +157,7 @@ Deno.test('ARO Code shows browser-check screenshots to the user; the model gets 
   assertStringIncludes(shots.items[0].url, 'https://storage.example/sign/u1/screenshots/');
   const result = model.seen[1].messages.filter((m: any) => m.role === 'tool').at(-1).content;
   assertStringIncludes(result, '2 screenshot(s) of these pages were shown to the user');
-  assert(!JSON.stringify(model.seen).includes(JPEG), 'image data never reaches the model');
+  assert(!JSON.stringify(model.seen).includes(JPEG), 'image data never enters the conversation');
   assert(!JSON.stringify(out.find((e) => e.type === 'state')).includes(JPEG), 'or the saved session');
 
   // No storage configured: the check still works, nothing is shown.
@@ -162,7 +165,7 @@ Deno.test('ARO Code shows browser-check screenshots to the user; the model gets 
   const gh2 = githubFetch(repo, m2.handler);
   const out2 = await events(await handleRequest(request({ ...base, message: 'check' }), {
     verify, env: env(), storage: null,
-    fetchImpl: (async (url: string, init?: RequestInit) => (url.startsWith('https://sandbox.example/') ? sandbox.handle(url, init) : gh2(url, init))) as typeof fetch,
+    fetchImpl: (async (url: string, init?: RequestInit) => (url.startsWith('https://sandbox.example/') ? sandbox.handle(url, init) : looks(init) ? new Response('busy', { status: 503 }) : gh2(url, init))) as typeof fetch,
   }));
   assertEquals(out2.filter((e) => e.type === 'screenshots'), []);
   assert(!JSON.stringify(m2.seen).includes(JPEG));

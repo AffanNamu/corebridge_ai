@@ -2,6 +2,7 @@
 // File edits are staged in AgentState.pending and land on GitHub as ONE
 // commit when the agent calls commit_and_push.
 
+import type { PageLooker } from '../_shared/vision/page_look.ts';
 import { manualSteps, mergeSteps, stepsNote } from '../_shared/final_report.ts';
 import { type FileChanges, GitHubError, type TreeEntry } from '../_shared/github.ts';
 import { ProviderError } from '../_shared/integrations/errors.ts';
@@ -308,7 +309,7 @@ export const SANDBOX_TOOLS: ToolDefinition[] = [
     description:
       'Open this repository\'s app (working branch + your staged changes) in a real headless browser and report what a user ' +
       'would get: HTTP status, JavaScript and console errors, failed requests, broken images, sideways scrolling on a phone, ' +
-      'headings and visible text, and DESIGN lines (weak contrast, tiny text, small buttons, cut words, a template look). Screenshots (desktop and phone) are shown to the user. Works for websites (Next.js, Vite, ' +
+      'headings and visible text, and DESIGN lines (weak contrast, tiny text, small buttons, cut words, a template look). Screenshots (desktop and phone) are shown to the user, and ARO Vision looks at them and says what is broken or weak. Works for websites (Next.js, Vite, ' +
       'React, static) and Flutter apps (built for the web; text is read from Flutter\'s accessibility labels). Use `steps` to ' +
       'tap through the app on a phone-size screen and photograph screens, e.g. [{"screenshot":"home"},{"tap":"Settings"},' +
       '{"screenshot":"settings"}]. Fix every PROBLEM or FAILED step it reports. Setup is worked out from package.json or ' +
@@ -630,6 +631,8 @@ export class ToolRunner {
 
   /** Stores browser-check screenshots and returns links for the app (none: not stored). */
   saveScreenshots?: ScreenshotSaver;
+  /** ARO's own look at them (the chosen model, or ARO Vision for a model that can't see). */
+  lookAtPages?: PageLooker;
 
   /** Records the tools a sandbox job installed (none: not recorded). */
   saveInstalls?: InstallSaver;
@@ -679,16 +682,24 @@ export class ToolRunner {
   private async showScreenshots(run: SandboxRun): Promise<SandboxRun> {
     const shots = run.outcome.state === 'done' ? run.outcome.result.screenshots ?? [] : [];
     if (run.outcome.state === 'done') delete run.outcome.result.screenshots;
-    if (!shots.length || !this.saveScreenshots) return run;
-    try {
-      const items = await this.saveScreenshots(shots);
-      if (!items.length) return run;
-      this.emit({ type: 'screenshots', items });
-      return { ...run, text: `${run.text}\n(${items.length} screenshot(s) of these pages were shown to the user.)` };
-    } catch (err) {
-      console.error('saving screenshots failed', err instanceof Error ? err.message : err);
-      return run;
-    }
+    if (!shots.length) return run;
+    // The user gets them, and ARO looks at them itself, at the same time.
+    const [shown, seen] = await Promise.all([
+      (async () => {
+        if (!this.saveScreenshots) return '';
+        try {
+          const items = await this.saveScreenshots(shots);
+          if (!items.length) return '';
+          this.emit({ type: 'screenshots', items });
+          return `\n(${items.length} screenshot(s) of these pages were shown to the user.)`;
+        } catch (err) {
+          console.error('saving screenshots failed', err instanceof Error ? err.message : err);
+          return '';
+        }
+      })(),
+      this.lookAtPages?.(shots, this.sandbox ? this.sandbox.deadline() - (this.sandbox.now?.() ?? Date.now()) : 0) ?? null,
+    ]);
+    return { ...run, text: `${run.text}${shown}${seen ? `\n\n${seen}` : ''}` };
   }
 
   /** The ref to read from: the working branch once it exists on GitHub. */

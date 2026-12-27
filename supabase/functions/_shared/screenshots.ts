@@ -1,6 +1,6 @@
 // Screenshots from browser checks (check_in_browser): stored privately in the "aro-assets" bucket under
 // <user>/screenshots/, shown to the user through signed links (7 days). Only the newest 40 per user are kept.
-// They never enter the model's transcript (ARO's models read text; the report describes the pages).
+// They never enter the model's transcript: ARO looks at them apart (vision/page_look.ts) and its findings go in as text.
 
 import type { StorageApi } from './storage.ts';
 

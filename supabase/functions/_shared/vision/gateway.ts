@@ -379,6 +379,36 @@ export class VisionGateway {
     };
   }
 
+  /**
+   * One question about pictures ARO made itself (a page it built): the chosen model looks if it sees, otherwise a reader does.
+   * Nothing is saved: the next picture of the same page is another picture.
+   */
+  async look(system: string, text: string, pictures: Picture[]): Promise<{ by: string; text: string }> {
+    const started = this.now();
+    const some = pictures.slice(0, MAX_PICTURES_READ);
+    let capability = await this.sight();
+    if (capability.state === 'native_vision' && takesPictures(this.chosen, some)) {
+      try {
+        const said = await this.ask(this.chosen, system, text, some);
+        await this.record({ route: 'native', capability, pictures: some.length, ms: this.now() - started });
+        return { by: this.chosen.provider === 'aro' ? 'ARO Vision' : this.chosen.model, text: said };
+      } catch (err) {
+        if (!this.refused(err)) throw err;
+        capability = await this.sight();
+      }
+    }
+    try {
+      const { reader, report } = await this.askAny(system, text, some);
+      const by = reader.provider === 'aro' ? 'ARO Vision' : reader.model;
+      await this.record({ route: 'read', capability, pictures: some.length, ms: this.now() - started, reading: { reports: [], comparison: '', by, read: some.length, cached: 0, closer: 0 } });
+      return { by, text: report };
+    } catch (err) {
+      await this.record({ route: 'failed', capability, pictures: some.length, ms: this.now() - started });
+      if (this.via && this.deps.db && !this.used.size) await refund(this.deps.db, this.deps.user, 'aro-vision', this.via).catch(() => {});
+      throw err;
+    }
+  }
+
   /** Reports on pictures from earlier in this chat (newest first, one per picture), except the ones given. */
   static async earlier(db: Db | null, user: string, conversationId: unknown, except: string[] = []): Promise<PictureAnalysis[]> {
     if (!db || !validChat(conversationId)) return [];

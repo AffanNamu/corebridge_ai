@@ -39,8 +39,9 @@ import { asksToCompact } from '../_shared/conversation_memory.ts';
 import { CONNECT_PROMPT_LINE, CONNECT_TOOL } from '../_shared/integrations/connect_check.ts';
 import { githubAppConfig } from '../_shared/integrations/github_app.ts';
 import { agentEndpoint, type AroResolution, canTryNext, resolveAro } from '../_shared/aro.ts';
+import { type PageLooker, pageLooker } from '../_shared/vision/page_look.ts';
 import { AgentPictures, parseUserImages, PICTURES_ONLY } from '../_shared/vision/agent.ts';
-import { preparePictures } from '../_shared/vision/gateway.ts';
+import { type GatewayDeps, preparePictures } from '../_shared/vision/gateway.ts';
 import type { WebDeps } from '../_shared/web.ts';
 import { aroContextTokens, gate, GateError, type GateResult, logUsage, type UsageEvent } from '../_shared/cost.ts';
 import { type Db, dbFromEnv } from '../_shared/db.ts';
@@ -642,6 +643,15 @@ export async function handleRequest(req: Request, deps: AgentDeps): Promise<Resp
         send({ type: 'mcp', servers: mcp.report });
       }
       const meter = new MeterSink();
+      // How ARO sees in this request: the user's pictures, and the pages it builds.
+      const sight: GatewayDeps = {
+        db, user: user.uid, admin: limits.admin === true, env, fetchImpl: deps.fetchImpl, conversationId: agentState.sessionId, surface: 'code', traceId,
+        onStatus: (text) => send({ type: 'status', text }),
+        log: (c) => logUsage(db, {
+          traceId, userId: user.uid, surface: 'agent', provider: c.endpoint.provider, aroModel: c.endpoint.provider === 'aro' ? 'aro-vision' : undefined,
+          model: c.endpoint.model, servedBy: c.endpoint.servedBy, usage: c.usage, latencyMs: c.latencyMs, status: c.status,
+        }, env, deps.fetchImpl),
+      };
       try {
         status = await runAgent(agentState, endpoints, source, send, {
           capabilities, platform,
@@ -663,15 +673,9 @@ export async function handleRequest(req: Request, deps: AgentDeps): Promise<Resp
           userMessage: message || undefined,
           carryOn: body.carryOn === true && !!agentState.plan,
           pictures: pictures.length
-            ? new AgentPictures(pictures, endpoints[0], {
-              db, user: user.uid, admin: limits.admin === true, env, fetchImpl: deps.fetchImpl, conversationId: agentState.sessionId, surface: 'code', traceId,
-              onStatus: (text) => send({ type: 'status', text }),
-              log: (c) => logUsage(db, {
-                traceId, userId: user.uid, surface: 'agent', provider: c.endpoint.provider, aroModel: c.endpoint.provider === 'aro' ? 'aro-vision' : undefined,
-                model: c.endpoint.model, servedBy: c.endpoint.servedBy, usage: c.usage, latencyMs: c.latencyMs, status: c.status,
-              }, env, deps.fetchImpl),
-            }, (text) => send({ type: 'status', text }))
+            ? new AgentPictures(pictures, endpoints[0], sight, (text) => send({ type: 'status', text }))
             : undefined,
+          lookAtPages: pageLooker(endpoints[0], sight, () => message || (userTexts(agentState.transcript).at(-1) ?? '')),
           lessons,
           skills,
           record: db
@@ -768,6 +772,8 @@ interface RunOptions {
   accounts?: { db: Db; user: string; githubApp: boolean };
   /** Stores browser-check screenshots for the app. */
   saveScreenshots?: ScreenshotSaver;
+  /** ARO's own look at them. */
+  lookAtPages?: PageLooker;
   /** Records the tools sandbox jobs installed (aro_env_installs + audit). */
   saveInstalls?: InstallSaver;
   /** The user's setting: new packages with no warning signs install without asking (off by default). */
@@ -840,6 +846,7 @@ export async function runAgent(
   runner.services = options.services;
   if (!state.ci) runner.accounts = options.accounts;
   runner.saveScreenshots = options.saveScreenshots;
+  runner.lookAtPages = options.lookAtPages;
   runner.saveInstalls = options.saveInstalls;
   runner.autoPackages = options.autoPackages === true && !state.ci;
   runner.registryFetch = options.registryFetch;

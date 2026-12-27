@@ -148,7 +148,8 @@ Why not install the two frameworks: they are Python, and ARO's server functions 
    **Done** (December 2026): `_shared/skills/ui-design`, used by itself when someone asks for a page, a screen or a better
    look, and DESIGN lines in `check_in_browser`: weak contrast with the two colours and the number, text under 12 px,
    buttons too small for a finger, cut words, very long lines, fonts that did not load, and the signs of a template. They
-   are measured in the page, because ARO's own model cannot see pictures. The checks need the newest sandbox image.
+   are measured in the page and need the newest sandbox image. ARO also **looks** at the screenshots itself, with the
+   chosen model or ARO Vision, and gets back what is broken or weak ([VISION_GATEWAY.md](VISION_GATEWAY.md)). That works now.
 2. **Deep research**: a second round of searches from the open questions, findings kept with their source, a check of every citation, a "what is still not known" section, and a fixed limit on searches and cost.
    **Done** (December 2026): `mode: 'deep'` of `research.report`, described in [DEEP_RESEARCH.md](DEEP_RESEARCH.md).
 3. **Posters and covers** drawn with code, after `canvas-design`.
