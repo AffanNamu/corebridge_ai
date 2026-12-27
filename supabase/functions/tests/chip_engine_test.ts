@@ -70,8 +70,11 @@ Deno.test('the verdict needs every single number, not the word "passed"', async 
     assertFalse(without((x) => x.checks.find((c: any) => c.name === name).faults = null), `${name} without a result`);
     assertFalse(without((x) => x.checks.find((c: any) => c.name === name).faults = 1), `${name} with a fault`);
   }
-  for (const f of [(x: any) => delete x.gates, (x: any) => x.gates.passed = false, (x: any) => x.gates.good = 0, (x: any) => delete x.speeds.slow, (x: any) => x.speeds.fast.hold = -0.1,
+  for (const f of [(x: any) => delete x.gates, (x: any) => delete x.same, (x: any) => x.same.same = false, (x: any) => x.gates.passed = false, (x: any) => x.gates.good = 0, (x: any) => delete x.speeds.slow, (x: any) => x.speeds.fast.hold = -0.1,
     (x: any) => x.passed = false, (x: any) => x.stage = 'layout', (x: any) => x.problems.push('no')]) assertFalse(without(f), String(f));
+  // A proof that ran out of time proves nothing: that is said, and is not taken for a fault.
+  const open = judgeChip(d, { ...good, same: { settled: false, why: 'the proof took too long' } });
+  assertEquals([open.passed, open.notes.some((n) => n.includes('could not be settled: the proof took too long'))], [true, true]);
 });
 
 Deno.test('a finished design becomes silicon: the whole report is read, and no model is asked', async () => {
@@ -84,7 +87,7 @@ Deno.test('a finished design becomes silicon: the whole report is read, and no m
   assertEquals(w.pictures.map((p) => p.path), [`${folder}/plot.jpg`, `${folder}/board.zip`]);
   assertEquals([meta.checks.passed, meta.checks.kind, meta.poster_path, meta.checks.open], [true, 'chip', `${folder}/plot.jpg`, []]);
   assertEquals(problems(meta.film, true), []);
-  for (const s of ['**Result: drawn silicon.', 'It was not made or measured.', 'GDSII', 'no pads', 'Slow, 100 °C, 1.6 V', '| Made and measured |  | Not done |', 'The SkyWater PDK Authors']) assertStringIncludes(text, s);
+  for (const s of ['**Result: drawn silicon.', 'It was not made or measured.', 'GDSII', 'no pads', 'Slow, 100 °C, 1.6 V', '| Made and measured |  | Not done |', 'Proven, all 695 registers', 'not meant for production', 'The SkyWater PDK Authors']) assertStringIncludes(text, s);
   // Slower than the design was meant to be: said in the first lines a user sees, not only in the report.
   assertStringIncludes(w.end.output.summary, 'It was designed for 100 MHz; this process gives ');
   assertStringIncludes(text, 'In this silicon it runs at');

@@ -40,6 +40,14 @@ large = small(design)
 chip.MOST_CELLS = most
 check("too large for the tool", not large["passed"] and "takes up to 100" in " ".join(large["problems"]), large["problems"])
 
+started = small({**design, "files": {"mac_pe.sv": re.sub(r"(output logic signed \[ACC_W-1:0\]\s+acc)\b|(endmodule)", lambda m: m.group(0) if m.group(1) else "logic s = 1'b1;\nalways_ff @(posedge clk) s <= valid_in;\nendmodule", design["files"]["mac_pe.sv"])}})
+check("a start value, which silicon doesn't have", not started["passed"] and "a value to start with" in " ".join(started["problems"]), started["problems"])
+half = {"top": "divided", "clock": "clk", "mhz": 50, "files": {
+    "part.sv": "module part(input logic clk, input logic rst_n, input logic [15:0] a, output logic [15:0] q);\n  always_ff @(posedge clk or negedge rst_n) if (!rst_n) q <= '0; else q <= q + a;\nendmodule\n",
+    "divided.sv": "module divided(input logic clk, input logic rst_n, input logic [15:0] a, output logic [15:0] q);\n  logic half;\n  always_ff @(posedge clk or negedge rst_n) if (!rst_n) half <= 1'b0; else half <= !half;\n  part u(.clk(half), .rst_n, .a, .q);\nendmodule\n"}}
+inner = small({**design, **half})
+check("a clock made inside the design", not inner["passed"] and "is made inside the design" in " ".join(inner["problems"]), inner["problems"])
+
 # 2. The good design becomes silicon.
 if len(sys.argv) > 3:
     folder = sys.argv[3]
@@ -51,6 +59,7 @@ print(json.dumps(good)[:1500])
 check("the design is drawn", good["passed"] and good["stage"] == "done" and len(good["checks"]) == 9 and all(c["faults"] == 0 for c in good["checks"]), good["problems"])
 check("its own tests pass on the finished gates", good["gates"]["passed"] and good["gates"]["good"] >= 5, good.get("gates"))
 check("the speed is measured slow, usual and fast", set(good["speeds"]) == {"slow", "usual", "fast"} and good["speeds"]["slow"]["mhz"] < good["speeds"]["usual"]["mhz"] < good["speeds"]["fast"]["mhz"], good["speeds"])
+check("the silicon is proven to be the code", good["same"]["settled"] and good["same"]["same"], good.get("same"))
 check("page and package", all(os.path.getsize("%s/%s" % (folder, f)) > 50_000 for f in ("sheet.jpg", "files.zip")) and len(good["pictures"]) == 3, good["pictures"])
 
 
@@ -107,6 +116,13 @@ assert gates.read_text() != kept
 r = chip.again(design, folder, 100)
 gates.write_text(kept)
 check("one wrong gate: the tests see it", r["run"] and not r["passed"], r)
+code = chip.logic(folder, "code", "plugin -i slang; read_slang --top %s %s" % (top, " ".join("rtl/" + n for n in design["files"])), top, 60)
+gates.write_text(re.sub(r"sky130_fd_sc_hd__nand2_(\d+)", r"sky130_fd_sc_hd__nor2_\1", kept, count=1))
+s = chip.same(design, folder, code, 60)
+gates.write_text(kept)
+check("one wrong gate: the proof sees it", s["settled"] and not s["same"], s)
+s = chip.same(design, folder, code, 60)
+check("the gates as they were: proven to be the code", s["settled"] and s["same"] and s["matched"] == s["registers"], s)
 check("the gates as they were: the tests pass", chip.again(design, folder, 100)["passed"])
 
 # 5. A number that is missing is not a zero.

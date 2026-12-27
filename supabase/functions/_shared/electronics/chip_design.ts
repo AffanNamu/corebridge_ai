@@ -17,6 +17,8 @@ export interface ChipResult {
   speeds?: Partial<Record<'slow' | 'usual' | 'fast', ChipSpeed>>;
   chip?: { size_um: number[]; wire_mm: number; vias: number | null; transistor_cells: number | null; power_mw: number; drop_mv: number };
   gates?: { run: boolean; passed: boolean; good: number; bad: string[]; ended: boolean; in_time: boolean };
+  /** The proof that the finished netlist is the code (every register, every input), or why it settled nothing. */
+  same?: { settled: boolean; same?: boolean; registers?: number; matched?: number; why?: string; where?: string[] };
   kinds?: Record<string, number>; pictures?: string[]; seconds?: number;
 }
 
@@ -60,6 +62,7 @@ export function judgeChip(d: ChipDesign, r: ChipResult): ChipVerdict {
   if (!problems.length) {
     for (const n of [...NEEDED, ...(d.clock ? TIMED : [])]) if (found.get(n)?.faults !== 0) problems.push(`The check "${CHECKS[n][0]}" gave no clean result.`);
     if (!r.gates?.run || !r.gates.passed || !(r.gates.good > 0)) problems.push("The design's own tests were not passed on the finished gates.");
+    if (!r.same || (r.same.settled && !r.same.same)) problems.push(r.same ? 'The finished chip is not the same as the code.' : 'The finished chip was not compared with the code.');
     if (d.clock && (['slow', 'usual', 'fast'] as const).some((k) => !((r.speeds?.[k]?.setup ?? -1) >= 0 && (r.speeds?.[k]?.hold ?? -1) >= 0))) problems.push('The speed was not measured in all nine conditions.');
     if (!r.passed || r.stage !== 'done') problems.push('The tools did not come to their end.');
   }
@@ -67,6 +70,7 @@ export function judgeChip(d: ChipDesign, r: ChipResult): ChipVerdict {
   if (d.clock && got && got < d.mhz * 0.995) {
     notes.push(`The design was made for ${mhz(d.mhz)}. In this silicon it runs at ${mhz(got)}: SKY130 is an old, open process of 130 nm, and the clock has to be right for the slowest silicon, at 100 °C and too little voltage. For more speed the code needs more register stages, or a newer process.`);
   }
+  if (r.same && !r.same.settled) notes.push(`Whether the finished chip is the same as the code for every input could not be settled: ${r.same.why}. Its own tests pass on the finished gates, but tests only try some inputs. Have this looked at before anything is made.`);
   return { passed: !problems.length, problems, notes };
 }
 
@@ -113,6 +117,7 @@ export function chipReport(d: ChipDesign, r: ChipResult, v: ChipVerdict): string
     out.push('## The checks', '', ...table(['Check', 'What it looks at', 'Result', 'Tool'], [
       ...(r.checks ?? []).filter((c) => CHECKS[c.name]).map((c) => [CHECKS[c.name][0], CHECKS[c.name][1], c.faults === null ? '**No result**' : c.faults ? `**${n(c.faults)} faults**` : '0 faults', CHECKS[c.name][2]]),
       ["The design's own tests on the finished gates", 'the same tests as before, now on the cells that were drawn', !g?.run ? 'Not run' : g.passed ? `${g.good} of ${g.good} passed` : '**Failed**', 'Icarus Verilog'],
+      ...(r.same ? [['The silicon does what the code says', 'a proof for every input: each register takes the same next value', !r.same.settled ? 'Not settled' : r.same.same ? `Proven, all ${n(r.same.registers)} registers` : '**Not the same**', 'Yosys, ABC']] : []),
       ['Made and measured', '', 'Not done', ''],
     ]), '');
   }
@@ -125,6 +130,7 @@ export function chipReport(d: ChipDesign, r: ChipResult, v: ChipVerdict): string
   if ((r.tries?.length ?? 0) > 1) out.push('## What ARO corrected', '', ...r.tries!.slice(0, -1).map((t, i) => `- Layout ${i + 1} (${t.side.map((x) => Math.round(x)).join(' × ')} µm) had faults: ${Object.entries(t.faults).map(([k, x]) => `${CHECKS[k]?.[0] ?? k}: ${x ?? 'no result'}`).join(', ')}. The next one got more room.`), '');
   out.push('## What nobody has checked', '',
     '- No chip was made or measured. A chip engineer must look at it before money is spent on it.',
+    '- SKY130 is open for learning and test chips. Its makers call the open files an experimental preview that is not meant for production. For a product, the design goes to a factory with a contract and its own files.',
     '- It is one block, not a whole chip: it has no pads for wires to the outside and no protection against static electricity. It goes into a frame that has them, such as those of the shuttle runs for open chips.',
     '- The layout checks compare the drawing with the design. Whether the design does its job is what its own tests and proofs show, in the report it was made from.',
     '- The factory runs checks of its own before it accepts a chip, and has the last word.', '',

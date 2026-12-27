@@ -86,7 +86,8 @@ def second_simulator(d: dict, rtl: list) -> dict:
                 "--Mdir", "second", *rtl, d["bench_file"]], 120)
     if made["code"] != 0:
         return {"compiled": False, "passed": False, "log": short(made["out"], 1500)}
-    got = verdict(run(["./second/V" + d["bench"]], 60))
+    ran = run(["./second/V" + d["bench"]], 60)
+    got = verdict(ran)
     out = {"compiled": True, "passed": got["passed"], "log": "" if got["passed"] else got["log"][-1500:],
            "checks": len(got["checks"]), "failed": [c["name"] for c in got["checks"] if not c["ok"]][:10]}
     if run(["verilator_coverage", "--write-info", "lines.info", "coverage.dat"], 30)["code"] == 0:
@@ -102,6 +103,13 @@ def second_simulator(d: dict, rtl: list) -> dict:
                     missed.append("%s:%s" % (file, number_))
         if all_lines:
             out["coverage"] = {"lines": all_lines, "reached": hit, "missed": missed[:15]}
+    if got["passed"]:
+        # Real registers wake up with anything in them. Simulators hide that: one starts at 0, the other lets "unknown" take the harmless branch.
+        # A long test is started once more only, and gets three times as long as before: a hang is a fault too, being slow is not.
+        starts = [verdict(run(["./second/V" + d["bench"], "+verilator+rand+reset+2", "+verilator+seed+%d" % n], 10 + 3 * ran["ms"] / 1000)) for n in range(1, 5 if ran["ms"] < 5000 else 2)]
+        bad = next((v for v in starts if not v["passed"]), None)
+        out["power_up"] = {"tried": len(starts), "passed": not bad, "failed": [c["name"] for c in bad["checks"] if not c["ok"]][:10] if bad else [],
+                           "log": bad["log"][-1000:] if bad else ""}
     return out
 
 
@@ -120,6 +128,88 @@ def clocks(top: str, sources: list, tag: str = "design") -> int:
                     if port != "RD_CLK" or "1" in str(c["parameters"].get("RD_CLK_ENABLE", "0")):
                         edges |= {(str(b), polarity[-1:]) for b in value}
     return max(1, len(edges))
+
+
+def crossings(top: str, sources: list) -> list:
+    """Where a value goes from one clock to another. A register that is read just while it changes can hang between 0 and 1 for a moment, and
+    two readers can then see different values. No simulator shows that, so the wires are followed instead. For each crossing, its kind:
+    safe   two registers one after the other, and nothing else looks at the first one
+    bus    several bits of one value, each made safe for itself: right only when one bit changes at a time (Gray code)
+    held   taken over while a signal of the reader's own clock says so: right only when the value stands still then
+    bare   nothing protects it"""
+    if run(["yosys", "-q", "-p", SLANG % (top, " ".join(sources)) + "hierarchy -top %s; proc; flatten; opt; memory_collect; opt_clean; techmap; simplemap; opt_clean; write_json crossings.json" % top], 60)["code"] != 0:
+        raise RuntimeError("Yosys could not read the wires")
+    m = json.load(open("crossings.json"))["modules"][top]
+    called, comes, regs, stores, readers = {}, {}, {}, {}, {}
+    for n, w in m["netnames"].items():
+        for i, b in enumerate(w["bits"]):
+            if "$" not in n and len(n) < len(called.get(b, ("x" * 999,))[0]):
+                called[b] = (n, i if len(w["bits"]) > 1 else None)
+    for c in m["cells"].values():
+        q = c["connections"]
+        inputs = [b for k, v in q.items() if c.get("port_directions", {}).get(k) == "input" for b in v if isinstance(b, int)]
+        if re.match(r"\$_\w*DFF", c["type"]):
+            regs[q["Q"][0]] = {"clock": q["C"][0], "d": q["D"][0], "e": q.get("E", [None])[0], "r": q.get("R", [None])[0], "sync": "SDFF" in c["type"]}
+        elif c["type"].startswith("$mem"):
+            for b in q["RD_DATA"]:
+                stores[b], comes[b] = q["WR_CLK"][0], [x for x in q["RD_ADDR"] if isinstance(x, int)]
+                called.setdefault(b, (str(c.get("parameters", {}).get("MEMID", "a memory")).lstrip("\\"), None))
+        else:
+            for k, v in q.items():
+                if c.get("port_directions", {}).get(k) == "output":
+                    for b in v:
+                        comes.setdefault(b, []).extend(inputs)
+        for b in inputs:
+            readers.setdefault(b, []).append((c["type"], q.get("D", [None])[0] == b, q.get("C", [None])[0]))
+    for p in m["ports"].values():
+        if p["direction"] == "output":
+            for b in p["bits"]:
+                readers.setdefault(b, []).append(("port", False, None))
+    seen = {}
+
+    def origin(bit) -> frozenset:
+        """The registers and memories that a wire depends on, with their clocks."""
+        if not isinstance(bit, int):
+            return frozenset()
+        todo, been, out = [bit], set(), set()
+        if bit in seen:
+            return seen[bit]
+        while todo:
+            b = todo.pop()
+            if b in been:
+                continue
+            been.add(b)
+            if b in regs:
+                out.add((b, regs[b]["clock"]))
+                continue
+            if b in stores:
+                out.add((b, stores[b]))
+            todo += comes.get(b, [])
+        seen[bit] = frozenset(out)
+        return seen[bit]
+    word = lambda b: called.get(b, ("a signal without a name", None))[0]  # noqa: E731
+    found = {}
+    for q, r in regs.items():
+        other = lambda bit: [x for x in origin(bit) if x[1] != r["clock"]]  # noqa: E731, B023
+        data, control = other(r["d"]), other(r["e"]) + (other(r["r"]) if r["sync"] else [])
+        if not data and not control:
+            continue
+        mine = [x for x in origin(r["e"]) if x[1] == r["clock"]]
+        after = readers.get(q, [])
+        if control:
+            kind = "bare"
+        elif r["d"] in regs:
+            kind = "safe" if len(after) == 1 and after[0][1] and after[0][2] == r["clock"] and "DFF" in after[0][0] else "held" if mine else "bare"
+        else:
+            kind = "held" if mine else "bare"
+        for b, clock in (control or data)[:8]:
+            one = found.setdefault((word(b), word(q), kind), {"from": word(b), "from_clock": word(clock), "to": word(q), "to_clock": word(r["clock"]), "kind": kind, "bits": set()})
+            one["bits"].add(q)
+    out = []
+    for x in found.values():
+        bits = len(x["bits"])
+        out.append({**x, "bits": bits, "kind": "bus" if x["kind"] == "safe" and bits > 1 else x["kind"]})
+    return sorted(out, key=lambda x: (["bare", "bus", "held", "safe"].index(x["kind"]), x["from"], x["to"]))[:40]
 
 
 def ports(top: str, sources: list, tag: str) -> dict:
@@ -257,7 +347,12 @@ def logic(d: dict) -> dict:
     # The proofs are told even when the simulation failed: a counterexample often names the cause.
     if d.get("formal"):
         d["clock_edges"] = clocks(d["formal"], [*rtl, d["formal_file"]])
-    r["clocks"] = d.get("clock_edges") or clocks(top, rtl)
+    edges = clocks(top, rtl)  # the proof may tie two clocks together, the design itself doesn't
+    r["clocks"] = max(edges, d.get("clock_edges", 1))
+    try:
+        r["crossings"] = crossings(top, rtl) if edges > 1 else []
+    except Exception as e:  # noqa: BLE001 - said in the report as "not looked at"
+        r["crossings_problem"] = "%s: %s" % (type(e).__name__, str(e)[:200])
     jobs = {"proof": pool.submit(prove, d, rtl, "proof", 60)} if d.get("formal") else {}
     if r["simulation"]["passed"]:
         jobs["second"] = pool.submit(second_simulator, d, rtl)

@@ -22,7 +22,14 @@ measure it, and ARO works the verdict out again from every single number: a miss
 | Antenna rule (long wires that would harm a gate while the chip is made) | OpenROAD | 0 wires |
 | Pins, load, edges | OpenROAD, OpenSTA; edges against the cell library's own limit, 1.5 ns | 0 faults |
 | Speed: too slow, too fast | OpenSTA with the real wires, in nine conditions: slow, usual, fast silicon (100 °C at 1.6 V, 25 °C at 1.8 V, -40 °C at 1.95 V), each with low, usual and high wire load | 0 paths |
+| Is it still the design? | Yosys and ABC: a proof, for every input and state, that each register of the finished netlist takes the same next value as in the code | no difference; when the proof takes too long, the report says so |
 | Does it still do its job? | the design's own test bench, run again on the finished gates | every check passes, and the bench comes to its end |
+
+**What is refused before anything is drawn.** Registers on a clock that is made inside the design: the speed is measured from the one clock at the edge, so theirs would
+be measured wrongly. (Until 27 December 2026 such a design passed all nine checks.) Start values in the code: an FPGA loads them, silicon can't.
+
+**How far the proof goes.** Before it compares, the code goes through the same rebuilding of state machines and adders as on its way to silicon, else no multiplier could be
+compared in reasonable time. A fault in that one step would show in the tests, not in the proof.
 
 **The clock.** The tool draws for the clock the design asks for. When this process can't reach it, the finished chip is measured once more at the clock it does reach, rounded to the
 careful side, and the report, the chat and the picture say both: "It was designed for 100 MHz; this process gives 70 MHz." 130 nm is a process from about 2001; speeds of new factories are not possible in it.
@@ -50,13 +57,14 @@ On 4 processor cores (26 December 2026).
 | Clock asked, reached in the worst condition | 100, 69.9 MHz | 50, 48.8 MHz |
 | Faults in the nine checks | 0 | 0 |
 | Own tests on the finished gates | 7 passed | 24 passed |
+| Same as the code, proven | all registers, in 2 s | all 695 registers, in 43 s |
 | Time, start to package | 224 s | about 1,100 s |
 
 The time of the matrix multiplier is that of a run without a break under slightly weaker settings: it ended with 16 faults in slow silicon (2 gates that drove too much, 14 slow signals). With more to
 spare in the repair of weak lines (`DESIGN_REPAIR_MAX_*_PCT` in `chip_runner.py`) there are none; that run was cut once by a restart of the computer, so its own time is not known.
 
 `infra/board/tests/chip.py` also spoils a finished chip on purpose. Each time the check that has to see it does: a strip of metal too thin to make (KLayout), one drawing that differs from the other
-(XOR), one gate in the circuit that is not the one in the silicon (Netgen), one wrong gate (the test bench). Wrong code and a design that is too large are refused before anything is drawn.
+(XOR), one gate in the circuit that is not the one in the silicon (Netgen), one wrong gate (the test bench and the proof). Wrong code and a design that is too large are refused before anything is drawn.
 
 ## Going live
 
@@ -74,6 +82,7 @@ Off again: `update public.aro_engines set status = 'off' where id = 'electronics
 - It is a **block**, not a whole chip: no pads for wires to the outside, no protection against static electricity (ESD). To be made it goes into a frame that has them, such as those of the shuttle
   runs for open chips, and through the factory's own checks.
 - One clock, which comes from outside. At most 25,000 cells after synthesis. No analogue parts, and no ready-made memories: storage is made of flip-flops, so it is large.
+- **SKY130 is not for products.** Its makers call the open files an experimental preview, not intended for production; they are for learning and for test chips.
 - One process, SKY130 with the cells `sky130_fd_sc_hd`, 1.8 V.
 - Power is an estimate with the tool's usual activity, not from the work the chip really does.
 - Not checked: crosstalk between wires, ageing, testability after manufacture (no scan chain), and the safety margins a factory's customer would add.

@@ -14,6 +14,8 @@ import bmesh
 import bpy
 from mathutils import Vector
 
+START = time.time()
+
 U = 0.1  # one millimetre in the scene
 # bare board under the lacquer, lacquer over copper, print, finish of the pads
 LOOKS = {
@@ -300,9 +302,15 @@ def main(job):
     scene.render.use_persistent_data = True
     scene.view_settings.view_transform, scene.view_settings.look = "AgX", "AgX - Medium High Contrast"
     scene.render.image_settings.file_format = "PNG"
-    done = []
-    for v in job["views"]:
+    done, views = [], job["views"]
+    said = {"views": done, "side": side, "marks": len(marks), "parts": [{k: p[k] for k in ("ref", "tall", "model")} for p in parts]}
+    json.dump(said, open(job["out"] + "/studio.json", "w"))
+    for i, v in enumerate(views):
         begin, w, h, what = time.time(), v["w"], v["h"], v["view"]
+        # What is left of the time, shared by the pictures still to take. Preparing one and cleaning it of noise takes about a third on top.
+        share = (job["seconds"] - (begin - START)) * v["share"] / sum(x["share"] for x in views[i:])
+        if i and share < 6:
+            break
         shot = what == "hero"
         for group, on in ((hero, shot), (plain, not shot), ([floor], shot)):
             for o in group:
@@ -328,11 +336,11 @@ def main(job):
         eye.rotation_euler = turned.to_euler()
         cam.dof.focus_distance, cam.dof.aperture_fstop = far * .97, 1.8
         scene.render.resolution_x, scene.render.resolution_y, scene.render.resolution_percentage = w, h, 100
-        c.samples, c.time_limit = v.get("samples", 96), v.get("seconds", 40)
+        c.samples, c.time_limit = v.get("samples", 96), max(4, share * .7 - 1)
         scene.render.filepath = "%s/%s" % (job["out"], v["file"])
         bpy.ops.render.render(write_still=True)
         done.append({"file": v["file"], "seconds": round(time.time() - begin, 1)})
-    json.dump({"views": done, "side": side, "marks": len(marks), "parts": [{k: p[k] for k in ("ref", "tall", "model")} for p in parts]}, open(job["out"] + "/studio.json", "w"))
+        json.dump(said, open(job["out"] + "/studio.json", "w"))
 
 
 main(json.load(open(sys.argv[-1])))

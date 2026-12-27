@@ -257,6 +257,9 @@ Regents of the University of California), **KLayout** 0.30.7 (GPL-3.0), **Netgen
 (LGPL-3.0 or Artistic-2.0), and the process files and cells of **SKY130** (Copyright The SkyWater PDK Authors, Apache-2.0, https://github.com/google/skywater-pdk). A chip layout made
 by ARO contains cells of SKY130; its READ ME names them and their licence.
 
+Reading the finished factory files back and comparing them with the design is an idea of **copperweft**
+(https://github.com/tdaira/copperweft, MIT OR Apache-2.0); no code of it is used.
+
 The order of work, several checks and the approach of the current calculation in
 `supabase/functions/_shared/electronics/pcb_runner.py` follow **kicad-pcb-workflow** (https://github.com/hminhphi/kicad-pcb-workflow):
 

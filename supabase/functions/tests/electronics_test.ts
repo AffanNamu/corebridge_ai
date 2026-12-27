@@ -236,6 +236,8 @@ Deno.test('only results of the tools make a verdict', () => {
     ['a cut-off number', (r) => { r.lint!.warnings = ['WIDTHTRUNC']; }, /WIDTHTRUNC/],
     ['a latch', (r) => { r.synthesis!.latches = 1; }, /1 unwanted latch/],
     ['another result in the second simulator', (r) => { r.second_simulation!.passed = false; }, /Verilator gives another result/],
+    ['a register that wakes up wrong', (r) => { r.second_simulation!.power_up = { tried: 4, passed: false, failed: ['R1 idle'], log: '' }; }, /power-up.*R1 idle.*Reset every register/s],
+    ['a signal between two clocks that nothing protects', (r) => { r.clocks = 2; r.crossings = [{ from: 'a', from_clock: 'ca', to: 'q', to_clock: 'cb', kind: 'bare', bits: 1 }]; }, /a \(ca\) is used by q \(cb\)/],
     ['another result after synthesis', (r) => { r.gates_simulation!.passed = false; }, /After synthesis/],
     ['too slow for what the user asked', (r) => { r.chip!.mhz = 80; }, /too slow/],
     ['a broken inner block', (r) => { r.blocks!.mac_pe.passed = false; }, /mac_pe no longer passes/],

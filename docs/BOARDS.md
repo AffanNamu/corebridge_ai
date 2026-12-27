@@ -31,6 +31,7 @@ that as data. Everything after it is done by programs, and the verdict is theirs
 | Heat | ARO, the steady temperature of both copper sheets, the board and every plated hole | no chip over the limit from its data sheet, no place over 105 °C |
 | Layout review | ARO, geometry only | notes, no verdict: capacitors close to their pins, fast lines over ground, size of the switching loop |
 | Factory files | KiCad | only written when all of the above is true |
+| Files read back | ARO, with a reader of its own that shares nothing with KiCad | the copper in the files joins exactly the pins of the design, no copper is missing or too much against the checked board, every hole and size is there, no pad is under the mask, the outline is closed; else the files are deleted |
 
 A fault in the design goes back in words, such as "U1.2 takes 3 to 3.6 V, but net +3V3 is 4.8 to 5.2 V". When the parts do not fit or
 a connection stays open, the tool tries again with a larger board, unless the user fixed the size. When the board gets too warm, it is made larger too, because the copper of the board is the heat sink of its parts.
@@ -119,6 +120,9 @@ currents. At full load its hottest place would have reached about 141 °C.
 
 The tests also show that wrong designs are refused, that a board too small for its parts gives no factory files, that a board which
 gets too warm gives none either, and that a track taken out of a finished board is noticed.
+
+They also damage finished factory files, while the board itself stays right: a track missing, a line across everything, front and back swapped, holes
+missing or too small, a pad under the mask, an outline that ends too early. The reader names each one.
 
 ## Limits
 

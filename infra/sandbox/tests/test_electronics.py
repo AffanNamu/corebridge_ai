@@ -114,6 +114,17 @@ CASES = {
         "module x(input logic clk, input logic clk2, output logic y);\n  logic [1:0] a = 0, b = 0;\n  always_ff @(posedge clk) a <= a + 1'b1;\n  always_ff @(posedge clk2) b <= b + 1'b1;\n  assign y = a == b;\nendmodule\n",
         SMALL_TEST.replace("logic clk=0;", "logic clk=0; wire clk2 = clk;"),
         "module fv_x(input logic clk, input logic clk2);\n  logic y;\n  x u(.*);\n  always_comb always_equal: assert (y);\nendmodule\n"),
+    # One bit goes over unprotected, the other one through two registers.
+    "crossing": lambda: small(
+        "module x(input logic clk, input logic clk2, output logic y, output logic z);\n  logic [1:0] a = 0;\n  logic s1 = 0, s2 = 0;\n  always_ff @(posedge clk) a <= a + 1'b1;\n"
+        "  always_ff @(posedge clk2) begin y <= a[0] ^ s2; s1 <= a[1]; s2 <= s1; end\n  assign z = s2;\nendmodule\n",
+        SMALL_TEST.replace("logic clk=0;", "logic clk=0; wire clk2 = clk; logic z;"),
+        "module fv_x(input logic clk, input logic clk2);\n  logic y, z;\n  x u(.*);\n  always_comb fine: assert (z || !z);\nendmodule\n"),
+    # Never reset. One simulator lets "unknown" take the harmless branch, the other one starts at 0: both find nothing.
+    "no_start": lambda: small(
+        "module x(input logic clk, output logic y);\n  logic [1:0] s;\n  always_ff @(posedge clk) if (s == 2'd3) s <= 2'd3; else s <= 2'd0;\n  assign y = s == 2'd3;\nendmodule\n",
+        SMALL_TEST.replace('$display("ARO_CHECK PASS runs");', 'if (y) $display("ARO_CHECK FAIL off"); else $display("ARO_CHECK PASS off");'),
+        "module fv_x(input logic clk);\n  logic y;\n  x u(.*);\n  always_comb fine: assert (y || !y);\nendmodule\n"),
     "contradiction": lambda: small(
         "module x(input logic clk, output logic y);\n  logic [3:0] n = 0;\n  always_ff @(posedge clk) n <= n + 1'b1;\n  assign y = n == 3;\nendmodule\n", SMALL_TEST,
         "module fv_x(input logic clk, input logic in);\n  logic y;\n  x u(.*);\n  always_ff @(posedge clk) begin\n    assume (in);\n    assume (!in);\n    never_three: assert (!y);\n  end\nendmodule\n"),
@@ -192,6 +203,16 @@ class Electronics(unittest.TestCase):
     def test_two_clocks_are_not_taken_for_one(self):
         r = self.got["two_clocks"]
         self.assertEqual((r["clocks"], r["proof"]["status"]), (2, "failed"), r["proof"])
+
+    def test_signals_between_clocks_are_followed(self):
+        r = self.got["crossing"]
+        self.assertEqual([(x["from"], x["to"], x["kind"]) for x in r["crossings"]], [("a", "y", "bare"), ("a", "s1", "safe")], r)
+
+    def test_registers_that_wake_up_with_anything(self):
+        r = self.got["no_start"]
+        self.assertTrue(r["simulation"]["passed"] and r["second_simulation"]["passed"])
+        self.assertEqual((r["second_simulation"]["power_up"]["passed"], r["second_simulation"]["power_up"]["failed"]), (False, ["off"]))
+        self.assertTrue(self.got["accelerator"]["second_simulation"]["power_up"]["passed"])
 
     def test_a_proof_under_impossible_assumptions_does_not_count(self):
         self.assertTrue(self.got["contradiction"]["proof"]["idle"], self.got["contradiction"]["proof"])

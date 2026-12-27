@@ -12,6 +12,8 @@ export interface BoardDesign {
 export interface BoardResult {
   passed: boolean; stage: string; problems: string[]; seconds?: number; tools?: Record<string, string>;
   footprints?: Record<string, string>;
+  /** The factory files, read again by a reader of our own and held against the design. */
+  read_back?: { problems: string[]; nets?: number; pads?: number; holes?: number; mm?: number[] };
   design?: { left_open?: Record<string, string[]>; parts: number; nets: number; volts_stated: number; limits_stated: number };
   erc?: { errors: string[]; warnings: string[] }; netlist?: { designed: number; same: number; different: string[] };
   drc?: { errors: string[]; open: string[]; parity: number; warnings: Record<string, number> };

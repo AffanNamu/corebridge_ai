@@ -6,7 +6,7 @@ import { filmOfDesign } from '../explain/from_design.ts';
 import { problems } from '../explain/scene.ts';
 import { cautions, hazardIn, usedOnPatients } from '../visual/safety.ts';
 import {
-  amount, assumed, type CircuitDesign, type Deliverable, type DoneBlock, type EdaResult, evidence, inside, type LogicDesign, type LogicPlan, proven, range, sources, STRESS_UNIT, type Verdict,
+  amount, assumed, type CircuitDesign, type Crossing, type Deliverable, type DoneBlock, type EdaResult, evidence, inside, type LogicDesign, type LogicPlan, proven, range, sources, STRESS_UNIT, type Verdict,
 } from './design.ts';
 import { comparedWithPicture, PICTURE_KINDS, type Seen } from './picture.ts';
 
@@ -28,7 +28,7 @@ export function limits(kind: 'logic' | 'circuit', r: EdaResult, brief: string, c
         ? 'The speed is for this FPGA type, worst case, with the pins not yet assigned. Another FPGA or a chip of your own gives other figures.'
         : 'Speed on a real chip type was not measured.',
       'Power, heat, a real board and radiation were not checked.',
-      ...((r.clocks ?? 1) > 1 ? ['It uses more than one clock. Signals that cross from one clock to another can fail in a way that simulation doesn\'t show: have those crossings reviewed.'] : []),
+      ...((r.clocks ?? 1) > 1 ? [`It uses more than one clock. Signals that cross from one clock to another can fail in a way that simulation doesn't show: ${r.crossings ? 'ARO followed the wires of each one (see "How sure is it"), but not their timing: have them reviewed.' : 'have those crossings reviewed.'}`] : []),
     ]
     : [
       'Simulated, not built or measured. Parts use general models, not the makers\' own, so compare important figures with the data sheets.',
@@ -67,6 +67,16 @@ const PROOF = {
   proven: (_: EdaResult) => 'Proven for every input and every state', bounded: (r: EdaResult) => `True for the first ${r.proof!.cycles} clock cycles, for every input`,
   failed: () => '**Not true**: an example breaks them', unknown: () => 'Not settled: the proof took too long', error: () => '**Could not be read**',
 };
+const CROSS: Record<Crossing['kind'], string> = {
+  safe: 'through two registers', bus: 'several bits, each through two registers (right only if one bit changes at a time, as in Gray code)',
+  held: 'taken over when a signal says so (right only if the value stands still then)', bare: '**not protected**',
+};
+/** The signals between the clocks, each with what protects it. */
+function crossed(r: EdaResult): string {
+  if (!r.crossings) return '**Not looked at**';
+  if (!r.crossings.length) return 'None found';
+  return r.crossings.slice(0, 12).map((x) => `\`${x.from}\` to \`${x.to}\`: ${CROSS[x.kind]}`).join('; ') + (r.crossings.length > 12 ? `; and ${r.crossings.length - 12} more` : '');
+}
 const proofWords = (r: EdaResult) => (!r.proof ? 'Not done' : r.proof.idle ? '**Not valid**: the assumptions contradict each other' : PROOF[r.proof.status](r));
 
 /** An optimised version next to the finished design; `why` when none was kept. */
@@ -139,6 +149,8 @@ export function logicReport(plan: LogicPlan, d: LogicDesign, r: EdaResult, v: Ve
       ['Code check', r.lint?.errors ? '**Errors**' : r.lint?.warnings.length ? `No errors; style remarks: ${r.lint.warnings.join(', ')}` : 'Nothing found', 'Verilator'],
       ['Simulation', `${passed} of ${count(checks.length, 'check')} passed`, 'Icarus Verilog'],
       ['The same tests in a second simulator', !two ? 'Not done' : !two.compiled ? 'Could not be run' : two.passed ? `Same results${two.coverage ? `; the tests reach ${two.coverage.reached} of ${two.coverage.lines} lines` : ''}` : '**Other results**', 'Verilator'],
+      ...(two?.power_up ? [['Random values in the registers at power-up', two.power_up.passed ? `Same results, ${count(two.power_up.tried, 'start')}` : '**It does not always start right**', 'Verilator']] : []),
+      ...((r.clocks ?? 1) > 1 ? [['Signals from one clock to another', crossed(r), 'Yosys']] : []),
       ['Turned into gates', s?.ok ? `${count(s.gates, 'gate')}, ${count(s.flipflops, 'flip-flop')}, ${s.latches ? `**${s.latches} unwanted latches**` : 'no unwanted latches'}` : '**Not possible**', 'Yosys'],
       ['The same tests on the gates', !r.gates_simulation ? 'Not done' : r.gates_simulation.passed ? 'Same results' : '**Other results**', 'Icarus Verilog'],
       ['Rules proven', proofWords(r), 'SymbiYosys'],

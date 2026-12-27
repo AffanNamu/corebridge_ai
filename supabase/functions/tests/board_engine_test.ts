@@ -73,7 +73,7 @@ Deno.test('the verdict needs every single check, not the word "passed"', () => {
   assert(judgeBoard(d, r).passed);
   const without = (f: (r: any) => void) => { const x = structuredClone(r); f(x); return judgeBoard(d, x); };
   for (const f of [(x: any) => delete x.erc, (x: any) => delete x.drc, (x: any) => x.drc.open.push('a wire'), (x: any) => x.netlist.same--, (x: any) => delete x.current, (x: any) => x.current.pop(),
-    (x: any) => x.current[0].worst.percent = 130, (x: any) => delete x.heat, (x: any) => x.heat = { error: 'no' }, (x: any) => x.factory = [], (x: any) => x.passed = false, (x: any) => x.problems.push('hot')]) assertFalse(without(f).passed, String(f));
+    (x: any) => x.current[0].worst.percent = 130, (x: any) => delete x.heat, (x: any) => x.heat = { error: 'no' }, (x: any) => x.factory = [], (x: any) => delete x.read_back, (x: any) => x.read_back.problems.push('a hole is missing'), (x: any) => x.passed = false, (x: any) => x.problems.push('hot')]) assertFalse(without(f).passed, String(f));
   // The tool says "unused", the form for the model "open".
   assertEquals(without((x) => x.problems = ['U1: list it under unused.']).problems, ['U1: list it under open.']);
   const early = { passed: false, stage: 'design', problems: ['a'] } as BoardResult, late = { passed: false, stage: 'heat', problems: ['a', 'b'] } as BoardResult;

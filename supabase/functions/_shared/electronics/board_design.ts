@@ -282,6 +282,7 @@ export function judgeBoard(d: BoardDesign, r: BoardResult): Judged {
     if (!r.drc || r.drc.errors.length || r.drc.open.length || r.drc.parity) problems.push('The rules of the board were not checked to the end.');
     if (!r.current || r.current.length < (d.currents ?? []).length || r.current.some((c) => c.error || (c.worst?.percent ?? 0) > 100)) problems.push('The currents were not checked to the end.');
     if (d.heat?.length && (!r.heat || r.heat.error)) problems.push('The heat was not worked out.');
+    if (!r.read_back || r.read_back.problems.length || !r.read_back.nets) problems.push('The factory files were not read back and compared with the design.');
     if (!r.passed || !r.factory?.length) problems.push('The factory files were not written.');
   }
   return { passed: !problems.length, problems: problems.map((p) => clip(p.replace(/\bunused\b/g, 'open'), 400)), notes: r.layout?.notes ?? [] };
@@ -320,6 +321,7 @@ export function boardReport(b: Board, r: BoardResult, j: Judged, known: Known[],
     ['Rules of the board', done(r.drc && !r.drc.errors.length && !r.drc.open.length && !r.drc.parity, '0 errors, 0 open connections'), 'KiCad DRC'],
     ['Current in tracks and holes', done(r.current && !!loads.length && most! <= 100, `at most ${Math.round(most ?? 0)}% of the limit of IPC-2221`), 'ARO, direct current'],
     ...(d.heat?.length ? [['Heat at full load', done(heat ? j.passed || r.stage !== 'heat' : undefined, `${Math.round(heat?.hottest ?? 0)} °C at the hottest place, still air of ${heat?.ambient ?? 25} °C`, `**${Math.round(heat?.hottest ?? 0)} °C, too warm**`), 'ARO, heat flow']] : []),
+    ['The factory files, read back: they join the same pins and hold the same copper, holes and outline', done(r.read_back && !r.read_back.problems.length, `${r.read_back?.nets} connections, ${r.read_back?.pads} pads, ${r.read_back?.holes} holes`), 'ARO, its own reader'],
     ['Built and measured', 'Not done', ''],
   ]), '');
   if (r.board) out.push(`The board is ${r.board.size[0]} × ${r.board.size[1]} mm with two copper layers, ${r.board.vias} plated holes between them and ${r.board.track_mm} mm of tracks; the narrowest is ${r.board.narrowest} mm.`, '');

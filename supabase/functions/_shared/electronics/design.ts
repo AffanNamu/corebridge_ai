@@ -119,6 +119,8 @@ export interface Structure {
 export interface Waves { from: number; to: number; tick: number; signals: { name: string; bits: number; at: [number, string][] }[] }
 export interface Curves { title: string; log: boolean; xunit: string; unit: string; x: number[]; series: { name: string; y: number[] }[] }
 
+export interface Crossing { from: string; from_clock: string; to: string; to_clock: string; kind: 'safe' | 'bus' | 'held' | 'bare'; bits: number }
+
 /** result.json of eda_runner.py. */
 export interface EdaResult {
   tools: Record<string, string>;
@@ -133,7 +135,10 @@ export interface EdaResult {
   };
   synthesis?: { ok: boolean; latches: number; problems: string[]; gates: number; flipflops: number; log?: string };
   clocks?: number;
-  second_simulation?: { compiled: boolean; passed: boolean; log: string; checks?: number; failed?: string[]; coverage?: { lines: number; reached: number; missed: string[] } };
+  /** Where a value goes from one clock to another, and what protects it there; only when there is more than one clock. */
+  crossings?: Crossing[];
+  crossings_problem?: string;
+  second_simulation?: { compiled: boolean; passed: boolean; log: string; checks?: number; failed?: string[]; power_up?: { tried: number; passed: boolean; failed: string[]; log: string }; coverage?: { lines: number; reached: number; missed: string[] } };
   gates_simulation?: { compiled: boolean; passed: boolean; timed_out: boolean; log: string };
   proof?: {
     status: 'proven' | 'bounded' | 'failed' | 'unknown' | 'error'; cycles?: number; log: string; broken?: string[]; trace?: string;
@@ -682,6 +687,10 @@ function judgeLogic(d: LogicDesign, r: EdaResult, plan: LogicPlan, problems: str
   const two = r.second_simulation;
   if (two?.compiled && !two.passed) problems.push(`Verilator gives another result than Icarus Verilog with the same test bench: ${(two.failed ?? []).join(', ') || two.log}. That usually means a race: change inputs away from the clock edge and use non-blocking assignments for registers.`);
   else if (two && !two.compiled) weak.push(`The test bench doesn't run in Verilator, so there is no second opinion:\n${two.log.slice(0, 1200)}`);
+  if (two?.power_up && !two.power_up.passed) problems.push(`With random values in the registers at power-up, as in a real chip, these checks fail: ${two.power_up.failed.join(', ') || two.power_up.log}. Reset every register that decides something, such as a state, a counter or a valid bit, and drive every input of the design from the start of the test bench.`);
+  const bare = r.crossings?.filter((x) => x.kind === 'bare') ?? [];
+  if (bare.length) problems.push(`Signals go from one clock to another without protection, which fails now and then in a real chip and never in a simulation. Send one bit through two registers of the new clock, one straight after the other and with nothing else reading the first; send several bits through a handshake or a FIFO with Gray-coded pointers:\n${list(bare.slice(0, 8).map((x) => `${x.from} (${x.from_clock}) is used by ${x.to} (${x.to_clock})`))}`);
+  if ((r.clocks ?? 1) > 1 && r.crossings_problem) weak.push('The signals between the clocks could not be looked at.');
   if (two?.coverage && two.coverage.reached / two.coverage.lines < 0.9) weak.push(`The tests reach only ${two.coverage.reached} of ${two.coverage.lines} lines of the design. Not reached: ${two.coverage.missed.slice(0, 10).join(', ')}.`);
   if (r.gates_simulation && !r.gates_simulation.passed) {
     const what = r.gates_simulation.compiled ? 'gives other results than the code' : "can't be run with this test bench (is a parameter of the top module changed in it, or an inner signal read?)";

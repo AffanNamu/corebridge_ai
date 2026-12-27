@@ -18,6 +18,8 @@ in code (`_shared/electronics/design.ts`, `judge`) from the tools' numbers. The 
 | Code check | Are there faults such as lost bits, latches or missing drivers? | Verilator |
 | Simulation | Does it give the expected results, with unknown values made visible? | Icarus Verilog |
 | Second simulation | Does another simulator by other people agree, and which lines do the tests reach? | Verilator |
+| Random power-up | Does it still work when the registers wake up with anything in them, as in a real chip? Four starts | Verilator |
+| Two clocks | Is every signal that goes from one clock to another protected? An unprotected one is a fault; the others are listed with what protects them | Yosys, ARO follows the wires |
 | Synthesis | Can it be turned into gates, and how many? | Yosys with slang |
 | Tests on the gates | Do the gates do the same as the code? | Icarus Verilog |
 | Proof | Are the rules true for **every** input and **every** state? | SymbiYosys (ABC PDR and Yices) |

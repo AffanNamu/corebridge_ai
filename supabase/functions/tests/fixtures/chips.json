@@ -128,6 +128,13 @@
    "near.png",
    "plan.png"
   ],
-  "seconds": 667.0
+  "seconds": 667.0,
+  "same": {
+   "registers": 695,
+   "matched": 695,
+   "settled": true,
+   "same": true,
+   "seconds": 43.3
+  }
  }
 }

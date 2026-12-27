@@ -393,6 +393,43 @@ class Boards(unittest.TestCase):
         pcbnew.SaveBoard(path, b)
         self.assertTrue(r.drc(folder, "board")["unconnected_items"])
 
+    def test_damaged_factory_files_are_noticed(self):
+        """The board is right, only the files are not. That is what a factory would build."""
+        source, c = self.root + "/sensor", r.check(example("sensor"))
+        self.assertEqual(r.read_back(source, "board", c)["problems"], [])
+        copper = pathlib.Path(source, "factory/gerber/board-F_Cu.gtl").read_text()
+        lines = re.findall(r"^X(\d+)Y-(\d+)D02\*\nX(\d+)Y-(\d+)D01\*$", copper, re.M)
+        x0, y0, x1, y1 = max(lines, key=lambda q: math.dist((int(q[0]), int(q[1])), (int(q[2]), int(q[3]))))
+        longest = "X%sY-%sD02*\nX%sY-%sD01*" % (x0, y0, x1, y1)
+
+        def edit(file, pattern, to, count=1):
+            def change(folder):
+                path = folder / file
+                was = path.read_text()
+                path.write_text(re.sub(pattern, to, was, count=count, flags=re.M))
+                self.assertNotEqual(path.read_text(), was)
+            return change
+
+        def swap(folder):
+            front, back = (folder / "board-F_Cu.gtl").read_text(), (folder / "board-B_Cu.gbl").read_text()
+            (folder / "board-F_Cu.gtl").write_text(back)
+            (folder / "board-B_Cu.gbl").write_text(front)
+        for name, change, words in (
+            ("the longest track is missing", edit("board-F_Cu.gtl", re.escape(longest), ""), "missing on the front"),
+            ("a line across everything", edit("board-F_Cu.gtl", r"^M02\*$", "G01*\nX104000000Y-75000000D02*\nX155000000Y-75000000D01*\nM02*"), "join nets that must stay apart"),
+            ("front and back changed places", swap, "no copper at"),
+            ("one hole is missing", edit("board-PTH.drl", r"^X.*\n", ""), "lack 1 holes"),
+            ("the holes of one tool are too small", edit("board-PTH.drl", r"^T1C0\.\d+", "T1C0.100"), "The drill files lack"),
+            ("a pad under the mask", edit("board-F_Mask.gts", r"^X\d+Y-\d+D03\*\n", ""), "cover pads"),
+            ("an outline that ends too early", edit("board-Edge_Cuts.gm1", r"X\d+Y(-\d+)D01", r"X130000000Y\1D01", 9), "The outline"),
+        ):
+            with self.subTest(name):
+                folder = self.root + "/files"
+                shutil.rmtree(folder, ignore_errors=True)
+                shutil.copytree(source, folder)
+                change(pathlib.Path(folder, "factory/gerber"))
+                self.assertIn(words, " ".join(r.read_back(folder, "board", c)["problems"]))
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

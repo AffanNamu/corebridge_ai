@@ -1597,6 +1597,286 @@ def factory(folder: str, name: str, c: dict, comps: dict) -> list:
     return sorted(os.path.relpath(x, folder) for x in glob.glob(out + "/**/*", recursive=True) if os.path.isfile(x))
 
 
+def arc(a, b, centre, clockwise: bool) -> list:
+    """Points from a to b around a centre; the same start and end is a full circle."""
+    r, u, v = math.dist(a, centre), math.atan2(a[1] - centre[1], a[0] - centre[0]), math.atan2(b[1] - centre[1], b[0] - centre[0])
+    turn = (u - v if clockwise else v - u) % (2 * math.pi) or 2 * math.pi
+    n = max(2, math.ceil(turn / 0.1))
+    return [(centre[0] + r * math.cos(u + (-1 if clockwise else 1) * turn * i / n), centre[1] + r * math.sin(u + (-1 if clockwise else 1) * turn * i / n)) for i in range(1, n)] + [b]
+
+
+def sums(text: str, given: list) -> float:
+    """One figure of an aperture macro: numbers, $1 and + - x / only."""
+    t = re.sub(r"\$(\d+)", lambda m: "(%r)" % (given[int(m.group(1)) - 1] if int(m.group(1)) <= len(given) else 0.0), text).replace("x", "*").replace("X", "*")
+    if not re.fullmatch(r"[-\d.e+*/() ]+", t):
+        raise ValueError("a figure that can't be read: " + text[:40])
+    return float(eval(t, {"__builtins__": {}}))  # noqa: S307 - only figures and signs are left
+
+
+def gerber(path: str, step: float, x0: float, y0: float, w: int, h: int):
+    """A Gerber file as a picture, one point for each `step` mm, read by nothing of KiCad: what the factory would see. (0, 0) is top left."""
+    from PIL import Image, ImageDraw
+    text = open(path).read()
+    im = Image.new("1", (w, h))
+    pen = ImageDraw.Draw(im)
+    at = lambda p: ((p[0] - x0) / step, (y0 - p[1]) / step)  # noqa: E731
+    macros, tools, scale, unit = {}, {}, 1e-6, 1.0
+    now, pos, dark, mode, inside, line = None, (0.0, 0.0), 1, "G01", False, []
+
+    def dot(p, d):
+        (x, y), r = at(p), d / 2 / step
+        pen.ellipse((x - r, y - r, x + r, y + r), fill=dark)
+
+    def area(points, turn=0.0, p=(0.0, 0.0), fill=None):
+        s, c = math.sin(math.radians(turn)), math.cos(math.radians(turn))
+        pen.polygon([at((p[0] + x * c - y * s, p[1] + x * s + y * c)) for x, y in points], fill=dark if fill is None else fill)
+
+    def stroke(a, b, d):
+        long = math.dist(a, b)
+        if long > 1e-9 and d > 0:
+            nx, ny = (b[1] - a[1]) / long * d / 2, (a[0] - b[0]) / long * d / 2
+            area([(a[0] + nx, a[1] + ny), (b[0] + nx, b[1] + ny), (b[0] - nx, b[1] - ny), (a[0] - nx, a[1] - ny)])
+
+    def flash(p):
+        kind, v = tools[now]
+        if kind in ("C", "R", "O", "P"):
+            wide, high = v[0] * unit, (v[1] if len(v) > 1 else v[0]) * unit
+            if kind == "C":
+                dot(p, wide)
+            elif kind == "R":
+                area([(-wide / 2, -high / 2), (wide / 2, -high / 2), (wide / 2, high / 2), (-wide / 2, high / 2)], 0, p)
+            elif kind == "O":
+                d, far = min(wide, high), abs(wide - high) / 2
+                a, b = ((p[0] - far, p[1]), (p[0] + far, p[1])) if wide > high else ((p[0], p[1] - far), (p[0], p[1] + far))
+                dot(a, d), dot(b, d), stroke(a, b, d)
+            else:
+                n = int(v[1])
+                area([(wide / 2 * math.cos(2 * math.pi * i / n), wide / 2 * math.sin(2 * math.pi * i / n)) for i in range(n)], v[2] if len(v) > 2 else 0, p)
+            return
+        nonlocal dark
+        for one in macros[kind]:
+            f = [sums(x, v) for x in one.split(",")]
+            code, on, was = int(f[0]), f[1] if int(f[0]) != 0 else 1, dark
+            if code == 0:
+                continue
+            dark = was if on else 1 - was
+            m = lambda i: f[i] * unit  # noqa: E731, B023
+            if code == 1:
+                s, c = (math.sin(math.radians(f[5])), math.cos(math.radians(f[5]))) if len(f) > 5 else (0.0, 1.0)
+                dot((p[0] + m(3) * c - m(4) * s, p[1] + m(3) * s + m(4) * c), m(2))
+            elif code == 4:
+                n = int(f[2]) + 1
+                area([(m(3 + 2 * i), m(4 + 2 * i)) for i in range(n)], f[3 + 2 * n] if len(f) > 3 + 2 * n else 0, p)
+            elif code == 20:
+                a, b, d = (m(3), m(4)), (m(5), m(6)), m(2)
+                long = math.dist(a, b)
+                if long:
+                    nx, ny = (b[1] - a[1]) / long * d / 2, (a[0] - b[0]) / long * d / 2
+                    area([(a[0] + nx, a[1] + ny), (b[0] + nx, b[1] + ny), (b[0] - nx, b[1] - ny), (a[0] - nx, a[1] - ny)], f[7] if len(f) > 7 else 0, p)
+            elif code == 21:
+                a, b, x, y = m(2) / 2, m(3) / 2, m(4), m(5)
+                area([(x - a, y - b), (x + a, y - b), (x + a, y + b), (x - a, y + b)], f[6] if len(f) > 6 else 0, p)
+            else:
+                raise ValueError("shape %d in a Gerber file" % code)
+            dark = was
+    for part in re.findall(r"%(.*?)%|([^*%]+)\*", text, re.S):
+        if part[0]:
+            for word in [part[0].replace("\n", "").rstrip("*")] if part[0].startswith("AM") else part[0].replace("\n", "").split("*"):
+                if word.startswith("FSLA"):
+                    scale = 10 ** -int(re.match(r"FSLAX\d(\d)", word).group(1))
+                elif word.startswith("MO"):
+                    unit = {"MM": 1.0, "IN": 25.4}[word[2:4]]
+                elif word.startswith("AM"):
+                    name, *rest = word[2:].split("*")
+                    macros[name] = [x for x in rest if x and not x.startswith("0")]
+                elif word.startswith("AD"):
+                    n, kind, v = re.match(r"ADD(\d+)([\w.$-]+)(?:,(.*))?", word).groups()
+                    tools[int(n)] = (kind, [float(x) for x in (v or "").split("X") if x])
+                elif word.startswith("LP"):
+                    dark = 1 if word[2] == "D" else 0
+                elif word and word[0] != "T" and word[:2] not in ("LN", "IP"):
+                    raise ValueError("the command %s in a Gerber file" % word[:12])
+            continue
+        word = part[1].strip()
+        if not word or word.startswith("G04"):
+            continue
+        for g in re.findall(r"G(\d+)", word):
+            g = int(g)
+            if g in (1, 2, 3):
+                mode = "G0%d" % g
+            elif g == 36:
+                inside, line = True, []
+            elif g == 37:
+                if len(line) > 2:
+                    area(line)
+                inside, line = False, []
+        v = {k: int(n) * scale * unit for k, n in re.findall(r"([XYIJ])([+-]?\d+)", word)}
+        d = re.search(r"D(\d+)$", word)
+        if d and int(d.group(1)) >= 10:
+            now = int(d.group(1))
+            continue
+        if not v and not d:
+            continue
+        to = (v.get("X", pos[0]), v.get("Y", pos[1]))
+        do = int(d.group(1)) if d else 1
+        if do == 3:
+            flash(to)
+        elif do == 2:
+            if inside and len(line) > 2:
+                area(line)
+            line = [to] if inside else []
+        else:
+            way = [to] if mode == "G01" else arc(pos, to, (pos[0] + v.get("I", 0.0), pos[1] + v.get("J", 0.0)), mode == "G02")
+            if inside:
+                line += way
+            else:
+                kind, size = tools[now]
+                if kind != "C":
+                    raise ValueError("a line drawn with a shape that isn't round")
+                last = pos
+                dot(pos, size[0] * unit)
+                for p in way:
+                    stroke(last, p, size[0] * unit), dot(p, size[0] * unit)
+                    last = p
+        pos = to
+    return im
+
+
+def holes(path: str) -> list:
+    """A drill file: [(x, y, diameter, x at the end, y at the end)] in mm; the end differs for a slot."""
+    text, sizes, out, now, down, pos = open(path).read(), {}, [], None, False, (0.0, 0.0)
+    if "METRIC" not in text:
+        raise ValueError("a drill file that isn't in mm")
+    for line in text.split("%", 1)[0].splitlines():
+        m = re.match(r"T(\d+)C([\d.]+)", line)
+        if m:
+            sizes[int(m.group(1))] = float(m.group(2))
+    for line in text.split("%", 1)[1].splitlines():
+        m = re.fullmatch(r"T(\d+)", line.strip())
+        if m:
+            now = sizes.get(int(m.group(1)))
+            continue
+        down = True if line.startswith("M15") else False if line.startswith("M16") else down
+        spots = [(float(a), float(b)) for a, b in re.findall(r"X(-?[\d.]+)Y(-?[\d.]+)", line)]
+        if not spots:
+            continue
+        if "G85" in line:
+            out.append((*spots[0], now, *spots[1]))
+        elif down:
+            out.append((*pos, now, *spots[-1]))
+        elif not line.startswith("G00"):
+            out.append((*spots[0], now, *spots[0]))
+        pos = spots[-1]
+    return out
+
+
+def read_back(folder: str, name: str, c: dict) -> dict:
+    """The finished factory files, read again by a reader that shares nothing with the program that wrote them, and held against the design:
+    does the copper in them join exactly the pins it should, is every hole there, and is every pad free of the green mask? The board in
+    KiCad may be right and the files still wrong; only the files are made. (The idea comes from tdaira/copperweft, MIT OR Apache-2.0.)"""
+    import numpy as np
+    from scipy import ndimage
+    board = pcbnew.LoadBoard("%s/%s.kicad_pcb" % (folder, name))
+    box, out = board.GetBoardEdgesBoundingBox(), {"problems": []}
+    W, H = box.GetWidth() / 1e6, box.GetHeight() / 1e6
+    step = 0.025 if W * H < 15_000 else 0.05
+    x0, y0 = box.GetX() / 1e6 - 1, -box.GetY() / 1e6 + 1
+    w, h = round((W + 2) / step), round((H + 2) / step)
+    file = lambda end: "%s/factory/gerber/%s-%s" % (folder, name, end)  # noqa: E731
+    read = lambda end: np.array(gerber(file(end), step, x0, y0, w, h))  # noqa: E731
+    copper = {"F": read("F_Cu.gtl"), "B": read("B_Cu.gbl")}
+    mask = {"F": read("F_Mask.gts"), "B": read("B_Mask.gbs")}
+    drilled = [(x, True) for x in holes(file("PTH.drl"))] + ([(x, False) for x in holes(file("NPTH.drl"))] if os.path.exists(file("NPTH.drl")) else [])
+    spot = lambda x, y: (min(h - 1, max(0, round((y0 - y) / step))), min(w - 1, max(0, round((x - x0) / step))))  # noqa: E731
+    marked = {s: ndimage.label(copper[s])[0] for s in "FB"}
+    marked["B"][marked["B"] > 0] += int(marked["F"].max())
+    joined = list(range(int(max(marked["F"].max(), marked["B"].max())) + 1))
+
+    def root(i):
+        while joined[i] != i:
+            joined[i] = joined[joined[i]]
+            i = joined[i]
+        return i
+    for (x, y, size, x1, y1), plated in drilled:
+        if not plated:
+            continue
+        n, reach, touched = max(1, math.ceil(math.dist((x, y), (x1, y1)) / size * 4)), math.ceil(size / 2 / step) + 1, set()
+        yy, xx = np.ogrid[-reach:reach + 1, -reach:reach + 1]
+        disc = np.argwhere(xx * xx + yy * yy <= reach * reach) - reach
+        for i in range(n + 1 if (x, y) != (x1, y1) else 1):
+            at = disc + spot(x + (x1 - x) * i / n, y + (y1 - y) * i / n)
+            at = at[(at[:, 0] >= 0) & (at[:, 0] < h) & (at[:, 1] >= 0) & (at[:, 1] < w)]
+            for s in "FB":
+                touched |= set(np.unique(marked[s][at[:, 0], at[:, 1]]).tolist())
+        touched = [root(i) for i in touched if i]
+        for i in touched[1:]:
+            joined[root(i)] = root(touched[0])
+    # Spot by spot, the copper of the files against that of the board which went through the checks of rules, current and heat.
+    from PIL import Image, ImageDraw
+    unlike = []
+    for s, layer in (("F", pcbnew.F_Cu), ("B", pcbnew.B_Cu)):
+        polys = pcbnew.SHAPE_POLY_SET()
+        board.ConvertBrdLayerToPolygonalContours(layer, polys)
+        polys.Fracture()  # no holes any more: each piece is one line around, so that no piece wipes out another one inside it
+        im = Image.new("1", (w, h))
+        pen = ImageDraw.Draw(im)
+        for i in range(polys.OutlineCount()):
+            ring = polys.Outline(i)
+            pen.polygon([((ring.CPoint(j).x / 1e6 - x0) / step, (y0 + ring.CPoint(j).y / 1e6) / step) for j in range(ring.PointCount())], fill=1)
+        there = np.array(im)
+        # Two programs round an edge differently by a point or two; what is still left after that is really missing, or really too much.
+        for one, other, words in ((there, copper[s], "missing"), (copper[s], there, "too much")):
+            for at in ndimage.find_objects(ndimage.label(one & ~ndimage.binary_dilation(other, iterations=2))[0]):
+                unlike.append("%s on the %s near %.1f, %.1f mm" % (words, {"F": "front", "B": "back"}[s], at[1].start * step - 1, at[0].start * step - 1))
+    # Which piece of copper each pin sits on, in the files; which net it belongs to, in the design.
+    pieces, nets, covered, bare, pads = {}, {}, [], [], 0
+    wanted = {(round(v.GetPosition().x / 1e6, 2), round(-v.GetPosition().y / 1e6, 2), round(v.GetDrill() / 1e6, 2)) for v in board.GetTracks() if v.GetClass() == "PCB_VIA"}
+    for f in board.GetFootprints():
+        for p in f.Pads():
+            q, pin = p.GetPosition(), "%s.%s" % (f.GetReference(), p.GetNumber())
+            x, y = q.x / 1e6, -q.y / 1e6
+            if p.GetDrillSizeX():
+                size = min(p.GetDrillSizeX(), p.GetDrillSizeY() or p.GetDrillSizeX())
+                wanted.add((round(x, 2), round(y, 2), round(size / 1e6, 2)))
+            if p.GetAttribute() == pcbnew.PAD_ATTRIB_NPTH or not p.GetNumber():
+                continue
+            net = c["owner"].get(pin) or "nothing (%s)" % pin
+            for s, layer, front in (("F", pcbnew.F_Cu, pcbnew.F_Mask), ("B", pcbnew.B_Cu, pcbnew.B_Mask)):
+                if not p.IsOnLayer(layer):
+                    continue
+                pads += 1
+                at = spot(x, y)
+                if not copper[s][at]:
+                    bare.append(pin)
+                    continue
+                piece = root(int(marked[s][at]))
+                pieces.setdefault(piece, {}).setdefault(net, pin)
+                nets.setdefault(net, {}).setdefault(piece, pin)
+                if p.IsOnLayer(front) and not mask[s][at]:
+                    covered.append(pin)
+    some = lambda x: ", ".join(sorted(set(x))[:5]) + (" and more" if len(set(x)) > 5 else "")  # noqa: E731
+    shorts = [" with ".join("%s (%s)" % (n, pin) for n, pin in sorted(v.items())[:3]) for v in pieces.values() if len(v) > 1]
+    opens = ["%s (%s)" % (n, " / ".join(sorted(v.values())[:3])) for n, v in sorted(nets.items()) if len(v) > 1 and not n.startswith("nothing (")]
+    mine = {(round((a + a1) / 2, 2), round((b + b1) / 2, 2), round(size, 2)) for (a, b, size, a1, b1), _ in drilled}
+    close = lambda a, b: all(abs(i - j) <= 0.021 for i, j in zip(a, b))  # noqa: E731
+    gone = [x for x in wanted if x not in mine and not any(close(x, y) for y in mine)]
+    extra = [x for x in mine if x not in wanted and not any(close(x, y) for y in wanted)]
+    line = read("Edge_Cuts.gm1")
+    edge, around = np.argwhere(line), ndimage.label(~line)[0]
+    shape = pcbnew.SHAPE_POLY_SET()
+    board.GetBoardPolygonOutlines(shape, False)
+    inside, due = float((around != around[0, 0]).sum()) * step * step, sum(shape.Outline(i).Area() for i in range(shape.OutlineCount())) / 1e12
+    size = [round(float(v), 1) for v in (edge.max(0) - edge.min(0))[::-1] * step] if len(edge) else [0, 0]
+    for bad, words in ((shorts, "join nets that must stay apart: "), (opens, "leave a net in pieces: "), (bare, "have no copper at "), (covered, "cover pads with the solder mask: "), (unlike, "have other copper than the board that was checked: ")):
+        if bad:
+            out["problems"].append("The factory files " + words + some(bad) + ".")
+    if gone or extra:
+        out["problems"].append("The drill files lack %d holes and have %d that the board doesn't have." % (len(gone), len(extra)))
+    if abs(size[0] - W) > 0.3 or abs(size[1] - H) > 0.3 or abs(inside - due) > 0.02 * due + 0.2 * (W + H):
+        out["problems"].append("The outline in the factory files is %g × %g mm and closes in %d mm²; the board is %g × %g mm with %d mm²." % (*size, inside, round(W, 1), round(H, 1), due))
+    return {**out, "nets": len([n for n in nets if not n.startswith("nothing (")]), "pads": pads, "holes": len(drilled), "mm": size}
+
+
 def studio(folder: str, name: str, d: dict, seconds: float) -> list:
     """The board photographed with its parts on it (board_studio.py). Nothing here says whether the board is right."""
     path = "%s/%s.kicad_pcb" % (folder, name)
@@ -1629,16 +1909,19 @@ def studio(folder: str, name: str, d: dict, seconds: float) -> list:
         return []
     W, H = box.GetWidth() / 1e6, box.GetHeight() / 1e6
     flat = (1200, max(200, round(1200 * H / W))) if W >= H else (max(200, round(1200 * W / H)), 1200)
-    each = max(8, seconds - 12) / 4
     font = FONTS + "/Inter-Medium.otf"
-    job = {"glb": folder + "/board.glb", "out": folder, "look": d.get("colour") or "black", "parts": parts, "marks": marks, "font": font if os.path.exists(font) else None,
-           "views": [{"file": "hero.png", "view": "hero", "w": 1800, "h": 1060, "seconds": each * 2, "up": -0.04}] +
-                    [{"file": v + ".png", "view": v, "w": flat[0], "h": flat[1], "seconds": each, "samples": 48} for v in ("front", "back")]}
+    job = {"glb": folder + "/board.glb", "out": folder, "look": d.get("colour") or "black", "parts": parts, "marks": marks, "seconds": seconds, "font": font if os.path.exists(font) else None,
+           "views": [{"file": "hero.png", "view": "hero", "w": 1800, "h": 1060, "share": 2, "up": -0.04}] +
+                    [{"file": v + ".png", "view": v, "w": flat[0], "h": flat[1], "share": 1, "samples": 48} for v in ("front", "back")]}
     json.dump(job, open(folder + "/studio-job.json", "w"))
-    got = run([BLENDER, "-b", "--factory-startup", "--python-exit-code", "3", "--python", STUDIO, "--", folder + "/studio-job.json"], seconds + 45)
+    try:
+        got = run([BLENDER, "-b", "--factory-startup", "--python-exit-code", "3", "--python", STUDIO, "--", folder + "/studio-job.json"], seconds * 1.3 + 15)
+        said = got.stderr or got.stdout
+    except subprocess.TimeoutExpired:  # what it has taken by then is still good: a picture is written when it is finished
+        said = "stopped after %d s" % (seconds * 1.3 + 15)
     made = [v["file"] for v in job["views"] if os.path.exists("%s/%s" % (folder, v["file"]))]
     if len(made) < 3:
-        print("the studio took %d of 3 pictures: %s" % (len(made), (got.stderr or got.stdout)[-600:]))
+        print("the studio took %d of 3 pictures: %s" % (len(made), said[-600:]))
     return made
 
 
@@ -1915,14 +2198,23 @@ def main(source: str, folder: str, budget: float) -> dict:
         if not r["problems"] and not r["parity"]:
             r["stage"] = "factory"
             r["factory"] = factory(folder, name, c, comps)
+            try:
+                r["read_back"] = read_back(folder, name, c)
+            except Exception as e:  # noqa: BLE001 - files that can't be read are not files to send away
+                r["read_back"] = {"problems": ["The factory files could not be read back: %s" % str(e)[:200]]}
+            r["problems"] = r["read_back"]["problems"]
+        if r.get("factory") and r["problems"]:
+            shutil.rmtree(folder + "/factory")  # nobody may send these to a factory
+            del r["factory"]
+        elif r.get("factory"):
             r["passed"], r["stage"] = True, "done"
             if "top.png" not in r["pictures"]:
                 try:
-                    r["pictures"] += studio(folder, name, d, min(100, left() - 45))
+                    r["pictures"] += studio(folder, name, d, min(110, (left() - 30) / 1.3))
                 except Exception as e:  # noqa: BLE001 - the board is finished, with or without its photograph
                     print("no studio: %s" % str(e)[-300:])
-                if "front.png" not in r["pictures"]:
-                    r["pictures"] = pictures(folder, name) + [x for x in r["pictures"] if x == "hero.png"]
+                if not {"front.png", "back.png"} <= set(r["pictures"]):  # KiCad's own picture for each side that the studio did not finish
+                    r["pictures"] = pictures(folder, name) + [x for x in r["pictures"] if x in ("hero.png", "front.png", "back.png")]
         elif r["parity"] and not r["problems"]:
             r["problems"] = r["parity"]
         return r
