@@ -35,6 +35,23 @@ boxes), but it does not replace the 4B model yet:
 - Supply chain: the diffusers pipeline needs diffusers from git main (no release to pin yet), and the weights are
   gated behind a Hugging Face login.
 
+### Choosing the next model (27 December 2026)
+
+The goal: crowded, very detailed, photorealistic scenes that are sharp from front to back, better than the owner's two reference
+pictures (1536 x 1024). ARO Image today draws about 1 megapixel in 4 steps from a text of 60 to 120 words, which is too little for a
+scene with 20 things in it.
+
+| Model | Licence | Largest picture | GPU | |
+|---|---|---|---|---|
+| FLUX.2 [klein] 4B (today) | Apache-2.0 | 4 MP | 24 GB | Not yet used at its best: ARO asks for 1 MP |
+| **HiDream-O1-Image-Dev-2604** (8B) | MIT | 2048 x 2048, 2496 x 1664 | about 18 GB of weights in 16 bit, so a 24 GB card should do (to be measured) | **Candidate.** Also edits photos. In the makers' own test of what people prefer (HPSv3) the full O1 model scores 10.37, FLUX.2 [dev] 9.28, Qwen-Image 9.94 |
+| Ming-Image-0.2-Design (6B) | MIT | 2048 x 2048 | 80 GB | Its makers report first place among open models; about 4 times the price per hour |
+| MOSS-Image-SFT (5B) | Apache-2.0 | 4 MP | not stated | Takes a layout (where each thing goes); 50 steps, so slower |
+| Qwen-Image-2512 (20B) | Apache-2.0 | about 1.8 MP | 24 GB only when compressed | Older and heavier |
+
+The scores are the makers' own. `infra/image_worker/compare/` draws the same scenes with today's model, today's model at its best
+and HiDream-O1 on one rented GPU, with times and memory. Nothing of the live ARO Image is touched. **Not run yet.**
+
 ## What people can do
 
 - **Chat.** "Draw a lion reading a newspaper", "make me a logo for my bakery", "generate 3 poster ideas for a jazz night",
