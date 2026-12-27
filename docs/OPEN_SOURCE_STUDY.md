@@ -123,3 +123,30 @@ Read from source; none of their code was run here, so their own claims (accuracy
 | KlingAIResearch/LivePortrait | Makes a portrait picture move | MIT, but its face finder (InsightFace) is **not for commercial use** | **Already used**, with MediaPipe in place of InsightFace, for the seven AI-made people of Live Practice. Never for a real person's picture |
 
 Order: blender-skills and ez-tree (the Blender films), ntsc-rs (the old-tape look), then UniRig or SkinTokens after a GPU test with its own approval.
+
+## 6. "Deep ARO AI": six projects for deep research, agents and design (December 2026)
+
+Read from source; none of their code was run here, so their own claims (scores, speed) are theirs, not ours.
+
+| Repository | What it is | Licence | For ARO |
+|---|---|---|---|
+| assafelovic/gpt-researcher | A research agent: plans questions, reads whole pages, writes a report with sources | Apache-2.0 | **First.** Its deep mode asks new questions from what it has just learned and searches again (3 searches wide, 2 rounds deep by default), keeps each finding with its source, and stops at a cost limit. A small check without AI then finds links in the report that were never read. In its own test with 10 tasks it had 35.2 citations per report that hold up, against 18.6 for a plain agent |
+| anthropics/skills, `frontend-design` | Instructions for pages with their own character: a plan of colours, type and layout first, compared with the brief, then the code | Apache-2.0 (this skill's own licence file) | **First.** ARO Code has 17 skills and none about design. The list of "signs of a generated page" is the most useful part |
+| Leonxlnx/taste-skill | Rules and tools for websites, dashboards and their words; it photographs the page and looks for faults (text too wide, missing fonts, errors) | MIT | **First, with the one above.** ARO already photographs pages (`check_in_browser`); the same kind of checks fit there. The writing rules (say what the button does, never invent claims) are short enough for ARO 1.5 |
+| nextlevelbuilder/ui-ux-pro-max-skill | A searchable design library: 194 kinds of product with colours and patterns, 74 font pairs, 141 rules for good screens, notes for 23 toolkits, Flutter included | MIT | **Second, only parts.** The colour table (with text colours), the rules for good screens and the Flutter notes. Choosing a style by kind of product makes pages look alike, which is the opposite of the two projects above |
+| anthropics/skills, `canvas-design` | Instructions for posters and art as PNG or PDF: describe the idea of the picture first, then draw it, then refine without adding more | Apache-2.0; its fonts have the Open Font Licence | **Second.** For posters, covers and flyers that ARO draws with code, where the letters must be right. Its habit of nearly no text does not suit a flyer with a date and a price |
+| langchain-ai/langgraph | A framework for long work by agents: saves every step, continues after a failure, waits for a person | MIT | **Learn from it, don't install it.** ARO has its own engine for this (saved steps, approvals, retries, continuing). Two ideas are missing: going back to an earlier saved step to try another way, and telling the agent how many steps are left |
+| crewAIInc/crewAI | A framework for teams of agents with roles, and fixed workflows | MIT | **Learn from it, don't install it.** ARO has helper tasks and plans. Worth taking: memory that is ranked by meaning (0.5), age (0.3) and importance (0.2), and joins near-duplicates. It sends anonymous usage data by default, and its "hallucination" check is only a placeholder in the open version |
+
+What ARO does today, for comparison: `research.report` makes up to 4 searches **once**, keeps up to 8 web pages, reads 4 of them (3,000 characters each), writes, then checks up to 6 claims against the web. It does not search again for what is still missing, and it does not check that every number like [7] in the text belongs to a source.
+
+Why not install the two frameworks: they are Python, and ARO's server functions are TypeScript with their own saved steps, limits, costs and approvals. A second engine beside the first would mean two places to fix every fault.
+
+### Order
+
+1. **Design skill for ARO Code** (`ui-design`), written for ARO from `frontend-design` and `taste-skill` with credit, plus page checks after the screenshot: text wider than the screen, weak contrast, missing pictures, errors.
+2. **Deep research**: a second round of searches from the open questions, findings kept with their source, a check of every citation, a "what is still not known" section, and a fixed limit on searches and cost.
+3. **Posters and covers** drawn with code, after `canvas-design`.
+4. **Memory** ranked by meaning, age and importance; and **going back** to an earlier step in ARO Code.
+
+Steps 1 and 2 need no GPU to build and test. How good the results are with ARO 1.5 itself can only be measured when its GPU account answers again.
