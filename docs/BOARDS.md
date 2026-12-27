@@ -75,11 +75,14 @@ the front and the back. The sheet (`sheet.jpg`) puts these on one page with the 
 
 ## Going live
 
-1. Publish the image: start the workflow "Board tool" by hand with `publish` (a public package `aro-board`).
+1. Publish the image: start the workflow "Board tool" by hand with `publish` (a public package `aro-board`). **Done 27 December 2026:** `ghcr.io/affannamu/aro-board@sha256:1fbd0ac903f0551e96cadce28e87fd79c349d222656a04a08924b81a3befb3cc` (2.6 GB to download).
 2. RunPod: a serverless **CPU** endpoint with 4 cores from that image, 0 to 1 workers, so nothing is paid while idle.
    Price on 23 December 2026: $0.055 for each core and hour (`cpu5g`), so $0.22 an hour while it works. The supply board took 55 s on GitHub's
-   machine without the photographs, about $0.004 for one check; five rounds, about $0.02. The photographs of the board that passed add about a minute, $0.004. Start-up and disk come on top. Not measured on RunPod yet.
-3. Supabase secret `BOARD_SANDBOX_URL` (the address of that endpoint). The key is `SANDBOX_API_KEY`, or `BOARD_SANDBOX_API_KEY` when it has its own.
+   machine without the photographs, about $0.004 for one check; five rounds, about $0.02. The photographs of the board that passed add about a minute, $0.004. Start-up and disk come on top.
+   **Done 27 December 2026:** endpoint `yb198w7voxjujc` (`aro-board-cpu`; `cpu5g`, else `cpu3g`; 0 to 1 workers; stops after 5 s without work; 30 minutes at most for a job; no secrets in it).
+   Measured with the supply board: passed every check, 141 s of work with the photographs, about $0.009; the very first start took 116 s because the image had to be downloaded.
+3. Supabase secret `BOARD_SANDBOX_URL` = `https://api.runpod.ai/v2/yb198w7voxjujc`. **Not set yet.** The key is `BOARD_SANDBOX_API_KEY`, else `SANDBOX_API_KEY`, else `ARO_MODEL_API_KEY`; it must be allowed to use this endpoint.
+   Without the address a board fails, so step 4 waits for it.
 4. Deploy `aro-jobs`, `ai-router`, `export-artifact`; then apply `20270125000000_aro_boards.sql`, which switches it on.
 
 Off again: `update public.aro_engines set status = 'off' where id = 'electronics.board';`
