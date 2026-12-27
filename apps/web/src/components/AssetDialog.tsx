@@ -170,7 +170,7 @@ export function AssetDialog({ assetId, onClose, onChanged }: { assetId: string; 
 
 function AssetImage({ id }: { id: string }) {
   const [url, setUrl] = useState<string | null>(null);
-  useEffect(() => { callFn<{ url: string }>('aro-assets', 'asset_url', { id }).then((r) => setUrl(r.url)).catch(() => {}); }, [id]);
+  useEffect(() => { callFn<{ url: string }>('aro-assets', 'asset_url', { id, as: 'small' }).then((r) => setUrl(r.url)).catch(() => {}); }, [id]);
   // eslint-disable-next-line @next/next/no-img-element
   return url ? <img src={url} alt="" className="mt-4 max-h-[60vh] rounded-xl" /> : null;
 }

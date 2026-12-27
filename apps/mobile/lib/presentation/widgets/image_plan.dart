@@ -10,7 +10,7 @@ import '../../domain/entities/aro_job.dart';
 import 'asset_widgets.dart';
 
 /// A plan made only of pictures (ARO Image) or posters. In chat it shows as pictures, not as a plan card.
-bool isImagePlan(AroPlan plan) => plan.jobs.isNotEmpty && plan.jobs.every((j) => j.engine == 'image.generate' || isPoster(j));
+bool isImagePlan(AroPlan plan) => plan.jobs.isNotEmpty && plan.jobs.every((j) => j.engine == 'image.generate' || j.engine == 'image.best' || isPoster(j));
 
 /// A poster drawn by ARO's own code: it also has a PDF for printing.
 bool isPoster(AroJob job) => job.engine == 'poster.make';
@@ -206,7 +206,7 @@ class _ImageShotState extends ConsumerState<ImageShot> {
   @override
   void initState() {
     super.initState();
-    ref.read(assetsClientProvider).fileUrl(widget.assetId).then((u) {
+    ref.read(assetsClientProvider).fileUrl(widget.assetId, small: true).then((u) {
       if (mounted) setState(() => _url = u);
     }).catchError((Object e) {
       if (mounted) setState(() => _error = _clean(e));

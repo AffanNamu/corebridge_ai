@@ -20,7 +20,7 @@ import { videoMotion } from './video_engine.ts';
 import { animationBlender } from './animation_engine.ts';
 import { showcaseFilm } from './showcase_engine.ts';
 import { type Model3dDeps, model3dFromImage } from './model3d_engine.ts';
-import { type ImageDeps, imageGenerate } from './image_engine.ts';
+import { imageBest, type ImageDeps, imageGenerate } from './image_engine.ts';
 import { benchModels } from './bench_engine.ts';
 import { codeProject } from './code_engine.ts';
 import { clipCut, clipsFind } from './clips_engine.ts';
@@ -73,6 +73,8 @@ export interface JobContext {
   model3d?: Model3dDeps;
   /** The ARO Image worker (RunPod); absent when it is not set up. */
   image?: ImageDeps;
+  /** The ARO Image 2.0 worker, on its own endpoint; absent when it is not set up. */
+  imageBest?: ImageDeps;
   /** Milliseconds this invocation may still spend. */
   timeLeft(): number;
   /** The jobs database (engines that read server-only data, e.g. a background build's sealed GitHub token). */
@@ -703,6 +705,7 @@ export const LIVE_ENGINES: Record<string, JobEngine> = {
   [showcaseFilm.id]: showcaseFilm,
   [model3dFromImage.id]: model3dFromImage,
   [imageGenerate.id]: imageGenerate,
+  [imageBest.id]: imageBest,
   // Posters, flyers and covers drawn by code (docs/POSTERS.md).
   [posterMake.id]: posterMake,
   [clipsFind.id]: clipsFind,

@@ -14,12 +14,14 @@ type Env = (name: string) => string | undefined;
 
 export const SERVICE_3D = '3d';
 export const SERVICE_IMAGE = 'image';
+export const SERVICE_IMAGE_BEST = 'image_best';
 /** Engines that run on a RunPod GPU service, and which one. */
-export const ENGINE_SERVICE: Record<string, string> = { '3d.from_image': SERVICE_3D, 'image.generate': SERVICE_IMAGE };
+export const ENGINE_SERVICE: Record<string, string> = { '3d.from_image': SERVICE_3D, 'image.generate': SERVICE_IMAGE, 'image.best': SERVICE_IMAGE_BEST };
 /** What each service is called in messages, and what it makes. */
 const SERVICE_NAMES: Record<string, { name: string; thing: string; things: string }> = {
   [SERVICE_3D]: { name: 'ARO 3D', thing: 'model', things: 'models' },
   [SERVICE_IMAGE]: { name: 'ARO Image', thing: 'image', things: 'images' },
+  [SERVICE_IMAGE_BEST]: { name: 'ARO Image 2.0', thing: 'image', things: 'images' },
 };
 const named = (service: string) => SERVICE_NAMES[service] ?? SERVICE_NAMES[SERVICE_3D];
 /** How long a service stays paused after it could not run. */
@@ -129,7 +131,7 @@ export async function serviceProblem(
       const s = Math.max(1, Number(paused.retry_after_s) || 60);
       return { error: PAUSED_MESSAGE(Math.ceil(s / 60), service), code: 'service_paused', service, retry_after_s: s };
     }
-    if ((service === SERVICE_3D || service === SERVICE_IMAGE) && opts.runpodKey) {
+    if ((service === SERVICE_3D || service === SERVICE_IMAGE || service === SERVICE_IMAGE_BEST) && opts.runpodKey) {
       if (!balanceCache || now() - balanceCache.at > 120_000) {
         balanceCache = { at: now(), value: await runpodBalance(opts.runpodKey, opts.fetchImpl) };
       }

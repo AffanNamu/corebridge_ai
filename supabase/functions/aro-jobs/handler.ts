@@ -68,7 +68,7 @@ import { runJobs } from './runner.ts';
 import { isIsoDate, looksSecret, parseProfile, profileParts } from '../_shared/profile/profile.ts';
 import { remakeJob } from './video_engine.ts';
 import { model3dFromEnv } from './model3d_engine.ts';
-import { imageFromEnv } from './image_engine.ts';
+import { imageBest, imageFromEnv } from './image_engine.ts';
 import { requestCountry, territoryProblem } from '../_shared/territory.ts';
 import { ACCEPTABLE, legalDoc, serviceTermsNeeded, termsNeeded } from '../_shared/terms.ts';
 import { pauseService, serviceProblem } from '../_shared/gpu_status.ts';
@@ -228,6 +228,7 @@ export async function handleRequest(req: Request, deps: JobsDeps): Promise<Respo
   const deadlineFrom = (started: number) => Math.min(started + budget, deps.bootedAt !== undefined ? deps.bootedAt + workerWall - 5_000 : Infinity);
 
   const model3dDeps = deps.model3d !== undefined ? deps.model3d ?? undefined : model3dFromEnv(env, deps.fetchImpl);
+  const imageBestDeps = imageFromEnv(env, deps.fetchImpl, true);
   const imageDeps = deps.image !== undefined ? deps.image ?? undefined : imageFromEnv(env, deps.fetchImpl);
   /** Null when these engines' GPU services can take a job now, else a 503 to send back (nothing charged). */
   const gpuProblem = async (engineIds: string[]) => {
@@ -251,6 +252,7 @@ export async function handleRequest(req: Request, deps: JobsDeps): Promise<Respo
         storage: deps.storage !== undefined ? deps.storage ?? undefined : storageFromEnv(env, deps.fetchImpl) ?? undefined,
         model3d: model3dDeps,
         image: imageDeps,
+        imageBest: imageBestDeps,
         timeLeft,
         db,
         env,
@@ -328,7 +330,8 @@ export async function handleRequest(req: Request, deps: JobsDeps): Promise<Respo
       case 'engines':
         {
           // Admin tools (the model test bench) are listed for the admin only.
-          const all = (await db.rpc<any[]>('aro_engine_list', {})) ?? [];
+          // ARO Image 2.0 is offered only where its endpoint is set.
+          const all = ((await db.rpc<any[]>('aro_engine_list', {})) ?? []).filter((e) => e?.id !== imageBest.id || imageBestDeps);
           return jsonResponse({ engines: isAdmin(uid, env) ? all : all.filter((e) => e?.studio !== 'admin') });
         }
 

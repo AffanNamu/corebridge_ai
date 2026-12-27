@@ -219,6 +219,14 @@ export async function handleRequest(req: Request, deps: AssetsDeps): Promise<Res
           if (asset?.source !== 'job' || typeof path !== 'string' || path.includes('..') || !path.startsWith(`${uid}/images/`) || !path.endsWith('/poster.pdf')) return errorResponse('There is no PDF of this.', 404);
           return jsonResponse({ url: await storage().signedDownloadUrl('aro-assets', path, 3600), mime: 'application/pdf', expires_in: 3600 });
         }
+        // For showing on a screen: the small copy of a large picture (aro-jobs/image_engine.ts previewFor), else the file itself.
+        if (body.as === 'small') {
+          const asset: any = await db.rpc('aro_asset_get', { p_user: uid, p_id: id() });
+          const path = asset?.meta?.thumbnail_path;
+          if (asset?.source === 'job' && typeof path === 'string' && !path.includes('..') && path.startsWith(`${uid}/images/`) && path.endsWith('/preview.jpg')) {
+            return jsonResponse({ url: await storage().signedDownloadUrl('aro-assets', path, 3600), mime: 'image/jpeg', expires_in: 3600 });
+          }
+        }
         const version = Number.isInteger(body.version) ? body.version : null;
         const file: any = await db.rpc('aro_asset_file', { p_user: uid, p_id: id(), p_version: version });
         if (!file) return errorResponse('That asset has no file.', 404);
@@ -309,6 +317,11 @@ export async function handleRequest(req: Request, deps: AssetsDeps): Promise<Res
         for (const path of [...own]) {
           const m = /^([^/]+)\/images\/([^/]+)\/poster\.png$/.exec(path);
           if (m && m[1] === uid) own.push(...['poster.pdf', 'image.png'].map((name) => `${m[1]}/images/${m[2]}/${name}`));
+        }
+        // And the small copy of an ARO Image 2.0 picture.
+        for (const path of [...own]) {
+          const m = /^([^/]+)\/images\/([^/]+)\/image\.png$/.exec(path);
+          if (m && m[1] === uid && !own.includes(`${m[1]}/images/${m[2]}/poster.png`)) own.push(`${m[1]}/images/${m[2]}/preview.jpg`);
         }
         if (own.length) {
           try {

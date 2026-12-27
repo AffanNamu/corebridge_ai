@@ -108,6 +108,11 @@ The run times its first 30 steps, prints the expected hours and price, and **sto
 About 50 GB of programs and downloads go on the pod's own disk (80 GB container disk) and about 10 GB of results on the storage volume.
 That volume holds 80 GB in all; the script stops at the start if less than 12 GB is free. The pod is deleted once its result is kept.
 
+**27 December 2026: the run started and stopped itself, as it should.** The base and current models had answered the test questions, and training
+was learning normally (loss 1.384 to 1.341 in 30 steps). On the RTX PRO 4000 at $0.57 an hour the whole training would take **about 6.8 hours and
+$3.89**, over the 6 hour limit, so it ended there. Nothing was broken. To run it to the end: remove `/workspace/aro/next/finished`, set
+`ARO_MAX_HOURS=8`, and create the pod with RunPod's own stop time. It needs the owner's yes for the new price.
+
 ### Cloud storage and interruptible ("spot") pods
 
 The owner asked on 22 December 2026 whether the script should pull the data from cloud storage when a spot pod boots, push the final weights

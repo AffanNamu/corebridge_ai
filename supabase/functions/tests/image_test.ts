@@ -4,7 +4,7 @@
 import { assert, assertEquals, assertStringIncludes } from 'jsr:@std/assert@1';
 import { imageCount, isImageRequest, proposeImage, proposePlan } from '../_shared/orchestrator.ts';
 import { MAX_PROMPT_EN, outputProblem, parseOutputReview, parseRequestReview, quickRefusal } from '../_shared/image_safety.ts';
-import { imageEnabled, imageFromEnv, imageGenerate, type ImageDeps, SHAPES, shapeFromText, sizeFor } from '../aro-jobs/image_engine.ts';
+import { imageBest, imageEnabled, imageFromEnv, imageGenerate, type ImageDeps, SHAPES, shapeFromText, sizeFor } from '../aro-jobs/image_engine.ts';
 import { sha256Hex } from '../aro-jobs/model3d_engine.ts';
 import { runJob, type RunnerDeps } from '../aro-jobs/runner.ts';
 import { handleRequest as chatRouter } from '../ai-router/handler.ts';
@@ -32,6 +32,8 @@ type Fake = {
   runs?: (string[] | '429' | '500' | 'THROW')[];
   /** The worker reports a different checksum than what it uploaded. */
   badSha?: boolean;
+  /** ARO Image 2.0: the small copy is not what the worker reported. */
+  badPreview?: boolean;
   /** /health answers (no workers) for the stuck-queue check. */
   noWorkers?: boolean;
 };
@@ -62,7 +64,7 @@ function world(f: Fake) {
       const body = JSON.parse(String(init?.body));
       bodies.push(body);
       const script = (f.runs ?? [['DONE']])[runs++];
-      f.log.push(`run ${body.input.mode} ${body.input.width}x${body.input.height} refs=${body.input.reference_urls.length} seed=${body.input.seed}`);
+      f.log.push(`run ${body.input.mode} ${body.input.width}x${body.input.height} refs=${body.input.reference_urls?.length ?? 0} seed=${body.input.seed}`);
       if (script === 'THROW') throw new TypeError('connection reset');
       if (script === '429') return new Response('busy', { status: 429 });
       if (script === '500') return new Response('oops', { status: 500 });
@@ -85,10 +87,12 @@ function world(f: Fake) {
       if (status === 'DONE') {
         const path = String(bodies[n].input.upload_urls[0]).replace('https://store.example/up/', '');
         stored.set(path, PNG);
+        const preview = bodies[n].input.preview_url;
+        if (preview) stored.set(String(preview).replace('https://store.example/up/', ''), PHOTO);
         const sha = f.badSha ? '0'.repeat(64) : await sha256Hex(PNG);
         return Response.json({
           status: 'COMPLETED',
-          output: { images: [{ index: 0, seed: bodies[n].input.seed, width: 1024, height: 1024, bytes: PNG.length, sha256: sha }], revision: 'rev1', gen_ms: 2100, gpu: 'RTX A5000' },
+          output: { images: [{ index: 0, seed: bodies[n].input.seed, width: 1024, height: 1024, bytes: PNG.length, sha256: sha }], revision: 'rev1', gen_ms: 2100, gpu: 'RTX A5000', ...(preview ? { preview: { bytes: PHOTO.length, sha256: f.badPreview ? 'x' : await sha256Hex(PHOTO) }, steps: { groups: 2, repaired: 2 } } : {}) },
         });
       }
       if (status.startsWith('ERR:')) return Response.json({ status: 'COMPLETED', output: { error: status.slice(4) } });
@@ -119,8 +123,8 @@ function deps(db: TestDb, f: Fake, w = world(f)): RunnerDeps {
     photoAi: { base: VISION, key: 'k', visionModel: 'kimi', editEndpoint: 'x', fetchImpl: w.fetchImpl },
   };
   return {
-    db, engines: { 'image.generate': imageGenerate }, deadline: t + 900_000, now: () => (t += 1_000),
-    context: (_job, timeLeft) => ({ endpoints: [], web: { env: () => undefined }, fetchImpl: w.fetchImpl, timeLeft, storage: w.storage, image }),
+    db, engines: { 'image.generate': imageGenerate, 'image.best': imageBest }, deadline: t + 900_000, now: () => (t += 1_000),
+    context: (_job, timeLeft) => ({ endpoints: [], web: { env: () => undefined }, fetchImpl: w.fetchImpl, timeLeft, storage: w.storage, image, imageBest: image }),
   };
 }
 
@@ -130,8 +134,8 @@ async function setup(credits = 100) {
   return db;
 }
 const balance = async (db: TestDb) => (await db.sql<{ balance: number }>(`select balance from aro_credit_balances where user_id = 'u1'`))[0]?.balance ?? 0;
-const submit = async (db: TestDb, input: Record<string, unknown> = { prompt: 'a lion at dawn, oil painting', shape: 'square' }) =>
-  (await db.rpc<any>('aro_job_plan_create', { p_user: 'u1', p_plan: { title: 'Image', jobs: [{ engine: 'image.generate', input }] }, p_approve: true })).plan.jobs[0];
+const submit = async (db: TestDb, input: Record<string, unknown> = { prompt: 'a lion at dawn, oil painting', shape: 'square' }, engine = 'image.generate') =>
+  (await db.rpc<any>('aro_job_plan_create', { p_user: 'u1', p_plan: { title: 'Image', jobs: [{ engine, input }] }, p_approve: true })).plan.jobs[0];
 const jobOf = (db: TestDb, id: string) => db.rpc<any>('aro_job_get', { p_user: 'u1', p_job: id });
 
 // ----------------------------------------------------------- the engine
@@ -165,6 +169,67 @@ Deno.test({ name: 'image.generate: checked request → RunPod → checked PNG sa
   assertEquals(row.meta.thumbnail_path, `u1/images/${job.id}/image.png`);
   assertStringIncludes(row.meta.model, 'FLUX.2 [klein] 4B');
 } });
+
+Deno.test({ name: 'image.best: a large picture with its people described, a small copy for screens, 20 credits', ...pg, fn: async () => {
+  const db = await setup();
+  const people = ['a monk in an orange robe', '  a nun  in black ', 7, ''];
+  const f: Fake = { log: [], review: { photo: true, people } };
+  const w = world(f);
+  const job = await submit(db, { prompt: 'monks and a nun in a garden', shape: 'landscape' }, 'image.best');
+  assertEquals(job.quote_credits, 20);
+  assertEquals(await runJob(deps(db, f, w)), 'completed', f.log.join('\n'));
+  const { input } = w.bodies[0];
+  assertEquals([input.mode, input.width, input.height, input.photo], ['best', 2304, 1728, true]);
+  assertEquals(input.people, ['a monk in an orange robe', 'a nun in black']);
+  assertEquals([input.upload_urls, input.preview_url], [[`https://store.example/up/u1/images/${job.id}/image.png`], `https://store.example/up/u1/images/${job.id}/preview.jpg`]);
+  assertEquals([input.steps, input.count, input.reference_urls], [undefined, undefined, undefined]);
+  const done = await jobOf(db, job.id);
+  assertEquals([done.charged_credits, await balance(db)], [20, 80]);
+  const [row] = await db.sql<any>(`select mime, meta from aro_asset_versions where asset_id = '${done.asset_id}'`);
+  assertEquals([row.mime, row.meta.engine, row.meta.thumbnail_path, row.meta.steps], ['image/png', 'ARO Image 2.0', `u1/images/${job.id}/preview.jpg`, 28]);
+  assertStringIncludes(row.meta.model, 'HiDream');
+  // The Library shows the small copy; a look at the wrong person's picture finds nothing.
+  assertEquals(await db.rpc('aro_asset_posters', { p_user: 'u1', p_ids: [done.asset_id] }), { [done.asset_id]: `u1/images/${job.id}/preview.jpg` });
+  assertEquals(await db.rpc('aro_asset_posters', { p_user: 'u2', p_ids: [done.asset_id] }), {});
+} });
+
+Deno.test({ name: 'image.best: a drawing is told apart; an unsafe or damaged picture goes with its small copy; no photo edits', ...pg, fn: async () => {
+  const db = await setup();
+  const art: Fake = { log: [], review: { photo: false } };
+  const w = world(art);
+  await submit(db, { prompt: 'a cartoon cat' }, 'image.best');
+  assertEquals(await runJob(deps(db, art, w)), 'completed');
+  assertEquals([w.bodies[0].input.photo, w.bodies[0].input.people, w.bodies[0].input.width], [false, [], 2048]);
+  for (const f of [{ log: [], output: { nudity: true } }, { log: [], badPreview: true }] as Fake[]) {
+    const job = await submit(db, { prompt: 'a garden' }, 'image.best');
+    const w = world(f);
+    assertEquals(await runJob(deps(db, f, w)), 'failed');
+    assert(f.log.includes(`remove u1/images/${job.id}/image.png,u1/images/${job.id}/preview.jpg`), f.log.join('\n'));
+    assertEquals(w.stored.size, 0);
+  }
+  assertEquals(await balance(db), 80);
+  assertStringIncludes(imageBest.validate!({ prompt: 'x', reference_paths: ['u1/a.jpg'] })!, 'new pictures');
+} });
+
+Deno.test('image.best: chat uses it only when it is set up and the best quality is asked for', () => {
+  const engine = (t: string, photos = 0, ready = true) => {
+    const p = proposeImage(t, photos, false, ready);
+    return p && 'jobs' in p ? [p.jobs[0].engine, /\((\d+) credits\)/.exec(p.intro)?.[1]] : p;
+  };
+  for (const t of ['Make a picture of a mansion in 4K', 'draw an ultra realistic image of a market', 'create a highly detailed picture of a church', 'generate an image in the best quality of a lion']) {
+    assertEquals(engine(t), ['image.best', '20'], t);
+    assertEquals(engine(t, 0, false), ['image.generate', '10'], t);
+  }
+  assertEquals(engine('make an image of the best quality street in town, small'), ['image.best', '20']);
+  assertEquals(engine('draw a picture of a lion'), ['image.generate', '10']);
+  assertEquals(engine('make this photo 4K', 1), ['image.generate', '10'], 'an edit stays on the standard engine');
+  const env = (k: string) => ({ ARO_IMAGE_BEST_ENDPOINT_ID: 'abc123def456', ARO_MODEL_API_KEY: 'k' } as Record<string, string>)[k];
+  assertEquals([imageEnabled(env), imageEnabled(env, true), imageFromEnv(env), imageFromEnv(env, undefined, true)?.base], [false, true, undefined, 'https://api.runpod.ai/v2/abc123def456']);
+  for (const shape of Object.keys(SHAPES)) {
+    const { width, height } = sizeFor({ shape }, true);
+    assert(Math.abs(width / height / (SHAPES[shape].width / SHAPES[shape].height) - 1) < 0.03, shape);
+  }
+});
 
 Deno.test({ name: 'image.generate: a refused request is never sent to the GPU and costs nothing', ...pg, fn: async () => {
   for (const [input, review, words] of [
@@ -460,6 +525,18 @@ Deno.test({ name: 'chat: "draw…" starts an image plan tagged as an image; a ph
   const off = await send('Draw a lion at sunset', false, () => undefined);
   assert(!off.frames.some((f) => f.plan), 'no image plan when ARO Image is not configured');
 
+  // The best quality, where it is set up; the standard one when it is switched off.
+  const both = (k: string) => (k === 'ARO_IMAGE_BEST_ENDPOINT_ID' ? 'epbest123' : on(k));
+  const engineOf = async (r: Awaited<ReturnType<typeof send>>) => (await inputs(r.frames.find((f) => f.plan)?.plan.id))[0].engine;
+  const best = await send('Draw a lion at sunset in 4K', false, both);
+  assertEquals(await engineOf(best), 'image.best');
+  assertStringIncludes(best.answer, 'in the best quality now (20 credits)');
+  await db.sql(`update aro_engines set status = 'off' where id = 'image.best'`);
+  await db.sql('delete from aro_rate_counters'); // 6 messages a minute on the free plan
+  const usual = await send('Draw a lion at sunset in 4K', false, both);
+  assertEquals(await engineOf(usual), 'image.generate');
+  assertStringIncludes(usual.answer, 'now (10 credits)');
+
   const refused = await send('draw a naked woman', false, on);
   assertStringIncludes(refused.answer, 'Nothing was charged');
   assert(!refused.frames.some((f) => f.plan));
@@ -499,6 +576,12 @@ Deno.test({ name: 'chat: "now make it 1990s" edits the last result, else the pho
   await db.sql(`update aro_jobs set state = 'completed', output = '{"storage_path":"u1/images/j1/image.png"}' where plan_id = '${first.planId}'`);
   assertEquals((await send(chat)).input.reference_paths, ['u1/images/j1/image.png'], 'the result is changed further');
 
+  await db.sql(`update aro_jobs set output = '{"storage_path":"u1/images/j1/image.png","thumbnail_path":"u1/images/j1/preview.jpg"}' where plan_id = '${first.planId}'`);
+  assertEquals((await send(chat)).input.reference_paths, ['u1/images/j1/preview.jpg'], 'the small copy of a very large picture');
+  await db.sql(`update aro_jobs set output = '{"storage_path":"u1/images/j1/image.png","thumbnail_path":"u2/images/j1/preview.jpg"}' where plan_id = '${first.planId}'`);
+  assertEquals((await send(chat)).input.reference_paths, ['u1/images/j1/image.png'], 'only a copy that belongs to it');
+
+  await db.sql('delete from aro_rate_counters'); // 6 messages a minute on the free plan
   const other = await send([chat[1], chat[2]], 'u2');
   assert(!other.planId, 'another person\'s plan id finds nothing');
 

@@ -144,6 +144,17 @@ Deno.test({ name: 'files: signed upload into the user folder, file asset, downlo
   assertEquals(kept, []);
   await call(db, 'u1', { action: 'asset_delete', id: one }, storage);
   assertEquals(storage.removed.splice(0).sort(), ['u1/images/k/image.png', 'u1/images/k/poster.pdf', 'u1/images/k/poster.png']);
+  // A very large picture: the small copy for screens, else the file itself; deleted together.
+  const large = (thumbnail_path: string) => db.rpc<any>('aro_asset_save', { p_user: 'u1', p: { kind: 'image', title: 'L', source: 'job', version: { storage_bucket: 'aro-assets', storage_path: 'u1/images/m/image.png', mime: 'image/png', bytes: 1, meta: { thumbnail_path } } } }).then((r) => r.asset.id as string);
+  const small = async (id: string, uid = 'u1') => { const r = await call(db, uid, { action: 'asset_url', id, as: 'small' }, storage); return r.url ?? r.status; };
+  const file = (path: string) => `https://s.example/get/aro-assets/${path}?token=t`;
+  const big = await large('u1/images/m/preview.jpg');
+  assertEquals([await small(big), await small(big, 'u2'), await small(saved.asset.id)], [file('u1/images/m/preview.jpg'), 404, file(up.path)]);
+  const wrong = await large('u2/images/m/preview.jpg');
+  assertEquals(await small(wrong), file('u1/images/m/image.png'));
+  await db.rpc('aro_asset_delete', { p_user: 'u1', p_id: wrong });
+  await call(db, 'u1', { action: 'asset_delete', id: big }, storage);
+  assertEquals(storage.removed.splice(0).sort(), ['u1/images/m/image.png', 'u1/images/m/preview.jpg']);
   // An upload from the Files screen is referenced in place and never deleted from here.
   const fromFiles = await call(db, 'u1', {
     action: 'asset_save', kind: 'document', title: 'Brief', source: 'upload', source_ref: 'file1',

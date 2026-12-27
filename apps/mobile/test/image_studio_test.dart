@@ -6,9 +6,10 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-Widget _app(Widget child, {int? price = 10, List<AroAsset> images = const []}) => ProviderScope(
+Widget _app(Widget child, {int? price = 10, int? best, List<AroAsset> images = const []}) => ProviderScope(
       overrides: [
         imagePriceProvider.overrideWith((ref) async => price),
+        imageBestPriceProvider.overrideWith((ref) async => best),
         imageAssetsProvider.overrideWith((ref) async => images),
       ],
       child: MaterialApp(theme: AppTheme.dark(), home: child),
@@ -41,6 +42,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.textContaining('10 credits (10 per image)'), findsOneWidget);
     expect(find.text(aroImageRules), findsOneWidget);
+    expect(find.text('Quality'), findsNothing, reason: 'offered only where the server has it');
     expect(find.text(aroImageDisclosure), findsOneWidget);
     expect(find.textContaining('No images yet'), findsOneWidget);
     await tester.tap(find.text('3'));
@@ -51,5 +53,27 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('make-image')));
     await tester.pump();
     expect(find.text('Describe the picture you want.'), findsOneWidget);
+  });
+
+  testWidgets('Image Studio: the best quality is offered with its own price and time', (tester) async {
+    tester.view.physicalSize = const Size(400, 3000);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(_app(const ImageStudioScreen(), best: 20));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('10 credits (10 per image)'), findsOneWidget);
+    await tester.tap(find.text('Best'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('20 credits (20 per image). Usually one to two minutes'), findsOneWidget);
+    expect(find.text(aroImageBestDisclosure), findsOneWidget);
+    await tester.tap(find.text('Standard'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('10 credits (10 per image). Usually under a minute'), findsOneWidget);
+  });
+
+  test('the price of an engine comes from the list of the server', () {
+    final engines = [{'id': 'image.generate', 'credits_per_job': 10}];
+    expect(imagePriceOf(engines, 'image.generate'), 10);
+    expect(imagePriceOf(engines, 'image.best'), isNull);
   });
 }

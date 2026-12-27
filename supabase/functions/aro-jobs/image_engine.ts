@@ -11,22 +11,28 @@
 // FLUX.2 [klein] 4B is Black Forest Labs' Apache-2.0 open model (commercial use allowed). Every image carries ARO's
 // invisible watermark with this job's tag, and PNG fields saying it was made by AI.
 //
+// image.best is ARO Image 2.0: the same steps, checks and money rules on its own endpoint (infra/image_worker/best.py). A new
+// picture of about 4 megapixels, laid out by HiDream-O1-Image and finished by FLUX.2 [klein]; it doesn't edit photos.
+//
 // Money rule: a /run that may have reached RunPod is never sent again (a second send pays twice). When ARO cannot tell
 // whether it was received, the job fails and the credits come back.
 
 import type { JobContext, JobEngine, StepResult } from './engines.ts';
 import { dataUrl, type PhotoAiDeps, photoAiFromEnv } from './model3d_photo.ts';
 import { sha256Hex, sniffImage, workerError } from './model3d_engine.ts';
-import { endpointHealth, liveWorkers, runpodBalance, SERVICE_IMAGE, stuckMessage } from '../_shared/gpu_status.ts';
+import { endpointHealth, liveWorkers, runpodBalance, SERVICE_IMAGE, SERVICE_IMAGE_BEST, stuckMessage } from '../_shared/gpu_status.ts';
 import { inspectPicture } from '../_shared/vision/image_info.ts';
 import { canDecode, decodePicture, encodePicture } from '../_shared/vision/pixels.ts';
 import { outputProblem, quickRefusal, refusalFor, reviewOutput, reviewRequest } from '../_shared/image_safety.ts';
 
 export const IMAGE_ENGINE_NAME = 'ARO Image 1.0';
 export const IMAGE_MODEL = 'FLUX.2 [klein] 4B (Black Forest Labs, Apache-2.0)';
+export const IMAGE_BEST_NAME = 'ARO Image 2.0';
+export const IMAGE_BEST_MODEL = 'HiDream-O1-Image-Dev-2604 (HiDream.ai, MIT) and FLUX.2 [klein] 4B (Black Forest Labs, Apache-2.0)';
 const BUCKET = 'aro-assets';
 /** Credits per image (aro_engines.credits; the plan shows the real price). */
 export const IMAGE_CREDITS = 10;
+export const IMAGE_BEST_CREDITS = 20;
 /** Characters in the user's own words; the check turns them into at most MAX_PROMPT_EN for the model. */
 export const MAX_PROMPT = 4000;
 export const MAX_REFERENCES = 4;
@@ -59,6 +65,15 @@ const DRAW_SIZES: Record<string, { width: number; height: number }> = {
   wide: { width: 1536, height: 864 },
   tall: { width: 864, height: 1536 },
 };
+/** ARO Image 2.0: the sizes HiDream-O1-Image was made for (best.py SIZES). */
+const BEST_SIZES: Record<string, { width: number; height: number }> = {
+  square: { width: 2048, height: 2048 },
+  portrait: { width: 1728, height: 2304 },
+  landscape: { width: 2304, height: 1728 },
+  wide: { width: 2560, height: 1440 },
+  tall: { width: 1440, height: 2560 },
+};
+const BEST_STEPS = 28;
 const DRAW_STEPS = 8;
 const EDIT_STEPS = 4;
 
@@ -109,10 +124,11 @@ export type ImageDeps = {
   photoAi?: PhotoAiDeps;
 };
 
-/** ARO_IMAGE_ENDPOINT_ID (or ARO_IMAGE_URL) and a RunPod key: ARO_IMAGE_RUNPOD_API_KEY, else the key ARO already uses. */
-export function imageFromEnv(env: (name: string) => string | undefined, fetchImpl?: typeof fetch): ImageDeps | undefined {
-  const id = env('ARO_IMAGE_ENDPOINT_ID')?.trim();
-  const url = env('ARO_IMAGE_URL')?.trim().replace(/\/+$/, '');
+/** ARO_IMAGE_ENDPOINT_ID (or ARO_IMAGE_URL), for ARO Image 2.0 ARO_IMAGE_BEST_ENDPOINT_ID (or ARO_IMAGE_BEST_URL), and a RunPod key: ARO_IMAGE_RUNPOD_API_KEY, else the key ARO already uses. */
+export function imageFromEnv(env: (name: string) => string | undefined, fetchImpl?: typeof fetch, best = false): ImageDeps | undefined {
+  const name = best ? 'ARO_IMAGE_BEST' : 'ARO_IMAGE';
+  const id = env(`${name}_ENDPOINT_ID`)?.trim();
+  const url = env(`${name}_URL`)?.trim().replace(/\/+$/, '');
   const base = url || (id && /^[a-z0-9]{6,40}$/i.test(id) ? `https://api.runpod.ai/v2/${id}` : '');
   const key = env('ARO_IMAGE_RUNPOD_API_KEY')?.trim() || env('ARO_3D_RUNPOD_API_KEY')?.trim() || env('SANDBOX_API_KEY')?.trim() ||
     env('ARO_MODEL_API_KEY')?.trim() || '';
@@ -120,12 +136,18 @@ export function imageFromEnv(env: (name: string) => string | undefined, fetchImp
 }
 
 /** Chat proposes image plans only when the image endpoint is configured. */
-export function imageEnabled(env: (name: string) => string | undefined): boolean {
-  return !!(env('ARO_IMAGE_ENDPOINT_ID')?.trim() || env('ARO_IMAGE_URL')?.trim());
+export function imageEnabled(env: (name: string) => string | undefined, best = false): boolean {
+  const name = best ? 'ARO_IMAGE_BEST' : 'ARO_IMAGE';
+  return !!(env(`${name}_ENDPOINT_ID`)?.trim() || env(`${name}_URL`)?.trim());
 }
 
 export function pathFor(job: { id: string; userId: string }) {
   return `${job.userId}/images/${job.id}/image.png`;
+}
+
+/** ARO Image 2.0's small copy for screens (the PNG is about 10 MB). */
+export function previewFor(job: { id: string; userId: string }) {
+  return `${job.userId}/images/${job.id}/preview.jpg`;
 }
 
 /** The watermark tag: the first 4 bytes of SHA-256(job id), so an image can be traced back to its job. */
@@ -142,9 +164,9 @@ function ownPath(path: string, userId: string): boolean {
   return path.startsWith(`${userId}/`) && !path.includes('..') && !path.includes('//') && path.length <= 500;
 }
 
-export function sizeFor(input: Record<string, any>): { width: number; height: number } {
+export function sizeFor(input: Record<string, any>, best = false): { width: number; height: number } {
   const shape = typeof input.shape === 'string' && input.shape in SHAPES ? input.shape : 'square';
-  return references(input).length ? SHAPES[shape] : DRAW_SIZES[shape];
+  return best ? BEST_SIZES[shape] : references(input).length ? SHAPES[shape] : DRAW_SIZES[shape];
 }
 
 const stepsFor = (input: Record<string, any>) => references(input).length ? EDIT_STEPS : DRAW_STEPS;
@@ -171,8 +193,8 @@ function afterWorkerError(s: Record<string, any>, raw: unknown, attempt: number)
   return { kind: 'fail', message: `The image could not be made: ${e.message} Your credits were returned.` };
 }
 
-export const imageGenerate: JobEngine = {
-  id: 'image.generate',
+const imageEngine = (best: boolean): JobEngine => ({
+  id: best ? 'image.best' : 'image.generate',
   firstStep: 'check',
   validate(input) {
     const prompt = typeof input.prompt === 'string' ? input.prompt.trim() : '';
@@ -180,6 +202,7 @@ export const imageGenerate: JobEngine = {
     if (prompt.length > MAX_PROMPT) return `The description is longer than ${MAX_PROMPT} characters.`;
     if (input.shape !== undefined && !(typeof input.shape === 'string' && (input.shape in SHAPES || input.shape === 'photo'))) return `The shape must be one of: ${Object.keys(SHAPES).join(', ')}.`;
     if (input.seed !== undefined && !(Number.isInteger(input.seed) && input.seed >= 0 && input.seed < 2 ** 31 - 8)) return 'The seed must be a whole number.';
+    if (best && references(input).length) return 'Best quality is for new pictures. Edit photos with the standard quality.';
     if (input.reference_paths !== undefined) {
       const refs = input.reference_paths;
       if (!Array.isArray(refs) || refs.length > MAX_REFERENCES || refs.some((p: unknown) => typeof p !== 'string' || p.length > 500 || p.includes('..'))) {
@@ -190,7 +213,7 @@ export const imageGenerate: JobEngine = {
   },
 
   async step(job, ctx): Promise<StepResult> {
-    const deps = ctx.image;
+    const deps = best ? ctx.imageBest : ctx.image;
     if (!deps || !ctx.storage) return { kind: 'fail', message: "ARO Image isn't set up on this server yet." };
     const s = job.stepState;
     const refs = references(job.input);
@@ -238,7 +261,7 @@ export const imageGenerate: JobEngine = {
         try {
           ({ review, cost } = await reviewRequest(
             { photoAi: deps.photoAi, endpoints: ctx.endpoints, fetchImpl: ctx.fetchImpl ?? deps.fetchImpl },
-            prompt, photos.map((p) => p.url), Math.max(15_000, ctx.timeLeft() - 15_000),
+            prompt, photos.map((p) => p.url), Math.max(15_000, ctx.timeLeft() - 15_000), best,
           ));
         } catch (err) {
           return { kind: 'retry', message: `ARO could not check the request: ${err instanceof Error ? err.message : err}` };
@@ -248,6 +271,7 @@ export const imageGenerate: JobEngine = {
         return toSend({
           prompt_en: review.prompt_en, title: review.title, seed, check_cost: cost,
           photos: photos.map(({ url: _u, ...p }) => p), runs: 0, busy: 0,
+          ...(best ? { photo: review.photo, people: review.people } : {}),
           // Without a chosen shape, an edit keeps the (first) photo's own.
           ...(own && !(job.input.shape in SHAPES) ? { size: own } : {}),
         }, job.attempt, 'Starting the image engine');
@@ -257,18 +281,23 @@ export const imageGenerate: JobEngine = {
         if (s.send_attempt !== job.attempt) {
           return { kind: 'fail', message: 'ARO lost track of the image engine while starting it, so it was not started twice. Your credits were returned; try again.' };
         }
-        const size = s.size ?? sizeFor(job.input);
+        const size = s.size ?? sizeFor(job.input, best);
         let upload: string;
+        let preview = '';
         const reference_urls: string[] = [];
         try {
           upload = await ctx.storage.signedUploadUrl(BUCKET, pathFor(job));
+          if (best) preview = await ctx.storage.signedUploadUrl(BUCKET, previewFor(job));
           for (const p of s.photos ?? []) reference_urls.push(await ctx.storage.signedDownloadUrl(BUCKET, p.path, 1800));
         } catch (err) {
           // Nothing was sent yet, but a retry would look like a lost send: stop here instead (credits back).
           return { kind: 'fail', message: `ARO could not prepare the files, so the image was not started. Your credits were returned; try again. (${err instanceof Error ? err.message : err})` };
         }
         const body = {
-          input: {
+          input: best ? {
+            mode: 'best', prompt: s.prompt_en, width: size.width, height: size.height, seed: s.seed, photo: s.photo !== false, people: s.people ?? [],
+            upload_urls: [upload], preview_url: preview, tag: await tagFor(job.id),
+          } : {
             mode: 'generate', prompt: s.prompt_en, width: size.width, height: size.height, count: 1, steps: stepsFor(job.input), seed: s.seed,
             reference_urls, upload_urls: [upload], tag: await tagFor(job.id),
           },
@@ -323,7 +352,7 @@ export const imageGenerate: JobEngine = {
           }
           const working = status === 'IN_PROGRESS';
           if (status === 'IN_QUEUE') {
-            const stuck = await stuckInQueue(deps, ctx, s, now);
+            const stuck = await stuckInQueue(deps, ctx, s, now, best ? SERVICE_IMAGE_BEST : SERVICE_IMAGE);
             if (stuck) return stuck;
           }
           const progress = working ? 0.7 : Math.min(0.6, 0.3 + ((now() - Number(s.sent_at ?? now())) / 240_000) * 0.3);
@@ -338,16 +367,19 @@ export const imageGenerate: JobEngine = {
       }
 
       case 'save':
-        return await save(job, ctx, deps, s);
+        return await save(job, ctx, deps, s, best);
 
       default:
         return { kind: 'fail', message: `Unknown step "${job.step}".` };
     }
   },
-};
+});
+
+export const imageGenerate = imageEngine(false);
+export const imageBest = imageEngine(true);
 
 /** A job still IN_QUEUE with no worker starting for NO_WORKER_MS: cancel it at RunPod, pause ARO Image, credits back. */
-async function stuckInQueue(deps: ImageDeps, ctx: JobContext, s: Record<string, any>, now: () => number): Promise<StepResult | null> {
+async function stuckInQueue(deps: ImageDeps, ctx: JobContext, s: Record<string, any>, now: () => number, service: string): Promise<StepResult | null> {
   if (now() - Number(s.sent_at ?? now()) < QUEUE_CHECK_MS || now() - Number(s.health_at ?? 0) < HEALTH_EVERY_MS) return null;
   s.health_at = now();
   const h = await endpointHealth(deps.base, deps.key, deps.fetchImpl);
@@ -362,14 +394,14 @@ async function stuckInQueue(deps: ImageDeps, ctx: JobContext, s: Record<string, 
     await rp(deps, `/cancel/${s.run_id}`, { method: 'POST', timeoutMs: 15_000 });
   } catch { /* it expires at RunPod anyway (ttl) */ }
   const balance = await runpodBalance(deps.key, deps.fetchImpl);
-  await ctx.onOutage?.(SERVICE_IMAGE, 'no GPU worker could start for a queued image job', {
+  await ctx.onOutage?.(service, 'no GPU worker could start for a queued image job', {
     workers: h.workers, queued: h.jobs.inQueue, ...(balance !== null ? { balance_usd: balance } : {}),
   });
-  return { kind: 'fail', message: stuckMessage(SERVICE_IMAGE) };
+  return { kind: 'fail', message: stuckMessage(service) };
 }
 
 async function save(
-  job: { id: string; userId: string; attempt: number; input: Record<string, any> }, ctx: JobContext, deps: ImageDeps, s: Record<string, any>,
+  job: { id: string; userId: string; attempt: number; input: Record<string, any> }, ctx: JobContext, deps: ImageDeps, s: Record<string, any>, best: boolean,
 ): Promise<StepResult> {
   const out = s.result;
   const info = Array.isArray(out?.images) ? out.images[0] : null;
@@ -377,30 +409,37 @@ async function save(
     return { kind: 'fail', message: 'The image engine did not report a finished image. Your credits were returned.' };
   }
   const path = pathFor(job);
+  const files = best ? [path, previewFor(job)] : [path];
   let png: Uint8Array;
+  /** What ARO looks at: the picture itself, or the small copy made from it. */
+  let look: Uint8Array;
   try {
     png = (await ctx.storage!.download(BUCKET, path, MAX_IMAGE_BYTES)).body;
+    look = best ? (await ctx.storage!.download(BUCKET, files[1], MAX_IMAGE_BYTES)).body : png;
   } catch {
     return { kind: 'retry', message: 'ARO could not read the finished image yet.' };
   }
-  if (sniffImage(png) !== 'image/png' || png.length !== info.bytes || (await sha256Hex(png)) !== info.sha256) {
-    await ctx.storage!.remove(BUCKET, [path]).catch(() => {});
+  if (
+    sniffImage(png) !== 'image/png' || png.length !== info.bytes || (await sha256Hex(png)) !== info.sha256 ||
+    (best && (sniffImage(look) !== 'image/jpeg' || (await sha256Hex(look)) !== out.preview?.sha256))
+  ) {
+    await ctx.storage!.remove(BUCKET, files).catch(() => {});
     return { kind: 'fail', message: "The finished image didn't match what the engine reported, so it was not saved. Your credits were returned." };
   }
 
   // ARO looks at the image before anyone sees it. If it can't look, the job is tried again later (never shown unchecked).
   let outputCost = 0;
   if (!deps.photoAi) {
-    await ctx.storage!.remove(BUCKET, [path]).catch(() => {});
+    await ctx.storage!.remove(BUCKET, files).catch(() => {});
     return { kind: 'fail', message: 'ARO could not check the finished image on this server, so it was not shown. Your credits were returned.' };
   }
   {
     try {
-      const { review, cost } = await reviewOutput(deps.photoAi, dataUrl(png, 'image/png'), Math.max(15_000, ctx.timeLeft() - 15_000));
+      const { review, cost } = await reviewOutput(deps.photoAi, dataUrl(look, best ? 'image/jpeg' : 'image/png'), Math.max(15_000, ctx.timeLeft() - 15_000));
       outputCost = cost;
       const problem = outputProblem(review);
       if (problem) {
-        await ctx.storage!.remove(BUCKET, [path]).catch(() => {});
+        await ctx.storage!.remove(BUCKET, files).catch(() => {});
         return { kind: 'fail', message: problem.replace('Nothing was charged.', 'The image was deleted and your credits were returned.'), output: { refused: 'output' } };
       }
     } catch (err) {
@@ -408,25 +447,28 @@ async function save(
     }
   }
 
-  const size = s.size ?? sizeFor(job.input);
+  const size = s.size ?? sizeFor(job.input, best);
+  const engine = best ? IMAGE_BEST_NAME : IMAGE_ENGINE_NAME;
+  const small = files.at(-1)!;
   const gpuMs = Number(out.gen_ms) || undefined;
-  if (gpuMs) ctx.onUsage?.({ model: 'aro-image-1.0', servedBy: 'runpod', latencyMs: gpuMs });
+  if (gpuMs) ctx.onUsage?.({ model: best ? 'aro-image-2.0' : 'aro-image-1.0', servedBy: 'runpod', latencyMs: gpuMs });
   const tag = await tagFor(job.id);
   const edit = (s.photos ?? []).length > 0;
   const title = (typeof job.input.title === 'string' && job.input.title.trim() ? job.input.title.trim() : s.title || (edit ? 'Edited image' : 'Image'))
     .slice(0, 120);
   const meta = {
-    engine: IMAGE_ENGINE_NAME, model: IMAGE_MODEL, model_revision: typeof out.revision === 'string' ? out.revision : null,
+    engine, model: best ? IMAGE_BEST_MODEL : IMAGE_MODEL, model_revision: typeof out.revision === 'string' ? out.revision : null,
     width: Number(info.width) || size.width, height: Number(info.height) || size.height,
     shape: typeof job.input.shape === 'string' && job.input.shape in SHAPES ? job.input.shape : s.size ? 'photo' : 'square',
-    seed: Number(info.seed ?? s.seed), steps: stepsFor(job.input), prompt_en: s.prompt_en, edit, reference_paths: (s.photos ?? []).map((p: any) => p.path),
+    seed: Number(info.seed ?? s.seed), steps: best ? BEST_STEPS : stepsFor(job.input), prompt_en: s.prompt_en, edit, reference_paths: (s.photos ?? []).map((p: any) => p.path),
     watermark: { kind: 'aro-dct-v1', tag }, ai_generated: true, gpu: typeof out.gpu === 'string' ? out.gpu : null, gpu_ms: gpuMs ?? null,
     runs: Number(s.runs ?? 1), check_cost_usd: Math.round((Number(s.check_cost ?? 0) + outputCost) * 10000) / 10000,
-    thumbnail_path: path, label: 'Made with ARO Image (AI-generated)',
+    ...(best ? { photo: s.photo !== false, work: out.steps && typeof out.steps === 'object' ? out.steps : null } : {}),
+    thumbnail_path: small, label: 'Made with ARO Image (AI-generated)',
   };
   return {
     kind: 'done',
-    output: { summary: `${title}: ${meta.width} x ${meta.height} PNG.`, storage_path: path, thumbnail_path: path, engine: IMAGE_ENGINE_NAME, seed: meta.seed },
+    output: { summary: `${title}: ${meta.width} x ${meta.height} PNG.`, storage_path: path, thumbnail_path: small, engine, seed: meta.seed },
     asset: {
       kind: 'image', title,
       version: {

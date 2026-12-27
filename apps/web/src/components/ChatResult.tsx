@@ -29,7 +29,7 @@ export function ChatResult({ assetId, onOpen, loaded }: { assetId: string; onOpe
       try {
         const { asset: a } = await callFn<{ asset: Asset }>('aro-assets', 'asset_get', { id: assetId });
         let pic: string | null = null;
-        if (a.kind === 'image' && a.has_file) pic = (await callFn<{ url: string }>('aro-assets', 'asset_url', { id: a.id })).url;
+        if (a.kind === 'image' && a.has_file) pic = (await callFn<{ url: string }>('aro-assets', 'asset_url', { id: a.id, as: 'small' })).url;
         else if (hasThumbnail(a)) {
           pic = (await callFn<{ posters: Record<string, string> }>('aro-assets', 'poster_urls', { ids: [a.id] })).posters[a.id] ?? null;
         }

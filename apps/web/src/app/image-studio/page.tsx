@@ -23,6 +23,7 @@ const PHOTO_SHAPE: [string, string] = ['photo', 'Same as photo'];
 
 const ARO_IMAGE_DISCLOSURE = 'ARO Image 1.0 is built on FLUX.2 [klein] 4B by Black Forest Labs, an open model under the Apache-2.0 licence. '
   + 'Every picture carries an invisible ARO watermark and an "AI-generated" label in the file.';
+const ARO_IMAGE_BEST_DISCLOSURE = 'Best quality is ARO Image 2.0. It also uses HiDream-O1-Image by HiDream.ai, an open model under the MIT licence.';
 const ARO_IMAGE_RULES = 'ARO checks every request and every picture. It does not make sexual images, images of real or named people, '
   + 'well-known copyrighted characters or logos, or fake documents. A refused request costs nothing.';
 
@@ -35,12 +36,17 @@ export default function ImageStudioPage() {
   const [count, setCount] = useState(1);
   const [photos, setPhotos] = useState<{ file: File; url: string }[]>([]);
   const [price, setPrice] = useState<number | null>(null);
+  /** The price of the best quality; null while the server doesn't offer it. */
+  const [bestPrice, setBestPrice] = useState<number | null>(null);
+  const [wantBest, setWantBest] = useState(false);
   const [planIds, setPlanIds] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
   const [images, setImages] = useState<Asset[]>([]);
   const [thumbs, setThumbs] = useState<Record<string, string>>({});
   const [open, setOpen] = useState<string | null>(null);
   const edit = photos.length > 0;
+  const best = wantBest && !edit && bestPrice != null;
+  const each = best ? bestPrice : price;
   const shape = picked && (edit || picked !== 'photo') ? picked : edit ? 'photo' : 'square';
 
   const load = useCallback(() => callFn<{ assets: Asset[] }>('aro-assets', 'asset_list', { kind: 'image', limit: 60 }).then((r) => {
@@ -51,7 +57,11 @@ export default function ImageStudioPage() {
   useEffect(() => {
     load();
     callFn<{ engines: { id: string; credits_per_job: number }[] }>('aro-jobs', 'engines')
-      .then((r) => setPrice(r.engines.find((e) => e.id === 'image.generate')?.credits_per_job ?? null)).catch(() => {});
+      .then((r) => {
+        const of = (id: string) => r.engines.find((e) => e.id === id)?.credits_per_job ?? null;
+        setPrice(of('image.generate'));
+        setBestPrice(of('image.best'));
+      }).catch(() => {});
   }, [load]);
   useEffect(() => () => photos.forEach((p) => URL.revokeObjectURL(p.url)), [photos]);
 
@@ -79,7 +89,7 @@ export default function ImageStudioPage() {
       for (let i = 0; i < count; i++) {
         const title = count > 1 ? `${edit ? 'Edit' : 'Image'} ${i + 1} of ${count}` : edit ? 'Edit the photo' : 'Make the image';
         const r = await gate(() => callFn<{ plan: Plan }>('aro-jobs', 'job_submit', {
-          engine: 'image.generate', title, ...(browserCountry() ? { country: browserCountry() } : {}),
+          engine: best ? 'image.best' : 'image.generate', title, ...(browserCountry() ? { country: browserCountry() } : {}),
           input: { prompt: text, shape, ...(paths.length ? { reference_paths: paths } : {}) },
         }));
         ids.push(r.plan.id);
@@ -121,12 +131,22 @@ export default function ImageStudioPage() {
             <div className="mt-2 flex flex-wrap gap-2">
               {(edit ? [PHOTO_SHAPE, ...SHAPES] : SHAPES).map(([id, name]) => <button key={id} className={id === shape ? 'btn-primary' : 'btn-ghost'} onClick={() => setPicked(id)}>{name}</button>)}
             </div>
+            {bestPrice != null && !edit && (
+              <>
+                <h3 className="mt-4 font-semibold">Quality</h3>
+                <div className="mt-2 flex flex-wrap gap-2">
+                  <button className={best ? 'btn-ghost' : 'btn-primary'} aria-pressed={!best} onClick={() => setWantBest(false)}>Standard</button>
+                  <button className={best ? 'btn-primary' : 'btn-ghost'} aria-pressed={best} onClick={() => setWantBest(true)}>Best</button>
+                </div>
+                <p className="mt-2 text-sm text-text-secondary">Best is larger and more detailed, and puts many things in their right places. It takes longer.</p>
+              </>
+            )}
             <h3 className="mt-4 font-semibold">How many</h3>
             <div className="mt-2 flex gap-2">
               {[1, 2, 3, 4].map((n) => <button key={n} className={n === count ? 'btn-primary' : 'btn-ghost'} onClick={() => setCount(n)}>{n}</button>)}
             </div>
             <p className="mt-3 text-sm text-text-secondary">
-              {price != null ? `${price * count} credits (${price} per image). ` : ''}Usually under a minute an image; the first one after a quiet spell can take a few minutes. If it fails or is refused, your credits come back.
+              {each != null ? `${each * count} credits (${each} per image). ` : ''}{best ? 'Usually one to two minutes an image; the first one after a quiet spell can take several minutes. If it fails or is refused, your credits come back.' : 'Usually under a minute an image; the first one after a quiet spell can take a few minutes. If it fails or is refused, your credits come back.'}
             </p>
             <div className="mt-3 text-right">
               <button className="btn-primary" disabled={busy} onClick={start}>
@@ -138,6 +158,7 @@ export default function ImageStudioPage() {
           </div>
           <p className="mt-3 text-xs text-text-muted">{ARO_IMAGE_RULES}</p>
           <p className="mt-2 text-xs text-text-muted">{ARO_IMAGE_DISCLOSURE}</p>
+          {bestPrice != null && <p className="mt-2 text-xs text-text-muted">{ARO_IMAGE_BEST_DISCLOSURE}</p>}
           <h2 className="mb-3 mt-8 text-xl font-semibold">Your images</h2>
           {images.length === 0 ? <p className="text-text-muted">No images yet. Make one above, or ask ARO in the chat (&quot;draw…&quot;).</p>
             : <div className="space-y-3">{images.map((a) => <AssetRow key={a.id} asset={a} posterUrl={thumbs[a.id]} onClick={() => setOpen(a.id)} />)}</div>}

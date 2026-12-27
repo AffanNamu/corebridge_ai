@@ -33,7 +33,7 @@ returns jsonb language sql stable set search_path = public as $$
      and ((v.storage_bucket = 'aro-assets'
            and (v.meta->>'poster_path' like p_user || '/videos/%.jpg'
                 or (v.meta->>'poster_path' is null and a.kind = 'model3d' and v.meta->>'thumbnail_path' like p_user || '/3d/%/thumbnail.png')
-                or (v.meta->>'poster_path' is null and a.kind = 'image' and v.meta->>'thumbnail_path' like p_user || '/images/%/image.png')))
+                or (v.meta->>'poster_path' is null and a.kind = 'image' and (v.meta->>'thumbnail_path' like p_user || '/images/%/image.png' or v.meta->>'thumbnail_path' like p_user || '/images/%/preview.jpg'))))
           or (a.kind = 'text' and public.aro_electronics_picture(p_user, v.meta) is not null))
 $$;
 revoke all on function public.aro_asset_posters(text, jsonb) from public, anon, authenticated;

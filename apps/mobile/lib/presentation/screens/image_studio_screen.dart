@@ -19,6 +19,9 @@ import '../../core/providers/studio_prefill_provider.dart';
 const aroImageDisclosure = 'ARO Image 1.0 is built on FLUX.2 [klein] 4B by Black Forest Labs, an open model under the '
     'Apache-2.0 licence. Every picture carries an invisible ARO watermark and an "AI-generated" label in the file.';
 
+/// What the best quality is built on.
+const aroImageBestDisclosure = 'Best quality is ARO Image 2.0. It also uses HiDream-O1-Image by HiDream.ai, an open model under the MIT licence.';
+
 /// What ARO refuses (the same rules as the engine, aro-jobs/image_engine.ts).
 const aroImageRules = 'ARO checks every request and every picture. It does not make sexual images, images of real or '
     'named people, well-known copyrighted characters or logos, or fake documents. A refused request costs nothing.';
@@ -48,11 +51,15 @@ final imageAssetsProvider = FutureProvider.autoDispose<List<AroAsset>>((ref) asy
 });
 
 /// What one image costs, in credits (from the server, so the screen never shows an old price).
-final imagePriceProvider = FutureProvider.autoDispose<int?>((ref) async {
-  final engines = await ref.watch(jobsClientProvider).engines();
-  final row = engines.where((e) => e['id'] == 'image.generate').firstOrNull;
-  return (row?['credits_per_job'] as num?)?.toInt();
-});
+final imagePriceProvider = FutureProvider.autoDispose<int?>((ref) async => imagePriceOf(await ref.watch(imageEnginesProvider.future), 'image.generate'));
+
+/// The same for the best quality; null while the server doesn't offer it.
+final imageBestPriceProvider = FutureProvider.autoDispose<int?>((ref) async => imagePriceOf(await ref.watch(imageEnginesProvider.future), 'image.best'));
+
+final imageEnginesProvider = FutureProvider.autoDispose<List<Map<String, dynamic>>>((ref) async => [...await ref.watch(jobsClientProvider).engines()]);
+
+int? imagePriceOf(List<Map<String, dynamic>> engines, String id) =>
+    (engines.where((e) => e['id'] == id).firstOrNull?['credits_per_job'] as num?)?.toInt();
 
 /// Image Studio: pictures from a description, or edits of the user's own photos, saved to the Library.
 class ImageStudioScreen extends ConsumerStatefulWidget {
@@ -68,6 +75,8 @@ class _ImageStudioScreenState extends ConsumerState<ImageStudioScreen> {
   String? _picked;
   String get _shape => imageShapeFor(_picked, edit: _photos.isNotEmpty);
   int _count = 1;
+  bool _wantBest = false;
+  bool get _best => _wantBest && _photos.isEmpty && ref.read(imageBestPriceProvider).valueOrNull != null;
   final List<(Uint8List, String)> _photos = [];
   final List<String> _planIds = [];
   bool _starting = false;
@@ -101,7 +110,7 @@ class _ImageStudioScreenState extends ConsumerState<ImageStudioScreen> {
       for (var i = 0; i < _count; i++) {
         if (!mounted) return;
         final plan = await runWithTerms(context, ref, () => jobs.submit(
-          engine: 'image.generate',
+          engine: _best ? 'image.best' : 'image.generate',
           title: _count > 1 ? '${_photos.isEmpty ? 'Image' : 'Edit'} ${i + 1} of $_count' : (_photos.isEmpty ? 'Make the image' : 'Edit the photo'),
           input: {'prompt': prompt, 'shape': _shape, if (paths.isNotEmpty) 'reference_paths': paths},
         ));
@@ -118,7 +127,9 @@ class _ImageStudioScreenState extends ConsumerState<ImageStudioScreen> {
   @override
   Widget build(BuildContext context) {
     final studio = studioById('image')!;
-    final price = ref.watch(imagePriceProvider).valueOrNull;
+    final bestPrice = ref.watch(imageBestPriceProvider).valueOrNull;
+    final usualPrice = ref.watch(imagePriceProvider).valueOrNull;
+    final price = _best ? bestPrice : usualPrice;
     final images = ref.watch(imageAssetsProvider);
     final edit = _photos.isNotEmpty;
     return Scaffold(
@@ -194,6 +205,20 @@ class _ImageStudioScreenState extends ConsumerState<ImageStudioScreen> {
                       onSelected: (_) => setState(() => _picked = id),
                     ),
                 ]),
+                if (bestPrice != null && !edit) ...[
+                  const SizedBox(height: 16),
+                  Text('Quality', style: TextStyle(color: AppColors.textPrimary, fontSize: 15, fontWeight: FontWeight.w600)),
+                  const SizedBox(height: 8),
+                  SegmentedButton<bool>(
+                    showSelectedIcon: false,
+                    segments: const [ButtonSegment(value: false, label: Text('Standard')), ButtonSegment(value: true, label: Text('Best'))],
+                    selected: {_best},
+                    onSelectionChanged: (s) => setState(() => _wantBest = s.first),
+                  ),
+                  const SizedBox(height: 8),
+                  Text('Best is larger and more detailed, and puts many things in their right places. It takes longer.',
+                      style: TextStyle(color: AppColors.textSecondary, fontSize: 13, height: 1.35)),
+                ],
                 const SizedBox(height: 16),
                 Text('How many', style: TextStyle(color: AppColors.textPrimary, fontSize: 15, fontWeight: FontWeight.w600)),
                 const SizedBox(height: 8),
@@ -205,8 +230,9 @@ class _ImageStudioScreenState extends ConsumerState<ImageStudioScreen> {
                 ),
                 const SizedBox(height: 12),
                 Text(
-                  '${price != null ? '${price * _count} credits ($price per image). ' : ''}Usually under a minute an image; the first one after a quiet '
-                  'spell can take a few minutes. If it fails or is refused, your credits come back.',
+                  '${price != null ? '${price * _count} credits ($price per image). ' : ''}${_best ? 'Usually one to two minutes an image; the first one '
+                      'after a quiet spell can take several minutes.' : 'Usually under a minute an image; the first one after a quiet spell can take a few '
+                      'minutes.'} If it fails or is refused, your credits come back.',
                   style: TextStyle(color: AppColors.textSecondary, fontSize: 13, height: 1.35),
                 ),
                 const SizedBox(height: 8),
@@ -229,6 +255,10 @@ class _ImageStudioScreenState extends ConsumerState<ImageStudioScreen> {
           Text(aroImageRules, style: TextStyle(color: AppColors.textMuted, fontSize: 12, height: 1.35)),
           const SizedBox(height: 6),
           Text(aroImageDisclosure, style: TextStyle(color: AppColors.textMuted, fontSize: 12, height: 1.35)),
+          if (bestPrice != null) ...[
+            const SizedBox(height: 6),
+            Text(aroImageBestDisclosure, style: TextStyle(color: AppColors.textMuted, fontSize: 12, height: 1.35)),
+          ],
           const SizedBox(height: 16),
           Text('Your images', style: Theme.of(context).textTheme.titleLarge),
           const SizedBox(height: 8),

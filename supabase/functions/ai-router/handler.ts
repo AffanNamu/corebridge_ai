@@ -300,9 +300,13 @@ async function pictureToEdit(db: Db, uid: string, meant: EarlierPicture[], text:
   for (const p of meant.slice(0, 4)) {
     if (p.kind === 'photo') return { data: p.data };
     const plan = await db.rpc<any>('aro_job_plan_get', { p_user: uid, p_plan: p.planId }).catch(() => null);
-    const jobs = (Array.isArray(plan?.jobs) ? plan.jobs : []).filter((j: any) => j.engine === 'image.generate');
+    const jobs = (Array.isArray(plan?.jobs) ? plan.jobs : []).filter((j: any) => j.engine === 'image.generate' || j.engine === 'image.best');
     const done = jobs.filter((j: any) => j.state === 'completed' && typeof j.output?.storage_path === 'string' && j.output.storage_path.startsWith(`${uid}/`));
-    if (done.length) return { path: done[whichPicture(text, done.length)].output.storage_path };
+    if (done.length) {
+      // An edit is about one megapixel: the small copy of a very large picture is enough, and quick to look at.
+      const { storage_path, thumbnail_path } = done[whichPicture(text, done.length)].output;
+      return { path: typeof thumbnail_path === 'string' && thumbnail_path === storage_path.replace(/image\.png$/, 'preview.jpg') ? thumbnail_path : storage_path };
+    }
     if (jobs.some((j: any) => !['completed', 'failed', 'cancelled', 'waiting_for_user_approval'].includes(j.state))) return 'making';
   }
   return null;
@@ -647,7 +651,7 @@ export async function handleRequest(req: Request, deps: RouterDeps): Promise<Res
     const meant = canDraw && !photos.length ? followUpEdit(said, earlierPictures(parsed)) : null;
     const source = Array.isArray(meant) ? await pictureToEdit(db, user.uid, meant, said) : null;
     const foundPicture = canDraw && meant !== 'missing' && source !== 'making'
-      ? proposeImage(said, photos.length || (source ? 1 : 0), !!source) : null;
+      ? proposeImage(said, photos.length || (source ? 1 : 0), !!source, imageEnabled(env, true)) : null;
     if (canDraw && !photos.length && (meant === 'missing' || source === 'making' || (Array.isArray(meant) && !source && namesOwnPhoto(said)))) {
       return reply(source === 'making'
         ? 'That picture is still being made. Ask again when it shows.'
@@ -675,16 +679,22 @@ export async function handleRequest(req: Request, deps: RouterDeps): Promise<Res
         }
         referencePaths.push(path);
       }
-      const picture = await planFor(foundPicture);
-      const jobs = picture.jobs.map((j) => (referencePaths.length ? { ...j, input: { ...j.input, reference_paths: referencePaths } } : j));
-      const created = await db.rpc<{ plan?: { id: string }; error?: string }>('aro_job_plan_create', {
+      const start = (picture: PlanProposal) => db.rpc<{ plan?: { id: string }; error?: string }>('aro_job_plan_create', {
         p_user: user.uid,
         p_plan: {
-          title: picture.title, summary: picture.summary, notes: picture.notes, jobs,
+          title: picture.title, summary: picture.summary, notes: picture.notes,
+          jobs: picture.jobs.map((j) => (referencePaths.length ? { ...j, input: { ...j.input, reference_paths: referencePaths } } : j)),
           conversation_id: typeof body.conversationId === 'string' ? body.conversationId.slice(0, 128) : null,
         },
         p_approve: picture.autoStart === true,
       }).catch((e) => (console.warn('plan creation failed', e), null));
+      let picture = await planFor(foundPicture);
+      let created = await start(picture);
+      if (!created?.plan && picture.jobs.some((j) => j.engine === 'image.best')) {
+        // The best quality can't start (switched off, or too few credits): the standard one instead.
+        const usual = proposeImage(said, 0, false, false);
+        if (usual && !('reply' in usual)) created = await start(picture = await planFor(usual));
+      }
       if (!created?.plan) return reply(created?.error ?? 'I could not start the image just now. Try again in a moment.', meta);
       return orchestratorStream(picture.intro, { ...meta, plan: created.plan.id }, created.plan, 'image');
     }

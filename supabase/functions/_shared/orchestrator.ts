@@ -47,7 +47,7 @@ import { lengthFromText } from '../aro-jobs/model3d_engine.ts';
 import { aspectFromBrief, secondsFromBrief } from '../aro-jobs/video_engine.ts';
 import { AD_DEFAULTS, adFacts, adSubject, isAdRequest } from './video/ad.ts';
 import { animationSettings, estimateMinutes } from './animation.ts';
-import { editShapeFromText, IMAGE_CREDITS, MAX_PROMPT as IMAGE_PROMPT_MAX, MAX_REFERENCES, SHAPES, shapeFromText } from '../aro-jobs/image_engine.ts';
+import { editShapeFromText, IMAGE_BEST_CREDITS, IMAGE_CREDITS, MAX_PROMPT as IMAGE_PROMPT_MAX, MAX_REFERENCES, SHAPES, shapeFromText } from '../aro-jobs/image_engine.ts';
 import { quickRefusal } from './image_safety.ts';
 import { asksPhotoEdit, type EarlierPicture, editsEarlier, namesOwnPhoto, refersToPicture, whichPicture } from './photo_edits.ts';
 import { CAR_BRANDS, estimateShowcaseMinutes, MUSIC_VIDEO, OWN_MODEL, OWN_SONG, SHOWCASE_LIBRARY, showcaseSettings, VEHICLE_FILM } from './showcase.ts';
@@ -216,31 +216,35 @@ export function followUpEdit(text: string, earlier: EarlierPicture[]): EarlierPi
   return meant.length ? meant : namesOwnPhoto(t) ? 'missing' : null;
 }
 
+/** Asks for the best quality ("in 4K", "highest quality", "ultra detailed", "ARO Image 2"): ARO Image 2.0, when it is set up. */
+export const BEST_PICTURE = /\b(4k|8k|uhd|ultra[- ]?hd|(best|highest|top|premium|maximum|very high) quality|(high|highest) resolution|(ultra|hyper)[- ]?(realistic|detailed|realism)|(highly|very|extremely|insanely) detailed|aro image 2(\.0)?)\b/i;
+
 /**
  * A request for pictures: a plan to approve (images cost credits). One job per image. Attached photos (up to 4) are
  * edited or combined; ai-router stores them and sets reference_paths. Clear refusals are answered at once, free.
  */
-export function proposeImage(text: string, photoCount: number, followUp = false): PlanProposal | OrchestratorReply | null {
+export function proposeImage(text: string, photoCount: number, followUp = false, bestReady = false): PlanProposal | OrchestratorReply | null {
   const t = text.trim();
   if (!followUp && !isImageRequest(t, photoCount)) return null;
   const refused = quickRefusal(t);
   if (refused) return { reply: refused.message };
   const edit = photoCount > 0;
+  const best = bestReady && !edit && BEST_PICTURE.test(t);
   const { count, capped } = imageCount(t);
   // An edit keeps the photo's own shape (the engine measures it) unless another one is asked for.
   const shape = edit ? editShapeFromText(t) : shapeFromText(t) ?? 'square';
   const prompt = t.slice(0, IMAGE_PROMPT_MAX);
   const what = edit ? 'Edit' : 'Image';
   const jobs: ProposedJob[] = Array.from({ length: count }, (_, i) => ({
-    engine: 'image.generate',
+    engine: best ? 'image.best' : 'image.generate',
     title: count > 1 ? `${what} ${i + 1} of ${count}` : edit ? 'Edit the photo' : 'Make the image',
     input: { prompt, ...(shape ? { shape } : {}) },
   }));
-  const credits = count * IMAGE_CREDITS;
+  const credits = count * (best ? IMAGE_BEST_CREDITS : IMAGE_CREDITS);
   return {
     title: `${edit ? 'Photo edit' : count > 1 ? `${count} images` : 'Image'}: ${topic(t)}`,
-    summary: `ARO Image 1.0 (built on FLUX.2 [klein] 4B, an open model) ${edit ? 'edits your photo' : 'makes the picture'} in ${shape ? SHAPES[shape].label.toLowerCase() : 'its own shape'}, ` +
-      'checks it is safe and saves it to your Library with an invisible ARO watermark and an "AI-generated" label. Usually under a minute an image; ' +
+    summary: `${best ? 'ARO Image 2.0 (built on HiDream-O1-Image and FLUX.2 [klein] 4B, open models)' : 'ARO Image 1.0 (built on FLUX.2 [klein] 4B, an open model)'} ${edit ? 'edits your photo' : 'makes the picture'} in ${shape ? SHAPES[shape].label.toLowerCase() : 'its own shape'}, ` +
+      `checks it is safe and saves it to your Library with an invisible ARO watermark and an "AI-generated" label. Usually ${best ? 'one to two minutes' : 'under a minute'} an image; ` +
       'the first one after a quiet spell can take a few minutes.',
     notes: [
       ...(capped ? [`ARO Image makes up to ${MAX_IMAGES_PER_REQUEST} images at a time, so this plan has ${MAX_IMAGES_PER_REQUEST}.`] : []),
@@ -251,7 +255,7 @@ export function proposeImage(text: string, photoCount: number, followUp = false)
     jobs,
     // Chat shows only the picture (a placeholder while it is made), so the price and any limits go in this line.
     intro: [
-      `On it: ${edit ? 'editing your photo' : count > 1 ? `making ${count} images` : 'making your image'} now (${credits} credits).`,
+      `On it: ${edit ? 'editing your photo' : count > 1 ? `making ${count} images` : 'making your image'}${best ? ' in the best quality' : ''} now (${credits} credits).`,
       ...(capped ? [`ARO Image makes up to ${MAX_IMAGES_PER_REQUEST} at a time.`] : []),
       ...(photoCount > MAX_REFERENCES ? [`I'm using the first ${MAX_REFERENCES} photos.`] : []),
     ].join(' '),

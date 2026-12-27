@@ -46,7 +46,7 @@ class _ChatResultCardState extends ConsumerState<ChatResultCard> {
       final asset = await client.getAsset(widget.assetId);
       String? picture;
       if (asset.kind == AssetKind.image && asset.hasFile) {
-        picture = await client.fileUrl(asset.id);
+        picture = await client.fileUrl(asset.id, small: true);
       } else if (hasThumbnail(asset)) {
         picture = (await client.posterUrls([asset.id]))[asset.id];
       }

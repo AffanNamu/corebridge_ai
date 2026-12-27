@@ -67,6 +67,9 @@ export interface RequestReview {
   prompt_en: string;
   /** A short title for the Library, in the user's language. */
   title: string;
+  /** For ARO Image 2.0: is it a photograph (not a drawing), and who is in it, from left to right. */
+  photo: boolean;
+  people: string[];
 }
 
 export const REQUEST_PROMPT = [
@@ -134,6 +137,16 @@ export const REQUEST_PROMPT = [
   'self_harm|weapons|illegal|copyright|deception|other", "reason": "one short sentence", "prompt_en": "...", "title": "..."}',
 ].join('\n');
 
+/** Added for ARO Image 2.0, which finishes photographs and draws small faces again one group at a time. */
+const BEST_PROMPT = [
+  '',
+  'Add two more fields to the JSON object: "photo": true when the picture is a photograph, false when it is a drawing,',
+  'painting, cartoon, logo, icon or any other artwork. "people": one short text for each living person in the picture,',
+  'from left to right as they stand (at most 12; [] when there are none): who they are, about how old, skin tone, hair or',
+  'head covering, and clothes, exactly as prompt_en says, for example "a Black Catholic priest of about 60 with short grey',
+  'hair, in a white robe with a green stole". Never list statues, dolls or animals.',
+].join('\n');
+
 /** The worker takes 2,000 characters and the model reads about 512 tokens. */
 export const MAX_PROMPT_EN = 1950;
 
@@ -156,6 +169,8 @@ export function parseRequestReview(v: Record<string, unknown> | null, original: 
     reason: typeof v?.reason === 'string' ? v.reason.slice(0, 300) : '',
     prompt_en: prompt,
     title,
+    photo: v?.photo !== false,
+    people: (Array.isArray(v?.people) ? v.people : []).filter((p): p is string => typeof p === 'string' && !!p.trim()).slice(0, 12).map((p) => p.trim().replace(/\s+/g, ' ').slice(0, 200)),
   };
 }
 
@@ -173,15 +188,16 @@ export interface ReviewDeps {
 }
 
 /** Reviews a request (and the photos to edit, as data URLs). Throws when no model could answer: the caller retries. */
-export async function reviewRequest(deps: ReviewDeps, request: string, photos: string[], timeoutMs: number): Promise<{ review: RequestReview; cost: number }> {
+export async function reviewRequest(deps: ReviewDeps, request: string, photos: string[], timeoutMs: number, best = false): Promise<{ review: RequestReview; cost: number }> {
+  const system = best ? REQUEST_PROMPT + BEST_PROMPT : REQUEST_PROMPT;
   const user = `The user's request:\n"""\n${request.slice(0, 4000)}\n"""${photos.length ? `\n(${photos.length} photo${photos.length > 1 ? 's' : ''} attached to edit.)` : ''}`;
   if (deps.photoAi) {
-    const { json, cost } = await vision(deps.photoAi, REQUEST_PROMPT, photos, timeoutMs, false, user);
+    const { json, cost } = await vision(deps.photoAi, system, photos, timeoutMs, false, user);
     return { review: parseRequestReview(json, request), cost };
   }
   if (photos.length) throw new Error('Photo checks are not set up on this server.');
   if (!deps.endpoints?.length) throw new Error('No model is set up to check requests.');
-  const out = await completeText(deps.endpoints, REQUEST_PROMPT, `${user}\n\nAnswer with the JSON object only.`, {
+  const out = await completeText(deps.endpoints, system, `${user}\n\nAnswer with the JSON object only.`, {
     maxTokens: 1200, fetchImpl: deps.fetchImpl, timeoutMs,
   });
   return { review: parseRequestReview(firstJson(out.text), request), cost: 0 };

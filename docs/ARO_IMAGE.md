@@ -89,6 +89,20 @@ their own, because the two models need different versions of the same Python pac
 - **Drawings stay drawings.** The finish and the people step only run for photographs.
 - **Not tested on a GPU yet:** the three steps in one worker, both models on one 48 GB card (18.4 + 26.2 GB measured apart), and the start time.
 
+**What people get.** The engine `image.best` shares every step, safety check and money rule with `image.generate` (`aro-jobs/image_engine.ts`),
+on its own endpoint. Pictures are 2048 x 2048, 2304 x 1728, 1728 x 2304, 2560 x 1440 or 1440 x 2560. It makes new pictures only; photos are edited
+by the standard engine. Image Studio shows a Standard / Best choice, and chat uses Best when the message asks for it ("in 4K", "best quality",
+"ultra realistic", "highly detailed") and says the price in its answer. If Best can't start, chat makes a standard picture instead. Because the PNG
+is about 10 MB, screens show a small JPEG of it (`preview.jpg`, longest side 1280) and Download gives the full picture.
+
+**Switching it on (each step needs the owner's yes).**
+
+1. Test the worker once on a rented 48 GB GPU that RunPod itself stops within an hour.
+2. `python3 infra/runpod/backup/image_env.py --best <commit>` gives the endpoint's image, start command and env. Create the endpoint
+   `aro-image-best`: 48 GB GPU pool, workers min 0 / max 1.
+3. Apply `20270128000000_aro_image_best.sql` (the engine at 20 credits, and the small copies in the Library).
+4. Set the Supabase secret `ARO_IMAGE_BEST_ENDPOINT_ID`. Until then nobody sees Best, in the studio or in chat.
+
 ## What people can do
 
 - **Chat.** "Draw a lion reading a newspaper", "make me a logo for my bakery", "generate 3 poster ideas for a jazz night",
@@ -184,6 +198,7 @@ double quotes; colours as hex codes with a name; photos named by number for edit
 ## Price
 
 - **10 credits per image** (`aro_engines`, migration `20270103000000_aro_image_engine.sql`). Shown before every start.
+- **20 credits for ARO Image 2.0**, when it is switched on (`20270128000000_aro_image_best.sql`).
 - GPU: 24 GB pool (RTX 3090 / A5000 / L4) at **$0.75 per hour** while a worker runs. A warm image takes a few seconds of
   GPU (about $0.002); the first image after a quiet spell loads the model (up to about $0.05). The two Kimi checks cost
   about $0.005 together.
@@ -236,4 +251,4 @@ work in Image Studio, where the request check reads any language).
 
 ## Not built yet
 
-ARO Image 2.0 on its own endpoint, the engine and price for it, masked inpainting, upscaling, signed C2PA manifests, and more than 4 images per request.
+ARO Image 2.0's own endpoint (the worker, engine and screens are ready), masked inpainting, upscaling, signed C2PA manifests, and more than 4 images per request.

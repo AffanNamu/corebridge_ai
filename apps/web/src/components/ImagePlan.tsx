@@ -7,7 +7,7 @@ import { callFn, type Plan, TERMINAL } from '@/lib/api';
 
 /** A plan made only of pictures (ARO Image) or posters. In chat it shows as pictures, not as a plan card. */
 export function isImagePlan(plan: Plan): boolean {
-  return plan.jobs.length > 0 && plan.jobs.every((j) => j.engine === 'image.generate' || j.engine === 'poster.make');
+  return plan.jobs.length > 0 && plan.jobs.every((j) => ['image.generate', 'image.best', 'poster.make'].includes(j.engine));
 }
 
 /** The space where a picture is being made: rings that spread from the middle (green in dark mode, white on green in
@@ -41,7 +41,7 @@ export function ImageShot({ assetId, onOpen, pdf = false, notes = [] }: { assetI
 
   useEffect(() => {
     let live = true;
-    callFn<{ url: string }>('aro-assets', 'asset_url', { id: assetId })
+    callFn<{ url: string }>('aro-assets', 'asset_url', { id: assetId, as: 'small' })
       .then((r) => live && setUrl(r.url))
       .catch((e) => live && setError(e instanceof Error ? e.message : String(e)));
     return () => { live = false; };
