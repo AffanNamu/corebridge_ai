@@ -14,6 +14,7 @@ on:
       - supabase/functions/_shared/video/compose.ts
       - supabase/functions/_shared/video/storyboard.ts
       - supabase/functions/_shared/electronics/eda_runner.py
+      - supabase/functions/_shared/electronics/schematic.py
       - .github/workflows/sandbox-image.yml
   workflow_dispatch:
 
@@ -61,10 +62,15 @@ jobs:
             -t "$IMAGE:$TAG" infra/sandbox/image
           docker image ls "$IMAGE"
 
+      - name: The program xschem reads ARO's circuit diagrams as the same circuits
+        run: |
+          sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends xschem
+          python3 -B infra/sandbox/tests/test_schematic.py -v
+
       - name: Unit tests in the image, offline (ARO Sound, captions, the frame check, good and bad chip and circuit designs)
         run: |
-          docker run --rm --network none -v "$PWD/infra/sandbox:/t:ro" -v "$PWD/supabase/functions/_shared/electronics/eda_runner.py:/eda_runner.py:ro" \
-            -e ARO_EDA_RUNNER=/eda_runner.py "$IMAGE:$TAG" python -B -m unittest discover -s /t/tests -v
+          docker run --rm --network none -v "$PWD/infra/sandbox:/t:ro" -v "$PWD/supabase/functions/_shared/electronics/eda_runner.py:/eda_runner.py:ro" -v "$PWD/supabase/functions/_shared/electronics/schematic.py:/schematic.py:ro" \
+            -e ARO_EDA_RUNNER=/eda_runner.py -e ARO_SCHEMATIC=/schematic.py "$IMAGE:$TAG" python -B -m unittest discover -s /t/tests -v
 
       - name: Self-test, offline (renders a real ARO Video composition through handler.py)
         run: |

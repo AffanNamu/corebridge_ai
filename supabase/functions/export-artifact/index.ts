@@ -46,6 +46,14 @@ async function sheetPath(uid: string, assetId: string): Promise<string | undefin
   return path && /\/electronics\/[0-9a-f-]{36}\/plot\.(?:png|jpg)$/.test(path) ? path : undefined;
 }
 
+/** The circuit diagram next to the result sheet, for the program xschem. */
+async function drawingOf(uid: string, assetId: string): Promise<Uint8Array | undefined> {
+  const path = await sheetPath(uid, assetId);
+  if (!path) return undefined;
+  const { data } = await supabaseAdmin.storage.from('aro-assets').download(path.replace(/plot\.(?:png|jpg)$/, 'circuit.sch'));
+  return data ? new Uint8Array(await data.arrayBuffer()) : undefined;
+}
+
 async function sheetOf(uid: string, assetId: string): Promise<Picture | undefined> {
   const path = await sheetPath(uid, assetId);
   if (!path) return undefined;
@@ -70,8 +78,8 @@ async function buildZip(uid: string, artifactId: string, title: string, content:
   // A tested circuit or chip design comes as an engineering package: code, tests, rules, and the commands that test it again.
   const files = designPackage(content);
   if (files) {
-    const sheet = await sheetOf(uid, artifactId).catch(() => undefined);
-    return zipSync({ ...Object.fromEntries(Object.entries(files).map(([name, text]) => [name, strToU8(text)])), ...(sheet ? { 'result-sheet.png': sheet.bytes } : {}) });
+    const [sheet, drawing] = await Promise.all([sheetOf(uid, artifactId).catch(() => undefined), files['circuit.cir'] ? drawingOf(uid, artifactId).catch(() => undefined) : undefined]);
+    return zipSync({ ...Object.fromEntries(Object.entries(files).map(([name, text]) => [name, strToU8(text)])), ...(sheet ? { 'result-sheet.png': sheet.bytes } : {}), ...(drawing ? { 'circuit.sch': drawing } : {}) });
   }
   // A circuit board: the KiCad project and the factory files, as the tools wrote them (docs/BOARDS.md).
   const sheet = await sheetPath(uid, artifactId).catch(() => undefined);

@@ -18,6 +18,7 @@ in code (`_shared/electronics/design.ts`, `judge`) from the tools' numbers. The 
 | Code check | Are there faults such as lost bits, latches or missing drivers? | Verilator |
 | Simulation | Does it give the expected results, with unknown values made visible? | Icarus Verilog |
 | Second simulation | Does another simulator by other people agree, and which lines do the tests reach? | Verilator |
+| Independent model | Does it do what the contract says, as someone else understood it? A separate turn writes a model of each block in Python from the contract alone; 5,000 random clock cycles with resets are compared | Python, Icarus Verilog |
 | Random power-up | Does it still work when the registers wake up with anything in them, as in a real chip? Four starts | Verilator |
 | Two clocks | Is every signal that goes from one clock to another protected? An unprotected one is a fault; the others are listed with what protects them | Yosys, ARO follows the wires |
 | Synthesis | Can it be turned into gates, and how many? | Yosys with slang |
@@ -36,6 +37,24 @@ What makes a proof worth something here:
 - "Proven for the first 20 cycles" is reported as that, never as "proven".
 - What the proof takes for granted is printed in the report.
 - Between rounds the model can't remove or weaken a requirement, a check or a rule (`loosened`).
+
+### The independent model
+
+The tests, the rules and the code of a block come from the same turn. When that turn reads the contract wrongly, all three agree and
+everything passes. So another turn writes a model of the block in Python (`REFERENCE_SYSTEM` in `electronics_engine.ts`). It gets the
+contract, the header and the requirements, and never the code, the tests or the rules, not even when the two differ. The runner
+(`second_opinion` in `eda_runner.py`) makes the inputs itself: random ones, the largest and smallest numbers, and resets in the middle of
+the work. It plays them to the design in Icarus Verilog and to the model, and compares every output in every clock cycle.
+
+- When they differ, the writer of the model looks first. It corrects the model, or stands by it with the sentence of the contract that the
+  design breaks. Only then does the design go back to be corrected.
+- A model that can't be run, leaves outputs out or limits its inputs too much is asked again. After three turns the design goes on without
+  the comparison, and the report says "Not done" with the reason.
+- What the contract leaves open is listed in the report ("What the contract leaves open").
+- The model runs in Python without files, network or other modules than `math`, `collections`, `itertools` and `functools`, and for at most ten seconds.
+- The limit: both turns are the same AI model and read the same contract. A mistake in the contract itself is repeated by both.
+
+The idea is cocotb's (https://github.com/cocotb/cocotb): check hardware against a model in Python. None of its code is used.
 
 ### ARO's own mistakes
 
@@ -74,8 +93,20 @@ this report. The layout is a job of its own, made from the finished design (docs
 | Load on the parts | What voltage, current and power does each part see, against its limit? More than 100% fails; more than 80% is reported |
 | Temperatures | Is it still met at the coldest and the hottest? |
 | 100 builds | How many meet everything with the real tolerances of the parts? |
+| Circuit diagram | Is the drawing the circuit that was simulated? It is read back from its own lines and compared with the netlist |
 
 Tool: ngspice. Resistor and capacitor values must be ones that shops sell (E24, for resistors also E96).
+
+### The circuit diagram
+
+`schematic.py` draws the diagram from the netlist that was simulated, never from the model's words: signals from left to right, supplies above,
+ground below. It places the parts with a random search, leads the wires around the parts, and keeps the best of several drawings.
+
+- A drawing can lie. ARO reads each one back from its own lines, joins what touches, and compares every part, pin and value with the netlist.
+  When anything differs there is no drawing, and the report says so. More than 60 parts are not drawn.
+- The voltages next to the nets come from ngspice: the average in the second half of the simulation over time, else the voltage at rest.
+- The package holds `circuit.sch` for the program xschem, with ARO's own symbols inside the file. `infra/sandbox/tests/test_schematic.py`
+  lets the real xschem make a netlist from the drawings of eight circuits; it must be the one that was simulated.
 
 ### From a picture
 
@@ -136,6 +167,7 @@ contradicting assumptions, overloaded parts, a diode that fails when hot.
 
 - The FPGA speed is for the ECP5 only. Timing, layout, DRC, LVS and GDSII for a chip of one's own (ASIC) come from another
   engine (docs/CHIP_LAYOUT.md), once it is switched on.
+- Analogue circuits on a chip are not laid out: a circuit ends as a tested diagram and netlist, not as silicon.
 - No VHDL and no LTspice files. Circuit boards with Gerber and KiCad files are made by another engine (docs/BOARDS.md), once it is switched on.
 - A design must fit an ECP5-85F: about 83,000 logic cells, 156 multipliers, 3.7 Mbit of memory. A chip that runs a whole AI model is
   larger; ARO then designs its core (an int8 matrix unit) and says what the rest needs.

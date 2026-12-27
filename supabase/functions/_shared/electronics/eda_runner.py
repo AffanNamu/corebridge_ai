@@ -4,7 +4,8 @@ It reads design.json, runs the real tools and writes result.json: what each tool
 its requirements is worked out here and in design.ts from those numbers; a model's opinion plays no part in it.
 
   logic    code check (Verilator), simulation (Icarus Verilog), the same tests in a second simulator (Verilator) and on the
-           finished gates (Yosys), proofs for every input (SymbiYosys), deliberate faults that tests and proofs must notice,
+           finished gates (Yosys), a second model of the design in Python, written from its contract alone and compared in every
+           clock cycle, proofs for every input (SymbiYosys), deliberate faults that tests and proofs must notice,
            and place and route on a real chip type for the speed (nextpnr).
   circuit  ngspice: every analysis and measurement, at the temperature limits, and 100 builds with random part tolerances.
 
@@ -357,6 +358,8 @@ def logic(d: dict) -> dict:
     if r["simulation"]["passed"]:
         jobs["second"] = pool.submit(second_simulator, d, rtl)
         jobs["after"] = pool.submit(simulate, ["gates.v", d["bench_file"]], bench, "gates.vvp", 60)
+        if d.get("reference"):
+            jobs["reference"] = pool.submit(second_opinion, top, rtl, d["reference"], "ref")
         if d.get("implement", True):
             jobs["chip"] = pool.submit(implement, d, rtl)
     again_ = [(b["top"], pool.submit(block_again, b)) for b in d.get("blocks", [])] if r["simulation"]["passed"] else []
@@ -367,6 +370,11 @@ def logic(d: dict) -> dict:
         r["proof"] = done["proof"]
     if "second" in done:
         r["second_simulation"] = done["second"]
+    opinion = None
+    if "reference" in done:
+        r["reference"], opinion = done["reference"]
+        if r["reference"]["status"] != "same":
+            opinion = None
     if "chip" in done:
         r["chip"] = done["chip"]
     if "after" in done:
@@ -375,9 +383,9 @@ def logic(d: dict) -> dict:
         if after["passed"] and r.get("proof", {}).get("status") != "failed":
             # A fault may make the design hang, and that counts as noticed. A long test that was only cut short must not.
             seconds = max(20.0, 3 * after["ms"] / 1000)
-            r["faults"] = faults(d, rtl, pool, seconds)
+            r["faults"] = faults(d, rtl, pool, seconds, opinion)
             if time.time() - START < BUDGET * 0.85:
-                r["earlier"] = list(pool.map(lambda e: earlier_version(d, e, seconds), d.get("earlier", [])))
+                r["earlier"] = list(pool.map(lambda e: earlier_version(d, e, seconds, opinion), d.get("earlier", [])))
     try:
         r["structure"] = structure(d)
         if r["simulation"]["passed"] and r["structure"]:
@@ -558,6 +566,255 @@ def lively(signals: list):
     return {"from": start, "to": end, "tick": tick_seconds("wave.vcd"), "signals": rows}
 
 
+# ---------------------------------------------------------------------------------------------------------------- second opinion
+# The tests, the rules and the code come from the same head: a contract that was read wrongly is then wrong in all three, and everything
+# passes. So another turn writes a model of the block in Python from its contract alone, without seeing the code. ARO makes the inputs, plays
+# them to both and compares every output in every clock cycle. The idea of a reference model in Python next to the design is cocotb's
+# (https://github.com/cocotb/cocotb); no code of it is used here.
+
+CYCLES, PLAY_SECONDS = 5000, 10
+RESET = re.compile(r"^(?:[a-z]?rst|[a-z]*reset|clear_n|por)(?:_?[a-z0-9]+)*$", re.I)
+CLOCK = re.compile(r"^(?:[a-z]*_)?(?:clk|clock|ck)(?:_?i(?:n)?)?$", re.I)
+
+# Runs the model by itself, in an empty folder. It writes, for every cycle, the inputs and what the model expects.
+PLAYER = r"""
+import ast, builtins, collections, functools, itertools, json, math, random, sys, time
+job = json.load(sys.stdin)
+real = sys.stdout
+def stop(why):
+    json.dump({"problem": why}, real); real.flush(); sys.exit(0)
+def signed(v, bits):
+    v = int(v) & ((1 << bits) - 1)
+    return v - (1 << bits) if v >> (bits - 1) else v
+def unsigned(v, bits):
+    return int(v) & ((1 << bits) - 1)
+def split(v, bits, count, sign=False):
+    return [(signed if sign else unsigned)(int(v) >> (bits * k), bits) for k in range(count)]
+def join(values, bits):
+    return sum(unsigned(v, bits) << (bits * k) for k, v in enumerate(values))
+class Inputs(dict):
+    def __getitem__(self, name):
+        if name not in self:
+            raise KeyError("there is no input called %r; the inputs are %s" % (name, ", ".join(self)))
+        return dict.__getitem__(self, name)
+modules = {"math": math, "collections": collections, "itertools": itertools, "functools": functools}
+try:
+    tree = ast.parse(job["model"])
+except SyntaxError as e:
+    stop("It is not valid Python: %s (line %s)" % (e.msg, e.lineno))
+for x in ast.walk(tree):
+    if isinstance(x, (ast.Import, ast.ImportFrom)):
+        names = [a.name for a in x.names] if isinstance(x, ast.Import) else [x.module or ""]
+        if any(n not in modules for n in names):
+            stop("Only math, collections, itertools and functools can be imported (line %d)" % x.lineno)
+    word = x.id if isinstance(x, ast.Name) else x.attr if isinstance(x, ast.Attribute) else ""
+    if (word.startswith("__") and word != "__init__") or (isinstance(x, ast.Attribute) and word.startswith("_") and not (isinstance(x.value, ast.Name) and x.value.id == "self") and word != "__init__"):
+        stop("%s can't be used (line %d)" % (word, x.lineno))
+allowed = "abs all any bin bool bytes bytearray dict divmod enumerate filter float frozenset hex int isinstance iter len list map max min next object pow property range reversed round set sorted staticmethod str sum super tuple zip " \
+          "ValueError KeyError IndexError Exception StopIteration ZeroDivisionError AssertionError TypeError True False None __build_class__".split()
+safe = {n: getattr(builtins, n) for n in allowed}
+safe["__import__"] = lambda name, *_: modules[name]
+safe["print"] = lambda *_, **__: None
+space = {"__builtins__": safe, "__name__": "reference", "signed": signed, "unsigned": unsigned, "split": split, "join": join}
+widths = {n: b for n, b, _ in job["inputs"]}
+outs = {n: b for n, b, _ in job["outputs"]}
+def where(e):
+    tb, line = e.__traceback__, None
+    while tb:
+        if tb.tb_frame.f_code.co_filename == "reference.py":
+            line = tb.tb_lineno
+        tb = tb.tb_next
+    text = job["model"].splitlines()[line - 1].strip() if line else ""
+    return "%s: %s%s" % (type(e).__name__, str(e)[:300], " (line %d: %s)" % (line, text[:160]) if line else "")
+
+dice, own = random.Random(job["seed"]), random.Random(job["seed"] + 1)
+def wide(b):
+    # Anything, the limits, or small pieces that are each at a limit: the cases a sum or a sign goes wrong in.
+    kind = dice.random()
+    if kind < 0.5:
+        return dice.getrandbits(b)
+    if kind < 0.75:
+        return dice.choice([0, (1 << b) - 1, 1 << (b - 1), (1 << (b - 1)) - 1, 1])
+    piece = dice.choice([4, 8, 16])
+    same = dice.choice([0, (1 << piece) - 1, 1 << (piece - 1), (1 << (piece - 1)) - 1]) if dice.random() < 0.5 else None
+    v = 0
+    for k in range(0, b, piece):
+        v |= (same if same is not None else dice.choice([0, (1 << piece) - 1, 1 << (piece - 1), (1 << (piece - 1)) - 1, dice.getrandbits(piece)])) << k
+    return v & ((1 << b) - 1)
+
+try:
+    exec(compile(tree, "reference.py", "exec"), space)
+    make = space.get("Reference")
+    if not isinstance(make, type):
+        stop("There is no class called Reference")
+    for need in ("reset", "outputs", *(["clock"] if job["clocked"] else [])):
+        if not callable(getattr(make, need, None)):
+            stop("The class Reference has no method %s(self%s)" % (need, "" if need == "reset" else ", i"))
+    m = make()
+    m.reset()
+    rows, began = [], time.time()
+    often = {n: 0.5 for n in widths}
+    hold = 3 if job["reset"] else 0
+    for n in range(job["cycles"]):
+        if n % 40 == 0:
+            often = {k: dice.choice([0.05, 0.3, 0.5, 0.8, 1.0]) for k in widths}
+            slow = dice.random() < 0.3
+        if job["reset"] and n > 60 and not hold and dice.random() < 1 / 150:
+            hold = dice.randint(1, 3)
+        i = Inputs((k, (dice.random() < often[k]) * 1 if b == 1 else (rows[-1][0][k] if slow and rows and dice.random() < 0.7 else wide(b))) for k, b, _ in job["inputs"])
+        for k, b, sign in job["inputs"]:
+            if sign:
+                i[k] = signed(dict.__getitem__(i, k), b)
+        if hasattr(m, "limit"):
+            got = m.limit(i, own)
+            i = got if isinstance(got, Inputs) else Inputs(got) if isinstance(got, dict) else i
+            if set(i) != set(widths):
+                stop("limit(self, i, dice) must give back every input and no other")
+        raw = {k: unsigned(dict.__getitem__(i, k), b) for k, b in widths.items()}
+        now, expect = hold > 0, {}
+        if not now:
+            got = m.outputs(i)
+            if not isinstance(got, dict):
+                stop("outputs(self, i) must give back a dictionary")
+            for k, v in got.items():
+                if k not in outs:
+                    stop("There is no output called %r; the outputs are %s" % (k, ", ".join(outs)))
+                if v is not None:
+                    expect[k] = unsigned(v, outs[k])
+            if job["clocked"]:
+                m.clock(i)
+        else:
+            m.reset()
+            hold -= 1
+        rows.append((raw, now, expect))
+        if time.time() - began > job["seconds"]:
+            break
+except SystemExit:
+    raise
+except BaseException as e:
+    stop(where(e))
+json.dump({"rows": rows}, real)
+"""
+
+
+def play(top: str, rtl: list, p: dict, rows: list, tag: str, seconds: float = 60) -> dict:
+    """The same inputs to the design, in Icarus Verilog, which knows "unknown". Inputs change while the clock is low; the outputs are read just before it rises."""
+    ins = [(n, len(x["bits"])) for n, x in p["ports"].items() if x["direction"] == "input" and n != p["clock"]]
+    outs = [(n, len(x["bits"])) for n, x in p["ports"].items() if x["direction"] == "output"]
+    total, at, wires = sum(b for _, b in ins), 0, [".%s(clk)" % p["clock"]] if p["clock"] else []
+    for n, b in ins:
+        wires.append(".%s(v[%d:%d])" % (n, at + b - 1, at))
+        at += b
+    with open(tag + "_play.v", "w") as f:
+        f.write("`timescale 1ns/1ps\nmodule aro_play;\n  reg [%d:0] v;\n  reg clk = 0;\n%s  integer f, g;\n  %s u(%s);\n  initial begin\n    f = $fopen(\"%s_in.txt\", \"r\");\n    g = $fopen(\"%s_out.txt\", \"w\");\n"
+                "    while ($fscanf(f, \"%%h\\n\", v) == 1) begin\n      #4 $fdisplay(g, \"%s\", %s);\n      #1 clk = 1;\n      #4 clk = 0;\n      #1;\n    end\n    $fclose(g);\n    $finish;\n  end\nendmodule\n" % (
+                    max(0, total - 1), "".join("  wire [%d:0] o_%d;\n" % (b - 1, k) for k, (_, b) in enumerate(outs)), top,
+                    ", ".join([*wires, *(".%s(o_%d)" % (n, k) for k, (n, _) in enumerate(outs))]), p["tag"], tag, " ".join(["%h"] * len(outs)), ", ".join("o_%d" % k for k in range(len(outs)))))
+    made = run(["iverilog", "-g2012", "-o", tag + "_play.vvp", "-s", "aro_play", tag + "_play.v", *rtl], 60)
+    if made["code"] != 0:
+        return {"status": "error", "log": short(made["out"], 1500)}
+    ran = run(["vvp", "-N", tag + "_play.vvp"], seconds)
+    lines = open(tag + "_out.txt").read().splitlines() if os.path.exists(tag + "_out.txt") else []
+    if len(lines) != len(rows):
+        return {"status": "error", "log": short("The design stopped after %d of %d clock cycles.\n%s" % (len(lines), len(rows), ran["out"]), 1500)}
+    wrong, first, counted, seen = {}, None, {n: 0 for n, _ in outs}, {n: set() for n, _ in outs}
+    known = bool(p["reset"])
+    got_rows = []
+    for n, ((_, _, expect), line) in enumerate(zip(rows, lines)):
+        got = dict(zip((x for x, _ in outs), line.split()))
+        got_rows.append(got)
+        for name, value in expect.items():
+            mine = got[name].lower()
+            unknown = "x" in mine or "z" in mine
+            # Without a reset nothing is promised about a register before something was put into it.
+            if unknown and not known:
+                continue
+            counted[name] += 1
+            if len(seen[name]) < 9:
+                seen[name].add(value)
+            if unknown or int(mine, 16) != value:
+                wrong[name] = wrong.get(name, 0) + 1
+                first = n if first is None else first
+    r = {"status": "different" if wrong else "same", "cycles": len(rows), "resets": sum(1 for a, b in zip([(0, 0, 0), *rows], rows) if b[1] and not a[1]),
+         "compared": counted, "never": [n for n, _ in outs if not counted[n]], "values": {n: len(v) for n, v in seen.items()}}
+    if wrong:
+        r.update({"wrong": wrong, "first": first, "trace": side_by_side(p, rows, got_rows, outs, first)})
+    return r
+
+
+def side_by_side(p: dict, rows: list, got: list, outs: list, first: int) -> str:
+    """The cycles before the first difference: what went in, what came out, and what the model expects where that is something else."""
+    sign = {n for n, b, s in p["inputs"] if s} | p["signed_out"]
+    size = {n: len(x["bits"]) for n, x in p["ports"].items()}
+
+    def say(name: str, v) -> str:
+        if isinstance(v, str):
+            if set(v.lower()) & {"x", "z"}:
+                return "x"
+            v = int(v, 16)
+        if name in sign and size[name] <= 64:
+            return str(v - (1 << size[name]) if v >> (size[name] - 1) else v)
+        return str(v) if size[name] <= 16 else "0x%0*x" % ((size[name] + 3) // 4, v)
+    out = []
+    for n in range(max(0, first - 11), first + 1):
+        raw, now, expect = rows[n]
+        cells = ["%s=%s" % (k, say(k, v)) for k, v in raw.items()] + (["RESET"] if now else [])
+        ends = []
+        for name, _ in outs:
+            bad = name in expect and (set(got[n][name].lower()) & {"x", "z"} or int(got[n][name], 16) != expect[name])
+            ends.append("%s=%s%s" % (name, say(name, got[n][name]), " (the model expects %s)" % say(name, expect[name]) if bad else ""))
+        out.append("cycle %d: in %s | out %s" % (n, " ".join(cells), " ".join(ends)))
+    return "\n".join(out)[-3500:]
+
+
+def second_opinion(top: str, rtl: list, model: str, tag: str) -> tuple:
+    """(what it found, the inputs and expected outputs for more designs with the same ports)."""
+    import sys
+    import tempfile
+    ports_ = ports(top, rtl, tag)
+    if not ports_:
+        return {"status": "error", "log": "The ports of the design could not be read."}, None
+    if any(x["direction"] == "inout" for x in ports_.values()):
+        return {"status": "not_run", "log": "It has a port that is input and output at once."}, None
+    one = [n for n, x in ports_.items() if x["direction"] == "input" and len(x["bits"]) == 1]
+    clocks_ = [n for n in one if CLOCK.match(n)]
+    if clocks(top, rtl, tag) > 1 or len(clocks_) > 1:
+        return {"status": "not_run", "log": "It uses more than one clock."}, None
+    resets = [n for n in one if RESET.match(n)]
+    if len(resets) > 1:
+        return {"status": "not_run", "log": "It has more than one reset."}, None
+    clock, reset = clocks_[0] if clocks_ else None, resets[0] if resets else None
+    low = bool(reset and re.search(r"n$|_b$|_l$", re.sub(r"_in?$", "", reset, flags=re.I), re.I))
+    signs = signed_ports(rtl).get(top, set())
+    p = {"ports": ports_, "clock": clock, "reset": reset, "tag": tag, "signed_out": signs,
+         "inputs": [(n, len(x["bits"]), n in signs) for n, x in ports_.items() if x["direction"] == "input" and n not in (clock, reset)]}
+    job = {"model": model, "inputs": p["inputs"], "outputs": [(n, len(x["bits"]), n in signs) for n, x in ports_.items() if x["direction"] == "output"],
+           "clocked": bool(clock), "reset": bool(reset), "cycles": CYCLES, "seconds": PLAY_SECONDS, "seed": 11}
+    with tempfile.TemporaryDirectory() as empty:
+        try:
+            ran = subprocess.run([sys.executable, "-I", "-S", "-B", "-c", PLAYER], input=json.dumps(job).encode(), cwd=empty, env={"PATH": ""}, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=left(PLAY_SECONDS + 5))
+            got = json.loads(ran.stdout)
+        except subprocess.TimeoutExpired:
+            got = {"problem": "It never came back: look for a loop without an end."}
+        except ValueError:
+            got = {"problem": "It stopped: " + ran.stderr.decode("utf-8", "replace")[-300:]}
+    if "problem" in got:
+        return {"status": "error", "by_model": True, "log": got["problem"][:1200]}, None
+    rows = got["rows"]
+    order = [(n, len(x["bits"])) for n, x in ports_.items() if x["direction"] == "input" and n != clock]
+    with open(tag + "_in.txt", "w") as f:
+        for raw, now, _ in rows:
+            v, at = 0, 0
+            for n, b in order:
+                v |= ((int(now) ^ int(low)) if n == reset else raw[n]) << at
+                at += b
+            f.write("%x\n" % v)
+    r = play(top, rtl, p, rows, tag)
+    # An input that never moves leaves everything behind it untested.
+    r["still"] = [n for n, _, _ in p["inputs"] if len({raw[n] for raw, _, _ in rows[:2000]}) < 2]
+    return r, (p, rows)
+
+
 def block_again(b: dict) -> dict:
     """One block of a larger design: its own tests and proofs, on the files as they are in the end."""
     sim = simulate([*b["files"], b["bench_file"]], b["bench"], "again_%s.vvp" % b["top"], 60)
@@ -565,10 +822,12 @@ def block_again(b: dict) -> dict:
     if b.get("formal"):
         p = prove(b, b["files"], "again_" + b["top"], 40, False)
         out["proof"] = p["status"]
+    if b.get("reference") and sim["passed"]:
+        out["reference"] = second_opinion(b["top"], b["files"], b["reference"], "again_ref_" + b["top"])[0]["status"]
     return out
 
 
-def earlier_version(d: dict, e: dict, seconds: float) -> dict:
+def earlier_version(d: dict, e: dict, seconds: float, opinion=None) -> dict:
     """A version that was wrong, given to the tests and rules of the finished one. It shows whether they really see the mistake."""
     sim = simulate([*e["files"], d["bench_file"]], d["bench"], "was%d.vvp" % e["id"], seconds)
     out = {"id": e["id"], "compiled": sim["compiled"], "passed": sim["passed"], "checks": len(sim["checks"]), "failed": [c["name"] for c in sim["checks"] if not c["ok"]][:20],
@@ -577,15 +836,17 @@ def earlier_version(d: dict, e: dict, seconds: float) -> dict:
     if sim["passed"] and d.get("formal"):
         p = prove(d, e["files"], "was%d" % e["id"], 40)
         out.update({"proof": p["status"], "broken": p.get("broken", [])})
+    if sim["passed"] and opinion:
+        out["reference"] = play(d["top"], e["files"], opinion[0], opinion[1], "was_ref%d" % e["id"])["status"]
     return out
 
 
-def faults(d: dict, rtl: list, pool, seconds: float) -> dict:
+def faults(d: dict, rtl: list, pool, seconds: float, opinion=None) -> dict:
     """One wrong gate or connection at a time is put into the design. Good tests and proofs notice; what nobody notices was not looked at."""
     read = SLANG % (d["top"], " ".join(rtl)) + "hierarchy -top " + d["top"] + "; proc; flatten; opt; "
     listed = run(["yosys", "-q", "-p", read + "mutate -list %d -seed 7 -o faults.txt; write_rtlil base.il" % FAULTS], 60)
     if listed["code"] != 0:
-        return {"tried": 0, "noticed": 0, "by_proof": 0, "missed": []}
+        return {"tried": 0, "noticed": 0, "by_proof": 0, "by_reference": 0, "missed": []}
 
     def one(n: int, line: str):
         if time.time() - START > BUDGET * 0.85:
@@ -600,10 +861,12 @@ def faults(d: dict, rtl: list, pool, seconds: float) -> dict:
             return ("test", "")
         if d.get("formal") and prove(d, [name + ".v"], name, 20, False)["status"] == "failed":
             return ("proof", "")
+        if opinion and play(d["top"], [name + ".v"], opinion[0], opinion[1], name + "_ref")["status"] == "different":
+            return ("reference", "")
         where = re.search(r"-src (\S+)", line)
         return ("missed", where.group(1)[:120] if where else "")
     got = [x for x in pool.map(lambda x: one(*x), enumerate(open("faults.txt").read().splitlines())) if x]
-    return {"tried": len(got), "noticed": sum(k != "missed" for k, _ in got), "by_proof": sum(k == "proof" for k, _ in got),
+    return {"tried": len(got), "noticed": sum(k != "missed" for k, _ in got), "by_proof": sum(k == "proof" for k, _ in got), "by_reference": sum(k == "reference" for k, _ in got),
             "missed": sorted({w for k, w in got if k == "missed" and w})}
 
 
@@ -976,13 +1239,58 @@ def quantity(names: list) -> str:
     return kinds.pop() if len(kinds) == 1 else ""
 
 
-def draw_circuit(d: dict, r: dict) -> bool:
+def levels(d: dict, netlist: list, nets: list) -> tuple:
+    """The voltage of each net, and what that is: the average over the second half of the first simulation over time, else the voltage at rest."""
+    over = next((a for a in d["analyses"] if a["command"].split()[0].lower() == "tran"), None)
+    out = ["* ARO", *netlist, ".control", "set noaskquit"]
+    if over:
+        w = [number(x) for x in over["command"].split()[1:]]
+        begin, end = (w[2] or 0) if len(w) > 2 else 0, w[1]
+        out += [over["command"], *("meas tran aro%d avg v(%s) from=%.9g to=%.9g" % (n, x, (begin + end) / 2, end * 0.999999) for n, x in enumerate(nets))]
+    else:
+        out += ["op", *("let aro%d = v(%s)\nprint aro%d" % (n, x, n) for n, x in enumerate(nets))]
+    with open("levels.cir", "w") as f:
+        f.write("\n".join([*out, "quit 0", ".endc", ".end", ""]))
+    ran = run(["ngspice", "-b", "levels.cir"], 40)
+    got = {nets[int(m.group(1))]: float(m.group(2)) for m in re.finditer(r"^\s*aro(\d+)\s*=\s*([-+]?[\d.]+(?:e[-+]?\d+)?)", ran["out"], re.M | re.I)}
+    return got, "the average voltage in the second half of the simulation over time" if over else "the voltage at rest"
+
+
+def drawing(d: dict, r: dict):
+    """The circuit diagram (aro_schematic.py), only when it says the same circuit as the netlist. A missing one never spoils a checked result."""
+    try:
+        import aro_schematic as paper
+        netlist = [x.rstrip() for x in d["netlist"].splitlines() if x.strip()]
+        made = paper.make("\n".join(netlist), d.get("title") or "Circuit", min(12, max(2, BUDGET - 20 - (time.time() - START))))
+        volts, made["what"] = levels(d, netlist, list(made["plan"].nets))
+        made["volts"] = {n: nice(0 if abs(v) < 1e-4 else v, "V") for n, v in volts.items() if abs(v) < 1e6}
+        with open("aro-circuit.sch", "w") as f:
+            f.write(made["sch"])
+        r["schematic"] = {"ok": True, "parts": made["parts"], "nets": made["nets"]}
+        return made
+    except Exception as e:  # noqa: BLE001
+        r["schematic"] = {"ok": False, "why": str(e)[:300] or type(e).__name__}
+        return None
+
+
+def draw_circuit(d: dict, r: dict, made: dict | None = None) -> bool:
     shown = charts(d)
-    if not shown:
+    if not shown and not made:
         return False
-    each = 300
-    s = Sheet(208 + each * len(shown) + 50)
+    each, high_ = 300, 0
+    if made:
+        import aro_schematic as paper
+        x0, y0, x1, y1 = paper.size(made)
+        k = min(1.3, (W - 2 * M - 20) / (x1 - x0), 760 / (y1 - y0))
+        high_ = (y1 - y0) * k + 84
+    s = Sheet(208 + high_ + each * len(shown) + 50)
     top = header(s, d, r)
+    if made:
+        s.text("Circuit", M, top + 12, INK, 14.5, "Sans-Bold")
+        s.text("drawn from the tested netlist and read back: %d parts, %d nets, the same circuit%s" % (
+            made["parts"], made["nets"], ". Grey: " + made["what"] if made["volts"] else ""), M + 62, top + 12, SOFT, 11.5)
+        paper.paint(s, made, (W - (x1 - x0) * k) / 2, top + 40, k, made["volts"], (INK, SOFT, PAPER), LINES[0])
+        top += high_
     for i, (a, kind, rows) in enumerate(shown):
         y = top + i * each
         x0, x1, y0, y1 = M + 62, W - M - 10, y + 34, y + each - 62
@@ -1177,7 +1485,8 @@ def main() -> None:
     else:
         result = circuit(d)
     try:
-        result["picture"] = draw_logic(d, result) if d["kind"] == "logic" else draw_circuit(d, result)
+        made = None if d["kind"] == "logic" else drawing(d, result)
+        result["picture"] = draw_logic(d, result) if d["kind"] == "logic" else draw_circuit(d, result, made)
     except Exception as e:  # noqa: BLE001 - a missing picture never spoils a checked result
         result["picture"], result["picture_problem"] = False, "%s: %s" % (type(e).__name__, str(e)[:200])
     if d["kind"] != "logic":

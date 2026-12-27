@@ -97,7 +97,7 @@ Deno.test('an explanation that can\'t be drawn, says too much or claims a measur
 Deno.test('a film of a tested chip shows its own blocks, wires and simulated numbers, and the mistakes with their evidence', () => {
   const plan = (readPlan(PLAN, CHIP_BRIEF) as { plan: NonNullable<Parameters<typeof failed>[4]> }).plan;
   const block = (turn: number, n: number) => (readBlock(CHIP_TURNS[turn][1], plan, plan.blocks[n]) as { design: LogicDesign }).design;
-  const r = result(RECORDED.chip[3]), was = corrected([failed(1, 1, block(1, 0), result(RECORDED.chip[0]), plan, [])], 'mac_pe', block(2, 0), result(RECORDED.chip[1]), [], {});
+  const r = result(RECORDED.chip[4]), was = corrected([failed(1, 1, block(1, 0), result(RECORDED.chip[0]), plan, [])], 'mac_pe', block(3, 0), result(RECORDED.chip[1]), [], {});
   const spec = filmOfDesign(plan.title, r, true, '24 of 24 checks passed', was)!;
   assertEquals(problems(spec, true), []);
   const f = compile(spec);

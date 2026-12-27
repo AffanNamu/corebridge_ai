@@ -47,6 +47,7 @@ def check(spec: dict, files: dict) -> dict:
             with open(os.path.join(folder, name), "w", encoding="utf-8") as f:
                 f.write(text)
         shutil.copy(RUNNER, os.path.join(folder, "aro_eda_runner.py"))
+        shutil.copy(os.path.join(os.path.dirname(os.path.abspath(RUNNER)), "schematic.py"), os.path.join(folder, "aro_schematic.py"))
         who = {}
         if os.geteuid() == 0 and subprocess.run(["id", "sandbox"], capture_output=True).returncode == 0:
             subprocess.run(["chown", "-R", "sandbox", folder], check=True)
@@ -104,8 +105,8 @@ def earlier():
 CASES = {
     "earlier": earlier,
     "filter_earlier": lambda: check({**FILTER, "earlier": [{"id": 1, "netlist": FILTER["netlist"].replace("159n", "220n")}]}, {}),
-    "accelerator": lambda: logic("systolic", implement=True, blocks=[{**names("mac_pe"), "files": ["mac_pe.sv", "systolic.sv"]}], record=["mac_pe.sv", "systolic.sv"]),
-    "too_early": lambda: logic("systolic", swap("systolic.sv", "2*N - 1)) state <= FINISH", "2*N - 3)) state <= FINISH")),
+    "accelerator": lambda: logic("systolic", implement=True, reference=read("ref_systolic.py"), blocks=[{**names("mac_pe"), "files": ["mac_pe.sv", "systolic.sv"], "reference": read("ref_mac_pe.py")}], record=["mac_pe.sv", "systolic.sv"]),
+    "too_early": lambda: logic("systolic", swap("systolic.sv", "2*N - 1)) state <= FINISH", "2*N - 3)) state <= FINISH"), reference=read("ref_systolic.py")),
     "unsigned": lambda: logic("mac_pe", swap("mac_pe.sv", "ACC_W'(product)", "ACC_W'($unsigned(product))")),
     "no_reset": lambda: logic("mac_pe", swap("mac_pe.sv", "      acc       <= '0;\n", "")),
     "overflow": lambda: logic("mac_pe", swap("mac_pe.sv", "acc <= acc + ACC_W'(product)", "acc <= acc + ACC_W'(product[14:0])")),
@@ -136,6 +137,11 @@ CASES = {
     "filter_loose": lambda: check({**FILTER, "tolerance": {"R": 5, "C": 40, "L": 20}}, {}),
     "switch": lambda: check(SWITCH, {}),
     "switch_weak": lambda: check({**SWITCH, "parts": [{"ref": "M1", "volts": 10, "amps": 0.5, "watts": 2, "gate_volts": 4}, {"ref": "Rs", "watts": 0.06}]}, {}),
+    # Models that are wrong themselves, lazy, or want more than they may.
+    "model_wrong": lambda: logic("mac_pe", reference=read("ref_mac_pe.py").replace('i["a_in"] * i["b_in"]', 'abs(i["a_in"]) * i["b_in"]')),
+    "model_lazy": lambda: logic("mac_pe", reference=read("ref_mac_pe.py").replace(', "acc": self.total', '')),
+    "model_reads_files": lambda: logic("mac_pe", reference="import os\n" + read("ref_mac_pe.py")),
+    "model_never_ends": lambda: logic("mac_pe", reference=read("ref_mac_pe.py").replace("        if i[", "        while True: pass\n        if i[", 1)),
     "diode_heat": lambda: check({
         "kind": "circuit", "title": "Diode", "netlist": "V1 a 0 5\nR1 a k 1k\nD1 k 0 d\n.model d D(IS=1e-14)\n", "analyses": [{"title": "Rest", "command": "op", "measures": [{"name": "vd", "what": "v(k)"}], "plot": []}],
         "needs": [{"measure": "vd", "min": 0.6, "max": 0.75}], "tolerance": {"R": 1}, "temperatures": [0, 125], "parts": [{"ref": "R1", "watts": 0.125}, {"ref": "D1", "volts": 50, "amps": 0.1}]}, {}),
@@ -186,6 +192,33 @@ class Electronics(unittest.TestCase):
         self.assertEqual([two["passed"], two["proof"], two["broken"], three["compiled"]], [True, "proven", [], False])
         self.assertEqual(len({one["sha256"]["mac_pe.sv"], two["sha256"]["mac_pe.sv"], three["sha256"]["mac_pe.sv"]}), 3)
         self.assertTrue(self.got["filter_earlier"]["earlier"][0]["values"]["fc"] < 850 < self.got["filter_earlier"]["simulation"]["values"]["fc"])
+
+    def test_an_independent_model_agrees_with_a_good_design(self):
+        r = self.got["accelerator"]
+        self.assertEqual((r["reference"]["status"], r["reference"]["cycles"], r["reference"]["never"]), ("same", 5000, []), r["reference"])
+        self.assertGreater(r["reference"]["resets"], 5)
+        self.assertEqual(r["blocks"]["mac_pe"]["reference"], "same")
+
+    def test_an_independent_model_sees_what_the_tests_do_not(self):
+        r = self.got["too_early"]
+        self.assertTrue(r["simulation"]["passed"])
+        self.assertEqual(r["reference"]["status"], "different")
+        self.assertIn("done", r["reference"]["wrong"])
+        self.assertTrue(r["reference"]["trace"])
+
+    def test_a_bad_model_says_nothing_about_the_design(self):
+        self.assertEqual(list(self.got["model_wrong"]["reference"]["wrong"]), ["acc"])
+        self.assertEqual((self.got["model_lazy"]["reference"]["status"], self.got["model_lazy"]["reference"]["never"]), ("same", ["acc"]))
+        for name in ("model_reads_files", "model_never_ends"):
+            r = self.got[name]["reference"]
+            self.assertEqual((r["status"], r["by_model"]), ("error", True), r)
+            self.assertTrue(self.got[name]["simulation"]["passed"])
+
+    def test_a_circuit_comes_with_its_diagram(self):
+        for name in ("filter", "switch", "diode_heat"):
+            self.assertTrue(self.got[name]["schematic"]["ok"], self.got[name]["schematic"])
+        self.assertEqual((self.got["switch"]["schematic"]["parts"], self.got["switch"]["schematic"]["nets"]), (7, 6))
+        self.assertTrue(self.got["switch"]["picture"])
 
     def test_only_the_proof_sees_a_result_that_is_ready_too_early(self):
         r = self.got["too_early"]

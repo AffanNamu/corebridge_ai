@@ -24,14 +24,19 @@ const swap = (from: string, to: string) => (s: string) => {
   return s.replace(from, to);
 };
 
+const model = (name: string) => ({ decision: 'first', model: read(`ref_${name}.py`), open: [] });
+
 export const PLAN = JSON.parse(read('plan.json')) as Record<string, any>;
 export const CHIP_BRIEF = 'Design a 4 × 4 matrix multiplier for signed int8 numbers for a small AI accelerator, 100 MHz. No overflow, not even when every number is -128.';
 /** A sign fault in the first block, then a result that is ready two cycles too early, which no test sees. */
 export const CHIP_TURNS: Turn[] = [
   ['submit_architecture', PLAN],
   ['submit_block', block('mac_pe', swap("acc + ACC_W'(product)", "acc + ACC_W'($unsigned(product))"))],
+  ['submit_reference', model('mac_pe')],
   ['submit_block', { ...block('mac_pe'), correction: 'The product was widened without its sign, so a negative product was added as a large positive number. It is now widened as a signed number.' }],
   ['submit_block', block('systolic', swap('2*N - 1)) state <= FINISH', '2*N - 3)) state <= FINISH'))],
+  ['submit_reference', model('systolic')],
+  ['submit_reference', { decision: 'stands', model: '', reason: 'The contract says "Exactly 9 cycles after the last one done is high". The design raises done after 7.' }],
   ['submit_block', { ...block('systolic'), correction: 'The state machine waited two clock cycles too few before it said that the result is ready. It now waits until the last product is added.' }],
 ];
 
@@ -60,9 +65,74 @@ const whole = block('systolic');
 export const SPEC_TURNS: Turn[] = [
   ['submit_architecture', SPEC_PLAN],
   ['submit_block', block('mac_pe')],
+  ['submit_reference', model('mac_pe')],
   ['submit_block', { ...whole, test_bench: thousand(whole.test_bench) }],
+  ['submit_reference', model('systolic')],
   ['submit_optimised_version', { code: whole.code, change: 'Nothing yet.' }],
   ['submit_optimised_version', { code: read('systolic_fast.sv'), change: 'The product of each processing element is now kept in a register, so the multiplication and the addition no longer share one clock cycle.' }],
+];
+
+/** A contract that was read wrongly: the code, its tests and its rules all say that up wins when both buttons are pressed. Only a model from another turn differs. */
+export const MISREAD_BRIEF = 'Design a volume counter in Verilog from 0 to 15 with an up and a down button. When both are pressed it stays where it is.';
+const HEAD = 'module volume (\n  input  logic       clk,\n  input  logic       rst_n,\n  input  logic       up,\n  input  logic       down,\n  output logic [3:0] q\n);';
+const volume = (both: 'up' | 'stay'): Record<string, any> => {
+  const only = both === 'up' ? 'up' : 'up && !down', less = both === 'up' ? 'down' : 'down && !up';
+  return {
+    code: `${HEAD}\n  always_ff @(posedge clk) begin\n    if (!rst_n) q <= '0;\n    else if (${only}) begin if (q != 4'd15) q <= q + 4'd1; end\n    else if (${less}) begin if (q != 4'd0) q <= q - 4'd1; end\n  end\nendmodule\n`,
+    test_bench: `\`timescale 1ns/1ps
+module tb_volume;
+  logic clk = 0, rst_n = 0, up = 0, down = 0;
+  logic [3:0] q;
+  int seed = 1, want = 0, bad = 0;
+  volume u (.*);
+  always #5 clk = ~clk;
+  task check(string name, logic [3:0] w); if (q === w) $display("ARO_CHECK PASS %s", name); else $display("ARO_CHECK FAIL %s (expected %0d, got %0d) at %0t", name, w, q, $time); endtask
+  initial begin
+    repeat (3) @(negedge clk);
+    check("R1 zero after reset", 0); rst_n = 1;
+    up = 1; repeat (20) @(negedge clk); check("R1 stops at 15", 15);
+    up = 0; down = 1; repeat (20) @(negedge clk); check("R1 stops at 0", 0);
+    down = 0; up = 1; repeat (3) @(negedge clk); down = 1; @(negedge clk); check("R2 both buttons", ${both === 'up' ? 4 : 3});
+    down = 0; up = 0; repeat (3) @(negedge clk); check("R1 stays without a button", ${both === 'up' ? 4 : 3});
+    want = q;
+    for (int t = 0; t < 200; t++) begin
+      up = $random(seed); down = $random(seed); @(negedge clk);
+      if (${only}) begin if (want < 15) want++; end else if (${less}) begin if (want > 0) want--; end
+      if (q !== want[3:0]) bad++;
+    end
+    if (bad == 0) $display("ARO_CHECK PASS R1 R2 200 random cases"); else $display("ARO_CHECK FAIL R1 R2 200 random cases (%0d wrong) at %0t", bad, $time);
+    $display("ARO_END"); $finish;
+  end
+endmodule
+`,
+    rules: `module fv_volume(input logic clk, input logic rst_n, input logic up, input logic down);\n  logic [3:0] q;\n  volume u (.*);\n  logic started = 0;\n  always_ff @(posedge clk) begin\n    started <= 1;\n    if (!started) assume (!rst_n);\n    if (started) begin\n` +
+      `      R1_reset: assert ($past(rst_n) || q == 0);\n      R1_never_wraps: assert (!($past(q) == 15 && $past(rst_n)) || q >= 14);\n      R2_both: assert (!($past(rst_n) && $past(up) && $past(down)) || q == ${both === 'up' ? "($past(q) == 15 ? 4'd15 : $past(q) + 4'd1)" : '$past(q)'});\n    end\n  end\nendmodule\n`,
+    rule_list: [{ name: 'R1_reset', text: 'Zero after a reset', requirement: 'R1' }, { name: 'R1_never_wraps', text: 'Never jumps from 15 to 0', requirement: 'R1' }, { name: 'R2_both', text: 'What happens with both buttons', requirement: 'R2' }], notes: 'A counter that stops at both ends.',
+  };
+};
+const VOLUME = `class Reference:
+    def reset(self):
+        self.q = 0
+
+    def outputs(self, i):
+        return {"q": self.q}
+
+    def clock(self, i):
+        if i["up"] != i["down"]:
+            self.q = min(15, max(0, self.q + (1 if i["up"] else -1)))
+`;
+export const MISREAD_TURNS: Turn[] = [
+  ['submit_architecture', {
+    title: 'Volume counter', summary: 'A counter from 0 to 15 with an up and a down button.', clock_mhz: 50, assumptions: [],
+    requirements: [{ text: 'Counts from 0 to 15 with up and down and stops at both ends', source: 'user' }, { text: 'Stays where it is when both buttons are pressed', source: 'user' }],
+    blocks: [{ name: 'volume', purpose: 'The counter.', behaviour: 'At each rising edge: rst_n low sets q to 0. up alone adds 1 and stops at 15, down alone takes 1 away and stops at 0. With both or none q stays.', header: HEAD, uses: [] }],
+  }],
+  ['submit_block', volume('up')],
+  // The first model has a mistake in its code; ARO's harness finds it before anything is said about the design.
+  ['submit_reference', { decision: 'first', model: VOLUME.replace('i["up"] !=', 'i["plus"] !='), open: [] }],
+  ['submit_reference', { decision: 'corrected', model: VOLUME, reason: 'The input is called up.', open: ['How long a button has to be pressed'] }],
+  ['submit_reference', { decision: 'stands', model: '', reason: 'The contract says "With both or none q stays." The design counts up when both are pressed.' }],
+  ['submit_block', { ...volume('stay'), correction: 'Up won when both buttons were pressed. Now the counter stays.' }],
 ];
 
 export const FILTER_BRIEF = 'Design and simulate a 1 kHz low-pass filter for a 5 V signal.';

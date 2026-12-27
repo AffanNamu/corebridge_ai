@@ -54,7 +54,7 @@ begin
     -- The sheet, and beside it the files of a circuit board. A path without a file is no error for the storage.
     select 'aro-assets', f.path
       from aro_asset_versions v join aro_assets a on a.id = v.asset_id
-      cross join lateral (values (aro_electronics_picture(p_user, v.meta)), (regexp_replace(aro_electronics_picture(p_user, v.meta), 'plot\.(png|jpg)$', 'board.zip'))) f(path)
+      cross join lateral (values (aro_electronics_picture(p_user, v.meta)), (regexp_replace(aro_electronics_picture(p_user, v.meta), 'plot\.(png|jpg)$', 'board.zip')), (regexp_replace(aro_electronics_picture(p_user, v.meta), 'plot\.(png|jpg)$', 'circuit.sch'))) f(path)
      where a.id = p_id and a.user_id = p_user and a.kind = 'text' and aro_electronics_picture(p_user, v.meta) is not null
        and not exists (select 1 from aro_asset_versions o where o.asset_id <> p_id and o.meta->>'poster_path' = v.meta->>'poster_path')
   ) x;

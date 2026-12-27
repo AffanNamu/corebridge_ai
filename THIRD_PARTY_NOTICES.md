@@ -260,6 +260,10 @@ by ARO contains cells of SKY130; its READ ME names them and their licence.
 Reading the finished factory files back and comparing them with the design is an idea of **copperweft**
 (https://github.com/tdaira/copperweft, MIT OR Apache-2.0); no code of it is used.
 
+Comparing each block of a digital design with a model of it in Python is an idea of **cocotb** (https://github.com/cocotb/cocotb, BSD-3-Clause); no code of
+it is used. The circuit diagrams are written in the file format of **xschem** (https://github.com/StefanSchippers/xschem, GPL-2.0-or-later) with ARO's own symbols;
+nothing of xschem is used or shipped, it only checks the drawings in the tests.
+
 The order of work, several checks and the approach of the current calculation in
 `supabase/functions/_shared/electronics/pcb_runner.py` follow **kicad-pcb-workflow** (https://github.com/hminhphi/kicad-pcb-workflow):
 

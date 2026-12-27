@@ -5,6 +5,7 @@
 import type { Replay } from './corrections.ts';
 import type { ToolDefinition } from '../llm/tool_chat.ts';
 import { EDA_RUNNER } from './runner.ts';
+import { SCHEMATIC } from './schematic.ts';
 
 export type Source = 'user' | 'aro';
 
@@ -121,6 +122,32 @@ export interface Curves { title: string; log: boolean; xunit: string; unit: stri
 
 export interface Crossing { from: string; from_clock: string; to: string; to_clock: string; kind: 'safe' | 'bus' | 'held' | 'bare'; bits: number }
 
+/** The design next to a model of it that another turn wrote from the contract alone. */
+export interface SecondOpinion {
+  status: 'same' | 'different' | 'error' | 'not_run';
+  /** The fault is in the model's code, not in the tools. */
+  by_model?: boolean;
+  cycles?: number; resets?: number; compared?: Record<string, number>; never?: string[]; still?: string[]; wrong?: Record<string, number>; first?: number; trace?: string; log?: string;
+  /** Why the writer of the model stays with it, with the sentence of the contract. */
+  says?: string;
+}
+
+/** The model as it was written, kept while its block is being worked on. */
+export interface Reference {
+  model: string;
+  /** What the contract doesn't decide, in the words of the writer. */
+  open: string[];
+  /** Turns spent on it. */
+  asked: number;
+  says?: string;
+  /** The version of the design it was last held against and stood. */
+  at?: number;
+  /** What to correct in the next turn. */
+  fix?: string[];
+  /** No usable model was written, and why. */
+  none?: string;
+}
+
 /** result.json of eda_runner.py. */
 export interface EdaResult {
   tools: Record<string, string>;
@@ -145,12 +172,15 @@ export interface EdaResult {
     /** The assumptions leave no way for the design to run, so the proof says nothing. */
     idle?: boolean; reached?: boolean; unreached?: string[];
   };
-  faults?: { tried: number; noticed: number; by_proof: number; missed: string[] };
+  faults?: { tried: number; noticed: number; by_proof: number; by_reference?: number; missed: string[] };
+  reference?: SecondOpinion;
+  /** The circuit diagram, read back from its own lines and compared with the netlist. */
+  schematic?: { ok: boolean; parts?: number; nets?: number; why?: string };
   chip?: { ok: boolean; device?: string; mhz?: number | null; used?: Record<string, [number, number]>; stopped?: boolean; log?: string; path?: SlowPath };
   structure?: Structure | null;
   waves?: Waves | null;
   curves?: Curves[];
-  blocks?: Record<string, { passed: boolean; checks: number; log: string; proof?: string }>;
+  blocks?: Record<string, { passed: boolean; checks: number; log: string; proof?: string; reference?: string }>;
   // circuit
   stress?: { ref: string; what: 'volts' | 'amps' | 'watts' | 'gate_volts'; value: number; limit: number; percent: number }[];
   temperatures?: { celsius: number; values: Record<string, number | null>; failed: string[] }[];
@@ -164,6 +194,7 @@ export interface DoneBlock {
   design: LogicDesign;
   result: EdaResult;
   rounds: number;
+  reference?: Reference;
 }
 
 export interface Verdict {
@@ -177,6 +208,8 @@ export interface Verdict {
 
 export const RESULT_FILE = 'aro-result.json';
 export const PLOT_FILE = 'aro-plot.txt';
+/** The circuit diagram, for the program xschem. */
+export const DRAWING_FILE = 'aro-circuit.sch';
 export const EDA_SECONDS = 290;
 export const MAX_BLOCKS = 12;
 const TOOLS_NEEDED = { logic: ['Verilator', 'Icarus Verilog', 'Yosys', 'SymbiYosys', 'nextpnr'], circuit: ['ngspice'] } as const;
@@ -245,6 +278,20 @@ export const BLOCK_TOOL: ToolDefinition = {
         type: 'array', maxItems: 3, description: 'Only when an earlier block has a fault: its complete corrected module',
         items: { type: 'object', additionalProperties: false, required: ['name', 'code'], properties: { name: text('The block', 40), code: { type: 'string', maxLength: MAX_CODE } } },
       },
+    },
+  },
+};
+
+export const REFERENCE_TOOL: ToolDefinition = {
+  name: 'submit_reference',
+  description: 'Submit the model of the block in Python. ARO plays the same inputs to it and to the design and compares every output in every clock cycle.',
+  parameters: {
+    type: 'object', additionalProperties: false, required: ['decision', 'model'],
+    properties: {
+      decision: { type: 'string', enum: ['first', 'corrected', 'stands'], description: 'first: the first version. corrected: the model was wrong and this one is right. stands: the model follows the contract and the design breaks it' },
+      model: { type: 'string', maxLength: 20_000, description: 'The complete Python code with the class Reference; empty only when it stands' },
+      reason: text('When corrected: what was wrong. When it stands: the sentence of the contract that the design breaks, word for word, and what the design does instead', 1000),
+      open: { type: 'array', maxItems: 6, items: text('Something about an output that the contract does not decide, so you left it out', 240) },
     },
   },
 };
@@ -453,6 +500,17 @@ export function readBlock(a: Record<string, any>, plan: LogicPlan, block: BlockP
   return { design: { kind: 'logic', block: block.name, code, bench, rules, rule_list, notes: String(a.notes).trim(), corrected } };
 }
 
+/** The model as it was submitted, or what is wrong with it. `last` is the one before. */
+export function readReference(a: Record<string, any>, last?: Reference): { reference: Reference } | { problems: string[] } {
+  const asked = (last?.asked ?? 0) + 1, model = tidy(String(a.model ?? '').replace(/^```\w*\n|\n```\s*$/g, '')), reason = String(a.reason ?? '').trim(), open = strings(a.open, 6);
+  if (a.decision === 'stands' && last?.model) {
+    if (reason.length < 20) return { problems: ['Say in reason which sentence of the contract the design breaks, word for word.'] };
+    return { reference: { model: last.model, open: open.length ? open : last.open, asked, says: reason } };
+  }
+  if (!/^class\s+Reference\b/m.test(model)) return { problems: ['The code must hold a class called Reference with the methods reset, outputs and clock.'] };
+  return { reference: { model, open, asked } };
+}
+
 const COMMAND = /^(?:tran|ac|dc|op)(?: +[A-Za-z0-9_.+-]+)*$/i;
 const EXPRESSION = /^[\w\s.()+\-*/=,#@[\]'<>]+$/;
 const DOT_LINES = /^\.(?:model|subckt|ends|param|ic|nodeset|func|global|options?|temp)\b/i;
@@ -587,7 +645,7 @@ export function sources(d: LogicDesign, done: DoneBlock[]): Record<string, strin
 }
 
 /** The sandbox job for one design. For a block of a larger design, `done` holds the blocks before it. */
-export function edaFiles(d: Design, plan?: LogicPlan, done: DoneBlock[] = [], was: { list: Record<string, unknown>[]; files: Record<string, string> } = { list: [], files: {} }): { files: Record<string, string>; command: string } {
+export function edaFiles(d: Design, plan?: LogicPlan, done: DoneBlock[] = [], was: { list: Record<string, unknown>[]; files: Record<string, string> } = { list: [], files: {} }, reference?: Reference): { files: Record<string, string>; command: string } {
   const files: Record<string, string> = {};
   let spec: Record<string, unknown>;
   if (d.kind === 'circuit') {
@@ -605,10 +663,11 @@ export function edaFiles(d: Design, plan?: LogicPlan, done: DoneBlock[] = [], wa
     const names = (block: string) => ({ top: block, bench: `tb_${block}`, bench_file: `tb_${block}.sv`, formal: `fv_${block}`, formal_file: `fv_${block}.sv` });
     spec = {
       kind: d.kind, title: whole ? plan!.title : `${plan!.title}: ${d.block}`, ...names(d.block), files: Object.keys(code), covers: /\bcover\s*\(/.test(noComments(d.rules)),
-      mhz: plan!.mhz, implement: whole, blocks: again.map((b) => ({ ...names(b.design.block), files: Object.keys(code) })), record: Object.keys(code),
+      mhz: plan!.mhz, implement: whole, ...(reference?.model ? { reference: reference.model } : {}),
+      blocks: again.map((b) => ({ ...names(b.design.block), files: Object.keys(code), ...(b.reference?.model ? { reference: b.reference.model } : {}) })), record: Object.keys(code),
     };
   }
-  return { files: { ...files, ...was.files, 'design.json': JSON.stringify(was.list.length ? { ...spec, earlier: was.list } : spec), 'aro_eda_runner.py': EDA_RUNNER }, command: `ARO_EDA_SECONDS=${EDA_SECONDS - 30} python3 aro_eda_runner.py` };
+  return { files: { ...files, ...was.files, 'design.json': JSON.stringify(was.list.length ? { ...spec, earlier: was.list } : spec), 'aro_eda_runner.py': EDA_RUNNER, ...(d.kind === 'circuit' ? { 'aro_schematic.py': SCHEMATIC } : {}) }, command: `ARO_EDA_SECONDS=${EDA_SECONDS - 30} python3 aro_eda_runner.py` };
 }
 
 /** The tools this server is missing (an older sandbox image). */
@@ -692,6 +751,11 @@ function judgeLogic(d: LogicDesign, r: EdaResult, plan: LogicPlan, problems: str
   if (bare.length) problems.push(`Signals go from one clock to another without protection, which fails now and then in a real chip and never in a simulation. Send one bit through two registers of the new clock, one straight after the other and with nothing else reading the first; send several bits through a handshake or a FIFO with Gray-coded pointers:\n${list(bare.slice(0, 8).map((x) => `${x.from} (${x.from_clock}) is used by ${x.to} (${x.to_clock})`))}`);
   if ((r.clocks ?? 1) > 1 && r.crossings_problem) weak.push('The signals between the clocks could not be looked at.');
   if (two?.coverage && two.coverage.reached / two.coverage.lines < 0.9) weak.push(`The tests reach only ${two.coverage.reached} of ${two.coverage.lines} lines of the design. Not reached: ${two.coverage.missed.slice(0, 10).join(', ')}.`);
+  const ref = r.reference;
+  if (ref?.status === 'different' && sim?.passed) {
+    problems.push(`Another engineer wrote a model of ${d.block} in Python from its contract alone, without seeing your code. In ${Object.entries(ref.wrong ?? {}).map(([n, k]) => `${k} clock cycles for ${n}`).join(', ')} (of ${ref.cycles} with random inputs) it expects something else.${
+      ref.says ? ` They looked at it again and stay with it: ${ref.says}` : ''}\nRead the contract again. Correct the design and add a check of this case to the test bench. The cycles before the first difference:\n${ref.trace}`);
+  }
   if (r.gates_simulation && !r.gates_simulation.passed) {
     const what = r.gates_simulation.compiled ? 'gives other results than the code' : "can't be run with this test bench (is a parameter of the top module changed in it, or an inner signal read?)";
     (r.gates_simulation.compiled ? problems : weak).push(`After synthesis the design ${what}.\n${r.gates_simulation.log}`);
@@ -699,6 +763,7 @@ function judgeLogic(d: LogicDesign, r: EdaResult, plan: LogicPlan, problems: str
   for (const [name, b] of Object.entries(r.blocks ?? {})) {
     if (!b.passed) problems.push(`The block ${name} no longer passes its own tests:\n${b.log}`);
     if (b.proof === 'failed') problems.push(`The rules of the block ${name} are no longer true.`);
+    if (b.reference === 'different') problems.push(`The block ${name} no longer does what the independent model of it does.`);
   }
   if (sim?.passed && (sim.checks?.length ?? 0) < 5) weak.push('Fewer than 5 checks: test reset, ordinary cases, the limits, and what must not happen.');
   if (whole && sim?.passed) {

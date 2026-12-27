@@ -15,6 +15,10 @@ export function patches(report: string): Record<string, string> {
   return Object.fromEntries([...report.matchAll(/^\*\*(corrections\/\d\d_\w+\.patch)\*\*\n\n```diff\n([\s\S]*?)\n```$/gm)].map((m) => [m[1], `${m[2]}\n`]));
 }
 
+/** The independent models: "**ref_mac_pe.py**" and the block under it. */
+const models = (report: string): Record<string, string> =>
+  Object.fromEntries([...report.matchAll(/^\*\*(ref_\w+\.py)\*\*\n\n```python\n([\s\S]*?)\n```$/gm)].map((m) => [`reference/${m[1]}`, `${m[2]}\n`]));
+
 const contains = (code: string, name: string) => new RegExp(`\\b${name}\\s*(?:#\\s*\\(|\\w+\\s*\\()`).test(code.replace(/\/\*[\s\S]*?\*\//g, ' ').replace(/\/\/.*$/gm, ' '));
 
 /** run.sh corrections: goes back from the finished design, one correction at a time, and runs the final tests and rules on each wrong version. */
@@ -55,7 +59,7 @@ function chip(report: string, code: Record<string, string>): Record<string, stri
   const changed = named.filter((n) => n.startsWith('optimised/')).map((n) => n.slice(10));
   const fixed = patches(report), fixes = Object.keys(fixed);
   const mhz = Number(report.match(/\(needed: ([\d.]+) MHz/)?.[1] ?? 50);
-  const out: Record<string, string> = { ...fixed };
+  const out: Record<string, string> = { ...fixed, ...models(report) };
   for (const [name, text] of Object.entries(code)) {
     if (name.startsWith('optimised/')) out[`optimised/rtl/${name.slice(10)}`] = text;
     else out[`${name.startsWith('tb_') ? 'tests' : name.startsWith('fv_') ? 'formal' : 'rtl'}/${name}`] = text;
@@ -149,13 +153,14 @@ export function designPackage(report: string): Record<string, string> | null {
   if (!files) return null;
   const title = report.match(/^# (.+)$/m)?.[1] ?? 'Design', result = report.match(/^\*\*Result: (.+)\*\*$/m)?.[1] ?? '';
   const known: Record<string, string> = {
-    'rtl/': 'the design in SystemVerilog, one file for each block', 'tests/': 'the test benches', 'formal/': 'the rules, and how SymbiYosys proves them', 'optimised/rtl/': 'the files that differ in the optimised version',
+    'rtl/': 'the design in SystemVerilog, one file for each block', 'tests/': 'the test benches', 'formal/': 'the rules, and how SymbiYosys proves them', 'reference/': 'the independent model of each block in Python, written from its contract', 'optimised/rtl/': 'the files that differ in the optimised version',
     'corrections/': 'what ARO changed after each of its own mistakes', 'circuit.cir': 'the circuit with its analyses, for ngspice', 'run.sh': 'runs the checks again', 'SHA256SUMS': 'the marks of the design files that were tested (sha256sum -c SHA256SUMS)',
   };
   const readme = [
     `# ${title}`, '', result.charAt(0).toUpperCase() + result.slice(1), '', 'Tested in software only. It was not built or measured. Have an engineer review it before anything is made from it.', '',
     '## What is in here', '', '- `REPORT.md`: requirements, results, what was not checked',
-    ...Object.entries(known).filter(([k]) => Object.keys(files).some((f) => f.startsWith(k))).map(([k, v]) => `- \`${k}\`: ${v}`), '- `result-sheet.png`: the result on one page, when there is one', '',
+    ...Object.entries(known).filter(([k]) => Object.keys(files).some((f) => f.startsWith(k))).map(([k, v]) => `- \`${k}\`: ${v}`), '- `result-sheet.png`: the result on one page, when there is one',
+    ...(/^\| Circuit diagram.*the same circuit/m.test(report) ? ['- `circuit.sch`: the circuit diagram, for xschem (https://xschem.sourceforge.io); it needs no library'] : []), '',
     '## Run it again', '', LICENCES, '', '```', 'bash run.sh', '```', '',
   ].join('\n');
   return { 'README.md': readme, 'REPORT.md': report, ...files };

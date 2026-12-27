@@ -6,7 +6,7 @@ import { filmOfDesign } from '../explain/from_design.ts';
 import { problems } from '../explain/scene.ts';
 import { cautions, hazardIn, usedOnPatients } from '../visual/safety.ts';
 import {
-  amount, assumed, type CircuitDesign, type Crossing, type Deliverable, type DoneBlock, type EdaResult, evidence, inside, type LogicDesign, type LogicPlan, proven, range, sources, STRESS_UNIT, type Verdict,
+  amount, assumed, type CircuitDesign, type Crossing, type Deliverable, type DoneBlock, type EdaResult, evidence, inside, type LogicDesign, type LogicPlan, proven, range, type Reference, type SecondOpinion, sources, STRESS_UNIT, type Verdict,
 } from './design.ts';
 import { comparedWithPicture, PICTURE_KINDS, type Seen } from './picture.ts';
 
@@ -24,6 +24,7 @@ export function limits(kind: 'logic' | 'circuit', r: EdaResult, brief: string, c
   const out = kind === 'logic'
     ? [
       'The proof covers the rules in this report and nothing else. A behaviour that no rule and no requirement mentions was not looked at.',
+      ...(r.reference?.status === 'same' ? ['The independent model was written by the same kind of AI in a separate turn. It finds what was read or coded wrongly once; what the contract itself says wrongly, it repeats.'] : []),
       r.chip?.ok
         ? 'The speed is for this FPGA type, worst case, with the pins not yet assigned. Another FPGA or a chip of your own gives other figures.'
         : 'Speed on a real chip type was not measured.',
@@ -77,6 +78,13 @@ function crossed(r: EdaResult): string {
   if (!r.crossings.length) return 'None found';
   return r.crossings.slice(0, 12).map((x) => `\`${x.from}\` to \`${x.to}\`: ${CROSS[x.kind]}`).join('; ') + (r.crossings.length > 12 ? `; and ${r.crossings.length - 12} more` : '');
 }
+/** What the comparison with the independent model gave, in a few words. */
+export function opinion(o: SecondOpinion | undefined, none = ''): string {
+  if (!o) return `Not done${none ? `: ${none}` : ''}`;
+  if (o.status === 'same') return `The same in ${count(o.cycles ?? 0, 'random clock cycle')}${o.resets ? ` with ${count(o.resets, 'reset')}` : ''}${o.never?.length ? `; not compared: ${o.never.map((n) => `\`${n}\``).join(', ')}` : ''}${o.still?.length ? `; never moved: ${o.still.map((n) => `\`${n}\``).join(', ')}` : ''}`;
+  if (o.status === 'different') return `**Other results** for ${Object.keys(o.wrong ?? {}).map((n) => `\`${n}\``).join(', ')}`;
+  return `Not done: ${(o.status === 'not_run' ? o.log ?? '' : 'the model could not be run').replace(/\.$/, '')}`;
+}
 const proofWords = (r: EdaResult) => (!r.proof ? 'Not done' : r.proof.idle ? '**Not valid**: the assumptions contradict each other' : PROOF[r.proof.status](r));
 
 /** An optimised version next to the finished design; `why` when none was kept. */
@@ -121,7 +129,7 @@ export function delivered(kind: Deliverable['kind'], r: EdaResult, whole: boolea
 }
 
 /** The report of a digital design. `d` is the last block that was tested, `done` the ones before it; `stoppedAt` is a later block that never got to a test. */
-export function logicReport(plan: LogicPlan, d: LogicDesign, r: EdaResult, v: Verdict, done: DoneBlock[], brief: string, rounds: number, stoppedAt = d.block, seen?: Seen, f?: Faster, mistakes: string[] = []): string {
+export function logicReport(plan: LogicPlan, d: LogicDesign, r: EdaResult, v: Verdict, done: DoneBlock[], brief: string, rounds: number, stoppedAt = d.block, seen?: Seen, f?: Faster, mistakes: string[] = [], reference?: Reference): string {
   const whole = d.block === plan.blocks[plan.blocks.length - 1].name;
   const good = v.passed && whole;
   const sim = r.simulation, s = r.synthesis, checks = sim?.checks ?? [], passed = checks.filter((c) => c.ok).length;
@@ -154,6 +162,7 @@ export function logicReport(plan: LogicPlan, d: LogicDesign, r: EdaResult, v: Ve
       ['Turned into gates', s?.ok ? `${count(s.gates, 'gate')}, ${count(s.flipflops, 'flip-flop')}, ${s.latches ? `**${s.latches} unwanted latches**` : 'no unwanted latches'}` : '**Not possible**', 'Yosys'],
       ['The same tests on the gates', !r.gates_simulation ? 'Not done' : r.gates_simulation.passed ? 'Same results' : '**Other results**', 'Icarus Verilog'],
       ['Rules proven', proofWords(r), 'SymbiYosys'],
+      ['An independent model in Python, written from the contract without seeing the code', opinion(r.reference, reference?.none), 'Python, Icarus Verilog'],
       ['Faults planted on purpose', f?.tried ? `${f.noticed} of ${f.tried} noticed` : 'Not done', 'Yosys'],
       ['Placed and wired on a real FPGA type', !c ? 'Not done' : !c.ok ? '**Not possible**' : `${c.device}: ${c.mhz ? `${c.mhz} MHz (needed: ${plan.mhz} MHz${plan.mhz_source === 'aro' ? ', chosen by ARO' : ''})` : 'fits'}`, 'nextpnr'],
       ['Built and measured', 'Not done', ''],
@@ -178,13 +187,13 @@ export function logicReport(plan: LogicPlan, d: LogicDesign, r: EdaResult, v: Ve
     }
   }
 
-  const blocks = [...done, ...(whole ? [] : [{ design: d, result: r, rounds }])];
+  const blocks: DoneBlock[] = [...done, ...(whole ? [] : [{ design: d, result: r, rounds }])];
   if (plan.blocks.length > 1) {
     out.push('## Blocks', '', 'Each block was designed, tested and proven by itself before the next one was built on it.', '',
-      ...table(['Block', 'What it is for', 'Checks', 'Rules', 'Faults noticed', 'Gates'], plan.blocks.map((b) => {
+      ...table(['Block', 'What it is for', 'Checks', 'Rules', 'Independent model', 'Faults noticed', 'Gates'], plan.blocks.map((b) => {
         const x = b.name === d.block ? { result: r } : blocks.find((y) => y.design.block === b.name);
         const q = x?.result, n = q?.simulation?.checks ?? [];
-        return [`\`${b.name}\``, b.purpose, q ? `${n.filter((c) => c.ok).length} of ${n.length}` : 'Not started', q ? (proven(q) ? 'Proven' : proofWords(q)) : '', q?.faults?.tried ? `${q.faults.noticed} of ${q.faults.tried}` : '', q?.synthesis?.ok ? q.synthesis.gates.toLocaleString('en') : ''];
+        return [`\`${b.name}\``, b.purpose, q ? `${n.filter((c) => c.ok).length} of ${n.length}` : 'Not started', q ? (proven(q) ? 'Proven' : proofWords(q)) : '', q ? (q.reference?.status === 'same' ? 'Same' : q.reference?.status === 'different' ? '**Different**' : 'Not done') : '', q?.faults?.tried ? `${q.faults.noticed} of ${q.faults.tried}` : '', q?.synthesis?.ok ? q.synthesis.gates.toLocaleString('en') : ''];
       })), '');
     const again = Object.values(r.blocks ?? {});
     if (again.length) out.push(again.every((b) => b.passed && b.proof !== 'failed') ? 'At the end every block passed its own tests again, inside the finished design.' : '**At the end not every block passed its own tests again.**', '');
@@ -194,6 +203,9 @@ export function logicReport(plan: LogicPlan, d: LogicDesign, r: EdaResult, v: Ve
   if (rules.length) out.push('## The rules', '', ...table(['Block', 'Always true'], rules.map((x) => [`\`${x.block}\``, x.text])), '');
   const given = [...done.map((b) => b.design), d].flatMap((x) => assumed(x).map((a) => `\`${x.block}\`: \`${a}\``));
   if (given.length) out.push('The proofs take this for granted:', '', list(given), '');
+  const models = [...done.map((b) => ({ block: b.design.block, ...b.reference })), { block: d.block, ...reference }].filter((x) => x.model);
+  const undecided = models.flatMap((x) => (x.open ?? []).map((o) => `\`${x.block}\`: ${o}`));
+  if (undecided.length) out.push('## What the contract leaves open', '', 'The writer of the independent model found no answer to this in the contract, so it was not compared. Decide it before the design is used.', '', list(undecided), '');
   if (checks.length) out.push(`## Checks${plan.blocks.length > 1 ? (whole ? ' of the whole design' : ` of ${d.block}`) : ''}`, '', ...table(['Check', 'Result'], checks.slice(0, 80).map((c) => [c.name, c.ok ? 'Passed' : '**Failed**'])), '');
   out.push(...open(v));
   if (plan.assumptions.length) out.push('## What ARO assumed', '', list(plan.assumptions), '');
@@ -202,6 +214,8 @@ export function logicReport(plan: LogicPlan, d: LogicDesign, r: EdaResult, v: Ve
   for (const x of [...done.map((b) => b.design), d]) {
     out.push(`### ${x.block}`, '', x.notes, '');
     for (const [name, code] of [[`${x.block}.sv`, files[`${x.block}.sv`]], [`tb_${x.block}.sv`, x.bench], [`fv_${x.block}.sv`, x.rules]]) out.push(`**${name}**`, '', '```systemverilog', code.trimEnd(), '```', '');
+    const m = models.find((y) => y.block === x.block);
+    if (m) out.push(`**ref_${x.block}.py**`, '', '```python', m.model!.trimEnd(), '```', '');
   }
   if (whole && f?.design) {
     const now = sources(f.design, done);
@@ -226,6 +240,7 @@ export function circuitReport(d: CircuitDesign, r: EdaResult, v: Verdict, brief:
   if (seen) out.push(...fromPicture(seen, d));
   const b = r.builds, t = r.temperatures ?? [];
   const sure: string[][] = [];
+  if (r.schematic) sure.push(['Circuit diagram, drawn from the tested netlist', r.schematic.ok ? `Read back from its own lines: the same circuit, ${r.schematic.parts} parts and ${r.schematic.nets} nets` : `Not drawn: ${(r.schematic.why ?? '').replace(/\.$/, '')}`]);
   if (b?.tried) sure.push([`${b.tried} simulated builds with random part values (resistors ±${d.tolerance.R}%, capacitors ±${d.tolerance.C}%, coils ±${d.tolerance.L}%)`, `${b.good} of ${b.tried} met every requirement`]);
   if (t.length) sure.push([`From ${d.temperature.min} to ${d.temperature.max} °C${d.temperature.source === 'aro' ? ' (range chosen by ARO)' : ''}`, t.every((x) => !x.failed.length) ? 'Every requirement met at both ends' : `**Not met at ${t.filter((x) => x.failed.length).map((x) => `${x.celsius} °C`).join(' and ')}**`]);
   if (r.stress?.length) {

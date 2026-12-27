@@ -18,6 +18,8 @@ export interface Replay {
   failed?: string[];
   proof?: string;
   broken?: string[];
+  /** What the independent model says about it. */
+  reference?: string;
   /** Circuits: the same measurements on the earlier netlist. */
   values?: Record<string, number | null>;
   sha256?: Record<string, string>;
@@ -51,7 +53,7 @@ export interface Correction {
   now: Finding[];
   replay?: Replay;
   /** Whether the tools show that the old version was wrong and the new one is not. */
-  shown: 'test' | 'proof' | 'measured' | 'test_was_wrong' | 'not_shown';
+  shown: 'test' | 'proof' | 'reference' | 'measured' | 'test_was_wrong' | 'not_shown';
 }
 
 /** How many wrong versions are given to the final tests. */
@@ -84,6 +86,7 @@ export function findings(d: Design, r: EdaResult, plan?: LogicPlan): Finding[] {
     ...say(two?.compiled && !two.passed, 'Second simulator', 'Verilator', `Another result than in the first: ${names(two?.failed) || 'see its log'}`),
     ...say(r.gates_simulation?.compiled && !r.gates_simulation.passed, 'Tests on the gates', 'Icarus Verilog', 'The gates do something else than the code'),
     ...say(p?.status === 'failed', 'Proof', 'SymbiYosys', `Not always true: ${names(p?.broken) || 'a rule'}`),
+    ...say(sim?.passed && r.reference?.status === 'different', 'Independent model', 'Python, Icarus Verilog', `Other results than the model written from the contract: ${names(Object.keys(r.reference?.wrong ?? {}))}`),
     ...say(p?.status === 'error', 'Proof', 'SymbiYosys', 'The rules can\'t be read'),
     ...say(p?.idle || p?.unreached?.length, 'Proof', 'SymbiYosys', 'The rules left out situations, so they proved less than they said'),
     ...Object.entries(r.blocks ?? {}).filter(([, b]) => !b.passed || b.proof === 'failed').map(([n]) => ({ step: 'Inner blocks', tool: 'Icarus Verilog, SymbiYosys', what: `${n} no longer passed its own tests` })),
@@ -102,6 +105,7 @@ function now(steps: string[], d: Design, r: EdaResult): Finding[] {
     'Second simulator': () => (r.second_simulation?.passed ? 'The same results' : 'Other results'),
     'Tests on the gates': () => (r.gates_simulation?.passed ? 'The same results' : 'Other results'),
     Proof: () => (r.proof?.status === 'proven' ? 'Proven for every input' : r.proof?.status === 'bounded' ? `Proven for the first ${r.proof.cycles} clock cycles` : `Not proven (${r.proof?.status ?? 'not run'})`),
+    'Independent model': () => (r.reference?.status === 'same' ? `The same in ${r.reference.cycles?.toLocaleString('en')} clock cycles` : 'Not compared'),
     'Inner blocks': () => (Object.values(r.blocks ?? {}).every((b) => b.passed && b.proof !== 'failed') ? 'Each passes its own tests' : 'Not every one passes'),
     Speed: () => (r.chip?.mhz ? `${r.chip.mhz} MHz` : 'Not measured'),
     'Load on the parts': () => { const m = Math.max(0, ...(r.stress ?? []).map((x) => x.percent)); return `At most ${m}% of a limit`; },
@@ -112,7 +116,7 @@ function now(steps: string[], d: Design, r: EdaResult): Finding[] {
 
 /** Keeps a version that did not pass. */
 export function failed(id: number, round: number, d: Design, r: EdaResult, plan: LogicPlan | undefined, done: DoneBlock[]): Failed {
-  const trace = r.simulation?.trace ?? r.proof?.trace;
+  const trace = r.simulation?.trace ?? r.proof?.trace ?? r.reference?.trace;
   return {
     id, round, found: findings(d, r, plan), ...(trace ? { trace: trace.length > MAX_TRACE ? `${trace.slice(0, MAX_TRACE)}\n...` : trace } : {}),
     ...(d.kind === 'logic' ? { files: sources(d, done), bench: d.bench, rules: d.rules } : { files: { 'circuit.cir': d.netlist.trimEnd() }, bench: JSON.stringify(d.analyses), rules: '' }),
@@ -150,6 +154,7 @@ export function corrected(all: Failed[], block: string, d: Design, r: EdaResult,
     const shown = same ? 'test_was_wrong'
       : replay && (missed || replay.compiled === false || replay.hung || replay.failed?.length) ? 'test'
       : replay?.proof === 'failed' ? 'proof'
+      : replay?.reference === 'different' ? 'reference'
       : measured ? 'measured'
       : replay?.passed && (replay.proof === 'proven' || replay.proof === 'bounded') && Object.keys(patches).length ? 'test_was_wrong' : 'not_shown';
     return {
@@ -177,12 +182,13 @@ function verdict(c: Correction, d: Design): string {
     return 'With the old version the final test never comes to its end.';
   }
   if (c.shown === 'proof') return `The old version passes all ${p?.checks} final checks: no test sees this mistake. The proof does: ${names(p?.broken) || 'a rule'} is not always true.`;
+  if (c.shown === 'reference') return `The old version passes all ${p?.checks} final checks${p?.proof === 'proven' ? ' and keeps every rule' : ''}. Only the independent model, written from the contract alone, does something else than it.`;
   if (c.shown === 'measured') return 'The same tool was run on both versions; its two results are in the table above.';
   return 'The tools did not run the old version again, so only the first finding shows it.';
 }
 
 const SHOWN: Record<Correction['shown'], string> = {
-  test: 'Yes: the old version fails the final tests', proof: 'Yes: the old version breaks a rule, by proof', measured: 'Yes: the same tool on both versions', test_was_wrong: 'The test was wrong, not the design', not_shown: '**No**',
+  test: 'Yes: the old version fails the final tests', proof: 'Yes: the old version breaks a rule, by proof', reference: 'Yes: the old version differs from the independent model', measured: 'Yes: the same tool on both versions', test_was_wrong: 'The test was wrong, not the design', not_shown: '**No**',
 };
 
 /** The part of the report about the mistakes. `all` in the order they were made. */

@@ -12,23 +12,25 @@ import { runJob } from '../aro-jobs/runner.ts';
 import { aboutElectronics, designRequest, MAX_BRIEF } from '../_shared/electronics/ask.ts';
 import { amount, buyable, type CircuitDesign, type EdaResult, judge, type LogicDesign, readBlock, readCircuit, readPlan } from '../_shared/electronics/design.ts';
 import { EDA_RUNNER } from '../_shared/electronics/runner.ts';
+import { SCHEMATIC } from '../_shared/electronics/schematic.ts';
 import { proposePlan } from '../_shared/orchestrator.ts';
 import { builtinEntries } from '../_shared/registry/builtin.ts';
-import { CHIP_BRIEF, CHIP_TURNS, FILTER_BRIEF, FILTER_TURNS, type Kept, PLAN, runEngine, SPEC_BRIEF, SPEC_TURNS, type Turn, world } from './electronics_world.ts';
+import { CHIP_BRIEF, CHIP_TURNS, FILTER_BRIEF, FILTER_TURNS, type Kept, MISREAD_BRIEF, MISREAD_TURNS, PLAN, runEngine, SPEC_BRIEF, SPEC_TURNS, type Turn, world } from './electronics_world.ts';
 import { testDb } from './pg.ts';
 
 const pg = { sanitizeResources: false, sanitizeOps: false };
-const RECORDED = JSON.parse(Deno.readTextFileSync(new URL('./fixtures/electronics.json', import.meta.url))) as { chip: Kept[]; filter: Kept[]; spec: Kept[] };
+const RECORDED = JSON.parse(Deno.readTextFileSync(new URL('./fixtures/electronics.json', import.meta.url))) as { chip: Kept[]; filter: Kept[]; misread: Kept[]; spec: Kept[] };
 const result = (k: Kept) => structuredClone(JSON.parse(k['aro-result.json'])) as EdaResult;
 /** Plays the recordings back, one for each job. */
 const played = (kept: Kept[]) => { let n = 0; return () => kept[n++] ?? (() => { throw new Error('one tool run too many'); })(); };
 
 const plan = (() => { const r = readPlan(PLAN, CHIP_BRIEF); if ('problems' in r) throw new Error(r.problems.join('\n')); return r.plan; })();
 const read = (turn: Turn, name: string) => readBlock(turn[1], plan, plan.blocks.find((b) => b.name === name)!);
-const mac = (read(CHIP_TURNS[2], 'mac_pe') as { design: LogicDesign }).design, systolic = (read(CHIP_TURNS[4], 'systolic') as { design: LogicDesign }).design;
+const mac = (read(CHIP_TURNS[3], 'mac_pe') as { design: LogicDesign }).design, systolic = (read(CHIP_TURNS[7], 'systolic') as { design: LogicDesign }).design;
 const filter = (readCircuit(FILTER_TURNS[1][1], FILTER_BRIEF) as { design: CircuitDesign }).design;
 
 Deno.test('the checker in the functions is the checked-in one', () => {
+  assertEquals(SCHEMATIC, Deno.readTextFileSync(new URL('../_shared/electronics/schematic.py', import.meta.url)), 'run: deno run -A scripts/build_eda_runner.ts');
   assertEquals(EDA_RUNNER, Deno.readTextFileSync(new URL('../_shared/electronics/eda_runner.py', import.meta.url)), 'run: deno run -A scripts/build_eda_runner.ts');
 });
 
@@ -81,10 +83,10 @@ Deno.test('a chip design is made block by block, and every fault the tools find 
   const w = world(CHIP_TURNS, played(RECORDED.chip));
   const { end, stages } = await runEngine(electronicsDesign, w.ctx, { kind: 'logic', brief: CHIP_BRIEF });
   assertEquals(end.kind, 'done', end.message);
-  assertEquals(stages.filter((s) => s.startsWith('Testing')), ['Testing and proving (1 of 2: mac_pe)', 'Testing and proving (1 of 2: mac_pe)', 'Testing and proving (2 of 2: systolic)', 'Testing and proving (2 of 2: systolic)']);
+  assertEquals(stages.filter((s) => s.startsWith('Testing')), ['Testing and proving (1 of 2: mac_pe)', 'Testing and proving (1 of 2: mac_pe)', 'Testing and proving (2 of 2: systolic)', 'Testing and proving (2 of 2: systolic)', 'Testing and proving (2 of 2: systolic)']);
   // The sign fault is seen by the tests, the early result only by the proof.
-  assertStringIncludes(w.asked[2].user, 'These checks failed in the simulation');
-  assertStringIncludes(w.asked[4].user, 'These rules are not always true: R5_done_exactly_nine_cycles_after_the_last_column');
+  assertStringIncludes(w.asked[3].user, 'These checks failed in the simulation');
+  assertStringIncludes(w.asked[7].user, 'These rules are not always true: R5_done_exactly_nine_cycles_after_the_last_column');
   const c = end.output.checks;
   assertEquals([c.passed, c.proven, c.blocks, c.met, c.faults, c.gates, c.open], [true, true, { planned: 2, passed: 2 }, '24 of 24 checks passed', { tried: 16, noticed: 16 }, 11857, []]);
   assertStringIncludes(end.output.summary, 'It was not built or measured.');
@@ -105,7 +107,7 @@ Deno.test('ARO shows its own mistakes: what found them, what changed, and that t
   // The wrong versions went to the tools with the tests of the version that passed.
   assertEquals([JSON.parse(w.jobs[0]['design.json']).earlier, JSON.parse(w.jobs[1]['design.json']).earlier], [undefined, [{ id: 1, files: ['was1_mac_pe.sv'], changed: [['was1_mac_pe.sv', 'mac_pe.sv']] }]]);
   assertEquals(w.jobs[1]['was1_mac_pe.sv'], w.jobs[0]['mac_pe.sv']);
-  assertEquals(JSON.parse(w.jobs[3]['design.json']).earlier, [{ id: 2, files: ['mac_pe.sv', 'was2_systolic.sv'], changed: [['was2_systolic.sv', 'systolic.sv']] }]);
+  assertEquals(JSON.parse(w.jobs[4]['design.json']).earlier, [{ id: 2, files: ['mac_pe.sv', 'was2_systolic.sv'], changed: [['was2_systolic.sv', 'systolic.sv']] }]);
   const part = text.slice(text.indexOf('## Mistakes ARO found'), text.indexOf('## Blocks'));
   for (const x of ['Simulation (Icarus Verilog)', 'Yes: the old version fails the final tests', 'Yes: the old version breaks a rule, by proof', 'no test sees this mistake', 'R5_done_exactly_nine_cycles_after_the_last_column',
     'without its sign', '**corrections/01_mac_pe.patch**', '-', '+', 'A mistake that no check, rule or measurement looks for is not in it.']) assertStringIncludes(part, x);
@@ -120,6 +122,32 @@ Deno.test('ARO shows its own mistakes: what found them, what changed, and that t
   const circuit: string = (await runEngine(electronicsDesign, c.ctx, { kind: 'circuit', brief: FILTER_BRIEF })).end.asset.version.text;
   for (const x of ['The old circuit, measured with the final analyses: Cut-off frequency of 1 kHz: 72', 'It fails.', '-C1 out 0 220n', '+C1 out 0 160n']) assertStringIncludes(circuit, x);
   assert('corrections/01_circuit.patch' in designPackage(circuit)!);
+});
+
+Deno.test('a contract that was read wrongly passes its own tests and rules; the model of another turn shows it', async () => {
+  const w = world(MISREAD_TURNS, played(RECORDED.misread));
+  const { end } = await runEngine(electronicsDesign, w.ctx, { kind: 'logic', brief: MISREAD_BRIEF });
+  assertEquals([end.kind, end.output.checks.passed, end.output.checks.reference, w.asked.length], ['done', true, 'same', 6], end.message);
+  // The writer of the model never sees the design, its tests or its rules, not even when the two differ.
+  for (const k of [2, 3, 4]) for (const secret of ['always_ff', 'ARO_CHECK', 'assert (', 'test bench']) assertFalse(w.asked[k].user.includes(secret), `${k}: ${secret}`);
+  assertStringIncludes(w.asked[3].user, 'The model could not be run');          // its own mistake goes back to it first
+  assertStringIncludes(w.asked[4].user, 'Decide with the contract who is right');
+  const wrong = result(RECORDED.misread[1]);
+  assertEquals([wrong.simulation?.passed, wrong.proof?.status, wrong.reference?.status], [true, 'proven', 'different'], 'its own tests and rules say it is right');
+  assertStringIncludes(w.asked[5].user, 'With both or none q stays');
+  const text: string = end.asset.version.text;
+  for (const x of ['Independent model (Python, Icarus Verilog)', 'An independent model in Python', 'The same in 5,000 random clock cycles', '**ref_volume.py**', '## What the contract leaves open', 'How long a button has to be pressed']) assertStringIncludes(text, x);
+  assertStringIncludes(designPackage(text)!['reference/ref_volume.py'], 'class Reference');
+});
+
+Deno.test('when the writer of the model gives up, the design goes on and the report says that nothing was compared', async () => {
+  const lazy: Turn = ['submit_reference', { decision: 'first', model: 'def nothing(): pass' }];
+  const kept = { ...RECORDED.misread[3], 'aro-result.json': JSON.stringify({ ...result(RECORDED.misread[3]), reference: undefined }) };
+  const w = world([...MISREAD_TURNS.slice(0, 1), MISREAD_TURNS[5], lazy, lazy, lazy], () => kept);
+  const { end } = await runEngine(electronicsDesign, w.ctx, { kind: 'logic', brief: MISREAD_BRIEF });
+  assertEquals([end.output.checks.passed, end.output.checks.reference, w.asked.length], [true, undefined, 5], end.message);
+  assertStringIncludes(end.asset.version.text, 'Not done: no usable model was written');
+  assertFalse('reference' in JSON.parse(w.jobs[0]['design.json']));
 });
 
 Deno.test('a mistake in the test is not sold as a mistake in the design, and nothing is called shown without the tools', () => {
@@ -167,21 +195,21 @@ Deno.test('a specification: an optimised version is kept next to the design, and
   assertEquals([end.kind, end.output.checks.passed, end.output.checks.met, w.jobs.length], ['done', true, '25 of 25 checks passed', 4], end.message);
   assert(stages.some((s) => s.startsWith('Making the optimised version')) && stages.includes('Testing the optimised version'));
   // The first try was no better, so it went back; the model saw what limits the clock.
-  assertStringIncludes(w.asked[3].user, 'The slowest path goes from');
-  assertStringIncludes(w.asked[4].user, 'neither faster nor smaller');
+  assertStringIncludes(w.asked[5].user, 'The slowest path goes from');
+  assertStringIncludes(w.asked[6].user, 'neither faster nor smaller');
   assertEquals(w.jobs[3]['tb_systolic.sv'], w.jobs[1]['tb_systolic.sv'], 'the same tests');
   const text: string = end.asset.version.text;
   for (const x of ['1000 random matrix pairs | Passed', '| A power estimate | **Not done** |', '| A layout for a chip factory | **Not done** |', '| An animation of how it works | Done |', '| An optimised version next to the first one | Done |', '| Highest clock on the FPGA (MHz) | 110.4 | 139.6 | +26.4% |',
     'The slowest path decides the speed', '**optimised/systolic.sv**', '| Planted faults noticed | 16 of 16 | 14 of 16 |']) assertStringIncludes(text, x);
   // Never a better one: the report says so and the first design stands.
-  const never = world([...SPEC_TURNS.slice(0, 4), SPEC_TURNS[3]], played([...RECORDED.spec.slice(0, 3), RECORDED.spec[2]]));
+  const never = world([...SPEC_TURNS.slice(0, 6), SPEC_TURNS[5]], played([...RECORDED.spec.slice(0, 3), RECORDED.spec[2]]));
   const second = await runEngine(electronicsDesign, never.ctx, { kind: 'logic', brief: SPEC_BRIEF });
   assertEquals(second.end.output.checks.passed, true);
   assertStringIncludes(second.end.asset.version.text, 'ARO tried 2 times and kept none: it was not better in any figure');
   assertStringIncludes(second.end.asset.version.text, '| An optimised version next to the first one | **Not done** |');
 
   const files = designPackage(text)!;
-  assertEquals(Object.keys(files).sort(), ['README.md', 'REPORT.md', 'SHA256SUMS', 'formal/fv_mac_pe.sv', 'formal/fv_systolic.sv', 'formal/mac_pe.sby', 'formal/systolic.sby', 'optimised/rtl/systolic.sv', 'rtl/mac_pe.sv', 'rtl/systolic.sv', 'run.sh', 'tests/tb_mac_pe.sv', 'tests/tb_systolic.sv']);
+  assertEquals(Object.keys(files).sort(), ['README.md', 'REPORT.md', 'SHA256SUMS', 'formal/fv_mac_pe.sv', 'formal/fv_systolic.sv', 'formal/mac_pe.sby', 'formal/systolic.sby', 'optimised/rtl/systolic.sv', 'reference/ref_mac_pe.py', 'reference/ref_systolic.py', 'rtl/mac_pe.sv', 'rtl/systolic.sv', 'run.sh', 'tests/tb_mac_pe.sv', 'tests/tb_systolic.sv']);
   // The files are the ones that were tested, to the byte.
   for (const name of ['mac_pe.sv', 'systolic.sv']) {
     const sum = [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(files[`rtl/${name}`])))].map((b) => b.toString(16).padStart(2, '0')).join('');
@@ -194,6 +222,9 @@ Deno.test('the package of a circuit holds the netlist with its analyses; other t
   const files = designPackage(end.asset.version.text)!;
   assertEquals(Object.keys(files), ['README.md', 'REPORT.md', 'circuit.cir', 'corrections/01_circuit.patch', 'run.sh']);
   for (const x of ['ac dec 50 10 100k', 'meas ac fc when vdb(out)=-3', 'C1 out 0 160n']) assertStringIncludes(files['circuit.cir'], x);
+  // The drawing is only spoken of when the tools read the same circuit from it.
+  assertStringIncludes(end.asset.version.text, 'Read back from its own lines: the same circuit, 3 parts and 3 nets');
+  assertStringIncludes(files['README.md'], '`circuit.sch`');
   assertEquals(designPackage('# An essay\n\nAbout chips.'), null);
 });
 
@@ -226,7 +257,7 @@ Deno.test('without the tools ARO says so and claims nothing', async () => {
 });
 
 Deno.test('only results of the tools make a verdict', () => {
-  const good = result(RECORDED.chip[3]), first = result(RECORDED.chip[1]);
+  const good = result(RECORDED.chip[4]), first = result(RECORDED.chip[1]);
   assertEquals(judge(systolic, good, plan), { passed: true, problems: [], weak: [] });
   assertEquals(judge(mac, first, plan).passed, true);
   const says = (change: (r: EdaResult) => void) => { const r = structuredClone(good); change(r); const v = judge(systolic, r, plan); return [v.passed, [...v.problems, ...v.weak].join('\n')] as [boolean, string]; };
@@ -257,7 +288,7 @@ Deno.test('only results of the tools make a verdict', () => {
 
 Deno.test('designs that would fool the checks are refused', () => {
   const change = (key: string, edit: (s: string) => string) => {
-    const t = structuredClone(CHIP_TURNS[2]); t[1][key] = edit(t[1][key]);
+    const t = structuredClone(CHIP_TURNS[3]); t[1][key] = edit(t[1][key]);
     const r = read(t, 'mac_pe'); return 'problems' in r ? r.problems.join('\n') : '';
   };
   const cases: [string, (s: string) => string, RegExp][] = [
@@ -306,7 +337,8 @@ Deno.test({ name: 'through the job runner: the report is saved, shows its pictur
   for (const bad of ['u2/electronics/00000000-0000-4000-8000-000000000001/plot.png', 'u1/electronics/../../u2/plot.png', 'u1/electronics/x/plot.png']) {
     assertEquals((await db.sql<any>('select aro_electronics_picture($1, $2::jsonb) as p', ['u1', JSON.stringify({ poster_path: bad })]))[0].p, null, bad);
   }
-  assertEquals(await db.rpc('aro_asset_delete', { p_user: 'u1', p_id: asset.id }), { deleted: true, files: [{ bucket: 'aro-assets', path: picture.replace('plot.png', 'board.zip') }, { bucket: 'aro-assets', path: picture }] });
+  const gone = await db.rpc('aro_asset_delete', { p_user: 'u1', p_id: asset.id }) as { deleted: boolean; files: { bucket: string; path: string }[] };
+  assertEquals([gone.deleted, gone.files.map((f) => f.path).sort()], [true, ['board.zip', 'circuit.sch', 'plot.png'].map((n) => picture.replace('plot.png', n))]);
 } });
 
 Deno.test({ name: 'chat: electronics knowledge comes with an electronics question and goes with the next subject', ...pg, fn: async () => {
