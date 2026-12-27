@@ -59,7 +59,7 @@ class _ResearchStudioScreenState extends ConsumerState<ResearchStudioScreen> {
     try {
       final plan = await ref.read(jobsClientProvider).submit(
             engine: 'research.report',
-            input: {'question': q},
+            input: {'question': q, 'mode': 'deep'},
             title: 'Research and write the report',
           );
       if (mounted) setState(() => _planId = plan.id);
@@ -117,8 +117,8 @@ class _ResearchStudioScreenState extends ConsumerState<ResearchStudioScreen> {
                   Text('Deep research report', style: TextStyle(color: AppColors.textPrimary, fontSize: 17, fontWeight: FontWeight.w700)),
                   const SizedBox(height: 4),
                   Text(
-                    'ARO searches the web, reads the best sources, writes a report with citations and checks its key claims. '
-                    'It takes a few minutes and runs in the background. Free.',
+                    'ARO searches the web, reads the best sources, searches again for what is still missing, then writes a report with citations, '
+                    'checks its key claims and says what it could not find. It takes several minutes and runs in the background. Free.',
                     style: TextStyle(color: AppColors.textSecondary, fontSize: 13, height: 1.35),
                   ),
                   const SizedBox(height: 12),

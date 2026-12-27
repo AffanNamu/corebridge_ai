@@ -138,7 +138,7 @@ Read from source; none of their code was run here, so their own claims (scores, 
 | langchain-ai/langgraph | A framework for long work by agents: saves every step, continues after a failure, waits for a person | MIT | **Learn from it, don't install it.** ARO has its own engine for this (saved steps, approvals, retries, continuing). Two ideas are missing: going back to an earlier saved step to try another way, and telling the agent how many steps are left |
 | crewAIInc/crewAI | A framework for teams of agents with roles, and fixed workflows | MIT | **Learn from it, don't install it.** ARO has helper tasks and plans. Worth taking: memory that is ranked by meaning (0.5), age (0.3) and importance (0.2), and joins near-duplicates. It sends anonymous usage data by default, and its "hallucination" check is only a placeholder in the open version |
 
-What ARO does today, for comparison: `research.report` makes up to 4 searches **once**, keeps up to 8 web pages, reads 4 of them (3,000 characters each), writes, then checks up to 6 claims against the web. It does not search again for what is still missing, and it does not check that every number like [7] in the text belongs to a source.
+What ARO did when this was written, for comparison: `research.report` makes up to 4 searches **once**, keeps up to 8 web pages, reads 4 of them (3,000 characters each), writes, then checks up to 6 claims against the web. It does not search again for what is still missing, and it does not check that every number like [7] in the text belongs to a source.
 
 Why not install the two frameworks: they are Python, and ARO's server functions are TypeScript with their own saved steps, limits, costs and approvals. A second engine beside the first would mean two places to fix every fault.
 
@@ -150,6 +150,7 @@ Why not install the two frameworks: they are Python, and ARO's server functions 
    buttons too small for a finger, cut words, very long lines, fonts that did not load, and the signs of a template. They
    are measured in the page, because ARO's own model cannot see pictures. The checks need the newest sandbox image.
 2. **Deep research**: a second round of searches from the open questions, findings kept with their source, a check of every citation, a "what is still not known" section, and a fixed limit on searches and cost.
+   **Done** (December 2026): `mode: 'deep'` of `research.report`, described in [DEEP_RESEARCH.md](DEEP_RESEARCH.md).
 3. **Posters and covers** drawn with code, after `canvas-design`.
 4. **Memory** ranked by meaning, age and importance; and **going back** to an earlier step in ARO Code.
 

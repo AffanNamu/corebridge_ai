@@ -30,7 +30,7 @@ export default function ResearchStudioPage() {
     if (question.trim().length < 5) return alert('Say what the report should be about.');
     setBusy(true);
     try {
-      const r = await callFn<{ plan: Plan }>('aro-jobs', 'job_submit', { engine: 'research.report', title: 'Research and write the report', input: { question: question.trim() } });
+      const r = await callFn<{ plan: Plan }>('aro-jobs', 'job_submit', { engine: 'research.report', title: 'Research and write the report', input: { question: question.trim(), mode: 'deep' } });
       setPlanId(r.plan.id);
     } catch (e) {
       alert(e instanceof Error ? e.message : String(e));
@@ -58,7 +58,7 @@ export default function ResearchStudioPage() {
           <p className="mt-1 text-text-secondary">Analyze, research and write.</p>
           <div className="mt-5 studio-panel">
             <h2 className="text-lg font-bold">Deep research report</h2>
-            <p className="mt-1 text-sm text-text-secondary">ARO searches the web, reads the best sources, writes a report with citations and checks its key claims. It takes a few minutes and runs in the background. Free.</p>
+            <p className="mt-1 text-sm text-text-secondary">ARO searches the web, reads the best sources, searches again for what is still missing, then writes a report with citations, checks its key claims and says what it could not find. It takes several minutes and runs in the background. Free.</p>
             <textarea className="input mt-3 min-h-[90px]" maxLength={2000} placeholder="What should the report be about?" value={question} onChange={(e) => setQuestion(e.target.value)} />
             <div className="mt-3 text-right"><button className="btn-primary" disabled={busy} onClick={start}>▶ Start report</button></div>
             {planId && <PlanCard key={planId} planId={planId} onOpenAsset={(id) => { setOpen(id); load(); }} />}

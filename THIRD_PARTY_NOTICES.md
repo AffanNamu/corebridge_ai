@@ -32,6 +32,11 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
+## Deep research: GPT Researcher (Apache-2.0)
+
+The method of ARO's deep research (notes kept with their source, new questions from what was learned, a fixed limit, a check of
+citations without a model) follows assafelovic/gpt-researcher (https://github.com/assafelovic/gpt-researcher), Apache-2.0. No code of it is used.
+
 ## Interface design skill: anthropics/skills `frontend-design` (Apache-2.0) and Leonxlnx/taste-skill (MIT)
 
 The skill `ui-design` (`supabase/functions/_shared/skills/`) and the DESIGN lines of the browser check

@@ -74,7 +74,7 @@ Statuses: **Works** = real, in production. **Partly** = real but limited, or bui
 
 | Area | Status | What exists, what's missing |
 |---|---|---|
-| Research | **Works** | `research.report`: web search, reads sources, writes cited reports and checks key claims. Exact maths and dates through `calculate` and `date_math`. |
+| Research | **Works** | `research.report`: web search, reads sources, writes cited reports and checks key claims. Deep research searches twice, keeps notes with their exact source words and checks every citation ([DEEP_RESEARCH.md](DEEP_RESEARCH.md)). Exact maths and dates through `calculate` and `date_math`. |
 | Documents | **Partly** | `text.document` writes documents and saves them to the Library. No Word, Excel or PowerPoint export yet. |
 | Data analysis | **Partly** | `run_python` in the sandbox. No spreadsheet upload flow. |
 | Personal assistant (maps, calendar, email, reminders) | **Not yet** | Possible through the user's own MCP servers (Connected tools). No built-in connectors. |

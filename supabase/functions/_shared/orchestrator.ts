@@ -32,6 +32,7 @@ export interface OrchestratorReply {
   reply: string;
 }
 
+import { wantsDeep } from './deep_research.ts';
 import { boardRequest, type DesignKind, designRequest, SPECIFICATION, wantsSilicon } from './electronics/ask.ts';
 import { filmRequest } from './explain/ask.ts';
 import { lessonFor } from './explain/library.ts';
@@ -69,6 +70,8 @@ const RESEARCH = new RegExp(
     String.raw`\bdeep[- ]research\b`,
     String.raw`\bresearch (report|paper|brief)\b`,
     String.raw`\b(write|make|create|prepare|produce|draft|give me)\b[^.?!\n]{0,40}\b(report|white ?paper|literature review|market analysis|research summary)\b`,
+    String.raw`\b(in[- ]depth|thorough|comprehensive|exhaustive|extensive) (research|study|investigation)\b`,
+    String.raw`\bresearch\b[^.?!\n]{0,60}\b(deeply|thoroughly|in[- ]depth|in (great |more )?detail)\b`,
     String.raw`\bresearch\b[^.?!\n]{0,60}\b(and|then)\b[^.?!\n]{0,20}\b(write|report|summari[sz]e)\b`,
   ].join('|'),
   'i',
@@ -853,11 +856,15 @@ export function proposePlan(
   }
   if (SONG.test(t)) return releaseKit({ idea: t });
   if (RESEARCH.test(t)) {
+    const deep = wantsDeep(t);
     return {
       title: `Research: ${topic(t)}`,
-      summary: 'ARO searches the web, reads the best sources, writes a report with citations and checks its key claims.',
+      summary: deep
+        ? 'ARO searches the web, reads the best sources and takes notes, searches again for what is still missing, then writes a report ' +
+          'with citations, checks its key claims and says what it could not find.'
+        : 'ARO searches the web, reads the best sources, writes a report with citations and checks its key claims.',
       notes: [],
-      jobs: [{ engine: 'research.report', title: 'Research and write the report', input: { question: t } }],
+      jobs: [{ engine: 'research.report', title: 'Research and write the report', input: { question: t, ...(deep ? { mode: 'deep' } : {}) } }],
       intro: "This takes a few minutes, so I'll do it in the background: you can keep chatting or leave the app. Here's the plan:",
     };
   }
