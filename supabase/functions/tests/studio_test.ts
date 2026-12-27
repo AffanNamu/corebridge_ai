@@ -7,6 +7,7 @@ import { handleRequest, systemPrompt } from '../aro-studio/handler.ts';
 import { parseWorkspace } from '../aro-studio/state.ts';
 import type { StorageApi } from '../_shared/storage.ts';
 import { events, scriptedModel } from './agent_harness.ts';
+import { forgetLearned } from '../_shared/vision/capability.ts';
 import { type TestDb, testDb } from './pg.ts';
 
 const pg = { sanitizeResources: false, sanitizeOps: false };
@@ -201,7 +202,7 @@ Deno.test('state: bad states are refused; pending calls survive the round trip',
 
 // ── Cloud Blender (ARO_CLOUD_BLENDER=on): builds in the sandbox, saved to the Library ──────────────────────────────
 
-function cloudSetup(opts: { slow?: () => boolean; fail?: boolean } = {}) {
+function cloudSetup(opts: { slow?: () => boolean; fail?: boolean; /** What ARO Vision says (none: it is not set up). */ look?: (body: any) => string } = {}) {
   const jobs: any[] = [];
   let polls = 0;
   const sandbox = (url: URL, body: any): Response | null => {
@@ -223,8 +224,16 @@ function cloudSetup(opts: { slow?: () => boolean; fail?: boolean } = {}) {
   };
   const cloudEnv = (n: string) => ({
     SUPABASE_URL: 'https://proj.supabase.co', SANDBOX_URL: 'https://sandbox.example/v2/x', SANDBOX_API_KEY: 'k', ARO_CLOUD_BLENDER: 'on',
+    ...(opts.look ? { ARO_MODEL_BASE_URL: 'https://api.runpod.ai/v2/aro/openai/v1', ARO_MODEL_API_KEY: 'k' } : {}),
   } as Record<string, string>)[n];
-  return { jobs, sandbox, cloudEnv };
+  const eyes = (body: any): Response | null => {
+    // The money left on RunPod, or a provider's list of models: not a turn of the model.
+    if (!body?.messages) return Response.json({ data: { myself: { clientBalance: 50 } } });
+    if (!opts.look) return null;
+    if (!JSON.stringify(body.messages).includes('You are ARO Vision')) return null;
+    return new Response(`data: ${JSON.stringify({ choices: [{ delta: { content: opts.look(body) }, finish_reason: 'stop' }] })}\n\ndata: [DONE]\n\n`, { headers: { 'content-type': 'text/event-stream' } });
+  };
+  return { jobs, sandbox, eyes, cloudEnv };
 }
 
 let clock = 1_800_000_000_000;
@@ -236,7 +245,7 @@ function callCloud(db: TestDb, body: Record<string, unknown>, model: ReturnType<
     now: () => clock, sleep: (ms: number) => { clock += ms; return Promise.resolve(); },
     fetchImpl: (async (u: string, init: RequestInit = {}) => {
       const parsed = init.body ? JSON.parse(String(init.body)) : undefined;
-      return c.sandbox(new URL(u), parsed) ?? Response.json(model.handler(parsed));
+      return c.sandbox(new URL(u), parsed) ?? c.eyes(parsed) ?? Response.json(model.handler(parsed));
     }) as typeof fetch,
   }).then(events);
 }
@@ -344,6 +353,23 @@ Deno.test({ name: 'cloud Blender: a model that reads images checks the preview a
   await callCloud(db, { message: 'A stool', provider: 'qwen', model: 'qwen-plus', apiKey: 'sk-q' }, model, cloudSetup(), storage);
   assert(!JSON.stringify(model.seen[1]).includes(PNG));
   assertStringIncludes(model.seen[0].messages[0].content, 'You cannot see pictures in this session');
+} });
+
+Deno.test({ name: 'cloud Blender with a model that can\'t see: ARO Vision looks at the views, and the model gets what it found', ...pg, fn: async () => {
+  forgetLearned();
+  const db = await testDb();
+  const looks: any[] = [];
+  const c = cloudSetup({ look: (body) => { looks.push(body); return 'PROBLEM: front view: the left leg ends above the floor\nGOOD: the seat'; } });
+  const { storage } = cloudStorage();
+  const model = scriptedModel([{ calls: [{ name: 'cloud_blender', args: { title: 'Stool', script: TABLE } }] }, { text: 'Fixed.' }]);
+  const out = await callCloud(db, { message: 'A stool with three legs', provider: 'qwen', model: 'qwen-plus', apiKey: 'sk-q' }, model, c, storage);
+  assertEquals(looks.length, 1);
+  assertStringIncludes(JSON.stringify(looks[0]), 'A stool with three legs');
+  assertStringIncludes(model.seen[0].messages[0].content, 'ARO Vision looks at the pictures from your 3D tools');
+  const said = JSON.stringify(model.seen[1].messages);
+  assertStringIncludes(said, 'PROBLEM: front view: the left leg ends above the floor');
+  assert(!said.includes(PNG));
+  assert(out.some((e) => e.type === 'status' && e.text === 'Looking at what was built…'));
 } });
 
 Deno.test({ name: 'cloud Blender: "for Unity" gets an FBX next to the GLB, listed on the model and in the Library', ...pg, fn: async () => {

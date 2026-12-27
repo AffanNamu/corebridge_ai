@@ -11,11 +11,13 @@ import {
   planChunks,
   secondsPerFrame,
 } from '../_shared/animation.ts';
-import { animationBlender, animationPaths } from '../aro-jobs/animation_engine.ts';
+import { animationBlender, animationPaths, emptyFrames } from '../aro-jobs/animation_engine.ts';
 import { runJob, type RunnerDeps } from '../aro-jobs/runner.ts';
 import { proposePlan } from '../_shared/orchestrator.ts';
 import type { Endpoint } from '../_shared/llm/types.ts';
 import type { StorageApi } from '../_shared/storage.ts';
+import { forgetLearned } from '../_shared/vision/capability.ts';
+import { encodePicture } from '../_shared/vision/pixels.ts';
 import { testDb } from './pg.ts';
 
 const pg = { sanitizeResources: false, sanitizeOps: false };
@@ -355,4 +357,77 @@ Deno.test({ name: 'video.blender: without physics no baked scene is passed to th
   await submit(db, { brief: 'A cartoon 3D animation of a lighthouse', seconds: 2 });
   assertEquals(await runJob(deps(db, fetchImpl, log)), 'completed');
   for (const c of inputs.filter((i) => i.mode === 'blender' && !i.animation?.preview)) assertEquals(c.animation.sim_url, undefined);
+} });
+
+// ------------------------------------------------------------- ARO looks at the test frames
+
+/** A 2x2 sheet of test frames; each frame is a grey ground with a bright box, or one flat grey. */
+function sheet(frames: (number | 'box')[]) {
+  const width = 640, height = 360, data = new Uint8Array(width * height * 4);
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const f = frames[(y >= height / 2 ? 2 : 0) + (x >= width / 2 ? 1 : 0)];
+      const v = f === 'box' ? (x % 320 > 100 && x % 320 < 220 && y % 180 > 50 && y % 180 < 130 ? 220 : 60) : f;
+      data.set([v, v, v, 255], (y * width + x) * 4);
+    }
+  }
+  return { width, height, data };
+}
+
+Deno.test('test frames that show nothing are measured: black, burnt out, one flat colour', () => {
+  assertEquals(emptyFrames(sheet(['box', 'box', 'box', 'box'])), []);
+  const bad = emptyFrames(sheet([0, 'box', 255, 90]));
+  assertEquals(bad.map((l) => l.split(':').slice(1, 3).join(':').split('.')[0]), [' start: the frame is black', ' after two thirds: the frame is burnt out (all white)', ' end: the frame is empty, one flat colour']);
+});
+
+Deno.test({ name: 'video.blender: ARO Vision looks before the long render; what is broken is improved once, and a worse script is not used', ...pg, fn: async () => {
+  const db = await setup();
+  const film = async (sees: string, picture: Uint8Array, sc: Scenario = {}) => {
+    forgetLearned();
+    const log: string[] = [], asked: string[] = [];
+    const server = world(log, sc);
+    let looks = 0;
+    const fetchImpl = (async (input: string | URL | Request, init?: RequestInit) => {
+      const body = typeof init?.body === 'string' && init.body.includes('"messages"') ? JSON.parse(init.body) : null;
+      if (body && JSON.stringify(body).includes('You are ARO Vision')) {
+        looks++;
+        assert(String(input).includes('kimi'));
+        asked.push(JSON.stringify(body.messages).replace(/base64,[^"]+/g, ''));
+        return new Response(`data: ${JSON.stringify({ choices: [{ delta: { content: sees }, finish_reason: 'stop' }] })}\n\ndata: [DONE]\n\n`, { headers: { 'content-type': 'text/event-stream' } });
+      }
+      if (body) asked.push(String(body.messages.at(-1).content));
+      if (String(input).includes('runpod.io')) return Response.json({ data: { myself: { clientBalance: 50 } } });
+      return await server(input, init);
+    }) as typeof fetch;
+    await submit(db, { brief: 'A 3D animation of a red car on a coast road', seconds: 2 });
+    const d = deps(db, fetchImpl, log);
+    const context = d.context;
+    const env = (n: string) => ({ ARO_MODEL_BASE_URL: 'https://api.runpod.ai/v2/aro/openai/v1', ARO_MODEL_API_KEY: 'k' } as Record<string, string>)[n];
+    d.context = (job, left) => {
+      const c = context(job, left);
+      return { ...c, db, env, storage: { ...c.storage!, download: () => Promise.resolve({ body: picture, contentType: 'image/png' }) } };
+    };
+    assertEquals(await runJob(d), 'completed');
+    return { steps: log.filter((l) => /^(write|preview|join)/.test(l)), looks, asked, script: log };
+  };
+  const good = encodePicture(sheet(['box', 'box', 'box', 'box']));
+
+  const left = await film('PROBLEM: end: the car has left the picture on the right; aim the camera at it to the last frame\nGOOD: the road', good);
+  assertEquals(left.steps, ['write', 'preview 48', 'write', 'preview 48', 'join 4'], 'one improvement, not an endless loop');
+  assertEquals(left.looks, 1);
+  assertStringIncludes(left.asked[1], 'A 3D animation of a red car on a coast road');
+  assertStringIncludes(left.asked[2], 'About your last script:');
+  assertStringIncludes(left.asked[2], 'the car has left the picture');
+
+  const fine = await film('GOOD: the car is clear from start to end\nWEAK: the sky is plain', good);
+  assertEquals([fine.steps, fine.looks], [['write', 'preview 48', 'join 4'], 1], 'a weak point alone is not worth another script');
+
+  const black = await film('GOOD: never asked', encodePicture(sheet([0, 'box', 'box', 'box'])));
+  assertEquals([black.steps.length, black.looks], [5, 0], 'a black frame needs no eyes');
+
+  const worse = await film('PROBLEM: start: the car is cut off', good, {
+    scripts: [`\`\`\`python\n${SCRIPT}\`\`\``, `\`\`\`python\n${SCRIPT}broken()\n\`\`\``],
+    previews: [{}, { exit_code: 2, output: 'NameError: broken' }, { exit_code: 2, output: 'NameError: broken' }, { exit_code: 2, output: 'NameError: broken' }, {}],
+  });
+  assertEquals(worse.steps, ['write', 'preview 48', 'write', 'preview 48', 'write fix', 'preview 48', 'write fix', 'preview 48', 'preview 48', 'join 4'], 'back to the scene that worked');
 } });

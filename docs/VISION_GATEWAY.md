@@ -67,6 +67,15 @@ the user, and ARO itself never saw them. Now every `check_in_browser` with scree
 and which screenshot is which, and answers in short lines: PROBLEM (broken), WEAK (looks poor), GOOD (keep). ARO Code gets those
 lines with the measured facts of the check and corrects its page.
 
+The same eyes (`vision/own_work.ts`, one prompt for each kind of work) look at:
+
+- **3D models in the Workspace**, for a chosen model that can't see: the preview and the four views of a Cloud Blender build, and
+  pictures from tools on the user's computer that make something (never from their browser or desktop). The findings come with
+  the tool's result. A model that sees gets the pictures itself, as before.
+- **3D films** (`video.blender`): the four test frames, before the long render. A black, burnt-out or empty frame is measured in
+  code, without a model. For the rest ARO Vision says whether the subject is there and in the picture from start to end. Only
+  a PROBLEM sends the script back, once; if the new script doesn't run, the first working one is rendered.
+
 - At most 4 looks per request and 4 screenshots per look: both sizes of the first page, then other pages and steps.
 - With ARO Vision, all looks of one request count as one use.
 - No picture enters the conversation or the saved session. When nobody can look, the check is still given, and nothing is made up.

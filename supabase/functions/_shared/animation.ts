@@ -132,7 +132,8 @@ export const ANIMATION_SCRIPT_RULES = [
   'The video is ARO_FRAMES frames long at ARO_FPS frames per second (both are already defined): animate frames 1 to ARO_FRAMES with keyframe_insert, drivers or modifiers.',
   'Make one continuous, smooth camera move unless the user asks for cuts: add a camera, set scene.camera, aim it with a TRACK_TO constraint at an empty, and keyframe the camera (or the empty). Without a camera ARO adds a slow orbit.',
   'Use ARO\'s look kit (already defined, no import): ' + ANIMATION_KIT.join(' '),
-  'Light it: an HDRI or sky plus a sun or area lights. Avoid volumetrics (very slow without a GPU).',
+  'Light it: an HDRI or sky plus a sun or area lights: a broad main light from the front side, a weaker fill, and a narrow light from behind that draws the edge of the subject. Metal and glass show what surrounds them: give them something bright to reflect. The subject must differ from its background in brightness or colour. Avoid volumetrics (very slow without a GPU).',
+  'Keep the whole subject in the picture from the first frame to the last, about half to two thirds of the frame high, with free space around it, and the camera outside of everything. Products and objects: a lens of 50 to 85 mm; rooms and landscapes: 24 to 35 mm.',
   'Do not change the render engine, resolution, frame range, fps or output path: ARO sets them (EEVEE, 1080p). aro_look sets the colour look.',
   'Physics only through the kit (aro_cloth, aro_soft, aro_rigid, aro_collider, aro_wind), and only when the request needs real falling, draping, bouncing, tumbling or fluttering; animate everything else with keyframes, drivers, constraints and modifiers. ARO bakes the simulation from frame 1 before rendering: place simulated objects in their starting positions (cloth above what it falls on, rigid objects just above the ground) and do not keyframe them. Keep it light: cloth under about 2000 vertices (cuts 16 to 30), under about 60 rigid bodies, no self-collision. No fluid, smoke, fire or particles (they need hours of baking): fake splashes and smoke with animated shapes and materials.',
   'The same script must always build the same scene: random is seeded by ARO; do not use the time or other changing values.',
@@ -151,7 +152,7 @@ export function animationPrompt(brief: string, s: AnimationSettings, fix?: { scr
   const spec = animationSpec(s);
   const head = `Request: ${brief}\n\nVideo: ${s.seconds} seconds at ${s.fps} fps (ARO_FRAMES = ${spec.frames}), ${s.aspect} (${spec.width}x${spec.height}).\n\n${ANIMATION_STYLE_GUIDE[s.style]}`;
   if (!fix) return head;
-  return `${head}\n\nYour last script did not work:\n${fix.problem.slice(-2_500)}\n\nThe script was:\n\`\`\`python\n${fix.script.slice(0, 60_000)}\n\`\`\`\n\nFix it and answer with the whole corrected script.`;
+  return `${head}\n\n${fix.problem.startsWith('The script runs') ? 'About your last script' : 'Your last script did not work'}:\n${fix.problem.slice(-2_500)}\n\nThe script was:\n\`\`\`python\n${fix.script.slice(0, 60_000)}\n\`\`\`\n\nFix it and answer with the whole corrected script.`;
 }
 
 /** The script in a model's answer (the first python block, or the whole answer when it is plainly code). */

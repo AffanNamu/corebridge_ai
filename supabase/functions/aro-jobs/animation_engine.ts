@@ -5,6 +5,9 @@
 //            already checked). Errors from the preview come back here to be fixed (at most 3 fixes).
 //   preview  the sandbox builds the scene and renders four small frames (start, a third, two thirds, end): the script
 //            runs, something moves, and there is a picture of it.
+//   look     ARO looks at those four frames before the long render: a black or empty frame is measured, and ARO Vision says
+//            whether the film shows what was asked for. What is broken goes back to the writer once; if the new script fails,
+//            the first working one is used.
 //   render   frames are rendered in chunks, two at a time; each chunk renders until its time runs short and is encoded
 //            to an MP4 segment; frames a chunk did not reach are queued again.
 //   join     the segments are joined without re-encoding, with a poster, and saved as a video in the Library. A request
@@ -45,6 +48,10 @@ import {
   voicePlan,
 } from '../_shared/voice.ts';
 import { tapeNote, tapeOf } from '../_shared/video/tape.ts';
+import { base64Of, inspectPicture } from '../_shared/vision/image_info.ts';
+import { FILM_PROMPT, OwnWork } from '../_shared/vision/own_work.ts';
+import { canDecode, decodePicture } from '../_shared/vision/pixels.ts';
+import { logUsage } from '../_shared/cost.ts';
 import type { JobContext, JobEngine, StepResult } from './engines.ts';
 
 const BUCKET = 'aro-assets';
@@ -132,6 +139,8 @@ export const animationBlender: JobEngine = {
         }
         return previewed(outcome, s, settings);
       }
+      case 'look':
+        return await look(job, brief, settings, s, ctx);
       case 'render':
         return await render(job, settings, s, ctx);
       case 'join':
@@ -152,6 +161,7 @@ async function write(brief: string, settings: AnimationSettings, s: Record<strin
   if (s.given) return { kind: 'fail', message: `The animation script did not work: ${String(s.problem ?? '').slice(-400)}` };
   const writes = Number(s.writes ?? 0) + 1;
   if (writes > MAX_WRITES) {
+    if (s.good) return usable(s);
     return { kind: 'fail', message: `ARO could not make a working animation for this request. Last problem: ${String(s.problem ?? '').slice(-300)}` };
   }
   let text: string;
@@ -167,6 +177,7 @@ async function write(brief: string, settings: AnimationSettings, s: Record<strin
     // ARO may be waking up (a cold GPU answers its first request after a minute or two): ask again on the next run.
     const tries = Number(s.wake_tries ?? 0) + 1;
     console.warn(`video.blender: the writer did not answer: ${(err instanceof Error ? err.message : String(err)).slice(0, 200)}`);
+    if (tries >= WAKE_TRIES && s.good) return usable(s);
     if (tries >= WAKE_TRIES) return { kind: 'fail', message: 'ARO did not answer in time. Try again in a few minutes.' };
     return { kind: 'continue', step: 'write', stepState: { ...s, wake_tries: tries }, state, stage: 'Waking up ARO to design the scene', progress: 0.04 };
   }
@@ -196,6 +207,75 @@ function previewed(outcome: SandboxOutcome, s: Record<string, any>, settings: An
       stepState: { ...rest, asked_motion: true, problem: 'The scene builds, but nothing moves between the first and the last frame. Animate the camera and/or objects across frames 1 to ARO_FRAMES.' },
     };
   }
+  // A script the user checked in the Workspace is rendered as it is; so is the second try, whatever it looks like.
+  if (!s.given && !s.looked) return { kind: 'continue', step: 'look', state: 'processing', stage: 'Looking at the four test frames', progress: 0.14, stepState: { ...rest, animation: r.animation } };
+  return startRender(rest, r.animation, settings);
+}
+
+/** Back to the first script that worked, because a better one didn't come. */
+function usable(s: Record<string, any>): StepResult {
+  const { good, problem: _, preview_job: __, ...rest } = s;
+  return { kind: 'continue', step: 'preview', stepState: { ...rest, script: good }, state: 'processing', stage: 'Going back to the scene that worked', progress: 0.1 };
+}
+
+/** Which of the four test frames show nothing, measured: nearly black, burnt out, or one flat colour. */
+export function emptyFrames(sheet: { width: number; height: number; data: Uint8Array | Uint8ClampedArray }): string[] {
+  const out: string[] = [];
+  const w = Math.floor(sheet.width / 2), h = Math.floor(sheet.height / 2);
+  for (const [i, name] of ['start', 'after a third', 'after two thirds', 'end'].entries()) {
+    let n = 0, sum = 0, squares = 0;
+    for (let y = Math.floor(i / 2) * h; y < (Math.floor(i / 2) + 1) * h; y += 3) {
+      for (let x = (i % 2) * w; x < ((i % 2) + 1) * w; x += 3) {
+        const k = (y * sheet.width + x) * 4;
+        const light = 0.2126 * sheet.data[k] + 0.7152 * sheet.data[k + 1] + 0.0722 * sheet.data[k + 2];
+        n++, sum += light, squares += light * light;
+      }
+    }
+    const mean = sum / n, spread = Math.sqrt(Math.max(0, squares / n - mean * mean));
+    if (mean < 8 && spread < 8) out.push(`PROBLEM: ${name}: the frame is black. Light the scene, and check that the camera is not inside an object.`);
+    else if (mean > 247) out.push(`PROBLEM: ${name}: the frame is burnt out (all white). Use weaker lights or a darker background.`);
+    else if (spread < 1.5) out.push(`PROBLEM: ${name}: the frame is empty, one flat colour. The camera does not see the subject: aim it there and check its distance.`);
+  }
+  return out;
+}
+
+async function look(job: { id: string; userId: string }, brief: string, settings: AnimationSettings, s: Record<string, any>, ctx: JobContext): Promise<StepResult> {
+  const { animation, ...rest } = s;
+  let problems: string[] = [];
+  try {
+    const { body } = await ctx.storage!.download(BUCKET, animationPaths(job).preview, 6_000_000);
+    const info = inspectPicture(body);
+    if (typeof info !== 'string') {
+      if (canDecode(info)) problems = emptyFrames(decodePicture(body, info));
+      const env = ctx.env;
+      if (!problems.length && env && ctx.db && ctx.endpoints.length) {
+        const db = ctx.db;
+        const eyes = new OwnWork(ctx.endpoints[0], {
+          db, user: job.userId, env, fetchImpl: ctx.fetchImpl, surface: 'studio', traceId: job.id,
+          log: (c) => logUsage(db, {
+            traceId: job.id, userId: job.userId, surface: 'job', provider: c.endpoint.provider, aroModel: 'aro-vision',
+            model: c.endpoint.model, servedBy: c.endpoint.servedBy, usage: c.usage, latencyMs: c.latencyMs, status: c.status,
+          }, env, ctx.fetchImpl),
+        });
+        const seen = await eyes.look(FILM_PROMPT, brief, [{ name: 'the four test frames', data: base64Of(body) }], ctx.timeLeft());
+        // Only what is broken is worth another script; what is weak goes with it.
+        if (seen?.problems.length) problems = seen.lines;
+      }
+    }
+  } catch (err) {
+    console.warn('video.blender: the test frames could not be looked at:', err instanceof Error ? err.message.slice(0, 200) : err);
+  }
+  if (!problems.length) return startRender({ ...rest, looked: 'fine' }, animation, settings);
+  return {
+    kind: 'continue', step: 'write', state: 'processing', stage: 'Improving the scene', progress: 0.08,
+    stepState: {
+      ...rest, looked: 'improved', good: rest.script,
+      problem: `The script runs, but four test frames of the film were looked at, and this is what they show:\n${problems.join('\n')}\nKeep what is GOOD, and change the script so that the rest is right.`,
+    },
+  };
+}
+
+function startRender(rest: Record<string, any>, animation: Record<string, any>, settings: AnimationSettings): StepResult {
   const spec = animationSpec(settings);
   const pending = planChunks(spec.frames, secondsPerFrame(spec.width, spec.height, spec.samples, spec.style)).map(([start, end]) => ({ start, end, tries: 0 }));
   const chunks: Chunks = { pending, running: [], done: [], started: 0 };
@@ -203,8 +283,8 @@ function previewed(outcome: SandboxOutcome, s: Record<string, any>, settings: An
     kind: 'continue', step: 'render', state: 'processing', progress: 0.15,
     stepState: {
       ...rest, chunks,
-      preview: { moving: r.animation.moving, camera: r.animation.camera },
-      ...(r.animation.physics ? { physics: { sim: r.animation.sim_file === true, seconds: r.animation.simulation_seconds ?? 0 } } : {}),
+      preview: { moving: animation.moving, camera: animation.camera },
+      ...(animation.physics ? { physics: { sim: animation.sim_file === true, seconds: animation.simulation_seconds ?? 0 } } : {}),
     },
     stage: `Rendering ${spec.frames} frames (about ${estimateMinutes(settings)} minutes)`,
   };

@@ -106,7 +106,7 @@ export interface CloudContext {
   deadline: number;
   send: (frame: Record<string, unknown>) => void;
   /** The model reads images: it gets the preview and the views sheet to check its work. */
-  vision?: boolean;
+  vision?: boolean; // the model itself, or ARO Vision for it
 }
 
 /** What a build gives the model: text, and the pictures when it can see them. */
