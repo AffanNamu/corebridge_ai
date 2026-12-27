@@ -4,7 +4,8 @@
 #   COMMIT=<commit of this repository> bash run.sh
 #
 # Needs a 48 GB NVIDIA GPU, about 90 GB of disk and RunPod's PyTorch 2.8 image. Touches nothing of the live ARO Image.
-# Pictures and times: /out. "finished" is written at the end, whatever happened. The pod must be removed afterwards.
+# Pictures and times: /out. "finished" is written at the end, whatever happened. All drawing ends 50 minutes after the start.
+# Rent the pod with "stopAt" one hour ahead: RunPod then stops it whatever happens here. Put /out on a disk that survives the stop.
 set -uo pipefail
 OUT=/out; mkdir -p "$OUT" /work; exec > >(tee -a "$OUT/run.log") 2>&1
 RAW="https://raw.githubusercontent.com/AffanNamu/corebridge_ai/${COMMIT:?set COMMIT}"
@@ -12,6 +13,8 @@ KLEIN=black-forest-labs/FLUX.2-klein-4B KLEIN_REV=e7b7dc27f91deacad38e78976d1f2b
 HIDREAM=HiDream-ai/HiDream-O1-Image-Dev-2604 HIDREAM_REV=b6acc2fe452b3120430620dc4354fa442ee081ea
 HIDREAM_CODE=3237a638a5c2c7be106b0175958f4c0db8c2dfbf
 finish() { echo "$1" > "$OUT/finished"; echo "== $1 ($(date -u +%T))"; exit 0; }
+END=$((SECONDS + 3000))
+left() { local s=$((END - SECONDS)); echo $((s > 1 ? s : 1)); }
 step() { echo "== $1 ($(date -u +%T))"; }
 
 step "getting the test"
@@ -42,13 +45,13 @@ P
 }
 get $KLEIN $KLEIN_REV /models/klein model_index.json 'scheduler/*' 'text_encoder/*' 'tokenizer/*' 'transformer/*' 'vae/*' & a=$!
 get $HIDREAM $HIDREAM_REV /models/hidream '*.json' '*.safetensors' '*.txt' & b=$!
-wait $a || finish "klein download failed"; wait $b; HB=$?
+wait $a || finish "klein download failed"
 
 step "drawing with today's model"
-timeout 900 /venv/klein/bin/python compare.py klein "$OUT" /models/klein || echo "klein stopped"
-[ $HB = 0 ] || finish "hidream download failed"
+timeout "$(left)" /venv/klein/bin/python compare.py klein "$OUT" /models/klein || echo "klein stopped"
+wait $b || finish "hidream download failed"
 step "drawing with HiDream-O1"
-FA_VERSION=0 PYTHONPATH=/work/hidream timeout 2700 /venv/hidream/bin/python compare.py hidream "$OUT" /models/hidream || echo "hidream stopped"
+FA_VERSION=0 PYTHONPATH=/work/hidream timeout "$(left)" /venv/hidream/bin/python compare.py hidream "$OUT" /models/hidream || echo "hidream stopped"
 step "making the sheets"
 /venv/klein/bin/python compare.py sheet "$OUT"
 finish "done"
