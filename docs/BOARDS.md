@@ -1,7 +1,7 @@
 # Circuit boards
 
 ARO's board tool turns parts, pins and currents into a circuit board that KiCad's own checks accept, and writes the files a
-factory needs. **Status: built and tested from the request to the files. Not switched on: the board machine has to run first ("Going live").**
+factory needs. **Status: built and tested from the request to the files. Switched on live on 28 December 2026; the first design from a real chat is still to be checked.**
 
 - Tool: `supabase/functions/_shared/electronics/pcb_runner.py`
 - Pictures: `supabase/functions/_shared/electronics/board_studio.py`, run by Blender
@@ -81,9 +81,9 @@ the front and the back. The sheet (`sheet.jpg`) puts these on one page with the 
    machine without the photographs, about $0.004 for one check; five rounds, about $0.02. The photographs of the board that passed add about a minute, $0.004. Start-up and disk come on top.
    **Done 27 December 2026:** endpoint `yb198w7voxjujc` (`aro-board-cpu`; `cpu5g`, else `cpu3g`; 0 to 1 workers; stops after 5 s without work; 30 minutes at most for a job; no secrets in it).
    Measured with the supply board: passed every check, 141 s of work with the photographs, about $0.009; the very first start took 116 s because the image had to be downloaded.
-3. Supabase secret `BOARD_SANDBOX_URL` = `https://api.runpod.ai/v2/yb198w7voxjujc`. **Not set yet.** The key is `BOARD_SANDBOX_API_KEY`, else `SANDBOX_API_KEY`, else `ARO_MODEL_API_KEY`; it must be allowed to use this endpoint.
+3. Supabase secret `BOARD_SANDBOX_URL` = `https://api.runpod.ai/v2/yb198w7voxjujc`. **Set 28 December 2026.** The key is `BOARD_SANDBOX_API_KEY`, else `SANDBOX_API_KEY`, else `ARO_MODEL_API_KEY`; it must be allowed to use this endpoint.
    Without the address a board fails, so step 4 waits for it.
-4. Deploy `aro-jobs`, `ai-router`, `export-artifact`; then apply `20270125000000_aro_boards.sql`, which switches it on.
+4. Deploy `aro-jobs`, `ai-router`, `export-artifact`; then apply `20270125000000_aro_boards.sql`, which switches it on. **Applied 28 December 2026.**
 
 Off again: `update public.aro_engines set status = 'off' where id = 'electronics.board';`
 
