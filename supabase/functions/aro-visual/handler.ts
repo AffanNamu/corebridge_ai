@@ -32,6 +32,7 @@ import { canTryNext } from '../_shared/aro.ts';
 import { aroIsFunded, aroThinkers, looksToday } from '../_shared/aro_thinkers.ts';
 import { gate, GateError, type GateResult, logUsage } from '../_shared/cost.ts';
 import { type Db, dbFromEnv } from '../_shared/db.ts';
+import { sharedMind } from '../_shared/shared_mind.ts';
 import { aboutElectronics } from '../_shared/electronics/ask.ts';
 import { partsInMessage, partsNote } from '../_shared/parts/help.ts';
 import { refund } from '../_shared/entitlements.ts';
@@ -459,7 +460,7 @@ async function turn(body: any, deps: TurnDeps, from?: { limits: GateResult; cate
       fetchImpl: deps.fetchImpl, timeoutMs: 7_000, sheets: body.spoken === true ? 0 : 1,
     }).catch((e) => (console.warn('aro-visual: parts lookup failed', e instanceof Error ? e.message : e), null));
     if (known) prompt.user += `\n\n${partsNote(known)}`;
-    prompt.system += inChosenLanguage(body.answer_in);
+    prompt.system += inChosenLanguage(body.answer_in) + await sharedMind(db, uid, message);
     if (body.spoken === true) prompt.system += `\n\nThe user is talking with you live. In SAY: at most 50 words. ${SPOKEN}`;
     send({ type: 'status', text: 'Thinking it through…' });
     // Somebody is waiting on the phone: the quick model, not a GPU that may be asleep.

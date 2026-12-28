@@ -36,3 +36,5 @@ With "answer only from my documents" the rule is left out: there the user asked 
 
 These tests check what ARO's code decides and what the model is given. How naturally the live model then answers is seen only in
 live use, and has not been measured yet for the new rule.
+
+What every Studio shares, and how work goes from one to another: [SHARED_INTELLIGENCE.md](SHARED_INTELLIGENCE.md).

@@ -11,6 +11,7 @@ const STUDIOS: Record<string, { name: string; line: string; href: string }> = {
   image: { name: 'Image Studio', line: 'Pictures from your description, in the shape you need.', href: '/image-studio/' },
   '3d': { name: '3D Studio', line: '3D models from photos of an object.', href: '/3d-studio/' },
   research: { name: 'Research Studio', line: 'Reports with references from many sources.', href: '/research-studio/' },
+  electronics: { name: 'Electronics Studio', line: 'Circuits, boards and chips from your idea, checked with real engineering tools.', href: '/electronics-studio/' },
   vision: { name: 'ARO Vision', line: 'Show ARO the real thing. It points at parts, gives one safe test at a time, and remembers your work.', href: '/vision/' },
   practice: { name: 'Live practice', line: 'Have this conversation now, by voice, with an AI character on a video call. ARO brings along what you prepared here.', href: '/practice/' },
 };

@@ -16,6 +16,7 @@ import '../widgets/electronics/part_lookup.dart';
 import '../widgets/explain_film.dart' show hasFilm;
 import '../widgets/plan_card.dart';
 import '../widgets/shell_menu_button.dart';
+import 'ask_aro_screen.dart';
 
 /// The circuits and chips ARO designed and the explanations it drew, newest first.
 final electronicsDesignsProvider = FutureProvider.autoDispose<List<AroAsset>>((ref) async {
@@ -89,6 +90,7 @@ class _ElectronicsStudioScreenState extends ConsumerState<ElectronicsStudioScree
         leading: shellMenuButton(context),
         backgroundColor: Colors.transparent,
         title: Row(mainAxisSize: MainAxisSize.min, children: [StudioIcon(studio: studio, size: 24), const SizedBox(width: 10), const Flexible(child: Text('Electronics Studio', overflow: TextOverflow.ellipsis))]),
+        actions: const [AskAroButton(place: 'electronics')],
       ),
       body: RefreshIndicator(
         onRefresh: () async => ref.invalidate(electronicsDesignsProvider),

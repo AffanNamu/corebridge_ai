@@ -47,19 +47,20 @@ const TOOLS: Record<string, ToolRow> = {
   inspect_environment: ['Inspect the environment', 'See which tools and versions the sandbox has.', 'code', 'read', 'sandbox', CODE],
   provision_tool: ['Install a tool', 'Install a checked tool from the catalogue into the sandbox.', 'code', 'write', 'sandbox', CODE],
   // Knowledge.
-  web_search: ['Web search', 'Search the web.', 'research', 'read', 'none', CODE],
-  read_webpage: ['Read a web page', 'Read the text of a web page.', 'research', 'read', 'none', CODE],
+  web_search: ['Web search', 'Search the web.', 'research', 'read', 'none', BOTH],
+  read_webpage: ['Read a web page', 'Read the text of a web page.', 'research', 'read', 'none', BOTH],
   lookup_docs: ['Look up docs', "Read a library's official documentation.", 'research', 'read', 'none', CODE],
   look_up_part: ['Look up a part', "Pins, package and the maker's data sheet of a real electronic part.", 'science', 'read', 'none', BOTH],
   read_skill: ['Read a skill', 'Open the instructions of a method skill.', 'planning', 'read', 'none', CODE],
-  calculate: ['Calculate', 'Exact arithmetic.', 'science', 'read', 'none', CODE],
-  date_math: ['Date maths', 'Exact date and time arithmetic.', 'science', 'read', 'none', CODE],
+  calculate: ['Calculate', 'Exact arithmetic.', 'science', 'read', 'none', BOTH],
+  date_math: ['Date maths', 'Exact date and time arithmetic.', 'science', 'read', 'none', BOTH],
   // Talking to the user.
   set_plan: ['Set the plan', 'Write or update the plan (big plans wait for approval).', 'planning', 'read', 'none', CODE],
   ask_user: ['Ask the user', 'Ask the user a question and wait for the answer.', 'planning', 'read', 'none', CODE],
   // Connections (both agents).
   find_tools: ['Find tools', 'Search the connected tools for the right one.', 'connections', 'read', 'none', BOTH],
   check_connection: ['Check a connection', 'See whether a service is connected, and offer to connect it.', 'connections', 'read', 'none', BOTH],
+  hand_over: ['Hand over to another Studio', 'Offer a button that takes the work, with a complete request, to the Studio that does it.', 'planning', 'read', 'none', BOTH],
   // Service connections (ARO Code, with approval for changes).
   supabase_projects: ['Supabase projects', 'List the Supabase projects the user connected.', 'connections', 'read', 'service', CODE],
   supabase_query: ['Supabase query', 'Run a read-only SQL query on a connected Supabase project.', 'data', 'read', 'service', CODE],

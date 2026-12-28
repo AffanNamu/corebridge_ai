@@ -24,7 +24,7 @@ import { DocumentChip, PictureChip, ReadingChip, UserBubble } from '@/components
 import { firebase } from '@/lib/firebase';
 import { carriedConversation, eventRepos, handOff, type OpenRepoEvent } from '@/lib/open_repo';
 import { setAgain, setPreparation } from '@/lib/practice';
-import { setStudioPrefill, studioInfo, type StudioHint } from '@/lib/studio_hint';
+import { setStudioPrefill, studioInfo, type StudioHint, takeStudioPrefill } from '@/lib/studio_hint';
 import { parseSteps, settleSteps, stepDuration, THINK_STEP_MIN_MS, upsertStep, type WorkStep } from '@/lib/steps';
 import { CorrectDialog, DiscussDialog, DiscussionBar, SuggestionCards, VersionsDialog } from '@/components/Discuss';
 import {
@@ -296,7 +296,8 @@ function Chat() {
 
   // A prompt handed over from a Studio page (?prompt=…) is sent once, in a new chat.
   useEffect(() => {
-    const p = params?.get('prompt');
+    // Or by ARO Code (?handover=1): the request the user saw there and chose to send.
+    const p = params?.get('prompt') ?? (params?.get('handover') && !conversationId && !prompted.current && user ? takeStudioPrefill() : null);
     if (p && !conversationId && !prompted.current && user) {
       prompted.current = true;
       send(p);
@@ -483,7 +484,7 @@ function Chat() {
               onChange={(e) => { if (e.target.files) void attach(e.target.files); e.target.value = ''; }} />
             <button type="button" className="btn-ghost h-11 w-11 shrink-0 p-0" aria-label="Attach pictures or documents" title="Attach pictures or documents (PDF, Word, Excel, PowerPoint, text and more)"
               onClick={() => picker.current?.click()}><Paperclip size={18} aria-hidden className="mx-auto" /></button>
-            <textarea dir="auto" className="order-first max-h-48 min-h-[44px] basis-full resize-none bg-transparent px-3 py-2 outline-none sm:order-none sm:flex-1 sm:basis-auto" placeholder={sending ? 'Send more, ARO takes it next…' : 'Message ARO AI…'} rows={1} value={draft}
+            <textarea dir="auto" className="order-first max-h-48 min-h-[44px] basis-full resize-none rounded-[22px] bg-transparent px-3 py-2 outline-none sm:order-none sm:flex-1 sm:basis-auto" placeholder={sending ? 'Send more, ARO takes it next…' : 'Message ARO AI…'} rows={1} value={draft}
               onChange={(e) => { if (!draft && e.target.value) warmAro(); setDraft(e.target.value); }}
               onPaste={(e) => { const files = Array.from(e.clipboardData.files); if (files.length) { e.preventDefault(); void attach(files); } }}
               onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); submit(); } }} />

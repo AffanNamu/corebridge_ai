@@ -33,6 +33,7 @@ class SendMessageUseCase {
     bool verify = false,
     bool orchestrate = true,
     Map<String, dynamic>? discussion,
+    String? place,
     CancelToken? cancelToken,
   }) async* {
     final apiKeys = await _userSettingsRepository.getApiKeys(uid);
@@ -78,6 +79,7 @@ class SendMessageUseCase {
       verify: verify,
       orchestrate: orchestrate,
       discussion: discussion,
+      place: place,
       cancelToken: cancelToken,
     )) {
       if (event.type == AiStreamEventType.content && !answerStarted) {

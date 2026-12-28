@@ -12,6 +12,7 @@ import '../widgets/aro_ui.dart';
 import '../widgets/asset_widgets.dart';
 import '../widgets/plan_card.dart';
 import '../widgets/terms_sheet.dart';
+import 'ask_aro_screen.dart';
 import 'model3d_viewer_screen.dart' show aro3dLabel;
 import '../widgets/shell_menu_button.dart';
 
@@ -146,6 +147,7 @@ class _ThreeDStudioScreenState extends ConsumerState<ThreeDStudioScreen> {
       appBar: AppBar(leading: shellMenuButton(context), 
         backgroundColor: Colors.transparent,
         title: Row(mainAxisSize: MainAxisSize.min, children: [StudioIcon(studio: studio, size: 24), const SizedBox(width: 10), const Flexible(child: Text('3D Studio', overflow: TextOverflow.ellipsis))]),
+        actions: const [AskAroButton(place: '3d')],
       ),
       body: ListView(
         padding: const EdgeInsets.fromLTRB(20, 4, 20, 32),

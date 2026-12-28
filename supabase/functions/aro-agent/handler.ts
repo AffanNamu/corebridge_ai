@@ -36,6 +36,8 @@
 // logged with tokens, latency and estimated cost under the run's trace id.
 
 import { asksToCompact } from '../_shared/conversation_memory.ts';
+import { HANDOVER_PROMPT_LINE, handoverTool } from '../_shared/handover.ts';
+import { sharedMind } from '../_shared/shared_mind.ts';
 import { CONNECT_PROMPT_LINE, CONNECT_TOOL } from '../_shared/integrations/connect_check.ts';
 import { githubAppConfig } from '../_shared/integrations/github_app.ts';
 import { agentEndpoint, type AroResolution, canTryNext, resolveAro } from '../_shared/aro.ts';
@@ -662,7 +664,8 @@ export async function handleRequest(req: Request, deps: AgentDeps): Promise<Resp
           saveScreenshots: storage ? screenshotSaver(storage, user.uid) : undefined,
           saveInstalls: db ? installSaver(db, user.uid, () => agentState.sessionId) : undefined,
           autoPackages: body.autoPackages === true,
-          spokenIn: inChosenLanguage(body.answer_in),
+          spokenIn: inChosenLanguage(body.answer_in) + (deps.wrapSource || body.carryOn === true ? '' : await sharedMind(db, user.uid, message)),
+          handsOver: body.studioHints === true,
           autoContinue: body.autoContinue === true,
           otherSource,
           registryFetch: deps.registryFetch ?? deps.fetchImpl,
@@ -757,6 +760,8 @@ interface RunOptions {
   carryOn?: boolean;
   /** The language the user set for everything ARO says, ready to put after the instructions. */
   spokenIn?: string;
+  /** The app shows the button to another Studio. */
+  handsOver?: boolean;
   /** Pictures attached to userMessage: for the model itself, or read for it by ARO Vision. Never stored. */
   pictures?: AgentPictures;
   /** Saves the state (Postgres) after each step. */
@@ -845,6 +850,7 @@ export async function runAgent(
   runner.meter = options.meter;
   runner.services = options.services;
   if (!state.ci) runner.accounts = options.accounts;
+  runner.handsOver = !state.ci && options.handsOver === true;
   runner.saveScreenshots = options.saveScreenshots;
   runner.lookAtPages = options.lookAtPages;
   runner.saveInstalls = options.saveInstalls;
@@ -861,6 +867,7 @@ export async function runAgent(
     ...(options.mcp?.definitions() ?? []),
     ...(state.ci ? [] : options.services?.definitions() ?? []),
     ...(runner.accounts ? [CONNECT_TOOL] : []),
+    ...(runner.handsOver ? [handoverTool('code')] : []),
   ];
   const caps = options.caps ?? { maxSteps: MAX_STEPS_PER_REQUEST, maxTokens: DEFAULT_MAX_RUN_TOKENS };
   const sleep = options.sleep ?? ((ms: number) => new Promise((r) => setTimeout(r, ms)));
@@ -1069,7 +1076,7 @@ export async function runAgent(
         for (let attempt = 1; ; attempt++) {
           const started = options.now();
           try {
-            turn = await callWithFallback(endpoints, systemPrompt(state, options.lessons, runner.sandboxEnabled, options.skills, runner.docsEnabled, runner.mcp?.tools, experts, options.capabilities, options.platform, [...(options.services?.promptLines() ?? []), ...(runner.accounts ? [`   ${CONNECT_PROMPT_LINE}`] : [])]) + (options.spokenIn ?? ''), compactTranscript(state.transcript, caps.transcriptChars), tools(), options.fetchImpl, caps.turnTokens);
+            turn = await callWithFallback(endpoints, systemPrompt(state, options.lessons, runner.sandboxEnabled, options.skills, runner.docsEnabled, runner.mcp?.tools, experts, options.capabilities, options.platform, [...(options.services?.promptLines() ?? []), ...(runner.accounts ? [`   ${CONNECT_PROMPT_LINE}`] : []), ...(runner.handsOver ? [`   ${HANDOVER_PROMPT_LINE}`] : [])]) + (options.spokenIn ?? ''), compactTranscript(state.transcript, caps.transcriptChars), tools(), options.fetchImpl, caps.turnTokens);
             const used = turn.usage ?? {
               input: Math.ceil(JSON.stringify(state.transcript).length / 3),
               output: Math.ceil((turn.text.length + JSON.stringify(turn.toolCalls).length) / 3),

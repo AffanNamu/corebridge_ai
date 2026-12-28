@@ -18,6 +18,8 @@ import { DocsError, docsLookupConfigured, lookupDocs } from '../_shared/docs_loo
 import { FIND_TOOLS, isMcpToolName, type McpRegistry } from '../_shared/mcp.ts';
 import { classLine, decide } from '../_shared/connect/classes.ts';
 import { SERVICE_CHANGING_TOOLS, type ServiceTools } from '../_shared/integrations/service/tools.ts';
+import { handOver, handoverTool, type HandoverEvent } from '../_shared/handover.ts';
+import { SECRET_PATTERNS } from '../_shared/secrets.ts';
 import { checkConnection, CONNECT_TOOL, type ConnectEvent } from '../_shared/integrations/connect_check.ts';
 import type { Db } from '../_shared/db.ts';
 import type { ScreenshotSaver } from '../_shared/screenshots.ts';
@@ -533,7 +535,8 @@ export type ToolEvent =
   | { type: 'screenshots'; items: { path: string; view: 'desktop' | 'phone'; url: string }[] }
   | { type: 'environment'; environment?: EnvironmentSummary; needs?: NeedSummary[]; tools: { id: string; version: string }[];
       installs?: InstallSummary[] }
-  | ConnectEvent;
+  | ConnectEvent
+  | HandoverEvent;
 
 /** The environment step the app shows: the sandbox, the project's needs and what was installed (no URLs or paths). */
 export interface EnvironmentSummary {
@@ -623,6 +626,8 @@ export class ToolRunner {
 
   /** The user's connected services (Supabase, Firebase) for this request (none in background builds). */
   services?: ServiceTools;
+  /** hand_over: this app shows the button to another Studio (docs/SHARED_INTELLIGENCE.md). */
+  handsOver = false;
   /** check_connection (live sessions only): the user's connected accounts. */
   accounts?: { db: Db; user: string; githubApp: boolean };
 
@@ -757,6 +762,7 @@ export class ToolRunner {
         : null;
     }
     const def = TOOLS_BY_NAME.get(call.name) ?? this.services?.definition(call.name) ?? (this.accounts && call.name === CONNECT_TOOL.name ? CONNECT_TOOL : undefined) ??
+      (this.handsOver && call.name === 'hand_over' ? handoverTool('code') : undefined) ??
       (this.mcp?.searchable && call.name === FIND_TOOLS.name ? FIND_TOOLS : undefined);
     if (!def) return { id: call.id, name: call.name, content: `Unknown tool "${call.name}".`, isError: true, invalid: true };
     if ('_invalid_json' in call.args) {
@@ -898,6 +904,11 @@ export class ToolRunner {
     if (this.services?.has(call.name)) {
       if (this.state.ci && SERVICE_CHANGING_TOOLS.has(call.name)) throw new Error('Changes to services are only made from the ARO app.');
       return await this.services.call(call);
+    }
+    if (call.name === 'hand_over' && this.handsOver) {
+      const out = handOver('code', args);
+      if (out.event) this.emit(out.event);
+      return out.content;
     }
     if (call.name === CONNECT_TOOL.name && this.accounts) {
       const out = await checkConnection(this.accounts.db, this.accounts.user, args, { githubApp: this.accounts.githubApp });
@@ -2101,17 +2112,6 @@ export function safePath(raw: string): string {
   if (segments[0] === '.git') throw new Error('The .git directory cannot be edited');
   return path;
 }
-
-const SECRET_PATTERNS: RegExp[] = [
-  /-----BEGIN (RSA |EC |OPENSSH |DSA |PGP )?PRIVATE KEY-----/,
-  /\bAKIA[0-9A-Z]{16}\b/, // AWS access key id
-  /\bgh[pousr]_[A-Za-z0-9]{30,}\b/, // GitHub tokens
-  /\bgithub_pat_[A-Za-z0-9_]{40,}\b/,
-  /\bglpat-[A-Za-z0-9_-]{20,}\b/, // GitLab personal access tokens
-  /\bsk-(ant-|proj-)?[A-Za-z0-9_-]{32,}\b/, // OpenAI / Anthropic keys
-  /\bAIza[0-9A-Za-z_-]{35}\b/, // Google API keys
-  /\bxox[baprs]-[A-Za-z0-9-]{10,}\b/, // Slack tokens
-];
 
 const SECRET_FILES = /(^|\/)(\.env(\..+)?|.*\.(jks|keystore|p12|pem)|id_rsa|key\.properties|service-account.*\.json)$/;
 

@@ -9,6 +9,7 @@ import { firebase } from '@/lib/firebase';
 import { STUDIOS } from '@/lib/studios';
 import { ThemePicker } from '@/lib/theme';
 import { Logo } from './Logo';
+import { AskAro, AskAroButton, askPlace } from './AskAro';
 import { ChevronDown, type LucideIcon, Menu } from 'lucide-react';
 import { NAV_ICONS, StudioGlyph } from './Icons';
 import { TermsOfServiceGate } from './TermsDialog';
@@ -66,10 +67,14 @@ export function Shell({ children }: { children: ReactNode }) {
   const [studiosOpen, setStudiosOpen] = useState<boolean | null>(null);
   const showStudios = studiosOpen ?? inStudio(path);
   const close = () => setOpen(false);
+  const place = askPlace(path);
+  const [asking, setAsking] = useState(false);
+  const ask = () => { close(); setAsking(true); };
   const sidebar = (
     <nav className="flex h-full flex-col gap-1 overflow-y-auto p-4">
       <div className="mb-4 px-2"><Logo size={28} /></div>
       <NavLink {...CHAT} active={path.startsWith(CHAT.href)} onClick={close} />
+      {place && <AskAroButton wide onClick={ask} />}
       <button
         type="button"
         aria-expanded={showStudios}
@@ -109,6 +114,7 @@ export function Shell({ children }: { children: ReactNode }) {
         <header className="flex items-center gap-3 px-4 py-3 lg:hidden">
           <button aria-label="Menu" className="rounded-lg p-1 text-text-primary" onClick={() => setOpen(true)}><Menu size={22} aria-hidden /></button>
           <Logo size={22} />
+          {place && <span className="ml-auto"><AskAroButton onClick={ask} /></span>}
         </header>
         <main className="min-w-0 flex-1">{children}</main>
         {bar && (
@@ -123,6 +129,7 @@ export function Shell({ children }: { children: ReactNode }) {
             </div>
           </nav>
         )}
+        {asking && place && <AskAro place={place} onClose={() => setAsking(false)} />}
         {user && <TermsOfServiceGate key={user.uid} onDecline={() => signOut(firebase().auth)} />}
       </div>
     </div>

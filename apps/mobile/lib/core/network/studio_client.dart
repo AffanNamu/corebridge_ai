@@ -170,6 +170,8 @@ class StudioClient {
         if (continueRun) 'continue': true,
         // This app starts the next round by itself when `done` says auto (docs/BIG_JOBS.md).
         'autoContinue': true,
+        // It shows the card that takes work to another Studio (docs/SHARED_INTELLIGENCE.md).
+        'studioHints': true,
         ...SpeechChoice.current.forServer,
         if (state != null) 'state': state,
         if (state == null && sessionId != null) 'sessionId': sessionId,

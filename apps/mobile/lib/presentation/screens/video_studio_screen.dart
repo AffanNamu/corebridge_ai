@@ -15,6 +15,7 @@ import '../../core/video_studio/video_studio_server.dart';
 import '../../domain/entities/aro_asset.dart';
 import '../widgets/asset_widgets.dart';
 import '../widgets/shell_menu_button.dart';
+import 'ask_aro_screen.dart';
 
 /// Video Studio editor (docs/ARO_PLATFORM_PLAN.md step 4.3): the LYRICS Studio
 /// editor running on this phone. Editing and export happen on the device (no
@@ -227,6 +228,7 @@ class _VideoStudioScreenState extends ConsumerState<VideoStudioScreen> {
       appBar: AppBar(leading: shellMenuButton(context), 
         title: const Text('Video Studio'),
         actions: [
+          const AskAroButton(place: 'video'),
           TextButton.icon(
             key: const ValueKey('open-shorts'),
             onPressed: () => GoRouter.of(context).push('/video-studio/shorts'),

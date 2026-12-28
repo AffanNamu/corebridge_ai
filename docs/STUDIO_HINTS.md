@@ -40,3 +40,5 @@ about ARO itself. The app and web send `studioHints: true`; older app versions h
 
 App: `widgets/studio_card.dart`. Web: `lib/studio_hint.ts`, `app/chat/page.tsx`. Tests: `supabase/functions/tests/studio_hint_test.ts`,
 `connect_phase_c_test.ts`, `apps/mobile/test/message_queue_test.dart`.
+
+The way back, from ARO Code or the Workspace to another Studio, is in [SHARED_INTELLIGENCE.md](SHARED_INTELLIGENCE.md).

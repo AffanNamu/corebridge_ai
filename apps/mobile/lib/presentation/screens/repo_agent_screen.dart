@@ -23,6 +23,7 @@ import '../../core/network/tool_servers_client.dart';
 import '../../domain/entities/user_api_keys.dart';
 import '../widgets/composer_attachments.dart';
 import '../widgets/connect_card.dart';
+import '../widgets/handover_card.dart';
 import '../widgets/live_work.dart';
 import '../widgets/model_picker_chip.dart';
 import '../widgets/repo_picker.dart';
@@ -557,6 +558,10 @@ class _RepoAgentScreenState extends ConsumerState<RepoAgentScreen> {
             case 'connect':
               // check_connection: an account ARO needs (GitLab, Supabase, Firebase…) isn't connected.
               _timeline.add(connectItem(event.data, at));
+            case 'studio':
+              // hand_over: work another Studio makes, with the whole request for it.
+              final handover = handoverItem(event.data, at);
+              if (handover != null) _timeline.add(handover);
             case 'screenshots':
               // What the pages looked like in the browser check (desktop and phone), stored for 7 days.
               final items = ((event.data['items'] as List?) ?? const []).whereType<Map>().toList();
@@ -1317,6 +1322,8 @@ class _TimelineTile extends StatelessWidget {
         return EnvironmentCard(item: item);
       case 'connect':
         return ConnectCard(item: item);
+      case 'studio':
+        return HandoverCard(item: item);
       case 'experts':
         return Padding(
           padding: const EdgeInsets.symmetric(vertical: 4),

@@ -26,6 +26,7 @@ import '../widgets/visual/annotated_photo.dart';
 import '../widgets/visual/answer_parts.dart';
 import '../widgets/visual/visual_memory.dart';
 import '../widgets/voice_input_button.dart';
+import 'ask_aro_screen.dart';
 import 'live_screen.dart';
 
 const visualPhotoCare = 'Don’t photograph people, patient names, passwords or confidential papers. At work, ask if photos are allowed.';
@@ -82,6 +83,7 @@ class _VisionScreenState extends ConsumerState<VisionScreen> {
         leading: shellMenuButton(context),
         backgroundColor: Colors.transparent,
         title: Row(mainAxisSize: MainAxisSize.min, children: [StudioIcon(studio: studio, size: 24), const SizedBox(width: 10), const Flexible(child: Text('ARO Vision', overflow: TextOverflow.ellipsis))]),
+        actions: const [AskAroButton(place: 'vision')],
       ),
       body: RefreshIndicator(
         onRefresh: () => ref.refresh(visualProjectsProvider(_archived).future),

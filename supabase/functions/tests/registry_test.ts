@@ -2,6 +2,7 @@
 // and Workspace define has an entry for its surface, every job engine and method skill is listed, catalogue lines stay
 // short, and runTool keeps tool behaviour while adding surface checks, a size cap and metering.
 
+import { handoverTool } from '../_shared/handover.ts';
 import { assert, assertEquals, assertStringIncludes } from 'jsr:@std/assert@1';
 import { allSkills, availableOn, catalogueLines, manifestForTool, skillEntry } from '../_shared/registry/index.ts';
 import { runTool, type ToolMeterEvent } from '../_shared/registry/executor.ts';
@@ -36,7 +37,7 @@ Deno.test('every tool ARO Code and Workspace define has a live entry for its sur
     assert(availableOn(e, 'studio'), `${t.name} is not available in Workspace`);
   }
   // Nothing in the table that no agent defines (a stale entry would advertise a tool that doesn't exist).
-  const defined = new Set([...CODE_TOOLS, ...STUDIO_TOOLS].map((t) => t.name));
+  const defined = new Set([...CODE_TOOLS, ...STUDIO_TOOLS, handoverTool('code')].map((t) => t.name));
   for (const e of allSkills().filter((x) => x.kind === 'capability' && !x.surfaces.includes('jobs') && !x.surfaces.includes('visual'))) {
     assert(defined.has(e.name), `registry entry ${e.name} has no tool behind it`);
   }

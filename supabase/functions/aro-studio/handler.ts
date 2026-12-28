@@ -80,6 +80,11 @@ import { looksSpoken, readingBlock, readingText, understand } from '../_shared/u
 import { type ForeignReading, foreignBlock, LANGUAGE_RULE, looksForeign, readForeign } from '../_shared/message_language.ts';
 import { adlamToLatin, inAdlam, isAdlam } from '../_shared/adlam.ts';
 import { inChosenLanguage } from '../_shared/languages.ts';
+import { handOver, HANDOVER_PROMPT_LINE, handoverTool } from '../_shared/handover.ts';
+import { sharedMind } from '../_shared/shared_mind.ts';
+import { CALC_TOOLS, runCalcTool } from '../_shared/calc.ts';
+import { knownAddresses, runWebTool, WEB_TOOLS } from '../_shared/web_tools.ts';
+import type { WebDeps } from '../_shared/web.ts';
 import { checkConnection, CONNECT_PROMPT_LINE, CONNECT_TOOL } from '../_shared/integrations/connect_check.ts';
 import { githubAppConfig } from '../_shared/integrations/github_app.ts';
 
@@ -106,7 +111,9 @@ const DEFAULT_TIME_BUDGET_MS = 110_000; // Edge Functions stop at 150 s.
 const MAX_MESSAGE_CHARS = 20_000;
 const DEFAULT_MAX_RUN_TOKENS = 400_000;
 const DEFAULT_ARO_TURN_TOKENS = 4_096;
-const PROMPT_TOKENS = 3_000;
+const PROMPT_TOKENS = 4_000;
+/** ARO's own tools for the web and exact sums. They change nothing, so they never ask. */
+const OWN_TOOLS = new Set([...WEB_TOOLS, ...CALC_TOOLS].map((t) => t.name));
 const MAX_REPEATED_CALLS = 3;
 const PREVIEW_CHARS = 1_500;
 export const IMAGE_FOLDER = 'workspace';
@@ -291,6 +298,10 @@ export type StudioStatus = 'completed' | 'paused' | 'awaiting_confirmation' | 'f
 export interface StudioRun {
   /** The language the user set for everything ARO says, ready to put after the instructions. */
   spokenIn?: string;
+  /** hand_over: the app shows the button to another Studio (docs/SHARED_INTELLIGENCE.md). */
+  handsOver?: boolean;
+  /** web_search and read_webpage (_shared/web_tools.ts). */
+  web?: WebDeps;
   endpoints: Endpoint[];
   /** check_connection: the user's connected accounts (GitHub, GitLab, Supabase, Firebase). */
   accounts?: { db: Db; user: string; githubApp: boolean };
@@ -361,9 +372,11 @@ async function runStudioInner(
     ...(run.mcp?.definitions() ?? []), ...(run.bridge?.definitions() ?? []), ...(run.bridge?.tools.length ? [CHECK_CALL_TOOL] : []),
     ...(run.cloud ? [CLOUD_BLENDER_TOOL, CLOUD_ANIMATION_TOOL, CLOUD_BLENDER_RESULT_TOOL] : []),
     ...(run.accounts ? [CONNECT_TOOL] : []),
+    ...(run.handsOver ? [handoverTool('workspace')] : []),
+    ...(run.web ? WEB_TOOLS : []), ...CALC_TOOLS,
     ...(run.accounts && wantsParts(userTexts(state.transcript).join('\n').slice(-8_000)) ? [PART_TOOL] : []),
   ];
-  const system = systemPrompt(allTools, run.bridge?.bridges.map((b) => b.name) ?? [], !!run.cloud, !!run.vision, !!run.accounts, !!run.mcp?.searchable, !!run.eyes) + (run.spokenIn ?? '');
+  const system = systemPrompt(allTools, run.bridge?.bridges.map((b) => b.name) ?? [], !!run.cloud, !!run.vision, !!run.accounts, !!run.mcp?.searchable, !!run.eyes) + (run.handsOver ? `\n\n${HANDOVER_PROMPT_LINE}` : '') + (run.spokenIn ?? '');
   let cloudBuilds = 0;
   /** What ARO Vision says about pictures of the work, for a model that can't see them; '' when nobody looked. */
   const looked = async (pictures: { name: string; data: string }[]): Promise<string> => {
@@ -451,6 +464,13 @@ async function runStudioInner(
         result = run.vision || !out.images?.length
           ? { id: call.id, name: call.name, content: out.content, ...(out.images?.length ? { images: out.images } : {}) }
           : { id: call.id, name: call.name, content: out.content + await looked(out.images.map((p, i) => ({ name: ['a preview', 'the four views'][i] ?? 'another picture', data: p.data }))) };
+      } else if (OWN_TOOLS.has(call.name) && (run.web || CALC_TOOLS.some((t) => t.name === call.name))) {
+        const known = knownAddresses(userTexts(state.transcript), state.transcript.flatMap((m) => (m.role === 'tool' ? m.results.filter((r) => r.name === 'web_search').map((r) => r.content) : [])));
+        result = { id: call.id, name: call.name, content: CALC_TOOLS.some((t) => t.name === call.name) ? runCalcTool(call.name, call.args) : await runWebTool(call.name, call.args, run.web!, known) };
+      } else if (call.name === 'hand_over' && run.handsOver) {
+        const out = handOver('workspace', call.args);
+        if (out.event) send({ ...out.event });
+        result = { id: call.id, name: call.name, content: out.content };
       } else if (call.name === CONNECT_TOOL.name && run.accounts) {
         const out = await checkConnection(run.accounts.db, run.accounts.user, call.args, { githubApp: run.accounts.githubApp });
         if (out.event) send({ ...out.event });
@@ -866,7 +886,9 @@ export async function handleRequest(req: Request, deps: StudioDeps): Promise<Res
           ? { user: user.uid, sessionId: state.sessionId, db, storage, sandbox: { env, fetchImpl: deps.fetchImpl, now, sleep: deps.sleep }, now, deadline, send, vision: vision || !!eyes }
           : undefined;
         status = await runStudio(state, {
-          spokenIn: inChosenLanguage(body.answer_in),
+          spokenIn: inChosenLanguage(body.answer_in) + await sharedMind(db, user.uid, message),
+          handsOver: body.studioHints === true,
+          web: { env, fetchImpl: deps.fetchImpl },
           endpoints, mcp, bridge, sites, cloud, vision, eyes, send, now, sleep: deps.sleep, fetchImpl: deps.fetchImpl,
           meter: meter.add,
           accounts: db ? { db, user: user.uid, githubApp: !!githubAppConfig(env) } : undefined,

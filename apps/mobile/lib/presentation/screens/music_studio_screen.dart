@@ -10,6 +10,7 @@ import '../widgets/aro_ui.dart';
 import '../widgets/plan_card.dart';
 import '../widgets/shell_menu_button.dart';
 import '../../core/providers/studio_prefill_provider.dart';
+import 'ask_aro_screen.dart';
 
 /// Music Studio (preview): the Release Kit. From one idea, ARO writes the lyrics, then the release copy and a plan
 /// for the lyric video and clips from those lyrics, all in a new project. Producing the music comes later.
@@ -67,6 +68,7 @@ class _MusicStudioScreenState extends ConsumerState<MusicStudioScreen> {
       appBar: AppBar(leading: shellMenuButton(context), 
         backgroundColor: Colors.transparent,
         title: Row(mainAxisSize: MainAxisSize.min, children: [StudioIcon(studio: studio, size: 24), const SizedBox(width: 10), const Flexible(child: Text('Music Studio', overflow: TextOverflow.ellipsis))]),
+        actions: const [AskAroButton(place: 'music')],
       ),
       body: ListView(
         padding: const EdgeInsets.fromLTRB(20, 4, 20, 32),

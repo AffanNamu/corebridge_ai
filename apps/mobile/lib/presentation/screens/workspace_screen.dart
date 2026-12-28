@@ -21,6 +21,7 @@ import '../../domain/entities/user_api_keys.dart';
 import '../../domain/entities/workspace_session.dart';
 import '../widgets/browser_sites_sheet.dart';
 import '../widgets/connect_card.dart';
+import '../widgets/handover_card.dart';
 import '../widgets/live_work.dart';
 import '../widgets/model_picker_chip.dart';
 import '../widgets/repo_picker.dart';
@@ -643,6 +644,10 @@ class _WorkspaceScreenState extends ConsumerState<WorkspaceScreen> {
             case 'connect':
               // check_connection: an account ARO needs isn't connected. The card has the Connect button.
               _timeline.add(connectItem(e.data, at));
+            case 'studio':
+              // hand_over: work another Studio makes, with the whole request for it.
+              final handover = handoverItem(e.data, at);
+              if (handover != null) _timeline.add(handover);
             case 'confirm':
               _confirm = e.data;
             case 'error':
@@ -961,6 +966,8 @@ class WorkspaceTimelineTile extends StatelessWidget {
         );
       case 'connect':
         return ConnectCard(item: item);
+      case 'studio':
+        return HandoverCard(item: item);
       case 'tool':
         return Container(
           margin: const EdgeInsets.only(bottom: 8),

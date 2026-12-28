@@ -75,13 +75,13 @@ Deno.test('the prompt: tools by server, Blender guidance, and the people rule', 
   assertStringIncludes(systemPrompt([], []), 'Connect your computer');
 });
 
-Deno.test({ name: 'no tools yet: ARO answers and says how to connect them; only check_connection is offered', ...pg, fn: async () => {
+Deno.test({ name: 'no tools yet: ARO answers and says how to connect them; only ARO\'s own tools are offered', ...pg, fn: async () => {
   const db = await testDb();
   const model = scriptedModel([{ text: 'Connect your computer first.' }]);
   const out = await call(db, { message: 'Make a low-poly house in Blender' }, model);
   assertEquals(out.find((e) => e.type === 'tools').servers, []);
   assertEquals(out.at(-1), { type: 'done', status: 'completed' });
-  assertEquals(model.seen[0].tools.map((t: { name?: string; function?: { name: string } }) => t.name ?? t.function?.name), ['check_connection']);
+  assertEquals(model.seen[0].tools.map((t: { name?: string; function?: { name: string } }) => t.name ?? t.function?.name).sort(), ['calculate', 'check_connection', 'date_math', 'read_webpage', 'web_search']);
   assertStringIncludes(model.seen[0].messages[0].content, 'No tools are connected yet');
   assertStringIncludes(model.seen[0].messages[0].content, 'call check_connection');
 } });

@@ -29,7 +29,9 @@ import '../widgets/message_queue.dart';
 import '../widgets/studio_card.dart';
 
 class ChatScreen extends ConsumerStatefulWidget {
-  const ChatScreen({super.key});
+  /// The Studio this chat was opened from with "Ask ARO" (screens/ask_aro_screen.dart), which draws its own top bar.
+  final String? place;
+  const ChatScreen({super.key, this.place});
 
   @override
   ConsumerState<ChatScreen> createState() => _ChatScreenState();
@@ -294,6 +296,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
         verify: verify,
         orchestrate: orchestrate,
         discussion: discussion?.toRequest(),
+        place: widget.place,
         cancelToken: cancelToken,
       )) {
         final index = _messages.indexWhere((m) => m.id == placeholderId);
@@ -632,14 +635,14 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
         children: [
           Column(
             children: [
-              const ModelSelectorBar(),
+              if (widget.place == null) const ModelSelectorBar(),
               Expanded(
                 child: Stack(
                   children: [
                     _isLoadingHistory
                         ? Center(child: CircularProgressIndicator(color: AppColors.accentText))
                         : _messages.isEmpty
-                            ? const ChatHome()
+                            ? (widget.place == null ? const ChatHome() : const _AskHome())
                             : ListView.builder(
                                 controller: _scrollController,
                                 padding: const EdgeInsets.all(16),
@@ -715,6 +718,24 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
       ),
     );
   }
+}
+
+/// An empty chat opened from inside a Studio.
+class _AskHome extends StatelessWidget {
+  const _AskHome();
+
+  @override
+  Widget build(BuildContext context) => Center(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.all(28),
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            Text('Ask anything', textAlign: TextAlign.center, style: Theme.of(context).textTheme.headlineMedium),
+            const SizedBox(height: 8),
+            Text('About this Studio or any other subject. Your work stays open behind this page.',
+                textAlign: TextAlign.center, style: Theme.of(context).textTheme.bodyLarge?.copyWith(color: AppColors.textSecondary)),
+          ]),
+        ),
+      );
 }
 
 class _ScrollToBottomButton extends StatelessWidget {

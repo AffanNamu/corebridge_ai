@@ -13,6 +13,7 @@ import '../widgets/asset_widgets.dart';
 import '../widgets/plan_card.dart';
 import '../widgets/shell_menu_button.dart';
 import '../../core/providers/studio_prefill_provider.dart';
+import 'ask_aro_screen.dart';
 
 /// Reports and idea checks ARO wrote (titled "Research: …" and "Idea check: …"), newest first.
 final researchReportsProvider = FutureProvider.autoDispose<List<AroAsset>>((ref) async {
@@ -101,6 +102,7 @@ class _ResearchStudioScreenState extends ConsumerState<ResearchStudioScreen> {
       appBar: AppBar(leading: shellMenuButton(context), 
         backgroundColor: Colors.transparent,
         title: Row(mainAxisSize: MainAxisSize.min, children: [StudioIcon(studio: studio, size: 24), const SizedBox(width: 10), const Flexible(child: Text('Research Studio', overflow: TextOverflow.ellipsis))]),
+        actions: const [AskAroButton(place: 'research')],
       ),
       body: RefreshIndicator(
         onRefresh: () async => ref.invalidate(researchReportsProvider),

@@ -16,6 +16,7 @@ import { Spinner, stepIcon, useTick } from './WorkSteps';
 import { liveText, stepsSummary, TOOL_LABELS, toolIconKind, workedTime } from '@/lib/steps';
 import { RepoPicker } from './RepoPicker';
 import { ConnectCard, connectStep } from './ConnectCard';
+import { HandoverCard, handoverStep } from './HandoverCard';
 import { EnvironmentStep, environmentStep } from './EnvironmentStep';
 import { ServicesButton } from './ServiceConnections';
 import { ToolsButton } from './ToolServers';
@@ -264,6 +265,7 @@ export function CodeChat({ sessionId, repo, onRepoChange, onSaved, opened, onOpe
         case 'text': push({ kind: 'text', text: eventText(e), ok: true, at }); break;
         // check_connection: an account ARO needs isn't connected; the card has the Connect button.
         case 'connect': push(connectStep(e, at)); break;
+        case 'studio': { const s = handoverStep(e, at); if (s) push(s); break; }
         // What the project needs, what the sandbox has, and tools installed from ARO's catalogue.
         case 'environment': push(environmentStep(e, at)); break;
         case 'tool':
@@ -475,6 +477,8 @@ export function CodeChat({ sessionId, repo, onRepoChange, onSaved, opened, onOpe
           )}
           {rowsOf(steps).map((row) => Array.isArray(row.items)
             ? <ToolGroup key={row.at} items={row.items} running={busy} last={row.at + row.items.length === steps.length} />
+            : row.items.kind === 'studio'
+            ? <HandoverCard key={row.at} step={row.items} />
             : row.items.kind === 'connect'
             ? <ConnectCard key={row.at} step={row.items} onOpenForm={(p) => setForm(p === 'supabase' || p === 'firebase' ? 'services' : 'source')} />
             : <StepView key={row.at} step={row.items} running={busy} actions={row.items.kind === 'text' && isAnswer(steps, row.at, busy)} onRate={(r) => rate(row.at, r)} />)}

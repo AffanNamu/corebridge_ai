@@ -26,6 +26,7 @@ class AiRouterClient {
     String? conversationId,
     bool orchestrate = true,
     Map<String, dynamic>? discussion,
+    String? place,
     CancelToken? cancelToken,
   }) =>
       // ARO's model may be waking up, and phone networks drop connections: the message is asked again by itself.
@@ -44,6 +45,7 @@ class AiRouterClient {
           conversationId: conversationId,
           orchestrate: orchestrate,
           discussion: discussion,
+          place: place,
           cancelToken: cancelToken,
         ),
         cancelToken: cancelToken,
@@ -63,6 +65,7 @@ class AiRouterClient {
     String? conversationId,
     required bool orchestrate,
     Map<String, dynamic>? discussion,
+    String? place,
     CancelToken? cancelToken,
   }) async* {
     if (supabaseFunctionsBaseUrl.trim().isEmpty) {
@@ -104,6 +107,7 @@ class AiRouterClient {
         if (conversationId != null) 'conversationId': conversationId,
         if (!orchestrate) 'orchestrate': false,
         if (discussion != null) 'discussion': discussion,
+        if (place != null) 'place': place,
         // This app shows the button to the right Studio (older ones don't, so ARO doesn't mention one there).
         'studioHints': true,
         // And the one that continues a visual project (docs/VISUAL_INTELLIGENCE.md).

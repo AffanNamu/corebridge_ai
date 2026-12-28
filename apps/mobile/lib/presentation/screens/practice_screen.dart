@@ -16,6 +16,7 @@ import '../widgets/practice/practice_setup.dart';
 import '../widgets/shell_menu_button.dart';
 import '../widgets/terms_sheet.dart';
 import '../widgets/visual/visual_memory.dart';
+import 'ask_aro_screen.dart';
 import 'practice_meeting_screen.dart';
 
 /// The chat that is the preparation, for the Live Practice screen that opens next. Taken once.
@@ -96,6 +97,7 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen> {
           leading: _preparing && (cards?.isNotEmpty ?? false) ? BackButton(onPressed: () => setState(() { _preparing = false; _from = null; })) : shellMenuButton(context),
           backgroundColor: Colors.transparent,
           title: Row(mainAxisSize: MainAxisSize.min, children: [StudioIcon(studio: studio, size: 24), const SizedBox(width: 10), const Flexible(child: Text('Live Practice', overflow: TextOverflow.ellipsis))]),
+          actions: const [AskAroButton(place: 'practice')],
         ),
         body: problem != null && !(setUp && options.hasValue)
             ? Center(

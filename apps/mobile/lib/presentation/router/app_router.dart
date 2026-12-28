@@ -2,6 +2,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../core/di/providers.dart';
+import '../screens/ask_aro_screen.dart';
 import '../screens/admin_screen.dart';
 import '../screens/api_providers_screen.dart';
 import '../screens/artifacts_screen.dart';
@@ -80,6 +81,7 @@ final routerProvider = Provider<GoRouter>((ref) {
           // The old home screen became the chat home; keep old links working.
           GoRoute(path: '/home', redirect: (context, state) => '/chat'),
           GoRoute(path: '/chat', builder: (context, state) => const ChatScreen()),
+          GoRoute(path: '/ask', builder: (context, state) => AskAroScreen(place: state.uri.queryParameters['from'] ?? '')),
           GoRoute(path: '/code', builder: (context, state) => const CodeScreen()),
           GoRoute(path: '/code/connect', builder: (context, state) => const GitHubConnectScreen()),
           // Background tasks for the repo passed as `extra` (from ARO Code); the repo list otherwise.

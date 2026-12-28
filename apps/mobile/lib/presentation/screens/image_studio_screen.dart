@@ -14,6 +14,7 @@ import '../widgets/plan_card.dart';
 import '../widgets/terms_sheet.dart';
 import '../widgets/shell_menu_button.dart';
 import '../../core/providers/studio_prefill_provider.dart';
+import 'ask_aro_screen.dart';
 
 /// What ARO Image is built on and how its pictures are marked (docs/ARO_IMAGE.md).
 const aroImageDisclosure = 'ARO Image 1.0 is built on FLUX.2 [klein] 4B by Black Forest Labs, an open model under the '
@@ -136,6 +137,7 @@ class _ImageStudioScreenState extends ConsumerState<ImageStudioScreen> {
       appBar: AppBar(leading: shellMenuButton(context), 
         backgroundColor: Colors.transparent,
         title: Row(mainAxisSize: MainAxisSize.min, children: [StudioIcon(studio: studio, size: 24), const SizedBox(width: 10), const Flexible(child: Text('Image Studio', overflow: TextOverflow.ellipsis))]),
+        actions: const [AskAroButton(place: 'image')],
       ),
       body: ListView(
         padding: const EdgeInsets.fromLTRB(20, 4, 20, 32),

@@ -103,6 +103,8 @@ interface ChatRequest {
   mode?: ChatMode;
   /** ARO Discuss: the user's text pinned for this turn (lib/discuss.ts toRequest). */
   discussion?: Record<string, unknown>;
+  /** The Studio the user asked from (components/AskAro.tsx). */
+  place?: string;
   signal?: AbortSignal;
 }
 
@@ -123,6 +125,7 @@ async function* askOnce(params: ChatRequest, attempt: number): AsyncGenerator<Ch
       ...(params.verify ? { verify: true } : {}),
       ...(params.mode ? { mode: params.mode } : {}),
       ...(params.discussion ? { discussion: params.discussion } : {}),
+      ...(params.place ? { place: params.place } : {}),
       ...answerIn(),
       // This page shows the button to the right Studio.
       studioHints: true,

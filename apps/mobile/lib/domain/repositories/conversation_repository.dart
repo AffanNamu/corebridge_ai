@@ -51,6 +51,9 @@ abstract class ConversationRepository {
     bool verify,
     bool orchestrate,
     Map<String, dynamic>? discussion,
+
+    /// The Studio the user asked from ("Ask ARO").
+    String? place,
     CancelToken? cancelToken,
   });
 }

@@ -12,6 +12,8 @@ import 'package:corebridge_mobile/core/network/api_client.dart';
 import 'package:corebridge_mobile/core/network/connect_client.dart';
 import 'package:corebridge_mobile/core/network/studio_client.dart';
 import 'package:corebridge_mobile/core/network/tool_servers_client.dart';
+import 'package:corebridge_mobile/core/providers/conversation_provider.dart';
+import 'package:corebridge_mobile/core/providers/selected_model_provider.dart';
 import 'package:corebridge_mobile/core/providers/studio_prefill_provider.dart';
 import 'package:corebridge_mobile/core/theme/app_theme.dart';
 import 'package:corebridge_mobile/core/theme/theme_controller.dart';
@@ -34,7 +36,9 @@ import 'package:corebridge_mobile/domain/entities/workspace_session.dart';
 import 'package:corebridge_mobile/domain/repositories/agent_session_repository.dart';
 import 'package:corebridge_mobile/domain/repositories/conversation_repository.dart';
 import 'package:corebridge_mobile/domain/repositories/user_settings_repository.dart';
+import 'package:corebridge_mobile/presentation/screens/ask_aro_screen.dart';
 import 'package:corebridge_mobile/presentation/screens/chat_screen.dart';
+import 'package:corebridge_mobile/presentation/widgets/handover_card.dart';
 import 'package:corebridge_mobile/presentation/screens/repo_agent_screen.dart';
 import 'package:corebridge_mobile/presentation/screens/workspace_screen.dart';
 import 'package:corebridge_mobile/presentation/widgets/studio_card.dart';
@@ -192,6 +196,7 @@ class _Studio extends StudioClient {
 class _Conversations with _Offline implements ConversationRepository {
   final Map<String, dynamic>? studio;
   final asked = <String>[];
+  final places = <String?>[];
   final gates = <Completer<void>>[];
   var _n = 0;
   _Conversations({this.studio});
@@ -226,9 +231,11 @@ class _Conversations with _Offline implements ConversationRepository {
     bool verify = false,
     bool orchestrate = true,
     Map<String, dynamic>? discussion,
+    String? place,
     CancelToken? cancelToken,
   }) async* {
     asked.add(userMessage);
+    places.add(place);
     final gate = Completer<void>();
     gates.add(gate);
     yield AiStreamEvent(type: AiStreamEventType.meta, servedBy: 'aro', model: 'auto', studio: studio);
@@ -256,6 +263,8 @@ Future<ProviderContainer> _open(WidgetTester t, Widget screen, List<Override> ov
   final router = GoRouter(initialLocation: '/', routes: [
     GoRoute(path: '/', builder: (_, __) => screen),
     GoRoute(path: '/music-studio', builder: (_, __) => const Scaffold(body: Text('music studio'))),
+    GoRoute(path: '/chat', builder: (_, __) => const Scaffold(body: Text('the chat'))),
+    GoRoute(path: '/ask', builder: (_, s) => AskAroScreen(place: s.uri.queryParameters['from']!)),
   ]);
   final container = ProviderContainer(overrides: [
     firebaseServiceProvider.overrideWithValue(_Firebase()),
@@ -537,6 +546,56 @@ void main() {
     await _settle(t);
     expect(find.text('Build it in ARO Code'), findsOneWidget);
     await _shot(t, 'studio_code');
+  });
+
+  testWidgets('Ask ARO: a new chat over the Studio that knows where it was opened, and the page and the old chat come back', (t) async {
+    final c = _Conversations();
+    final container = await _open(
+        t,
+        Scaffold(appBar: AppBar(actions: const [AskAroButton(place: 'electronics')]), body: const TextField(key: ValueKey('work'))),
+        [conversationRepositoryProvider.overrideWithValue(c)]);
+    container.read(activeConversationIdProvider.notifier).state = 'old-chat';
+    await t.enterText(find.byKey(const ValueKey('work')), 'A 5 V supply');
+    await t.tap(find.byKey(const ValueKey('ask-aro')));
+    await _settle(t);
+    expect(find.text('Ask anything'), findsOneWidget);
+    await _shot(t, 'ask_aro');
+    await _type(t, 'What can I cook with yam and eggs?');
+    expect(c.places, ['electronics']);
+    c.gates[0].complete();
+    await _settle(t);
+    t.state<NavigatorState>(find.byType(Navigator).last).pop();
+    await _settle(t);
+    expect(find.text('A 5 V supply'), findsOneWidget);
+    expect(container.read(activeConversationIdProvider), 'old-chat');
+    expect(t.takeException(), isNull);
+  });
+
+  testWidgets('A hand-over shows the whole request, starts nothing, and one tap takes it there', (t) async {
+    final at = DateTime(2026, 12, 28);
+    expect(handoverItem({'studio': 'bank', 'label': 'x', 'task': 'y'}, at), isNull);
+    expect(handoverItem({'studio': 'chat', 'label': 'x', 'task': ' '}, at), isNull);
+    final container = await _open(
+        t,
+        Scaffold(
+            body: Column(children: [
+          HandoverCard(item: handoverItem({'studio': 'chat', 'label': 'Make it in the chat', 'task': 'Make a 20 second video for Zuma Eats'}, at)!),
+          HandoverCard(item: handoverItem({'studio': 'music', 'label': 'Open Music Studio', 'task': 'Write a jingle for Zuma Eats'}, at)!),
+        ])),
+        const []);
+    expect(find.text('Make a 20 second video for Zuma Eats'), findsOneWidget);
+    expect(container.read(draftMessageProvider), '');
+    await _shot(t, 'handover');
+    await t.tap(find.text('Open Music Studio'));
+    await _settle(t);
+    expect(find.text('music studio'), findsOneWidget);
+    expect(container.read(studioPrefillProvider), 'Write a jingle for Zuma Eats');
+    t.state<NavigatorState>(find.byType(Navigator).last).pop();
+    await _settle(t);
+    await t.tap(find.text('Make it in the chat'));
+    await _settle(t);
+    expect(find.text('the chat'), findsOneWidget);
+    expect(container.read(draftMessageProvider), 'Make a 20 second video for Zuma Eats');
   });
 
   test('a Studio this app does not know shows no button', () {

@@ -26,6 +26,7 @@
 
 import { ONE_ASSISTANT_RULE } from '../_shared/one_assistant.ts';
 import { SPOKEN_INPUT_RULE } from '../_shared/spoken.ts';
+import { placeBlock, placeOf } from '../_shared/handover.ts';
 import { studioBlock, studioHint } from '../_shared/studio_hint.ts';
 import { aboutElectronics, boardRequest, designFromPicture, type DesignKind, designRequest, electronicsBlock, siliconOf } from '../_shared/electronics/ask.ts';
 import { readBack } from '../_shared/electronics/picture.ts';
@@ -1002,7 +1003,7 @@ export async function handleRequest(req: Request, deps: RouterDeps): Promise<Res
   const verify = body.verify === true;
   if (verify) metaExtra.verify = true;
   const useCache = aro !== undefined && !asked && !parts && !seenBefore.length && !discussion && !web && !verify && !toolServers.length && !missing.length && !mentionsDate(said) && !passages.length && !remembered.length && !command && !liveHelp &&
-    body.cache !== false && cacheable(finalMessages, thinking);
+    body.cache !== false && !placeOf(body.place) && cacheable(finalMessages, thinking);
   const key = useCache ? await cacheKey(`${aro!.aroModel}\n${aro!.systemPrompt}`, finalMessages) : '';
   const logBase = {
     traceId, userId: user.uid, surface: 'chat' as const, provider, aroModel: aro?.aroModel,
@@ -1225,7 +1226,11 @@ export async function handleRequest(req: Request, deps: RouterDeps): Promise<Res
           steps.record('memory', `Found your project ${visual.name}`);
           finalMessages = withSystemBlock(finalMessages, recallBlock(visual));
         }
-        const found = mayHint && !visual ? studioHint([...saidBefore, said], body.practice === true) : null;
+        // Asked from inside a Studio ("Ask ARO"): ARO knows where, and doesn't send them to where they already are.
+        const place = placeOf(body.place);
+        if (place && place !== 'chat') finalMessages = withSystemBlock(finalMessages, placeBlock(place));
+        const pointed = mayHint && !visual ? studioHint([...saidBefore, said], body.practice === true) : null;
+        const found = pointed?.studio === place ? null : pointed;
         // Something to be made goes first ("build an interview app").
         const practice = mayHint && !visual && found?.want !== 'make' ? practised : null;
         if (practice) {

@@ -182,6 +182,7 @@ class ConversationRepositoryImpl implements ConversationRepository {
     bool verify = false,
     bool orchestrate = true,
     Map<String, dynamic>? discussion,
+    String? place,
     CancelToken? cancelToken,
   }) {
     final List<Map<String, dynamic>> messages = [
@@ -202,6 +203,7 @@ class ConversationRepositoryImpl implements ConversationRepository {
       conversationId: conversationId,
       orchestrate: orchestrate,
       discussion: discussion,
+      place: place,
       cancelToken: cancelToken,
     );
   }

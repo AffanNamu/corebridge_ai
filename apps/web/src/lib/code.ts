@@ -347,6 +347,8 @@ export async function* runCode(opts: {
     ...(opts.continueRun ? { continue: true } : {}),
     // This page starts the next round by itself when `done` says auto (docs/BIG_JOBS.md).
     autoContinue: true,
+    // It shows the card that takes work to another Studio (docs/SHARED_INTELLIGENCE.md).
+    studioHints: true,
     ...answerIn(),
     ...(opts.state ? { state: opts.state } : {}),
     ...(opts.confirm ? { confirm: opts.confirm } : {}),
