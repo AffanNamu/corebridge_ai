@@ -59,6 +59,7 @@ import type { VerifiedUser } from '../_shared/firebase-auth.ts';
 import { CORS_HEADERS, errorResponse, jsonResponse } from '../_shared/http.ts';
 import { type JobContext, type JobEngine, LIVE_ENGINES } from './engines.ts';
 import { BENCH_ENGINE_ID } from './bench_engine.ts';
+import { freshPictures, plainState } from './proof.ts';
 import { CODE_ENGINE_ID } from './code_engine.ts';
 import { seal, secretKey } from '../_shared/secret_box.ts';
 import { isConnectionId, openConnection, type OpenConnection, sourceFor } from '../_shared/integrations/connections.ts';
@@ -197,7 +198,8 @@ function aroEndpointsOrNone(engine: JobEngine | undefined, env: (name: string) =
 
 /** Browser tasks that haven't finished come back with who has their browser (the control lock). */
 async function withControl(db: Db, uid: string, jobs: any[]): Promise<any[]> {
-  return await Promise.all(jobs.map(async (j) => {
+  return await Promise.all(jobs.map(async (job) => {
+    const j = job ? { ...job, plain: plainState(job) } : job;
     if (j?.engine !== 'browser.task' || ['completed', 'failed', 'cancelled'].includes(j.state)) return j;
     return { ...j, control: await controlState(db, uid, j.id).catch(() => null) };
   }));
@@ -464,6 +466,23 @@ export async function handleRequest(req: Request, deps: JobsDeps): Promise<Respo
         if (out?.plan) kick(out.plan.jobs ?? []);
         return result(out);
       }
+      // Said to a job while it runs: the owner's exact words, read at its next round; no other job stops (docs/SEVERAL_JOBS.md).
+      case 'job_note': {
+        const text = typeof body.text === 'string' ? body.text.trim() : '';
+        const pause = body.pause === true;
+        if (!pause && (!text || text.length > 4000)) throw new BadRequest('Write what should change (4,000 characters at most).');
+        const out = await db.rpc<any>('aro_job_note_add', {
+          p_user: uid, p_job: uuid(body.id, 'job id'), p_body: pause ? 'Pause' : text, p_kind: pause ? 'pause' : 'note',
+        });
+        if (out?.error) return errorResponse(out.error, out.error === 'Job not found.' ? 404 : 409);
+        kick([out.job]);
+        return jsonResponse(out);
+      }
+      case 'job_accept': {
+        const out = await db.rpc<any>('aro_job_accept', { p_user: uid, p_job: uuid(body.id, 'job id') });
+        if (out?.error) return errorResponse(out.error, out.error === 'Job not found.' ? 404 : 409);
+        return jsonResponse({ job: (await withControl(db, uid, [out.job]))[0] });
+      }
       case 'job_reply': {
         const id = uuid(body.id, 'job id');
         const r = body.reply && typeof body.reply === 'object' && !Array.isArray(body.reply) ? body.reply : null;
@@ -607,6 +626,13 @@ export async function handleRequest(req: Request, deps: JobsDeps): Promise<Respo
         const job = await db.rpc<any>('aro_job_get', { p_user: uid, p_job: uuid(body.id, 'job id') });
         if (!job) return errorResponse('Job not found.', 404);
         kick([job]);
+        // A finished build's pictures: links live 7 days, so they are signed again when it is opened.
+        const storage = job.engine === CODE_ENGINE_ID && job.state === 'completed' && job.output?.pictures?.length
+          ? (deps.storage !== undefined ? deps.storage : storageFromEnv(env, deps.fetchImpl)) : null;
+        if (storage) {
+          const pictures = await freshPictures(storage, uid, job.id, job.output.pictures).catch(() => []);
+          if (pictures.length) job.output = { ...job.output, pictures };
+        }
         return jsonResponse({ job: (await withControl(db, uid, [job]))[0] });
       }
       case 'job_cancel': {

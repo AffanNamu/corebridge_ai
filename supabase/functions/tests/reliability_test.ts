@@ -312,7 +312,9 @@ Deno.test({ name: 'a round cut off before its result was saved is picked up from
   // The model saw the earlier conversation, and the task was not sent a second time.
   const first = JSON.stringify(model.seen[0].messages);
   assertStringIncludes(first, 'I will write index.html.');
-  assertEquals(first.split('Build a hello page').length - 1, 1, first);
+  // (The goal also stands in the build's brief, in the system message.)
+  const said = JSON.stringify(model.seen[0].messages.filter((m: any) => m.role !== 'system'));
+  assertEquals(said.split('Build a hello page').length - 1, 1, said);
   assertEquals(job.output.branch, st.workBranch, 'kept the branch it had started');
   const actions = ((await call(db, 'u1', { action: 'audit_list', job_id: jobId }, fetchImpl, pending)).entries as any[]).map((e) => e.action);
   assert(actions.includes('build.recovered'), actions.join(', '));

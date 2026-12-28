@@ -74,6 +74,9 @@ class FakeJobs extends JobsClient {
   final submitted = <Map<String, dynamic>>[];
   final replies = <String>[];
   final requestIds = <String?>[];
+  final budgets = <double?>[];
+  final bases = <String?>[];
+  final notes = <String>[];
   final activity = <String, List<Map<String, dynamic>>>{};
 
   /// The next submit is lost on the way back (the server may have started it).
@@ -92,7 +95,10 @@ class FakeJobs extends JobsClient {
     bool newProject = false,
     String? baseBranch,
     String? requestId,
+    double? budgetUsd,
   }) async {
+    budgets.add(budgetUsd);
+    bases.add(baseBranch);
     requestIds.add(requestId);
     if (failNext) {
       failNext = false;
@@ -108,6 +114,13 @@ class FakeJobs extends JobsClient {
       'jobs': [job]
     });
   }
+
+  @override
+  Future<void> noteJob(String id, String text) async => notes.add('$id $text');
+  @override
+  Future<void> pauseJob(String id) async => notes.add('$id (pause)');
+  @override
+  Future<void> acceptJob(String id) async => jobs.firstWhere((j) => j['id'] == id)['plain'] = 'done';
 
   @override
   Future<List<Map<String, dynamic>>> audit({String? jobId, int limit = 100}) async => activity[jobId] ?? const [];
@@ -168,14 +181,14 @@ void main() {
       },
     })));
     expect(b.isWaiting, isTrue);
-    expect(b.label, 'Waiting for you');
+    expect(b.label, 'Needs you');
     expect(b.stepsDone, 1);
     expect(b.commits.single.message, 'Add README and plan');
     expect(b.waiting!.options, ['Stripe', 'Paystack']);
     // A failed build says so, and nothing is waiting.
     final failed =
         ServerBuild.fromJob(AroJob.fromMap(buildJob('j2', 'failed', {'repo': 'acme/app'}, error: 'The GitHub key for this build is gone.')));
-    expect((failed.label, failed.isWaiting, failed.canCancel), ('Failed', false, false));
+    expect((failed.label, failed.isWaiting, failed.canCancel), ('Not finished', false, false));
   });
 
   testWidgets("background builds on ARO's servers: start one, answer, approve", (tester) async {
@@ -224,7 +237,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Which payment provider?'), findsOneWidget);
     expect(find.text('Stripe (recommended)'), findsOneWidget);
-    expect(find.text('Waiting for you'), findsNWidgets(2));
+    expect(find.text('Needs you'), findsNWidgets(2));
     expect(find.text('Done'), findsOneWidget);
     expect(find.text('Plan: 1 of 3 steps done'), findsNWidgets(2));
     expect(find.byKey(const ValueKey('build-j4')), findsNothing, reason: 'another repository is not shown');
@@ -260,6 +273,19 @@ void main() {
     await tester.tapAt(const Offset(10, 10));
     await settle(tester);
 
+    // While a build works here, a new idea joins it, word for word, instead of starting a second one.
+    expect(find.text('Add to the running build'), findsOneWidget);
+    await tester.enterText(find.byKey(const ValueKey('build-task')), 'Make am green');
+    await tester.tap(find.byKey(const ValueKey('build-start')));
+    await settle(tester);
+    expect(jobs.notes, ['j1 Make am green']);
+    expect(jobs.submitted, isEmpty);
+
+    for (final j in jobs.jobs.where((j) => j['id'] == 'j1' || j['id'] == 'j2')) {
+      j['state'] = 'completed';
+    }
+    await tester.pump(const Duration(seconds: 10));
+    await settle(tester);
     await tester.enterText(find.byKey(const ValueKey('build-task')), 'Add a wishlist');
     // The first try is lost on the way back; the retry carries the same request id, so the server starts one build.
     jobs.failNext = true;
@@ -272,8 +298,92 @@ void main() {
     expect(jobs.requestIds[1], jobs.requestIds[0]);
     expect(jobs.submitted.single, {'repo': 'acme/app', 'message': 'Add a wishlist', 'connection': 'conn-1', 'new_project': false});
     expect(find.text('Add a wishlist'), findsOneWidget, reason: 'the new build is listed');
-    expect(find.text('Queued'), findsNWidgets(3), reason: 'the two answered builds and the new one');
+    expect(jobs.budgets.last, 1.0, reason: 'it asks at one dollar unless the user picks another limit');
+    expect(find.text('Waiting its turn'), findsOneWidget);
     await tester.pumpWidget(const SizedBox()); // stop the 10-second refresh timer
+  });
+
+  testWidgets('a build shows pictures of the real product, takes words and a pause while it works, and waits for a last look', (tester) async {
+    tester.view.physicalSize = const Size(420, 2400);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final jobs = FakeJobs();
+    jobs.jobs.add(buildJob('j1', 'running', {
+      'repo': 'acme/app',
+      'branch': 'aro/shop',
+      'plan': plan,
+      'pictures': [
+        {'path': '/', 'view': 'desktop', 'url': 'https://x/1.jpg', 'commit': 'abcdef1234'},
+        {'path': '/', 'view': 'phone', 'url': 'https://x/2.jpg'},
+        {'path': '/bad', 'view': 'phone', 'url': 'javascript:alert(1)'},
+      ],
+      'notes': [
+        {'text': 'Make am green', 'round': 1}
+      ],
+      'budget_usd': 1,
+      'near_limit': true,
+      'usage': {'calls': 12, 'input_tokens': 40000, 'output_tokens': 3000, 'cost_usd': 0.85},
+      'brief': {
+        'goal': 'Build a shop',
+        'owns': "acme/app, on ARO's own branch only",
+        'limits': ['Nothing goes into the main branch until you merge it.'],
+        'done': ['Changed pages come with pictures of the real product.'],
+      },
+    })
+      ..['plain'] = 'working');
+    const repo = GitHubRepo(owner: 'acme', name: 'app', defaultBranch: 'main', isPrivate: true, canPush: true);
+    await tester.pumpWidget(ProviderScope(
+      overrides: [gitHubApiProvider.overrideWithValue(FakeGitHub()), jobsClientProvider.overrideWithValue(jobs)],
+      child: MaterialApp(theme: AppTheme.dark(), home: const BackgroundTasksScreen(repo: repo, connectionId: 'conn-1', login: 'dev')),
+    ));
+    await settle(tester);
+    expect(find.text('Working'), findsOneWidget);
+    expect(find.text('Pictures of the real product, not drawings'), findsOneWidget);
+    expect(find.text('Desktop · / · abcdef1'), findsOneWidget);
+    expect(find.textContaining('/bad'), findsNothing, reason: 'only https pictures');
+    expect(find.text('Make am green'), findsOneWidget);
+    expect(find.textContaining(r'asks you at $1.00'), findsOneWidget);
+    await tester.enterText(find.byKey(const ValueKey('build-note')), 'And a bigger logo');
+    await tester.tap(find.byKey(const ValueKey('build-note-send')));
+    await settle(tester);
+    await tester.tap(find.byKey(const ValueKey('build-pause')));
+    await settle(tester);
+    expect(jobs.notes, ['j1 And a bigger logo', 'j1 (pause)']);
+    await tester.tap(find.byKey(const ValueKey('build-brief')));
+    await settle(tester);
+    expect(find.text('Nothing goes into the main branch until you merge it.'), findsOneWidget);
+    await tester.tapAt(const Offset(10, 10));
+    await settle(tester);
+
+    // Paused, by the build itself: one button to go on.
+    final job = jobs.jobs.single;
+    job['state'] = 'waiting_for_user_approval';
+    job['plain'] = 'paused';
+    (job['output'] as Map<String, dynamic>)['waiting'] = {'kind': 'confirm', 'id': 'paused', 'own': 'paused', 'text': 'Paused. ARO carries on from here when you say so.'};
+    await tester.pump(const Duration(seconds: 10));
+    await settle(tester);
+    expect(find.text('Paused'), findsOneWidget);
+    expect(find.byKey(const ValueKey('build-decline')), findsNothing);
+    await tester.tap(find.text('Continue'));
+    await settle(tester);
+    expect(jobs.replies, ['j1 approve=true']);
+
+    // Finished: the user looks first. A change goes on from its branch; "Looks good" ends it.
+    job['state'] = 'completed';
+    job['plain'] = 'ready';
+    (job['output'] as Map<String, dynamic>).remove('waiting');
+    await tester.pump(const Duration(seconds: 10));
+    await settle(tester);
+    expect(find.text('Ready to check'), findsOneWidget);
+    await tester.enterText(find.byKey(const ValueKey('build-note')), 'Make the header smaller');
+    await tester.tap(find.byKey(const ValueKey('build-note-send')));
+    await settle(tester);
+    expect((jobs.submitted.single['message'], jobs.bases.single), ('Make the header smaller', 'aro/shop'));
+    jobs.jobs.removeAt(0);
+    await tester.tap(find.byKey(const ValueKey('build-accept')));
+    await settle(tester);
+    expect(find.text('Done'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
   });
 
   test('parses ARO replies: done with a pull request, and a question with options', () {

@@ -145,6 +145,7 @@ class JobsClient {
     bool newProject = false,
     String? baseBranch,
     String? requestId,
+    double? budgetUsd,
   }) async {
     final firstLine = message.trim().split('\n').first;
     return _plan(await call('job_submit', {
@@ -154,6 +155,7 @@ class JobsClient {
         'repo': {'owner': owner, 'name': name},
         'message': message.trim(),
         if (newProject) 'new_project': true,
+        if (budgetUsd != null) 'budget_usd': budgetUsd,
         if (baseBranch != null && baseBranch.isNotEmpty) 'base_branch': baseBranch,
       },
       'connection_id': connectionId,
@@ -170,6 +172,15 @@ class JobsClient {
         if (e is Map) Map<String, dynamic>.from(e)
     ];
   }
+
+  /// Says something to a build while it runs: the user's own words, read at its next round. Other jobs go on.
+  Future<void> noteJob(String id, String text) => call('job_note', {'id': id, 'text': text});
+
+  /// Holds a build once its current step is saved; answer it with {approve: true} to go on from the same place.
+  Future<void> pauseJob(String id) => call('job_note', {'id': id, 'pause': true});
+
+  /// The user looked at a finished job: "ready to check" becomes "done".
+  Future<void> acceptJob(String id) => call('job_accept', {'id': id});
 
   /// Answers a job that waits for the user: {approve: bool} for an approval, {choice: '…'} for a question.
   Future<AroJob> replyJob(String id, Map<String, dynamic> reply) async =>

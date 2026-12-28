@@ -1,5 +1,6 @@
 'use client';
 
+import { jobWord, plainOf } from '@/lib/jobStates';
 import { confirm, prompt } from '@/lib/pidgin';
 import Link from 'next/link';
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -260,7 +261,7 @@ export function HistoryView({ tab, onTab: setTab, chats, tasks, jobs, error, onN
                     <GlassItem key={j.id} icon={<JobStateGlyph state={j.state} />} title={j.title}
                       onClick={j.asset_id ? () => onOpenAsset(j.asset_id!) : undefined}
                       subIcon={j.state === 'failed' ? Info : Clock} subError={j.state === 'failed'}
-                      sub={`${j.state === 'failed' ? j.error_message : ACTIVE.has(j.state) ? j.stage : j.state} · ${timeLabel(new Date(j.created_at).getTime())}`}
+                      sub={`${j.state === 'failed' ? j.error_message : plainOf(j) === 'working' && j.stage ? j.stage : jobWord(j)} · ${timeLabel(new Date(j.created_at).getTime())}`}
                       right={ACTIVE.has(j.state) ? <button type="button" className="text-sm font-semibold text-accent-text" onClick={() => onCancelJob(j)}>Cancel</button> : undefined} />
                   ))}
                 </Section>

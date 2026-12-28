@@ -41,6 +41,10 @@ class AroJob extends Equatable {
   final DateTime? createdAt;
   final DateTime? completedAt;
 
+  /// Where it stands in plain words, as the server says (docs/SEVERAL_JOBS.md): working, needs_you, waiting, paused, ready,
+  /// done, failed or stopped. Null from an older server.
+  final String? plain;
+
   /// A browser task's control lock while it runs: {owner: aro|user|paused, inputs, …}. Null for other jobs.
   final Map<String, dynamic>? control;
 
@@ -60,6 +64,7 @@ class AroJob extends Equatable {
     this.createdAt,
     this.completedAt,
     this.control,
+    this.plain,
   });
 
   factory AroJob.fromMap(Map<String, dynamic> m) => AroJob(
@@ -78,20 +83,34 @@ class AroJob extends Equatable {
         createdAt: _date(m['created_at']),
         completedAt: _date(m['completed_at']),
         control: m['control'] is Map ? Map<String, dynamic>.from(m['control'] as Map) : null,
+        plain: m['plain'] as String?,
       );
 
   /// Who is using a browser task's page: 'aro', 'user' (took control) or 'paused'.
   String get controlOwner => switch (control?['owner']) { 'user' => 'user', 'paused' => 'paused', _ => 'aro' };
 
+  /// Its state in the words people use; the same words on the website (apps/web/src/lib/jobStates.ts).
+  String get plainWord => switch (plain) {
+        'working' => 'Working',
+        'needs_you' => 'Needs you',
+        'waiting' => 'Waiting its turn',
+        'paused' => 'Paused',
+        'ready' => 'Ready to check',
+        'done' => 'Done',
+        'failed' => 'Not finished',
+        'stopped' => 'Stopped',
+        _ => state.label,
+      };
+
   /// What to show under the title right now.
   String get statusLine {
     if (state == JobState.failed) return errorMessage ?? 'Failed';
-    if (state.isActive && stage.isNotEmpty) return stage;
-    return state.label;
+    if (state.isActive && state != JobState.queued && stage.isNotEmpty) return stage;
+    return plainWord;
   }
 
   @override
-  List<Object?> get props => [id, state, stage, progress, errorMessage, assetId, controlOwner];
+  List<Object?> get props => [id, state, stage, progress, errorMessage, assetId, controlOwner, plain];
 }
 
 /// A plan ARO proposed: one or more jobs, approved together.

@@ -24,6 +24,7 @@
 //   data: {"error": "..."}
 //   data: [DONE]
 
+import { askDesk } from '../_shared/job_desk.ts';
 import { ONE_ASSISTANT_RULE } from '../_shared/one_assistant.ts';
 import { SPOKEN_INPUT_RULE } from '../_shared/spoken.ts';
 import { placeBlock, placeOf } from '../_shared/handover.ts';
@@ -554,6 +555,12 @@ export async function handleRequest(req: Request, deps: RouterDeps): Promise<Res
       : told;
   };
   const reply = async (text: string, meta: Record<string, unknown>) => orchestratorStream(await speak(text), meta);
+
+  // About a job that is already running: answered from the job board at once, and a change goes to that job (docs/SEVERAL_JOBS.md).
+  if (provider === 'aro' && db && body.orchestrate !== false) {
+    const answer = await askDesk(db, user.uid, said, newestRequest);
+    if (answer) return reply(answer, { traceId: crypto.randomUUID(), routed: 'job-desk' });
+  }
 
   // ARO 3D: "turn this photo into a 3D model" becomes a plan to approve. This runs before model routing,
   // which would otherwise send a photo to the Vision capability.

@@ -38,3 +38,4 @@ These tests check what ARO's code decides and what the model is given. How natur
 live use, and has not been measured yet for the new rule.
 
 What every Studio shares, and how work goes from one to another: [SHARED_INTELLIGENCE.md](SHARED_INTELLIGENCE.md).
+How jobs run side by side and prove their work with pictures: [SEVERAL_JOBS.md](SEVERAL_JOBS.md).

@@ -142,9 +142,59 @@ class _BackgroundTasksScreenState extends ConsumerState<BackgroundTasksScreen> {
   /// One id per build request: a retry of the same text (after a lost connection) reuses it, so only one build starts.
   ({String text, String id})? _request;
 
-  Future<void> _startBuild() async {
+  /// The build that is working on this repository now: a new idea joins it instead of starting a second one.
+  ServerBuild? get _running => _builds?.where((b) => b.isActive || b.isWaiting).firstOrNull;
+
+  /// US dollars of model use after which a build stops and asks.
+  static const _limits = [0.5, 1.0, 3.0, 10.0];
+  double _limit = 1;
+
+  Future<bool> _tellBuild(ServerBuild b, String text) async {
+    try {
+      await ref.read(jobsClientProvider).noteJob(b.job.id, text);
+      _snack(b.isWaiting ? 'Sent. ARO reads it after you answer its question.' : 'Sent. ARO reads it within about two minutes.');
+      return true;
+    } catch (e) {
+      _snack("Couldn't send it: ${'$e'.replaceFirst('HttpException: ', '')}");
+      return false;
+    }
+  }
+
+  Future<void> _pauseBuild(ServerBuild b) async {
+    try {
+      await ref.read(jobsClientProvider).pauseJob(b.job.id);
+      _snack('It pauses as soon as its current step is saved.');
+    } catch (e) {
+      _snack("Couldn't pause it: ${'$e'.replaceFirst('HttpException: ', '')}");
+    }
+  }
+
+  Future<void> _acceptBuild(ServerBuild b) async {
+    try {
+      await ref.read(jobsClientProvider).acceptJob(b.job.id);
+      await _refreshBuilds();
+    } catch (e) {
+      _snack("Couldn't save it: ${'$e'.replaceFirst('HttpException: ', '')}");
+    }
+  }
+
+  Future<void> _startPressed() async {
     final text = _task.text.trim();
-    if (text.isEmpty || _token == null) return;
+    if (text.isEmpty) return;
+    final running = _running;
+    if (running == null) {
+      await _startBuild();
+      return;
+    }
+    setState(() => _sending = true);
+    if (await _tellBuild(running, text)) _task.clear();
+    if (mounted) setState(() => _sending = false);
+  }
+
+  /// Starts a build. A change to a finished one ([from]) goes on from its branch.
+  Future<bool> _startBuild({String? change, ServerBuild? from}) async {
+    final text = (change ?? _task.text).trim();
+    if (text.isEmpty || _token == null) return false;
     final request = _request?.text == text ? _request! : (text: text, id: newRequestId());
     _request = request;
     setState(() => _sending = true);
@@ -154,16 +204,19 @@ class _BackgroundTasksScreenState extends ConsumerState<BackgroundTasksScreen> {
             name: _name,
             message: text,
             connectionId: _token!,
-            newProject: _fromScratch,
-            baseBranch: widget.repo.defaultBranch,
+            newProject: _fromScratch && from == null,
+            baseBranch: from?.branch ?? widget.repo.defaultBranch,
             requestId: request.id,
+            budgetUsd: _limit,
           );
       _request = null;
-      _task.clear();
+      if (change == null) _task.clear();
       _snack('Started. ARO works on it on its servers; you can close the app.');
       await _refreshBuilds();
+      return true;
     } catch (e) {
       _snack("Couldn't start it: ${'$e'.replaceFirst('HttpException: ', '')}");
+      return false;
     } finally {
       if (mounted) setState(() => _sending = false);
     }
@@ -320,7 +373,7 @@ class _BackgroundTasksScreenState extends ConsumerState<BackgroundTasksScreen> {
 
   List<Widget> _serverSection() {
     final builds = _builds;
-    final active = builds?.where((b) => b.isActive || b.isWaiting).length ?? 0;
+    final running = _running != null;
     return [
       Text(
         'ARO works through its plan on its servers and pushes commits to a branch. Nothing to set up. It stops and asks '
@@ -351,11 +404,22 @@ class _BackgroundTasksScreenState extends ConsumerState<BackgroundTasksScreen> {
       Wrap(spacing: 12, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
         FilledButton.icon(
           key: const ValueKey('build-start'),
-          onPressed: _sending || _token == null || active >= maxActive ? null : _startBuild,
-          icon: const Icon(Icons.rocket_launch_outlined),
-          label: Text(_sending ? 'Starting…' : 'Build in background'),
+          onPressed: _sending || _token == null ? null : _startPressed,
+          icon: Icon(running ? Icons.add_comment_outlined : Icons.rocket_launch_outlined),
+          label: Text(running ? (_sending ? 'Sending…' : 'Add to the running build') : (_sending ? 'Starting…' : 'Build in background')),
         ),
-        if (active >= maxActive) Text('$maxActive builds are going. Wait for one to finish.', style: TextStyle(color: AppColors.textMuted, fontSize: 13)),
+        if (!running)
+          Row(mainAxisSize: MainAxisSize.min, children: [
+            Text('Ask me at', style: TextStyle(color: AppColors.textSecondary, fontSize: 13)),
+            const SizedBox(width: 8),
+            DropdownButton<double>(
+              key: const ValueKey('build-limit'),
+              value: _limit,
+              underline: const SizedBox.shrink(),
+              items: [for (final l in _limits) DropdownMenuItem(value: l, child: PlainText('\$${l.toStringAsFixed(2)}'))],
+              onChanged: (v) => setState(() => _limit = v ?? _limit),
+            ),
+          ]),
       ]),
       const SizedBox(height: 16),
       if (builds == null && _error == null)
@@ -370,6 +434,10 @@ class _BackgroundTasksScreenState extends ConsumerState<BackgroundTasksScreen> {
               onReply: (r) => _replyBuild(b, r),
               onCancel: () => _stopBuild(b),
               onOpen: _open,
+              onTell: (text) => _tellBuild(b, text),
+              onPause: () => _pauseBuild(b),
+              onAccept: () => _acceptBuild(b),
+              onChange: (text) => _startBuild(change: text, from: b),
               onActivity: () async => [for (final e in await ref.read(jobsClientProvider).audit(jobId: b.job.id)) BuildActivity.fromMap(e)]),
     ];
   }

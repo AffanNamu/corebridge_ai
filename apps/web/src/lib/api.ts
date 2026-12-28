@@ -235,6 +235,8 @@ export interface Job {
   engine: string;
   title: string;
   state: string;
+  /** Where it stands in plain words (lib/jobStates.ts). */
+  plain?: string;
   stage: string;
   progress: number;
   error_message: string | null;

@@ -10,32 +10,41 @@ class AgentScreenshot {
   final String path;
   final String view;
   final String url;
-  const AgentScreenshot({required this.path, required this.view, required this.url});
 
-  String get label => '${view == 'phone' ? 'Phone' : 'Desktop'} · $path';
+  /// The commit it shows (a background build's picture), or null.
+  final String? commit;
+  const AgentScreenshot({required this.path, required this.view, required this.url, this.commit});
+
+  String get label => '${view == 'phone' ? 'Phone' : 'Desktop'} · $path${commit == null || commit!.length < 7 ? '' : ' · ${commit!.substring(0, 7)}'}';
 
   static List<AgentScreenshot> listFrom(String? json) {
     if (json == null || json.isEmpty) return const [];
     try {
-      return (jsonDecode(json) as List)
-          .whereType<Map>()
-          .map((m) => AgentScreenshot(path: '${m['path'] ?? '/'}', view: '${m['view'] ?? 'desktop'}', url: '${m['url'] ?? ''}'))
-          .where((s) => s.url.startsWith('https://'))
-          .toList();
+      return fromList(jsonDecode(json));
     } catch (_) {
       return const [];
     }
   }
+
+  static List<AgentScreenshot> fromList(Object? items) => [
+        if (items is List)
+          for (final m in items.whereType<Map>())
+            if ('${m['url'] ?? ''}'.startsWith('https://'))
+              AgentScreenshot(path: '${m['path'] ?? '/'}', view: '${m['view'] ?? 'desktop'}', url: '${m['url']}', commit: m['commit'] as String?),
+      ];
 }
 
 /// The screenshots ARO took while checking pages in a browser: a row of thumbnails; tap to see one full screen.
 class ScreenshotStrip extends StatelessWidget {
-  final AgentTimelineItem item;
-  const ScreenshotStrip({super.key, required this.item});
+  final List<AgentScreenshot> shots;
+  final String title;
+  ScreenshotStrip({super.key, required AgentTimelineItem item})
+      : shots = AgentScreenshot.listFrom(item.detail),
+        title = item.text;
+  const ScreenshotStrip.of(this.shots, {super.key, required this.title});
 
   @override
   Widget build(BuildContext context) {
-    final shots = AgentScreenshot.listFrom(item.detail);
     if (shots.isEmpty) return const SizedBox.shrink();
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 6),
@@ -45,7 +54,7 @@ class ScreenshotStrip extends StatelessWidget {
           Row(children: [
             Icon(Icons.photo_library_outlined, size: 16, color: AppColors.accentText),
             const SizedBox(width: 8),
-            Expanded(child: Text(item.text, style: TextStyle(color: AppColors.textSecondary, fontSize: 13))),
+            Expanded(child: Text(title, style: TextStyle(color: AppColors.textSecondary, fontSize: 13))),
           ]),
           const SizedBox(height: 6),
           SizedBox(

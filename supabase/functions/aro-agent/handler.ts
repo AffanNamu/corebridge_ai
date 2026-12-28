@@ -132,6 +132,8 @@ export interface AgentDeps {
   endpoints?: Endpoint[];
   /** Usage is logged under this id (a background build uses its job id, so a build's cost adds up). */
   traceId?: string;
+  /** What a background build is for, what it owns and when it is finished (aro-jobs/proof.ts), after ARO's own rules. */
+  brief?: string;
   /** Wraps the repository access (a background build adds its write rules and stop checks: integrations/guarded_source.ts). */
   wrapSource?: (source: SourceProvider) => SourceProvider;
   /** Builds the repository access itself (a background build on a host other than GitHub, from its sealed key). */
@@ -664,7 +666,7 @@ export async function handleRequest(req: Request, deps: AgentDeps): Promise<Resp
           saveScreenshots: storage ? screenshotSaver(storage, user.uid) : undefined,
           saveInstalls: db ? installSaver(db, user.uid, () => agentState.sessionId) : undefined,
           autoPackages: body.autoPackages === true,
-          spokenIn: inChosenLanguage(body.answer_in) + (deps.wrapSource || body.carryOn === true ? '' : await sharedMind(db, user.uid, message)),
+          spokenIn: (deps.brief ?? '') + inChosenLanguage(body.answer_in) + (deps.wrapSource || body.carryOn === true ? '' : await sharedMind(db, user.uid, message)),
           handsOver: body.studioHints === true,
           autoContinue: body.autoContinue === true,
           otherSource,

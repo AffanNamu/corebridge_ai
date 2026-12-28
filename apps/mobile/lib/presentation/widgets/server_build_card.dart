@@ -4,6 +4,7 @@ import 'package:intl/intl.dart';
 import '../../core/l10n/ui.dart';
 import '../../core/theme/app_theme.dart';
 import '../../domain/entities/aro_job.dart';
+import 'screenshot_strip.dart';
 
 /// What ARO is waiting for in a background build: an answer to a question, or approval for an action.
 class BuildWaiting {
@@ -13,8 +14,11 @@ class BuildWaiting {
   final int? recommended;
   final List<String> details;
   final bool planApproval;
+
+  /// Asked by the build itself: 'budget' (its limit is reached) or 'paused' (the user paused it).
+  final String? own;
   const BuildWaiting(
-      {required this.isQuestion, required this.text, this.options = const [], this.recommended, this.details = const [], this.planApproval = false});
+      {required this.isQuestion, required this.text, this.options = const [], this.recommended, this.details = const [], this.planApproval = false, this.own});
 }
 
 class BuildCommit {
@@ -74,6 +78,7 @@ class BuildActivity {
         'github.pull_request' => 'ARO opened a pull request',
         'github.blocked' => 'ARO was stopped from doing this on GitHub: ${detail['why'] ?? target ?? ''}',
         'github.stopped' => 'A GitHub change was not made because the build had stopped',
+        'build.paused' => 'You paused the build',
         'build.finished' => 'The build finished',
         'build.failed' => 'The build stopped with work left',
         'job.cancelled' => 'You stopped the build',
@@ -95,6 +100,18 @@ class ServerBuild {
   final String? report;
   final BuildUsage? usage;
 
+  /// Screenshots of the real product, taken in a browser from the build's own branch.
+  final List<AgentScreenshot> pictures;
+
+  /// Why there is no picture of a page that changed, in plain words.
+  final String? noPicture;
+
+  /// What the user said while it worked.
+  final List<String> notes;
+  final double? budgetUsd;
+  final bool nearLimit;
+  final ({String owns, List<String> limits, List<String> done})? brief;
+
   const ServerBuild({
     required this.job,
     required this.repo,
@@ -107,6 +124,12 @@ class ServerBuild {
     this.summary,
     this.report,
     this.usage,
+    this.pictures = const [],
+    this.noPicture,
+    this.notes = const [],
+    this.budgetUsd,
+    this.nearLimit = false,
+    this.brief,
   });
 
   factory ServerBuild.fromJob(AroJob job) {
@@ -141,9 +164,25 @@ class ServerBuild {
               recommended: (w['recommended'] as num?)?.toInt(),
               details: [for (final d in (w['details'] as List? ?? const [])) '$d'],
               planApproval: w['plan_approval'] == true,
+              own: w['own'] as String?,
             ),
       summary: o['summary'] as String?,
       report: o['report'] as String?,
+      pictures: AgentScreenshot.fromList(o['pictures']),
+      noPicture: o['no_picture'] as String?,
+      notes: [
+        for (final n in (o['notes'] as List? ?? const []))
+          if (n is Map) '${n['text'] ?? ''}',
+      ],
+      budgetUsd: (o['budget_usd'] as num?)?.toDouble(),
+      nearLimit: o['near_limit'] == true,
+      brief: o['brief'] is Map
+          ? (
+              owns: '${(o['brief'] as Map)['owns'] ?? ''}',
+              limits: [for (final x in ((o['brief'] as Map)['limits'] as List? ?? const [])) '$x'],
+              done: [for (final x in ((o['brief'] as Map)['done'] as List? ?? const [])) '$x'],
+            )
+          : null,
       usage: u == null || (u['calls'] as num? ?? 0) == 0
           ? null
           : BuildUsage(
@@ -160,15 +199,20 @@ class ServerBuild {
   bool get canCancel => !job.state.isTerminal;
   int get stepsDone => steps.where((s) => s.status == 'done' || s.status == 'skipped').length;
 
-  /// Honest status: done, running, waiting for you, failed or stopped (docs/ARO_CAPABILITY_ROADMAP.md).
-  String get label => switch (job.state) {
-        JobState.completed => 'Done',
-        JobState.failed => 'Failed',
-        JobState.cancelled => 'Stopped',
-        JobState.waitingForUserApproval => isWaiting ? 'Waiting for you' : 'Waiting',
-        JobState.queued => 'Queued',
-        _ => 'Running',
-      };
+  bool get isPaused => isWaiting && waiting!.own == 'paused';
+  bool get isReady => job.plain == 'ready';
+
+  /// Honest status in plain words (docs/SEVERAL_JOBS.md).
+  String get label => job.plain != null
+      ? job.plainWord
+      : switch (job.state) {
+          JobState.completed => 'Done',
+          JobState.failed => 'Not finished',
+          JobState.cancelled => 'Stopped',
+          JobState.waitingForUserApproval => isWaiting ? 'Needs you' : 'Waiting its turn',
+          JobState.queued => 'Waiting its turn',
+          _ => 'Working',
+        };
 }
 
 /// One background build: status, plan with ticks, commits, pull request, and ARO's question with answer buttons.
@@ -180,7 +224,27 @@ class ServerBuildCard extends StatefulWidget {
 
   /// The build's audit log (newest first).
   final Future<List<BuildActivity>> Function()? onActivity;
-  const ServerBuildCard({super.key, required this.build, required this.onReply, required this.onCancel, required this.onOpen, this.onActivity});
+
+  /// Says something to the build while it works; true when it was sent.
+  final Future<bool> Function(String text)? onTell;
+  final VoidCallback? onPause;
+
+  /// The user looked at the finished work and is happy with it.
+  final VoidCallback? onAccept;
+
+  /// Starts the next build from this one's branch with what should change; true when it started.
+  final Future<bool> Function(String text)? onChange;
+  const ServerBuildCard(
+      {super.key,
+      required this.build,
+      required this.onReply,
+      required this.onCancel,
+      required this.onOpen,
+      this.onActivity,
+      this.onTell,
+      this.onPause,
+      this.onAccept,
+      this.onChange});
 
   @override
   State<ServerBuildCard> createState() => _ServerBuildCardState();
@@ -188,11 +252,13 @@ class ServerBuildCard extends StatefulWidget {
 
 class _ServerBuildCardState extends State<ServerBuildCard> {
   final _answer = TextEditingController();
+  final _note = TextEditingController();
   bool _sending = false;
 
   @override
   void dispose() {
     _answer.dispose();
+    _note.dispose();
     super.dispose();
   }
 
@@ -205,6 +271,44 @@ class _ServerBuildCardState extends State<ServerBuildCard> {
       if (mounted) setState(() => _sending = false);
     }
   }
+
+  /// While it works, the user's words join it; when it is ready to check, they start the next round.
+  Future<void> _say(Future<bool> Function(String text) send) async {
+    final text = _note.text.trim();
+    if (text.isEmpty || _sending) return;
+    setState(() => _sending = true);
+    try {
+      if (await send(text)) _note.clear();
+    } finally {
+      if (mounted) setState(() => _sending = false);
+    }
+  }
+
+  void _showBrief(({String owns, List<String> limits, List<String> done}) brief) => showModalBottomSheet<void>(
+        context: context,
+        isScrollControlled: true,
+        builder: (ctx) => SafeArea(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.all(20),
+            child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+              const Text('What ARO works by', style: TextStyle(fontWeight: FontWeight.w600, fontSize: 16)),
+              for (final (title, lines) in [
+                ('It owns', [brief.owns]),
+                ('Limits', brief.limits),
+                ('Finished means', brief.done),
+              ]) ...[
+                const SizedBox(height: 14),
+                Text(title, style: const TextStyle(fontWeight: FontWeight.w600)),
+                for (final line in lines)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 4),
+                    child: Text(line, style: TextStyle(color: AppColors.textSecondary, height: 1.4)),
+                  ),
+              ],
+            ]),
+          ),
+        ),
+      );
 
   void _showReport(String report) => showModalBottomSheet<void>(
         context: context,
@@ -263,13 +367,15 @@ class _ServerBuildCardState extends State<ServerBuildCard> {
     final b = widget.build;
     final job = b.job;
     final color = switch (job.state) {
-      JobState.completed => AppColors.success,
+      JobState.completed => b.isReady ? AppColors.accentText : AppColors.success,
       JobState.failed => AppColors.error,
       JobState.cancelled => AppColors.warning,
+      JobState.waitingForUserApproval => AppColors.warning,
       _ => AppColors.accentText,
     };
     final when = job.createdAt == null ? '' : DateFormat.MMMd().add_jm().format(job.createdAt!);
     final w = b.waiting;
+    final send = b.isReady ? widget.onChange : (b.isActive || b.isPaused) ? widget.onTell : null;
     return Card(
       key: ValueKey('build-${job.id}'),
       color: AppColors.surface,
@@ -283,8 +389,8 @@ class _ServerBuildCardState extends State<ServerBuildCard> {
             else
               Icon(Icons.circle, size: 10, color: color),
             const SizedBox(width: 8),
-            Text(b.label, style: TextStyle(color: color, fontWeight: FontWeight.w600, fontSize: 13)),
-            const Spacer(),
+            Expanded(child: Text(b.label, style: TextStyle(color: color, fontWeight: FontWeight.w600, fontSize: 13))),
+            const SizedBox(width: 8),
             Text(when, style: TextStyle(color: AppColors.textMuted, fontSize: 12)),
           ]),
           const SizedBox(height: 6),
@@ -294,6 +400,14 @@ class _ServerBuildCardState extends State<ServerBuildCard> {
             Padding(padding: const EdgeInsets.only(top: 4), child: Text(job.stage, style: TextStyle(color: AppColors.textSecondary))),
           if (job.state == JobState.failed && job.errorMessage != null)
             Padding(padding: const EdgeInsets.only(top: 4), child: Text(job.errorMessage!, style: TextStyle(color: AppColors.error))),
+          if (b.pictures.isNotEmpty)
+            Padding(
+                padding: const EdgeInsets.only(top: 6),
+                child: ScreenshotStrip.of(b.pictures, key: const ValueKey('build-pictures'), title: 'Pictures of the real product, not drawings')),
+          if (b.noPicture != null)
+            Padding(
+                padding: const EdgeInsets.only(top: 6),
+                child: Text(b.noPicture!, key: const ValueKey('build-no-picture'), style: TextStyle(color: AppColors.warning, fontSize: 13))),
           if (b.steps.isNotEmpty) ...[
             const SizedBox(height: 8),
             LinearProgressIndicator(
@@ -328,7 +442,12 @@ class _ServerBuildCardState extends State<ServerBuildCard> {
                 borderRadius: BorderRadius.circular(AppRadii.md),
               ),
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Text(w.isQuestion ? (w.planApproval ? 'ARO wants your OK on its plan' : 'ARO asks') : 'ARO wants to go ahead with this',
+                Text(
+                    switch (w.own) {
+                      'paused' => 'You paused it',
+                      'budget' => 'Its limit is reached',
+                      _ => w.isQuestion ? (w.planApproval ? 'ARO wants your OK on its plan' : 'ARO asks') : 'ARO wants to go ahead with this',
+                    },
                     style: TextStyle(color: AppColors.textMuted, fontSize: 12)),
                 const SizedBox(height: 4),
                 Text(w.text, style: const TextStyle(fontWeight: FontWeight.w600)),
@@ -362,11 +481,12 @@ class _ServerBuildCardState extends State<ServerBuildCard> {
                     FilledButton(
                         key: const ValueKey('build-approve'),
                         onPressed: _sending ? null : () => _reply({'approve': true}),
-                        child: const Text('Approve')),
-                    OutlinedButton(
-                        key: const ValueKey('build-decline'),
-                        onPressed: _sending ? null : () => _reply({'approve': false}),
-                        child: const Text('Decline')),
+                        child: Text(switch (w.own) { 'paused' => 'Continue', 'budget' => 'Go on', _ => 'Approve' })),
+                    if (w.own != 'paused')
+                      OutlinedButton(
+                          key: const ValueKey('build-decline'),
+                          onPressed: _sending ? null : () => _reply({'approve': false}),
+                          child: Text(w.own == 'budget' ? 'End it here' : 'Decline')),
                   ]),
               ]),
             ),
@@ -387,16 +507,56 @@ class _ServerBuildCardState extends State<ServerBuildCard> {
                 ),
               ),
           ],
+          if (b.notes.isNotEmpty) ...[
+            const SizedBox(height: 8),
+            Text('What you added on the way', style: TextStyle(color: AppColors.textMuted, fontSize: 12)),
+            for (final n in b.notes.reversed.take(3).toList().reversed)
+              PlainText(n, maxLines: 2, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 13, color: AppColors.textSecondary)),
+          ],
           if (b.usage != null)
             Padding(
                 padding: const EdgeInsets.only(top: 6),
-                child: Text(b.usage!.text, key: const ValueKey('build-usage'), style: TextStyle(color: AppColors.textMuted, fontSize: 12))),
+                child: Text('${b.usage!.text}${b.budgetUsd == null ? '' : ' · asks you at \$${b.budgetUsd!.toStringAsFixed(2)}'}',
+                    key: const ValueKey('build-usage'), style: TextStyle(color: b.nearLimit ? AppColors.warning : AppColors.textMuted, fontSize: 12))),
           if (job.state == JobState.completed && b.summary != null)
             Padding(
                 padding: const EdgeInsets.only(top: 8),
                 child: Text(b.summary!, maxLines: 6, overflow: TextOverflow.ellipsis, style: TextStyle(color: AppColors.textSecondary))),
+          if (send != null)
+            Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: Row(children: [
+                Expanded(
+                  child: TextField(
+                    key: const ValueKey('build-note'),
+                    controller: _note,
+                    minLines: 1,
+                    maxLines: 4,
+                    maxLength: 4000,
+                    decoration: InputDecoration(
+                        hintText: b.isReady ? 'What should change?' : 'Tell ARO something', isDense: true, counterText: ''),
+                  ),
+                ),
+                IconButton(
+                  key: const ValueKey('build-note-send'),
+                  tooltip: tr('Send'),
+                  icon: const Icon(Icons.send_rounded),
+                  onPressed: _sending ? null : () => _say(send),
+                ),
+              ]),
+            ),
           const SizedBox(height: 6),
           Wrap(spacing: 8, runSpacing: 4, children: [
+            if (b.isReady && widget.onAccept != null)
+              FilledButton(key: const ValueKey('build-accept'), onPressed: widget.onAccept, child: const Text('Looks good')),
+            if (b.isActive && widget.onPause != null)
+              TextButton.icon(
+                  key: const ValueKey('build-pause'),
+                  onPressed: widget.onPause,
+                  icon: const Icon(Icons.pause_rounded, size: 18),
+                  label: const Text('Pause')),
+            if (b.brief != null)
+              TextButton(key: const ValueKey('build-brief'), onPressed: () => _showBrief(b.brief!), child: const Text('Rules')),
             if (b.pullRequestUrl != null)
               FilledButton.tonalIcon(
                   onPressed: () => widget.onOpen(b.pullRequestUrl!),
