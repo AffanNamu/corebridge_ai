@@ -126,7 +126,6 @@ class _HistoryScreenState extends ConsumerState<HistoryScreen> {
     final ownerId = ref.watch(firebaseServiceProvider).currentUserId;
     if (ownerId == null) {
       return Scaffold(
-        backgroundColor: AppColors.canvas,
         body: Center(child: Text('Not signed in.', style: TextStyle(color: AppColors.textPrimary))),
       );
     }
@@ -136,8 +135,7 @@ class _HistoryScreenState extends ConsumerState<HistoryScreen> {
       HistoryTab.chats => _buildChats(ownerId),
     };
     return Scaffold(
-      backgroundColor: AppColors.canvas,
-      body: Stack(children: [const Positioned.fill(child: GlassBackground()), body]),
+      body: body,
     );
   }
 

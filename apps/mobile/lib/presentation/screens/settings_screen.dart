@@ -6,6 +6,7 @@ import '../../core/di/providers.dart';
 import '../../core/providers/app_preferences_provider.dart';
 import '../../core/providers/selected_model_provider.dart';
 import '../../core/theme/app_theme.dart';
+import '../../core/services/haptics.dart';
 import '../../core/theme/theme_controller.dart';
 import '../widgets/account_sheets.dart';
 import '../widgets/speech_choice_sheet.dart';
@@ -232,12 +233,27 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                       ButtonSegment(value: c, icon: Icon(c.icon, size: 18), label: Text(c == AroThemeChoice.system ? 'System' : c.label)),
                   ],
                   selected: {ref.watch(themeControllerProvider)},
-                  onSelectionChanged: (s) => ref.read(themeControllerProvider.notifier).choose(s.first),
+                  onSelectionChanged: (s) {
+                    Haptics.tap();
+                    ref.read(themeControllerProvider.notifier).choose(s.first);
+                  },
                 ),
               ),
               const SizedBox(height: 6),
               Text('System default follows your device. Your choice is saved and follows your account to your other devices.',
                   style: TextStyle(color: AppColors.textMuted, fontSize: 12, height: 1.35)),
+              const SizedBox(height: 6),
+              Material(
+                type: MaterialType.transparency,
+                child: SwitchListTile(
+                  key: const ValueKey('haptics'),
+                  contentPadding: EdgeInsets.zero,
+                  title: Text('Touch feedback', style: TextStyle(color: AppColors.textPrimary, fontSize: 14, fontWeight: FontWeight.w600)),
+                  subtitle: Text('A light tap when you move, send or choose.', style: TextStyle(color: AppColors.textMuted, fontSize: 12)),
+                  value: ref.watch(hapticsProvider),
+                  onChanged: (on) => ref.read(hapticsProvider.notifier).choose(on),
+                ),
+              ),
             ],
           ),
           _sectionCard(

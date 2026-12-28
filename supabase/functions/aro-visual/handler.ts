@@ -514,7 +514,7 @@ async function turn(body: any, deps: TurnDeps, from?: { limits: GateResult; cate
     const visual = await forApp(db, storage, uid, await settle(db, uid, project.id));
     send({
       type: 'result', visual, say: result.say, notes: result.notes, cautions: result.cautions, suggest_solved: result.suggestSolved, ...(error ? { cut: true } : {}),
-      ...(body.spoken === true ? { spoken: aloud([result.say, ...result.notes, ...stepSafety(visual, existing)], !!answerLanguage(body.answer_in)) } : {}),
+      ...(body.spoken === true ? { spoken: aloud([result.say, ...result.notes, ...stepSafety(visual, existing)], answerLanguage(body.answer_in) === 'pcm') } : {}),
     });
   });
 }

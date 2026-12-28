@@ -3,7 +3,7 @@
 import { signOut } from 'firebase/auth';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { type ReactNode, useState } from 'react';
+import { type ReactNode, useEffect, useState } from 'react';
 import { useAuth } from '@/lib/auth';
 import { firebase } from '@/lib/firebase';
 import { STUDIOS } from '@/lib/studios';
@@ -14,6 +14,8 @@ import { NAV_ICONS, StudioGlyph } from './Icons';
 import { TermsOfServiceGate } from './TermsDialog';
 
 const CHAT = { href: '/chat/', label: 'Chat', icon: NAV_ICONS.chat };
+/** The bar on phones: the same four places as in the app. */
+const PLACES = [CHAT, { href: '/studios/', label: 'Studios', icon: NAV_ICONS.studios }, { href: '/projects/', label: 'Projects', icon: NAV_ICONS.projects }, { href: '/library/', label: 'Library', icon: NAV_ICONS.library }];
 const MORE = [
   { href: '/projects/', label: 'Projects', icon: NAV_ICONS.projects },
   { href: '/library/', label: 'Library', icon: NAV_ICONS.library },
@@ -27,9 +29,9 @@ function NavLink({ href, label, icon: Icon, active, onClick }: { href: string; l
     <Link
       href={href}
       onClick={onClick}
-      className={`flex items-center gap-3 rounded-xl px-3 py-2 text-sm ${active ? 'bg-button font-semibold text-on-accent' : 'text-text-primary hover:bg-raised'}`}
+      className={`flex items-center gap-3 rounded-xl px-3 py-2 text-sm ${active ? 'seg-on font-semibold text-accent-text' : 'text-text-primary hover:bg-raised/70'}`}
     >
-      <Icon size={18} aria-hidden className={active ? '' : 'text-accent-text'} />
+      <Icon size={18} aria-hidden className={active ? 'text-accent-text' : 'text-text-secondary'} />
       {label}
     </Link>
   );
@@ -38,17 +40,34 @@ function NavLink({ href, label, icon: Icon, active, onClick }: { href: string; l
 /** Pages that belong to a Studio: the Studios list opens by itself there, so people see where they are. */
 const inStudio = (path: string) => path.startsWith('/studio') || STUDIOS.some((s) => s.href && path.startsWith(s.href));
 
+/** Whether the address names a conversation. Followed by hand, because useSearchParams would keep every page from being built ahead. */
+function useConversationOpen(): boolean {
+  const path = usePathname();
+  const [open, setOpen] = useState(false);
+  useEffect(() => {
+    const look = () => setOpen(new URLSearchParams(window.location.search).has('c'));
+    look();
+    window.addEventListener('popstate', look);
+    window.addEventListener('aro-address', look);
+    return () => { window.removeEventListener('popstate', look); window.removeEventListener('aro-address', look); };
+  }, [path]);
+  return open;
+}
+
 /** The frame of every signed-in page: a sidebar (a drawer on phones). Everything starts in chat; the Studios list in the
  *  sidebar stays folded until "Studios" is clicked. */
 export function Shell({ children }: { children: ReactNode }) {
   const path = usePathname() ?? '';
   const { user } = useAuth();
+  // It makes room in a conversation (its address has ?c=) and while the user types (globals.css).
+  const talking = useConversationOpen();
+  const bar = PLACES.some((p) => p.href === path) && !(path === CHAT.href && talking);
   const [open, setOpen] = useState(false);
   const [studiosOpen, setStudiosOpen] = useState<boolean | null>(null);
   const showStudios = studiosOpen ?? inStudio(path);
   const close = () => setOpen(false);
   const sidebar = (
-    <nav className="flex h-full flex-col gap-1 overflow-y-auto bg-gradient-to-b from-canvas-alt to-canvas p-4">
+    <nav className="flex h-full flex-col gap-1 overflow-y-auto p-4">
       <div className="mb-4 px-2"><Logo size={28} /></div>
       <NavLink {...CHAT} active={path.startsWith(CHAT.href)} onClick={close} />
       <button
@@ -79,19 +98,31 @@ export function Shell({ children }: { children: ReactNode }) {
     </nav>
   );
   return (
-    <div className="flex min-h-screen">
-      <aside className="sticky top-0 hidden h-screen w-64 shrink-0 border-r border-border bg-canvas-alt lg:block">{sidebar}</aside>
+    <div className={`flex min-h-screen ${bar ? 'has-bar' : ''}`}>
+      <aside className="sticky top-0 hidden h-screen w-64 shrink-0 border-r border-border/60 bg-canvas-alt/45 lg:block">{sidebar}</aside>
       {open && (
         <div className="fixed inset-0 z-40 bg-[rgb(var(--aro-scrim))] lg:hidden" onClick={close}>
-          <div className="h-full w-72 border-r border-border bg-canvas-alt" onClick={(e) => e.stopPropagation()}>{sidebar}</div>
+          <div className="h-full w-72 border-r border-border/60 bg-canvas-alt/75 backdrop-blur-2xl" onClick={(e) => e.stopPropagation()}>{sidebar}</div>
         </div>
       )}
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="flex items-center gap-3 border-b border-border bg-canvas-alt px-4 py-3 lg:hidden">
+        <header className="flex items-center gap-3 px-4 py-3 lg:hidden">
           <button aria-label="Menu" className="rounded-lg p-1 text-text-primary" onClick={() => setOpen(true)}><Menu size={22} aria-hidden /></button>
           <Logo size={22} />
         </header>
         <main className="min-w-0 flex-1">{children}</main>
+        {bar && (
+          <nav aria-label="Main places" className="place-bar lg:hidden">
+            <div className="glass flex rounded-[28px] p-1.5">
+              {PLACES.map(({ href, label, icon: Icon }) => (
+                <Link key={href} href={href} aria-current={path === href ? 'page' : undefined}
+                  className={`flex min-h-[48px] flex-1 flex-col items-center justify-center gap-0.5 rounded-[22px] text-xs font-semibold transition-colors ${path === href ? 'seg-on text-accent-text' : 'text-text-secondary'}`}>
+                  <Icon size={21} aria-hidden />{label}
+                </Link>
+              ))}
+            </div>
+          </nav>
+        )}
         {user && <TermsOfServiceGate key={user.uid} onDecline={() => signOut(firebase().auth)} />}
       </div>
     </div>

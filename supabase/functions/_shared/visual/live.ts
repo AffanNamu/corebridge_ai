@@ -3,7 +3,7 @@
 // where the parts, the readings, the safety rules and the memory are.
 
 import { CATEGORIES, type Category } from './records.ts';
-import { type AnswerLanguage, chosenLanguageBlock, LANGUAGE_NAMES } from '../languages.ts';
+import { type AnswerLanguage, ANSWER_LANGUAGES, chosenLanguageBlock } from '../languages.ts';
 import { hazardIn } from './safety.ts';
 
 export interface Said { role: 'user' | 'aro'; text: string }
@@ -65,7 +65,7 @@ export function livePrompt(said: Said[], message: string, picture: boolean, look
       ...(studio === 'electronics' ? ELECTRONICS : []),
       'Start with a very short first sentence, so that your voice begins at once.',
       SPOKEN,
-      chosen ? `Speak ${LANGUAGE_NAMES[chosen]}, whatever language they speak, and write "${chosen}" as the language code.` : `Answer in the person's language.${look?.lang && !said.some((s) => s.role === 'user') ? ` They have not spoken yet; their device is set to "${look.lang}", so use that language.` : ''}`,
+      chosen ? `Speak ${ANSWER_LANGUAGES[chosen]}, whatever language they speak, and write "${chosen}" as the language code.` : `Answer in the person's language.${look?.lang && !said.some((s) => s.role === 'user') ? ` They have not spoken yet; their device is set to "${look.lang}", so use that language.` : ''}`,
       '',
       'Rules:',
       '- The person may talk while you speak. Then you stop, and your last words under SAID BEFORE end with "…". Answer what they say now, and go back to what you were saying only if they still want it.',

@@ -1,24 +1,57 @@
-// How ARO speaks and which language it uses: who the voice is, its accent in English, and Nigerian Pidgin everywhere
-// (docs/PIDGIN.md). The same choice the app has; the value here is for code outside the components.
+// How ARO speaks and which languages it uses, the same choices the app has (docs/LANGUAGES.md). Four of them, and none ever changes
+// another: the language of the website's own texts, the one ARO answers in, the one it listens for, and the voice with its accent.
+// The value here is for code outside the components.
 
-export interface SpeechChoice { who: 'auto' | 'woman' | 'man'; /** A country whose English the voice has ("NG"), or XF (African) or XS (Asian); empty for the device's own. */ accent: string; language: 'auto' | 'pcm' }
-export const NO_CHOICE: SpeechChoice = { who: 'auto', accent: '', language: 'auto' };
+/** The languages ARO can be set to answer in, by their own names: the server's list (ANSWER_LANGUAGES in _shared/languages.ts). */
+export const ANSWERS: Record<string, string> = {
+  en: 'English',
+  pcm: 'Naijá (Pidgin)',
+  fr: 'Français',
+  es: 'Español',
+  pt: 'Português',
+  de: 'Deutsch',
+  ar: 'العربية',
+  hi: 'हिन्दी',
+  zh: '中文',
+};
+/** The languages of the menus. */
+export const APP_LANGUAGES: Record<string, string> = { en: 'English', pcm: 'Naijá (Pidgin)' };
+
+export interface SpeechChoice {
+  who: 'auto' | 'woman' | 'man';
+  /** A country whose English the voice has ("NG"), or XF (African) or XS (Asian); empty for the device's own. */
+  accent: string;
+  /** The texts of the website: one of APP_LANGUAGES. */
+  app: string;
+  /** What ARO writes and says: one of ANSWERS, or empty for the language of the message. */
+  answer: string;
+  /** What ARO listens for: one of ANSWERS, or empty for the language it answers in, else the browser's. */
+  hear: string;
+}
+export const NO_CHOICE: SpeechChoice = { who: 'auto', accent: '', app: 'en', answer: '', hear: '' };
 
 export function parseSpeech(v: unknown): SpeechChoice {
   const o = (v && typeof v === 'object' ? v : {}) as Record<string, unknown>;
+  // Earlier versions had one switch for everything.
+  const before = !('app' in o) && o.language === 'pcm';
+  const known = (x: unknown, names: Record<string, string>, other: string) => (typeof x === 'string' && Object.hasOwn(names, x) ? x : other);
   return {
     who: o.who === 'woman' || o.who === 'man' ? o.who : 'auto',
     accent: typeof o.accent === 'string' && /^[A-Z]{2}$/.test(o.accent) ? o.accent : '',
-    language: o.language === 'pcm' ? 'pcm' : 'auto',
+    app: known(o.app, APP_LANGUAGES, before ? 'pcm' : 'en'), answer: known(o.answer, ANSWERS, before ? 'pcm' : ''), hear: known(o.hear, ANSWERS, ''),
   };
 }
+/** To keep; `language` is what earlier versions read. */
+export const savedSpeech = (c: SpeechChoice): Record<string, string> => ({ ...c, language: c.app === 'pcm' && c.answer === 'pcm' ? 'pcm' : 'auto' });
 
 let current = NO_CHOICE;
 export const speechChoice = (): SpeechChoice => current;
 export const setSpeechChoice = (c: SpeechChoice): void => { current = c; };
+/** The language to listen for; empty for the browser's own. */
+export const listensFor = (): string => current.hear || current.answer;
 
 /** What a request needs so that ARO answers in the chosen language. */
-export const answerIn = (): { answer_in?: 'pcm' } => (current.language === 'pcm' ? { answer_in: 'pcm' } : {});
+export const answerIn = (): { answer_in?: string } => (current.answer ? { answer_in: current.answer } : {});
 
 /** What ARO Voice (read aloud) needs. It has American and British voices. */
 export const toVoice = (): Record<string, string> => ({

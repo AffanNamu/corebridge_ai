@@ -38,13 +38,30 @@ def test_both_themes_have_the_same_tokens():
     assert set(THEMES["dark"]) == set(THEMES["light"])
 
 
-def test_the_spec_colours_are_used_exactly():
-    d, l = THEMES["dark"], THEMES["light"]
-    assert (d["canvas"], d["canvasAlt"], d["surface"], d["surfaceRaised"]) == ("#050905", "#0B120C", "#101A12", "#142017")
-    assert (d["accent"], d["accentAlt"], d["textPrimary"], d["textSecondary"], d["border"]) == ("#39FF14", "#00C853", "#F5FFF5", "#A5B5A5", "#263829")
-    assert (l["canvas"], l["canvasAlt"], l["surface"], l["surfaceSoft"]) == ("#F5F9F5", "#FFFFFF", "#FFFFFF", "#EAF6EC")
-    assert (l["accent"], l["accentAlt"], l["textPrimary"], l["textSecondary"], l["border"]) == ("#00A83B", "#008D32", "#102414", "#526456", "#DCE8DE")
-    assert TOKENS["brand"]["electricGreen"] == "#39FF14"
+def test_the_dark_theme_is_deep_emerald_on_near_black_green():
+    d = THEMES["dark"]
+    for key in ("canvas", "canvasAlt", "surface", "surfaceRaised"):
+        r, g, b = (int(d[key][i:i + 2], 16) for i in (1, 3, 5))
+        assert g > b > r and g < 60, (key, d[key])
+    # Emerald, not neon: no green with a fully lit channel.
+    for theme in THEMES.values():
+        for key in ("accent", "accentAlt", "accentText", "buttonFrom", "buttonTo"):
+            assert max(int(theme[key][i:i + 2], 16) for i in (1, 3, 5)) < 245, (key, theme[key])
+
+
+def test_text_is_readable_on_the_background_picture():
+    """Words stand right on the picture, so its brightest part (dark) and darkest part (light) must carry them at 4.5:1."""
+    from PIL import Image
+
+    for name, theme in THEMES.items():
+        for shape in ("tall", "wide"):
+            app, web = (ROOT / folder / f"{name}-{shape}.webp" for folder in ("apps/mobile/assets/backdrop", "apps/web/public/backdrop"))
+            assert app.read_bytes() == web.read_bytes(), "run design/backdrop/make_backdrop.py"
+            small = Image.open(app).convert("RGB").resize((60, 60), Image.BOX)
+            pixels = ["#%02X%02X%02X" % small.getpixel((x, y)) for x in range(60) for y in range(60)]
+            worst = (max if name == "dark" else min)(pixels, key=_lum)
+            bad = {fg: round(contrast(theme[fg], worst), 2) for fg in TEXT if contrast(theme[fg], worst) < 4.5}
+            assert not bad, (name, shape, worst, bad)
 
 
 def test_text_is_readable_on_every_background():
@@ -61,7 +78,7 @@ def test_text_is_readable_on_every_background():
 
 def test_no_bright_green_small_text_on_white():
     light = THEMES["light"]
-    assert light["accentText"] not in ("#39FF14", "#00FF1A", "#B6FF00", light["accent"])
+    assert light["accentText"] != light["accent"]
     assert contrast(light["accentText"], "#FFFFFF") >= 4.5
 
 

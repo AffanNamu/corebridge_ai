@@ -10,6 +10,7 @@ import { readSseData } from '../_shared/http.ts';
 import {
   answerIn, codeOf, faithful, foreignBlock, inOwnWords, LANGUAGE_RULE, localize, looksForeign, parseForeign, readForeign, WEAK_NOTE,
 } from '../_shared/message_language.ts';
+import { ANSWER_LANGUAGES } from '../_shared/languages.ts';
 import { latinToAdlam } from '../_shared/adlam.ts';
 import { proposePlan } from '../_shared/orchestrator.ts';
 import type { Endpoint } from '../_shared/llm/types.ts';
@@ -163,6 +164,29 @@ Deno.test({ name: 'chat: with ARO set to Pidgin, an English question gets the Pi
   await send('Why is the sky blue in the morning?', wrong, { answer_in: 'klingon' });
   assert(!wrong.answered().messages[0].content.includes('has set ARO to'));
 } });
+
+Deno.test({ name: 'chat: the language ARO answers in is the user\'s choice, not the message\'s', ...pg, fn: async () => {
+  const french = aroModel({});
+  await send('Why is the sky blue in the morning?', french, { answer_in: 'fr' });
+  assertStringIncludes(french.answered().messages[0].content, 'has set ARO to French');
+  assert(!french.answered().messages[0].content.includes('Can = "fit"'));
+  const same = aroModel({});
+  await send('Pourquoi le ciel est-il bleu le matin, et rouge le soir ?', same, { answer_in: 'en' });
+  const system = same.answered().messages[0].content;
+  assertStringIncludes(system, 'has set ARO to English');
+  assert(!/latest message is in/.test(system), 'nothing tells it to answer in French');
+  assertEquals(same.answered().messages.at(-1)!.content, 'Pourquoi le ciel est-il bleu le matin, et rouge le soir ?', 'their own words go to the model');
+  const picture = aroModel({}, () => { throw new Error('an English reply needs no translation'); });
+  const { text } = await send('Draw a picture of a lion wearing a crown', picture, { answer_in: 'en' }, { ARO_IMAGE_ENDPOINT_ID: 'epimg123' });
+  assert(text.length > 0);
+} });
+
+Deno.test('the app and the website offer exactly the languages the server answers in', async () => {
+  const codes = Object.keys(ANSWER_LANGUAGES).sort(), root = new URL('../../../', import.meta.url);
+  const read = async (path: string, from: RegExp) => [...(await Deno.readTextFile(new URL(path, root))).match(from)![1].matchAll(/^\s*'?([a-z]{2,3})'?:/gm)].map((m) => m[1]).sort();
+  assertEquals(await read('apps/web/src/lib/speech.ts', /ANSWERS[^=]*= \{([\s\S]*?)\n\}/), codes);
+  assertEquals(await read('apps/mobile/lib/core/l10n/speech_choice.dart', /answerNames = \{([\s\S]*?)\n\}/), codes);
+});
 
 Deno.test({ name: 'chat: with ARO set to Pidgin, its own reply is in Pidgin and the picture request stays as it was written', ...pg, fn: async () => {
   const model = aroModel({}, (t) => Object.fromEntries(Object.entries(t).map(([k, v]) => [k, `PCM ${v}`])));

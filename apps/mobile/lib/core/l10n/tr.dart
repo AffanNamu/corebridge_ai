@@ -3,7 +3,7 @@ import 'speech_choice.dart';
 
 /// [text] in the app's language: itself in English, or in Nigerian Pidgin when the user chose it (docs/PIDGIN.md). What has
 /// no translation yet stays in English.
-String tr(String text) => SpeechChoice.current.pidgin ? inPidgin(text) : text;
+String tr(String text) => SpeechChoice.current.appInPidgin ? inPidgin(text) : text;
 
 /// The texts with changing parts ("Deleted {} chats."), by the letters they start with.
 final Map<String, List<(RegExp, String)>> _patterns = () {

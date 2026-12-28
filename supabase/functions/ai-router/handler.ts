@@ -83,7 +83,7 @@ import {
   type AnswerLanguage,
   answerLanguage,
   chosenLanguageBlock,
-  LANGUAGE_NAMES as SPOKEN_NAMES,
+  ANSWER_LANGUAGES,
   LANGUAGE_RULES,
   languageGrounding,
   languagesIn,
@@ -535,7 +535,7 @@ export async function handleRequest(req: Request, deps: RouterDeps): Promise<Res
   const script = (text: string) => (adlam ? inAdlam(text) : text);
   /** One of ARO's own replies, in the user's language. */
   const speak = async (text: string): Promise<string> => {
-    const language = chosen ? SPOKEN_NAMES[chosen] : foreign && !foreign.weak ? foreign.language : '';
+    const language = chosen ? (chosen === 'en' ? '' : ANSWER_LANGUAGES[chosen]) : foreign && !foreign.weak ? foreign.language : '';
     return language ? script((await localize(languageEndpoints, [text], language, languageCall(languageEndpoints)))[0]!) : text;
   };
   /** A plan with the user's own words in it, and its texts in their language. */
@@ -543,7 +543,8 @@ export async function handleRequest(req: Request, deps: RouterDeps): Promise<Res
     if (!chosen && (!foreign || foreign.weak)) return plan;
     // A chosen language is for what ARO says, not for what it makes: the work itself stays in the language of the request.
     const own = foreign && !foreign.weak ? inOwnWords(plan, newestRequest, foreign) : plan;
-    const told = await localizePlan(languageEndpoints, own, chosen ? SPOKEN_NAMES[chosen] : foreign!.language, languageCall(languageEndpoints));
+    if (chosen === 'en') return own;
+    const told = await localizePlan(languageEndpoints, own, chosen ? ANSWER_LANGUAGES[chosen] : foreign!.language, languageCall(languageEndpoints));
     return adlam
       ? {
         ...told, intro: script(told.intro), summary: script(told.summary), notes: told.notes.map(script),
@@ -802,7 +803,8 @@ export async function handleRequest(req: Request, deps: RouterDeps): Promise<Res
   if (body.knowledge !== 'strict') finalMessages = withSystemBlock(finalMessages, ONE_ASSISTANT_RULE);
   finalMessages = withSystemBlock(finalMessages, LANGUAGE_RULE);
   if (chosen) finalMessages = withSystemBlock(finalMessages, chosenLanguageBlock(chosen));
-  else if (foreign) finalMessages = withSystemBlock(finalMessages, answerIn(foreign));
+  // A language ARO's model reads badly stays one, whatever it answers in: it must not guess.
+  if (foreign && (!chosen || (foreign.weak && chosen === 'en'))) finalMessages = withSystemBlock(finalMessages, answerIn(foreign));
   // Conversation memory: the part of a long chat already compacted is replaced by its notes, so ARO remembers the
   // start of the conversation with any model (docs/MEMORY_AND_COMPACTION.md).
   const convMemory = await applyMemory(finalMessages, db, user.uid, body.conversationId);

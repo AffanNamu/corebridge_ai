@@ -69,7 +69,6 @@ class _ProfileViewState extends State<ProfileView> {
       length: 2,
       initialIndex: widget.initialTab,
       child: Scaffold(
-        backgroundColor: AppColors.canvas,
         appBar: AppBar(
           title: const Text('Your profile'),
           bottom: TabBar(

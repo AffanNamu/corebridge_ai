@@ -8,7 +8,6 @@ import '../../core/studios/studio_catalog.dart';
 import '../../core/theme/app_theme.dart';
 import '../shell/app_shell.dart';
 import '../widgets/aro_ui.dart';
-import '../widgets/geo_mesh_background.dart';
 import '../widgets/shell_menu_button.dart';
 
 /// Studios hub (docs/ARO_PLATFORM_PLAN.md step 1.4): every Studio with an honest status.
@@ -20,7 +19,6 @@ class StudiosScreen extends ConsumerWidget {
     return Scaffold(
       body: Stack(
         children: [
-          const Positioned.fill(child: GeoMeshBackground()),
           Column(
             children: [
               const AroTopBar(),

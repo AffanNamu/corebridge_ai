@@ -1,14 +1,18 @@
 # ARO in Nigerian Pidgin (Naijá), and the choice of voice
 
-Settings → **Language and voice** (app and website, and a button in ARO Live) has three choices:
+Settings → **Language and voice** (app and website, and a button in ARO Live) has choices that **stand on their own**. Changing
+one never changes another; the whole picture is in [LANGUAGES.md](LANGUAGES.md).
 
-| Choice | Options | What it changes |
+| Choice | Pidgin in it | What it changes |
 |---|---|---|
-| Language | Automatic, Naijá (Pidgin) | ARO's answers, its voice, what it listens for, and the texts of the app |
-| Who speaks | Automatic, Woman, Man | ARO Live and Read aloud |
-| Accent in English | Automatic, African, Asian, or one of the accents the device has | ARO Live; Read aloud has American and British |
+| App language | English, Naijá (Pidgin) | Menus, buttons and messages, nothing else |
+| ARO answers in | Automatic, or one of nine languages, Pidgin among them | What ARO writes and says |
+| ARO listens for | Automatic, or a language | Voice typing and ARO Live |
+| Who speaks, and the accent | not a language | The sound of the voice only |
 
-The choice is saved on the device and on the account (`users/{uid}.speech`: `who`, `accent`, `language`), so it follows the user.
+The choice is saved on the device and on the account (`users/{uid}.speech`: `who`, `accent`, `app`, `answer`, `hear`), so it follows the user.
+Until 28 December 2026 one switch ("Naijá") did all of this at once and stood right above the accents. That is why choosing an accent
+seemed to change the app's language. People who had the old switch on keep Pidgin in every place until they change one.
 
 ## Answers
 

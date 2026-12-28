@@ -55,7 +55,7 @@ class _PracticeSetUpState extends ConsumerState<PracticeSetUp> {
     final last = ref.read(practiceChoicesProvider), own = PlatformDispatcher.instance.locale.languageCode;
     // Who speaks and in which language was perhaps chosen before, for the whole app.
     final speech = ref.read(speechChoiceProvider);
-    _language = last?.language ?? (speech.pidgin ? 'pcm' : practiceLanguages.containsKey(own) ? own : 'en');
+    _language = last?.language ?? (practiceLanguages.containsKey(speech.answer) ? speech.answer : practiceLanguages.containsKey(own) ? own : 'en');
     if (speech.woman case final woman?) _partner = partners.firstWhere((p) => p.female == woman).id;
     if (last != null) {
       _partner = last.partner;

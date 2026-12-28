@@ -16,6 +16,8 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'pictures.dart';
+
 final _shots = Platform.environment['ARO_SHOTS'];
 final _frameBytes = File(Platform.environment['ARO_TAKEOVER_FRAME'] ?? 'test/fixtures/takeover-frame.jpg').readAsBytesSync();
 
@@ -232,6 +234,6 @@ void main() {
     await t.pump();
     expect(calls.inputs.length, 2, reason: 'it tries again by itself');
     expect(find.text('ARO is finishing its step. The page opens for you in a moment…'), findsNothing);
-    expect(find.byType(Image), findsOneWidget);
+    expect(pictures, findsOneWidget);
   });
 }

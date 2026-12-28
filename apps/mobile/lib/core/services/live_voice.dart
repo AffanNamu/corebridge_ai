@@ -114,7 +114,7 @@ class LiveVoice {
       return _speaks(lang);
     }
     final own = PlatformDispatcher.instance.locale;
-    final want = lang.isEmpty ? (choice.pidgin ? 'pcm' : own.languageCode) : lang.split('-').first;
+    final want = lang.isEmpty ? (choice.answer.isEmpty ? own.languageCode : choice.answer) : lang.split('-').first;
     final key = '$want ${choice.woman} ${choice.accent}';
     if (key == _chosen) return true;
     final voice = pickVoice(await voices(), want, female: choice.woman, accents: choice.accentsFor(want), region: own.countryCode ?? '');

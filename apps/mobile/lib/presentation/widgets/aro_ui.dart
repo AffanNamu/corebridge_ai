@@ -79,14 +79,16 @@ class GlassCard extends StatelessWidget {
     return Container(
       decoration: BoxDecoration(
         borderRadius: radius,
-        border: Border.all(color: tint == null ? AppColors.border : tint!.first.withValues(alpha: AppColors.isDark ? 0.35 : 0.45)),
+        border: Border.all(color: tint == null ? (AppColors.isDark ? const Color(0xFFD6FFEA).withValues(alpha: 0.12) : AppColors.border) : tint!.first.withValues(alpha: AppColors.isDark ? 0.35 : 0.45)),
         boxShadow: AppColors.cardShadow,
         // A restrained green wash for tinted cards; plain cards stay calm surfaces.
         gradient: LinearGradient(
           begin: Alignment.topLeft,
           end: Alignment.bottomRight,
           colors: tint == null
-              ? (AppColors.isDark ? [AppColors.surfaceRaised, AppColors.surface] : [AppColors.surface, AppColors.surface])
+              ? (AppColors.isDark
+                  ? [AppColors.surfaceRaised.withValues(alpha: 0.78), AppColors.surface.withValues(alpha: 0.62)]
+                  : [AppColors.surface.withValues(alpha: 0.92), AppColors.surface.withValues(alpha: 0.72)])
               : [
                   Color.alphaBlend(tint!.first.withValues(alpha: AppColors.isDark ? 0.14 : 0.10), AppColors.surface),
                   Color.alphaBlend(tint!.last.withValues(alpha: AppColors.isDark ? 0.04 : 0.03), AppColors.surface),

@@ -8,55 +8,49 @@ import '../../core/theme/app_theme.dart';
 // gentle shadow, pill buttons with the brand gradient, and a segmented control whose selected part is a soft pill.
 // Everything reads AppColors in build, so both themes work (white frost in light, smoked glass in dark).
 
-/// Page background: the canvas with two blurred green lights.
-class GlassBackground extends StatelessWidget {
-  const GlassBackground({super.key});
-
-  @override
-  Widget build(BuildContext context) {
-    final dark = AppColors.isDark;
-    return IgnorePointer(
-      child: Stack(
-        fit: StackFit.expand,
-        children: [
-          DecoratedBox(
-            decoration: BoxDecoration(
-              gradient: LinearGradient(
-                begin: Alignment.topCenter,
-                end: Alignment.bottomCenter,
-                colors: dark ? [const Color(0xFF07100A), AppColors.canvas] : [const Color(0xFFF3FAF4), const Color(0xFFF7F9F8)],
-              ),
-            ),
-          ),
-          Positioned(top: -140, right: -120, child: _light(380, AppColors.accent.withValues(alpha: dark ? 0.16 : 0.20))),
-          Positioned(top: 260, left: -160, child: _light(320, AppColors.accentAlt.withValues(alpha: dark ? 0.08 : 0.08))),
-        ],
-      ),
-    );
-  }
-
-  static Widget _light(double size, Color color) => Container(
-        width: size,
-        height: size,
-        decoration: BoxDecoration(shape: BoxShape.circle, gradient: RadialGradient(colors: [color, color.withValues(alpha: 0)])),
-      );
-}
-
 /// Frosted fill, edge and shadow for the theme.
 class Glass {
   Glass._();
 
-  static Color get fill => AppColors.isDark ? const Color(0xFF16231A).withValues(alpha: 0.62) : Colors.white.withValues(alpha: 0.78);
-  static Color get edge => AppColors.isDark ? Colors.white.withValues(alpha: 0.07) : Colors.white.withValues(alpha: 0.9);
+  static Color get fill => AppColors.isDark ? const Color(0xFF0E2C21).withValues(alpha: 0.55) : Colors.white.withValues(alpha: 0.66);
+  static Color get edge => AppColors.isDark ? const Color(0xFFD6FFEA).withValues(alpha: 0.12) : Colors.white.withValues(alpha: 0.9);
+
+  /// The faint reflection from the upper left.
+  static Gradient get sheen => LinearGradient(
+        begin: Alignment.topLeft, end: Alignment.bottomRight, stops: const [0, 0.45],
+        colors: AppColors.isDark ? [const Color(0xFFD6FFEA).withValues(alpha: 0.07), const Color(0x00D6FFEA)] : [Colors.white.withValues(alpha: 0.7), Colors.white.withValues(alpha: 0)],
+      );
+  /// Only around the glass: under it, it would show through.
   static List<BoxShadow> get shadow => AppColors.isDark
-      ? [BoxShadow(color: Colors.black.withValues(alpha: 0.35), blurRadius: 24, offset: const Offset(0, 10))]
+      ? [BoxShadow(blurStyle: BlurStyle.outer, color: Colors.black.withValues(alpha: 0.30), blurRadius: 30, offset: const Offset(0, 12))]
       : [
-          BoxShadow(color: const Color(0xFF0B3D1A).withValues(alpha: 0.06), blurRadius: 24, offset: const Offset(0, 10)),
-          BoxShadow(color: const Color(0xFF0B3D1A).withValues(alpha: 0.03), blurRadius: 4, offset: const Offset(0, 1)),
+          BoxShadow(blurStyle: BlurStyle.outer, color: const Color(0xFF0B3D1A).withValues(alpha: 0.07), blurRadius: 24, offset: const Offset(0, 10)),
+          BoxShadow(blurStyle: BlurStyle.outer, color: const Color(0xFF0B3D1A).withValues(alpha: 0.03), blurRadius: 4, offset: const Offset(0, 1)),
         ];
 
   /// The soft green of icon tiles and the selected segment.
-  static Color get tint => AppColors.isDark ? AppColors.accent.withValues(alpha: 0.12) : const Color(0xFFE3F5E6);
+  static Color get tint => AppColors.accent.withValues(alpha: AppColors.isDark ? 0.14 : 0.13);
+}
+
+/// A sheet of glass: see-through fill, thin edge, a faint reflection and a soft shadow. [blur] only where something moves behind it (a list
+/// under a bar, a page under a menu): the background itself is already soft, and blurring costs battery.
+class GlassPane extends StatelessWidget {
+  final Widget child;
+  final double radius;
+  final bool blur;
+  final Color? fill;
+  const GlassPane({super.key, required this.child, this.radius = AppRadii.xl, this.blur = false, this.fill});
+
+  @override
+  Widget build(BuildContext context) {
+    final r = BorderRadius.circular(radius);
+    Widget body = DecoratedBox(
+      decoration: BoxDecoration(borderRadius: r, color: fill ?? Glass.fill, border: Border.all(color: AppColors.isDark ? Glass.edge : AppColors.border)),
+      child: DecoratedBox(decoration: BoxDecoration(borderRadius: r, gradient: Glass.sheen), child: child),
+    );
+    if (blur) body = ClipRRect(borderRadius: r, child: BackdropFilter(filter: ImageFilter.blur(sigmaX: 22, sigmaY: 22), child: body));
+    return DecoratedBox(decoration: BoxDecoration(borderRadius: r, boxShadow: Glass.shadow), child: body);
+  }
 }
 
 /// A frosted card. [onTap] makes the whole card a button.
@@ -67,19 +61,21 @@ class GlassCard extends StatelessWidget {
   final double radius;
   final bool blur;
 
-  const GlassCard({super.key, required this.child, this.onTap, this.padding = const EdgeInsets.all(16), this.radius = 22, this.blur = true});
+  const GlassCard({super.key, required this.child, this.onTap, this.padding = const EdgeInsets.all(16), this.radius = 22, this.blur = false});
 
   @override
   Widget build(BuildContext context) {
     final r = BorderRadius.circular(radius);
-    Widget body = Material(
-      color: Glass.fill,
-      shape: RoundedRectangleBorder(borderRadius: r, side: BorderSide(color: Glass.edge)),
-      clipBehavior: Clip.antiAlias,
-      child: InkWell(onTap: onTap, child: Padding(padding: padding, child: child)),
+    return GlassPane(
+      radius: radius,
+      blur: blur,
+      child: Material(
+        type: MaterialType.transparency,
+        shape: RoundedRectangleBorder(borderRadius: r),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(onTap: onTap, child: Padding(padding: padding, child: child)),
+      ),
     );
-    if (blur) body = ClipRRect(borderRadius: r, child: BackdropFilter(filter: ImageFilter.blur(sigmaX: 16, sigmaY: 16), child: body));
-    return DecoratedBox(decoration: BoxDecoration(borderRadius: r, boxShadow: Glass.shadow), child: body);
   }
 }
 

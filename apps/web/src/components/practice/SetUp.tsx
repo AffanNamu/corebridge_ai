@@ -44,7 +44,7 @@ export function SetUp({ options, from, onStart }: { options: Options; from: From
     try {
       const last = JSON.parse(localStorage.getItem(KEEP) ?? '{}') as Record<string, unknown>;
       const own = (navigator.language || 'en').split('-')[0]!;
-      setLanguage(typeof last.language === 'string' ? last.language : choice.language === 'pcm' ? 'pcm' : LANGUAGES.some(([l]) => l === own) ? own : 'en');
+      setLanguage(typeof last.language === 'string' ? last.language : LANGUAGES.some(([l]) => l === choice.answer) ? choice.answer : LANGUAGES.some(([l]) => l === own) ? own : 'en');
       if (PARTNERS.some((p) => p.id === last.partner)) setPartner(last.partner as string);
       if (options.styles.some((s) => s.id === last.style)) setStyle(last.style as string);
       if (options.difficulties.some((s) => s.id === last.difficulty)) setDifficulty(last.difficulty as string);

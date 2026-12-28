@@ -15,6 +15,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'pictures.dart';
+
 class _User implements User {
   @override
   final String uid;
@@ -85,13 +87,14 @@ void main() {
   tearDown(() => AppColors.use(AroPalette.dark));
 
   test('both themes use the brand colours from the spec', () {
-    expect(AroPalette.dark.canvas, const Color(0xFF050905));
-    expect(AroPalette.dark.accent, AroBrand.electricGreen);
-    expect(AroPalette.light.canvas, const Color(0xFFF5F9F5));
-    expect(AroPalette.light.accent, const Color(0xFF00A83B));
+    expect(AroPalette.dark.canvas, const Color(0xFF03100B));
+    expect(AroPalette.dark.accent, AroBrand.emerald);
+    expect(AroPalette.light.canvas, const Color(0xFFF4FAF6));
+    expect(AroPalette.light.accent, const Color(0xFF0D9E62));
     expect(AppTheme.dark().brightness, Brightness.dark);
     expect(AppTheme.light().brightness, Brightness.light);
-    expect(AppTheme.light().scaffoldBackgroundColor, AroPalette.light.canvas);
+    // Pages are see-through: the shared background is under each of them.
+    expect(AppTheme.light().scaffoldBackgroundColor, Colors.transparent);
     // Small green text in the light theme is the dark green, never the bright accent.
     expect(AroPalette.light.accentText, isNot(AroPalette.light.accent));
   });
@@ -167,7 +170,7 @@ void main() {
 
   testWidgets('the logo is the approved icon file, never a drawn stand-in', (t) async {
     await t.pumpWidget(_app(ThemeMode.dark, home: const AroLogoMark(size: 40)));
-    final img = t.widget<Image>(find.byType(Image));
+    final img = t.widget<Image>(pictures);
     final provider = img.image is ResizeImage ? (img.image as ResizeImage).imageProvider : img.image;
     expect((provider as AssetImage).assetName, aroIconAsset);
     // The approved icon ships with the app: a square PNG.

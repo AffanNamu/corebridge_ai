@@ -5,7 +5,6 @@ import '../../core/studios/studio_catalog.dart';
 import '../../core/theme/app_theme.dart';
 import '../../data/local/local_cache.dart';
 import '../widgets/aro_ui.dart';
-import '../widgets/geo_mesh_background.dart';
 
 /// First-launch welcome: what ARO AI is, the Studios, and the way in.
 class OnboardingScreen extends StatelessWidget {
@@ -22,7 +21,6 @@ class OnboardingScreen extends StatelessWidget {
     return Scaffold(
       body: Stack(
         children: [
-          const Positioned.fill(child: GeoMeshBackground()),
           SafeArea(
             child: Center(
               child: ConstrainedBox(

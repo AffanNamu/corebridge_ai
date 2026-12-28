@@ -31,7 +31,7 @@ class AroApp extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final router = ref.watch(routerProvider);
     final choice = ref.watch(themeControllerProvider);
-    final pidgin = ref.watch(speechChoiceProvider).pidgin;
+    final app = ref.watch(speechChoiceProvider.select((c) => c.app));
 
     return MaterialApp.router(
       title: 'ARO AI',
@@ -41,7 +41,7 @@ class AroApp extends ConsumerWidget {
       themeMode: choice.mode,
       // Switch at once: a cross-fade would mix the two palettes for a moment.
       themeAnimationDuration: Duration.zero,
-      builder: (context, child) => AroThemeScope(language: pidgin ? 'pcm' : '', child: child ?? const SizedBox.shrink()),
+      builder: (context, child) => AroThemeScope(language: app == 'en' ? '' : app, child: child ?? const SizedBox.shrink()),
       routerConfig: router,
     );
   }

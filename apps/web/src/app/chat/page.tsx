@@ -31,9 +31,7 @@ import {
   accept, type Approach, approachInfo, type Discussion, fromMap, reject, restore, startDiscussion, stripSuggestions, toMap, toRequest,
   withApproach, withNote,
 } from '@/lib/discuss';
-import {
-  ArrowRight, AudioLines, FolderGit2, Globe, Link2, MessagesSquare, Paperclip, Presentation, SendHorizontal, ShieldCheck, Sparkles, Square, X, Zap,
-} from 'lucide-react';
+import { ArrowRight, AudioLines, Clapperboard, Code2, FolderGit2, Globe, Image as ImageIcon, Link2, MessagesSquare, Paperclip, Presentation, SendHorizontal, ShieldCheck, Sparkles, Square, Telescope, X, Zap } from 'lucide-react';
 
 // Same Firestore layout as the app: conversations/{id} and conversations/{id}/items/{id}.
 interface Conversation { id: string; title: string; updatedAt: number }
@@ -50,6 +48,7 @@ function Chat() {
   const router = useRouter();
   const params = useSearchParams();
   const conversationId = params?.get('c') ?? null;
+  useEffect(() => { window.dispatchEvent(new Event('aro-address')); }, [conversationId]);
   const [conversations, setConversations] = useState<Conversation[]>([]);
   const [messages, setMessages] = useState<Message[]>([]);
   const [draft, setDraft] = useState('');
@@ -367,8 +366,8 @@ function Chat() {
   };
 
   return (
-    <div className="flex h-[calc(100vh-57px)] lg:h-screen">
-      <aside className="hidden w-64 shrink-0 flex-col border-r border-border xl:flex">
+    <div className="flex h-[calc(100dvh-57px-var(--bar,0px))] lg:h-dvh">
+      <aside className="hidden w-64 shrink-0 flex-col border-r border-border/60 xl:flex">
         <div className="p-3"><Link href="/chat/" className="btn-ghost w-full">＋ New chat</Link></div>
         <div className="flex-1 overflow-y-auto px-2 pb-3">
           {conversations.map((c) => (
@@ -377,17 +376,24 @@ function Chat() {
         </div>
       </aside>
       <section className="flex min-w-0 flex-1 flex-col">
-        <div className="flex items-center gap-3 border-b border-border px-4 py-2 text-sm">
-          <span className="rounded-full border border-border bg-surface px-3 py-1"><Zap size={14} aria-hidden className="mr-1 inline -mt-0.5 text-accent-text" />ARO (Auto)</span>
+        <div className="flex items-center gap-3 px-4 py-2 text-sm">
+          <span className="glass rounded-full px-3 py-1"><Zap size={14} aria-hidden className="mr-1 inline -mt-0.5 text-accent-text" />ARO (Auto)</span>
           <span className="hidden text-text-muted md:inline">Intelligent mode: chooses the best ARO capability for your task</span>
           <Link href="/chat/" className="ml-auto btn-ghost py-1">＋ New Chat</Link>
         </div>
         <div className="flex-1 overflow-y-auto px-4 py-6">
           <div className="mx-auto max-w-3xl space-y-5">
             {shown.length === 0 && (
-              <div className="py-10 text-center">
-                <h1 className="text-3xl font-bold">Hi {name}</h1>
+              <div className="mx-auto max-w-xl pb-6 pt-[14vh] text-center lg:pt-[20vh]">
+                <h1 className="text-4xl font-bold">Hi {name}</h1>
                 <p className="mt-2 text-text-secondary">What would you like to create today?</p>
+                <div className="mt-8 grid grid-cols-2 gap-2.5 text-left">
+                  {STARTS.map(({ href, label, icon: Icon }) => (
+                    <Link key={href} href={href} className="glass flex min-h-[52px] items-center gap-3 rounded-[20px] px-4 py-3 text-sm font-semibold transition hover:brightness-110">
+                      <Icon size={19} aria-hidden className="shrink-0 text-accent-text" />{label}
+                    </Link>
+                  ))}
+                </div>
               </div>
             )}
             {shown.map((m, i) => (
@@ -458,7 +464,7 @@ function Chat() {
             <div ref={bottom} />
           </div>
         </div>
-        <form className="border-t border-border p-3" onSubmit={(e) => { e.preventDefault(); submit(); }}>
+        <form className="p-3" onSubmit={(e) => { e.preventDefault(); submit(); }}>
           {discussion && (
             <DiscussionBar discussion={discussion} busy={sending} onApproach={changeApproach} onOpen={() => setShowVersions(true)}
               onCorrect={() => setCorrecting(true)} onEnd={endDiscussion} />
@@ -472,21 +478,22 @@ function Chat() {
               {attachError && <p className="w-full text-xs text-error" role="alert">{attachError}</p>}
             </div>
           )}
-          <div className="mx-auto flex max-w-3xl items-end gap-2 rounded-3xl border border-border bg-surface p-2">
+          <div className="glass mx-auto flex max-w-3xl flex-wrap items-end gap-1.5 rounded-[28px] p-2 sm:flex-nowrap sm:gap-2">
             <input ref={picker} type="file" multiple hidden accept={`${IMAGE_ACCEPT},${DOCUMENT_ACCEPT}`} data-testid="document-input"
               onChange={(e) => { if (e.target.files) void attach(e.target.files); e.target.value = ''; }} />
             <button type="button" className="btn-ghost h-11 w-11 shrink-0 p-0" aria-label="Attach pictures or documents" title="Attach pictures or documents (PDF, Word, Excel, PowerPoint, text and more)"
               onClick={() => picker.current?.click()}><Paperclip size={18} aria-hidden className="mx-auto" /></button>
-            <textarea dir="auto" className="max-h-48 min-h-[44px] flex-1 resize-none bg-transparent px-3 py-2 outline-none" placeholder={sending ? 'Send more, ARO takes it next…' : 'Message ARO AI…'} rows={1} value={draft}
+            <textarea dir="auto" className="order-first max-h-48 min-h-[44px] basis-full resize-none bg-transparent px-3 py-2 outline-none sm:order-none sm:flex-1 sm:basis-auto" placeholder={sending ? 'Send more, ARO takes it next…' : 'Message ARO AI…'} rows={1} value={draft}
               onChange={(e) => { if (!draft && e.target.value) warmAro(); setDraft(e.target.value); }}
               onPaste={(e) => { const files = Array.from(e.clipboardData.files); if (files.length) { e.preventDefault(); void attach(files); } }}
               onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); submit(); } }} />
+            <span className="flex-1 sm:hidden" />
             <MicButton ref={mic} value={draft} onChange={setDraft} />
             {!sending && !draft.trim() && <button type="button" className="btn-ghost h-11 w-11 shrink-0 p-0" aria-label="Talk with ARO Live" title="Talk with ARO Live: voice and video" onClick={() => { mic.current?.stop(); setTalking(true); }}><AudioLines size={18} aria-hidden className="mx-auto" /></button>}
             {sending && <button type="button" className="btn-ghost h-11 w-11 shrink-0 p-0" onClick={() => abort.current?.abort()} aria-label="Stop" title="Stop"><Square size={16} aria-hidden className="mx-auto" /></button>}
             <button className="btn-primary h-11 w-11 p-0" disabled={!!reading || (!draft.trim() && !docs.length && !pics.length)} aria-label={sending ? 'Send when ARO finishes' : 'Send'}><SendHorizontal size={18} aria-hidden className="mx-auto" /></button>
           </div>
-          <div className="mx-auto mt-2 flex max-w-3xl gap-2 text-xs">
+          <div className="mx-auto mt-2 flex max-w-3xl gap-2 overflow-x-auto text-xs [scrollbar-width:none] [&>*]:shrink-0 [&>*]:whitespace-nowrap">
             <button type="button" onClick={() => setWeb(!web)} className={`rounded-full border px-3 py-1 ${web ? 'border-accent bg-accent/10 text-text-primary' : 'border-border text-text-muted'}`}><Globe size={14} aria-hidden className="mr-1 inline -mt-0.5" />Web</button>
             <button type="button" onClick={() => setDiscussFrom('')} title="Paste or import your own text and talk it through with ARO"
               className="rounded-full border border-border px-3 py-1 text-text-muted hover:text-text-primary"><MessagesSquare size={14} aria-hidden className="mr-1 inline -mt-0.5" />Discuss a text</button>
@@ -517,6 +524,13 @@ function Chat() {
   );
 }
 
+/** A few places to begin, for people who know where they want to go; the same as in the app. */
+const STARTS = [
+  { href: '/image-studio/', label: 'Create a picture', icon: ImageIcon },
+  { href: '/video-studio/', label: 'Make a video', icon: Clapperboard },
+  { href: '/code-studio/', label: 'Build with code', icon: Code2 },
+  { href: '/research-studio/', label: 'Research a topic', icon: Telescope },
+];
 const MAX_DOCUMENTS = 5;
 
 export default function ChatPage() {

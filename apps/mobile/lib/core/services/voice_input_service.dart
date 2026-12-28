@@ -27,7 +27,7 @@ class VoiceInputService {
 
   /// The phone's own name for [language], or null for its usual language.
   Future<String?> _localeFor(String language) async {
-    final asked = language.isEmpty && SpeechChoice.current.pidgin ? 'pcm' : language.toLowerCase().split('-').first;
+    final asked = (language.isEmpty ? SpeechChoice.current.listensFor : language).toLowerCase().split('-').first;
     if (asked.isEmpty) return null;
     // No phone writes down Pidgin as such. Its English of West Africa understands it best.
     final pidgin = asked == 'pcm', want = pidgin ? 'en' : asked;

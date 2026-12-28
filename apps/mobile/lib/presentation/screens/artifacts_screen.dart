@@ -178,7 +178,6 @@ class _ArtifactsScreenState extends ConsumerState<ArtifactsScreen> {
     final ownerId = ref.watch(firebaseServiceProvider).currentUserId;
     if (ownerId == null) {
       return Scaffold(
-        backgroundColor: AppColors.canvas,
         body: Center(child: Text('Not signed in.', style: TextStyle(color: AppColors.textPrimary))),
       );
     }
@@ -187,9 +186,7 @@ class _ArtifactsScreenState extends ConsumerState<ArtifactsScreen> {
       _stream = ref.read(artifactRepositoryProvider).watchArtifacts(ownerId);
     }
     return Scaffold(
-      backgroundColor: AppColors.canvas,
       body: Stack(children: [
-        const Positioned.fill(child: GlassBackground()),
         StreamBuilder<List<ArtifactEntity>>(
           stream: _stream,
           builder: (context, snapshot) {

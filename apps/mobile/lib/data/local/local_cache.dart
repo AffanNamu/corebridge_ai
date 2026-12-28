@@ -61,6 +61,23 @@ class LocalCache {
     }
   }
 
+  /// Whether the phone gives a light tap under the finger (core/services/haptics.dart); on until the user switches it off.
+  static bool get haptics {
+    try {
+      return !Hive.isBoxOpen(_prefsBox) || Hive.box(_prefsBox).get('haptics') != false;
+    } catch (_) {
+      return true;
+    }
+  }
+
+  static Future<void> setHaptics(bool on) async {
+    try {
+      if (Hive.isBoxOpen(_prefsBox)) await Hive.box(_prefsBox).put('haptics', on);
+    } catch (_) {
+      // Only means the choice is not remembered on this device.
+    }
+  }
+
   /// The voice and language chosen on this device (core/l10n/speech_choice.dart).
   static Map? get speech {
     try {

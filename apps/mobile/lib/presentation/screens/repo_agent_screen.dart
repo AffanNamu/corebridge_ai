@@ -831,13 +831,11 @@ class _RepoAgentScreenState extends ConsumerState<RepoAgentScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: AppColors.canvas,
       // Top bar: the repository on the left with room to read it, three clear round buttons on the right. The work
       // branch, pull request and memory meter sit on their own slim row below, so nothing is squeezed or hidden.
       appBar: AppBar(
         toolbarHeight: 62,
         titleSpacing: 12,
-        backgroundColor: AppColors.canvas,
         surfaceTintColor: Colors.transparent,
         scrolledUnderElevation: 0,
         title: Align(alignment: Alignment.centerLeft, child: RepoPickerChip(repo: widget.repo, enabled: !_running)),

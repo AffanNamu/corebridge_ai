@@ -148,7 +148,6 @@ class _FilesScreenState extends ConsumerState<FilesScreen> {
     final ownerId = ref.watch(firebaseServiceProvider).currentUserId;
     if (ownerId == null) {
       return Scaffold(
-        backgroundColor: AppColors.canvas,
         body: Center(child: Text('Not signed in.', style: TextStyle(color: AppColors.textPrimary))),
       );
     }
@@ -157,9 +156,7 @@ class _FilesScreenState extends ConsumerState<FilesScreen> {
       _stream = ref.read(fileRepositoryProvider).watchFiles(ownerId);
     }
     return Scaffold(
-      backgroundColor: AppColors.canvas,
       body: Stack(children: [
-        const Positioned.fill(child: GlassBackground()),
         StreamBuilder<List<AppFileEntity>>(
           stream: _stream,
           builder: (context, snapshot) {

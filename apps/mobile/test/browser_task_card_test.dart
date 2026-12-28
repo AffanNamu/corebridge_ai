@@ -15,6 +15,8 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'pictures.dart';
+
 final _shots = Platform.environment['ARO_SHOTS'];
 
 Future<void> _font(String family, List<String> files) async {
@@ -212,7 +214,7 @@ void liveTests() {
   testWidgets('sign-in and payment pages are never shown', (t) async {
     final key = await _pump(t, _running(_live(live: 'hidden', url: 'https://shop.example/checkout', title: 'Checkout')), ThemeMode.dark, (_, __) {});
     expect(find.text('Hidden on sign-in and payment pages'), findsOneWidget);
-    expect(find.byType(Image), findsNothing);
+    expect(pictures, findsNothing);
     expect(find.text('Filled in Email'), findsNothing, reason: 'no activity over a hidden page');
     await _shot(t, key, 'browser-live-hidden-dark');
   });

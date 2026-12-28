@@ -1,8 +1,9 @@
 # ARO AI design system
 
-One neon-green identity in two themes, ARO Dark and ARO Light, shared by the app (Flutter) and the website (Next.js).
-ARO Light is designed in its own right: white cards on a soft green-white page, deep greens for text and buttons, mint for
-selected states. It is not an inverted dark theme.
+One emerald identity in two themes, ARO Dark and ARO Light, shared by the app (Flutter) and the website (Next.js).
+ARO Dark is a near-black green page with large, smooth folds of green light and frosted glass on top. ARO Light is designed in its own
+right: a soft green-white page with the same folds, white glass, deep greens for text and buttons. It is not an inverted dark theme.
+Neon green is only in the logo.
 
 ## Where things live
 
@@ -16,6 +17,8 @@ selected states. It is not an inverted dark theme.
 | Web colour names for Tailwind | `apps/web/tailwind.config.ts` |
 | Web theme choice, saving, no-flash start | `apps/web/src/lib/theme.tsx` |
 | Web icons (line icons in theme greens) | `apps/web/src/components/Icons.tsx` |
+| The background pictures, and how they are made | `design/backdrop/make_backdrop.py` → `apps/mobile/assets/backdrop/`, `apps/web/public/backdrop/` |
+| App background and page changes / glass / light tap | `core/theme/backdrop.dart` / `widgets/glass.dart` / `core/services/haptics.dart` |
 | Live style guide (every component, both themes) | website `/design-system/` |
 
 ## Colour tokens
@@ -24,31 +27,31 @@ Use the semantic name, never a hex value, in screens and components.
 
 | Token | Dark | Light | Used for |
 | --- | --- | --- | --- |
-| canvas | #050905 | #F5F9F5 | Page background |
-| canvasAlt | #0B120C | #FFFFFF | Sidebars, app bars |
-| surface | #101A12 | #FFFFFF | Cards |
-| surfaceRaised | #142017 | #F1F6F2 | Inputs, menus, raised cards |
-| surfaceSoft | #0F2615 | #EAF6EC | Selected rows, soft green panels |
-| border | #263829 | #DCE8DE | Lines and outlines |
-| accent | #39FF14 | #00A83B | Fills, tints, switches, progress |
-| accentAlt | #00C853 | #008D32 | Second brand green |
-| accentStrong | #39FF14 | #007A2B | Solid buttons |
-| accentText | #39FF14 | #006B24 | Green text, icons, links, focus rings |
-| onAccent | #021A05 | #FFFFFF | Text and icons on green |
-| buttonFrom → buttonTo | #39FF14 → #00C853 | #008830 → #006B24 | Main button gradient |
-| textPrimary | #F5FFF5 | #102414 | Headings and body |
-| textSecondary | #A5B5A5 | #526456 | Supporting text |
-| textMuted | #7D8F80 | #5B6D5F | Hints, dates, captions |
-| success / warning / error | #2EE66B / #FFC233 / #FF5C5C | #007A33 / #9A5600 / #C62828 | Status only |
+| canvas | #03100B | #F4FAF6 | Page background |
+| canvasAlt | #061811 | #FFFFFF | Sidebars, app bars |
+| surface | #0A2219 | #FFFFFF | Cards |
+| surfaceRaised | #0F2D22 | #EDF6F1 | Inputs, menus, raised cards |
+| surfaceSoft | #0C3626 | #E0F3E8 | Selected rows, soft green panels |
+| border | #1F4636 | #D0E4D9 | Lines and outlines |
+| accent | #34DE94 | #0D9E62 | Fills, tints, switches, progress |
+| accentAlt | #10A76A | #0A8451 | Second brand green |
+| accentStrong | #34DE94 | #097A4B | Solid buttons |
+| accentText | #55EAA8 | #07653D | Green text, icons, links, focus rings |
+| onAccent | #02190F | #FFFFFF | Text and icons on green |
+| buttonFrom → buttonTo | #4BEBA5 → #17B878 | #0A8250 → #07603B | Main button gradient |
+| textPrimary | #F2FBF6 | #0C241A | Headings and body |
+| textSecondary | #AFC8BB | #41594E | Supporting text |
+| textMuted | #8FAC9D | #4C6459 | Hints, dates, captions |
+| success / warning / error | #41E095 / #FFC95E / #FF8080 | #07703F / #8A4E00 / #B92525 | Status only |
 
-Brand greens (`AroBrand` in the app, `brand` in `tokens.json`): #39FF14, #00FF1A, #B6FF00, #00C853, #006B24, #004D1A, #B9F6CA, #E8F5E9.
+Brand greens: `AroBrand` in the app, `brand` in `tokens.json`. `logoGreen` (#39FF14) belongs to the logo and is not used in screens.
 
 Studio and category tints use five greens per theme (`categories` in the tokens), never purple, blue or orange.
 Warning amber and error red appear only on status messages and badges.
 
 ### Rules
 
-- **Small green text in the light theme is always `accentText` (#006B24).** The bright accent (#00A83B) on white is 3.15:1, so
+- **Small green text in the light theme is always `accentText` (#07653D).** The accent (#0D9E62) on white is 3.45:1, so
   it is used only for fills, large shapes and non-text controls.
 - Text on any green uses `onAccent`.
 - Focus rings use `accentText`, so they show at 3:1 or more on every background in both themes.
@@ -58,17 +61,36 @@ Warning amber and error red appear only on status messages and badges.
 
 | Pair | Dark | Light | Needed |
 | --- | --- | --- | --- |
-| textPrimary on canvas / surface | 19.57 / 17.40 | 15.38 / 16.35 | 4.5 |
-| textSecondary on canvas / surface | 9.31 / 8.28 | 5.96 / 6.33 | 4.5 |
-| textMuted on canvas / surface | 5.83 / 5.19 | 5.20 / 5.53 | 4.5 |
-| accentText on canvas / surface | 14.78 / 13.14 | 6.31 / 6.71 | 4.5 |
-| onAccent on solid button | 13.44 | 5.50 | 4.5 |
-| onAccent on button gradient (start / end) | 13.44 / 8.14 | 4.60 / 6.71 | 4.5 |
-| accent on surface (controls) | 13.14 | 3.15 | 3 |
-| success / warning / error on surface | 10.73 / 11.04 / 5.89 | 5.48 / 5.67 / 5.62 | 4.5 |
+| textPrimary on canvas / surface | 18.38 / 15.85 | 15.47 / 16.37 | 4.5 |
+| textSecondary on canvas / surface | 10.90 / 9.40 | 7.18 / 7.60 | 4.5 |
+| textMuted on canvas / surface | 7.90 / 6.81 | 6.06 / 6.41 | 4.5 |
+| accentText on canvas / surface | 12.67 / 10.93 | 6.76 / 7.15 | 4.5 |
+| onAccent on solid button | 10.47 | 5.39 | 4.5 |
+| onAccent on button gradient (start / end) | 11.95 / 7.11 | 4.86 / 7.65 | 4.5 |
+| accent on surface (controls) | 9.57 | 3.45 | 3 |
+| success / warning / error on surface | 9.81 / 10.96 / 6.89 | 6.18 / 6.62 / 6.26 | 4.5 |
 
-The light accent #00A83B on the page background is 2.96:1. That is why switches, progress bars and selected marks sit on
-cards (3.15:1), and every focus ring and green icon uses `accentText`.
+A test also measures text against the background pictures themselves, at their brightest and darkest places, so text that stands
+directly on the page stays readable where the light folds are.
+
+## Glass
+
+Glass is for what floats over the page: the message box, the bar of main places, the menu, cards. Long text (answers, code, documents)
+stays on calm surfaces.
+
+- **Real blur** (`GlassPane` in the app, `.glass` on the web) only where something moves behind it: the message box, the bar, the menu.
+  Cards (`GlassCard`, `.card`) are see-through without blur, because many blurred layers make scrolling slow.
+- One thin edge, one soft shadow, one light sheen at the top. No glow, no neon, no particles, no moving background.
+- Devices that ask for less transparency get solid surfaces on the web.
+
+## Where things are
+
+- **Main places:** Chat, Studios, Projects, Library, in a glass bar at the bottom on phones. The bar makes room in a conversation, while the
+  user types and on pages opened from another page. Everything else stays in the menu; wide windows show the menu at the side.
+- **Home:** a greeting, four ways to begin (picture, video, code, research) and the message box. Nothing was removed: every Studio is one tap away.
+- **Page changes:** a short fade and rise (about a quarter of a second). iPhones keep their own slide, so swiping back works.
+- **Light tap:** sending a message and changing the main place give one light tap on phones. Settings → Touch feedback switches it off.
+  Websites cannot do this on iPhones, so the website has none.
 
 ## Theme choice
 

@@ -2,7 +2,7 @@
 
 import type { ImageAttachment } from './attachments';
 import { DictationBuffer } from './dictation';
-import { ACCENTS, accentsFor, speechChoice } from './speech';
+import { ACCENTS, accentsFor, speechChoice, listensFor } from './speech';
 import { afterwards, onlyNods, onlyStop, talkedOver, wordsFrom } from './talk-over';
 import { askLive, liveReady, type Visual } from './visual';
 
@@ -65,8 +65,9 @@ export class Ears {
 export function hearIn(lang: string): string {
   const own = navigator.language || 'en-US';
   // No browser has Pidgin itself; Nigerian English hears it best.
-  if (lang === 'pcm' || (!lang && speechChoice().language === 'pcm')) return 'en-NG';
-  return !lang || own.toLowerCase().startsWith(lang.toLowerCase()) ? own : { en: 'en-US', ar: 'ar-SA', zh: 'zh-CN', pt: 'pt-BR' }[lang] ?? lang;
+  const want = lang || listensFor();
+  if (want === 'pcm') return 'en-NG';
+  return !want || own.toLowerCase().startsWith(want.toLowerCase()) ? own : { en: 'en-US', ar: 'ar-SA', zh: 'zh-CN', pt: 'pt-BR', fr: 'fr-FR', es: 'es-ES', de: 'de-DE', hi: 'hi-IN' }[want] ?? want;
 }
 
 /** How something is said, and what happens at the first sound and at every word (not every voice tells its words). */
@@ -370,7 +371,7 @@ export class LiveTalk {
   /** The browser writes down speech in one language. When ARO speaks another one it can't tell their voices apart. */
   private speaksIn(lang: string): void {
     const base = (l: string) => (l === 'pcm' ? 'en' : l.split('-')[0]!.toLowerCase());
-    this.otherLanguage = !!lang && base(lang) !== base(speechChoice().language === 'pcm' ? 'pcm' : navigator.language || 'en');
+    this.otherLanguage = !!lang && base(lang) !== base(listensFor() || navigator.language || 'en');
     if (this.otherLanguage) this.ears.stop();
   }
 
@@ -463,8 +464,8 @@ export class LiveTalk {
       if (!gone() && (!watching || first)) {
         this.set({ notice: late ? TOO_LATE : (e as Error).message });
         // Somebody who isn't looking at the screen must hear it too.
-        const pidgin = speechChoice().language === 'pcm';
-        if (!written && !watching && (pidgin || /^en/i.test(navigator.language))) {
+        const { answer } = speechChoice(), pidgin = answer === 'pcm';
+        if (!written && !watching && (pidgin || /^en/i.test(answer || navigator.language))) {
           say(pidgin ? 'Abeg no vex, I no fit answer now. Talk am again.' : 'Sorry, I could not answer that. Please say it again.');
           await speech;
         }

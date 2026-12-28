@@ -322,7 +322,7 @@ class LiveTalk extends ChangeNotifier {
   /// The phone writes down speech in one language. When ARO speaks another one it can't tell their voices apart.
   void _speaksIn(String lang) {
     String base(String l) => l == 'pcm' ? 'en' : l.split('-').first;
-    _otherLanguage = lang.isNotEmpty && base(lang) != base(SpeechChoice.current.pidgin ? 'pcm' : _phoneLanguage);
+    _otherLanguage = lang.isNotEmpty && base(lang) != base(SpeechChoice.current.listensFor.isEmpty ? _phoneLanguage : SpeechChoice.current.listensFor);
     if (_otherLanguage) unawaited(_shut());
   }
 
@@ -427,8 +427,8 @@ class LiveTalk extends ChangeNotifier {
       _set(() => notice = '$e'.replaceFirst(RegExp(r'^\w*(Exception|Error): |^Bad state: '), ''));
       // Somebody who isn't looking at the screen must hear it too.
       if (written.isEmpty && !watching) {
-        final pidgin = SpeechChoice.current.pidgin;
-        if (pidgin || _phoneLanguage == 'en') say(pidgin ? 'Abeg no vex, I no fit answer now. Talk am again.' : 'Sorry, I could not answer that. Please say it again.');
+        final answer = SpeechChoice.current.answer, pidgin = answer == 'pcm';
+        if (pidgin || (answer.isEmpty ? _phoneLanguage : answer) == 'en') say(pidgin ? 'Abeg no vex, I no fit answer now. Talk am again.' : 'Sorry, I could not answer that. Please say it again.');
         await speech;
       }
     } finally {

@@ -4,7 +4,6 @@ import 'package:intl/intl.dart';
 import '../../core/l10n/ui.dart';
 import '../../core/di/providers.dart';
 import '../../core/theme/app_theme.dart';
-import '../widgets/geo_mesh_background.dart';
 import '../widgets/tool_use_card.dart';
 
 /// "Usage & Stats": what you used today and this month (requests, credits, tokens),
@@ -46,7 +45,6 @@ class _UsageStatsScreenState extends ConsumerState<UsageStatsScreen> {
       appBar: AppBar(title: const Text('Usage & Stats'), actions: [IconButton(tooltip: tr('Refresh'), onPressed: _load, icon: const Icon(Icons.refresh_rounded))]),
       body: Stack(
         children: [
-          const Positioned.fill(child: GeoMeshBackground()),
           if (_error != null)
             Center(child: Padding(padding: const EdgeInsets.all(24), child: Text(_error!, textAlign: TextAlign.center, style: TextStyle(color: AppColors.warning))))
           else if (usage == null)

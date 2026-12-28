@@ -224,9 +224,7 @@ class _PromptLibraryScreenState extends ConsumerState<PromptLibraryScreen> {
   Widget build(BuildContext context) {
     final shown = _shown;
     return Scaffold(
-      backgroundColor: AppColors.canvas,
       body: Stack(children: [
-        const Positioned.fill(child: GlassBackground()),
         Center(
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 960),

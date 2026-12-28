@@ -138,13 +138,22 @@ export function isPidgin(text: string): boolean {
   return share >= 0.12 && (only >= 2 || too >= 1 || (words.length <= 12 && has(['abeg', 'wetin', 'dey', 'wey']) > 0));
 }
 
-/** The languages a user can set for everything ARO says (Settings, `answer_in`): only those ARO has a checked reference for. */
-export type AnswerLanguage = 'pcm';
-export const answerLanguage = (raw: unknown): AnswerLanguage | null => (raw === 'pcm' ? 'pcm' : null);
+/** The languages a user can set for everything ARO says (Settings → ARO's language, `answer_in`): only those ARO answered in correctly in a real
+ * run (docs/LANGUAGES.md), and Pidgin, for which it has a checked reference. The app and the website offer the same list; a test compares them. */
+export const ANSWER_LANGUAGES = {
+  en: 'English', pcm: 'Nigerian Pidgin', fr: 'French', es: 'Spanish', pt: 'Portuguese', de: 'German', ar: 'Arabic', hi: 'Hindi', zh: 'Chinese',
+} as const;
+export type AnswerLanguage = keyof typeof ANSWER_LANGUAGES;
+export const answerLanguage = (raw: unknown): AnswerLanguage | null => (typeof raw === 'string' && Object.hasOwn(ANSWER_LANGUAGES, raw) ? raw as AnswerLanguage : null);
 
 /** For the model: the user's own choice of language, with how to write it. */
 export function chosenLanguageBlock(code: AnswerLanguage): string {
-  const name = LANGUAGE_NAMES[code];
+  const name = ANSWER_LANGUAGES[code];
+  if (code !== 'pcm') {
+    return `The user has set ARO to ${name}. This goes before every other language rule: whatever language they write or speak in, everything you say to them is in ${name}. ` +
+      'If they clearly ask for another language, use that one. A translation they ask for goes into the language they name. ' +
+      'Never change, correct or translate their own words when you quote them. Code, commands, file names, names, numbers and units stay as they are.';
+  }
   return `The user has set ARO to ${name}. This goes before every other language rule: whatever language they write in, everything you say to them is in ${name}, ` +
     'natural and easy, as an educated Nigerian says it to a friend, not English with a few changed words, and never mocking. If they clearly ask for another language, use that one. ' +
     'A text they want for other people or for work (a letter, a CV, a report, a document, code) stays in standard English unless they ask for Pidgin; only what you say about it is in Pidgin. ' +

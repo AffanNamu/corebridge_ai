@@ -73,6 +73,7 @@ import 'package:corebridge_mobile/presentation/screens/practice_meeting_screen.d
 import 'package:corebridge_mobile/presentation/screens/practice_screen.dart';
 import 'package:corebridge_mobile/domain/entities/practice.dart';
 import 'package:corebridge_mobile/presentation/screens/workspace_screen.dart';
+import 'package:corebridge_mobile/presentation/shell/app_shell.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
@@ -254,7 +255,7 @@ void main() {
     if (_only != null && !_only!.split(',').contains(entry.key)) continue;
     for (final (mode, look) in const [(ThemeMode.light, 'light'), (ThemeMode.dark, 'dark'), (ThemeMode.dark, 'pidgin')]) {
       testWidgets('tour: ${entry.key} ($look)', (t) async {
-        SpeechChoice.current = SpeechChoice(pidgin: look == 'pidgin');
+        SpeechChoice.current = SpeechChoice(app: look == 'pidgin' ? 'pcm' : 'en');
         addTearDown(() => SpeechChoice.current = const SpeechChoice());
         t.view.devicePixelRatio = 1;
         t.view.physicalSize = const Size(390, 844);
@@ -280,7 +281,10 @@ void main() {
               darkTheme: AppTheme.dark(),
               themeMode: mode,
               builder: (context, child) => AroThemeScope(child: child!),
-              home: entry.value(),
+              // The main places carry the bar, as in the app.
+              home: AppShell.tabs.any((t) => t.path == '/${entry.key}')
+                  ? Scaffold(body: entry.value(), bottomNavigationBar: AroNavBar(location: '/${entry.key}', onGo: (_) {}))
+                  : entry.value(),
             ),
           ),
         ));
@@ -291,6 +295,12 @@ void main() {
         final thrown = t.takeException();
         if (thrown != null) errors.add('$thrown'.split('\n').first);
         if (_shots != null) {
+          await t.runAsync(() async {
+            for (final e in find.byType(Image).evaluate().toList()) {
+              if ((e.widget as Image).image case final AssetImage asset) await precacheImage(asset, e);
+            }
+          });
+          await t.pump();
           await t.runAsync(() async {
             final boundary = key.currentContext!.findRenderObject()! as RenderRepaintBoundary;
             final image = await boundary.toImage(pixelRatio: 1.5);

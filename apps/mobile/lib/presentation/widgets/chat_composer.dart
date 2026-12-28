@@ -8,10 +8,12 @@ import '../../core/di/providers.dart';
 import '../../core/providers/draft_message_provider.dart';
 import '../../core/providers/selected_model_provider.dart';
 import '../../core/services/voice_input_service.dart';
+import '../../core/services/haptics.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/utils/photo_privacy.dart';
 import '../../domain/entities/chat_attachment.dart';
 import '../screens/live_screen.dart';
+import 'glass.dart';
 import 'model_picker_chip.dart';
 import 'voice_input_button.dart';
 
@@ -352,6 +354,7 @@ class _ChatComposerState extends ConsumerState<ChatComposer> {
   }
 
   Future<void> _submit() async {
+    Haptics.tap();
     final typed = _controller.text.trim();
     final attachment = _attachedContent;
 
@@ -420,13 +423,9 @@ class _ChatComposerState extends ConsumerState<ChatComposer> {
             if (_attachedContent != null) _buildAttachmentChip(),
             for (var i = 0; i < _docs.length; i++) _buildDocChip(i),
             if (_reading != null) _buildReadingChip(_reading!),
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
-              decoration: BoxDecoration(
-                color: AppColors.surface,
-                borderRadius: BorderRadius.circular(28),
-              ),
-              child: Column(
+            GlassPane(
+              radius: 28,
+              child: Padding(padding: const EdgeInsets.all(6), child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   ConstrainedBox(
@@ -452,7 +451,8 @@ class _ChatComposerState extends ConsumerState<ChatComposer> {
                           border: InputBorder.none,
                           enabledBorder: InputBorder.none,
                           focusedBorder: InputBorder.none,
-                          contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+                          filled: false,
+                          contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
                         ),
                         onSubmitted: (_) => _submit(),
                       ),
@@ -512,7 +512,7 @@ class _ChatComposerState extends ConsumerState<ChatComposer> {
                     ],
                   ),
                 ],
-              ),
+              )),
             ),
           ],
         ),

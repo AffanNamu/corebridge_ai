@@ -185,7 +185,7 @@ export function HistoryView({ tab, onTab: setTab, chats, tasks, jobs, error, onN
   const noMatch = `No results for "${q}"`;
 
   return (
-        <div className="glass-page min-h-full">
+        <div className="min-h-full">
           <div className="mx-auto max-w-3xl px-5 pb-16 pt-8 sm:pt-12">
             <header className="flex items-start gap-4">
               <div className="min-w-0 flex-1">

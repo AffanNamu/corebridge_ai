@@ -18,7 +18,6 @@ import '../../domain/entities/practice.dart';
 import '../../domain/entities/work_step.dart';
 import '../widgets/chat_home.dart';
 import '../widgets/repo_picker.dart' show openRepoFromChat;
-import '../widgets/geo_mesh_background.dart';
 import '../widgets/chat_composer.dart';
 import '../widgets/model_selector_bar.dart';
 import '../widgets/chat_message_bubble.dart';
@@ -631,7 +630,6 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     return Scaffold(
       body: Stack(
         children: [
-          const Positioned.fill(child: GeoMeshBackground()),
           Column(
             children: [
               const ModelSelectorBar(),

@@ -42,13 +42,40 @@ void main() {
   tearDown(() => SpeechChoice.current = const SpeechChoice());
 
   test('the choice is kept as it was made; a damaged one falls back to the phone', () {
-    for (final c in const [SpeechChoice(), SpeechChoice(woman: true, accent: 'NG'), SpeechChoice(woman: false, pidgin: true)]) {
+    for (final c in const [SpeechChoice(), SpeechChoice(woman: true, accent: 'NG'), SpeechChoice(woman: false, app: 'pcm', answer: 'pcm'), SpeechChoice(accent: 'GB', answer: 'fr', hear: 'ar')]) {
       expect(SpeechChoice.fromMap(c.toMap()), c);
     }
     expect(SpeechChoice.fromMap({'who': 7, 'accent': 'nigeria', 'language': 'xx'}), const SpeechChoice());
-    expect(const SpeechChoice(pidgin: true).forServer, {'answer_in': 'pcm'});
+    expect(const SpeechChoice(answer: 'pcm').forServer, {'answer_in': 'pcm'});
+    // The one switch of earlier versions was for everything, and they go on reading it.
+    expect(SpeechChoice.fromMap({'who': 'man', 'accent': 'NG', 'language': 'pcm'}), const SpeechChoice(woman: false, accent: 'NG', app: 'pcm', answer: 'pcm'));
+    expect(SpeechChoice.fromMap({'who': 'auto', 'accent': 'NG', 'language': 'auto'}), const SpeechChoice(accent: 'NG'));
+    expect([const SpeechChoice(app: 'pcm', answer: 'pcm').toMap()['language'], const SpeechChoice(app: 'pcm').toMap()['language']], ['pcm', 'auto']);
     expect(const SpeechChoice().forServer, isEmpty);
     expect(const SpeechChoice(woman: false, accent: 'GB').toVoice, {'gender': 'male', 'accent': 'GB'});
+  });
+
+  test('every choice stands on its own: changing one leaves the others as they were', () {
+    const all = SpeechChoice(woman: true, accent: 'XF', app: 'pcm', answer: 'fr', hear: 'ar');
+    Map<String, dynamic> rest(SpeechChoice c, String key) => c.toMap()..remove(key)..remove('language');
+    for (final from in const [SpeechChoice(), all]) {
+      for (final (key, to) in [
+        ('who', from.but(woman: () => false)), ('accent', from.but(accent: 'IN')), ('app', from.but(app: from.app == 'en' ? 'pcm' : 'en')), ('answer', from.but(answer: 'zh')), ('hear', from.but(hear: 'de')),
+      ]) {
+        expect(to, isNot(from), reason: key);
+        expect(rest(to, key), rest(from, key), reason: key);
+      }
+    }
+    // An accent, whichever it is, changes neither the menus nor the answers.
+    for (final accent in ['NG', 'KR', 'XF', 'GB', '']) {
+      SpeechChoice.current = const SpeechChoice().but(accent: accent);
+      expect([tr('Not now'), SpeechChoice.current.forServer, SpeechChoice.current.listensFor], ['Not now', <String, dynamic>{}, '']);
+    }
+    // Menus in Pidgin, answers left alone; and the other way round.
+    SpeechChoice.current = const SpeechChoice(app: 'pcm');
+    expect([tr('Who speaks') == 'Who speaks', SpeechChoice.current.forServer], [false, <String, dynamic>{}]);
+    SpeechChoice.current = const SpeechChoice(answer: 'pcm');
+    expect([tr('Not now'), SpeechChoice.current.forServer, SpeechChoice.current.listensFor], ['Not now', {'answer_in': 'pcm'}, 'pcm']);
   });
 
   test('Pidgin is read by the African voice that is there, of the chosen kind', () {
@@ -89,7 +116,7 @@ void main() {
 
   test('texts, texts with changing parts, and several texts in one line', () {
     expect(tr('New name'), 'New name');
-    SpeechChoice.current = const SpeechChoice(pidgin: true);
+    SpeechChoice.current = const SpeechChoice(app: 'pcm');
     expect(tr('New chat'), 'New chat');
     expect(tr('Delete "My truck" and all its versions?'), 'Delete "My truck" and all im versions?');
     expect(tr('Your phone has no Nigerian voice, so ARO speaks Pidgin with a voice that is British.'), 'Your phone no get Nigerian voice, so ARO go talk Pidgin with British voice.');
@@ -128,19 +155,35 @@ void main() {
     expect(find.text('Who speaks'), findsOneWidget);
     expect(find.text('South African'), findsOneWidget);
 
-    await t.tap(find.text('Naijá (Pidgin)'));
+    // What ARO says is Pidgin now; the menus stay in English.
+    await t.tap(find.byKey(const ValueKey('speech-answer')));
     await t.pumpAndSettle();
-    expect(SpeechChoice.current.pidgin, isTrue);
+    await t.enterText(find.byKey(const ValueKey('language-search')), 'fren');
+    await t.pumpAndSettle();
+    expect([find.text('Français').evaluate().length, find.text('Deutsch').evaluate().length], [1, 0]);
+    await t.enterText(find.byKey(const ValueKey('language-search')), 'pidg');
+    await t.pumpAndSettle();
+    await t.tap(find.byKey(const ValueKey('language-pcm')));
+    await t.pumpAndSettle();
+    expect([SpeechChoice.current.answer, SpeechChoice.current.app], ['pcm', 'en']);
+    expect(find.text('Who speaks'), findsOneWidget);
+
+    await t.tap(find.byKey(const ValueKey('speech-app')));
+    await t.pumpAndSettle();
+    await t.tap(find.byKey(const ValueKey('language-pcm')));
+    await t.pumpAndSettle();
+    expect([SpeechChoice.current.answer, SpeechChoice.current.app], ['pcm', 'pcm']);
     expect(find.text('Who go talk'), findsOneWidget);
     expect(find.text('Your phone no get Nigerian voice, so ARO go talk Pidgin with South African voice.'), findsOneWidget);
 
+    await t.ensureVisible(find.text('Man'));
     await t.tap(find.text('Man'));
     await t.pumpAndSettle();
     expect(SpeechChoice.current.woman, isFalse);
     expect(find.textContaining('low small'), findsOneWidget);
 
-    await t.ensureVisible(find.byKey(const ValueKey('speech-hear')));
-    await t.tap(find.byKey(const ValueKey('speech-hear')));
+    await t.ensureVisible(find.byKey(const ValueKey('speech-example')));
+    await t.tap(find.byKey(const ValueKey('speech-example')));
     await t.pumpAndSettle();
     expect(voice.said.single, startsWith('pcm How far!'));
   });

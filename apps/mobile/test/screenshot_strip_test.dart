@@ -6,6 +6,8 @@ import 'package:corebridge_mobile/presentation/widgets/screenshot_strip.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'pictures.dart';
+
 void main() {
   final items = [
     {'path': '/', 'view': 'desktop', 'url': 'https://storage.example/a.jpg?token=t'},
@@ -30,7 +32,7 @@ void main() {
     expect(find.text('2 screenshots from the browser check'), findsOneWidget);
     expect(find.text('Desktop · /'), findsOneWidget);
     expect(find.text('Phone · /'), findsOneWidget);
-    expect(find.byType(Image), findsNWidgets(2));
+    expect(pictures, findsNWidgets(2));
 
     await tester.tap(find.byKey(const Key('screenshot-1')));
     await tester.pumpAndSettle();

@@ -6,7 +6,6 @@ import '../../core/theme/app_theme.dart';
 import '../../data/remote/firebase/social_sign_in.dart';
 import '../widgets/aro_ui.dart';
 import '../widgets/terms_sheet.dart';
-import '../widgets/geo_mesh_background.dart';
 
 /// Log in / Sign up (docs/ARO_PLATFORM_PLAN.md step 1.3): email and password, or Google, Apple, Microsoft and GitHub,
 /// all through Firebase Auth (docs/SIGN_IN.md).
@@ -134,7 +133,6 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
     return Scaffold(
       body: Stack(
         children: [
-          const Positioned.fill(child: GeoMeshBackground()),
           SafeArea(
             child: Center(
               child: SingleChildScrollView(

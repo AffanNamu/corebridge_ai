@@ -70,6 +70,8 @@ flutter:
     - assets/images/
     - assets/icons/
     - assets/brand/
+    # The background of every page (design/backdrop/make_backdrop.py)
+    - assets/backdrop/
     # The people of Live Practice, made by AI (scripts/avatars)
     - assets/avatars/
     # ARO's own voices: pronunciation and voices (scripts/voice/build.py)

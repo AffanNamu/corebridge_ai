@@ -11,32 +11,32 @@
 :root[data-theme='dark'] {
   color-scheme: dark;
   /* theme:dark */
-  --aro-canvas: 5 9 5;
-  --aro-canvas-alt: 11 18 12;
-  --aro-surface: 16 26 18;
-  --aro-surface-raised: 20 32 23;
-  --aro-surface-soft: 15 38 21;
-  --aro-border: 38 56 41;
-  --aro-text-primary: 245 255 245;
-  --aro-text-secondary: 165 181 165;
-  --aro-text-muted: 125 143 128;
-  --aro-accent: 57 255 20;
-  --aro-accent-alt: 0 200 83;
-  --aro-accent-strong: 57 255 20;
-  --aro-accent-text: 57 255 20;
-  --aro-on-accent: 2 26 5;
-  --aro-button-from: 57 255 20;
-  --aro-button-to: 0 200 83;
-  --aro-success: 46 230 107;
-  --aro-warning: 255 194 51;
-  --aro-error: 255 92 92;
-  --aro-cat-0: 57 255 20;
-  --aro-cat-1: 0 200 83;
-  --aro-cat-2: 182 255 0;
-  --aro-cat-3: 185 246 202;
-  --aro-cat-4: 127 217 154;
+  --aro-canvas: 3 16 11;
+  --aro-canvas-alt: 6 24 17;
+  --aro-surface: 10 34 25;
+  --aro-surface-raised: 15 45 34;
+  --aro-surface-soft: 12 54 38;
+  --aro-border: 31 70 54;
+  --aro-text-primary: 242 251 246;
+  --aro-text-secondary: 175 200 187;
+  --aro-text-muted: 143 172 157;
+  --aro-accent: 52 222 148;
+  --aro-accent-alt: 16 167 106;
+  --aro-accent-strong: 52 222 148;
+  --aro-accent-text: 85 234 168;
+  --aro-on-accent: 2 25 15;
+  --aro-button-from: 75 235 165;
+  --aro-button-to: 23 184 120;
+  --aro-success: 65 224 149;
+  --aro-warning: 255 201 94;
+  --aro-error: 255 128 128;
+  --aro-cat-0: 52 222 148;
+  --aro-cat-1: 16 167 106;
+  --aro-cat-2: 155 225 93;
+  --aro-cat-3: 181 242 211;
+  --aro-cat-4: 95 199 176;
   /* end:dark */
-  --aro-glow: 0 4px 18px rgb(57 255 20 / 0.28);
+  --aro-glow: 0 4px 20px rgb(16 167 106 / 0.30);
   --aro-card-shadow: none;
   --aro-scrim: 0 0 0 / 0.6;
 }
@@ -44,29 +44,29 @@
 :root[data-theme='light'] {
   color-scheme: light;
   /* theme:light */
-  --aro-canvas: 245 249 245;
+  --aro-canvas: 244 250 246;
   --aro-canvas-alt: 255 255 255;
   --aro-surface: 255 255 255;
-  --aro-surface-raised: 241 246 242;
-  --aro-surface-soft: 234 246 236;
-  --aro-border: 220 232 222;
-  --aro-text-primary: 16 36 20;
-  --aro-text-secondary: 82 100 86;
-  --aro-text-muted: 91 109 95;
-  --aro-accent: 0 168 59;
-  --aro-accent-alt: 0 141 50;
-  --aro-accent-strong: 0 122 43;
-  --aro-accent-text: 0 107 36;
+  --aro-surface-raised: 237 246 241;
+  --aro-surface-soft: 224 243 232;
+  --aro-border: 208 228 217;
+  --aro-text-primary: 12 36 26;
+  --aro-text-secondary: 65 89 78;
+  --aro-text-muted: 76 100 89;
+  --aro-accent: 13 158 98;
+  --aro-accent-alt: 10 132 81;
+  --aro-accent-strong: 9 122 75;
+  --aro-accent-text: 7 101 61;
   --aro-on-accent: 255 255 255;
-  --aro-button-from: 0 136 48;
-  --aro-button-to: 0 107 36;
-  --aro-success: 0 122 51;
-  --aro-warning: 154 86 0;
-  --aro-error: 198 40 40;
-  --aro-cat-0: 0 168 59;
-  --aro-cat-1: 0 107 36;
-  --aro-cat-2: 94 140 0;
-  --aro-cat-3: 46 125 82;
+  --aro-button-from: 10 130 80;
+  --aro-button-to: 7 96 59;
+  --aro-success: 7 112 63;
+  --aro-warning: 138 78 0;
+  --aro-error: 185 37 37;
+  --aro-cat-0: 13 158 98;
+  --aro-cat-1: 7 101 61;
+  --aro-cat-2: 91 138 10;
+  --aro-cat-3: 43 125 104;
   --aro-cat-4: 76 122 90;
   /* end:light */
   --aro-glow: 0 6px 16px rgb(0 141 50 / 0.18);
@@ -75,12 +75,21 @@
 }
 
 body {
-  background:
-    radial-gradient(600px 400px at 0% 0%, rgb(var(--aro-accent) / 0.06), transparent),
-    radial-gradient(700px 500px at 100% 100%, rgb(var(--aro-accent-alt) / 0.07), transparent),
-    rgb(var(--aro-canvas));
+  background: rgb(var(--aro-canvas));
   color: rgb(var(--aro-text-primary));
   min-height: 100vh;
+}
+/* The shared background (design/backdrop): folds of emerald light, the same picture as in the app. It stands still while the page scrolls. */
+body::before {
+  content: '';
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background: var(--aro-backdrop-wide) center / cover no-repeat;
+}
+@media (max-aspect-ratio: 9 / 10) {
+  body::before { background-image: var(--aro-backdrop-tall); }
 }
 
 /* A clear ring for keyboard users on every control. */
@@ -112,9 +121,15 @@ progress {
   }
 }
 
+/* In the components layer, so a size or space given on an element wins over these. */
+@layer components {
+/* A calm sheet of glass: see-through, but without blur, so long lists stay fast. */
 .card {
-  @apply rounded-card border border-border bg-surface shadow-card;
+  @apply rounded-card border shadow-card;
+  border-color: rgb(var(--aro-glass-edge));
+  background: linear-gradient(150deg, rgb(var(--aro-sheen)), transparent 45%), rgb(var(--aro-surface) / 0.72);
 }
+:root[data-theme='light'] .card { border-color: rgb(var(--aro-border)); }
 
 .btn {
   @apply inline-flex items-center justify-center gap-2 rounded-full px-4 py-2 text-sm font-semibold transition disabled:cursor-not-allowed disabled:opacity-50;
@@ -129,7 +144,7 @@ progress {
 }
 
 .input {
-  @apply w-full rounded-2xl border border-border bg-surface px-4 py-3 text-text-primary placeholder:text-text-muted focus:border-accent-text focus:outline-none focus:ring-2 focus:ring-accent-text/30 disabled:opacity-60;
+  @apply w-full rounded-2xl border border-border bg-surface/70 px-4 py-3 text-text-primary placeholder:text-text-muted focus:border-accent-text focus:outline-none focus:ring-2 focus:ring-accent-text/30 disabled:opacity-60;
 }
 
 /* Selectable pills (filters, styles, modes). */
@@ -138,6 +153,7 @@ progress {
 }
 .chip-on {
   @apply rounded-full border border-accent bg-accent/15 px-3 py-1 text-sm font-medium text-text-primary;
+}
 }
 
 /* A Studio's tinted panel: a restrained wash of its green. */
@@ -215,40 +231,40 @@ progress {
  */
 :root,
 :root[data-theme='dark'] {
-  --aro-glass: 22 35 26 / 0.62;
-  --aro-glass-edge: 255 255 255 / 0.07;
-  --aro-glass-shadow: 0 10px 24px rgb(0 0 0 / 0.35);
-  --aro-tint: 57 255 20 / 0.12;
-  --aro-pill-from: 57 255 20;
-  --aro-pill-to: 0 200 83;
-  --aro-pill-text: 2 26 5;
-  --aro-page-light: 57 255 20 / 0.14;
+  --aro-backdrop-tall: url('/backdrop/dark-tall.webp');
+  --aro-backdrop-wide: url('/backdrop/dark-wide.webp');
+  --aro-glass: 14 44 33 / 0.55;
+  --aro-glass-edge: 214 255 234 / 0.12;
+  --aro-sheen: 214 255 234 / 0.07;
+  --aro-glass-shadow: 0 12px 30px rgb(0 0 0 / 0.30);
+  --aro-tint: 52 222 148 / 0.14;
+  --aro-pill-from: 75 235 165;
+  --aro-pill-to: 23 184 120;
+  --aro-pill-text: 2 25 15;
 }
 :root[data-theme='light'] {
-  --aro-glass: 255 255 255 / 0.78;
+  --aro-backdrop-tall: url('/backdrop/light-tall.webp');
+  --aro-backdrop-wide: url('/backdrop/light-wide.webp');
+  --aro-glass: 255 255 255 / 0.66;
+  --aro-sheen: 255 255 255 / 0.7;
   --aro-glass-edge: 255 255 255 / 0.9;
   --aro-glass-shadow: 0 10px 24px rgb(11 61 26 / 0.06), 0 1px 4px rgb(11 61 26 / 0.03);
-  --aro-tint: 227 245 230 / 1;
-  --aro-pill-from: 34 197 94;
-  --aro-pill-to: 21 128 61;
+  --aro-tint: 13 158 98 / 0.13;
+  --aro-pill-from: 10 130 80;
+  --aro-pill-to: 7 96 59;
   --aro-pill-text: 255 255 255;
-  --aro-page-light: 34 197 94 / 0.18;
 }
 
 .glass {
-  background: rgb(var(--aro-glass));
+  background: linear-gradient(150deg, rgb(var(--aro-sheen)), transparent 45%), rgb(var(--aro-glass));
   border: 1px solid rgb(var(--aro-glass-edge));
   box-shadow: var(--aro-glass-shadow);
   -webkit-backdrop-filter: blur(16px);
   backdrop-filter: blur(16px);
 }
+:root[data-theme='light'] .glass { border-color: rgb(var(--aro-border)); }
 .glass-card {
   @apply glass rounded-[22px];
-}
-.glass-page {
-  background:
-    radial-gradient(520px 420px at 100% 0%, rgb(var(--aro-page-light)), transparent 70%),
-    radial-gradient(420px 360px at 0% 40%, rgb(var(--aro-page-light) / 0.5), transparent 70%);
 }
 .icon-tile {
   @apply flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl text-accent-text;
@@ -263,6 +279,29 @@ progress {
 .seg-on {
   background: rgb(var(--aro-tint));
 }
+/* The bar of the main places on phones. While someone types it makes room, as in the app. */
+.place-bar {
+  @apply sticky bottom-0 z-20 px-3;
+  padding-bottom: max(10px, env(safe-area-inset-bottom));
+}
+.has-bar { --bar: 74px; }
+@media (min-width: 1024px) { .has-bar { --bar: 0px; } }
+body:has(textarea:focus, input:focus) .has-bar { --bar: 0px; }
+body:has(textarea:focus, input:focus) .place-bar { display: none; }
+
+/* Devices set to less transparency get solid glass. */
+@media (prefers-reduced-transparency: reduce) {
+  .glass, .card, .glass-card { background: rgb(var(--aro-surface)) !important; -webkit-backdrop-filter: none; backdrop-filter: none; }
+}
+
+/* Pages change softly. */
+@media (prefers-reduced-motion: no-preference) {
+  main > * { animation: aro-page 240ms cubic-bezier(0.2, 0.7, 0.3, 1); }
+}
+@keyframes aro-page {
+  from { opacity: 0; transform: translateY(6px); }
+}
+
 /* Each frosted card is its own layer (backdrop-filter), so the card whose menu is open is lifted above the next ones. */
 .glass-card:has([aria-expanded='true']) {
   position: relative;

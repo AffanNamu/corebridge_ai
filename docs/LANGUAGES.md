@@ -3,7 +3,24 @@
 ARO understands messages in other languages, starts its tools from them, and answers in the user's language. This covers chat, ARO Code
 and the Workspace, with ARO's own models and with the user's own keys.
 
-Nigerian Pidgin can be switched on for the whole app, and the voice can be chosen: [PIDGIN.md](PIDGIN.md).
+Nigerian Pidgin, its texts and the voices: [PIDGIN.md](PIDGIN.md). Which languages come next, and how each is measured:
+[LANGUAGE_ROADMAP.md](LANGUAGE_ROADMAP.md).
+
+## Four settings that never touch each other
+
+| Setting | Options now | Left on automatic |
+|---|---|---|
+| App language | English, Nigerian Pidgin | English |
+| ARO answers in | English, Nigerian Pidgin, French, Spanish, Portuguese, German, Arabic, Hindi, Chinese | the language of the message |
+| ARO listens for | the same languages, as far as the device can hear them | the device's language |
+| Who speaks and the accent | woman, man; the accents the device has | the device's voice |
+
+- App: `core/l10n/speech_choice.dart`; website: `lib/speech.ts`; server: `ANSWER_LANGUAGES` in `_shared/languages.ts`. A test fails when
+  the three lists differ, and one checks that changing a setting leaves the other three as they were.
+- A chosen answer language goes before the language of the message. The user's own words are never translated or rewritten, and code,
+  commands and file names keep their language.
+- Only languages in which ARO 1.5 answered correctly in the live run below are offered (and Pidgin, with its reference sheet). A language joins
+  the list after it has passed its measurement, not before.
 
 ## How it works
 
@@ -109,9 +126,9 @@ A larger cloud model (OpenRouter, Felo, Bedrock) has none of these limits, but i
 
 ## Not covered
 
-- Buttons, menus and status lines of the app and the web are English.
+- Buttons, menus and status lines of the app and the web are in English and Nigerian Pidgin only.
 - Read aloud has voices for English, French, Spanish, Italian, Portuguese, Hindi and Chinese only.
-- Voice typing listens in the language the phone or browser is set to.
+- Voice typing uses the hearing of the phone or browser: it can listen only for languages that has.
 
 ## The detector and its data
 

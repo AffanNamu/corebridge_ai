@@ -470,7 +470,7 @@ void main() {
 
   testWidgets('the first time, the voice chosen for the whole app decides who is on the screen and the language', (tester) async {
     await tester.pumpWidget(ProviderScope(
-      overrides: [practiceClientProvider.overrideWithValue(client), practiceEarsProvider.overrideWithValue(ears), practiceVoiceProvider.overrideWithValue(voice), speechChoiceProvider.overrideWith((_) => _Speech(const SpeechChoice(woman: false, accent: 'NG', pidgin: true)))],
+      overrides: [practiceClientProvider.overrideWithValue(client), practiceEarsProvider.overrideWithValue(ears), practiceVoiceProvider.overrideWithValue(voice), speechChoiceProvider.overrideWith((_) => _Speech(const SpeechChoice(woman: false, accent: 'NG', app: 'pcm', answer: 'pcm')))],
       child: MaterialApp(theme: AppTheme.dark(), home: const PracticeScreen()),
     ));
     await tester.pump();

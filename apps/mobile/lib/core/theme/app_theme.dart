@@ -1,6 +1,9 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
-/// ARO AI's design system: the neon-green identity of the ARO AI icon, in a dark and a light theme.
+import 'backdrop.dart';
+
+/// ARO AI's design system: deep emerald and frosted glass, in a dark and a light theme (docs/DESIGN_SYSTEM.md).
 ///
 /// The colours come from `design/tokens.json` (the same file the web uses); `design/test_tokens.py` checks that this file
 /// matches it and that text stays readable. Screens never hard-code colours: they use [AppColors], which always reads the
@@ -9,14 +12,8 @@ import 'package:flutter/material.dart';
 /// ARO's brand greens (the same in both themes).
 class AroBrand {
   AroBrand._();
-  static const electricGreen = Color(0xFF39FF14);
-  static const neonGreen = Color(0xFF00FF1A);
-  static const brightLime = Color(0xFFB6FF00);
-  static const emeraldGreen = Color(0xFF00C853);
-  static const deepGreen = Color(0xFF006B24);
-  static const forestGreen = Color(0xFF004D1A);
-  static const softMint = Color(0xFFB9F6CA);
-  static const paleMint = Color(0xFFE8F5E9);
+  static const emerald = Color(0xFF34DE94);
+  static const softMint = Color(0xFFB5F2D3);
 }
 
 /// One theme's semantic colours.
@@ -64,55 +61,55 @@ class AroPalette {
 
   static const dark = AroPalette(
     brightness: Brightness.dark,
-    canvas: Color(0xFF050905),
-    canvasAlt: Color(0xFF0B120C),
-    surface: Color(0xFF101A12),
-    surfaceRaised: Color(0xFF142017),
-    surfaceSoft: Color(0xFF0F2615),
-    border: Color(0xFF263829),
-    textPrimary: Color(0xFFF5FFF5),
-    textSecondary: Color(0xFFA5B5A5),
-    textMuted: Color(0xFF7D8F80),
-    accent: Color(0xFF39FF14),
-    accentAlt: Color(0xFF00C853),
-    accentStrong: Color(0xFF39FF14),
-    accentText: Color(0xFF39FF14),
-    onAccent: Color(0xFF021A05),
-    buttonFrom: Color(0xFF39FF14),
-    buttonTo: Color(0xFF00C853),
-    success: Color(0xFF2EE66B),
-    warning: Color(0xFFFFC233),
-    error: Color(0xFFFF5C5C),
+    canvas: Color(0xFF03100B),
+    canvasAlt: Color(0xFF061811),
+    surface: Color(0xFF0A2219),
+    surfaceRaised: Color(0xFF0F2D22),
+    surfaceSoft: Color(0xFF0C3626),
+    border: Color(0xFF1F4636),
+    textPrimary: Color(0xFFF2FBF6),
+    textSecondary: Color(0xFFAFC8BB),
+    textMuted: Color(0xFF8FAC9D),
+    accent: Color(0xFF34DE94),
+    accentAlt: Color(0xFF10A76A),
+    accentStrong: Color(0xFF34DE94),
+    accentText: Color(0xFF55EAA8),
+    onAccent: Color(0xFF02190F),
+    buttonFrom: Color(0xFF4BEBA5),
+    buttonTo: Color(0xFF17B878),
+    success: Color(0xFF41E095),
+    warning: Color(0xFFFFC95E),
+    error: Color(0xFFFF8080),
   );
 
   static const light = AroPalette(
     brightness: Brightness.light,
-    canvas: Color(0xFFF5F9F5),
+    canvas: Color(0xFFF4FAF6),
     canvasAlt: Color(0xFFFFFFFF),
     surface: Color(0xFFFFFFFF),
-    surfaceRaised: Color(0xFFF1F6F2),
-    surfaceSoft: Color(0xFFEAF6EC),
-    border: Color(0xFFDCE8DE),
-    textPrimary: Color(0xFF102414),
-    textSecondary: Color(0xFF526456),
-    textMuted: Color(0xFF5B6D5F),
-    accent: Color(0xFF00A83B),
-    accentAlt: Color(0xFF008D32),
-    accentStrong: Color(0xFF007A2B),
-    accentText: Color(0xFF006B24),
+    surfaceRaised: Color(0xFFEDF6F1),
+    surfaceSoft: Color(0xFFE0F3E8),
+    border: Color(0xFFD0E4D9),
+    textPrimary: Color(0xFF0C241A),
+    textSecondary: Color(0xFF41594E),
+    textMuted: Color(0xFF4C6459),
+    accent: Color(0xFF0D9E62),
+    accentAlt: Color(0xFF0A8451),
+    accentStrong: Color(0xFF097A4B),
+    accentText: Color(0xFF07653D),
     onAccent: Color(0xFFFFFFFF),
-    buttonFrom: Color(0xFF008830),
-    buttonTo: Color(0xFF006B24),
-    success: Color(0xFF007A33),
-    warning: Color(0xFF9A5600),
-    error: Color(0xFFC62828),
+    buttonFrom: Color(0xFF0A8250),
+    buttonTo: Color(0xFF07603B),
+    success: Color(0xFF07703F),
+    warning: Color(0xFF8A4E00),
+    error: Color(0xFFB92525),
   );
 
   /// Five greens that tell categories apart (file types, prompt groups, chart series) without leaving the brand.
   /// Each is readable as an icon on cards in its theme.
   List<Color> get categories => isDark
-      ? const [Color(0xFF39FF14), Color(0xFF00C853), Color(0xFFB6FF00), Color(0xFFB9F6CA), Color(0xFF7FD99A)]
-      : const [Color(0xFF00A83B), Color(0xFF006B24), Color(0xFF5E8C00), Color(0xFF2E7D52), Color(0xFF4C7A5A)];
+      ? const [Color(0xFF34DE94), Color(0xFF10A76A), Color(0xFF9BE15D), Color(0xFFB5F2D3), Color(0xFF5FC7B0)]
+      : const [Color(0xFF0D9E62), Color(0xFF07653D), Color(0xFF5B8A0A), Color(0xFF2B7D68), Color(0xFF4C7A5A)];
 
   static AroPalette of(Brightness b) => b == Brightness.dark ? dark : light;
 
@@ -122,9 +119,9 @@ class AroPalette {
   /// Primary buttons and the active nav pill.
   LinearGradient get buttonGradient => LinearGradient(colors: [buttonFrom, buttonTo]);
 
-  /// The controlled glow under primary actions: a neon halo in the dark theme, a soft green shadow in the light one.
+  /// The controlled glow under primary actions: a quiet emerald light in the dark theme, a soft green shadow in the light one.
   List<BoxShadow> glow({double strength = 1}) => isDark
-      ? [BoxShadow(color: accent.withValues(alpha: 0.28 * strength), blurRadius: 18, offset: const Offset(0, 4))]
+      ? [BoxShadow(color: accentAlt.withValues(alpha: 0.30 * strength), blurRadius: 20, offset: const Offset(0, 4))]
       : [BoxShadow(color: accentAlt.withValues(alpha: 0.18 * strength), blurRadius: 16, offset: const Offset(0, 6))];
 
   /// Resting shadow of cards: none in the dark theme (borders carry it), a faint green-tinted one in the light theme.
@@ -253,7 +250,9 @@ class AppTheme {
       useMaterial3: true,
       brightness: p.brightness,
       colorScheme: scheme,
-      scaffoldBackgroundColor: p.canvas,
+      // Every page stands on the shared background (backdrop.dart), which the page transitions put under it.
+      scaffoldBackgroundColor: Colors.transparent,
+      pageTransitionsTheme: aroPageTransitions,
       canvasColor: p.canvas,
       cardColor: p.surface,
       dividerColor: p.border,
@@ -272,14 +271,15 @@ class AppTheme {
         selectionHandleColor: p.accentText,
       ),
       cardTheme: CardThemeData(
-        color: p.surface,
+        color: p.surface.withValues(alpha: p.isDark ? 0.72 : 0.82),
         surfaceTintColor: Colors.transparent,
         elevation: 0,
         margin: EdgeInsets.zero,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(AppRadii.lg), side: BorderSide(color: p.border)),
       ),
       appBarTheme: AppBarTheme(
-        backgroundColor: p.canvas,
+        backgroundColor: Colors.transparent,
+        systemOverlayStyle: p.isDark ? SystemUiOverlayStyle.light : SystemUiOverlayStyle.dark,
         surfaceTintColor: Colors.transparent,
         foregroundColor: p.textPrimary,
         iconTheme: IconThemeData(color: p.textPrimary),
@@ -363,7 +363,7 @@ class AppTheme {
       ),
       inputDecorationTheme: InputDecorationTheme(
         filled: true,
-        fillColor: p.isDark ? p.surface : p.surface,
+        fillColor: p.surface.withValues(alpha: p.isDark ? 0.66 : 0.86),
         hoverColor: p.accent.withValues(alpha: 0.04),
         contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
         border: field(p.border),
