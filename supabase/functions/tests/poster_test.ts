@@ -5,6 +5,7 @@ import { ART, contrast, MARKS } from '../_shared/poster/art.ts';
 import { formatFrom, posterChange, posterRequest, readChange } from '../_shared/poster/ask.ts';
 import { posterProgram, readDrawn } from '../_shared/poster/draw.ts';
 import { posterPage } from '../_shared/poster/page.ts';
+import { keptPhoto, parseLook } from '../_shared/poster/photo.ts';
 import { POSTER_RUNNER } from '../_shared/poster/poster_runner.ts';
 import { COLOURS, coloursOf, fitting, FORMATS, honest, ownColours, type PosterSpec, readPoster } from '../_shared/poster/spec.ts';
 import { posterMake, posterPaths, relaid, variantOf } from '../aro-jobs/poster_engine.ts';
@@ -106,9 +107,10 @@ Deno.test('the program for the sandbox is the one in the file, and Python reads 
 const GOOD = { faults: [], title: { size: 200, lines: 2 }, words: [{ name: 'The title', size: 200, contrast: 12 }], png: { bytes: 9, sha256: 'a'.repeat(64) }, pdf: { bytes: 8, sha256: 'b'.repeat(64) }, small: { bytes: 7, sha256: 'c'.repeat(64) }, pixels: [2480, 3508] };
 const JOB = '11111111-1111-4111-8111-111111111111';
 
+const PIXEL = Uint8Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=='), (c) => c.charCodeAt(0));
 /** ARO's model and the sandbox behind one fetch: the model gives `turns`, the machine gives `drawn`, one after the other. */
-function world(turns: Turn[], drawn: Record<string, unknown>[], library: Record<string, any> = {}) {
-  const asked: string[] = [], puts: string[] = [], programs: string[] = [];
+function world(turns: Turn[], drawn: Record<string, unknown>[], library: Record<string, any> = {}, eyes: unknown = {}) {
+  const looked: any[] = [], asked: string[] = [], puts: string[] = [], programs: string[] = [];
   const fetchImpl = ((input: string | URL | Request, init?: RequestInit) => {
     const url = String(input instanceof Request ? input.url : input);
     if (url.startsWith(ARO.baseUrl!)) {
@@ -116,6 +118,10 @@ function world(turns: Turn[], drawn: Record<string, unknown>[], library: Record<
       const turn = turns.shift();
       if (!turn) throw new Error('the model was asked once too often');
       return Promise.resolve(Response.json({ choices: [{ finish_reason: 'tool_calls', message: { role: 'assistant', content: null, tool_calls: [{ id: 'c1', type: 'function', function: { name: turn[0], arguments: JSON.stringify(turn[1]) } }] } }], usage: { prompt_tokens: 1, completion_tokens: 1 } }));
+    }
+    if (url.startsWith('https://eyes.example')) {
+      looked.push(JSON.parse(String(init!.body)).messages[1].content);
+      return Promise.resolve(Response.json({ choices: [{ message: { content: JSON.stringify(eyes) } }], cost: 0.001 }));
     }
     if (url.includes('/status/')) return Promise.resolve(Response.json({ id: 'abcdefgh-1', status: 'COMPLETED', output: { ok: true, exit_code: 0, timed_out: false, output: `ARO_POSTER ${JSON.stringify(drawn.shift())}` } }));
     const job = JSON.parse(String(init!.body)).input;
@@ -126,10 +132,14 @@ function world(turns: Turn[], drawn: Record<string, unknown>[], library: Record<
   const env: Record<string, string> = { SANDBOX_URL: 'https://sandbox.example/v2/sb1', SANDBOX_API_KEY: 'k' };
   const ctx: any = {
     fetchImpl, endpoints: [ARO], timeLeft: () => 300_000, sandbox: { env: (n: string) => env[n], fetchImpl, sleep: () => Promise.resolve() },
-    storage: { signedUploadUrl: (_b: string, p: string) => (puts.push(p), Promise.resolve(`https://store.example/${p}`)) },
+    storage: {
+      signedUploadUrl: (_b: string, p: string) => (puts.push(p), Promise.resolve(`https://store.example/${p}`)), signedDownloadUrl: (_b: string, p: string) => Promise.resolve(`https://read.example/${p}`),
+      download: (_b: string, p: string) => (p.endsWith('preview.jpg') ? Promise.reject(new Error('none')) : Promise.resolve({ body: PIXEL })),
+    },
+    image: { photoAi: { base: 'https://eyes.example', key: 'k', visionModel: 'see', fetchImpl } },
     db: { rpc: (_n: string, a: any) => Promise.resolve(library[a.p_id] ?? null) },
   };
-  return { ctx, asked, puts, programs };
+  return { ctx, asked, puts, programs, looked };
 }
 
 async function run(ctx: any, input: Record<string, unknown>) {
@@ -237,4 +247,90 @@ Deno.test({ name: 'in the chat: a flyer is made, changed as a new version, and t
   assertStringIncludes(await say('make it gold', 'c2'), 'A plain answer.');
   await db.sql("update aro_engines set status = 'off' where id = 'poster.make'");
   assertStringIncludes(await say(FLYER), 'A plain answer.');
+} });
+
+// ------------------------------------------------------------------ the user's own pictures
+
+const PHOTO = 'u1/images/inputs/a.jpg', LOGO = 'u1/images/inputs/b.png';
+const COUPLE = { kind: 'people', about: 'A smiling couple in white and gold under green trees.', middle: [0.4, 0.3], calm: true, words: '' };
+const jobOf = (code: string) => { const m = code.match(/^JOB = _json\.loads\((".*")\)$/m)!; return JSON.parse(JSON.parse(m[1])); };
+
+Deno.test('with a photo or a logo at hand more is a poster, and changing the photo itself is not', () => {
+  for (const t of ['put this photo on a flyer for my shop, 20% off', 'make a wedding invitation with this photo of us, Saturday 5 June', 'use this logo and make a poster for my barbing saloon', 'turn this into a birthday card for Musa', FLYER]) assert(posterRequest(t, true), t);
+  for (const t of ['make this photo look like a movie poster from the 1990s', 'turn this into a cartoon poster for my son', 'remove the background', 'make it brighter', 'what is this?']) assertFalse(posterRequest(t, true), t);
+  assertFalse(posterRequest('make a flyer with a photo of my shop'), 'no photo at hand: the picture model');
+  for (const t of ['use this photo', 'put my logo on it', 'add this picture', 'my logo', 'use this one instead', 'change the poster to blue and put this in the background', 'replace the photo with this one']) assert(posterChange(t, true), t);
+  for (const t of ['make it black and white', 'remove the background', 'what is on this photo?', 'make her smile']) assertFalse(posterChange(t, true), t);
+  for (const [t, change] of [['use this photo', {}], ['put my logo on it please', {}], ['use this photo and make it square', { format: 'square' }]] as const) assertEquals(readChange(t, true), { change, clear: true }, t);
+  assertEquals(readChange('use this photo').clear, false);
+  assertEquals(readChange('use this photo, the time is 7 pm', true).clear, false);
+  assertEquals([readChange('remove the photo'), readChange('take off the logo')], [{ change: { photo: null }, clear: true }, { change: { logo: null }, clear: true }]);
+});
+
+Deno.test('the look at the pictures: only a clear yes is a yes, and what is kept is only what is needed', () => {
+  assertEquals(parseLook(null, 1).allowed, false);
+  assertEquals(parseLook({ allowed: true, category: 'sexual', pictures: [] }, 1).allowed, false);
+  assertEquals(parseLook({ allowed: 'true', pictures: [] }, 1).allowed, false);
+  const r = parseLook({ allowed: true, category: 'ok', pictures: [{ ...COUPLE, about: '<b>Two</b>\u0000', middle: [7, 'x'], words: 'secret' }] }, 2);
+  assertEquals(r.pictures, [{ kind: 'people', about: 'b Two /b', middle: [0.5, 0.5], calm: false, words: '' }, { kind: 'thing', about: '', middle: [0.5, 0.5], calm: false, words: '' }]);
+  assertEquals(keptPhoto({ path: 'u2/images/x.jpg' }, 'u1'), undefined);
+  assertEquals(keptPhoto({ path: 'u1/../u2/x.jpg' }, 'u1'), undefined);
+});
+
+Deno.test('a photo and a logo: looked at once, placed as they are, never told to the model as facts, and kept for changes', async () => {
+  const w = world([['submit_poster', { ...SPEC, layout: 'frame', photo: { path: 'u2/stolen.jpg' }, logo: { path: 'u2/stolen.png' } }]], [{ ...GOOD, photo: { faces: 2, dpi: 80 } }], {}, { allowed: true, category: 'ok', pictures: [COUPLE, { kind: 'logo', about: 'A red sign.' }] });
+  const { r } = await run(w.ctx, { brief: FLYER, photo_paths: [PHOTO, LOGO] });
+  assertEquals(r.kind, 'done', JSON.stringify(r));
+  const p = r.asset.version.meta.poster.spec, job = jobOf(w.programs[0]);
+  assertEquals([w.looked.length, w.looked[0].length], [1, 3]);
+  assertEquals([p.photo.path, p.logo, p.layout], [PHOTO, { path: LOGO }, 'full'], 'no panel over people');
+  assertEquals([job.photo, job.logo, job.ground], [`https://read.example/${PHOTO}`, `https://read.example/${LOGO}`, COLOURS.dawn.ground]);
+  assertStringIncludes(job.html, 'src="photo.jpg"');
+  assertStringIncludes(job.html, 'src="logo.png"');
+  assertStringIncludes(w.asked[0], 'A smiling couple in white and gold');
+  assertFalse(w.asked[0].includes(PHOTO), 'no path goes to the model');
+  assertStringIncludes(r.output.summary, '80 dots an inch');
+
+  const lib = { [SAVED]: { meta: { poster: { spec: p, seed: 'first', said: FLYER } } } };
+  const square = (await run(world([], [GOOD], lib).ctx, { target_asset_id: SAVED, change: 'make it square' })).r.asset.version.meta.poster.spec;
+  assertEquals([square.photo.path, square.logo.path, square.format], [PHOTO, LOGO, 'square']);
+  const bare = (await run(world([], [GOOD], lib).ctx, { target_asset_id: SAVED, change: 'remove the photo' })).r.asset.version.meta.poster.spec;
+  assertEquals([bare.photo, bare.logo.path], [undefined, LOGO]);
+  const city = (await run(world([], [GOOD], lib).ctx, { target_asset_id: SAVED, change: 'change the picture to a city' })).r.asset.version.meta.poster.spec;
+  assertEquals([city.photo, city.art], [undefined, 'city']);
+  const e = world([['submit_poster', { ...SPEC, facts: [{ label: 'Open', value: '1 pm to 10 pm' }] }]], [GOOD], lib), edited = (await run(e.ctx, { target_asset_id: SAVED, change: 'only say: open 1 pm to 10 pm' })).r.asset.version.meta.poster.spec;
+  assertEquals([edited.photo.path, e.asked[0].includes(PHOTO)], [PHOTO, false]);
+  const other = world([], [GOOD], lib, { allowed: true, category: 'ok', pictures: [{ kind: 'place', about: 'A field.', middle: [0.5, 0.5], calm: true }] });
+  assertEquals((await run(other.ctx, { target_asset_id: SAVED, change: 'use this photo', photo_paths: ['u1/images/inputs/c.jpg'] })).r.asset.version.meta.poster.spec.photo.path, 'u1/images/inputs/c.jpg');
+  assertStringIncludes((await run(world([], [], library).ctx, { target_asset_id: SAVED, change: 'remove the photo' })).r.message, 'no photo');
+});
+
+Deno.test('a finished design that the user likes gives its look and words, not its picture; bad pictures never reach a poster', async () => {
+  const w = world([['submit_poster', { ...SPEC, action: 'Call 0999 111 2222' }]], [GOOD], {}, { allowed: true, category: 'ok', pictures: [{ kind: 'design', about: 'Black with gold letters.', words: 'Grand Opening / Call 0999 111 2222' }] });
+  const { r } = await run(w.ctx, { brief: 'make a poster like this one for Mama Nkechi Kitchen', photo_paths: [PHOTO] }), p = r.asset.version.meta.poster.spec;
+  assertEquals([p.photo, p.action], [undefined, 'Call 0999 111 2222']);
+  assertStringIncludes(w.asked[0], 'Black with gold letters');
+  const no = await run(world([], [], {}, { allowed: false, category: 'harassment', pictures: [] }).ctx, { brief: 'make a poster for this thief in our street', photo_paths: [PHOTO] });
+  assertEquals([no.r.kind, no.r.output.refused], ['fail', 'harassment']);
+  assertStringIncludes((await run(world([], []).ctx, { brief: FLYER, photo_paths: ['u2/images/inputs/a.jpg'] })).r.message, 'not in your files');
+  for (const bad of [{ brief: FLYER, photo_paths: [] }, { brief: FLYER, photo_paths: ['a', 'b', 'c', 'd'] }, { brief: FLYER, photo_paths: ['u1/../x'] }]) assert(posterMake.validate(bad as any), JSON.stringify(bad));
+});
+
+Deno.test({ name: 'in the chat: a photo with a flyer request goes on the flyer, "the picture you made" too, and a missing one is asked for', sanitizeResources: false, sanitizeOps: false, fn: async () => {
+  const db = await testDb(), env: Record<string, string> = { ARO_MODEL_BASE_URL: 'https://api.runpod.ai/v2/aro/openai/v1', ARO_MODEL_API_KEY: 'k' }, stored: [string, string][] = [];
+  const storage = { upload: (_b: string, p: string, _d: Uint8Array, t: string) => (stored.push([p, t]), Promise.resolve()) };
+  const fetchImpl = (() => Promise.resolve(new Response(`data: ${JSON.stringify({ choices: [{ delta: { content: 'A plain answer.' } }] })}\n\ndata: [DONE]\n\n`, { headers: { 'content-type': 'text/event-stream' } }))) as typeof fetch;
+  const say = async (content: unknown, conversationId: string) => {
+    const r = await chatRequest(new Request('http://x/ai-router', { method: 'POST', headers: { 'content-type': 'application/json', Authorization: 'Bearer t' }, body: JSON.stringify({ provider: 'aro', model: 'aro-1.5', orchestrate: true, conversationId, messages: [{ role: 'user', content }] }) }), { verify: () => Promise.resolve({ uid: 'u1' }), getEnv: (k: string) => env[k], fetchImpl, db, storage } as any);
+    return [...(await r.text()).matchAll(/"delta":"((?:[^"\\]|\\.)*)"/g)].map((m) => JSON.parse(`"${m[1]}"`)).join('');
+  };
+  const image = { type: 'image', mimeType: 'image/png', data: btoa(String.fromCharCode(...PIXEL)) };
+  const inputs = () => db.sql<any>("select input from aro_jobs where engine = 'poster.make' order by created_at desc limit 1").then((r) => r[0]?.input);
+  assertStringIncludes(await say([{ type: 'text', text: 'put this photo on a flyer for Mama Nkechi Kitchen, open 12 noon to 10 pm' }, image], 'p1'), "I'm designing it now with your picture");
+  assertEquals([stored.length, stored[0][1]], [1, 'image/png']);
+  assert(/^u1\/images\/inputs\/[0-9a-f-]+\.png$/.test(stored[0][0]), stored[0][0]);
+  assertEquals((await inputs()).photo_paths, [stored[0][0]]);
+  assertStringIncludes(await say('make a flyer for my shop with the picture you made, open 12 noon', 'p2'), "don't have that picture");
+  assertStringIncludes(await say('make a flyer for my photo studio, open 12 noon to 10 pm', 'p3'), "I'm designing it now");
+  assertEquals((await inputs()).photo_paths, undefined);
 } });

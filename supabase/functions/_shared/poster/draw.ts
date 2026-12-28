@@ -2,7 +2,7 @@
 
 import { posterPage } from './page.ts';
 import { POSTER_RUNNER } from './poster_runner.ts';
-import { FORMATS, type PosterSpec } from './spec.ts';
+import { coloursOf, FORMATS, type PosterSpec } from './spec.ts';
 
 export interface Drawn {
   faults: string[];
@@ -12,14 +12,17 @@ export interface Drawn {
   pdf?: { bytes: number; sha256: string };
   small?: { bytes: number; sha256: string };
   pixels?: [number, number];
+  /** The user's photo on it: how many faces were found, and its sharpness on paper in dots an inch. */
+  photo?: { faces: number; dpi: number };
   error?: string;
 }
 
-/** The program for the sandbox. `fonts` and `keep` are for a run on this computer (scripts and tests). */
-export function posterProgram(spec: PosterSpec, seed: string, more: { uploads?: Record<'png' | 'pdf' | 'small', string>; fonts?: string; keep?: string }): string {
+/** The program for the sandbox. `photo` and `logo` are links to the user's own pictures; `fonts`, `keep` and
+ * `yunet` are for a run on this computer (scripts and tests). */
+export function posterProgram(spec: PosterSpec, seed: string, more: { uploads?: Record<'png' | 'pdf' | 'small', string>; photo?: string; logo?: string; fonts?: string; keep?: string; yunet?: string }): string {
   const { width, height, mm } = FORMATS[spec.format];
   // JSON inside JSON, in plain ASCII: a text Python reads as it is, whatever the poster says (an emoji is two codes in both).
-  const job = JSON.stringify({ html: posterPage(spec, seed), width, height, print: mm, ...more }).replace(/[\u007f-\uffff]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`);
+  const job = JSON.stringify({ html: posterPage(spec, seed), width, height, print: mm, ...(spec.logo ? { ground: coloursOf(spec).ground } : {}), ...more }).replace(/[\u007f-\uffff]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`);
   return `import json as _json\nJOB = _json.loads(${JSON.stringify(job)})\n${POSTER_RUNNER}`;
 }
 

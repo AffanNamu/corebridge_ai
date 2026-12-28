@@ -75,7 +75,17 @@ export const POSTER_TOOL: ToolDefinition = {
 };
 
 /** The poster as the model sent it, to be changed. */
-export const asSent = (s: PosterSpec): Record<string, unknown> => ({ ...s, ...(typeof s.colours === 'string' ? {} : { colours: 'night', own_colours: s.colours }) });
+export const asSent = ({ photo: _p, logo: _l, ...s }: PosterSpec): Record<string, unknown> => ({ ...s, ...(typeof s.colours === 'string' ? {} : { colours: 'night', own_colours: s.colours }) });
+
+/** What the writer is told about the user's own pictures, which it can't see. */
+export function picturesNote(s: { photo?: { about: string; people: boolean }; logo?: unknown; like?: string; words?: string }): string {
+  return [
+    ...(s.photo ? [`The user's own photo fills the picture: ${s.photo.about || 'no description'} Choose colours that go with it. Never write what is on the photo, or who is on it, as a fact.${s.photo.people ? ' Layout: split or full.' : ''}`] : []),
+    ...(s.logo ? ["The user's own logo stands above the words: send no mark, and don't write the name twice."] : []),
+    ...(s.like ? [`The user showed a finished design they like. Its look: ${s.like} Choose the nearest colours, letters, layout and art.`] : []),
+    ...(s.words ? [`The words on that design, to be used only if the user wants the same poster again: ${s.words}`] : []),
+  ].map((x) => `\n\n${x}`).join('');
+}
 
 /** The words of a poster as text, for search and for screen readers. */
 export const posterText = (s: PosterSpec): string => [s.over, s.title, s.line, ...s.facts.map((f) => (f.label ? `${f.label}: ${f.value}` : f.value)), s.action, s.by].filter(Boolean).join('\n');

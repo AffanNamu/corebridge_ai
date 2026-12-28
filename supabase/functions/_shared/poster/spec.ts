@@ -3,6 +3,7 @@
 // link or an address that the user did not give is taken off, and the job says so.
 
 import { ART, type Colours, contrast, dark, MARKS, mix } from './art.ts';
+import type { PosterLogo, PosterPhoto } from './photo.ts';
 
 /** Sizes of the page in points, and on paper in millimetres. The picture is made at twice the points: A4 at 300 dots an inch. */
 export const FORMATS = {
@@ -68,6 +69,9 @@ export interface PosterSpec {
   colours: string | Colours;
   type: string;
   layout: Layout;
+  /** The user's own photo instead of a drawn picture, and their logo. Set by the code, never by the model. */
+  photo?: PosterPhoto;
+  logo?: PosterLogo;
 }
 
 export const LIMITS = { title: 90, over: 110, line: 220, facts: 6, label: 24, value: 120, action: 80, by: 160 };
@@ -116,6 +120,12 @@ export function fitting(s: PosterSpec): PosterSpec {
   const n = s.title.split(/\s+/).length, much = s.facts.length > 3 || (s.line?.length ?? 0) > 110;
   const longest = Math.max(...s.title.split(/\s+/).map((w) => [...w].length));
   if (s.layout === 'giant' && (n > 3 || longest > 9 || much)) s.layout = much ? 'split' : 'full';
+  if (s.photo) {
+    // Nobody's face behind a panel or inside a letter.
+    if ((s.layout === 'giant' && s.photo.people) || (s.layout === 'frame' && !s.photo.calm)) s.layout = 'full';
+    if ((s.layout === 'full' || s.layout === 'frame') && (s.facts.length > 4 || much)) s.layout = 'split';
+    return s;
+  }
   // The church carries its own cross, the mosque its crescent and the rings are rings.
   if ((s.art === 'church' && s.mark === 'cross') || (s.art === 'mosque' && s.mark === 'crescent') || (s.art === 'rings' && s.mark === 'rings')) delete s.mark;
   // A panel in the middle would hide the one thing the picture shows.

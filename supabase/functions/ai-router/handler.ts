@@ -67,6 +67,7 @@ import { helpBlock, matchHelp, type Overview } from '../_shared/aro_help.ts';
 import { verificationMarkdown, verifyAnswer, worthVerifying } from '../_shared/verify.ts';
 import { browserTaskRequest, type LastMade, type LibraryModel, matchLibraryFiles, namedFiles, planBlock, type PlanProposal, propose3d, followUpEdit, proposeBrowserTask, proposeElectronics, proposeFilmChange, proposeImage, proposePlan, proposePoster, proposePosterChange, proposeSilicon, splitDocuments, stripPlanBlocks } from '../_shared/orchestrator.ts';
 import { posterChange, posterRequest } from '../_shared/poster/ask.ts';
+import { MAX_POSTER_PICTURES } from '../_shared/poster/photo.ts';
 import { type EarlierPicture, earlierPictures, namesOwnPhoto, whichPicture } from '../_shared/photo_edits.ts';
 import { BridgeRegistry } from '../_shared/bridge.ts';
 import { imageEnabled, MAX_REFERENCES } from '../aro-jobs/image_engine.ts';
@@ -296,7 +297,7 @@ function designFromPictures(p: {
  * data). 'making' while ARO's newest one isn't finished; null when there is none. Plans are read as the user, so
  * another person's plan id finds nothing.
  */
-async function pictureToEdit(db: Db, uid: string, meant: EarlierPicture[], text: string): Promise<{ path: string } | { data: string } | 'making' | null> {
+async function pictureToEdit(db: Db, uid: string, meant: EarlierPicture[], text: string, full = false): Promise<{ path: string } | { data: string } | 'making' | null> {
   for (const p of meant.slice(0, 4)) {
     if (p.kind === 'photo') return { data: p.data };
     const plan = await db.rpc<any>('aro_job_plan_get', { p_user: uid, p_plan: p.planId }).catch(() => null);
@@ -305,11 +306,33 @@ async function pictureToEdit(db: Db, uid: string, meant: EarlierPicture[], text:
     if (done.length) {
       // An edit is about one megapixel: the small copy of a very large picture is enough, and quick to look at.
       const { storage_path, thumbnail_path } = done[whichPicture(text, done.length)].output;
-      return { path: typeof thumbnail_path === 'string' && thumbnail_path === storage_path.replace(/image\.png$/, 'preview.jpg') ? thumbnail_path : storage_path };
+      return { path: !full && typeof thumbnail_path === 'string' && thumbnail_path === storage_path.replace(/image\.png$/, 'preview.jpg') ? thumbnail_path : storage_path };
     }
     if (jobs.some((j: any) => !['completed', 'failed', 'cancelled', 'waiting_for_user_approval'].includes(j.state))) return 'making';
   }
   return null;
+}
+
+/** A picture that is already in the chat, for a poster. */
+const MADE_BEFORE = /\b(?:this|that|my|our) (?:photo(?:graph)?|picture|image|pic|logo)\b(?! (?:studio|shop|store|business|booth|exhibition|gallery|editing|framing|printing|design|class|frame))|\b(?:photo|picture|image|pic|logo) (?:that |which )?(?:you|we|i) (?:just |have |already )?(?:made|drew|created|generated|sent|gave|did)\b|\b(?:last|previous|earlier|first) (?:photo|picture|image)\b/i;
+
+/** Photos from a message, kept in the user's own folder: their paths, or what to tell the user. */
+async function storePhotos(storage: StorageApi, uid: string, photos: string[]): Promise<string[] | string> {
+  const paths: string[] = [];
+  for (const data of photos) {
+    const bytes = data ? decodeBase64(data) : null, type = bytes ? sniffImage(bytes) : null;
+    if (!bytes || !type) return 'I could not read that photo. Send it as a PNG, JPEG or WebP image.';
+    if (bytes.length > MAX_PHOTO_BYTES) return 'That photo is larger than 6 MB. Send a smaller copy (a phone photo at normal quality is fine).';
+    const path = `${uid}/images/inputs/${crypto.randomUUID()}.${type.split('/')[1].replace('jpeg', 'jpg')}`;
+    try {
+      await storage.upload('aro-assets', path, bytes, type);
+    } catch (err) {
+      console.error('ai-router: storing a photo failed', err instanceof Error ? err.message : err);
+      return 'I could not store the photo just now. Try again in a moment.';
+    }
+    paths.push(path);
+  }
+  return paths;
 }
 
 function decodeBase64(data: string): Uint8Array | null {
@@ -631,16 +654,31 @@ export async function handleRequest(req: Request, deps: RouterDeps): Promise<Res
     // Posters, flyers and covers are words first: ARO's own code draws them (docs/POSTERS.md), and a change goes to the one made last.
     // Only while it is switched on; otherwise the request goes on to ARO Image, as before.
     const inChat = typeof body.conversationId === 'string' ? body.conversationId.slice(0, 128) : null, posterText = last ? textOf(last.content) : '';
-    const aboutPoster = !!last && !photos.length && body.orchestrate !== false && (posterRequest(said) || (!!inChat && posterChange(said)));
+    const orchestrated = !!last && body.orchestrate !== false, attached = photos.length > 0;
+    // "Put the picture you made on a flyer for my shop": a picture from earlier in this chat.
+    const recalled = orchestrated && !attached && MADE_BEFORE.test(said) && (posterRequest(said, true) || (!!inChat && posterChange(said, true)));
+    const aboutPoster = orchestrated && (recalled || posterRequest(said, attached) || (!!inChat && posterChange(said, attached)));
     if (aboutPoster && await db.rpc<{ id: string }[]>('aro_engine_list', {}).then((l) => !!l?.some((e) => e.id === 'poster.make'), () => false)) {
-      const found = proposePoster(posterText) ?? proposePosterChange(said, inChat ? await db.rpc<LastMade[]>('aro_job_list', { p_user: user.uid, p_filter: { conversation_id: inChat, limit: 8 } }).catch(() => undefined) ?? undefined : undefined);
+      const withPictures = attached ? Math.min(photos.length, MAX_POSTER_PICTURES) : recalled ? 1 : 0;
+      const found = proposePoster(posterText, withPictures) ?? proposePosterChange(said, inChat ? await db.rpc<LastMade[]>('aro_job_list', { p_user: user.uid, p_filter: { conversation_id: inChat, limit: 8 } }).catch(() => undefined) ?? undefined : undefined, withPictures);
       if (found) {
         const meta = { traceId: crypto.randomUUID(), routed: 'aro-poster' };
         if ('reply' in found) return reply(found.reply, meta);
+        let onIt: string[] = [];
+        if (withPictures) {
+          const storage = deps.storage !== undefined ? deps.storage : storageFromEnv(env, deps.fetchImpl);
+          if (!storage) return reply("Pictures can't be put on a poster on this server yet.", meta);
+          const from = recalled ? await pictureToEdit(db, user.uid, earlierPictures(parsed), said, true) : null;
+          if (from === 'making') return reply('That picture is still being made. Ask again when it shows.', meta);
+          if (recalled && !from) return reply("I don't have that picture in this chat any more. Attach it and tell me again what should be on the poster.", meta);
+          const stored = from && 'path' in from ? [from.path] : await storePhotos(storage, user.uid, from && 'data' in from ? [from.data] : photos.slice(0, MAX_POSTER_PICTURES).map((p) => (p.type === 'image' ? p.data : '')));
+          if (typeof stored === 'string') return reply(stored, meta);
+          onIt = stored;
+        }
         const poster = await planFor(found);
         const created = await db.rpc<{ plan?: { id: string }; error?: string }>('aro_job_plan_create', {
           p_user: user.uid, p_approve: true,
-          p_plan: { title: poster.title, summary: poster.summary, notes: poster.notes, jobs: poster.jobs, conversation_id: inChat },
+          p_plan: { title: poster.title, summary: poster.summary, notes: poster.notes, jobs: onIt.length ? poster.jobs.map((j) => ({ ...j, input: { ...j.input, photo_paths: onIt } })) : poster.jobs, conversation_id: inChat },
         }).catch((e) => (console.warn('plan creation failed', e), null));
         if (!created?.plan) return reply(created?.error ?? 'I could not start the poster just now. Try again in a moment.', meta);
         return orchestratorStream(poster.intro, { ...meta, plan: created.plan.id }, created.plan);
@@ -664,21 +702,9 @@ export async function handleRequest(req: Request, deps: RouterDeps): Promise<Res
       if (!storage) return reply("ARO Image isn't set up on this server yet.", meta);
       const from = source === 'making' ? null : source;
       const referencePaths: string[] = from && 'path' in from ? [from.path] : [];
-      const toStore = from && 'data' in from ? [{ type: 'image' as const, data: from.data }] : photos;
-      for (const photo of toStore.slice(0, MAX_REFERENCES)) {
-        const bytes = photo.type === 'image' ? decodeBase64(photo.data) : null;
-        const type = bytes ? sniffImage(bytes) : null;
-        if (!bytes || !type) return reply('I could not read that photo. Send it as a PNG, JPEG or WebP image.', meta);
-        if (bytes.length > MAX_PHOTO_BYTES) return reply('That photo is larger than 6 MB. Send a smaller copy (a phone photo at normal quality is fine).', meta);
-        const path = `${user.uid}/images/inputs/${crypto.randomUUID()}.${type.split('/')[1].replace('jpeg', 'jpg')}`;
-        try {
-          await storage.upload('aro-assets', path, bytes, type);
-        } catch (err) {
-          console.error('ai-router: storing the photo to edit failed', err instanceof Error ? err.message : err);
-          return reply('I could not store the photo just now. Try again in a moment.', meta);
-        }
-        referencePaths.push(path);
-      }
+      const stored = await storePhotos(storage, user.uid, from && 'data' in from ? [from.data] : photos.slice(0, MAX_REFERENCES).map((p) => (p.type === 'image' ? p.data : '')));
+      if (typeof stored === 'string') return reply(stored, meta);
+      referencePaths.push(...stored);
       const start = (picture: PlanProposal) => db.rpc<{ plan?: { id: string }; error?: string }>('aro_job_plan_create', {
         p_user: user.uid,
         p_plan: {

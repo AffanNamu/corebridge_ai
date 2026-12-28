@@ -624,30 +624,33 @@ export function proposeFilmChange(text: string, last: LastMade | undefined): Pla
 
 // ------------------------------------------------------------------ posters
 
-/** "Make a flyer for my shop, 20% off on Saturday": words that must be right, drawn by code (docs/POSTERS.md). */
-export function proposePoster(text: string): PlanProposal | OrchestratorReply | null {
+/** "Make a flyer for my shop, 20% off on Saturday": words that must be right, drawn by code (docs/POSTERS.md). `pictures`: how many of
+ * the user's own go on it; ai-router stores them and sets photo_paths. */
+export function proposePoster(text: string, pictures = 0): PlanProposal | OrchestratorReply | null {
   const { request, documents } = splitDocuments(text), t = request.slice(0, MAX_POSTER_BRIEF);
-  if (!posterRequest(request)) return null;
+  if (!posterRequest(request, pictures > 0)) return null;
   const refused = quickRefusal(t);
   if (refused) return { reply: refused.message };
   const { count } = imageCount(t), many = Math.min(count, 4), format = formatFrom(t), { material } = jobMaterial(documents);
   return {
     title: `${many > 1 ? `${many} posters` : 'Poster'}: ${topic(t)}`,
-    summary: 'ARO chooses the words, the picture and the colours, and its own code draws them: every letter is right, and it is ready to print. Only what you said is on it.',
+    summary: pictures
+      ? 'ARO looks at your picture, chooses the words and the colours, and its own code sets them: your picture is not changed, every letter is right, and it is ready to print. Only what you said is on it.'
+      : 'ARO chooses the words, the picture and the colours, and its own code draws them: every letter is right, and it is ready to print. Only what you said is on it.',
     notes: [...(count > many ? [`ARO makes up to ${many} at a time.`] : [])],
     jobs: Array.from({ length: many }, (_, i) => ({
       engine: 'poster.make', title: many > 1 ? `Poster ${i + 1} of ${many}` : 'Design the poster',
       input: { brief: t, ...(format ? { format } : {}), ...(i ? { variant: i } : {}), ...(material.length ? { material } : {}) },
     })),
-    intro: `${many > 1 ? `I'm designing ${many} different ones now` : "I'm designing it now"}${format ? ` (${FORMATS[format].label.toLowerCase()})` : ''}. You can change anything afterwards: just say it.`,
+    intro: `${many > 1 ? `I'm designing ${many} different ones now` : "I'm designing it now"}${pictures ? ' with your picture' : ''}${format ? ` (${FORMATS[format].label.toLowerCase()})` : ''}. You can change anything afterwards: just say it.`,
     autoStart: true,
   };
 }
 
 /** "Make it gold, and the time is 7 pm" after a poster: the same poster, changed. */
-export function proposePosterChange(text: string, last: LastMade[] | undefined): PlanProposal | OrchestratorReply | null {
+export function proposePosterChange(text: string, last: LastMade[] | undefined, pictures = 0): PlanProposal | OrchestratorReply | null {
   const newest = last?.[0];
-  if (newest?.engine !== 'poster.make' || !posterChange(text)) return null;
+  if (newest?.engine !== 'poster.make' || !posterChange(text, pictures > 0)) return null;
   if (!['completed', 'failed', 'cancelled'].includes(newest.state)) return { reply: 'That poster is still being drawn. Ask again when it shows.' };
   // Several ideas were made together: the first unless the message says which.
   const set = last!.filter((j) => j.engine === 'poster.make' && j.state === 'completed' && j.asset_id && (j === newest || (!!newest.plan_id && j.plan_id === newest.plan_id)))

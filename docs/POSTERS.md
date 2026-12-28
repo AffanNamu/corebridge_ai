@@ -40,10 +40,26 @@ Tests: `supabase/functions/tests/poster_test.ts`, `assets_test.ts`, `apps/mobile
 
 Not measured yet: how well ARO 1.5 itself fills in the form, because that needs the live system.
 
-## Not there yet
+## The user's own pictures
 
-- The user's own photo on a poster.
-- Pictures drawn by ARO Image as the background.
+A photo, a logo or a design they like can come with the request ("put this photo on a flyer for my shop"), or be a picture from
+earlier in the chat ("use the picture you made"). At most three are sent, and one photo and one logo go on the poster.
+
+1. `ai-router` keeps them in the user's own folder; `poster.make` gets `photo_paths`.
+2. The vision model looks once (`_shared/poster/photo.ts`): may they be used, and is each one a photo, a logo or a finished design?
+   Anything but a clear yes is a no. A finished design gives only its look and its words, never its picture.
+3. ARO 1.5 gets one sentence about the photo, so that the colours suit it. It never gets the file, and what is on the photo is
+   not a fact it may write.
+4. `poster_runner.py` turns the photo upright, removes its hidden notes (place, camera) and finds the faces (YuNet). The page then
+   places the photo so that every face is whole and free of words. If that fails, the words get their own half of the page.
+5. The photo itself is never changed. The logo gets a plain ground only when it could not be seen without one.
+6. When the photo has too few points for paper (under 110 an inch), the answer says so.
+
+A change keeps them. "Remove the photo", "put my logo on it" and "use this photo" need no writing model. Asking for another drawn picture takes
+the photo off.
+
+Checked with real drawings: fourteen posters in all four layouts and five page shapes, with one face, a crowd, no people, a sideways phone photo
+and three kinds of logo. Where words would have covered a face the check found it. Not measured yet: the look at the pictures by the live vision model.
 
 ## To switch it on
 
